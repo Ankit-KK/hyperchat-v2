@@ -233,8 +233,8 @@ class Verifier:
     async def registration_verify(self, user_id: str, session_id: str, challenge_id: str, credential: dict) -> dict:
         caller = Caller.of(user_id, session_id)
         await self._limit(caller, "register")
-        async with self._connect() as conn:
-            try:
+        try:  # outside the connection: _burn takes its own once this one is released
+            async with self._connect() as conn:
                 async with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
                     await self._require_admin_session(cur, caller)
                     challenge = await self._take_challenge(cur, caller, challenge_id, ("register",))
@@ -265,10 +265,10 @@ class Verifier:
                                       (challenge["id"],))
                     await self._event(cur, "registration_ok", caller.user_id, credential_id=credential_row,
                                       challenge_id=challenge["id"], detail={"fingerprint": print_})
-            except StepupError as exc:
-                if exc.code not in ("challenge_not_found", "challenge_used", "not_admin", "session_invalid"):
-                    await self._burn(caller, challenge_id, "registration_failed", exc.code)
-                raise
+        except StepupError as exc:
+            if exc.code not in ("challenge_not_found", "challenge_used", "not_admin", "session_invalid"):
+                await self._burn(caller, challenge_id, "registration_failed", exc.code)
+            raise
         security_event("stepup_registered", level=logging.INFO, user_id=caller.user_id)
         return {"credential": credential_row, "fingerprint": print_, "status": "pending"}
 
@@ -297,8 +297,8 @@ class Verifier:
     async def assertion_verify(self, user_id: str, session_id: str, challenge_id: str, credential: dict) -> dict:
         caller = Caller.of(user_id, session_id)
         await self._limit(caller, "assert")
-        async with self._connect() as conn:
-            try:
+        try:  # outside the connection: _burn takes its own once this one is released
+            async with self._connect() as conn:
                 async with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
                     await self._require_admin_session(cur, caller)
                     challenge = await self._take_challenge(cur, caller, challenge_id, ("session", "action"))
@@ -362,9 +362,9 @@ class Verifier:
                         result = {"grant_id": grant["id"], "expires_at": grant["expires_at"].isoformat(),
                                   "action": challenge["action"], "target": challenge["target"],
                                   "params_hash": challenge["params_hash"]}
-            except StepupError as exc:
-                if exc.code not in ("challenge_not_found", "challenge_used", "not_admin", "session_invalid"):
-                    await self._burn(caller, challenge_id, "assertion_failed", exc.code)
-                raise
+        except StepupError as exc:
+            if exc.code not in ("challenge_not_found", "challenge_used", "not_admin", "session_invalid"):
+                await self._burn(caller, challenge_id, "assertion_failed", exc.code)
+            raise
         security_event("stepup_assertion_ok", level=logging.INFO, user_id=caller.user_id)
         return result

@@ -9,7 +9,7 @@ allowlist; requests without an `Origin` header (OBS browser sources) work.
 | Tier | Credential | Data |
 |---|---|---|
 | **Anonymous donor data** | none | E1 profile (donor-page fields), E2 pricing, E4 soundboard, E6 goal (also the tokenless legacy goal overlay), hypersounds, E9 contact config, E7/E8 platform metrics; the donor actions (upload grant and uploads, checkout, signup) |
-| **OBS-token data** | `x-obs-token` (or `?token=`), the creator taken from the token | `GET /api/v1/obs/overlay-config` (overlay display settings), `GET /api/v1/obs/leaderboard` (top donor), `GET /api/v1/obs/session`, the audio claim, the private overlay channels |
+| **OBS-token data** | `x-obs-token` (or `?token=`), the creator taken from the token | `GET /api/v1/obs/overlay-config` (overlay display settings), `GET /api/v1/obs/leaderboard` (top donor), `GET /api/v1/obs/alerts/current` (a just missed alert), `GET /api/v1/obs/session`, the audio claim, the private overlay channels |
 | **Session-protected dashboard data** | dashboard session (owner, linked account or admin) | every creator setting (`GET /api/v1/dashboard/streamers/{streamer}/settings`), donations, moderation, OBS token management |
 
 CORS and rate limiting restrict browsers and volume; they are not authentication. Overlay settings

@@ -25,6 +25,7 @@ from app.public import pricing
 from app.public.service import PublicService
 from app.security.audit import security_event
 from app.security.nonce_store import NonceStore
+from app.security.refusals import anonymous_refusal
 from app.security.upload_grant import GrantCheck, consume_upload_grant, issue_upload_grant, verify_upload_grant
 from app.storage.r2 import ObjectStore, StorageError
 from app.uploads.media import (
@@ -163,7 +164,7 @@ class UploadService:
     async def check_rate(self, action: str, client_ip: str | None) -> None:
         rule = RATE_RULES[action]
         if not await self.limiter.hit_rate_limit(f"ip:{client_ip}", rule.bucket, rule.limit, rule.window_seconds):
-            security_event("upload_rejected", reason=f"{action}_rate_limited", client_ip=client_ip)
+            anonymous_refusal("upload_rejected", f"{action}_rate_limited", client_ip)
             raise ApiError(429, rule.error, "upload_rate_limited")
 
     async def _report_usage(self, ticket: "UploadTicket", size: int) -> None:
@@ -191,7 +192,7 @@ class UploadService:
         # The daily limit counts ISSUED grants, used or not: a request refused above never counts.
         if not await self.limiter.hit_rate_limit(f"ip:{client_ip}", f"upload:{kind}:day",
                                                  self.limits.per_ip_daily(kind), DAY):
-            security_event("upload_rejected", reason=f"{kind}_daily_limit", client_ip=client_ip)
+            anonymous_refusal("upload_rejected", f"{kind}_daily_limit", client_ip)
             raise ApiError(429, "Daily upload limit reached. Please try again tomorrow.", "upload_rate_limited")
         grant, expires_at = issue_upload_grant(self._secret(), creator.slug, kind=kind, now_ms=self._now_ms())
         return {"grant": grant, "expires_at": expires_at}

@@ -12,7 +12,11 @@ What it refuses, outside quoted strings (command substitutions `$(...)` inside d
 - `tee`, `sed -i`, `mv`, `rm`, `cp`, `install` (any destination: they are usually variables), `chmod`, `chown`,
   `chgrp`, `truncate`, `dd of=`, `nginx -s`;
 - `systemctl` state changes (start, stop, restart, reload, enable, disable, daemon-reload, ...);
-- package managers: `apt`, `apt-get`, `aptitude`, `dpkg`, `snap`, `pip install`.
+- package managers: `apt`, `apt-get`, `aptitude`, `dpkg`, `snap`, `pip install`;
+- commands that install software on first use (INC-1, 2026-12-09: on Ubuntu `lxc` is the `lxd-installer` wrapper,
+  and one "read-only" `lxc list` installed the LXD snap): `lxc` or `lxd` run as a command, also behind `sudo`,
+  `env`, `timeout 5` and the like (`getent group lxd`, `command -v lxc`, `type lxc` and `ls /var/snap/lxd` are reads
+  and pass), `npx`, `uvx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `pipx run`.
 
 Limits: static text only. It cannot see writes inside strings run later (`bash -c "..."`, `eval`, `ssh host "..."`);
 it fails closed on some read-only text: heredoc bodies are scanned as code, and `${x:->y}`, `$(( a > b ))` or
@@ -29,6 +33,10 @@ SEPARATORS = re.compile(r"[;&|(){}`\n]")
 REDIRECT = re.compile(r"(?:\d+|&)?>>?\|?")
 ALWAYS = {"tee", "mv", "rm", "cp", "install", "chmod", "chown", "chgrp", "truncate",
           "apt", "apt-get", "aptitude", "dpkg", "snap"}
+INSTALL_ON_FIRST_USE = {"lxc", "lxd", "npx", "uvx"}  # matched in command position only
+FETCH_AND_RUN = {"npm": "exec", "pnpm": "dlx", "yarn": "dlx", "pipx": "run"}
+PREFIXES = {"sudo", "env", "nohup", "exec", "command", "time", "nice", "timeout", "runuser", "setsid", "--"}
+PREFIX_ARG_FLAGS = {"-u", "-g", "-s"}  # prefix options whose value is a word (sudo -u x, timeout -s KILL); numbers skip anyway
 SYSTEMCTL_VERBS = {"start", "stop", "restart", "reload", "enable", "disable", "daemon-reload", "try-restart",
                    "reload-or-restart", "try-reload-or-restart", "mask", "unmask", "kill", "isolate", "edit",
                    "set-property", "link", "preset", "revert"}
@@ -102,6 +110,22 @@ def redirects(line: str):
         yield f"redirect `{op}`"
 
 
+def command_word(words: list[str]) -> str:
+    """The word a segment runs, past `sudo`/`env`/`timeout 5`-style prefixes; "" for `command -v x` (a lookup)."""
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if w == "command" and i + 1 < len(words) and words[i + 1] in ("-v", "-V"):
+            return ""
+        if w in PREFIX_ARG_FLAGS:
+            i += 2
+        elif w in PREFIXES or w.startswith("-") or re.fullmatch(r"\w+=.*|[\d.]+[smhd]?", w):
+            i += 1
+        else:
+            return w
+    return ""
+
+
 def commands(line: str):
     for segment in SEPARATORS.split(line):
         words = [w.rsplit("/", 1)[-1] if "/" in w and not w.endswith("/") else w for w in segment.split()]
@@ -112,6 +136,11 @@ def commands(line: str):
             yield "sed -i"
         if "systemctl" in found and found & SYSTEMCTL_VERBS:
             yield "systemctl " + "/".join(sorted(found & SYSTEMCTL_VERBS))
+        head = command_word(words)
+        if head in INSTALL_ON_FIRST_USE:
+            yield f"{head} (installs on first use)"
+        if head in FETCH_AND_RUN and FETCH_AND_RUN[head] in found:
+            yield f"{head} {FETCH_AND_RUN[head]} (installs on first use)"
         if "nginx" in found and "-s" in found:
             yield "nginx -s"
         if "dd" in found and any(w.startswith("of=") for w in segment.split()):  # raw words: of=/dev/x has a /

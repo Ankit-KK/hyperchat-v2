@@ -31,10 +31,11 @@ from app.audio.transcriptions import TranscriptionService
 from app.jobs.queue import JobQueue
 from app.kyc.enforcement import EnforcementRepository, EnforcementService
 from app.alerts import Alerts
-from app.launch_gate import checkout_readiness
+from app.launch_gate import launch_readiness
 from app.kyc.service import KycRepository, KycService
 from app.kyc.witness import KycWitness
 from app.payments.accounts import AccountHealth, PaymentAccounts
+from app.payments.payouts_routes import admin_payouts_router
 from app.payments.razorpay import RazorpayClient
 from app.payments.repository import PaymentRepository
 from app.payments.service import PaymentService
@@ -47,6 +48,7 @@ from app.bots.telegram import TelegramBot
 from app.obs.queue import AudioQueue
 from app.obs.service import ObsService
 from app.obs.tokens import TokenRepository
+from app.legal.access import LegalRepository
 from app.realtime.auth import RealtimeService
 from app.realtime.payloads import RealtimeRepository
 from app.realtime.pusher import PusherApps
@@ -56,12 +58,16 @@ from app.routers import (
     agency_invitations,
     agency_invoices,
     agency_portal,
+    admin_ledger,
     admin_reads,
     auth,
     bots,
     creator_images,
     dashboard,
     health,
+    ledger_fee_rates,
+    ledger_settlement_sync,
+    ledger_settlements,
     kyc,
     mfa,
     obs,
@@ -78,7 +84,9 @@ from app.routers import (
 from app.security.audit import security_event
 from app.security.cors import CorsMiddleware
 from app.security.dependencies import SecurityStores, install_security_error_handler
+from app.security.no_store import NoStore
 from app.security.pg_stores import PostgresNonceStore, PostgresObsTokenStore, PostgresPartnerKeyStore
+from app.security.request_limits import RequestLimits
 from app.soundboard.library import HypersoundLibrary
 from app.stepup.client import StepupClient
 from app.stepup.grants import StepUpError
@@ -101,7 +109,7 @@ async def lifespan(app: FastAPI):
     )
     if settings.app_env != "production":
         log.warning("non-production database", extra={"db_label": settings.db_label})
-    app.state.db = Database(settings)
+    app.state.db = Database(settings, split=True)
     await app.state.db.open()
     if settings.payment_accounting_enabled:  # PAY-15 6a-4: accounting on needs 0035's hardening in this database
         if not app.state.db.enabled:
@@ -112,10 +120,18 @@ async def lifespan(app: FastAPI):
     app.state.hypersounds = HypersoundLibrary(store)
     payment_accounts = PaymentAccounts.from_settings(settings)
     if app.state.db.enabled:
-        auth_db = single_connection_factory(settings.db_conninfo(role="auth")) if settings.db_auth_user else None
+        # Sign-in and the agency portal wait for a connection of their own small pools as hyperchat_auth, so neither
+        # can use up the role's connection limit for the other.
+        auth_db = agency_db = None
+        if settings.db_auth_user:
+            auth_db = await app.state.db.role_pool("auth", "auth", settings.db_pool_auth)
+            if settings.agency_tier:
+                agency_db = await app.state.db.role_pool("agency", "auth", settings.db_pool_agency)
         if auth_db is None:  # migration 0024: without it the general role cannot write admin credentials/sessions
             log.error("HYPERCHAT_DB_AUTH_USER is not set: administrators cannot sign in")
-        app.state.auth = AuthService.from_settings(settings, AuthRepository(app.state.db.connection, auth_db))
+        app.state.auth = AuthService.from_settings(settings, AuthRepository(
+            app.state.db.connection, auth_db, touch_seconds=settings.session_touch_seconds,
+            refusal_seconds=settings.rate_limit_memory_seconds))
         app.state.authz = AuthzRepository(app.state.db.connection)
         lifecycle = single_connection_factory(settings.db_conninfo(role="lifecycle")) \
             if settings.db_lifecycle_user else None  # KYC PR4: creator status transitions only
@@ -137,16 +153,18 @@ async def lifespan(app: FastAPI):
         app.state.signups = SignupRepository(conn)
         app.state.agency_applications = AgencyApplicationService(AgencyApplicationRepository(conn))
         # the agency portal (G02): off without its own origin tier and the hyperchat_auth connection
-        app.state.agency_auth = (AgencyAuthService(settings, AgencyAuthRepository(auth_db), app.state.auth.repo)
-                                 if auth_db is not None and settings.agency_tier else None)
+        app.state.agency_auth = (AgencyAuthService(
+            settings, AgencyAuthRepository(agency_db, touch_seconds=settings.session_touch_seconds),
+            app.state.auth.repo) if agency_db is not None else None)
         app.state.partners = PartnerRepository(conn)
         app.state.dashboard = DashboardService(DashboardRepository(conn))
+        app.state.legal = LegalRepository(conn)  # migration 0091: the creator gate fails closed without it
         # S2: the isolated passkey verifier, over its Unix socket only (None: the passkey endpoints answer 503).
         stepup = StepupClient(settings.stepup_socket) if settings.stepup_socket else None
         app.state.mfa = MfaService(stepup, app.state.auth.repo)
         log.info("stepup", extra={"stepup_configured": stepup is not None})
         app.state.security = SecurityStores(PostgresNonceStore(conn), PostgresObsTokenStore(conn),
-                                            PostgresPartnerKeyStore(conn))
+                                            PostgresPartnerKeyStore(conn, touch_seconds=settings.session_touch_seconds))
         # Donor uploads reuse the public creator lookup, the request_nonces store and the auth rate limiter.
         app.state.uploads = UploadService(
             grant_secret=settings.upload_grant_secret, creators=PublicCreators(app.state.public),
@@ -165,7 +183,7 @@ async def lifespan(app: FastAPI):
             health=AccountHealth(razorpay), library=app.state.hypersounds, store=store, limiter=app.state.auth.repo,
             alerts=Alerts(app.state.db.connection), db_shadow=settings.payment_db_shadow_enabled,
             # migration 0054 (SEC-03 / SEC-06): production checkout opens only while payment_launch_readiness is ready
-            launch_gate=(lambda: checkout_readiness(app.state.db.connection))
+            launch_gate=(lambda gateway="razorpay": launch_readiness(app.state.db.connection, gateway))
             if settings.app_env == "production" else None,
             # migration 0058: Stripe Checkout (off without a key) and the trusted-country stub (unset: unknown)
             stripe=StripeClient(settings.stripe_secret_key.get_secret_value())
@@ -282,7 +300,6 @@ def create_app() -> FastAPI:
 
     install_security_error_handler(app)
     install_api_error_handler(app)
-    dashboard.install_no_store(app)
 
     @app.exception_handler(StepUpError)
     async def _stepup_error(request: Request, exc: StepUpError) -> JSONResponse:
@@ -302,6 +319,7 @@ def create_app() -> FastAPI:
     app.include_router(streamers.router)
     app.include_router(admin.router)
     app.include_router(admin_reads.router)
+    app.include_router(admin_ledger.router)
     app.include_router(public.streamers_router)
     app.include_router(public.metrics_router)
     app.include_router(public.config_router)
@@ -317,6 +335,10 @@ def create_app() -> FastAPI:
     app.include_router(agency_invoices.portal_invoices_router)
     app.include_router(agency_invoices.admin_invoices_router)
     app.include_router(agency_invoices.admin_agency_invoicing_router)
+    app.include_router(admin_payouts_router)  # 0090: shadow payout batches
+    app.include_router(ledger_settlements.router)
+    app.include_router(ledger_settlement_sync.router)
+    app.include_router(ledger_fee_rates.router)
     app.include_router(uploads.router)
     app.include_router(soundboard.hypersounds_router)
     app.include_router(payments.checkout_router)
@@ -339,6 +361,11 @@ def create_app() -> FastAPI:
     app.include_router(kyc.enforcement_router)
     # Before any route reads or parses a body (run-6 NV6-3); inside CORS, so a 413 still carries its headers.
     app.add_middleware(BodyLimit)
+    # Before the body is read, inside CORS (a browser can read the 429): the connection pool and the request limits.
+    app.add_middleware(RequestLimits, enabled=settings.request_limits_enabled,
+                       session_cookie=settings.session_cookie_name, agency_cookie=settings.agency_session_cookie_name)
+    # Outside RequestLimits, which answers its 429 itself: private answers are never cached, whoever made them (P-5).
+    app.add_middleware(NoStore)
     # Outermost: preflights are answered before routing, every response gets CORS headers.
     app.add_middleware(CorsMiddleware, allowed_origins=settings.session_tier | settings.admin_tier,
                        admin_origins=settings.admin_tier, public_origins=settings.donor_tier | settings.overlay_tier,

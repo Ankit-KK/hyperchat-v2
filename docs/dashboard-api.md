@@ -10,11 +10,14 @@ repository, service) and `backend/app/routers/dashboard.py`.
 - **Authorization:** every creator route uses `require_streamer_access` (Phase 3): the owner
   (`streamers.user_id`), a linked account (`users.streamer_id`) or an admin. A creator nobody has
   claimed is admin-only. `pending` and `rejected` creators keep their dashboard. `{streamer}` is the
-  creator's UUID or slug.
+  creator's UUID or slug. Every account except an admin also needs its records of the current legal documents
+  (migration 0091, `docs/legal-acceptance.md`): otherwise `403 {"error", "code": "legal_acceptance_required",
+  "outstanding": [...]}`.
 - **Scoping:** every query filters by the creator's id, so a donation or moderator id that belongs
   to another creator (or is not a UUID) is a 404 and nothing is changed.
 - **Caching:** every response under `/api/v1/dashboard/` and `/api/v1/me/terms` (success *and*
-  error) has `Cache-Control: no-store`. Other APIs are unaffected.
+  error) has `Cache-Control: no-store`. So has every other path under `/api/`
+  that does not set its own (`app/security/no_store.py`); only the public read routes are left alone.
 - **Format:** snake_case JSON with fixed field sets; request bodies reject unknown fields (422) and
   use strict JSON types (`"true"`, `1` or `"3"` are not booleans/integers).
 - **No side effects outside the database:** no Pusher, TTS/music/SFX, Telegram, Discord, OBS or
@@ -41,8 +44,10 @@ Creator paths are `/api/v1/dashboard/streamers/{streamer}/…`.
 | D-M3 | `POST …/moderators` | 201 `Moderator` | 409 duplicate, 422 |
 | D-M4 | `DELETE …/moderators/{moderator_id}` | 200 `{result, moderator}` | 404 |
 | D-M7 | `PATCH …/moderators/{moderator_id}` | 200 `{result, changed, moderator}` | 403 CSRF, 404, 409 removed, 422 |
-| D-R7 | `GET /api/v1/me/terms` | 200 `{current_version, accepted, is_admin}` | 401 |
-| D-M5 | `POST /api/v1/me/terms/accept` | 200 `{accepted, current_version}` | 403 CSRF, 409 version, 422 |
+| D-R9 | `GET …/agency` | 200 `{partnership}`, null without an agency; otherwise `{agency_name, status, accepted_at, terminated_at}` | 401, 403, 404 |
+| D-R7 | `GET /api/v1/me/terms` | 200 `{is_admin, complete, documents}` | 401, 503 |
+| D-M5 | `POST /api/v1/me/terms/accept` | 200 `{is_admin, complete, documents}` | 401, 403 CSRF, 404, 409, 422, 503 |
+| D-M5b | `POST /api/v1/me/terms/acknowledge` | 200 `{is_admin, complete, documents}` | 401, 403 CSRF, 404, 409, 422, 503 |
 
 Errors use `{"error": "..."}` (FastAPI's `{"detail": [...]}` for 422): 401 `Not signed in`;
 403 `Forbidden`, `This creator account is not claimed yet`, `Request origin not allowed`,
@@ -304,14 +309,9 @@ Moderators are Telegram/Discord identities used by the bots (Phase 11, [`bots.md
 - Additions, removals and permission changes are logged (`moderator_added`, `moderator_removed`,
   `moderator_permissions_changed` with the changed field names).
 
-## G5 terms
-The current version is a server constant, `2026-07-03` (legacy `src/config/terms.ts`).
-- **D-R7:** `{current_version, accepted, is_admin}`; admins are always `accepted` (legacy bypass).
-  Only an acceptance of the current version counts.
-- **D-M5** `{"version": "2026-07-03"}`: any other version is
-  `409 {"error": "Terms version is not current"}`; repeat calls keep one row
-  (`ON CONFLICT DO NOTHING`); the `User-Agent` header (≤ 500 characters) is stored, as legacy did.
-- The gate stays client-side (A9): no other endpoint checks acceptance.
+## G5 legal documents
+The documents and their versions live in the database registry (migration 0091); see `docs/legal-acceptance.md` for the
+request and response shapes, the error codes and the gate. The version is never a code constant.
 
 ## Never returned
 Owner/user ids and emails, password or session data, CSRF tokens, `rejection_reason`, Razorpay key

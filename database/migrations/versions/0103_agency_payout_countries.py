@@ -2,8 +2,8 @@
 from launch, payouts enabled by country after verification", §5.3 currency-specific precision, never INR-assumed).
 Fail-closed: NO COUNTRY IS ENABLED, so no agency can be verified (F2) or paid (F4).
 
-Revision ID: 9001  (placeholder, number at merge)
-Revises: 0082 (the Partner head)
+Revision ID: 0103
+Revises: 0102
 
 * agency_currency_precision: the currencies agency money may use and their minor-unit digits (0..3). Seeded with the
   two-decimal currencies V2 already handles (app/payments/stripe.py TWO_DECIMAL). A threshold or an invoice in any other
@@ -27,8 +27,8 @@ import pathlib
 
 from alembic import op
 
-revision = "9001"
-down_revision = "0082"
+revision = "0103"
+down_revision = "0102"
 branch_labels = None
 depends_on = None
 
@@ -36,15 +36,16 @@ DEFINER = "SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
 
 
 def _load(name: str):
-    path = pathlib.Path(__file__).with_name(name)
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9001", path)
+    path = pathlib.Path(__file__).parent / name
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{path.stem}_for_0103", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-RUNTIME = _load("0079_agency_password_reset.py").RUNTIME  # every runtime role, the invoice scanner (0077) too
-EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))
+_ROLES = _load("../runtime_roles.py")  # the one list of database roles (L-R1)
+RUNTIME = _ROLES.ALL_RUNTIME  # every runtime role
+EVERYONE = _ROLES.everyone()
 SEED = ("AED", "AUD", "CAD", "EUR", "GBP", "INR", "PHP", "USD")  # app.payments.stripe.TWO_DECIMAL, all 2 digits
 TABLES = ("agency_currency_precision", "agency_payout_countries")
 AVAILABILITY = "public.agency_payout_availability(uuid)"
@@ -131,7 +132,7 @@ SELF_CHECK_SQL = f"""
             END LOOP;
         END LOOP;
         IF cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '9001 stopped: unexpected privileges: %', array_to_string(bad, '; ');
+            RAISE EXCEPTION '0103 stopped: unexpected privileges: %', array_to_string(bad, '; ');
         END IF;
     END $$
 """
@@ -172,7 +173,7 @@ def downgrade() -> None:
                  + (SELECT count(*) FROM public.agency_currency_precision
                     WHERE currency NOT IN ({_Q(SEED)}) OR minor_digits <> 2) INTO n;
             IF n > 0 THEN
-                RAISE EXCEPTION 'downgrade of 9001 stopped: % country or currency row(s) (nothing was changed); '
+                RAISE EXCEPTION 'downgrade of 0103 stopped: % country or currency row(s) (nothing was changed); '
                                 'the operational rollback is a restore', n;
             END IF;
         END $$

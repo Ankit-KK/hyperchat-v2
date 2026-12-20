@@ -24,7 +24,15 @@ exists.
   the programme is closed until the operator configures the owner's terms.
 - One open or approved application per address. A repeat gets the same `201 {"status": "received"}` and stores
   nothing. A rejected applicant may apply again; the new application is a new row and the old one keeps its history.
-- The form creates no account, no agency and sends no email.
+- The form creates no account and no agency.
+- **Emails** (template `agency-application-status`, category `onboarding`). After every accepted form the address is
+  told the status of its newest application, at most 3 times an hour. So a repeat gets the current status by email,
+  while the answer on the site stays the same for everyone. An approval or a rejection sends one more. The email never
+  gives the rejection reason, the organisation's name or anything another application or agency could be guessed from.
+  All are sent after the response: a failed one is logged (`agency_application_notice_failed`) and not retried.
+  **Unconfirmed addresses** (owner decision Q-59, 2026-12-15): the form may email an address nobody has confirmed yet,
+  for these transactional application emails only, never marketing, and only with the limits above: the Origin check, 5
+  forms per hour per client address and 3 emails per hour per email address.
 
 Admin review (admin session and CSRF, admin tier):
 
@@ -183,6 +191,19 @@ Review stages are not visible: an ambiguous match waiting for an admin and a cle
 `pending`, and a refusal is `closed`, so the agency learns nothing about another person. No creator name, KYC detail,
 donation or money figure appears (CR-20); commission figures come with the ledger lane.
 
+## The creator's view
+
+`GET /api/v1/dashboard/streamers/{streamer}/agency` (the creator's owner, a linked account or an administrator, as every
+creator route) returns that creator's own partnership, or `null` when it did not join through an agency:
+
+- `agency_name`;
+- `status`: `pending`, `active`, `closed` (refused) or `terminated`. Review stages are one `pending`, as for the agency;
+- `accepted_at`: when the creator accepted the partnership agreement;
+- `terminated_at`: when an administrator ended the partnership.
+
+It never shows a commission figure, the cause of a refusal or termination, a match result, another creator or anything
+about the agency beyond its name. It is read only: a termination request is not built (11.16).
+
 ## Commission rates (migration 0068, fail-closed)
 
 An admin sets the negotiated commission rate of one affiliation (one agency, one creator):
@@ -307,7 +328,7 @@ payment record and no payout instruction (OD-P7). `approved` is a reviewed claim
   `POST /api/v1/admin/agency-invoices/{id}/decision` `{action: review | approve | reject | invalidate, reason}`.
   `submitted -> under_review -> approved -> invalidated`; `submitted | under_review -> rejected`. Rejection and
   invalidation need a reason and release the reservation exactly once; a guard trigger allows only these transitions
-  and never changes an invoice's amount, currency or document. `GET /api/v1/admin/agency-invoices?state=` lists them;
+  and never changes an invoice's amount, currency or document. `GET /api/v1/admin/agency-invoices?state=&limit=&offset=` lists them with the total;
   `GET /api/v1/admin/agency-invoices/negative-balances` lists agencies a reversal took below zero (computed on read, not a stored flag).
 - **Documents**: a separate private store (`HYPERCHAT_INVOICE_STORE_BUCKET`, `..._ACCESS_KEY_ID`,
   `..._SECRET_ACCESS_KEY`; its own bucket, never the public media bucket, through the `ObjectStore` interface only).
@@ -328,7 +349,7 @@ Placeholders for open decisions (each refuses, never guesses):
 | OD-P7: partial payments (and payment itself) | not built: no `paid` state |
 
 
-## International agencies (migration 9001, fail-closed: no country enabled)
+## International agencies (migration 0103, fail-closed: no country enabled)
 
 PDP v2.0: global applications and dashboards from launch; agency payouts are enabled **country by country** after
 verification; money is never INR-assumed.

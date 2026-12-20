@@ -132,7 +132,7 @@ def clean_key(agency_id: str, document_id: str) -> str:
 
 
 async def _known_currency(cur, currency: str) -> bool:
-    """9001: agency money uses only the currencies with a recorded precision (a trigger refuses any other)."""
+    """0103: agency money uses only the currencies with a recorded precision (a trigger refuses any other)."""
     await cur.execute("SELECT 1 FROM public.agency_currency_precision WHERE currency = %s", (currency,))
     return await cur.fetchone() is not None
 
@@ -321,12 +321,16 @@ async def set_invoice_threshold(agency_id: str, body: ThresholdIn, request: Requ
 @admin_invoices_router.get("")
 async def admin_list_invoices(request: Request, current: CurrentUser = Depends(require_admin),
                               state: Literal["submitted", "under_review", "approved", "rejected", "invalidated",
-                                             "all"] = Query("submitted")) -> dict:
+                                             "all"] = Query("submitted"),
+                              limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000)) -> dict:
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT count(*) AS n FROM public.agency_invoices WHERE %s = 'all' OR state = %s",
+                          (state, state))
+        total = (await cur.fetchone())["n"]
         await cur.execute(f"SELECT {_INVOICE_COLUMNS}, agency_id::text, legal_name, tax_id, billing_address, "
                           f"{_LATEST_SCAN} AS scan FROM public.agency_invoices i WHERE %s = 'all' OR state = %s "
-                          "ORDER BY created_at DESC LIMIT 500", (state, state))
-        return {"invoices": [_iso(r) for r in await cur.fetchall()]}
+                          "ORDER BY created_at DESC, i.id LIMIT %s OFFSET %s", (state, state, limit, offset))
+        return {"total": total, "limit": limit, "offset": offset, "invoices": [_iso(r) for r in await cur.fetchall()]}
 
 
 @admin_invoices_router.get("/negative-balances")

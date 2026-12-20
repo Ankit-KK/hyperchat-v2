@@ -44,6 +44,16 @@ def test_the_valid_cloudflare_path_gives_the_viewer_and_the_country(kind):
     assert run(via(country="IN"))[1:] == ("IN", ("razorpay",))
 
 
+def test_the_hops_nginx_sends_with_and_without_the_cloudflare_snippet():
+    """deploy/nginx: X-Forwarded-For is "<client's own>, <address after any rewrite>, <TCP peer>"."""
+    cf = [("cf-connecting-ip", VIEWER), ("cf-ipcountry", "US")]
+    proxied = [("x-forwarded-for", f"{VIEWER}, {VIEWER}, {EDGE}"), *cf]  # Cloudflare sends the viewer, nginx restores it
+    assert run(proxied)[:2] == ((VIEWER, 0), "US")
+    direct = [("x-forwarded-for", f"{EDGE}, 198.51.100.4, 198.51.100.4"), *cf]  # claims an edge and both headers
+    assert run(direct)[:2] == run(direct, gate=False)[:2] == (("198.51.100.4", 0), None)
+    assert run(proxied, gate=False)[1] is None
+
+
 def test_gate_off_ignores_every_cloudflare_header():
     assert run(via(), gate=False) == ((EDGE, 0), None, ("razorpay",))
     assert Settings(_env_file=None).cloudflare_trust_enabled is False  # off by default

@@ -481,6 +481,50 @@
         "title": "AgencyLoginIn",
         "type": "object"
       },
+      "AgencyPartnership": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted_at": {
+            "format": "date-time",
+            "title": "Accepted At",
+            "type": "string"
+          },
+          "agency_name": {
+            "title": "Agency Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "active",
+              "closed",
+              "terminated"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "terminated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminated At"
+          }
+        },
+        "required": [
+          "agency_name",
+          "status",
+          "accepted_at",
+          "terminated_at"
+        ],
+        "title": "AgencyPartnership",
+        "type": "object"
+      },
       "AgencyReinstateIn": {
         "additionalProperties": false,
         "properties": {
@@ -649,6 +693,21 @@
         "title": "ApplicationReject",
         "type": "object"
       },
+      "ApproveIn": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest"
+        ],
+        "title": "ApproveIn",
+        "type": "object"
+      },
       "AssertionOptionsIn": {
         "additionalProperties": false,
         "properties": {
@@ -707,6 +766,156 @@
           "audio_key"
         ],
         "title": "AudioReplace",
+        "type": "object"
+      },
+      "AuditEvent": {
+        "additionalProperties": false,
+        "description": "The fixed field list of the audit log: an extra column fails the request instead of reaching the answer.",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "actor_type": {
+            "enum": [
+              "account",
+              "agency",
+              "moderator",
+              "operator",
+              "automatic",
+              "unknown"
+            ],
+            "title": "Actor Type",
+            "type": "string"
+          },
+          "area": {
+            "enum": [
+              "creators",
+              "applications",
+              "kyc",
+              "moderation",
+              "agencies",
+              "payments"
+            ],
+            "title": "Area",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "from_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Status"
+          },
+          "has_note": {
+            "title": "Has Note",
+            "type": "boolean"
+          },
+          "subject_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject Id"
+          },
+          "subject_type": {
+            "title": "Subject Type",
+            "type": "string"
+          },
+          "to_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Status"
+          }
+        },
+        "required": [
+          "created_at",
+          "area",
+          "action",
+          "actor_type",
+          "actor_id",
+          "subject_type",
+          "subject_id",
+          "from_status",
+          "to_status",
+          "has_note"
+        ],
+        "title": "AuditEvent",
+        "type": "object"
+      },
+      "AuditPage": {
+        "properties": {
+          "date_from": {
+            "format": "date-time",
+            "title": "Date From",
+            "type": "string"
+          },
+          "date_to": {
+            "format": "date-time",
+            "title": "Date To",
+            "type": "string"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "date_from",
+          "date_to",
+          "events"
+        ],
+        "title": "AuditPage",
         "type": "object"
       },
       "BannedDonor": {
@@ -1077,6 +1286,16 @@
             "title": "Name",
             "type": "string"
           },
+          "viewer_terms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViewerTermsConfirmation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "voice_message_url": {
             "anyOf": [
               {
@@ -1146,6 +1365,26 @@
           "razorpay_signature"
         ],
         "title": "ConfirmRequest",
+        "type": "object"
+      },
+      "CreatorAgency": {
+        "additionalProperties": false,
+        "properties": {
+          "partnership": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgencyPartnership"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "partnership"
+        ],
+        "title": "CreatorAgency",
         "type": "object"
       },
       "CreatorCreate": {
@@ -2001,6 +2240,42 @@
         "title": "EmailVerifyIn",
         "type": "object"
       },
+      "FeeRateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "effective_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective From"
+          },
+          "fee_bp": {
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Fee Bp",
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 10,
+            "pattern": "^[^\\x00-\\x1f]+$",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fee_bp",
+          "reason"
+        ],
+        "title": "FeeRateIn",
+        "type": "object"
+      },
       "Goal": {
         "additionalProperties": false,
         "properties": {
@@ -2344,6 +2619,97 @@
           "partner_slug"
         ],
         "title": "KeyCreate",
+        "type": "object"
+      },
+      "LegalDocument": {
+        "additionalProperties": false,
+        "description": "One kind of document for creators and its current version (None: no version is effective yet).",
+        "properties": {
+          "action": {
+            "enum": [
+              "accepted",
+              "acknowledged"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "document_key": {
+            "title": "Document Key",
+            "type": "string"
+          },
+          "effective_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective At"
+          },
+          "public_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Path"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "satisfied": {
+            "title": "Satisfied",
+            "type": "boolean"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "document_key",
+          "action",
+          "version",
+          "sha256",
+          "public_path",
+          "published_at",
+          "effective_at",
+          "satisfied"
+        ],
+        "title": "LegalDocument",
         "type": "object"
       },
       "LoginIn": {
@@ -2921,6 +3287,25 @@
         "title": "Pricing",
         "type": "object"
       },
+      "PrivacyNotice": {
+        "additionalProperties": false,
+        "properties": {
+          "public_path": {
+            "title": "Public Path",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "public_path"
+        ],
+        "title": "PrivacyNotice",
+        "type": "object"
+      },
       "PublicConfig": {
         "additionalProperties": false,
         "properties": {
@@ -3493,6 +3878,22 @@
           "reference"
         ],
         "title": "RefundConfirmation",
+        "type": "object"
+      },
+      "RejectIn": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "RejectIn",
         "type": "object"
       },
       "ResetIn": {
@@ -4494,6 +4895,24 @@
         "title": "Swapped",
         "type": "object"
       },
+      "SyncRequest": {
+        "properties": {
+          "provider": {
+            "enum": [
+              "razorpay",
+              "stripe",
+              "all"
+            ],
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "title": "SyncRequest",
+        "type": "object"
+      },
       "TerminationIn": {
         "additionalProperties": false,
         "properties": {
@@ -4541,23 +4960,34 @@
         "title": "TermsAccept",
         "type": "object"
       },
-      "TermsAccepted": {
+      "TermsRecord": {
         "additionalProperties": false,
+        "description": "Body of POST /api/v1/me/terms/accept and /acknowledge: exactly the version and hash the account was shown.",
         "properties": {
-          "accepted": {
-            "title": "Accepted",
-            "type": "boolean"
+          "document_key": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Document Key",
+            "type": "string"
           },
-          "current_version": {
-            "title": "Current Version",
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Version",
             "type": "string"
           }
         },
         "required": [
-          "accepted",
-          "current_version"
+          "document_key",
+          "version",
+          "sha256"
         ],
-        "title": "TermsAccepted",
+        "title": "TermsRecord",
         "type": "object"
       },
       "ThresholdIn": {
@@ -4784,6 +5214,95 @@
         "title": "VerifyIn",
         "type": "object"
       },
+      "ViewerTermsConfirmation": {
+        "additionalProperties": false,
+        "description": "Checkout body field: exactly the version and hash the donor was shown and confirmed.",
+        "properties": {
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "sha256"
+        ],
+        "title": "ViewerTermsConfirmation",
+        "type": "object"
+      },
+      "ViewerTermsDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "effective_at": {
+            "format": "date-time",
+            "title": "Effective At",
+            "type": "string"
+          },
+          "public_path": {
+            "title": "Public Path",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "sha256",
+          "public_path",
+          "effective_at"
+        ],
+        "title": "ViewerTermsDocument",
+        "type": "object"
+      },
+      "ViewerTermsStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "privacy_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrivacyNotice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "viewer_terms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViewerTermsDocument"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "required",
+          "viewer_terms",
+          "privacy_policy"
+        ],
+        "title": "ViewerTermsStatus",
+        "type": "object"
+      },
       "VoiceTier-Input": {
         "additionalProperties": false,
         "properties": {
@@ -4825,13 +5344,16 @@
       "app__dashboard__models__TermsStatus": {
         "additionalProperties": false,
         "properties": {
-          "accepted": {
-            "title": "Accepted",
+          "complete": {
+            "title": "Complete",
             "type": "boolean"
           },
-          "current_version": {
-            "title": "Current Version",
-            "type": "string"
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/LegalDocument"
+            },
+            "title": "Documents",
+            "type": "array"
           },
           "is_admin": {
             "title": "Is Admin",
@@ -4839,9 +5361,9 @@
           }
         },
         "required": [
-          "current_version",
-          "accepted",
-          "is_admin"
+          "is_admin",
+          "complete",
+          "documents"
         ],
         "title": "TermsStatus",
         "type": "object"
@@ -5943,6 +6465,30 @@
               "title": "State",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -6564,6 +7110,173 @@
           }
         },
         "summary": "Reopen Application",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/audit": {
+      "get": {
+        "description": "Recorded changes, newest first (docs/admin-audit-log.md): from `date_from` up to, not including, `date_to`\n(naive dates are UTC). Default: the last 30 days; at most a year. `subject_id` is a creator, account, application,\naffiliation, invoice or agency id (an agency: everything recorded under it). No text search, and notes are never\nreturned, only whether one exists.",
+        "operationId": "audit_api_v1_admin_audit_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "area",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "creators",
+                    "applications",
+                    "kyc",
+                    "moderation",
+                    "agencies",
+                    "payments"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Area"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z_]{1,64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "subject_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Audit",
         "tags": [
           "admin"
         ]
@@ -7282,6 +7995,18 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -7628,6 +8353,655 @@
         "summary": "Resolve Identity Match",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates": {
+      "get": {
+        "description": "A creator's platform fee history (0102), newest start first, with the default fee and the one in force now, in\nbasis points. Each rate: the administrator's id, the reason, the fee before it, and whether a passkey approval is\nrecorded (rates set before 0102 may have none).",
+        "operationId": "creator_fee_rates_api_v1_admin_ledger_creators__streamer_id__fee_rates_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer_id",
+            "required": true,
+            "schema": {
+              "title": "Streamer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Creator Fee Rates Api V1 Admin Ledger Creators  Streamer Id  Fee Rates Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Fee Rates",
+        "tags": [
+          "ledger"
+        ]
+      },
+      "post": {
+        "description": "Set a creator's platform fee from now or a future time (at most 366 days ahead). Needs a passkey grant for\nexactly this creator, fee, time and reason, even while step-up enforcement is draft.",
+        "operationId": "set_fee_rate_api_v1_admin_ledger_creators__streamer_id__fee_rates_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer_id",
+            "required": true,
+            "schema": {
+              "title": "Streamer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeeRateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Fee Rate Api V1 Admin Ledger Creators  Streamer Id  Fee Rates Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Fee Rate",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/creators/{streamer_id}/summary": {
+      "get": {
+        "description": "A creator's shadow ledger balance BEFORE payout blocks and exclusions (as of now), their ledger totals per kind\nand component in INR paise, and what would still stop a payout of that balance: the payout blocks in force (scope,\nreason, count; no payment id), the batch exclusion (account_missing, account_unverified, fx_unreconciled,\npayout_gate_closed, payout_block or null; the first that applies) and the payout gate per provider (while none is\nok, the whole batch is refused).",
+        "operationId": "creator_summary_api_v1_admin_ledger_creators__streamer_id__summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer_id",
+            "required": true,
+            "schema": {
+              "title": "Streamer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Creator Summary Api V1 Admin Ledger Creators  Streamer Id  Summary Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Summary",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/entries": {
+      "get": {
+        "description": "Ledger entries, newest first, filtered by creator, kind and posting date (naive dates are UTC).",
+        "operationId": "entries_api_v1_admin_ledger_entries_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "streamer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Streamer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "gross_recognized",
+                    "platform_allocation",
+                    "creator_entitlement",
+                    "tds_withheld",
+                    "agency_commission_accrued",
+                    "component_reversal",
+                    "fx_settlement_adjustment"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Entries Api V1 Admin Ledger Entries Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Entries",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/fx": {
+      "get": {
+        "description": "The provisional FX records (0083), unsettled ones first, with the unsettled count and INR total (L-FX-1).",
+        "operationId": "fx_records_api_v1_admin_ledger_fx_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "streamer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Streamer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Fx Records Api V1 Admin Ledger Fx Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fx Records",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/batches": {
+      "get": {
+        "description": "The stored batches (newest first, at most 1000): the owner compares their SHA-256s with the custody store.",
+        "operationId": "settlement_batches_api_v1_admin_ledger_settlements_batches_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Settlement Batches",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/import": {
+      "post": {
+        "operationId": "import_settlement_api_v1_admin_ledger_settlements_import_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "razorpay",
+                "stripe"
+              ],
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "amount_unit",
+            "required": true,
+            "schema": {
+              "enum": [
+                "minor",
+                "major"
+              ],
+              "title": "Amount Unit",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_sha256",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Sha256"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dry_run",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Dry Run",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Settlement",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/receipts": {
+      "get": {
+        "operationId": "settlement_receipts_api_v1_admin_ledger_settlements_receipts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Settlement Receipts",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/reconciliations": {
+      "get": {
+        "description": "Provider-reported net against the receipts. basis `line_sum` is only as complete as what was imported.",
+        "operationId": "settlement_reconciliations_api_v1_admin_ledger_settlements_reconciliations_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "razorpay",
+                    "stripe"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Provider"
+            }
+          },
+          {
+            "in": "query",
+            "name": "open_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Open Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Settlement Reconciliations",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/sync": {
+      "get": {
+        "operationId": "sync_status_api_v1_admin_ledger_settlements_sync_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "razorpay",
+                    "stripe"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Provider"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Status",
+        "tags": [
+          "ledger"
+        ]
+      },
+      "post": {
+        "operationId": "request_sync_api_v1_admin_ledger_settlements_sync_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Sync",
+        "tags": [
+          "ledger"
         ]
       }
     },
@@ -8049,6 +9423,85 @@
         ]
       }
     },
+    "/api/v1/admin/payments/refund-queue": {
+      "get": {
+        "description": "B5 (OD-A3 a): refunds queued for duplicate captures, oldest first. Default `open`: queued, operator_confirmed\n(asked of the partner, no signed refund yet: it stays listed, with evidence_overdue after 7 days) and\nrefund_partial. Confirm one with POST .../{payment_id}/confirm.",
+        "operationId": "refund_queue_api_v1_admin_payments_refund_queue_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "queued",
+                "operator_confirmed",
+                "refund_partial",
+                "refunded",
+                "resolved",
+                "all"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Refund Queue Api V1 Admin Payments Refund Queue Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refund Queue",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/payments/refund-queue/{payment_id}/confirm": {
       "post": {
         "description": "OD-A3 (a): an operator confirms a queued refund (a duplicate capture on a paid donation intent) was made\n(Razorpay) or asked of the partner (Stripe, P-5). Admin + CSRF; one append-only row recording who, when, why and\nthe reference. Moves the payment to operator_confirmed only: 'refunded' needs signed refund evidence. Never refunds.",
@@ -8101,6 +9554,309 @@
         "summary": "Confirm Queued Refund",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/payouts/batches": {
+      "get": {
+        "operationId": "list_batches_api_v1_admin_payouts_batches_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Batches Api V1 Admin Payouts Batches Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Batches",
+        "tags": [
+          "payouts"
+        ]
+      }
+    },
+    "/api/v1/admin/payouts/batches/{batch_id}": {
+      "get": {
+        "description": "The batch and its lines: creator, amount and account last4 only (no bank details).",
+        "operationId": "get_batch_api_v1_admin_payouts_batches__batch_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Batch Api V1 Admin Payouts Batches  Batch Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Batch",
+        "tags": [
+          "payouts"
+        ]
+      }
+    },
+    "/api/v1/admin/payouts/batches/{batch_id}/approve": {
+      "post": {
+        "description": "Step-up payout.batch.approve on payout-batch:{id} with {digest}: the line digest the admin reviewed.",
+        "operationId": "approve_batch_api_v1_admin_payouts_batches__batch_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Approve Batch Api V1 Admin Payouts Batches  Batch Id  Approve Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Batch",
+        "tags": [
+          "payouts"
+        ]
+      }
+    },
+    "/api/v1/admin/payouts/batches/{batch_id}/export": {
+      "post": {
+        "description": "Step-up payout.batch.export on payout-batch:{id} with {}: the NEUTRAL CSV export of a manifested batch, EXPORT\nONLY (nothing is paid, executed or sent anywhere). One export per batch; the first call records it, a later call\ndelivers the identical stored bytes again. Every delivery needs its own fresh grant and is audited. The bytes\nexist only in this response: there is no GET for them. Owner account only.",
+        "operationId": "export_batch_api_v1_admin_payouts_batches__batch_id__export_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Batch",
+        "tags": [
+          "payouts"
+        ]
+      }
+    },
+    "/api/v1/admin/payouts/batches/{batch_id}/manifest": {
+      "get": {
+        "description": "The stored bytes, unchanged, so the file's SHA-256 is the recorded one.",
+        "operationId": "download_manifest_api_v1_admin_payouts_batches__batch_id__manifest_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Manifest",
+        "tags": [
+          "payouts"
+        ]
+      },
+      "post": {
+        "description": "Step-up payout.manifest.export on payout-batch:{id} with {}: renders and records the shadow manifest.",
+        "operationId": "build_manifest_api_v1_admin_payouts_batches__batch_id__manifest_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Build Manifest Api V1 Admin Payouts Batches  Batch Id  Manifest Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Build Manifest",
+        "tags": [
+          "payouts"
+        ]
+      }
+    },
+    "/api/v1/admin/payouts/batches/{batch_id}/reject": {
+      "post": {
+        "description": "Step-up payout.batch.reject on payout-batch:{id} with {reason}. Voids every instruction of the batch.",
+        "operationId": "reject_batch_api_v1_admin_payouts_batches__batch_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reject Batch Api V1 Admin Payouts Batches  Batch Id  Reject Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Batch",
+        "tags": [
+          "payouts"
         ]
       }
     },
@@ -9835,6 +11591,49 @@
         "summary": "Session",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/v1/dashboard/streamers/{streamer}/agency": {
+      "get": {
+        "description": "The creator's own agency and the partnership's status and dates; never a commission figure or a reason.",
+        "operationId": "creator_agency_api_v1_dashboard_streamers__streamer__agency_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorAgency"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Agency",
+        "tags": [
+          "dashboard"
         ]
       }
     },
@@ -11719,12 +13518,13 @@
     },
     "/api/v1/me/terms/accept": {
       "post": {
+        "description": "Terms (action 'accepted'): the account's own explicit acceptance of the version and hash it was shown.",
         "operationId": "accept_terms_api_v1_me_terms_accept_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TermsAccept"
+                "$ref": "#/components/schemas/TermsRecord"
               }
             }
           },
@@ -11735,7 +13535,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TermsAccepted"
+                  "$ref": "#/components/schemas/app__dashboard__models__TermsStatus"
                 }
               }
             },
@@ -11753,6 +13553,48 @@
           }
         },
         "summary": "Accept Terms",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/api/v1/me/terms/acknowledge": {
+      "post": {
+        "description": "Notices (Privacy Policy, Refund Policy; action 'acknowledged'): presented and reviewed. Never consent.",
+        "operationId": "acknowledge_notice_api_v1_me_terms_acknowledge_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TermsRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__dashboard__models__TermsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Acknowledge Notice",
         "tags": [
           "dashboard"
         ]
@@ -11797,6 +13639,26 @@
         "summary": "Showcase Metrics",
         "tags": [
           "public"
+        ]
+      }
+    },
+    "/api/v1/obs/alerts/current": {
+      "get": {
+        "description": "The token's creator's newest alert of the last 30 seconds as its realtime event, or null.",
+        "operationId": "current_alert_api_v1_obs_alerts_current_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Current Alert",
+        "tags": [
+          "obs"
         ]
       }
     },
@@ -12193,6 +14055,28 @@
           }
         },
         "summary": "Hypersounds",
+        "tags": [
+          "public"
+        ]
+      }
+    },
+    "/api/v1/public/legal/viewer-terms": {
+      "get": {
+        "description": "Migration 0092 (L-C): what the checkout page shows the donor and sends back (docs/legal-acceptance.md).",
+        "operationId": "viewer_terms_api_v1_public_legal_viewer_terms_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewerTermsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Viewer Terms",
         "tags": [
           "public"
         ]

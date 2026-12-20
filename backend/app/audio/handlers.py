@@ -1,7 +1,8 @@
 """Job handlers: donation_audio and voice_transcription.
 
 donation_audio (enqueued in the transaction that approves a paid donation). The donation is re-read when the
-job runs; a donation that is gone, unpaid, no longer approved or already has audio finishes as "skipped".
+job runs; a donation that is gone, unpaid, no longer approved, fully reversed (REQ-P1) or already has audio finishes
+as "skipped".
 Otherwise, in legacy order:
   1. hypersound            nothing to generate (the library sound plays)
   2. voice message         nothing to generate; the URL must be this creator's Phase 6 upload in this
@@ -148,6 +149,8 @@ class DonationAudioHandler:
             return Done({"outcome": "skipped", "reason": "donation_missing"})
         if d["payment_status"] != "success" or d["moderation_status"] not in ("approved", "auto_approved"):
             return Done({"outcome": "skipped", "reason": "not_approved"})
+        if d["fully_reversed"]:  # REQ-P1: it is never played, so no provider is paid for it
+            return Done({"outcome": "skipped", "reason": "reversed"})
         if d["tts_audio_url"]:
             return Done({"outcome": "skipped", "reason": "already_has_audio"})
         if d["hypersound_url"]:

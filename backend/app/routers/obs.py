@@ -4,6 +4,7 @@ OBS (OBS token: x-obs-token header, or ?token= for the Media Source URL; Origin 
   GET  /api/v1/obs/session        the player's start-up data (creator, Pusher config, poll interval)
   GET  /api/v1/obs/overlay-config overlay display settings of the TOKEN's creator (= settings-updated)
   GET  /api/v1/obs/leaderboard    {enabled, top_donor{name, total_amount_inr}|null} of the TOKEN's creator
+  GET  /api/v1/obs/alerts/current {alert: {event, data}|null}: the alert a just connected overlay may have missed
   POST /api/v1/obs/audio/claim    atomic queue pop -> 200 {donation_id, kind, audio_url, display} | 204 (Retry-After)
   POST /api/v1/obs/donations/{id}/picture  the alerts overlay: one signed donor picture of an alert playing now
   GET  /api/v1/obs/audio/next     the same claim for an OBS Media Source -> 302 to the audio file | 204 (P10-D8)
@@ -63,6 +64,13 @@ async def overlay_config(request: Request, caller: ObsCaller = Depends(require_o
 @obs_router.get("/leaderboard")
 async def leaderboard(request: Request, caller: ObsCaller = Depends(require_obs_token)):
     return JSONResponse(await _service(request).leaderboard(caller, request.app.state.security.obs_tokens),
+                        headers=NO_STORE)
+
+
+@obs_router.get("/alerts/current")
+async def current_alert(request: Request, caller: ObsCaller = Depends(require_obs_token)):
+    """The token's creator's newest alert of the last 30 seconds as its realtime event, or null."""
+    return JSONResponse(await _service(request).current_alert(caller, request.app.state.security.obs_tokens),
                         headers=NO_STORE)
 
 
