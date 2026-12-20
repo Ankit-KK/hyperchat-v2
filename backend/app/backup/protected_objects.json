@@ -64,6 +64,16 @@
    "from": "0001",
    "roles": []
   },
+  "public.agency_commission_eligibility_post(uuid)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_commission_eligibility_post_pending(integer,bigint)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger_poster"
+   ]
+  },
   "public.agency_commission_held(uuid)": {
    "from": "0001",
    "roles": []
@@ -139,11 +149,19 @@
    "from": "0001",
    "roles": []
   },
+  "public.agency_finance_switch_on(text)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.agency_for_cause_decisions_guard()": {
    "from": "0001",
    "roles": []
   },
   "public.agency_for_cause_holds_guard()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_funds_control_evidence(uuid)": {
    "from": "0001",
    "roles": []
   },
@@ -2056,6 +2074,30 @@
     "from": "0001",
     "roles": [
      "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "agency_finance_switches": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
      "hyperchat_readonly"
     ]
    },
@@ -6216,5 +6258,5 @@
    }
   }
  },
- "through": "0104"
+ "through": "0105"
 }
