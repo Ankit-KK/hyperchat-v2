@@ -99,6 +99,7 @@ EXPECTED_TABLES = {
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
     "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",  # 0101 (platform reserve)
+    "ledger_settlement_sync_switches", "ledger_settlement_sync_config_reports",  # 0131 (sync controls)
 }
 
 
@@ -969,7 +970,12 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0129 (creator fee read): EXECUTE hyperchat_app; test_0129 pins it
                 "ledger_admin_creator_fee(uuid,uuid)",
                 # 0130 (settlement lines read): EXECUTE hyperchat_app; test_0130 pins it
-                "ledger_admin_settlement_lines(uuid,text,text,integer,integer)")
+                "ledger_admin_settlement_lines(uuid,text,text,integer,integer)",
+                # 0131 (sync controls): readonly SELECT on the switch and configuration records, app's EXECUTE on the
+                # switch writer, hyperchat_settle's on the configuration report; the self-check and test_0131 pin them
+                "ledger_settlement_sync_switches", "ledger_settlement_sync_config_reports",
+                "ledger_settlement_sync_switch_set(text,boolean,text)",
+                "ledger_settlement_sync_config_report(text,boolean)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7947,4 +7953,61 @@ def test_0130_round_trip_adds_nullable_evidence_never_backfills_and_restores_009
                     conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER {t}_append_only")
         finally:  # a failed clean-up must not leave later tests on 0129
             command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0131: settlement sync controls ──
+def test_0131_round_trip_seeds_no_switch_restores_the_sync_bodies_and_refuses_while_records_exist(monkeypatch):
+    """0131 adds the switch and configuration tables (empty: off by default), two definers and the switch's step-up
+    action, and re-renders six sync definers (same signatures and ACLs; the overview re-created and re-granted). The
+    downgrade restores every body exactly and refuses while a switch row exists. (The behaviour:
+    backend/tests/payments/test_settlement_sync_controls_db.py.) Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    query = ("SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile "
+             "FROM pg_proc WHERE proname LIKE 'ledger_settlement_sync\\_%' AND pronamespace = 'public'::regnamespace")
+    tables = ("SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname IN "
+              "('ledger_settlement_sync_switches', 'ledger_settlement_sync_config_reports') ORDER BY relname")
+    action = ("SELECT pg_get_constraintdef(oid) LIKE '%ledger.settlement.sync.switch%' FROM pg_constraint "
+              "WHERE conname = 'stepup_challenges_action_check'")
+
+    def functions() -> dict:
+        with _owner() as conn:
+            return {r[0]: r[1:] for r in conn.execute(query)}
+    try:
+        command.downgrade(cfg, "0130")
+        before = functions()
+        with _owner() as conn:
+            assert conn.execute(tables).fetchall() == [] and conn.execute(action).fetchone()[0] is False
+        command.upgrade(cfg, "0131")
+        after = functions()
+        new = {"ledger_settlement_sync_switch_set", "ledger_settlement_sync_config_report"}
+        changed = {"ledger_settlement_sync_start", "ledger_settlement_sync_apply", "ledger_settlement_sync_report",
+                   "ledger_settlement_sync_request", "ledger_settlement_sync_check_stale",
+                   "ledger_settlement_sync_overview"}
+        assert set(after) == set(before) | new
+        assert {k for k in before if after[k] != before[k]} == changed
+        assert all(after[k][1:] == before[k][1:] for k in changed)  # body only: owner, ACL, config, definer, volatility
+        with _owner() as conn:
+            assert [r[0] for r in conn.execute(tables)] == ["ledger_settlement_sync_config_reports",
+                                                           "ledger_settlement_sync_switches"]
+            assert conn.execute("SELECT count(*) FROM public.ledger_settlement_sync_switches").fetchone()[0] == 0
+            assert conn.execute(action).fetchone()[0] is True
+            conn.execute("INSERT INTO public.ledger_settlement_sync_switches (provider, enabled, reason, changed_by, "
+                         "grant_id) VALUES ('razorpay', true, 'migtest0131 switch', gen_random_uuid(), gen_random_uuid())")
+        with pytest.raises(Exception, match="downgrade of 0131 refused"):
+            command.downgrade(cfg, "0130")
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.ledger_settlement_sync_switches DISABLE TRIGGER "
+                         "ledger_settlement_sync_switches_append_only")
+            conn.execute("DELETE FROM public.ledger_settlement_sync_switches WHERE reason = 'migtest0131 switch'")
+            conn.execute("ALTER TABLE public.ledger_settlement_sync_switches ENABLE TRIGGER "
+                         "ledger_settlement_sync_switches_append_only")
+        command.downgrade(cfg, "0130")
+        assert functions() == before
+        with _owner() as conn:
+            assert conn.execute(tables).fetchall() == [] and conn.execute(action).fetchone()[0] is False
+    finally:  # a failed clean-up must not leave later tests on 0130
+        command.upgrade(cfg, "head")
     assert _version() == HEAD

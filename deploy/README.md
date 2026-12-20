@@ -850,6 +850,9 @@ of these is separately approved by the owner (owner requirement 2026-12-14):
    Stripe restricted key too where Stripe offers it) to the production host's egress address only. No key is placed
    on the host before its allow-list is in force.
 4. **Deployment.** The install and enable steps below.
+5. **The owner's switch (migration 0131).** Each provider is off until the owner switches it on
+   (`POST /api/v1/admin/ledger/settlements/sync/switch`, the owner's account and passkey only). While it is off the
+   unit's pass answers `disabled` for that provider and reads nothing from it, whatever the env file holds.
 
 Operator steps (not run; each needs the go above it):
 
@@ -860,9 +863,12 @@ Operator steps (not run; each needs the go above it):
    `/etc/hyperchat-settle/settlement-sync.env` (0640 root:hyperchat-settle) from `deploy/settlement-sync.env.example`.
 3. Confirm the provider IP allow-lists are in force (gate 3); only then write the keys into the env file.
 4. Install the two units, run one pass by hand (`systemctl start hyperchat-settlement-sync.service`) and read its
-   journal and the admin status view (`GET /api/v1/admin/ledger/settlements/sync`); then enable the timer.
+   journal and the admin status view (`GET /api/v1/admin/ledger/settlements/sync`): with the switch off it prints
+   `disabled` and the view shows `credentials: present` for each key the unit holds. Then enable the timer.
+5. The owner switches a provider on (gate 5); the next pass syncs it.
 
-Rollback: disable the timer and stop the service; remove the keys from the env file and revoke them at the provider.
+Rollback: the owner switches the provider off (takes effect at the run's next settlement); disable the timer and stop
+the service; remove the keys from the env file and revoke them at the provider.
 The synced records are append-only evidence and stay.
 
 ## Running commands against a server

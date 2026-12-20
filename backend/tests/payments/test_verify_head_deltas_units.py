@@ -2159,3 +2159,38 @@ def test_the_evidence_head_re_pins_four_settlement_functions_and_adds_one_reader
     assert set(snap["definers"]) - set(before["definers"]) == {reader}
     assert all(snap[k] == before[k] for k in ("triggers", "runtime_rights", "roles"))
     assert found(at(EVIDENCE_HEAD), EVIDENCE_HEAD) == []
+
+
+CONTROLS_HEAD = "0131"  # settlement sync controls
+FIXTURE_CONTROLS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{CONTROLS_HEAD}.json")).read_text(
+    encoding="utf-8"))
+CONTROLS_TABLES = ("ledger_settlement_sync_switches", "ledger_settlement_sync_config_reports")
+
+
+def test_the_sync_controls_head_adds_the_switch_and_re_pins_the_sync_definers_only():
+    """Head 0131: two append-only tables (readonly SELECT, no runtime right), the owner's switch writer (EXECUTE
+    hyperchat_app) and the unit's configuration report (EXECUTE hyperchat_settle), both definers; start, apply, report,
+    request, stale check and overview get new bodies with their ACLs unchanged; nothing else changes."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(CONTROLS_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(CONTROLS_HEAD))
+    assert list(FIXTURE_CONTROLS["heads"]) == [CONTROLS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_CONTROLS["heads"][CONTROLS_HEAD]
+    assert snap == FIXTURE_CONTROLS["snapshots"][FIXTURE_CONTROLS["heads"][CONTROLS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, CONTROLS_HEAD) == FIXTURE_CONTROLS["behaviours"][
+        FIXTURE_CONTROLS["behaviour_heads"][CONTROLS_HEAD]]
+    new = {"ledger_settlement_sync_switch_set", "ledger_settlement_sync_config_report"}
+    changed = {"ledger_settlement_sync_start", "ledger_settlement_sync_apply", "ledger_settlement_sync_report",
+               "ledger_settlement_sync_request", "ledger_settlement_sync_check_stale", "ledger_settlement_sync_overview"}
+    for k in ("functions", "pins", "fn_acls"):
+        assert set(snap[k]) - set(before[k]) == new, k
+        assert {n for n in before[k] if snap[k][n] != before[k][n]} == (changed if k == "pins" else set()), k
+    assert (snap["fn_acls"]["ledger_settlement_sync_switch_set"],
+            snap["fn_acls"]["ledger_settlement_sync_config_report"]) == (["hyperchat_app"], ["hyperchat_settle"])
+    assert set(snap["definers"]) - set(before["definers"]) == new
+    triggers = {f"{t}.{t}_append_only{s}" for t in CONTROLS_TABLES for s in ("", "_truncate")}
+    assert set(snap["triggers"]) - set(before["triggers"]) == triggers
+    assert {n: v for n, v in snap["triggers"].items() if n not in triggers} == before["triggers"]
+    assert all(snap["runtime_rights"][t] == [] for t in CONTROLS_TABLES)
+    assert snap["roles"] == before["roles"]
+    assert found(at(CONTROLS_HEAD), CONTROLS_HEAD) == []

@@ -18,7 +18,7 @@ from tests.payments.settlement_sync_fakes import FakeProvider, load
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import _admin
 from tests.payments.test_ledger_settlement_db import _inr_donation, _line, _ref, importer  # noqa: F401
-from tests.payments.test_settlement_sync_db import _age_runs, _clean, _rows, _small_pages, _sync  # noqa: F401
+from tests.payments.test_settlement_sync_db import _age_runs, _clean, _rows, _small_pages, _switched_on, _sync  # noqa: F401
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (the fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]

@@ -1394,6 +1394,7 @@ _W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustm
 _BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",
                  "ledger_payout_batch_events", "ledger_payout_manifests")  # 0090
 _EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")  # 0097
+_SYNC_CONTROL_TABLES = ("ledger_settlement_sync_switches", "ledger_settlement_sync_config_reports")  # 0131
 _RESERVE_TABLES = ("ledger_platform_reserve_limits", "ledger_platform_reserve_movements")  # 0101
 _PAYOUT_EXPORT_PINS = {  # md5(prosrc), read on PG17 (CI is PG17 only); the replaced 0090 functions (every payout action
     # now takes the payout lock through ledger_payout_lock; the close applies 0084's blocks, LB-0090), the W4 check, the
@@ -2642,6 +2643,38 @@ HEAD_DELTAS = {
         definers=frozenset({"ledger_admin_settlement_lines"}),
         fn_acls={"ledger_admin_settlement_lines": frozenset({"hyperchat_app"}),
                  "ledger_settlement_discrepancies_list": frozenset({"hyperchat_app"})},  # re-created: re-granted, unchanged
+    ),
+    "0131": _delta(
+        "settlement sync controls (0131 on 0130; owner round 13, 2026-12-20): an authoritative per-provider switch, OFF "
+        "BY DEFAULT (no row is seeded). Two append-only owner-owned tables (the switch history and the sync unit's "
+        "credential reports; hyperchat_readonly SELECT only); ledger_settlement_sync_switch_set, EXECUTE hyperchat_app, "
+        "takes its actor from a required step-up grant and refuses anyone but the owner's named account (0090's "
+        "approval policy); ledger_settlement_sync_config_report, EXECUTE hyperchat_settle. The sync's start, apply and "
+        "report refuse a disabled provider, the manual request refuses one before any grant, the stale check counts "
+        "only an enabled provider, and the overview is re-created with the states as separate columns (same "
+        "signatures; overview re-granted to hyperchat_app). Nothing is enabled, read from a provider or paid.",
+        functions={"ledger_settlement_sync_switch_set": _fn("p_provider text, p_enabled boolean, p_reason text", "jsonb",
+                                                            "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_sync_config_report": _fn("p_provider text, p_credentials_present boolean", "jsonb",
+                                                               "plpgsql", _SPT_ONLY)},
+        pins={"ledger_settlement_sync_switch_set": "444090e0687a6feda9b861dc04aae655",  # md5(prosrc), PostgreSQL 17
+              "ledger_settlement_sync_config_report": "33375f40737967d6fdee4bf83a4ef34e",
+              "ledger_settlement_sync_start": "57f3b4d75a72f1192e8f58360b33ef1a",  # re-pinned
+              "ledger_settlement_sync_apply": "787284bf2924fd7080441fdb918b5a52",
+              "ledger_settlement_sync_report": "06645a94d6d31baf1e342a695db0c486",
+              "ledger_settlement_sync_request": "110a504d83d9d2cbf599d5f0765f4bc7",
+              "ledger_settlement_sync_check_stale": "04298d911fa7d52c2b12f4f8f7f3d461",
+              "ledger_settlement_sync_overview": "fc2586b13ee90ae250f65137fa7f8053"},
+        triggers={(t, f"{t}_append_only{suffix}"): ("ledger_entries_append_only", "BEFORE", level, frozenset(events))
+                  for t in _SYNC_CONTROL_TABLES
+                  for suffix, level, events in (("", "ROW", ("UPDATE", "DELETE")), ("_truncate", "STATEMENT", ("TRUNCATE",)))},
+        definers=frozenset({"ledger_settlement_sync_switch_set", "ledger_settlement_sync_config_report"}),
+        fn_acls={"ledger_settlement_sync_switch_set": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_sync_config_report": frozenset({"hyperchat_settle"}),
+                 "ledger_settlement_sync_overview": frozenset({"hyperchat_app"})},  # re-created: re-granted, unchanged
+        relations={t: {"data": False} for t in _SYNC_CONTROL_TABLES},
+        table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _SYNC_CONTROL_TABLES},
+        runtime_rights={t: frozenset() for t in _SYNC_CONTROL_TABLES},
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
