@@ -141,3 +141,24 @@ Until then those payments read as unsettled and every payout stays blocked (L-FX
 ## Checker
 `python -m app.ledger.check` (version L1.4) adds **L8**: every match that names a ledger entry names the real
 `gross_recognized` entry of its donation, for the line's provider and payment id. Findings are match ids.
+
+## Platform reserve (migration 0101): records only
+What HyperChat sets aside of its own money: how much was added, released or corrected, why, on what evidence and on
+whose approval. Nothing is paid or moved, and no creator, agency or payout figure reads it. INR paise.
+
+There is no route or screen. Only the schema owner may write, with psql, in a normal (READ COMMITTED) transaction:
+
+- **First the limits:** `SELECT public.ledger_platform_reserve_limits_set(min, max, max_movement, NULL, 'reason');`
+  `NULL` means from now; a later date is accepted, a past one is not. The table ships empty, and every movement is
+  refused (`limits_unset`) until a row is in force.
+- **Then a movement:** `SELECT * FROM public.ledger_platform_reserve_record('fund', 500000, 'reason', 'evidence
+  reference', 'the evidence file SHA-256', 'approval reference');` `fund` is positive, `release` negative, `adjust`
+  either.
+- **One approval, one movement.** The same approval with the same values answers `already_recorded`; with any different
+  value `approval_conflict`. Nothing is written in either case. One evidence file may support several approvals.
+- Other refusals: `over_movement_limit`, `insufficient` (the balance would fall below zero), `above_max`,
+  `bad_request`. Falling below the minimum is allowed and shown.
+- **The position:** `SELECT * FROM public.ledger_platform_reserve_position(now());` gives the balance, the limits in
+  force, `o_below_min` and the totals per kind. `hyperchat_readonly` may read both tables.
+
+Rows are append-only, for the owner too: correct a mistake with an `adjust` movement and its own approval.
