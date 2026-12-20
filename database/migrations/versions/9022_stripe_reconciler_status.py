@@ -1,27 +1,27 @@
 """Q92-G6 (Q-106 build, migration 0128): the Stripe reconciler compares a refund's or dispute's STATUS with the current
-signed evidence of the same id, not only its id and amount.
+signed evidence of the same id, not only its id and amount, and judges a finding by what Stripe shows now.
 
 Revision ID: 9022 (placeholder: the number and parent are set when this PR's turn comes)
 Revises: 0101  (temporary: the head of this branch; 0128 follows 0127 on main)
 
 Before: a finding (stripe_reconciler_findings, 0088) stood while no signed event of the same id had an amount at least
 the listed one in the same currency, whatever its status. A refund that failed after it succeeded, with the failure's
-event lost, was therefore "covered" by the earlier succeeded event: no finding, no payout block, the creator's share
-of money that came back stayed paid (Q92-G6). The same held for a final state whose event was lost after the opening
-one arrived (a pending refund listed as succeeded, an open dispute listed as lost).
+event lost, was "covered" by the earlier succeeded event: no finding, no payout block, the creator's share of money
+that came back stayed paid (Q92-G6). The same held for a final state lost after the opening event arrived.
 
-Now a listed object, and a finding, is settled only by the CURRENT evidence of its id (payment_integrity_current,
-provider stripe, not conflicting, the same currency, an amount at least the listed one) when that evidence is
-  * the listed state itself (Stripe's status mapped exactly as 0071 maps the signed events), or
-  * a later state in 0071's Stripe lattice (refunds pending < succeeded < failed / canceled; disputes inquiry <
-    chargeback < appeal < terminal): the listing was taken before a change the signed events already show.
-Anything else is a finding: another state of the same rank (won against lost), an earlier one, no evidence, and any
-status 0071 does not know (fail closed). A finding still blocks only its own donation's payout and is alerted once at
-the next run (0088, unchanged).
-
-Changed, with the rest of each body exactly as at 0088: payment_reconciler_record (the listed-object test and the
-standing-finding test) and payment_payout_block_rows (reconciler_unmatched). No table, grant, role or other function
-changes; findings and owner resolutions are read as before. The downgrade restores 0088's bodies.
+Now (design Q92-MONITOR-AND-OWNER-RECORD r2, section 1):
+* stripe_reconciler_last_seen (new): per refund or dispute id, the state Stripe showed at its latest listing (status,
+  amount, currency, payment, when). Written only by payment_reconciler_record; readonly SELECT. Not evidence.
+* A listed object agrees when the current evidence of its id (payment_integrity_current, provider stripe, not
+  conflicting) is exactly the listed state (Stripe's status mapped as 0071 maps signed events), in the same currency
+  and with an amount at least the listed one (amount rule unchanged). Anything else is a finding: another status (also
+  an older one, and won against lost), no evidence, and a status 0071 does not know (fail closed).
+* A finding stands while it has no owner resolution, the current evidence does not agree with it, and it is still
+  what Stripe showed last (no last-seen row: it stands). So a finding ends when Stripe and the evidence agree again,
+  and comes back if Stripe shows that state again later.
+Changed, with the rest of each body exactly as at 0088: payment_reconciler_record and payment_payout_block_rows
+(reconciler_unmatched). The downgrade refuses while a last-seen row exists (it is the record that ends findings);
+otherwise it restores 0088's bodies.
 """
 
 import importlib.util
@@ -67,45 +67,59 @@ def _mapped(kind: str, status: str) -> tuple[str, str]:
             f"WHEN {kind} = 'dispute' THEN CASE {status} {dispute} END END)")
 
 
-def _rank(kind: str, phase: str, status: str) -> str:
-    """0071's Stripe lattice (payment_integrity_current's phase_rank, status_rank for a known Stripe state)."""
-    return (f"ROW(CASE WHEN {kind} = 'refund' THEN 0 WHEN {status} IN ('won', 'lost', 'closed') THEN 3 "
-            f"WHEN {phase} = 'pre_arbitration' THEN 2 WHEN {phase} = 'chargeback' THEN 1 ELSE 0 END, "
-            f"CASE WHEN {kind} = 'refund' THEN CASE {status} WHEN 'pending' THEN 0 WHEN 'processed' THEN 1 ELSE 2 END "
-            f"ELSE CASE {status} WHEN 'action_required' THEN 0 WHEN 'under_review' THEN 1 ELSE 2 END END)")
-
-
-def _settled(kind: str, ref: str, status: str, amount: str, currency: str) -> str:
-    """The current signed evidence of `ref` is the listed state, or a later one; never for an unknown status."""
+def _agrees(kind: str, ref: str, status: str, amount: str, currency: str) -> str:
+    """The current signed evidence of `ref` is exactly this state; never for a status 0071 does not know."""
     phase, mapped = _mapped(kind, status)
     return f"""({mapped} IS NOT NULL AND EXISTS (
                   SELECT 1 FROM public.payment_integrity_current c
                   WHERE c.provider = 'stripe' AND c.provider_ref = {ref} AND c.kind = {kind} AND NOT c.conflicting
-                    AND c.currency = {currency} AND c.amount_paise >= {amount}
-                    AND ((c.phase IS NOT DISTINCT FROM {phase} AND c.status = {mapped})
-                         OR {_rank("c.kind", "c.phase", "c.status")} > {_rank(kind, phase, mapped)})))"""
+                    AND c.phase IS NOT DISTINCT FROM {phase} AND c.status = {mapped}
+                    AND c.currency = {currency} AND c.amount_paise >= {amount}))"""
 
 
 def _unmatched(f: str) -> str:
-    """Finding `f` stands: no owner resolution, and the current evidence of its id has not reached its state."""
+    """Finding `f` stands: no owner resolution, the current evidence does not agree with it, and Stripe's latest listing
+    of its id still shows it (none recorded: it stands)."""
     return f"""NOT EXISTS (SELECT 1 FROM public.stripe_reconciler_resolutions sr WHERE sr.finding_id = {f}.id)
-                  AND NOT {_settled(f"{f}.kind", f"{f}.provider_ref", f"{f}.provider_status", f"{f}.amount",
-                                    f"{f}.currency")}"""
+                  AND NOT EXISTS (SELECT 1 FROM public.stripe_reconciler_last_seen ls
+                                  WHERE ls.provider_ref = {f}.provider_ref
+                                  AND (ls.provider_status, ls.amount, ls.currency)
+                                      IS DISTINCT FROM ({f}.provider_status, {f}.amount, {f}.currency))
+                  AND NOT {_agrees(f"{f}.kind", f"{f}.provider_ref", f"{f}.provider_status", f"{f}.amount",
+                                   f"{f}.currency")}"""
 
 
 _LISTED_0088 = """IF NOT EXISTS (SELECT 1 FROM public.payment_integrity_events se WHERE se.provider = 'stripe'
                        AND se.provider_ref = v_ref AND se.amount_paise >= v_amount AND se.currency = v_currency) THEN"""
 RECORD_BEFORE = _once(_M88.RECORD_SQL, "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
-RECORD_NEW = _once(RECORD_BEFORE, _LISTED_0088,
-                   f"""IF NOT {_settled("v_kind", "v_ref", "v_status", "v_amount", "v_currency")} THEN""")
+RECORD_NEW = _once(RECORD_BEFORE, _LISTED_0088, f"""INSERT INTO public.stripe_reconciler_last_seen AS ls
+            (provider_ref, kind, provider_payment_id, provider_status, amount, currency)
+        VALUES (v_ref, v_kind, v_pi, v_status, v_amount, v_currency)
+        ON CONFLICT (provider_ref) DO UPDATE SET provider_status = EXCLUDED.provider_status,
+            amount = EXCLUDED.amount, currency = EXCLUDED.currency, seen_at = now();
+        IF NOT {_agrees("v_kind", "v_ref", "v_status", "v_amount", "v_currency")} THEN""")
 RECORD_NEW = _once(RECORD_NEW, "a listed fact signed evidence already covers is no finding",
-                   "a listed state the current signed evidence has reached is no finding (Q92-G6)")
+                   "Stripe's latest state; a listed state the current signed evidence is in is no finding (Q92-G6)")
 RECORD_NEW = _once(RECORD_NEW, _M88._unmatched("f"), _unmatched("f"))
 BLOCK_ROWS_BEFORE = _M88.BLOCK_ROWS_NEW
 BLOCK_ROWS_NEW = _once(BLOCK_ROWS_BEFORE, _M88._unmatched("rf"), _unmatched("rf"))
-BLOCK_ROWS_NEW = _once(BLOCK_ROWS_NEW, "-- W8 (D1): the reconciler listed a refund or dispute no signed evidence of the "
-                       "same id covers", "-- W8 (D1), Q92-G6: the reconciler listed a refund or dispute state the "
-                       "current signed evidence of its id has not reached")
+BLOCK_ROWS_NEW = _once(BLOCK_ROWS_NEW,
+                       "-- W8 (D1): the reconciler listed a refund or dispute no signed evidence of the same id covers",
+                       "-- W8 (D1), Q92-G6: Stripe shows a refund or dispute state the current signed evidence of its "
+                       "id is not in")
+LAST_SEEN_SQL = f"""
+    CREATE TABLE public.stripe_reconciler_last_seen (
+        provider_ref text PRIMARY KEY CHECK (provider_ref ~ '{_M71.STRIPE_REF}'),
+        kind text NOT NULL CHECK (kind IN ('refund', 'dispute')),
+        provider_payment_id text NOT NULL CHECK (provider_payment_id ~ '{_M71.PI_PATTERN}'),
+        provider_status text NOT NULL CHECK (provider_status ~ '^[a-z_]{{1,40}}$'),
+        amount bigint NOT NULL CHECK (amount >= 0),
+        currency text NOT NULL CHECK (currency ~ '^[A-Z]{{3}}$'),
+        seen_at timestamptz NOT NULL DEFAULT now(),
+        CONSTRAINT stripe_reconciler_last_seen_kind_ref CHECK ((kind = 'dispute') = (provider_ref ~ '^(du|dp)_'))
+    )
+"""
+EVERYONE = _M88.EVERYONE
 assert BLOCK_ROWS_NEW.lstrip().startswith("CREATE OR REPLACE FUNCTION")
 
 
@@ -126,7 +140,8 @@ def _definers_intact(label: str) -> None:
     op.execute(f"""
         DO $$
         BEGIN
-            IF EXISTS (SELECT 1 FROM pg_catalog.pg_proc WHERE oid IN ('{RECORD}'::regprocedure, '{BLOCK_ROWS}'::regprocedure)
+            IF EXISTS (SELECT 1 FROM pg_catalog.pg_proc
+                       WHERE oid IN ('{RECORD}'::regprocedure, '{BLOCK_ROWS}'::regprocedure)
                          AND (proowner <> 'hyperchat_owner'::regrole OR NOT prosecdef
                               OR NOT proconfig @> ARRAY['search_path=pg_catalog, pg_temp'])) THEN
                 RAISE EXCEPTION '{label}: a replaced definer has the wrong owner, security or search path';
@@ -138,6 +153,9 @@ def _definers_intact(label: str) -> None:
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
     _pins_are(PINS_BEFORE, "9022 stopped")
+    op.execute(LAST_SEEN_SQL)
+    op.execute(f"REVOKE ALL ON public.stripe_reconciler_last_seen FROM {EVERYONE}")
+    op.execute("GRANT SELECT ON public.stripe_reconciler_last_seen TO hyperchat_readonly")
     op.execute(RECORD_NEW)
     op.execute(BLOCK_ROWS_NEW)
     _definers_intact("9022 stopped")
@@ -145,7 +163,15 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
+    op.execute("""
+        DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM public.stripe_reconciler_last_seen) THEN
+                RAISE EXCEPTION 'downgrade of 9022 stopped: Stripe listings are recorded (nothing was changed)';
+            END IF;
+        END $$
+    """)
     op.execute(RECORD_BEFORE)
     op.execute(BLOCK_ROWS_BEFORE)
+    op.execute("DROP TABLE public.stripe_reconciler_last_seen")
     _pins_are(PINS_BEFORE, "downgrade of 9022 stopped")
     _definers_intact("downgrade of 9022 stopped")

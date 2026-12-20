@@ -264,6 +264,29 @@ def test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_covering_ev
                          (fid, "a runtime role resolving its own block"))
 
 
+def test_w8_an_older_refund_that_failed_after_it_succeeded_is_listed_again_and_found(sapp):
+    """Q92-G6 (0128): a refund created weeks before the coverage span is listed again; a state the signed evidence of
+    its id is not in (failed, its event lost, after a signed succeeded) is a finding until the evidence agrees."""
+    did, pi, _ = paid(sapp, "authtest-w8-again")
+    now = int(time.time())
+    api = FakeStripe()
+    rid = ref()
+    send(sapp, "refund.updated", refund(pi, rid, "succeeded"))
+    api.refunds = [_refund_obj(pi, rid, now - 20 * 86400, status="failed")]
+    _run(api)
+    assert any(k == "refunds" and gte <= now - 20 * 86400 <= lte for k, gte, lte in api.listed)
+    assert _blocks(did) == ["reconciler_unmatched"]
+    send(sapp, "refund.updated", refund(pi, rid, "failed"))  # the lost event, resent: Stripe and evidence agree
+    assert "reconciler_unmatched" not in _blocks(did)
+    api.refunds = [_refund_obj(pi, rid, now - 20 * 86400, status="succeeded")]  # an older state listed again
+    _run(api)
+    assert _blocks(did) == ["reconciler_unmatched"]  # exact match: never "covered" by an earlier signed state
+    api.refunds = [_refund_obj(pi, rid, now - 70 * 86400, status="failed")]
+    _run(api)  # outside both windows: not listed, so Stripe's last shown state still stands
+    assert _blocks(did) == ["reconciler_unmatched"]
+    assert not any(k == "refunds" and gte <= now - 70 * 86400 <= lte for k, gte, lte in api.listed)
+
+
 def test_w8_a_finding_with_no_v2_donation_blocks_nothing_and_is_alerted(sapp):
     paid(sapp, "authtest-w8-anchor")  # an unrelated paid donation anchors the coverage near now
     now = int(time.time())

@@ -80,13 +80,18 @@ that the owner has checked to be harmless.
 These hold only once 0128 is merged and deployed; until then the gap stands on every environment.
 
 - **Q92-G6: a Stripe refund that first succeeds and then fails.** If the second event was lost, the monitor did not
-  notice: it compared the id and the amount, not the status, and the creator was paid too little. Now a listed refund
-  or dispute counts as known only when the current signed evidence of its id is in that state or a later one (Stripe's
-  own order: refunds pending, succeeded, failed or canceled; disputes inquiry, chargeback, appeal, final). Otherwise it
-  is a finding: the donation's payout is blocked at once and alerted at the next run, as for a missing one. The same
-  now catches a lost final event after the opening one arrived. Tests:
+  notice: it compared the id and the amount, not the status, and the creator was paid too little. Now:
+  * each run also lists again the refunds created in the last 50 days and the disputes of the last 180 days, so a
+    later change of an older object is seen (this listing is not coverage; if it fails, the run fails);
+  * a listed refund or dispute is known only when the current signed evidence of its id is in exactly that state
+    (same currency, at least that amount). Any other state, an older one too, is a finding: the donation's payout is
+    blocked at once and alerted at the next run;
+  * Stripe's latest listed state of each id is kept (`stripe_reconciler_last_seen`). A finding ends when Stripe and
+    the evidence agree again, or when the owner resolves it, and comes back if Stripe shows that state again.
+  An object older than its window is not listed again; a change after that is not seen. Tests:
   `test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event_is_lost`,
-  `test_a_final_status_that_never_arrives_keeps_the_payout_blocked`.
+  `test_a_final_status_that_never_arrives_keeps_the_payout_blocked`,
+  `test_w8_an_older_refund_that_failed_after_it_succeeded_is_listed_again_and_found`.
 
 ## Open gaps
 Each was shown by a test on PostgreSQL 17 (2026-12-16). Those tests are marked as expected failures with the same
