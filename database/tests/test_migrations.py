@@ -99,6 +99,10 @@ EXPECTED_TABLES = {
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
     "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",  # 0101 (platform reserve)
+    "agency_currency_precision", "agency_payout_countries",  # 0103 (international agencies)
+    "agency_finance_switches",  # 0105 (G2 eligibility writer)
+    "agency_invoice_payments", "agency_invoice_payment_voids",  # 0106 (agency payment records)
+    "agency_invoice_payment_references",  # 0106 (derived: one row per reference ever recorded)
 }
 
 
@@ -965,7 +969,22 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # migration's self-check pins it and test_0101 the round trip
                 "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",
                 # 0102 (creator fee hardening): the rate history reader (EXECUTE hyperchat_app); test_0102 pins it
-                "ledger_admin_creator_rates(uuid,uuid,integer,integer)")
+                "ledger_admin_creator_rates(uuid,uuid,integer,integer)",
+                # 0103 (international agencies): app and readonly SELECT on the currencies, readonly on the countries,
+                # the availability reader for app; the migration's self-check pins them exactly
+                "agency_currency_precision", "agency_payout_countries", "agency_payout_availability(uuid)",
+                # 0104 (G7): the verification and activation definers for app; the self-check pins them exactly
+                "agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)", "agency_affiliation_activate(uuid,uuid)",
+                # 0105 (G2): readonly SELECT on the switches, the pending walker for the ledger poster only
+                "agency_finance_switches",
+                "agency_commission_eligibility_post_pending(integer,bigint)",
+                # 0106 (payment records): app and readonly SELECT on both records, readonly alone on the derived
+                # reference table, app's EXECUTE on record, correct and void, hyperchat_ledger's on the payable
+                # predicate; the self-check pins them exactly
+                "agency_invoice_payments", "agency_invoice_payment_voids", "agency_invoice_payment_references",
+                "agency_invoice_payment_record(uuid,uuid,date,text,text,text,text)",
+                "agency_invoice_payment_correct(uuid,uuid,uuid,date,text,text,text,text,text)",
+                "agency_invoice_payment_void(uuid,uuid,text)", "agency_invoices_payable(timestamp with time zone)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7812,3 +7831,149 @@ def test_0102_round_trip_changes_one_body_adds_one_reader_and_restores_0067s(mon
         finally:  # a failed clean-up must not leave later tests on 0101
             command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+# ── Partner Program: international agency support (migration 0103) ──
+AGENCY_COUNTRIES = "0103"
+
+
+def _countries_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_payout_countries') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%currency_known'").fetchone()[0])
+
+
+def test_agency_countries_round_trip_and_the_downgrade_refuses_while_a_country_exists(monkeypatch):
+    """Head-agnostic: down to its base revision and back. A country row blocks the downgrade; the seed never does."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_COUNTRIES).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _countries_state() == (False, 0)
+        command.upgrade(cfg, AGENCY_COUNTRIES)
+        assert _countries_state() == (True, 2)
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.agency_payout_countries (country_code, payouts_enabled, currencies, "
+                         "evidence, reason, recorded_by) VALUES ('ZZ', false, '{}', '{\"t\": 1}', "
+                         "'migration test', 'test')")
+        with pytest.raises(Exception, match="downgrade of 0103 stopped"):
+            command.downgrade(cfg, base)
+        assert _countries_state() == (True, 2)
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.agency_payout_countries DISABLE TRIGGER "
+                         "agency_payout_countries_append_only")
+            conn.execute("DELETE FROM public.agency_payout_countries WHERE reason = 'migration test'")
+            conn.execute("ALTER TABLE public.agency_payout_countries ENABLE TRIGGER agency_payout_countries_append_only")
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program G7: agency verification and affiliation activation (migration 0104) ──
+AGENCY_VERIFICATION = "0104"
+
+
+def _verification_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_name = "
+                             "'agency_payee_verifications' AND column_name IN ('action', 'account_last4')").fetchone()[0],
+                conn.execute("SELECT to_regprocedure('public.agency_affiliation_activate(uuid,uuid)') IS NOT NULL"
+                             ).fetchone()[0],
+                conn.execute("SELECT pg_get_functiondef('public.agency_invoice_decide(uuid,uuid,text,text)'::regprocedure)"
+                             " LIKE '%agency_verified(%'").fetchone()[0])
+
+
+def test_agency_verification_round_trip_and_the_downgrade_refuses_while_an_event_exists(monkeypatch):
+    """Head-agnostic: down to its base and back; the base's decide is restored. A verification event blocks it."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_VERIFICATION).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _verification_state() == (0, False, False)
+        command.upgrade(cfg, AGENCY_VERIFICATION)
+        assert _verification_state() == (2, True, True)
+        with _owner() as conn:
+            agency = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Mig V', 'IN') "
+                                  "RETURNING id").fetchone()[0]
+            user = conn.execute("INSERT INTO public.users (email) VALUES ('migtest90-u@x.invalid') RETURNING id"
+                                ).fetchone()[0]
+            conn.execute("INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by, action, "
+                         "reason) VALUES (%s, '{\"t\": 1}', %s, 'revoked', 'migration test')", (agency, user))
+        with pytest.raises(Exception, match="downgrade of 0104 stopped"):
+            command.downgrade(cfg, base)
+        assert _verification_state() == (2, True, True)
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.agency_payee_verifications DISABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.agency_payee_verifications WHERE reason = 'migration test'")
+            conn.execute("ALTER TABLE public.agency_payee_verifications ENABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.agencies WHERE name = 'Mig V'")
+            conn.execute("DELETE FROM public.users WHERE email = 'migtest90-u@x.invalid'")
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program G2: the funds-control eligibility writer (migration 0105) ──
+AGENCY_ELIGIBILITY = "0105"
+
+
+def _eligibility_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_finance_switches') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT to_regprocedure('public.agency_commission_eligibility_post(uuid)') IS NOT NULL"
+                             ).fetchone()[0])
+
+
+def test_agency_eligibility_round_trip_and_the_downgrade_refuses_while_a_switch_exists(monkeypatch):
+    """Head-agnostic: down to its base and back. A switch record blocks the downgrade."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_ELIGIBILITY).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _eligibility_state() == (False, False)
+        command.upgrade(cfg, AGENCY_ELIGIBILITY)
+        assert _eligibility_state() == (True, True)
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.agency_finance_switches (switch, enabled, evidence, reason) "
+                         "VALUES ('eligibility', false, '{\"t\": 1}', 'migration test')")
+        with pytest.raises(Exception, match="downgrade of 0105 stopped"):
+            command.downgrade(cfg, base)
+        assert _eligibility_state() == (True, True)
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.agency_finance_switches DISABLE TRIGGER agency_finance_switches_append_only")
+            conn.execute("DELETE FROM public.agency_finance_switches WHERE reason = 'migration test'")
+            conn.execute("ALTER TABLE public.agency_finance_switches ENABLE TRIGGER agency_finance_switches_append_only")
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program item 12: agency payment records (migration 0106) ──
+AGENCY_PAYMENTS = "0106"
+
+
+def _payments_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_invoice_payments') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%paid%' FROM pg_constraint "
+                             "WHERE conname = 'agency_invoices_state_check'").fetchone()[0],
+                conn.execute("SELECT count(*) FROM information_schema.routines WHERE routine_name = "
+                             "'agency_invoice_balance' AND specific_schema = 'public'").fetchone()[0])
+
+
+def test_agency_payments_round_trip_restores_its_base(monkeypatch):
+    """Head-agnostic: down to its base (no 'paid', the 0080 balance) and back."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_PAYMENTS).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _payments_state() == (False, False, 1)
+        command.upgrade(cfg, AGENCY_PAYMENTS)
+        assert _payments_state() == (True, True, 1)
+    finally:
+        command.upgrade(cfg, "head")
