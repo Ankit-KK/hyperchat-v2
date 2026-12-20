@@ -36,6 +36,8 @@ REMOVES = {
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/export"): "Payout exports",
     # 0067: a restore loses a fee change, and later donations would be posted at the earlier fee
     ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates"): "Creator platform-fee changes",
+    # 0104: a restore makes a revoked agency verification current again
+    ("POST", "/api/v1/admin/agencies/{agency_id}/verification"): "Agency verification revocations",
 }
 GRANTS_OR_NEUTRAL = {
     # 0099: records a read-only sync request; a restore loses only the request (the unit syncs again on schedule)
@@ -59,6 +61,8 @@ GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/commission-rates"): "sets a future rate (never edits one; no money moves)",
     ("POST", "/api/v1/admin/agencies/{agency_id}/owner-invite"): "grants (an invite)",
     ("POST", "/api/v1/admin/kyc/identity-matches/{case_id}/resolve"): "records the owner's decision only (0082: no account changes)",
+    ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/activate"): "grants (an activation; a refused activation writes nothing "
+                                                                             "to re-apply)",
     ("POST", "/api/v1/admin/users/{user_id}/kyc/refresh"):"reconciles with Didit; the KYC witness covers its result",
     # 0090 (shadow payouts): a restore loses an approval or a manifest, which only fails closed (approve again)
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/approve"): "grants (an approval)",

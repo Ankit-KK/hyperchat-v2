@@ -81,6 +81,10 @@ ACTIONS = {
     "payout.batch.export": "action",  # 0097: the neutral CSV export of a manifested batch
     # migration 0099 (A5): an admin asks for a read-only settlement sync now (the sync unit runs it; no money moves)
     "ledger.settlement.sync": "action",
+    # Partner Program G7 (migration 0104): an admin records or revokes an agency's verification, or activates a
+    # partnership
+    "agency.verification.record": "action",
+    "agency.affiliation.activate": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")
