@@ -91,8 +91,7 @@ export function SoundboardTermsPanel({
   if (!text)
     return (
       <p className="text-sm text-muted-foreground">
-        The current terms (version {terms.current_version}) cannot be shown here yet, so they cannot be
-        accepted here.
+        The Custom Soundboard terms are being updated, so there is nothing to accept here right now.
       </p>
     );
   return (

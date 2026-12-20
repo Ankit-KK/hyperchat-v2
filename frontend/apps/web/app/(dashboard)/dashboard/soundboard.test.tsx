@@ -412,7 +412,7 @@ describe("Custom Soundboard terms: the owner's acceptance", () => {
   it("offers nothing to accept for a version whose text it does not hold", async () => {
     answers.soundboardTerms = () => ok(pending({ current_version: "soundboard-2026-10-13" }));
     render(<SoundboardView creator={creator} />);
-    expect(await screen.findByText(/cannot be shown here yet/)).toBeTruthy();
+    expect(await screen.findByText(/terms are being updated/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Accept the terms" })).toBeNull();
   });
 });
