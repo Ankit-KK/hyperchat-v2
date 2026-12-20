@@ -115,6 +115,12 @@ export const donorApi = {
         params: { order_id: orderId },
       }),
     ),
+  /**
+   * The Viewer Interaction Terms in effect and whether the API requires them (L-C). The answer is cached 60 s;
+   * `fresh` skips every cache, after a checkout refused for the terms (docs/legal-acceptance.md).
+   */
+  viewerTerms: (fresh = false) =>
+    api.get("/api/v1/public/legal/viewer-terms", fresh ? { ...DONOR, init: { cache: "no-store" } } : DONOR),
   /** The platform's HyperSound library: the only sounds a donor can buy (a creator's own board audio is not sold). */
   hypersounds: () => api.get("/api/v1/public/hypersounds", DONOR),
   /** The creator's board, when it is on: it decides which library sounds this creator sells. */

@@ -15,7 +15,7 @@ const fail = (status: number, error: string): Result => ({
 });
 vi.mock("./creator-api", () => ({
   creatorApi: Object.fromEntries(
-    ["creators", "onboarding", "kyc", "acknowledgePan", "startKyc"].map((name) => [
+    ["creators", "onboarding", "kyc", "acknowledgePan", "startKyc", "agency"].map((name) => [
       name,
       async (...args: unknown[]) => {
         calls.push({ name, args });
@@ -81,6 +81,7 @@ beforeEach(() => {
     creators: () => ok({ is_admin: false, streamers: [{ id: "c1", slug: "tsukii", name: "Tsukii" }] }),
     onboarding: () => ok({ creators: [checklist("c1")] }),
     kyc: () => ok(kyc()),
+    agency: () => ok({ partnership: null }),
     acknowledgePan: () => ok({}),
     startKyc: () =>
       ok({ session_id: "s", status: "Not Started", url: "https://verify.didit.me/session/abc" }),
@@ -250,7 +251,7 @@ describe("Creator Terms and Privacy (W-3)", () => {
     expect(card.getByRole("link", { name: "Privacy" }).getAttribute("target")).toBe("_blank");
   });
 
-  it("records no acceptance (package L-B waits for the new API) and shows no policy text of its own", async () => {
+  it("records no acceptance on this card (the legal screen does that) and shows no policy text of its own", async () => {
     await home();
     expect(screen.queryByRole("button", { name: /Accept/ })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: /Creator Terms/ })).toBeNull();
@@ -259,6 +260,43 @@ describe("Creator Terms and Privacy (W-3)", () => {
   it("shows no card where the website's address is unknown", async () => {
     await home(<CreatorHome />, null);
     expect(screen.queryByRole("region", { name: "Creator Terms and Privacy" })).toBeNull();
+  });
+});
+
+describe("your agency", () => {
+  const partnership = (over: object = {}) => ({
+    partnership: {
+      agency_name: "Bright Talent",
+      status: "active",
+      accepted_at: "2026-12-01T10:00:00Z",
+      terminated_at: null,
+      ...over,
+    },
+  });
+
+  it("shows nothing for a creator who did not join through an agency", async () => {
+    await home();
+    expect(screen.queryByRole("region", { name: "Your agency" })).toBeNull();
+  });
+
+  it("shows the agency, its status and dates, and no commission", async () => {
+    answers.agency = () => ok(partnership({ status: "terminated", terminated_at: "2026-12-10T10:00:00Z" }));
+    await home();
+    const card = screen.getByRole("region", { name: "Your agency" });
+    expect(card.textContent).toContain("Bright Talent · Ended by HyperChat");
+    expect(card.textContent).toContain("accepted the partnership on 1 December 2026");
+    expect(card.textContent).toContain("It ended on 10 December 2026");
+    expect(card.textContent).not.toMatch(/commission|%/i);
+    expect(calls.find((c) => c.name === "agency")!.args).toEqual(["c1"]);
+  });
+
+  it("says so when the agency cannot be read", async () => {
+    answers.agency = () => ({
+      ok: false,
+      error: { kind: "http", status: 500, error: "Agency is unavailable" },
+    });
+    await home();
+    expect(screen.getByText("Agency is unavailable")).toBeTruthy();
   });
 });
 

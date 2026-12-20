@@ -23,6 +23,8 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Reactivate ${who}: its public page comes back and it can take donations again.`;
     case "ledger.settlement.import":
       return `Record the ${s("provider")} settlement file (${s("rows")} rows, SHA-256 ${s("sha256").slice(0, 12)}…) as evidence. It writes no ledger entry and moves no money.`;
+    case "kyc.identity_match.resolve":
+      return `Record that ${who} are ${s("decision") === "same_person" ? "the same person" : "different people"}. This only records the decision: it changes no account, page, payout or partnership.`;
     case "creator.suspend":
       return `Suspend ${who}: its public page disappears, as if it did not exist, and it refuses new donations. Its owner keeps the dashboard, the OBS links and the history. Reason: ${s("reason")}`;
     case "creator.owner.assign":
@@ -102,6 +104,8 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       };
       return `${what[s("action")] ?? `"${s("action")}" the invoice ${who}.`} No money moves.`;
     }
+    case "payments.refund.confirm":
+      return `Record that the refund of the duplicate payment ${who} was made (Razorpay) or asked of the partner (Stripe), reference ${s("reference")}: "${s("reason")}". The payment then reads "confirmed", not "refunded": a refund counts only with the provider's signed evidence. This only records it: it never refunds anything and moves no money.`;
     case "creator.soundboard":
       return p.enabled === true
         ? `Allow ${who} to use the Custom Soundboard. Its owner still has to accept the Custom Soundboard terms.`
