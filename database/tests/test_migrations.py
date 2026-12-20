@@ -99,7 +99,7 @@ EXPECTED_TABLES = {
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
     "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",  # 0101 (platform reserve)
-    "obs_link_reveals",  # 9015 (own OBS links)
+    "obs_link_reveals", "obs_link_restore_checks",  # 9015 (own OBS links)
 }
 
 
@@ -965,8 +965,8 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0101 (platform reserve): readonly SELECT on its two tables (its functions are owner-only); the
                 # migration's self-check pins it and test_0101 the round trip
                 "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",
-                # 9015 (own OBS links): the reveal records and the link's home; test_9015 pins them
-                "obs_link_reveals", "obs_link_home()")
+                # 9015 (own OBS links): the reveal records, the restore checks and the link's home; test_9015 pins them
+                "obs_link_reveals", "obs_link_restore_checks", "obs_link_home()")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7766,7 +7766,8 @@ def _obs_link_state() -> tuple:
         return (conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND "
                              "table_name = 'obs_tokens' AND column_name IN ('token_sealed', 'token_key_id', 'home')"
                              ).fetchone()[0],
-                conn.execute("SELECT count(*) FROM pg_class WHERE relname = 'obs_link_reveals'").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_class WHERE relname IN ('obs_link_reveals', "
+                             "'obs_link_restore_checks')").fetchone()[0],
                 conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname IN ('obs_tokens_seal', "
                              "'streamers_obs_links_owner_change')").fetchone()[0],
                 conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN "
@@ -7789,17 +7790,20 @@ def test_obs_links_round_trip_keeps_existing_links_and_refuses_while_a_reveal_is
                                "'Migtest 9015') RETURNING id").fetchone()[0]
             conn.execute("INSERT INTO public.obs_tokens (streamer_id, token_hash) VALUES (%s, 'migtest-9015')", (sid,))
         command.upgrade(cfg, OBS_LINKS)
-        assert _obs_link_state() == (3, 1, 2, 4)
+        assert _obs_link_state() == (3, 2, 2, 4)
         with _owner() as conn:
             assert conn.execute("SELECT home = public.obs_link_home(), token_sealed, token_key_id, is_active FROM "
                                 "public.obs_tokens WHERE token_hash = 'migtest-9015'").fetchone() == (True, None, None,
                                                                                                      True)
+            # Q-126 R3: the database the upgrade runs in is verified from the start; a restored copy is not
+            assert conn.execute("SELECT home = public.obs_link_home(), revoked, still_usable FROM "
+                                "public.obs_link_restore_checks").fetchall() == [(True, 0, 0)]
             conn.execute("INSERT INTO public.obs_link_reveals (token_id, streamer_id, user_id) VALUES "
                          "(gen_random_uuid(), %s, gen_random_uuid())", (sid,))
         try:
             with pytest.raises(Exception, match="downgrade of 9015 stopped"):
                 command.downgrade(cfg, base)
-            assert _obs_link_state() == (3, 1, 2, 4)
+            assert _obs_link_state() == (3, 2, 2, 4)
         finally:
             with _owner() as conn:
                 conn.execute("ALTER TABLE public.obs_link_reveals DISABLE TRIGGER obs_link_reveals_append_only")

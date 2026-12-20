@@ -108,6 +108,12 @@ class TokenRepository:
             session = await cur.fetchone()
             if session is None:
                 raise RevealRefused("not_owner")
+            # Q-126 R3: in a restored database nothing is shown until the restore step verified that no link from
+            # before the restore is usable (obs_link_restore_checks, migration 9015)
+            await cur.execute("SELECT EXISTS (SELECT 1 FROM public.obs_link_restore_checks "
+                              "WHERE home = public.obs_link_home()) AS verified")
+            if not (await cur.fetchone())["verified"]:
+                raise RevealRefused("restore_unverified")
             # Q-126: a session's age says nothing about how it was made, so for an account with a linked Google
             # identity only a fresh Google confirmation counts, for the subject linked to it now (fail closed).
             await cur.execute("SELECT provider_subject FROM public.user_identities WHERE user_id = %s "

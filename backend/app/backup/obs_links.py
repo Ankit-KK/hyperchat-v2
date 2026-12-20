@@ -6,7 +6,9 @@ A backup holds the links as they were then: one revoked since would work again (
 reactivate a revoked link). Run it as the schema owner or postgres BEFORE the API starts; creators then make new links.
 From migration 9015 on the API also refuses, by itself, every link made in another database. A set from before it, a
 restore into the same database and a copy of the server's disk do not have that mark, so this step is always required.
---check-only changes nothing. Output: one JSON object with counts only. Exit 0: no link is usable; 1: some still are
+When no link is usable it records this database as verified (obs_link_restore_checks, from 9015): until then the API
+shows no link. --check-only changes nothing. Output: one JSON object with counts only. Exit 0: no link is usable; 1:
+some still are
 (the restore is not finished); 2: refused (another database name, or no connection).
 """
 
@@ -20,15 +22,22 @@ USABLE = "is_active IS TRUE AND (revoked_at IS NULL OR revoked_at > now())"
 
 
 def run(conn: psycopg.Connection, *, check_only: bool) -> dict:
-    """{"revoked", "still_usable"}; the revocation is committed before the count is read."""
+    """{"revoked", "still_usable", "reveal_verified"}; the revocation is committed before the count is read."""
     revoked = 0
     if not check_only:
         with conn.transaction():
             revoked = conn.execute(f"UPDATE public.obs_tokens SET is_active = false, revoked_at = now() WHERE {USABLE}"
                                    ).rowcount
+    verified = False
     with conn.transaction():
         usable = conn.execute(f"SELECT count(*) FROM public.obs_tokens WHERE {USABLE}").fetchone()[0]
-    return {"revoked": revoked, "still_usable": usable}
+        gate = conn.execute("SELECT to_regclass('public.obs_link_restore_checks')").fetchone()[0]
+        if usable == 0 and not check_only and gate:
+            # Q-126 R3: this database is now verified; the API shows links again (new ones: the old ones are ended)
+            conn.execute("INSERT INTO public.obs_link_restore_checks (home, revoked, still_usable) "
+                         "VALUES (public.obs_link_home(), %s, 0) ON CONFLICT (home) DO NOTHING", (revoked,))
+            verified = True
+    return {"revoked": revoked, "still_usable": usable, "reveal_verified": verified}
 
 
 def main(argv: list[str] | None = None) -> int:

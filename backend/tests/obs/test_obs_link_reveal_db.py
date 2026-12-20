@@ -298,12 +298,23 @@ def test_the_check_rule_holds_without_the_trigger(on):
 def test_a_new_owner_never_sees_the_previous_owners_link(on, role):
     b, h, sid, _, base = creator(on, f"move{role[-3:]}")
     token_id, token = make_link(b, h, base)
+    countdown_id, countdown = make_link(b, h, base)
+    with db() as conn:  # a replaced link still inside its 60 second countdown ends too
+        conn.execute("UPDATE public.obs_tokens SET revoked_at = now() + interval '50 seconds' WHERE id = %s",
+                     (countdown_id,))
+    assert accepted(token) and accepted(countdown)
+    assert on.get("/api/v1/obs/session", headers={"x-obs-token": token}).status_code == 200
     new = make_user(f"9015-new{DOMAIN}")
     with (fixture_db() if role == "owner" else db(role)) as conn:
         conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s", (new, sid))
-    assert sealed(token_id) == (None, None) and accepted(token)  # it still works: the new owner must replace it
+    # Q-126 R2: ended at once, in the transfer's own transaction, before the new owner has access
+    assert sealed(token_id) == (None, None) and not accepted(token) and not accepted(countdown)
+    assert on.get("/api/v1/obs/session", headers={"x-obs-token": token}).status_code == 401
+    with db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.obs_tokens WHERE streamer_id = %s AND (is_active "
+                            "OR revoked_at IS NULL OR revoked_at > now())", (sid,)).fetchone()[0] == 0
     n, nh = browser(on, f"9015-new{DOMAIN}")
-    assert refused(reveal(n, nh, base, token_id), 409, "obs_link_not_stored")
+    assert refused(reveal(n, nh, base, token_id), 410, "obs_link_ended")
     assert reveal(b, h, base, token_id).status_code == 403
     mine, mine_token = make_link(n, nh, base)
     assert mine_token in reveal(n, nh, base, mine).text
@@ -416,15 +427,57 @@ def test_a_real_restore_accepts_no_link_of_the_backup_and_the_step_ends_them_all
             fresh, _, _ = run(TokenRepository(Copy(), dict(KEYS)).create(sid))
             assert run(store.validate(sha256_hex(fresh))) is not None  # a link made after the restore works
             dsn = f"host={PG_HOST} port={port} user={user} dbname={copy}"
+
+            def verified():  # Q-126 R3: the restored database shows no link until the step verified it
+                with psycopg.connect(dsn) as c:
+                    return c.execute("SELECT EXISTS (SELECT 1 FROM public.obs_link_restore_checks "
+                                     "WHERE home = public.obs_link_home())").fetchone()[0]
+
+            assert verified() is False
             args = ["--dsn", dsn, "--confirm-database", copy]
             assert obs_links.main([*args, "--check-only"]) == 1  # not finished while a link is usable
             assert obs_links.main(["--dsn", dsn, "--confirm-database", "another"]) == 2
-            assert obs_links.main(args) == 0 and obs_links.main([*args, "--check-only"]) == 0
-            assert '"still_usable": 0' in capsys.readouterr().out
+            assert verified() is False
+            assert obs_links.main(args) == 0 and verified() is True
+            assert obs_links.main([*args, "--check-only"]) == 0
+            out = capsys.readouterr().out
+            assert '"still_usable": 0' in out and '"reveal_verified": true' in out
             assert run(store.validate(sha256_hex(fresh))) is None
         finally:
             admin.execute(f'DROP DATABASE IF EXISTS "{copy}" WITH (FORCE)')
 
+
+
+def test_no_link_is_shown_until_a_restore_is_verified_and_then_only_new_ones(on):
+    """Q-126 R3: without this database's row in obs_link_restore_checks (a restored database) nothing is shown, the
+    API cannot write the row, and the restore step writes it only after ending every link."""
+    b, h, sid, _, base = creator(on, "unverified")
+    old_id, old = make_link(b, h, base)
+    with fixture_db() as conn:
+        home = conn.execute("SELECT public.obs_link_home()").fetchone()[0]
+        conn.execute("ALTER TABLE public.obs_link_restore_checks DISABLE TRIGGER obs_link_restore_checks_append_only")
+        conn.execute("DELETE FROM public.obs_link_restore_checks WHERE home = %s", (home,))  # as after a restore
+        conn.execute("ALTER TABLE public.obs_link_restore_checks ENABLE TRIGGER obs_link_restore_checks_append_only")
+    try:
+        assert refused(reveal(b, h, base, old_id), 503, "obs_link_restore_unverified") and recorded(sid) == []
+        for role in ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_readonly"):
+            with db(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("SET default_transaction_read_only = off")
+                conn.execute("INSERT INTO public.obs_link_restore_checks (home, revoked, still_usable) "
+                             "VALUES (public.obs_link_home(), 0, 0)")
+        with fixture_db() as conn:
+            assert obs_links.run(conn, check_only=True)["reveal_verified"] is False
+            result = obs_links.run(conn, check_only=False)
+        assert result["still_usable"] == 0 and result["revoked"] >= 1 and result["reveal_verified"] is True
+        assert not accepted(old) and refused(reveal(b, h, base, old_id), 410, "obs_link_ended")
+        new_id, new = make_link(b, h, base)
+        assert new in reveal(b, h, base, new_id).text
+    finally:
+        with fixture_db() as conn:
+            conn.execute("INSERT INTO public.obs_link_restore_checks (home, revoked, still_usable) VALUES (%s, 0, 0) "
+                         "ON CONFLICT (home) DO NOTHING", (home,))
+    with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
+        conn.execute("UPDATE public.obs_link_restore_checks SET revoked = 1")
 
 # ── Q-126: a fresh Google sign-in (auth_time at most 5 minutes old) confirms a Google account ──────────
 

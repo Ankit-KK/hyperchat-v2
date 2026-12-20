@@ -61,6 +61,8 @@ REVEAL_REFUSALS = {  # reason -> (status, message, code)
     "ended": (410, "This link has been replaced or revoked", "obs_link_ended"),
     "not_stored": (409, "This link cannot be shown again. It still works in OBS", "obs_link_not_stored"),
     "key_unavailable": (503, "OBS links cannot be shown right now", "obs_link_reveal_unavailable"),
+    "restore_unverified": (503, "OBS links cannot be shown until the restore is verified. Make a new link",
+                           "obs_link_restore_unverified"),
 }
 RATE_REPLAY = ("obs:replay", 30, 3600)
 RATE_OVERLAY = ("obs:overlay", 60, 60)  # overlay settings, leaderboard + missed alert, per token

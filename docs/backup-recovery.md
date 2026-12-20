@@ -417,7 +417,8 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
      2026-12-16: a restore never reactivates a revoked link):
      `sudo -u postgres <release>/venv/bin/python -B -m app.backup.obs_links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (`"still_usable": 0`); run it again
-     with `--check-only` just before the API starts. Creators then make new links.
+     with `--check-only` just before the API starts. Creators then make new links. From 9015 on its answer also says
+     `"reveal_verified": true`: until the step has recorded that, the API shows no OBS link (Q-126 R3).
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
 6. **Start the services [APPROVAL]:** verifier first, then API, worker, cleanup. **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run: a restored database may not name files that exist in the bucket, and media has no backup. Clear it only after the data is checked.
 7. **Check:** `/health`, `check_isolation.sh`, the KYC admin view `witness.problem`, a test donation path (DEV first).
@@ -455,7 +456,8 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
      2026-12-16: a restore never reactivates a revoked link):
      `sudo -u postgres <release>/venv/bin/python -B -m app.backup.obs_links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (`"still_usable": 0`); run it again
-     with `--check-only` just before the API starts. Creators then make new links.
+     with `--check-only` just before the API starts. Creators then make new links. From 9015 on its answer also says
+     `"reveal_verified": true`: until the step has recorded that, the API shows no OBS link (Q-126 R3).
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
 8. **DNS:** TLS (certbot), DNS to the new IP.
 9. **Services [APPROVAL]:** verifier socket, API, worker, cleanup and backup timers.

@@ -133,7 +133,7 @@ def test_transfer_moves_the_creator_and_only_the_creator(app):
     assert {k: body[k] for k in ("changed", "previous_owner_id", "sessions_revoked", "old_owner_unlinked",
                                  "active_obs_tokens")} == {
         "changed": True, "previous_owner_id": old_id, "sessions_revoked": 2, "old_owner_unlinked": True,
-        "active_obs_tokens": 2}
+        "active_obs_tokens": 0}  # 9015 (Q-126 R2): the transfer ends every OBS link in its own transaction
     assert body["creator"]["id"] == sid and body["creator"]["claimed"] is True
     assert "email" not in r.text and "@" not in r.text and "password" not in r.text
     assert _owner_of(sid) == new_id
@@ -147,8 +147,16 @@ def test_transfer_moves_the_creator_and_only_the_creator(app):
     assert new.get("/api/v1/auth/session").status_code == 200 and _access(new) == 200
     assert _account(new_id) == new_before
     assert new.get("/api/v1/me/streamers").status_code == 200
-    # Creator data, payments, media, OBS tokens and soundboard rows: identical.
-    assert _snapshot(sid) == before
+    # Creator data, payments, media and soundboard rows: identical. OBS links: every one ended (9015, Q-126 R2); the
+    # one already revoked keeps its row as it was.
+    after = _snapshot(sid)
+    assert {k: v for k, v in after.items() if k != "obs"} == {k: v for k, v in before.items() if k != "obs"}
+    with db() as conn:
+        rows = conn.execute("SELECT token_hash, is_active, revoked_at <= now() FROM public.obs_tokens "
+                            "WHERE streamer_id = %s ORDER BY token_hash", (sid,)).fetchall()
+    assert rows == [("d13-active-1", False, True), ("d13-active-2", False, True), ("d13-revoked", False, True)]
+    assert [o for o in json.loads(after["obs"]) if o["token_hash"] == "d13-revoked"] == \
+        [o for o in json.loads(before["obs"]) if o["token_hash"] == "d13-revoked"]
 
 
 def test_an_old_owner_linked_elsewhere_keeps_that_link_but_loses_the_creator(app):

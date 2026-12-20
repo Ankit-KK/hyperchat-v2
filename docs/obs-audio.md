@@ -133,11 +133,15 @@ creator id (`tts-audio/<creator id>/…`, Phase 8 key layout); they are sent on 
 - **Limits:** 10 per hour per creator, 30 per day per account. Every showing is a row in `obs_link_reveals`
   (append-only) and an `obs_link_revealed` event (ids only).
 - **Refusals:** `obs_link_owner_only` and `sign_in_again` (403), `obs_token_not_found` (404), `obs_link_not_stored`
-  (409: made before the feature or before an owner change), `obs_link_ended` (410: replaced, revoked or expired, also
-  during the 60 seconds), `obs_link_reveal_unavailable` (503: no key, or the value does not open).
+  (409: made before the feature), `obs_link_ended` (410: replaced, revoked or expired, also
+  during the 60 seconds), `obs_link_reveal_unavailable` (503: no key, or the value does not open),
+  `obs_link_restore_unverified` (503: a restored database before `python -m app.backup.obs_links` verified it).
 - **Stored:** AES-256-GCM, bound to the link, its creator and the key id; only while the link is usable. The database
   clears it when the link ends or `streamers.user_id` changes. Checking a link still uses `token_hash` only.
-- **After an owner change** the links keep working and the previous owner still knows them: the new owner makes a new link.
+- **After an owner change** every link of the creator has ended, in the change's own transaction (Q-126 R2): the new
+  owner makes new links. This replaces D13's "OBS tokens are kept on a transfer".
+- **After a restore** no link is shown until the restore step has ended every restored link and recorded the database
+  as verified (`obs_link_restore_checks`, Q-126 R3).
 - **Switching it on [APPROVAL]:** the API unit gets the systemd credential `obs-link-keys`: one `<id>:<base64 of 32
   random bytes>` per line, the highest id seals, root-only file, never in `api.env`, the database or a backup. Without it
   links are made and work, and cannot be shown. A lost key only stops showing. To replace a key add a line with a higher

@@ -8,9 +8,10 @@ Revises: 0101  (temporary: 9015 is a placeholder; its number and parent are set 
   every existing link: it keeps working and cannot be shown.
 * obs_tokens_seal: a sealed value exists only while the link is active and not revoked (also not during the 60 second
   replacement period). The trigger clears it in the same UPDATE, whoever ends the link, so ending a link never fails.
-* streamers_obs_links_owner_change: any change of streamers.user_id, by any role, clears the creator's sealed values:
-  a new owner never sees a link that the previous owner set up. The links keep working (the new owner is told to
-  replace them).
+* streamers_obs_links_owner_change: any change of streamers.user_id, by any role, ends every link of the creator at
+  once, in the same transaction (is_active = false, revoked_at = now(); obs_tokens_seal then clears the sealed values):
+  the previous owner's links stop working before the new owner has access, and the new owner makes new ones (Q-126
+  R2). This replaces D13's "OBS tokens are kept on a transfer".
 * obs_tokens.home: the database (cluster identity and database oid) in which the link was made. A link is accepted only
   there (app.security.pg_stores, app.realtime.payloads). pg_restore copies the value, so after a restore into a new
   database (docs/backup-recovery.md) no link from the backup is accepted: a restore never reactivates a revoked link
@@ -18,6 +19,12 @@ Revises: 0101  (temporary: 9015 is a placeholder; its number and parent are set 
   restore into the same database (--clean), or a copy of the whole server's disk: python -m app.backup.obs_links
   revokes every link after a restore and is required in every case.
 * obs_link_reveals: who was shown which link, when. Append-only for every role.
+* obs_link_restore_checks (Q-126 R3): one row per database (obs_link_home()) in which it was verified that no link
+  made before the database came to be is usable. The upgrade writes the row of the database it runs in; after a
+  restore into a new database there is none, and no link is shown (obs_link_restore_unverified) until
+  python -m app.backup.obs_links has ended every link and counted none usable, which writes it. Append-only; only the
+  schema owner writes it. Same limits as the mark above: a restore into the same database (--clean) or a disk copy
+  keeps the row, so the restore step stays required in every case.
 
 The downgrade refuses while a reveal is recorded; links keep working after it.
 """
@@ -79,8 +86,9 @@ def upgrade() -> None:
         CREATE FUNCTION public.streamers_obs_links_owner_change() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
         SET search_path = pg_catalog, pg_temp AS $$
         BEGIN
-            UPDATE public.obs_tokens SET token_sealed = NULL, token_key_id = NULL
-            WHERE streamer_id = NEW.id AND token_sealed IS NOT NULL;
+            UPDATE public.obs_tokens SET is_active = false,
+                revoked_at = CASE WHEN revoked_at IS NOT NULL AND revoked_at <= now() THEN revoked_at ELSE now() END
+            WHERE streamer_id = NEW.id AND (is_active IS TRUE OR revoked_at IS NULL OR revoked_at > now());
             RETURN NULL;
         END $$
     """)
@@ -95,10 +103,21 @@ def upgrade() -> None:
     """)
     op.execute("CREATE INDEX obs_link_reveals_streamer_idx ON public.obs_link_reveals (streamer_id, revealed_at)")
     op.execute("""
+        CREATE TABLE public.obs_link_restore_checks (
+            home text PRIMARY KEY,
+            checked_at timestamptz NOT NULL DEFAULT now(),
+            revoked integer NOT NULL CHECK (revoked >= 0),
+            still_usable integer NOT NULL CHECK (still_usable = 0)
+        )
+    """)
+    # the database this upgrade runs in made every link it holds: nothing to verify here
+    op.execute("INSERT INTO public.obs_link_restore_checks (home, revoked, still_usable) "
+               "VALUES (public.obs_link_home(), 0, 0)")
+    op.execute("""
         CREATE FUNCTION public.obs_link_reveals_append_only() RETURNS trigger LANGUAGE plpgsql
         SET search_path = pg_catalog, pg_temp AS $$
         BEGIN
-            RAISE EXCEPTION 'public.obs_link_reveals is append-only (% refused)', TG_OP
+            RAISE EXCEPTION 'public.% is append-only (% refused)', TG_TABLE_NAME, TG_OP
                 USING ERRCODE = 'insufficient_privilege';
         END $$
     """)
@@ -114,7 +133,14 @@ def upgrade() -> None:
                "FOR EACH ROW EXECUTE FUNCTION public.obs_link_reveals_append_only()")
     op.execute("CREATE TRIGGER obs_link_reveals_append_only_truncate BEFORE TRUNCATE ON public.obs_link_reveals "
                "FOR EACH STATEMENT EXECUTE FUNCTION public.obs_link_reveals_append_only()")
+    op.execute("CREATE TRIGGER obs_link_restore_checks_append_only BEFORE UPDATE OR DELETE "
+               "ON public.obs_link_restore_checks FOR EACH ROW EXECUTE FUNCTION public.obs_link_reveals_append_only()")
+    op.execute("CREATE TRIGGER obs_link_restore_checks_append_only_truncate BEFORE TRUNCATE "
+               "ON public.obs_link_restore_checks FOR EACH STATEMENT "
+               "EXECUTE FUNCTION public.obs_link_reveals_append_only()")
     op.execute(f"REVOKE ALL ON public.obs_link_reveals FROM {EVERYONE}")
+    op.execute(f"REVOKE ALL ON public.obs_link_restore_checks FROM {EVERYONE}")
+    op.execute("GRANT SELECT ON public.obs_link_restore_checks TO hyperchat_app, hyperchat_readonly")
     op.execute("GRANT SELECT, INSERT ON public.obs_link_reveals TO hyperchat_app")
     op.execute("GRANT SELECT ON public.obs_link_reveals TO hyperchat_readonly")
 
@@ -131,6 +157,7 @@ def downgrade() -> None:
     op.execute("DROP TRIGGER streamers_obs_links_owner_change ON public.streamers")
     op.execute("DROP TRIGGER obs_tokens_seal ON public.obs_tokens")
     op.execute("DROP TABLE public.obs_link_reveals")
+    op.execute("DROP TABLE public.obs_link_restore_checks")
     op.execute("ALTER TABLE public.obs_tokens DROP CONSTRAINT obs_tokens_sealed_only_while_usable, "
                "DROP COLUMN token_sealed, DROP COLUMN token_key_id, DROP COLUMN home")
     for name in ("obs_link_home", "obs_tokens_seal", "streamers_obs_links_owner_change", "obs_link_reveals_append_only"):
