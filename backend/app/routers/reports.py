@@ -86,7 +86,9 @@ def _plain(row: dict) -> dict:
         if key == "o_result":
             continue
         name = {"o_report": "report_id", "o_agency": "agency_id", "o_data": "data_json", "o_csv": "csv"}.get(key, key[2:])
-        out[name] = value.isoformat() if hasattr(value, "isoformat") else str(value) if isinstance(value, uuid.UUID) else value
+        if isinstance(value, uuid.UUID):
+            value = str(value)
+        out[name] = value.isoformat() if hasattr(value, "isoformat") else value
     return out
 
 

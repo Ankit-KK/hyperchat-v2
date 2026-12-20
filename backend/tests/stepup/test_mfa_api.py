@@ -526,7 +526,8 @@ def test_every_action_is_bound_to_a_route_or_explained(api):
                                                        agency_invitations.affiliations_router,
                                                        agency_invoices.admin_invoices_router,
                                                        agency_invoices.admin_agency_invoicing_router,
-                                                       admin_payouts_router, ledger_settlements.router, reports.admin_reports_router,
+                                                       admin_payouts_router, ledger_settlements.router,
+                                                       reports.admin_reports_router,
                                                        ledger_settlement_sync.router, ledger_fee_rates.router)
               for r in router.routes for m in r.methods}
     for (method, path), action in ROUTES.items():

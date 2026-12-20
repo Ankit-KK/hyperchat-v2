@@ -10,10 +10,10 @@ from datetime import UTC, date, datetime, timedelta
 import psycopg
 import pytest
 
-from tests.agency.test_agency_commission_accrual_db import accrue, seed_rate
+from tests.agency.test_agency_commission_accrual_db import accrue, expected, seed_rate
 from tests.agency.test_agency_commission_rates_db import admin, affiliation
 from tests.agency.test_agency_portal_db import AGENCY, PASSWORD, owner, portal  # noqa: F401 (portal: the fixture)
-from tests.integration import DOMAIN, db, fixture_db, make_streamer, new_browser, requires_db
+from tests.integration import db, fixture_db, make_streamer, new_browser, requires_db
 from tests.payments.test_ledger_db import LEDGER, _paid_in, _post, as_role
 
 pytestmark = [requires_db, pytest.mark.usefixtures("accounting_active")]
@@ -89,7 +89,8 @@ def test_only_the_named_roles_reach_the_report_functions_and_nobody_writes_the_t
         conn.execute("SELECT * FROM public.report_generate_month('platform', NULL, '2026-01-01')")
     with pytest.raises(REFUSED), as_role(LEDGER) as conn:
         conn.execute("SELECT * FROM public.report_admin_list(gen_random_uuid(), NULL, NULL, 10, 0)")
-    for sql in ("SELECT count(*) FROM public.report_versions", "INSERT INTO public.report_settings (enabled) VALUES (true)"):
+    for sql in ("SELECT count(*) FROM public.report_versions",
+                "INSERT INTO public.report_settings (enabled) VALUES (true)"):
         with pytest.raises(REFUSED), db() as conn:
             conn.execute(sql)
 
@@ -140,7 +141,8 @@ def test_today_is_too_early_and_a_range_over_a_year_is_refused(portal):  # noqa:
 def test_an_agency_reads_only_its_own_statement_with_totals_and_no_creator_money(portal):  # noqa: F811
     switch_on()
     aff, streamer = affiliation(portal, "rep-ag")
-    month = (today_ist().replace(day=1) - timedelta(days=1)).replace(day=1)
+    last_month = (today_ist().replace(day=1) - timedelta(days=1)).replace(day=1)
+    month = (last_month - timedelta(days=1)).replace(day=1)  # two back: never inside the 24 hour grace
     when = datetime(month.year, month.month, 10, 12, tzinfo=UTC)
     seed_rate(aff, 200, when - timedelta(days=2))
     did, _ = _paid_in(streamer, "1000", "1000", "INR")
@@ -164,7 +166,8 @@ def test_an_agency_reads_only_its_own_statement_with_totals_and_no_creator_money
     data = json.loads(text)
     assert data["reconciliation"]["ok"] is True
     accrued = [line for line in data["lines"] if line["key"] == "accrued_in_period"]
-    assert [(line["currency"], line["amount_minor"]) for line in accrued] == [("INR", "2000")]  # 2 % of ₹1000
+    assert expected(did, 200)[0] > 0
+    assert [(line["currency"], line["amount_minor"]) for line in accrued] == [("INR", str(expected(did, 200)[0]))]
     other, _, _ = owner(portal, "rep-other")
     assert other.get(f"{STATEMENTS}/{report_id}", headers=AGENCY).status_code == 404
     assert other.get(STATEMENTS, headers=AGENCY).json() == {"statements": []}
