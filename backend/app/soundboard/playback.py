@@ -94,13 +94,13 @@ class PlaybackService:
             raise _not_found()
         # only an allowed sound counts: the first request for it in the window adds one to the IP's distinct count
         digest = hashlib.sha256(sound_url.encode()).hexdigest()[:24]
-        if await self.limiter.hit_rate_limit(f"{ip}:{digest}", "media:preview-seen", 1, IP_DISTINCT[2]):
+        if await self.limiter.hit_rate_limit(f"{digest}:{ip}", "media:preview-seen", 1, IP_DISTINCT[2]):
             await self._limit(ip, IP_DISTINCT, client_ip=client_ip)
         creator_id = str(creator["id"])
         if not await self.limiter.hit_rate_limit(f"streamer:{creator_id}", *CREATOR):
             # a few addresses can use the shared budget up: that must not switch previews off for everyone else
             security_event("media_preview_creator_busy", streamer_id=creator_id, client_ip=client_ip)
-            await self._limit(f"{ip}:{creator_id}", CREATOR_BUSY, client_ip=client_ip, streamer_id=creator_id)
+            await self._limit(f"streamer:{creator_id}:{ip}", CREATOR_BUSY, client_ip=client_ip, streamer_id=creator_id)
         url = self._store().public_url(key)  # the stored form checkout would record, always current and encoded
         return {"url": self._sign_sound(url, creator["streamer_slug"]), "expires_in": PLAY_SECONDS}
 
