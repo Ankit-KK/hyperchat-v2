@@ -108,6 +108,8 @@ async def lifespan(app: FastAPI):
     )
     if settings.app_env != "production":
         log.warning("non-production database", extra={"db_label": settings.db_label})
+    if settings.db_enabled and not settings.db_auth_user:  # 0024, Q-16; before the pool opens, or shutdown hangs
+        raise PreconditionError("Refusing to start: HYPERCHAT_DB_AUTH_USER is not set (nobody could sign in)")
     app.state.db = Database(settings)
     await app.state.db.open()
     if settings.payment_accounting_enabled:  # PAY-15 6a-4: accounting on needs 0035's hardening in this database
@@ -119,8 +121,6 @@ async def lifespan(app: FastAPI):
     app.state.hypersounds = HypersoundLibrary(store)
     payment_accounts = PaymentAccounts.from_settings(settings)
     if app.state.db.enabled:
-        if not settings.db_auth_user:  # 0024 and Q-16: the general role may not read or write sign-in secrets
-            raise PreconditionError("Refusing to start: HYPERCHAT_DB_AUTH_USER is not set (nobody could sign in)")
         auth_db = single_connection_factory(settings.db_conninfo(role="auth"))
         app.state.auth = AuthService.from_settings(settings, AuthRepository(app.state.db.connection, auth_db))
         app.state.authz = AuthzRepository(app.state.db.connection)
