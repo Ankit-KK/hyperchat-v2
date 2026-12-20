@@ -767,6 +767,12 @@
     "hyperchat_app"
    ]
   },
+  "public.ledger_admin_settlement_lines(uuid,text,text,integer,integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.ledger_admin_summary(uuid,uuid)": {
    "from": "0001",
    "roles": [
@@ -6139,5 +6145,5 @@
    }
   }
  },
- "through": "0129"
+ "through": "0130"
 }
