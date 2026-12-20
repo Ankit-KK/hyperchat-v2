@@ -2640,7 +2640,8 @@ HEAD_DELTAS = {
               "ledger_settlement_discrepancies_list": "f6048f95ebff6143d1bb0ff4ddd8a6ac",
               "ledger_admin_settlement_lines": "b0f4d1eaffabcd02e96c41a418223ce8"},
         definers=frozenset({"ledger_admin_settlement_lines"}),
-        fn_acls={"ledger_admin_settlement_lines": frozenset({"hyperchat_app"})},
+        fn_acls={"ledger_admin_settlement_lines": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_discrepancies_list": frozenset({"hyperchat_app"})},  # re-created: re-granted, unchanged
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
