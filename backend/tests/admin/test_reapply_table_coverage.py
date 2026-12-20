@@ -36,6 +36,8 @@ REMOVES = {
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/export"): "Payout exports",
     # 0067: a restore loses a fee change, and later donations would be posted at the earlier fee
     ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates"): "Creator platform-fee changes",
+    # 0131: a restore can switch a provider's settlement sync back on after the owner switched it off
+    ("POST", "/api/v1/admin/ledger/settlements/sync/switch"): "Settlement sync switch-offs",
 }
 GRANTS_OR_NEUTRAL = {
     # 0099: records a read-only sync request; a restore loses only the request (the unit syncs again on schedule)
