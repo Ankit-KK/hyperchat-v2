@@ -175,7 +175,6 @@
     "agency_signup_redeem(uuid,text)",
     "agency_suspend(uuid,uuid,text,text)",
     "agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)",
-    "agency_verified(uuid)",
     "creator_donation_block(uuid)",
     "creator_image_uploads_guard()",
     "donation_accounting_apply(uuid,bigint,text,text[],text[])",

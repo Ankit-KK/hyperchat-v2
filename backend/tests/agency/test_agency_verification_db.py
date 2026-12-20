@@ -8,7 +8,8 @@ onboarded with approved KYC and no payout hold and 0082's identity verdict is 'n
 keeps it on a refusal (a RESULT, committed), never changes anything on a match, and tells the agency nothing; the lock
 order never deadlocks against 0082's case step; agency_affiliation_was_active proves activity from the activation
 record, so 0080's 'active_at_checkout' lift passes for a checkout while active and never for one before it; an active
-partnership takes a new rate (0081); the transition guard; grants. Country rows, 0082's policy, fingerprints and case
+partnership takes a new rate (0081); the ledger poster itself uses the rate at checkout after a rate change and a
+termination (owner decision Q-17); the transition guard; grants. Country rows, 0082's policy, fingerprints and case
 decisions are written TEST-ONLY, as the owner, with synthetic digests."""
 
 import threading
@@ -17,6 +18,8 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 import pytest
 
+from app.ledger import poster
+from tests.agency.test_agency_commission_accrual_db import accrual, seed_rate
 from tests.agency.test_agency_commission_rates_db import _mobile, admin, admin_id, affiliation, ceiling, future
 from tests.agency.test_agency_commission_rates_db import post as rate_post
 from tests.agency.test_agency_invitations_db import application, invite, redeem
@@ -24,9 +27,11 @@ from tests.agency.test_agency_invoicing_db import ADMIN_INV, claim, eligible, pa
     upload  # noqa: F401 (store: the fixture)
 from tests.agency.test_agency_payout_countries_db import _forget_countries, availability, country, relocate  # noqa: F401
 from tests.agency.test_agency_portal_db import AGENCY, owner, portal  # noqa: F401 (portal: the fixture)
-from tests.integration import DOMAIN, db, fixture_db, make_donation, make_streamer, make_user, requires_db,     update_streamer
+from tests.integration import DOMAIN, db, fixture_db, make_donation, make_streamer, make_user, requires_db, \
+    update_streamer
 from tests.kyc.test_enforcement_db import verify as kyc_session
 from tests.kyc.test_kyc_db import configure, unconfigure
+from tests.payments.test_ledger_db import POSTER, _paid_in
 
 pytestmark = requires_db
 AG = "/api/v1/admin/agencies"
@@ -444,6 +449,57 @@ def test_a_lift_proves_the_partnership_was_active_at_checkout(portal, identity):
         assert conn.execute("SELECT public.agency_commission_block_reason(%s)", (during,)).fetchone()[0] is None
         assert conn.execute("SELECT public.agency_commission_block_reason(%s)", (before,)).fetchone()[0] == \
             "affiliation_not_active"
+
+
+@pytest.mark.usefixtures("accounting_active")
+@pytest.mark.parametrize("cause", [None, "creator_request", "for_cause"])
+def test_commission_posted_late_keeps_the_rate_at_checkout(portal, cause):  # noqa: F811
+    """Owner decision Q-17, through the ledger poster's own pass (no accrual is written by hand): a donation checked out
+    at 5 % and posted after the rate became 9 % earns 5 %. Posted after a termination it is held, at the same rate,
+    until the owner's lift; a for-cause termination refuses that lift; a checkout after the termination earns nothing."""
+    local = "aver-q17-" + {None: "open", "creator_request": "ended", "for_cause": "cause"}[cause]
+    aff, streamer = affiliation(portal, local)
+    a, h = admin(portal, local + "-root")
+    now = datetime.now(UTC)
+    with fixture_db() as conn:  # TEST-ONLY: activated three days ago, as agency_affiliation_activate records it
+        agency_id = conn.execute("UPDATE public.agency_affiliations SET state = 'active', activated_at = %s, "
+                                 "activated_by = %s WHERE id = %s RETURNING agency_id::text",
+                                 (now - timedelta(days=3), admin_id(local + "-root"), aff)).fetchone()[0]
+    seed_rate(aff, 500, now - timedelta(days=5))
+    did, _ = _paid_in(streamer, "200.00", "200.00", "INR", at=now - timedelta(days=2))
+    with fixture_db() as conn:  # TEST-ONLY: the rate change, after the checkout and before the posting
+        conn.execute("INSERT INTO public.agency_commission_rates (affiliation_id, agency_id, rate_bp, effective_from, "
+                     "set_by, reason, created_at) VALUES (%s, %s, 900, %s, %s, 'test fixture', %s)",
+                     (aff, agency_id, now - timedelta(days=1), admin_id(local + "-root"), now - timedelta(days=1.1)))
+    newer, _ = _paid_in(streamer, "200.00", "200.00", "INR", at=now - timedelta(hours=1))
+    if cause:
+        assert a.post(f"{AFF}/{aff}/terminate", json={"cause": cause, "note": "ended"}, headers=h).status_code == 200
+    late, _ = _paid_in(streamer, "200.00", "200.00", "INR", at=datetime.now(UTC) + timedelta(hours=1))
+    with db(POSTER) as conn:
+        poster.run_pass(conn, batch=1000, max_batches=100)  # recognizes the donations, then accrues the commission
+
+    held = ("on_hold", "affiliation_not_active") if cause else ("accrued", None)
+    assert accrual(did)[:7] == (500, 1100, 500, 1000, 1000, *held)  # 5 % of 200.00, not 9 %
+    assert accrual(newer)[:7] == (900, 1100, 900, 1800, 1800, *held)
+    if cause is None:
+        assert accrual(late)[0] == 900
+        return
+    assert accrual(late) is None
+    blocked = lambda c: c.execute("SELECT public.agency_commission_block_reason(%s)", (did,)).fetchone()[0]  # noqa: E731
+    lift = ("SELECT public.agency_commission_hold_lift(%s, 'active_at_checkout', NULL, NULL, %s::uuid[], 2, 2800, "
+            "'checked out while active (test)')", (agency_id, [did, newer]))
+    with fixture_db() as conn:  # for cause: held for the owner's decision on the case
+        assert blocked(conn) == ("for_cause_hold" if cause == "for_cause" else "affiliation_not_active")
+    if cause == "for_cause":
+        with fixture_db() as conn, pytest.raises(psycopg.errors.CheckViolation, match="for-cause hold"):
+            conn.execute(*lift)
+        return
+    with fixture_db() as conn:
+        conn.execute(*lift)
+        assert blocked(conn) is None  # payable again, as far as 0080 is concerned
+    with db(POSTER) as conn:
+        assert poster.run_pass(conn, batch=1000, max_batches=100)["agency_commission"]["posted"] == 0
+    assert accrual(did)[3] == 1000  # posted once; the lift changes no amount
 
 
 def test_an_activated_partnership_can_get_a_new_prospective_rate(portal, identity):  # noqa: F811
