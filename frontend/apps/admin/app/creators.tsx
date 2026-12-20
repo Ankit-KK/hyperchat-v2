@@ -356,7 +356,7 @@ function CreatorPanel({
 }
 
 /**
- * The creator's platform fee. There is no read of the current fee or its history (no route), and the screen says so
+ * The creator's platform fee. This screen does not show the fee in force yet (it waits for 0129), and says so
  * rather than showing a figure. Success is said only for the API's own answer.
  */
 function FeeRate({ busy, onSend }: { busy: boolean; onSend: (body: FeeBody) => Promise<boolean> }) {
@@ -380,8 +380,8 @@ function FeeRate({ busy, onSend }: { busy: boolean; onSend: (body: FeeBody) => P
     >
       <p className="text-sm font-medium">Platform fee</p>
       <p className="text-sm text-muted-foreground">
-        The current fee is not shown here: HyperChat has no read for it yet. A new fee applies only to
-        donations created after it takes effect.
+        The current fee is not shown here yet. A new fee applies only to donations created after it takes
+        effect.
       </p>
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1">
