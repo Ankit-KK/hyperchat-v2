@@ -66,14 +66,12 @@
   },
   "public.agency_commission_eligibility_post(uuid)": {
    "from": "0001",
-   "roles": [
-    "hyperchat_ledger"
-   ]
+   "roles": []
   },
   "public.agency_commission_eligibility_post_pending(integer,bigint)": {
    "from": "0001",
    "roles": [
-    "hyperchat_ledger"
+    "hyperchat_ledger_poster"
    ]
   },
   "public.agency_commission_held(uuid)": {

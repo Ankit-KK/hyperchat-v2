@@ -973,8 +973,8 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_currency_precision", "agency_payout_countries", "agency_payout_availability(uuid)",
                 # 0104 (G7): the verification and activation definers for app; the self-check pins them exactly
                 "agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)", "agency_affiliation_activate(uuid,uuid)",
-                # 0105 (G2): readonly SELECT on the switches, the writer and its runner for the poster role only
-                "agency_finance_switches", "agency_commission_eligibility_post(uuid)",
+                # 0105 (G2): readonly SELECT on the switches, the pending walker for the ledger poster only
+                "agency_finance_switches",
                 "agency_commission_eligibility_post_pending(integer,bigint)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.

@@ -2623,7 +2623,7 @@ HEAD_DELTAS = {
                              "agency_affiliation_was_active re-created; two step-up actions. No payment object, role or grant on one changes"),
     "0105": no_payment_delta("Partner Program G2 (fail-closed): agency_finance_switches (owner-only, append-only), a "
                              "funds-control evidence seam returning NULL, and the agency commission eligibility writer "
-                             "and its pending runner for hyperchat_ledger (one constant; the poster's LOGIN role once 0087 is in the chain). Reads the ledger and PAY-15; writes only "
+                             "and its pending walker (EXECUTE hyperchat_ledger_poster on the walker only). Reads the ledger and PAY-15; writes only "
                              "agency_commission_eligibility. No payment object, role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order

@@ -10,7 +10,7 @@ Revises: 0104 (agency verification and affiliation activation)
 * agency_funds_control_evidence(donation) -> jsonb: the SEAM (0072's pattern). NULL = funds not confirmed. W9 re-renders
   it with bank-reconciled settlement evidence (Razorpay settlement id + UTR, Stripe transfer id), whatever
   ledger_payout_rules.requires_funds_control says.
-* agency_commission_eligibility_post(donation) (SECURITY DEFINER, EXECUTE the poster role only): writes ONE
+* agency_commission_eligibility_post(donation) (SECURITY DEFINER, EXECUTE nobody but the owner): writes ONE
   agency_commission_eligibility row (0074, unchanged) when ALL hold, otherwise returns the first reason and writes
   nothing:
     the eligibility switch is on ('disabled') / an accrual exists ('no_accrual') / 0080 blocks nothing:
@@ -28,7 +28,8 @@ Revises: 0104 (agency verification and affiliation activation)
   The row's evidence: the funds-control evidence, the payout rule id, the holdback end, the verification event and the
   activation time. Rows stay append-only; a later reversal lowers the 0074/0080 balance, never deletes eligibility
   (OD-L3).
-* agency_commission_eligibility_post_pending(max, after) -> jsonb {"counts", "last"}: ONE PAGE. It visits at most `max`
+* agency_commission_eligibility_post_pending(max, after) -> jsonb {"counts", "last"} (SECURITY DEFINER, EXECUTE the
+  poster role only): ONE PAGE. It visits at most `max`
   accruals with no eligibility row and ledger_entry_id > after (NULL: from the start), in ledger_entry_id order (held
   ones too: a lifted hold makes one eligible), and returns the counts and the last id visited, or "last": NULL when
   the page was not full (done). Each page is one transaction, so the locks one transaction holds stay bounded by
@@ -45,9 +46,8 @@ Locks, in this order:
 The payout rule in force and the holdback are read with clock_timestamp() after the locks, so a rule committed while
 the writer waited is seen.
 
-The poster role is ONE constant: hyperchat_ledger, the role 0073's posters run as, until the poster's LOGIN role
-(hyperchat_ledger_poster, PR 279's 0087, not yet in this chain) is; then only POSTER_ROLE changes (and, as 0087 does,
-only the pending walker is granted to it).
+The poster role is hyperchat_ledger_poster (0087), the ledger poster's LOGIN role. As 0087 does, only the pending walker
+is granted to it; the walker calls the single-donation writer as the owner. hyperchat_ledger (NOLOGIN) gets nothing.
 
 Downgrade refuses while any switch row exists.
 """
@@ -78,12 +78,11 @@ RUNTIME = _ROLES.ALL_RUNTIME  # every runtime role
 LEDGER_LOCK = _load("0067_ledger_foundation.py").LOCK_SPACE  # ledger_post_donation's key space: one poster per donation
 AGENCY_LOCK = _load("0074_agency_invoicing.py").LOCK_SPACE  # 0074's per-agency reservation lock
 EVERYONE = _ROLES.everyone()
-POSTER_ROLE = "hyperchat_ledger"  # the ONE role that runs the writer (coordinator Q3; see the docstring)
+POSTER_ROLE = "hyperchat_ledger_poster"  # 0087: the ONE role that runs the walker
 SWITCHES = ("eligibility", "payments")
 POST = "public.agency_commission_eligibility_post(uuid)"
 PENDING = "public.agency_commission_eligibility_post_pending(integer, bigint)"
-POSTER_FUNCTIONS = (POST, PENDING)
-INTERNAL = ("public.agency_finance_switch_on(text)", "public.agency_funds_control_evidence(uuid)")
+INTERNAL = (POST, "public.agency_finance_switch_on(text)", "public.agency_funds_control_evidence(uuid)")
 WRITER = "agency_commission_eligibility_post"
 _Q = lambda xs: ", ".join(f"'{x}'" for x in xs)  # noqa: E731
 
@@ -239,8 +238,8 @@ SELF_CHECK_SQL = f"""
                     bad := bad || format('%s %s on agency_finance_switches', g, p);
                 END IF;
             END LOOP;
-            FOREACH f IN ARRAY ARRAY[{_Q(POSTER_FUNCTIONS + INTERNAL)}] LOOP
-                IF has_function_privilege(g, f, 'EXECUTE') <> (g = '{POSTER_ROLE}' AND f IN ({_Q(POSTER_FUNCTIONS)})) THEN
+            FOREACH f IN ARRAY ARRAY[{_Q((PENDING, *INTERNAL))}] LOOP
+                IF has_function_privilege(g, f, 'EXECUTE') <> (g = '{POSTER_ROLE}' AND f = '{PENDING}') THEN
                     bad := bad || format('%s EXECUTE %s', g, f);
                 END IF;
             END LOOP;
@@ -262,8 +261,8 @@ def upgrade() -> None:
     op.execute(PENDING_SQL)
     op.execute(f"REVOKE ALL ON public.agency_finance_switches FROM {EVERYONE}")
     op.execute("GRANT SELECT ON public.agency_finance_switches TO hyperchat_readonly")
-    op.execute(f"REVOKE ALL ON FUNCTION {', '.join(POSTER_FUNCTIONS + INTERNAL)} FROM {EVERYONE}")
-    op.execute(f"GRANT EXECUTE ON FUNCTION {', '.join(POSTER_FUNCTIONS)} TO {POSTER_ROLE}")
+    op.execute(f"REVOKE ALL ON FUNCTION {', '.join((PENDING, *INTERNAL))} FROM {EVERYONE}")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {PENDING} TO {POSTER_ROLE}")
     op.execute(SELF_CHECK_SQL)
 
 
@@ -277,6 +276,6 @@ def downgrade() -> None:
             END IF;
         END $$
     """)
-    op.execute(f"DROP FUNCTION {PENDING}, {POST}")
+    op.execute(f"DROP FUNCTION {PENDING}")
     op.execute("DROP TABLE public.agency_finance_switches")
     op.execute(f"DROP FUNCTION {', '.join(INTERNAL)}")
