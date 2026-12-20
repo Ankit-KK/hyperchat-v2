@@ -294,7 +294,8 @@ Run as root with the release venv: `--env-file /etc/hyperchat/api.env --order <o
 2. With the order's own account key it makes the three lookups of design §8.1: `GET /orders/{id}`,
    `GET /orders/{id}/payments` (exactly one captured payment, else it stops) and `GET /payments/{id}`. It keeps the
    SHA-256 of each raw response, never the bodies. A payment with any refund stops here (`payment_refunded`), and so
-   does one whose refund state cannot be read (`refund_state_unknown`): a partly refunded payment is still `captured`
+   does one whose refund state cannot be read (`refund_state_unknown`, also when `refund_status` or `amount_refunded`
+   is absent: only an explicit `null` with `0` passes): a partly refunded payment is still `captured`
    at Razorpay, and a recovery credits the full amount. Razorpay must send its signed events again. The tool alone
    checks this, not the database; and Razorpay's payment does not say whether it is disputed, so look in the Dashboard.
 3. It asks for the order id typed out.
