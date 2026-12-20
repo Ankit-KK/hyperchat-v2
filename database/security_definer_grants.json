@@ -1,5 +1,6 @@
 {
   "execute": {
+    "agency_affiliation_activate(uuid,uuid)": ["hyperchat_app"],
     "agency_affiliation_resolve(uuid,uuid,text,text)": ["hyperchat_app"],
     "agency_affiliation_terminate(uuid,uuid,text,text)": ["hyperchat_app"],
     "agency_application_approve(uuid,uuid)": ["hyperchat_app"],
@@ -31,6 +32,7 @@
     "agency_signup_context_set(uuid,text,text,text)": ["hyperchat_app"],
     "agency_signup_redeem(uuid,text)": ["hyperchat_app"],
     "agency_suspend(uuid,uuid,text,text)": ["hyperchat_app"],
+    "agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)": ["hyperchat_app"],
     "creator_donation_block(uuid)": ["hyperchat_app", "hyperchat_worker"],
     "donation_accounting_apply(uuid,bigint,text,text[],text[])": ["hyperchat_app"],
     "donation_audio_replay(uuid,uuid,uuid,text)": ["hyperchat_app", "hyperchat_worker"],
@@ -129,6 +131,7 @@
     "system_alert_record(text,text,text,jsonb)": ["hyperchat_app", "hyperchat_worker"]
   },
   "search_path_with_public": [
+    "agency_affiliation_activate(uuid,uuid)",
     "agency_affiliation_resolve(uuid,uuid,text,text)",
     "agency_affiliation_terminate(uuid,uuid,text,text)",
     "agency_affiliation_was_active(uuid,timestamp with time zone)",
@@ -171,6 +174,8 @@
     "agency_signup_context_set(uuid,text,text,text)",
     "agency_signup_redeem(uuid,text)",
     "agency_suspend(uuid,uuid,text,text)",
+    "agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)",
+    "agency_verified(uuid)",
     "creator_donation_block(uuid)",
     "creator_image_uploads_guard()",
     "donation_accounting_apply(uuid,bigint,text,text[],text[])",
