@@ -85,6 +85,10 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Reinstate ${who}: it can submit invoices again. Held commission is not released by this; the owner records that.`;
     case "agency.close":
       return `Close ${who} for good (cause: ${s("cause")}). It can never reopen; every partnership it has with a creator ends; its open invitations are withdrawn; everyone signed in to its portal is signed out and cannot sign in again. No money moves: invoices already submitted stay reviewable and nothing it has earned is cancelled.`;
+    case "agency.classify":
+      return p.classification === "real"
+        ? `Mark ${who} as a real agency: the public statistics count it and its creators. Nothing else changes: not its partnerships, commission, invoices or holds.`
+        : `Mark ${who} as a test agency: the public statistics leave it and its creators out. Nothing else changes: not its partnerships, commission, invoices or holds.`;
     case "agency.affiliation.clear":
       return `Clear the partnership ${who}: it moves on to the creator's identity check. Nothing becomes active yet, no commission is earned and no money moves.`;
     case "agency.affiliation.refuse":
@@ -215,7 +219,8 @@ const NOT_CONFIRMED = {
  * A sensitive change. Enforcement "active": withStepUp, whose single approval shows the API's own exact values. Any
  * other state: the API never asks for a passkey, so the same plain-words confirmation is shown first, with the values
  * about to be sent (`preview`), and only a confirmation sends the request (once, no grant). `passkey: false`: a change
- * no route binds to a passkey (suspend, sessions/revoke) that is still always asked first.
+ * no route binds to a passkey (suspend, sessions/revoke) that is still always asked first. `always`: the API asks for
+ * the passkey in every enforcement state.
  */
 export function useGuard(ctx: Ctx) {
   const { approve, panel, cancel } = useApproval();

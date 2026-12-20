@@ -125,6 +125,8 @@ ROWS = [
     ("agency_status_events", dict(agency_id=AGENCY, action="closed", cause="for_cause", previous_status="active",
                                   actor_user_id=ACTOR, note=PII, affiliations_terminated=0, invitations_revoked=0,
                                   sessions_revoked=0), ("agency_closed", "account", True)),
+    ("agency_classification_events", dict(agency_id=AGENCY, classification="test", actor_user_id=ACTOR, grant_id=X,
+                                          reason=PII), ("agency_classified", "account", True)),
     ("agency_affiliation_events", dict(affiliation_id=AFFILIATION, action="created", note=PII),
      ("affiliation_created", "automatic", False)),
     ("agency_invoice_events", dict(id=1, invoice_id=INVOICE, action="submitted", to_state="submitted",
@@ -211,8 +213,8 @@ def test_every_table_shows_its_events_and_never_a_name_a_note_or_a_payment_id(ev
 
 def test_an_agency_id_finds_everything_recorded_under_the_agency(every_table):
     events, total = every_table(subject=AGENCY)
-    assert total == 9 and {e["subject_type"] for e in events} == {"agency", "affiliation", "invoice"}
+    assert total == 10 and {e["subject_type"] for e in events} == {"agency", "affiliation", "invoice"}
     assert every_table(subject=AFFILIATION)[1] == 3
     assert every_table(actor=ACTOR, area="kyc")[1] == 2
     # over every area: another alert kind's malformed actor must not fail the list
-    assert every_table(actor=ACTOR)[1] == 8
+    assert every_table(actor=ACTOR)[1] == 9

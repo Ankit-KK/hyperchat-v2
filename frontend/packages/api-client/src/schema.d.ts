@@ -41,6 +41,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/classification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Classify Agency
+         * @description Mark an agency real or test, in any status (step-up agency.classify on agency:{id} with {classification}).
+         *     Public statistics count only real agencies and their creators; commission, invoices, holds and payouts never read
+         *     this. The history is kept with the reason.
+         */
+        post: operations["classify_agency_api_v1_admin_agencies__agency_id__classification_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agencies/{agency_id}/close": {
         parameters: {
             query?: never;
@@ -4102,6 +4124,16 @@ export interface components {
             /** Website */
             website?: string | null;
         };
+        /** AgencyClassifyIn */
+        AgencyClassifyIn: {
+            /**
+             * Classification
+             * @enum {string}
+             */
+            classification: "real" | "test";
+            /** Reason */
+            reason: string;
+        };
         /** AgencyCloseIn */
         AgencyCloseIn: {
             /**
@@ -5776,6 +5808,43 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    classify_agency_api_v1_admin_agencies__agency_id__classification_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyClassifyIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

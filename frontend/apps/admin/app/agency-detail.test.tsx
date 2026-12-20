@@ -31,6 +31,7 @@ const agency = (status: string) => ({
   owner_account_id: "u9",
   owner_last_login_at: null,
   owner_invite: "accepted",
+  classification: null,
 });
 const guarded: unknown[] = [];
 const guard = (async (expect: unknown, preview: unknown, send: (g: null) => Promise<Result>) => {
