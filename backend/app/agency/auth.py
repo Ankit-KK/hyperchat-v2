@@ -49,6 +49,7 @@ from app.auth.tokens import (
     sha256_hex,
 )
 from app.security.audit import security_event
+from app.security.request_limits import session_accepted, session_refused
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # (key kind, bucket, attempts, window seconds); counted before the password check, as app.auth.service.LOGIN_LIMITS
@@ -93,8 +94,8 @@ def _ip(value: str | None) -> str | None:
 class AgencyAuthRepository:
     """Every query runs as hyperchat_auth (`auth_factory`)."""
 
-    def __init__(self, auth_factory) -> None:
-        self._auth = auth_factory
+    def __init__(self, auth_factory, *, touch_seconds: int = 300) -> None:
+        self._auth, self._touch = auth_factory, touch_seconds
 
     async def account_by_email(self, email: str) -> dict | None:
         async with self._auth() as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -147,21 +148,35 @@ class AgencyAuthRepository:
         """, (sid, account_id, token_hash, csrf_hash, ua_hash, ip, idle_days, absolute_days))
 
     async def resolve(self, token_hash: str, idle_days: int) -> AgencyPrincipal | None:
-        """A live session of an active account whose agency's access is open (0080); slides the idle expiry."""
-        async with self._auth() as conn, conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute("""
-                UPDATE public.agency_sessions s SET last_seen_at = now(),
-                       idle_expires_at = LEAST(now() + make_interval(days => %(idle)s), s.absolute_expires_at)
-                FROM public.agency_accounts a JOIN public.agencies g ON g.id = a.agency_id
-                WHERE a.id = s.account_id AND s.token_hash = %(th)s AND s.revoked_at IS NULL
+        """A live session of an active account whose agency's access is open (0080), decided by PostgreSQL on every
+        request; slides the idle expiry at most once in `touch_seconds`. Separate statements for the reason given in
+        AuthRepository.active_session: only a new read may answer after an update that changed nothing."""
+        params = {"idle": idle_days, "th": token_hash, "touch": self._touch}
+        live = """a.id = s.account_id AND s.token_hash = %(th)s AND s.revoked_at IS NULL
                   AND s.idle_expires_at > now() AND s.absolute_expires_at > now()
-                  AND a.is_active AND public.agency_portal_access(g.id) IN ('full', 'restricted')
-                RETURNING s.id::text AS session_id, a.id::text AS account_id, g.id::text AS agency_id, a.email,
-                          g.name AS agency_name, g.status AS agency_status, s.absolute_expires_at,
-                          public.agency_portal_access(g.id) AS access
-            """, {"idle": idle_days, "th": token_hash})
+                  AND a.is_active AND public.agency_portal_access(g.id) IN ('full', 'restricted')"""
+        due = "s.last_seen_at < now() - make_interval(secs => %(touch)s)"
+        read = f"""
+            SELECT s.id::text AS session_id, a.id::text AS account_id, g.id::text AS agency_id, a.email,
+                   g.name AS agency_name, g.status AS agency_status, s.absolute_expires_at,
+                   public.agency_portal_access(g.id) AS access, {due} AS due
+            FROM public.agency_sessions s, public.agency_accounts a JOIN public.agencies g ON g.id = a.agency_id
+            WHERE {live}"""
+        async with self._auth() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(read, params)
             row = await cur.fetchone()
-            return AgencyPrincipal(**row) if row else None
+            if row and row["due"]:
+                await cur.execute(f"""
+                    UPDATE public.agency_sessions s SET last_seen_at = now(),
+                           idle_expires_at = LEAST(now() + make_interval(days => %(idle)s), s.absolute_expires_at)
+                    FROM public.agency_accounts a JOIN public.agencies g ON g.id = a.agency_id
+                    WHERE {live} AND {due}""", params)
+                await cur.execute(read, params)
+                row = await cur.fetchone()
+            if not row:
+                return None
+            row.pop("due")
+            return AgencyPrincipal(**row)
 
     async def issue_reset(self, email: str, token_hash: str, ttl_minutes: int) -> bool:
         """A reset link for an active account (agency not closed) that still has this address; burns the older ones."""
@@ -312,9 +327,12 @@ async def require_agency(request: Request) -> AgencyPrincipal:
     unsafe = request.method in UNSAFE_METHODS
     require_agency_origin(request, required=unsafe)
     token = request.cookies.get(svc.settings.agency_session_cookie_name)
-    principal = await svc.repo.resolve(sha256_hex(token), svc.settings.session_idle_days) if token else None
+    digest = sha256_hex(token) if token else None
+    principal = await svc.repo.resolve(digest, svc.settings.session_idle_days) if digest else None
     if principal is None:
+        session_refused(digest)
         raise AuthError(401, "Not signed in", "no_session")
+    session_accepted(digest, f"agency:{principal.account_id}")
     if principal.access != "full":  # OD-P5 restricted portal: an allow-list, so a new route is closed by default
         route = request.scope.get("route")
         if (request.method, getattr(route, "path", None)) not in RESTRICTED_ROUTES:

@@ -98,6 +98,7 @@ EXPECTED_TABLES = {
     "ledger_payout_exports", "ledger_payout_export_deliveries",  # 0097
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
+    "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",  # 0101 (platform reserve)
 }
 
 
@@ -959,7 +960,12 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_settlement_sync_report(uuid,text,text)",
                 "ledger_settlement_sync_finish(uuid,boolean,text,timestamp with time zone,integer)",
                 "ledger_settlement_sync_check_stale()", "ledger_settlement_sync_request(text)",
-                "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)")
+                "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)",
+                # 0101 (platform reserve): readonly SELECT on its two tables (its functions are owner-only); the
+                # migration's self-check pins it and test_0101 the round trip
+                "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",
+                # 0102 (creator fee hardening): the rate history reader (EXECUTE hyperchat_app); test_0102 pins it
+                "ledger_admin_creator_rates(uuid,uuid,integer,integer)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7697,4 +7703,112 @@ def test_0100_round_trip_replaces_two_reader_bodies_and_restores_0093s(monkeypat
         assert _ledger_readers() == before  # the bodies 0093 itself created
     finally:
         command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0101: platform reserve records ──
+_RESERVE = ("ledger_platform_reserve_movements", "ledger_platform_reserve_limits")
+
+
+def _reserve_objects() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM pg_class WHERE relname = ANY(%s)", (list(_RESERVE),)).fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE proname LIKE 'ledger\\_platform\\_reserve%'"
+                             ).fetchone()[0])
+
+
+def _clear_reserve() -> None:
+    with _owner() as conn, conn.transaction():
+        for t in _RESERVE:
+            if conn.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{t}",)).fetchone()[0]:
+                conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER USER")
+                conn.execute(f"DELETE FROM public.{t}")
+                conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER USER")
+
+
+def test_0101_round_trip_and_the_downgrade_refuses_while_a_reserve_row_exists(monkeypatch):
+    """0101 adds two tables and three owner-only functions; the downgrade refuses while a limits or a movement row
+    exists (a limits row alone is enough) and otherwise removes everything. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, "0100")
+        assert _reserve_objects() == (0, 0)
+        command.upgrade(cfg, "0101")
+        assert _reserve_objects() == (2, 3)
+        with _owner() as conn:
+            conn.execute("SELECT public.ledger_platform_reserve_limits_set(0, 10, 10, NULL, 'migration test 0101')")
+        with pytest.raises(Exception, match="downgrade of 0101 refused"):
+            command.downgrade(cfg, "0100")
+        with _owner() as conn:
+            assert conn.execute("SELECT o_result FROM public.ledger_platform_reserve_record('fund', 5, "
+                                "'migration test 0101', 'e', repeat('a', 64), 'MIGTEST0101')").fetchone()[0] == "recorded"
+        with pytest.raises(Exception, match="downgrade of 0101 refused"):
+            command.downgrade(cfg, "0100")
+        assert _version() == "0101" and _reserve_objects() == (2, 3)
+        _clear_reserve()
+        command.downgrade(cfg, "0100")
+        assert _reserve_objects() == (0, 0)
+    finally:
+        _clear_reserve()
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0102: the creator fee needs its grant in the database; the rate history reader ──
+def _fee_functions() -> dict:
+    with _owner() as conn:
+        return {r[0]: r[1:] for r in conn.execute(
+            "SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile, "
+            "pg_get_function_identity_arguments(oid), pg_get_function_result(oid) FROM pg_proc WHERE proname IN "
+            "('ledger_creator_rate_set', 'ledger_admin_creator_rates') AND pronamespace = 'public'::regnamespace")}
+
+
+def test_0102_round_trip_changes_one_body_adds_one_reader_and_restores_0067s(monkeypatch):
+    """0102 changes the body of ledger_creator_rate_set and nothing else about it, and adds the history reader with the
+    same owner and settings; the downgrade restores 0067's body exactly. A rate stored without a grant and one that
+    starts after more than 366 days (0102's limit for new changes) survive both ways unchanged. (Entries and figures: backend/tests/payments/test_ledger_creator_fee_db.py.) Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    sid = None
+    rows = "SELECT to_jsonb(r) FROM public.ledger_creator_rates r WHERE r.streamer_id = %s"
+    try:
+        command.downgrade(cfg, "0101")
+        before = _fee_functions()
+        assert set(before) == {"ledger_creator_rate_set"}
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, status, kyc_track) VALUES "
+                               "('authtest-fee-0102', 'Fee 0102 test', 'active', 'legacy') RETURNING id").fetchone()[0]
+            with conn.transaction():
+                conn.execute("SELECT set_config('hyperchat.ledger_rate_writer', 'ledger_creator_rate_set', true)")
+                conn.execute("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, "
+                             "previous_fee_bp, previous_tds_bp, actor_user_id, actor_email, reason) VALUES (%s, 1000, "
+                             "0, now(), 1100, 0, gen_random_uuid(), 'mig@authtest.invalid', 'test: no grant recorded'), "
+                             "(%s, 900, 0, now() + interval '800 days', 1000, 0, gen_random_uuid(), "
+                             "'mig@authtest.invalid', 'test: far beyond the later limit')", (sid, sid))
+            stored = conn.execute(rows, (sid,)).fetchall()
+        assert len(stored) == 2
+        command.upgrade(cfg, "0102")
+        after = _fee_functions()
+        old, new = before["ledger_creator_rate_set"], after["ledger_creator_rate_set"]
+        assert old[0] != new[0] and old[1:] == new[1:]
+        reader = after["ledger_admin_creator_rates"]
+        assert reader[1:6] == (*new[1:5], "s")  # owner, ACL, settings, definer; STABLE
+        with _owner() as conn:
+            assert conn.execute(rows, (sid,)).fetchall() == stored
+        command.downgrade(cfg, "0101")
+        assert _fee_functions() == before
+        with _owner() as conn:
+            assert conn.execute(rows, (sid,)).fetchall() == stored
+    finally:
+        try:
+            with _owner() as conn, conn.transaction():
+                conn.execute("ALTER TABLE public.ledger_creator_rates DISABLE TRIGGER ledger_creator_rates_append_only")
+                conn.execute("DELETE FROM public.ledger_creator_rates WHERE streamer_id = %s", (sid,))
+                conn.execute("ALTER TABLE public.ledger_creator_rates ENABLE TRIGGER ledger_creator_rates_append_only")
+                conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
+        finally:  # a failed clean-up must not leave later tests on 0101
+            command.upgrade(cfg, "head")
     assert _version() == HEAD
