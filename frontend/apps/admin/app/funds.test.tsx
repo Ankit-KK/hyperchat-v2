@@ -209,7 +209,7 @@ describe("recording an agency payment", () => {
     };
     routes["POST /api/v1/admin/agency-invoices/inv1/payment/correct"] = () =>
       answer({ id: "inv1", state: "paid", payment_id: "p2", corrects_payment_id: "p1" }, 201);
-    render(<Invoices ctx={draft} />);
+    const { rerender } = render(<Invoices ctx={draft} />);
     await screen.findByText(/reference R1/);
     type("Reason for voiding (required)", "Wrong date");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Void the payment…" })));
@@ -222,6 +222,29 @@ describe("recording an agency payment", () => {
     await send();
     expect(screen.getByRole("alert").textContent).toBe("Give the reason for the correction.");
     type("Reason for the correction (required)", "Paid on the 10th");
+    // enforcement active: the approval asked is the correction's own, bound to the voided record
+    routes["POST /api/v1/admin/agency-invoices/inv1/payment/correct"] = () =>
+      answer(
+        {
+          error: "Approve it first",
+          code: null,
+          reason: "step_up_required",
+          step_up: {
+            action: "agency.invoice.payment.correct",
+            target: "agency-invoice:inv1",
+            params: { method: "bank_transfer", reference: "R1", corrects: "p1" },
+          },
+        },
+        403,
+      );
+    rerender(<Invoices ctx={active} />);
+    await send();
+    expect(await screen.findByRole("button", { name: "Approve with passkey" })).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
+    routes["POST /api/v1/admin/agency-invoices/inv1/payment/correct"] = () =>
+      answer({ id: "inv1", state: "paid", payment_id: "p2", corrects_payment_id: "p1" }, 201);
+    requests.splice(requests.indexOf(posts()[1]!), 1);
+    rerender(<Invoices ctx={draft} />);
     await send();
     expect(screen.getByText(/correcting the voided record/)).toBeTruthy();
     await confirm();
