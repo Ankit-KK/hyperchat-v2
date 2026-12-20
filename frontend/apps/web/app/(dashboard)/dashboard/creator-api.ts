@@ -123,6 +123,48 @@ export type CurrentImage = {
 };
 const IMAGE_TIMEOUT_MS = 60_000; // up to 10 MB, decoded and resized by the API: one attempt, never retried
 
+/**
+ * The legal gate (migration 0091, docs/legal-acceptance.md): every creator route answers 403
+ * legal_acceptance_required, or 503 legal_registry_unavailable, until the account has recorded the current documents.
+ * Every creator call below goes through `watched`, so one place tells the dashboard to show the legal screen again.
+ */
+const LEGAL_CODES = new Set(["legal_acceptance_required", "legal_registry_unavailable"]);
+const legalListeners = new Set<() => void>();
+export function onLegalBlock(listener: () => void) {
+  legalListeners.add(listener);
+  return () => void legalListeners.delete(listener);
+}
+function notice(code: unknown) {
+  if (typeof code === "string" && LEGAL_CODES.has(code)) for (const listener of legalListeners) listener();
+}
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- any call's arguments pass through unchanged
+function watched<T extends Record<string, (...args: any[]) => Promise<unknown>>>(api: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [name, call] of Object.entries(api)) {
+    out[name] = async (...args: unknown[]) => {
+      const r = (await call(...args)) as { ok?: boolean; error?: { code?: unknown } };
+      if (r && r.ok === false) notice(r.error?.code);
+      return r;
+    };
+  }
+  return out as T;
+}
+
+export type LegalStatus = Schemas["app__dashboard__models__TermsStatus"];
+export type LegalDocument = Schemas["LegalDocument"];
+
+/** The account's own legal records: open without acceptance, so never watched (a refusal here is shown here). */
+export const legalApi = {
+  status: () => browserApi.get("/api/v1/me/terms"),
+  /** Exactly the version and hash that were shown: terms are accepted, notices acknowledged. */
+  record: (doc: LegalDocument & { version: string; sha256: string }) =>
+    browserApi.post(doc.action === "accepted" ? "/api/v1/me/terms/accept" : "/api/v1/me/terms/acknowledge", {
+      document_key: doc.document_key,
+      version: doc.version,
+      sha256: doc.sha256,
+    }),
+};
+
 /** The CSV is not JSON, so it is fetched here; a refusal's body is the API's usual { error }. */
 async function exportCsv(
   streamer: string,
@@ -138,13 +180,14 @@ async function exportCsv(
       typeof body === "object" && body && "error" in body && typeof body.error === "string"
         ? body.error
         : `Export failed (HTTP ${res.status})`;
+    if (typeof body === "object" && body && "code" in body) notice(body.code);
     return { ok: false, error };
   } catch {
     return { ok: false, error: "The export could not be downloaded. Please try again." };
   }
 }
 
-export const creatorApi = {
+export const creatorApi = watched({
   creators: async () => cast<MyCreators>(await browserApi.get("/api/v1/me/streamers")),
   onboarding: async () => cast<{ creators: Checklist[] }>(await browserApi.get("/api/v1/me/onboarding")),
   kyc: async () => cast<KycStatus>(await browserApi.get("/api/v1/me/kyc")),
@@ -334,4 +377,4 @@ export const creatorApi = {
     cast<{ session_id: string; status: string; url: string }>(
       await browserApi.post("/api/v1/me/kyc/session"),
     ),
-};
+});
