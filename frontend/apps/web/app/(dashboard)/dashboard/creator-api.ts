@@ -223,6 +223,13 @@ export const creatorApi = {
       ),
     ),
   /** Read only: the Custom Soundboard terms are accepted elsewhere (owner decision), so no accept call exists here. */
+  /** The owner accepts exactly the version the server named. */
+  acceptSoundboardTerms: (streamer: string, version: string) =>
+    browserApi.post(
+      "/api/v1/dashboard/streamers/{streamer}/soundboard/terms/accept",
+      { version },
+      { params: { streamer } },
+    ),
   soundboardTerms: (streamer: string) =>
     browserApi.get("/api/v1/dashboard/streamers/{streamer}/soundboard/terms", { params: { streamer } }),
   board: (streamer: string) =>

@@ -13,6 +13,7 @@ const refused = (status: number, code: string, error = "Refused"): Result => ({
 });
 const API = [
   "soundboardTerms",
+  "acceptSoundboardTerms",
   "board",
   "changeBoard",
   "restoreBoard",
@@ -119,7 +120,7 @@ async function open() {
 }
 const row = (name: string) => screen.getByText(name).closest("li") as HTMLElement;
 
-describe("Custom Soundboard terms: read only", () => {
+describe("Custom Soundboard closed, or on a version whose text is not held here", () => {
   it.each([
     ["not enabled", terms({ eligible: false, usable: false }), "The Custom Soundboard is not available yet."],
     [
@@ -137,7 +138,7 @@ describe("Custom Soundboard terms: read only", () => {
     render(<SoundboardView creator={creator} />);
     expect(await screen.findByText(new RegExp(text.replace(".", "\\.")))).toBeTruthy();
     expect(screen.queryAllByRole("button")).toEqual([]);
-    expect(screen.queryByText(/accept|agree/i)).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
     expect(names()).toEqual(["soundboardTerms"]);
   });
 
@@ -338,5 +339,80 @@ describe("Custom sounds (3d-2c)", () => {
     await screen.findByText("The Custom Soundboard is not available yet.");
     expect(screen.queryByLabelText("Sound")).toBeNull();
     expect(names()).toEqual(["soundboardTerms"]);
+  });
+});
+
+describe("Custom Soundboard terms: the owner's acceptance", () => {
+  const NEW = "soundboard-2026-12-20";
+  const pending = (over: object = {}) =>
+    terms({
+      current_version: NEW,
+      accepted: false,
+      accepted_at: null,
+      usable: false,
+      can_accept: true,
+      ...over,
+    });
+  const show = async () => {
+    render(<SoundboardView creator={creator} />);
+    await screen.findByRole("heading", { name: /Terms and Conditions/ });
+  };
+  const accepts = () => calls.filter((c) => c.name === "acceptSoundboardTerms");
+  const accept = async () => {
+    fireEvent.click(screen.getByRole("checkbox", { name: "I have read and accept these terms." }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Accept the terms" }));
+    });
+  };
+
+  it("shows the whole text, says acceptance grants nothing by itself, and names no penalty", async () => {
+    answers.soundboardTerms = () => ok(pending({ eligible: false }));
+    await show();
+    expect(screen.getAllByRole("listitem")).toHaveLength(9);
+    expect(screen.getByText(/does not by itself give you the Custom Soundboard/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/penalt|fine\b|₹|INR/i);
+    expect((screen.getByRole("button", { name: "Accept the terms" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(accepts()).toEqual([]);
+  });
+
+  it("echoes the server's version, and says accepted only from the server's next answer", async () => {
+    let state = pending();
+    answers.soundboardTerms = () => ok(state);
+    answers.acceptSoundboardTerms = () => {
+      state = pending({ accepted: true, accepted_at: "2026-12-21T10:00:00Z" });
+      return ok(state);
+    };
+    await show();
+    expect(screen.queryByText(/Accepted on/)).toBeNull();
+    await accept();
+    expect(accepts()[0]!.args).toEqual(["c1", NEW]);
+    expect(screen.getByText("Accepted on 21 December 2026.")).toBeTruthy();
+    expect(screen.getByText("The Custom Soundboard is not available yet.")).toBeTruthy();
+  });
+
+  it("shows the API's refusal and no success", async () => {
+    answers.soundboardTerms = () => ok(pending());
+    answers.acceptSoundboardTerms = () => refused(409, "terms_version_mismatch");
+    await show();
+    await accept();
+    expect(screen.queryByText(/Accepted on/)).toBeNull();
+    expect(screen.getByRole("alert")).toBeTruthy();
+  });
+
+  it("is read only for a moderator or linked account", async () => {
+    answers.soundboardTerms = () => ok(pending({ can_accept: false }));
+    await show();
+    expect(screen.getAllByRole("listitem")).toHaveLength(9);
+    expect(screen.queryByRole("button", { name: "Accept the terms" })).toBeNull();
+    expect(screen.getByText(/Only the creator page.s owner can accept/)).toBeTruthy();
+  });
+
+  it("offers nothing to accept for a version whose text it does not hold", async () => {
+    answers.soundboardTerms = () => ok(pending({ current_version: "soundboard-2026-10-13" }));
+    render(<SoundboardView creator={creator} />);
+    expect(await screen.findByText(/cannot be shown here yet/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Accept the terms" })).toBeNull();
   });
 });
