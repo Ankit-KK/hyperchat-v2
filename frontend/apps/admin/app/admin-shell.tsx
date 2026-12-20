@@ -5,7 +5,7 @@ import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { adminApi } from "../lib/api";
 import { registerPasskey, verifySession } from "../lib/stepup";
-import { Applications, type Ctx } from "./applications";
+import { Applications, when, type Ctx } from "./applications";
 import { Creators } from "./creators";
 import { Invites } from "./invites";
 import { Onboarding } from "./onboarding";
@@ -168,6 +168,24 @@ function SignIn({ note, onSignedIn }: { note?: string; onSignedIn: () => void })
   );
 }
 
+type PasskeyDates = {
+  fingerprint: string;
+  created_at: string | null;
+  approved_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+};
+const passkeyDates = (row: PasskeyDates) =>
+  [
+    ["Added", row.created_at],
+    ["approved", row.approved_at],
+    ["last used", row.last_used_at],
+    ["revoked", row.revoked_at],
+  ]
+    .filter((part): part is [string, string] => !!part[1])
+    .map(([label, at]) => `${label} ${when(at)}`)
+    .join(" · ");
+
 function Passkeys({
   status,
   admin,
@@ -182,6 +200,19 @@ function Passkeys({
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<{ tone: "info" | "error"; text: string } | null>(null);
   const active = (status.credentials ?? []).some((c) => c.status === "active");
+  // The dates come from /mfa/credentials; the list itself is the status answer's, so a failed read only hides dates.
+  const [dates, setDates] = useState<Record<string, PasskeyDates>>({});
+  useEffect(() => {
+    let live = true;
+    void adminApi.get("/api/v1/auth/mfa/credentials").then((r) => {
+      if (!live || !r.ok) return;
+      const rows = (r.data as unknown as { credentials?: PasskeyDates[] }).credentials ?? [];
+      setDates(Object.fromEntries(rows.map((row) => [row.fingerprint, row])));
+    });
+    return () => {
+      live = false;
+    };
+  }, [status]);
 
   async function run(kind: "verify" | "register") {
     if (pending) return;
@@ -221,7 +252,12 @@ function Passkeys({
         <ul className="divide-y divide-border rounded-md border border-border text-sm">
           {status.credentials.map((c) => (
             <li key={c.fingerprint} className="flex justify-between gap-4 px-3 py-2">
-              <span className="break-all font-mono text-xs">{c.fingerprint}</span>
+              <span>
+                <span className="block break-all font-mono text-xs">{c.fingerprint}</span>
+                {dates[c.fingerprint] && (
+                  <span className="text-xs text-muted-foreground">{passkeyDates(dates[c.fingerprint]!)}</span>
+                )}
+              </span>
               <span>
                 {c.status === "pending"
                   ? "Waiting for approval"

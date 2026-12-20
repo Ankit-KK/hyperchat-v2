@@ -1714,6 +1714,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agency/agreements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agreements
+         * @description The agency's own agreements, newest first: what each creator accepted (version, SHA-256 of the text, when) and the
+         *     approved commission rate per creator (the one in force and the schedule). Never a margin, cost, ceiling, reason or
+         *     donation figure; a partnership in review or refused is not listed.
+         */
+        get: operations["list_agreements_api_v1_agency_agreements_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agency/auth/invites/accept": {
         parameters: {
             query?: never;
@@ -1821,6 +1843,28 @@ export interface paths {
          * @description Who is signed in to the agency portal, and the CSRF token to send with every write.
          */
         get: operations["agency_session_api_v1_agency_auth_session_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/creators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Creators
+         * @description This agency's creators, newest partnership first: display name, onboarding state and partnership state with the
+         *     dates. Never a donation or any money figure, a KYC detail, a reason or another agency's creator; a partnership
+         *     still in review or refused shows no name (an existing creator's identity is never revealed).
+         */
+        get: operations["list_creators_api_v1_agency_creators_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8598,6 +8642,38 @@ export interface operations {
             };
         };
     };
+    list_agreements_api_v1_agency_agreements_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     agency_accept_invite_api_v1_agency_auth_invites_accept_post: {
         parameters: {
             query?: never;
@@ -8778,6 +8854,38 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    list_creators_api_v1_agency_creators_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

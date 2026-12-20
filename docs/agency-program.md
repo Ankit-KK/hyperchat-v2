@@ -187,6 +187,39 @@ Review stages are not visible: an ambiguous match waiting for an admin and a cle
 `pending`, and a refusal is `closed`, so the agency learns nothing about another person. No creator name, KYC detail,
 donation or money figure appears (CR-20); commission figures come with the ledger lane.
 
+## The creator roster (11.12; read only, no migration)
+
+`GET /api/v1/agency/creators?limit=&offset=` (agency session, agency origin, access `full`; a restricted agency gets
+403 `agency_restricted`) lists the agency's **own** partnerships, newest first, with `total`:
+
+| Field | Meaning |
+|---|---|
+| `invitation_id` | the invitation that created the partnership: the handle for a termination request |
+| `display_name` | the creator's own display name once it has a creator page, else the name on its application; `null` while the row is in review or refused |
+| `onboarding` | `applied` (waiting for HyperChat's review), `declined`, `onboarding` (approved, not live yet), `active`, `inactive`; `null` while in review or refused |
+| `partnership` | `pending` (both review stages and the identity check), `active`, `closed` (a refusal) or `terminated`: the words of the invitation list and the dashboard |
+| `joined_at`, `ended_at` | when the creator accepted the agreement, and when an administrator ended the partnership |
+
+Never in it (CR-02, CR-07..CR-11, CR-20): a donation or any money figure, a KYC detail, a reason for a refusal or an end, a
+match result, another agency's creator, and **no existing creator's identity**: a partnership waiting for an
+administrator's review (an ambiguous match) or refused (an exact match) shows no name and no onboarding state. No-store.
+
+## The agency's agreements (11.13; read only, no migration)
+
+`GET /api/v1/agency/agreements?limit=&offset=` (agency session, access `full`; a restricted agency gets 403) lists the
+agency's **own** agreements, newest first, with `total`. Each row, keyed by `invitation_id` as in the roster:
+
+- `display_name`, `partnership` (`pending`, `active`, `terminated`) and `ended_at`, as in the roster;
+- `agreement`: what the creator accepted when it joined: `version`, `sha256` (of the exact text shown) and `accepted_at`.
+  The text is the document at that version and hash; the database stores the two, not the text;
+- `rate`: `current_bp`, the approved commission rate in force now in basis points (`null` when none has started, and
+  `null` from the moment the partnership ends: 0070), and `schedule`: every approved rate with its `effective_from`
+  (history and future starts; rates are prospective and never edited).
+
+A partnership waiting for an administrator's review or refused is **not listed** (it never carried an agreement, and a row
+would say something about another person). Never in it: a margin, cost, the ceiling, a loss approval, the administrator
+or their reason (admin only), nor any donation or commission amount (CR-20). No-store.
+
 ## The creator's view
 
 `GET /api/v1/dashboard/streamers/{streamer}/agency` (the creator's owner, a linked account or an administrator, as every
