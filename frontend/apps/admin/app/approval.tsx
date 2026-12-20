@@ -21,6 +21,8 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Activate ${who}: its public page goes live at once and it can take donations.`;
     case "creator.reactivate":
       return `Reactivate ${who}: its public page comes back and it can take donations again.`;
+    case "kyc.identity_match.resolve":
+      return `Record that ${who} are ${s("decision") === "same_person" ? "the same person" : "different people"}. This only records the decision: it changes no account, page, payout or partnership.`;
     case "creator.suspend":
       return `Suspend ${who}: its public page disappears, as if it did not exist, and it refuses new donations. Its owner keeps the dashboard, the OBS links and the history. Reason: ${s("reason")}`;
     case "creator.owner.assign":
@@ -213,9 +215,10 @@ export function useGuard(ctx: Ctx) {
     expect: Expected & { target: string },
     preview: Record<string, unknown>,
     send: (grant: string | null) => Promise<ApiResult<T>>,
-    { passkey = true, who }: { passkey?: boolean; who?: string } = {},
+    { passkey = true, who, always = false }: { passkey?: boolean; who?: string; always?: boolean } = {},
   ): Promise<ApiResult<T>> => {
-    if (passkey && ctx.enforcement === "active")
+    // always: a step-up the API requires even while enforcement is draft: never the draft shortcut
+    if (always || (passkey && ctx.enforcement === "active"))
       return withStepUp({
         send,
         expect,
