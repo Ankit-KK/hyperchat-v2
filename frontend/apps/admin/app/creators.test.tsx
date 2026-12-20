@@ -14,6 +14,7 @@ const NAMES = [
   "assignOwner",
   "transferOwner",
   "soundboard",
+  "setFeeRate",
   "onboarding",
   "autoActivation",
 ];
@@ -308,5 +309,84 @@ describe("switching creators", () => {
     expect((b.getByLabelText("Reason for suspending (required)") as HTMLInputElement).value).toBe("");
     expect(names()).not.toContain("status"); // nothing of A was sent, to A or to B
     expect(screen.getByText("The change was not confirmed.")).toBeTruthy();
+  });
+});
+
+describe("creator platform fee", () => {
+  const fill = async (percent = "12.5", reason = "agreed with the creator") => {
+    answers.list = () => ok({ total: 1, creators: [creator({ status: "active" })] });
+    render(<Creators ctx={draft} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Tsukii" }));
+    fireEvent.change(screen.getByLabelText("New fee (%)"), { target: { value: percent } });
+    fireEvent.change(screen.getByLabelText("Reason for the new fee (required)"), {
+      target: { value: reason },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Set the fee…" }));
+    });
+  };
+  const sent = () => calls.filter((c) => c.name === "setFeeRate");
+
+  it("always uses the passkey step, even in draft, and says it is set only after the API answers", async () => {
+    answers.setFeeRate = () => ok({ rate_id: 1, streamer_id: "c1", fee_bp: 1250, effective_from: null });
+    await fill();
+    expect(stepUps.map((s) => s.expect)).toEqual([{ action: "creator.fee_rate.set", target: "creator:c1" }]);
+    expect(screen.queryByText(/platform fee is set/)).toBeNull(); // nothing before the approval and the answer
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+    });
+    expect(sent()[0]!.args).toEqual([
+      "c1",
+      { fee_bp: 1250, effective_from: null, reason: "agreed with the creator" },
+      "grant-1",
+    ]);
+    expect(screen.getByText("Tsukii's platform fee is set to 12.5% from now.")).toBeTruthy();
+    expect(screen.getByText(/The current fee is not shown here/)).toBeTruthy();
+  });
+
+  it("sends nothing without an approval, and shows no success", async () => {
+    await fill();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    });
+    expect(sent()).toEqual([]);
+    expect(screen.queryByText(/platform fee is set/)).toBeNull();
+  });
+
+  it.each([
+    [409, "not_after_latest", "effective_from must be after the creator's newest rate"],
+    [
+      503,
+      "fee_protections_unverified",
+      "Platform fees cannot be changed: the database's protections are not confirmed",
+    ],
+  ])("shows the API's refusal (%i %s) as a refusal", async (status, code, text) => {
+    answers.setFeeRate = () => ({ ok: false, error: { kind: "http", status, error: text, code } });
+    await fill();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+    });
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByText(/platform fee is set|may have gone through/)).toBeNull();
+  });
+
+  it("says a change with no answer may have gone through, never that it did", async () => {
+    answers.setFeeRate = () => noAnswer;
+    await fill();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+    });
+    expect(screen.getByText(/may have gone through/)).toBeTruthy();
+    expect(screen.queryByText(/platform fee is set/)).toBeNull();
+  });
+
+  it.each([
+    ["101", "agreed with the creator", /percentage from 0 to 100/],
+    ["1.234", "agreed with the creator", /percentage from 0 to 100/],
+    ["10", "short", /10 to 500 characters/],
+  ])("refuses %s / %s before any approval", async (percent, reason, text) => {
+    await fill(percent, reason);
+    expect(screen.getByRole("alert").textContent).toMatch(text);
+    expect(stepUps).toEqual([]);
   });
 });

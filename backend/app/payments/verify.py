@@ -2611,6 +2611,27 @@ HEAD_DELTAS = {
         definers=frozenset({"ledger_admin_creator_rates"}),
         fn_acls={"ledger_admin_creator_rates": frozenset({"hyperchat_app"})},
     ),
+    "0103": no_payment_delta("Partner Program international agency support (Partner item 14; fail-closed, no country "
+                             "enabled): agency_currency_precision (seeded) and agency_payout_countries (new tables, "
+                             "not TRIGGER_RELS; append-only via 0067's ledger_entries_append_only, unchanged), a "
+                             "known-currency trigger on agency_invoice_thresholds and agency_invoices, and the "
+                             "agency_payout_availability reader. No payment object, role or grant on one changes"),
+    "0104": no_payment_delta("Partner Program G7 (fail-closed): agency_payee_verifications becomes a masked, "
+                             "append-only verify / revoke event log with its definer; agency_affiliations gains "
+                             "'active' (a guard trigger) and its activation definer (0082's case step and verdict); "
+                             "agency_invoice_decide (0080's body), agency_payout_availability and 0080's "
+                             "agency_affiliation_was_active re-created; two step-up actions. No payment object, role or grant on one changes"),
+    "0105": no_payment_delta("Partner Program G2 (fail-closed): agency_finance_switches (owner-only, append-only), a "
+                             "funds-control evidence seam returning NULL, and the agency commission eligibility writer "
+                             "and its pending walker (EXECUTE hyperchat_ledger_poster on the walker only). Reads the ledger and PAY-15; writes only "
+                             "agency_commission_eligibility. No payment object, role or grant on one changes"),
+    "0106": no_payment_delta("Partner Program item 12 (fail-closed, records only): agency_invoices gains 'paid' (0077's "
+                             "guard re-rendered: approved -> paid only with a live payment record, paid -> approved only "
+                             "by a void), agency_invoice_payments and agency_invoice_payment_voids (append-only), a "
+                             "derived reference-claim table with its triggers, the record, correct and void definers "
+                             "for hyperchat_app, agency_invoice_balance re-created from 0080 "
+                             "with paid_minor, and agency_invoices_payable for the poster role. Agency records only: no "
+                             "PAY-15 payment object, role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

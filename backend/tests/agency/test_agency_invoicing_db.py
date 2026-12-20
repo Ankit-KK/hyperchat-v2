@@ -102,7 +102,7 @@ def test_nothing_is_submittable_by_default(portal, store):  # noqa: F811
     r = submit(b, headers, claim(doc, 100, "INV-1"))
     assert (r.status_code, r.json()["code"], r.json()["maximum_eligible_minor"]) == (422, "below_threshold", 0)
     assert balance(b) == {"currency": "INR", "eligible_minor": 0, "reserved_minor": 0, "available_minor": 0,
-                          "threshold_minor": 5000}
+                          "threshold_minor": 5000, "paid_minor": 0}
     portal.app_state.invoice_store = None  # no private store configured: 503, never the public media store
     assert b.post(f"{INV}/documents", json={"size": 100}, headers=headers).status_code == 503
     assert submit(b, headers, claim(doc, 100, "INV-1")).status_code == 503
@@ -157,8 +157,11 @@ def test_review_approval_invalidation_and_no_paid_state(portal, store):  # noqa:
     assert decide("review").json()["state"] == "under_review"
     assert decide("approve").json()["error"].startswith("The agency's identity")  # G7: nothing verified yet
     with fixture_db() as conn:  # TEST-ONLY: a payee verification (G7)
-        conn.execute("INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by) "
-                     "VALUES (%s, '{\"fixture\": true}', %s)", (agency_id, make_user("ainv-ver" + DOMAIN, role="admin")))
+        conn.execute("INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by, country_code, "
+                     "legal_name, registered_address, payout_method, account_last4, bank_code) SELECT g.id, "
+                     "'{\"fixture\": true}', %s, g.country_code, 'Northwind Talent LLP', '1 MG Road', 'bank_transfer', "
+                     "'1234', 'HDFC0001234' FROM public.agencies g WHERE g.id = %s",
+                     (make_user("ainv-ver" + DOMAIN, role="admin"), agency_id))
         conn.execute("UPDATE public.agencies SET status = 'suspended' WHERE id = %s", (agency_id,))
     assert decide("approve").json()["error"].startswith("The agency is suspended")  # payments held
     with fixture_db() as conn:
@@ -167,10 +170,7 @@ def test_review_approval_invalidation_and_no_paid_state(portal, store):  # noqa:
     assert balance(b)["reserved_minor"] == 7000  # approved keeps the reservation: no payment exists to consume it
     link = b.get(f"{INV}/{invoice}/document", headers=AGENCY).json()
     assert link["expires_in"] == 60 and "attachment" in link["url"]
-    with fixture_db() as conn:  # OD-P7: there is no paid state, in the CHECK or the transition guard
-        assert "paid" not in conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = "
-                                          "'public.agency_invoices'::regclass AND conname = 'agency_invoices_state_check'"
-                                          ).fetchone()[0]
+    with fixture_db() as conn:  # 0106: 'paid' only with a live payment record, never set directly (the guard)
         with pytest.raises((psycopg.errors.CheckViolation, psycopg.errors.InsufficientPrivilege)):
             conn.execute("UPDATE public.agency_invoices SET state = 'paid' WHERE id = %s", (invoice,))
     with fixture_db() as conn:
@@ -264,7 +264,7 @@ def test_suspension_isolation_and_grants(portal, store):  # noqa: F811
         for statement in ("INSERT INTO public.agency_commission_eligibility (donation_id, evidence, recorded_by) "
                           "VALUES (gen_random_uuid(), '{\"x\": 1}', 'app')",
                           "UPDATE public.agency_invoices SET state = 'rejected'",
-                          "SELECT 1 FROM public.agency_payee_verifications"):
+                          "SELECT evidence FROM public.agency_payee_verifications"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(statement)
     with db("hyperchat_readonly") as conn:

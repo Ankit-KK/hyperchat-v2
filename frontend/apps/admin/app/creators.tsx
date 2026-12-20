@@ -4,6 +4,7 @@ import type { ApiResult } from "@hyperchat/api-client";
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { creators, outcomeOf, type Creator, type Ctx, type DonationBlock } from "../lib/admin";
+import { feeBody, percentOf, type FeeBody } from "../lib/fee";
 import { when } from "./applications";
 import { Pager, useList } from "./paging";
 import { useGuard } from "./approval";
@@ -198,7 +199,7 @@ type Act = <T>(
   preview: Record<string, unknown>,
   send: (grant: string | null) => Promise<ApiResult<T>>,
   done: (data: T) => string,
-  options: { passkey?: boolean; who: string },
+  options: { passkey?: boolean; who: string; always?: boolean },
 ) => Promise<boolean>;
 
 function CreatorPanel({
@@ -300,6 +301,29 @@ function CreatorPanel({
           }
         />
       )}
+      <FeeRate
+        busy={busy}
+        onSend={(body) =>
+          act(
+            { action: "creator.fee_rate.set" },
+            body,
+            async (g) => {
+              const r = await creators.setFeeRate(c.id, body, g);
+              // These two refuse before any change, so they are refusals, not an unsure outcome.
+              if (
+                !r.ok &&
+                r.error.kind === "http" &&
+                (r.error.code === "fee_protections_unverified" || r.error.code === "unknown_answer")
+              )
+                return { ...r, error: { ...r.error, status: 409 } };
+              return r;
+            },
+            (d) =>
+              `${c.name}'s platform fee is set to ${percentOf(d.fee_bp)}% from ${d.effective_from ? when(d.effective_from) : "now"}.`,
+            { who, always: true },
+          )
+        }
+      />
       <div className="space-y-1">
         <p className="text-sm font-medium">Custom Soundboard</p>
         <div className="flex flex-wrap gap-2">
@@ -328,6 +352,65 @@ function CreatorPanel({
         </div>
       </div>
     </section>
+  );
+}
+
+/**
+ * The creator's platform fee. This screen does not show the fee in force yet (it waits for 0129), and says so
+ * rather than showing a figure. Success is said only for the API's own answer.
+ */
+function FeeRate({ busy, onSend }: { busy: boolean; onSend: (body: FeeBody) => Promise<boolean> }) {
+  const ids = { percent: useId(), from: useId(), reason: useId() };
+  const [percent, setPercent] = useState("");
+  const [from, setFrom] = useState("");
+  const [reason, setReason] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <form
+      method="post"
+      aria-label="Platform fee"
+      className="space-y-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const built = feeBody({ percent, from, reason });
+        setProblem(built.ok ? null : built.text);
+        if (built.ok)
+          void onSend(built.body).then((ok) => ok && (setPercent(""), setFrom(""), setReason("")));
+      }}
+    >
+      <p className="text-sm font-medium">Platform fee</p>
+      <p className="text-sm text-muted-foreground">
+        The current fee is not shown here yet. A new fee applies only to donations created after it takes
+        effect.
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={ids.percent}>New fee (%)</Label>
+          <Input
+            id={ids.percent}
+            inputMode="decimal"
+            value={percent}
+            onChange={(e) => setPercent(e.target.value)}
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={ids.from}>From (empty: now)</Label>
+          <Input id={ids.from} type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={ids.reason}>Reason for the new fee (required)</Label>
+          <Input id={ids.reason} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+        </div>
+        <Button type="submit" size="sm" variant="secondary" disabled={busy}>
+          Set the fee…
+        </Button>
+      </div>
+      {problem && (
+        <p role="alert" className="text-sm text-destructive">
+          {problem}
+        </p>
+      )}
+    </form>
   );
 }
 

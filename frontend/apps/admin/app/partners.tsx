@@ -16,6 +16,7 @@ import {
   type PartnerKey,
 } from "../lib/admin";
 import { when } from "./applications";
+import { AgencyMargins, AgencyStatus, MarginWarnings } from "./agency-detail";
 import { SecretLink, useGuard } from "./approval";
 import { useRun } from "./kyc";
 import { Pager, useList } from "./paging";
@@ -382,6 +383,7 @@ function Agencies({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: () =
     <section aria-label="Agencies" className="space-y-3 text-sm">
       {retry}
       {data && <Pager offset={shownOffset} count={data.agencies.length} onPage={setOffset} />}
+      <MarginWarnings ctx={ctx} names={new Map(data?.agencies.map((a) => [a.id, a.name]) ?? [])} />
       {current && (
         <AgencyPanel
           key={current.id}
@@ -477,6 +479,8 @@ function AgencyPanel({
           {a.owner_invite === "pending" ? "Send the owner invitation again…" : "Invite the owner…"}
         </Button>
       )}
+      <AgencyStatus agency={a} guard={guard} busy={busy} run={run} who={who} />
+      <AgencyMargins agencyId={a.id} ctx={ctx} />
       {a.status !== "closed" && (
         <form
           method="post"
