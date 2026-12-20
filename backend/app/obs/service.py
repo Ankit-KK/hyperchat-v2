@@ -38,6 +38,8 @@ RATE_REVEAL_USER = ("obs:link-reveal-user", 30, 86400)
 REVEAL_REFUSALS = {  # reason -> (status, message, code)
     "not_owner": (403, "Only the creator's owner can see an OBS link again", "obs_link_owner_only"),
     "sign_in_again": (403, "Sign out and sign in again to see this link", "sign_in_again"),
+    "google_confirmation_required": (403, "Links cannot be shown again for an account that signs in with Google yet",
+                                     "obs_link_google_confirmation_required"),
     "not_found": (404, "OBS token not found", "obs_token_not_found"),
     "ended": (410, "This link has been replaced or revoked", "obs_link_ended"),
     "not_stored": (409, "This link cannot be shown again. It still works in OBS", "obs_link_not_stored"),

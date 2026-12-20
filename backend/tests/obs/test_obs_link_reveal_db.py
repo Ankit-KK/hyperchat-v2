@@ -9,6 +9,7 @@
 """
 
 import os
+import re
 import secrets
 import subprocess
 import threading
@@ -42,6 +43,17 @@ from tests.jobs.test_jobs_db import factory, run
 
 pytestmark = requires_db
 KEYS = {1: b"k" * 32}
+OBS_TOKEN = re.compile(r"obs_[0-9a-f]{64}")
+
+
+@pytest.fixture(autouse=True)
+def no_link_in_any_log(app):
+    """Q-126: whatever a test does (a showing, every refusal, a lost key), no OBS token reaches a log line."""
+    yield
+    # httpx is the test's own client logging the URLs it requests (an OBS source's ?token=); the server's lines are
+    # all the others
+    text = "\n".join(r for r in app.app_state.log_capture.records if "'name': 'httpx'" not in r)
+    assert not OBS_TOKEN.search(text) and "#token=" not in text and "?token=obs_" not in text
 
 
 @pytest.fixture
@@ -79,6 +91,7 @@ def reveal(b, h, base, token_id):
 def refused(r, status, reason):
     assert r.status_code == status, r.text
     assert reason in r.text and "#token=" not in r.text
+    assert r.headers["cache-control"] == "no-store"  # Q-126: no refusal is cached either
     return True
 
 
@@ -120,9 +133,12 @@ def test_the_owner_sees_the_same_link_again_and_it_is_recorded_but_never_logged(
     assert "obs_link_revealed" in text and token not in text and sha256_hex(token) not in text
 
 
-def test_a_sign_in_with_google_counts_as_a_recent_sign_in(on):
+def test_a_google_sign_in_never_counts_as_a_recent_sign_in(on):
+    """Q-126 (owner, 2026-12-16): an existing Google browser session alone never satisfies the recent sign-in. A
+    fresh Google sign-in (one click on Google's account chooser) is refused, and so is a fresh password session of an
+    account with a linked Google identity; nothing is recorded or logged with the link."""
     from app.auth.google import GoogleIdentity
-    _, _, _, uid, base = creator(on, "google")  # its password session is an hour old below
+    _, _, sid, uid, base = creator(on, "google")  # its password session is an hour old below
     b = new_browser(on)
     on.app_state.auth.google.identity = GoogleIdentity(subject="9015-google", email=f"9015-google{DOMAIN}",
                                                        email_verified=True)
@@ -134,8 +150,11 @@ def test_a_sign_in_with_google_counts_as_a_recent_sign_in(on):
     me = b.get("/api/v1/auth/session")
     assert me.status_code == 200, me.text
     h = csrf_headers(me)
-    token_id, _ = make_link(b, h, base)
-    assert reveal(b, h, base, token_id).status_code == 200
+    token_id, token = make_link(b, h, base)
+    assert refused(reveal(b, h, base, token_id), 403, "obs_link_google_confirmation_required")
+    fresh, fh = browser(on, f"9015-google{DOMAIN}")  # a password sign-in this minute: the account is still Google's
+    assert refused(reveal(fresh, fh, base, token_id), 403, "obs_link_google_confirmation_required")
+    assert recorded(sid) == [] and token not in "\n".join(on.app_state.log_capture.records)
 
 
 def test_nobody_but_the_present_owner_is_shown_a_link(on):

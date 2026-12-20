@@ -6,7 +6,9 @@
            mid-item). The token is returned once, inside the OBS URLs; it is also stored sealed (app.obs.links)
            when the server has a key for that, so that its owner can be shown it again.
   reveal   the sealed token of a usable link, to the creator's present owner only, with a session that signed in within
-           the last 15 minutes. The ownership check, the read and the audit row are one transaction.
+           the last 15 minutes and an account with no linked Google identity: a Google browser session alone never
+           counts as a recent sign-in (owner, 2026-12-16; Q-126), and until the Google confirmation exists such an
+           account is refused. The ownership check, the read and the audit row are one transaction.
   list     id, state (active | revoking | revoked | expired | inactive), created / last used, use count, expiry.
            Never the token or its hash.
   revoke   immediate (is_active = false, revoked_at = now()).
@@ -93,6 +95,12 @@ class TokenRepository:
             session = await cur.fetchone()
             if session is None:
                 raise RevealRefused("not_owner")
+            # Q-126: a session's age says nothing about how it was made, so a linked Google account is refused here
+            # (fail closed), whatever the session's age, until a fresh Google confirmation is built.
+            await cur.execute("SELECT EXISTS (SELECT 1 FROM public.user_identities WHERE user_id = %s "
+                              "AND provider = 'google') AS google", (user_id,))
+            if (await cur.fetchone())["google"]:
+                raise RevealRefused("google_confirmation_required")
             if not session["recent"]:
                 raise RevealRefused("sign_in_again")
             await cur.execute(f"SELECT {_STATE}, token_hash, token_sealed, token_key_id FROM public.obs_tokens "
