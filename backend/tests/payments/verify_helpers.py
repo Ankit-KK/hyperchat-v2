@@ -20,7 +20,8 @@ ROLES_SQL = frozenset({"hyperchat_owner", "hyperchat_migrator", "hyperchat_app",
                        "hyperchat_rates",  # 0065 (F-1): the exchange-rate writer
                        "hyperchat_invoice_scan",  # migration 0077 (D2): the agency invoice PDF scanner
                        "hyperchat_ledger",  # shared ledger L1 (0067; NOLOGIN)
-                       "hyperchat_ledger_poster"})  # 0087: the ledger poster
+                       "hyperchat_ledger_poster",  # 0087: the ledger poster
+                       "hyperchat_settle"})  # migration 0099 (A5): the read-only settlement sync
 
 # ── CI database execution: AUTHORIZED (OD-14, owner decision 2026-11-22) ─────────────────────────────────────────────
 # OD-14 (decision record D:\tmp\pay15-owner-decisions-record-20261122, PAY15-OD14-DECISION.md): CI database

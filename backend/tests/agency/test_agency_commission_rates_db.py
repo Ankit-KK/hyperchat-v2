@@ -12,6 +12,8 @@ from tests.agency.test_agency_invitations_db import application, invite, redeem
 from tests.agency.test_agency_portal_db import owner, portal  # noqa: F401 (portal: the fixture)
 from tests.integration import DOMAIN, ORIGIN, db, fixture_db, make_streamer, make_user, new_browser, requires_db, \
     signed_in
+from tests.payments.test_ledger_db import _rate_set
+from tests.stepup.test_stepup_db import approver
 
 pytestmark = requires_db
 AFF = "/api/v1/admin/agency-affiliations"
@@ -74,11 +76,12 @@ def ceiling(bp: int | None, with_costs: bool = True) -> None:
 
 
 def creator_fee(streamer: str, fee_bp: int, days: float, actor: str) -> None:
-    """A real L-FEE-1 creator fee rate through the ledger's admin definer (0067), effective `days` from now."""
+    """A real L-FEE-1 creator fee rate through the ledger's admin definer (0067) with the actor's passkey grant
+    (0102), effective `days` from now."""
+    approver(actor)  # enrolled first: `days` may be one second
     with db() as conn:
-        result = conn.execute("SELECT o_result FROM public.ledger_creator_rate_set(%s, %s, now() + make_interval("
-                              "secs => %s), 'agency commission test fee', %s)",
-                              (streamer, fee_bp, days * 86400, actor)).fetchone()[0]
+        at = conn.execute("SELECT now() + make_interval(secs => %s)", (days * 86400,)).fetchone()[0]
+    result, _ = _rate_set(streamer, fee_bp, actor, at=at, reason="agency commission test fee")
     assert result == "set", result
 
 

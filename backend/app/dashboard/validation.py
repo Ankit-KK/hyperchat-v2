@@ -37,7 +37,7 @@ WRITABLE_SETTINGS = (
     # below the floors) and the length the creator picks
     "hypersound_enabled", "ai_sfx_enabled", "ai_music_enabled", "ai_sfx_min_amount", "ai_music_min_amount",
     "ai_sfx_seconds", "ai_music_seconds",
-    # GP-07 (migration 9003): the creator's preferred gateway, ranking only (never eligibility)
+    # GP-07 (migration 0109): the creator's preferred gateway, ranking only (never eligibility)
     "preferred_gateway",
     # last: its own table, written after the streamers columns (DashboardRepository.update_settings reports it last)
     "voice_tiers",
@@ -185,9 +185,7 @@ def mod_identifier(value: str | None) -> str | None:
     return value or None
 
 
-# ── terms of service ────────────────────────────────────────────────────────────
-# Owned by the server (legacy src/config/terms.ts CURRENT_TERMS_VERSION); clients cannot choose it.
-TERMS_VERSION = "2026-07-03"
+# ── user agents kept with an acceptance (Custom Soundboard terms) ──────────────────────────────
 USER_AGENT_MAX = 500
 
 

@@ -280,7 +280,8 @@ nginx/api.hyperchat.space.acme.conf  PRODUCTION vhost, bootstrap phase (port 80 
 nginx/api.hyperchat.space.conf  PRODUCTION API vhost (port 80 + 443 -> unix:/run/hyperchat-prod-api.sock)
 nginx/snippets/                 per-IP rate limits (install to /etc/nginx/snippets/): public read API
                                 hyperchat-public-limit*.conf (DEV zone), hyperchat-prod-public-limit*.conf (production zone);
-                                provider webhooks (T22) hyperchat-webhook-limit*.conf, hyperchat-prod-webhook-limit*.conf
+                                provider webhooks (T22) hyperchat-webhook-limit*.conf, hyperchat-prod-webhook-limit*.conf;
+                                every other path (P-12) hyperchat-app-limit*.conf, hyperchat-prod-app-limit*.conf
 postgres/setup_cluster.sh       create/check a cluster, roles and peer-auth mapping (idempotent)
 postgres/roles.sql              hyperchat_owner / migrator / app / worker / readonly / lifecycle (KYC PR4:
                                 creator status transitions only; re-run roles.sql and the pg_ident map before
@@ -343,6 +344,7 @@ without the header is a local deploy check. No OS user but nginx may be in group
 /etc/nginx/sites-available/api.quicktestspace.site   (from deploy/nginx)
 /etc/nginx/snippets/hyperchat-public-limit{,-zone}.conf   (from deploy/nginx/snippets)
 /etc/nginx/snippets/hyperchat-webhook-limit{,-zone}.conf  (from deploy/nginx/snippets, T22)
+/etc/nginx/snippets/hyperchat-app-limit{,-zone}.conf      (from deploy/nginx/snippets, P-12)
 ```
 
 ## Deploy a commit
@@ -367,6 +369,17 @@ without the header is a local deploy check. No OS user but nginx may be in group
      delivery and the payment monitor run the same, intact release). A FAIL means no alert reaches anyone: fix
      it, or roll back both the release and the migration (`alembic downgrade 0053`), before the window closes.
    Details and the payment monitor: `docs/operations/launch-gate-0054.md`.
+
+   **Required step for a release with the platform-fee route (gate P-3):** it needs migration 0102's protections in the
+   database (a passkey grant and the 366-day limit, checked by the database itself). Both must pass, or the release stops:
+   - before migrating: `bash deploy/tools/check-fee-protections.sh pre <dev|prod> <commit>` (the release carries 0102
+     with both rules);
+   - after migrating: `bash deploy/tools/check-fee-protections.sh post <dev|prod> <commit>` (the database is at 0102 or
+     later **and** really has the protections; the version alone is never enough). Run it again after a restore or a
+     downgrade.
+   The check changes nothing, and whatever it cannot check is a FAIL. It helps only when the release steps call it: the
+   real barrier is the route, which asks the database the same question before every change and refuses (503,
+   `fee_protections_unverified`) without a clear yes.
    Migrations (as root, peer-mapped to hyperchat_migrator):
    `cd .../database && PYTHONDONTWRITEBYTECODE=1 HYPERCHAT_MIGRATION_DSN="postgresql+psycopg://hyperchat_migrator@/<db>?host=/var/run/postgresql&port=<port>" ../venv/bin/alembic upgrade head`
    (no bytecode from root: see "Rules")
@@ -402,12 +415,28 @@ without the header is a local deploy check. No OS user but nginx may be in group
 6. Nginx (required from Phase 4 on: the public read API's per-IP rate limit; repeat whenever
    `deploy/nginx/` changed). As root, with the files of the same `<commit>`:
    - back up what is installed: `/etc/nginx/sites-available/api.quicktestspace.site` and any existing
-     `/etc/nginx/snippets/hyperchat-public-limit*.conf` and `hyperchat-webhook-limit*.conf` (e.g. to `/root/...bak-<commit>`);
+     `/etc/nginx/snippets/hyperchat-public-limit*.conf`, `hyperchat-webhook-limit*.conf` and `hyperchat-app-limit*.conf` (e.g. to `/root/...bak-<commit>`);
    - install the snippets and the site file, owned by root, mode 0644:
-     `install -o root -g root -m 644 deploy/nginx/snippets/hyperchat-public-limit-zone.conf deploy/nginx/snippets/hyperchat-public-limit.conf deploy/nginx/snippets/hyperchat-webhook-limit-zone.conf deploy/nginx/snippets/hyperchat-webhook-limit.conf /etc/nginx/snippets/`
+     `install -o root -g root -m 644 deploy/nginx/snippets/hyperchat-public-limit-zone.conf deploy/nginx/snippets/hyperchat-public-limit.conf deploy/nginx/snippets/hyperchat-webhook-limit-zone.conf deploy/nginx/snippets/hyperchat-webhook-limit.conf deploy/nginx/snippets/hyperchat-app-limit-zone.conf deploy/nginx/snippets/hyperchat-app-limit.conf /etc/nginx/snippets/`
      `install -o root -g root -m 644 deploy/nginx/api.quicktestspace.site.conf /etc/nginx/sites-available/api.quicktestspace.site`;
    - `nginx -t` must pass **before** anything is reloaded; then `systemctl reload nginx`
      (a reload, not a restart: no dropped connections);
+   - **once, for P-12:** the public, webhook and website limits now count an IPv6 client by its /64 block. nginx answers a
+     reload after such a key change with success and **keeps the old configuration**, so this one installation needs
+     `systemctl restart nginx`. Before it, compare the origins in `hyperchat-app-limit-zone.conf` with the
+     `HYPERCHAT_*_ORIGINS` lines of `/etc/hyperchat/api.env` (both lists must be equal). After it, `nginx -T` must show
+     `zone=hyperchat_app_address`, and 130 quick requests to `/api/v1/auth/session` must end in 429 with `Retry-After: 1`.
+     Order: website, API, then nginx. Back: the saved files, `nginx -t`, again a **restart**;
+   - **The limit for session cookies (`rate=600r/s` in `hyperchat-app-limit-zone.conf` and `hyperchat-prod-app-limit-zone.conf`) is temporary and configurable, not
+     an approved production capacity.** It counts every request carrying a session cookie. nginx cannot check the cookie,
+     so this is not authenticated traffic. Do not raise it before all of these are done, in this order:
+     1. the API's limits are on (`HYPERCHAT_REQUEST_LIMITS_ENABLED=true`) and the API is restarted;
+     2. they are verified on that server, past nginx, as root (production: `hyperchat-prod-api.sock`):
+        `curl -s --unix-socket /run/hyperchat-api.sock -D - -o /dev/null -H 'Cookie: __Host-hc_session=invented' 'http://localhost/api/v1/auth/session?n=[1-300]' | grep -iE '^(HTTP|retry-after|cache-control)' | sort | uniq -c`
+        must show 429 answers with `Retry-After` and only `no-store`, and the API's log must show the security event
+        `request_limited`: that event is the proof, since another limit could also answer 429;
+     3. a controlled measurement on the intended production infrastructure gives the value, with headroom;
+     4. the owner approves that value. The limits per address, per IPv6 /64 block and per account in the API stay as they are;
    - if `nginx -t` fails: restore the backups (remove snippets that did not exist before), confirm
      with `nginx -t` that the previous configuration is back, and do **not** reload.
 7. `curl -fsS --unix-socket /run/hyperchat-api.sock http://localhost/health` (as root), then the end-to-end checks in `tests/e2e/`
@@ -615,9 +644,9 @@ are never edited: record their fingerprints first (`sha256sum /etc/hyperchat/api
     Check: `curl -fsS --unix-socket /run/hyperchat-prod-api.sock http://localhost/health` → `"environment":"production"`, the PROD label,
     release `<commit>`, database ok; `NRestarts` 0.
 11. **Nginx, HTTPS [APPROVAL]** —
-    `install -o root -g root -m 644 deploy/nginx/snippets/hyperchat-prod-public-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-public-limit.conf deploy/nginx/snippets/hyperchat-prod-webhook-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-webhook-limit.conf /etc/nginx/snippets/`;
+    `install -o root -g root -m 644 deploy/nginx/snippets/hyperchat-prod-public-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-public-limit.conf deploy/nginx/snippets/hyperchat-prod-webhook-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-webhook-limit.conf deploy/nginx/snippets/hyperchat-prod-app-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-app-limit.conf /etc/nginx/snippets/`;
     `install -o root -g root -m 644 deploy/nginx/api.hyperchat.space.conf /etc/nginx/sites-available/api.hyperchat.space`;
-    `nginx -t`, then `systemctl reload nginx` (if it fails: restore the port-80 file, remove the four
+    `nginx -t`, then `systemctl reload nginx` (if it fails: restore the port-80 file, remove the six
     production snippets, `nginx -t`, no reload).
 12. **Health** — `curl -fsS https://api.hyperchat.space/health` → only `{"status":"ok","database":{"status":"ok"}}` (release,
     environment and label are shown to 127.0.0.1 callers only, security audit F5); `curl -sI http://api.hyperchat.space/` → 301;
@@ -805,6 +834,36 @@ Install order, prerequisites and the operator tool are in [`docs/admin-stepup.md
   application version now (the PostgreSQL 15 binaries remain only for restoring retained historical backup sets).
 
 Every step needs approval; `check_isolation.sh` audits the verifier once installed.
+
+## Settlement sync (A5, migration 0099; not installed, DISABLED)
+
+`hyperchat-settlement-sync.service` and `.timer` (`deploy/systemd/`) run `python -m app.ledger.settlement_sync` under
+its own OS user `hyperchat-settle` and role `hyperchat_settle`. The pass reads settlements through the providers' APIs
+(GET only) and never initiates a payment, refund, settlement, payout or transfer. The sync stays **disabled** until each
+of these is separately approved by the owner (owner requirement 2026-12-14):
+
+1. **Credentials.** A dedicated Razorpay key pair and a Stripe restricted key (`rk_`, read on Payouts and Balance
+   transactions only), used by this unit and nothing else. A Razorpay key cannot be scoped read-only: the client only
+   sends GETs, but the key itself could write.
+2. **Worker isolation.** The unit, its user, role, release tree and env file as below; `check_isolation.sh` passes.
+3. **IP restrictions.** Production provider API keys are IP allow-listed at the provider (mandatory for Razorpay; the
+   Stripe restricted key too where Stripe offers it) to the production host's egress address only. No key is placed
+   on the host before its allow-list is in force.
+4. **Deployment.** The install and enable steps below.
+
+Operator steps (not run; each needs the go above it):
+
+1. Run `deploy/postgres/roles.sql` (creates `hyperchat_settle`) and install the updated `pg_hba.conf` and
+   `pg_ident.conf` (the settle row) **before** the 0099 upgrade: the upgrade refuses without the role, and
+   `check_isolation.sh` fails while `pg_hba` lacks it.
+2. Create the user `hyperchat-settle`, the release tree `/opt/hyperchat-settle` (root:hyperchat-settle 0750) and
+   `/etc/hyperchat-settle/settlement-sync.env` (0640 root:hyperchat-settle) from `deploy/settlement-sync.env.example`.
+3. Confirm the provider IP allow-lists are in force (gate 3); only then write the keys into the env file.
+4. Install the two units, run one pass by hand (`systemctl start hyperchat-settlement-sync.service`) and read its
+   journal and the admin status view (`GET /api/v1/admin/ledger/settlements/sync`); then enable the timer.
+
+Rollback: disable the timer and stop the service; remove the keys from the env file and revoke them at the provider.
+The synced records are append-only evidence and stay.
 
 ## Running commands against a server
 After the nginx incident of 2026-10-28 ([record](../docs/operations/incident-2026-10-28-nginx-config.md)), every

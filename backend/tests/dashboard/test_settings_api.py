@@ -43,7 +43,7 @@ DEFAULTS = {  # a new creator row, as served (nullable booleans get their column
     # 0047's column defaults: the three HyperSound choices on, no own AI minimum (the floors), lengths 5 s / 10 s
     "hypersound_enabled": True, "ai_sfx_enabled": True, "ai_music_enabled": True, "ai_sfx_min_amount": None,
     "ai_music_min_amount": None, "ai_sfx_seconds": 5, "ai_music_seconds": 10,
-    "preferred_gateway": None,  # migration 9003 (GP-07): no preference
+    "preferred_gateway": None,  # migration 0109 (GP-07): no preference
 }
 EVERYTHING = {
     "text_approval_required": True, "voice_approval_required": False, "media_approval_required": False,
@@ -126,7 +126,7 @@ def test_patch_is_partial_and_clears_nullable_fields(app):
 
 
 def test_gp07_the_creator_sets_and_clears_a_preferred_gateway(app):
-    """Migration 9003: written by the API's own role (table UPDATE covers the column); JSON null clears it."""
+    """Migration 0109: written by the API's own role (table UPDATE covers the column); JSON null clears it."""
     sid, headers = owned_creator(app, "authtest-gp07")
     url = f"{S}/authtest-gp07/settings"
     r = app.patch(url, json={"preferred_gateway": "razorpay"}, headers=headers)

@@ -1,8 +1,8 @@
 """GP-07: the creator's preferred payment gateway (Global Payments PDP v1.0 GP-07, v1.2 §3: "Creators may express a
 preferred gateway, but this preference cannot override gateway eligibility"; binding revisions §3.3).
 
-Revision ID: 9003  (placeholder, number at merge)
-Revises: 0088
+Revision ID: 0109
+Revises: 0108
 
 * streamers.preferred_gateway: NULL (no preference), 'razorpay' or 'stripe'. The creator sets it in the dashboard
   settings (the runtime roles' table-level UPDATE on streamers already covers a new column; no grant changes).
@@ -16,8 +16,8 @@ setting silently).
 
 from alembic import op
 
-revision = "9003"
-down_revision = "0088"
+revision = "0109"
+down_revision = "0108"
 branch_labels = None
 depends_on = None
 
@@ -31,7 +31,7 @@ def downgrade() -> None:
     op.execute("""
         DO $$ BEGIN
             IF EXISTS (SELECT 1 FROM public.streamers WHERE preferred_gateway IS NOT NULL) THEN
-                RAISE EXCEPTION 'downgrade of 9003 stopped: a creator has a preferred gateway (clear it first)';
+                RAISE EXCEPTION 'downgrade of 0109 stopped: a creator has a preferred gateway (clear it first)';
             END IF;
         END $$
     """)

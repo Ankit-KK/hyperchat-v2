@@ -7,8 +7,11 @@ import {
   outcomeOf,
   readProblem,
   type AdminDonation,
+  type AuditEvent,
+  type AuditFilters,
   type Capture,
   type Ctx,
+  type DeliveryStatus,
   type Job,
   type PaymentHealth,
   type Resolution,
@@ -16,17 +19,19 @@ import {
 } from "../lib/admin";
 import { plain } from "../lib/text";
 import { Retry, when } from "./applications";
+import { Ledger } from "./ledger";
 import { Pager, useList } from "./paging";
+import { RefundQueue } from "./refund-queue";
 import { useGuard } from "./approval";
 
 /**
  * Operations and payments (phase 5f): donations, jobs, alerts, payment health and integrity are read only. The one
  * change is recording how a captured payment without a donation was settled; it is always asked first and only
  * records (the refund itself is made by hand in the Razorpay dashboard: the API never refunds). Confirming a queued
- * refund is not offered: no route lists the refund queue (B5). Donor names and messages appear on screen only, never
+ * refund is the Refunds view (the queue list, B5/0089). Donor names and messages appear on screen only, never
  * in a URL, a log or browser storage; stored media addresses are private and never loaded.
  */
-type View = "donations" | "jobs" | "alerts" | "payments";
+type View = "donations" | "jobs" | "alerts" | "payments" | "refunds" | "ledger" | "audit";
 const money = (paise: number | null, currency: string | null) =>
   paise == null ? "" : `${(paise / 100).toFixed(2)} ${currency ?? ""}`.trim();
 
@@ -44,6 +49,9 @@ export function Operations({ ctx }: { ctx: Ctx }) {
             ["jobs", "Jobs"],
             ["alerts", "Alerts"],
             ["payments", "Payments"],
+            ["refunds", "Refunds"],
+            ["ledger", "Ledger (shadow)"],
+            ["audit", "Audit log"],
           ] as const
         ).map(([key, label]) => (
           <Button
@@ -61,6 +69,9 @@ export function Operations({ ctx }: { ctx: Ctx }) {
       {view === "jobs" && <Jobs ctx={ctx} />}
       {view === "alerts" && <Alerts ctx={ctx} />}
       {view === "payments" && <Payments ctx={ctx} />}
+      {view === "refunds" && <RefundQueue ctx={ctx} />}
+      {view === "ledger" && <Ledger ctx={ctx} />}
+      {view === "audit" && <Audit ctx={ctx} />}
     </section>
   );
 }
@@ -238,6 +249,28 @@ function Jobs({ ctx }: { ctx: Ctx }) {
   );
 }
 
+const ENDED: Record<string, string> = {
+  needs_manual_resolution: "it failed for 7 days",
+  expired: "it failed for 7 days",
+  given_up_before_upgrade: "sending had stopped before the upgrade",
+};
+
+/** The backend's delivery status in words. About the Discord message only, not the payment or job it reports. */
+function deliveryText(d: DeliveryStatus) {
+  switch (d.status) {
+    case "pending_delivery":
+      return "Discord: waiting to be sent";
+    case "scheduled_retry":
+      return `Discord: not delivered yet (${d.last_error ?? "unknown"}), next try ${when(d.next_attempt_at)}`;
+    case "delivered":
+      return "Discord: delivered";
+    case "manual_resolution_required":
+      return `Discord: not delivered, manual resolution required (${ENDED[d.ended_because ?? ""] ?? "it cannot be sent"})`;
+    case "manually_resolved":
+      return `Discord: not delivered, resolved by ${d.resolved_by} on ${when(d.resolved_at)}: ${d.resolved_reason}`;
+  }
+}
+
 function Alerts({ ctx }: { ctx: Ctx }) {
   const id = useId();
   const [kind, setKind] = useState("");
@@ -282,12 +315,113 @@ function Alerts({ ctx }: { ctx: Ctx }) {
               {contextText(a.context) && (
                 <span className="block text-muted-foreground">{contextText(a.context)}</span>
               )}
-              {a.notified_at ? " · sent to Discord" : " · not delivered yet"}
+              <span className="block">{deliveryText(a.delivery)}</span>
             </li>
           ))}
         </ul>
       )}
       {data && <Pager offset={shownOffset} count={data.alerts.length} onPage={setOffset} />}
+    </section>
+  );
+}
+
+const ACTOR: Record<AuditEvent["actor_type"], string> = {
+  account: "account",
+  agency: "the agency",
+  moderator: "a moderator",
+  operator: "operator",
+  automatic: "automatic",
+  unknown: "not recorded",
+};
+const words = (code: string) => code.replaceAll("_", " ");
+const NO_FILTERS: AuditFilters = { area: "", subject: "", from: "", to: "" };
+
+/** Recorded changes (docs/admin-audit-log.md). The API never returns a note, a name or an address; nor does this. */
+function Audit({ ctx }: { ctx: Ctx }) {
+  const ids = { area: useId(), subject: useId(), from: useId(), to: useId() };
+  const [form, setForm] = useState(NO_FILTERS);
+  const [search, setSearch] = useState(NO_FILTERS);
+  const [offset, setOffset] = useState(0);
+  const { data, shownOffset, retry } = useList<{ events: AuditEvent[]; total: number }>(
+    ctx,
+    () => ops.audit(search, offset),
+    [search],
+    offset,
+  );
+  const set = (key: keyof AuditFilters) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
+  return (
+    <section aria-label="Audit log" className="space-y-3">
+      <form
+        method="post"
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          setOffset(0);
+          setSearch({ ...form, subject: form.subject.trim() });
+        }}
+      >
+        <Select
+          id={ids.area}
+          label="Area"
+          value={form.area}
+          onChange={set("area")}
+          options={[
+            ["", "Any"],
+            ["creators", "Creators"],
+            ["applications", "Applications"],
+            ["kyc", "KYC rules"],
+            ["moderation", "Moderation"],
+            ["agencies", "Agencies"],
+            ["payments", "Payments"],
+          ]}
+        />
+        {(
+          [
+            ["subject", "ID of the creator, application or agency (optional)", "text"],
+            ["from", "From (UTC)", "date"],
+            ["to", "Until, not included (UTC)", "date"],
+          ] as const
+        ).map(([key, label, type]) => (
+          <div key={key} className="flex flex-col gap-1">
+            <Label htmlFor={ids[key]}>{label}</Label>
+            <Input
+              id={ids[key]}
+              type={type}
+              value={form[key]}
+              maxLength={36}
+              onChange={(e) => set(key)(e.target.value)}
+            />
+          </div>
+        ))}
+        <Button type="submit" size="sm" variant="secondary">
+          Show
+        </Button>
+      </form>
+      <p className="text-sm text-muted-foreground">Without dates: the last 30 days.</p>
+      {retry}
+      {data && data.events.length === 0 && <p className="text-muted-foreground">No recorded changes here.</p>}
+      {data && data.events.length > 0 && (
+        <ul className="divide-y divide-border rounded-md border border-border text-sm">
+          {data.events.map((e: AuditEvent, i) => (
+            <li key={shownOffset + i} className="space-y-1 px-3 py-2">
+              <p>
+                <span className="font-medium">{words(e.action)}</span>
+                {e.from_status || e.to_status
+                  ? ` · ${e.from_status ?? "none"} → ${e.to_status ?? "none"}`
+                  : ""}{" "}
+                · {when(e.created_at)}
+              </p>
+              <p className="break-all text-muted-foreground">
+                {words(e.subject_type)} {e.subject_id ?? ""} · by {ACTOR[e.actor_type]} {e.actor_id ?? ""}
+                {e.has_note ? " · has a note" : ""}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {data && (
+        <Pager offset={shownOffset} count={data.events.length} total={data.total} onPage={setOffset} />
+      )}
     </section>
   );
 }
@@ -391,8 +525,8 @@ function Payments({ ctx }: { ctx: Ctx }) {
             </h3>
             <p className="text-muted-foreground">
               Money Razorpay captured for an order HyperChat has no donation for. Refund it by hand in the
-              Razorpay dashboard, then record it here; recording never refunds anything. Confirming a queued
-              refund is not offered here: no route lists the refund queue.
+              Razorpay dashboard, then record it here; recording never refunds anything. Duplicate captures
+              waiting for a refund are in the Refunds view.
             </p>
             <ul className="space-y-3">
               {data.captured_without_donation.map((c) => (

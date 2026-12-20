@@ -9,7 +9,7 @@ the owner's audited rate rows, as the owner requires: no runtime path sets a rat
 import os
 import secrets
 import threading
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import psycopg
@@ -23,6 +23,7 @@ from tests.integration import (DOMAIN, db, fixture_db, make_donation, make_user,
 from tests.onboarding.conftest import set_enforcement
 from tests.payments.test_accounting_db import _apply, _creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_activation_db import _revert, _run
+from tests.stepup.test_stepup_db import present
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 LEDGER = "hyperchat_ledger"
@@ -43,6 +44,7 @@ FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_
              "public.ledger_entries_append_only()": set(),
              "public.ledger_creator_rates_guard()": set(),
              "public.ledger_creator_rate_set(uuid, integer, timestamp with time zone, text, uuid)": {"hyperchat_app"},
+             "public.ledger_admin_creator_rates(uuid, uuid, integer, integer)": {"hyperchat_app"},  # 0102
              # 0072 (L2): the commission reversal seam and the refusing seams, owner-only
              "public.ledger_reversal_state(uuid)": set(),
              "public.ledger_holdback_apply(uuid, bigint)": set(),
@@ -123,9 +125,19 @@ def _admin(active: bool = True, role: str = "admin") -> str:
     return make_user(f"ledger-{role}-{secrets.token_hex(4)}{DOMAIN}", role=role, is_active=active)
 
 
-def _rate_set(sid: str, fee_bp, actor: str, *, at=None, reason: str = "test: an audited rate change") -> tuple:
-    """The admin path (L-FEE-1): the API role calls the definer with the acting user; (result, rate id)."""
-    with db("hyperchat_app") as conn:
+def fee_params(fee_bp, at, reason: str) -> dict:
+    """What an approval of this fee change is bound to (the creator is the target)."""
+    return {"fee_bp": fee_bp, "reason": reason.strip(),
+            "effective_from": at and at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")}
+
+
+def _rate_set(sid: str, fee_bp, actor: str, *, at=None, reason: str = "test: an audited rate change",
+              approved: bool = True) -> tuple:
+    """The admin path (L-FEE-1): the API role presents the actor's passkey grant (required since 0102) and calls the
+    definer with the acting user; (result, rate id). approved=False presents none: for a refusal that comes first."""
+    with db("hyperchat_app") as conn, conn.transaction():
+        if approved:
+            present(conn, actor, "creator.fee_rate.set", f"creator:{sid}", fee_params(fee_bp, at, reason))
         return conn.execute(SET_RATE, (sid, fee_bp, at, reason, actor)).fetchone()
 
 
@@ -289,7 +301,9 @@ def test_an_admin_sets_a_rate_and_the_audit_row_is_complete():
     assert (row["previous_rate_id"], row["previous_fee_bp"], row["previous_tds_bp"]) == (None, 1100, 0)  # the default
     assert (str(row["actor_user_id"]), row["actor_email"], row["reason"]) == (admin, email,
                                                                              "L-FEE-2 verified V1 rate of 10 %")
-    assert row["stepup_grant_id"] is None  # draft enforcement: the legacy path (no grant presented)
+    with fixture_db() as conn:  # 0102: the actor's own grant, claimed by this write, in draft too
+        assert conn.execute("SELECT user_id::text, claimed_anchor FROM public.stepup_grants WHERE id = %s",
+                            (row["stepup_grant_id"],)).fetchone() == (admin, "ledger_creator_rates.set")
     assert row["effective_from"] <= row["recorded_at"] + timedelta(seconds=1)
     result, second = _rate_set(sid, 0, admin)
     assert result == "set"
@@ -305,7 +319,7 @@ def test_creators_linked_accounts_and_anyone_but_an_active_admin_are_refused(who
              "linked_account": lambda: _admin(role="user"),
              "inactive_admin": lambda: _admin(active=False),
              "unknown": lambda: "00000000-0000-4000-8000-0000000000ab"}[who]()
-    assert _rate_set(sid, 0, actor) == ("not_authorized", None)
+    assert _rate_set(sid, 0, actor, approved=False) == ("not_authorized", None)
     with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.ledger_creator_rates WHERE streamer_id = %s",
                             (sid,)).fetchone()[0] == 0
@@ -332,7 +346,7 @@ def test_bad_rate_changes_are_refused_and_write_nothing(fee, at, reason, expect)
     if at == "past":
         with fixture_db() as conn:
             when = conn.execute("SELECT now() - interval '1 minute'").fetchone()[0]
-    assert _rate_set(sid, fee, _admin(), at=when, reason=reason) == (expect, None)
+    assert _rate_set(sid, fee, _admin(), at=when, reason=reason, approved=False) == (expect, None)
     with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.ledger_creator_rates WHERE streamer_id = %s",
                             (sid,)).fetchone()[0] == 0
@@ -343,12 +357,13 @@ def test_a_schedule_is_never_rewritten_a_new_rate_comes_after_the_newest():
     with fixture_db() as conn:
         later, sooner = conn.execute("SELECT now() + interval '2 days', now() + interval '1 day'").fetchone()
     assert _rate_set(sid, 1000, admin, at=later)[0] == "set"
-    assert _rate_set(sid, 0, admin, at=sooner) == ("not_after_latest", None)
+    assert _rate_set(sid, 0, admin, at=sooner, approved=False) == ("not_after_latest", None)
     assert _rate_set(sid, 1100, admin, at=later + timedelta(days=1))[0] == "set"
 
 
 def test_an_unknown_creator_is_refused():
-    assert _rate_set("00000000-0000-4000-8000-0000000000cd", 1000, _admin()) == ("not_found", None)
+    unknown = "00000000-0000-4000-8000-0000000000cd"
+    assert _rate_set(unknown, 1000, _admin(), approved=False) == ("not_found", None)
 
 
 def test_enforced_step_up_refuses_a_rate_change_without_its_grant():
@@ -356,7 +371,7 @@ def test_enforced_step_up_refuses_a_rate_change_without_its_grant():
     set_enforcement("active")
     try:
         with pytest.raises(psycopg.errors.InsufficientPrivilege, match="step-up required"):
-            _rate_set(sid, 1000, admin)
+            _rate_set(sid, 1000, admin, approved=False)
     finally:
         set_enforcement("draft")
     with fixture_db() as conn:
@@ -843,22 +858,17 @@ def test_posters_racing_settles_converge_exactly_once():
 
 # ── the Supabase (V1) shadow comparison's V2 read (app.ledger.shadow) ─────────────
 
-def test_the_shadow_comparison_reads_the_ledger_net_of_reversals_as_the_read_only_role():
-    """V2_ROWS on a real ledger: a 99.99 donation refunded to 66.66 is gross 6666 and creator 5933 (the rule on what
-    remains), on its creator and account, read by hyperchat_readonly; a V1 row with those figures is an exact match."""
+def _shadow(sid: str, *payments: str, **tx) -> tuple[dict, dict]:
+    """The comparison of one creator against a synthetic V1 that has each payment as an unpaid INR 99.99 donation:
+    ({payment: row}, the creator's row), read by hyperchat_readonly."""
     from app.ledger import shadow
-    sid = _creator()
-    did, pid = _paid_in(sid, "99.99", "99.99", "INR")
-    assert _post(did) == "recognized"
-    _refund(did, pid, 3333, [])
-    _post(did)
     with fixture_db() as conn:
         slug = conn.execute("SELECT streamer_slug FROM public.streamers WHERE id = %s", (sid,)).fetchone()[0]
-    v1 = {"creators": [{"id": "c1", "slug": slug, "platform_fee": "11"}],
-          "transactions": [{"id": "t1", "creator_id": "c1", "razorpay_payment_id": pid, "razorpay_account": "A",
-                            "currency": "INR", "amount": "66.66", "net_amount": "59.33", "amount_inr": "66.66",
-                            "net_amount_inr": "59.33", "platform_fee": "11", "status": "pending",
-                            "refunded_amount": "0.00"}],
+    v1 = {"creators": [{"id": "c1", "slug": slug, "platform_fee": "11", "status": "active"}],
+          "transactions": [{"id": pid, "creator_id": "c1", "razorpay_payment_id": pid, "razorpay_account": "A",
+                            "currency": "INR", "amount": "99.99", "net_amount": "88.99", "amount_inr": "99.99",
+                            "net_amount_inr": "88.99", "platform_fee": "11", "status": "pending",
+                            "refunded_amount": "0.00", **tx} for pid in payments],
           "payouts": [], "payout_payments": [], "payout_deductions": [], "currency_rates": []}
     inputs = shadow.parse_owner_inputs({
         "format": shadow.INPUTS_FORMAT, "l_fee_2": {"creators": []},
@@ -866,10 +876,54 @@ def test_the_shadow_comparison_reads_the_ledger_net_of_reversals_as_the_read_onl
                                    "v2_account": "primary"}]}})
     with db("hyperchat_readonly") as conn:
         report = shadow.run(conn, v1, inputs)
-        (v2,) = [r for r in conn.execute(shadow.V2_ROWS).fetchall() if r[0] == pid]
-    assert v2[-2:] == (1100, 0)  # the OD-L1 snapshot the L-FX-1 reconciliation recomputes from
-    (period,) = [p for p in report["periods"] if p["creator"] == slug and p["period"] == "unpaid"]
-    (row,) = period["donations"]
-    assert (period["class"], row["donation"], row["v2"]) == (
-        "exact_match", did, {"gross": 6666, "gross_inr": 6666, "creator": 5933, "creator_inr": 5933})
-    assert len(report["digest"]) == 64 and slug not in {b["creator"] for b in report["blocked"]}
+    assert len(report["digest"]) == 64
+    (period,) = [p for p in report["periods"] if p["creator"] == slug]
+    (creator,) = [c for c in report["creators"] if c["creator"] == slug]
+    return {d["payment"]: d for d in period["donations"]}, creator
+
+
+def test_the_shadow_comparison_reads_the_ledger_net_of_reversals_as_the_read_only_role():
+    """V2_ROWS on a real ledger: a 99.99 donation refunded to 66.66 is gross 6666 and creator 5933 (the rule on what
+    remains); V1 without that refund is a mismatch, and with it the open partial-refund question. An untouched one is
+    an exact match."""
+    sid = _creator()
+    (did, pid), (clean, clean_pid) = (_paid_in(sid, "99.99", "99.99", "INR") for _ in range(2))
+    assert _post(did) == _post(clean) == "recognized"
+    _refund(did, pid, 3333, [])
+    _post(did)
+    rows, _ = _shadow(sid, pid, clean_pid)
+    assert (rows[clean_pid]["class"], rows[clean_pid]["donation"]) == ("exact_match", clean)
+    assert (rows[pid]["class"], rows[pid]["donation"], rows[pid]["reversed"]) == ("mismatch", did,
+                                                                                  {"v1": 0, "v2": 3333})
+    assert rows[pid]["v2"] == {"gross": 6666, "gross_inr": 6666, "creator": 5933, "creator_inr": 5933}
+    rows, creator = _shadow(sid, pid, clean_pid, refunded_amount="33.33")
+    assert rows[pid]["reason"] == "partial refund before payout (G5 3.6 item 3)"
+    assert (creator["class"], creator["balance_difference_inr_paise"]["unattributed"]) == ("exact_match", 0)
+
+
+def test_the_shadow_comparison_reads_open_disputes_holds_adjustments_and_instructions():
+    """Every fact that stops or changes a V2 payout reaches the comparison through hyperchat_readonly."""
+    from tests.payments.test_ledger_payout_db import _adjust, _build
+    sid = _creator()
+    (did, pid), (other, other_pid) = (_paid_in(sid, "99.99", "99.99", "INR") for _ in range(2))
+    assert _post(did) == _post(other) == "recognized"
+    rows, creator = _shadow(sid, pid, other_pid)
+    assert {r["class"] for r in rows.values()} == {creator["class"]} == {"exact_match"}
+
+    _evidence(did, pid, "dispute", _ref("dispute"), "open", 9999)
+    _settle(did)
+    rows, _ = _shadow(sid, pid, other_pid)
+    assert (rows[pid]["class"], rows[pid]["withheld"]) == ("unclassified", ["chargeback_open"])
+    assert rows[other_pid]["class"] == "exact_match"
+
+    assert _build(sid)[0] == "instructed"
+    assert "V2 payout instruction" in _shadow(sid, pid, other_pid)[1]["reasons"][0]
+    assert _adjust(sid, "adjustment", -100, _admin())[0] == "recorded"
+    assert "L-ADJ-1" in _shadow(sid, pid, other_pid)[1]["reasons"][0]
+
+    with fixture_db() as conn:
+        user = make_user(f"shadow-{secrets.token_hex(4)}{DOMAIN}", role="streamer")
+        conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s", (user, sid))
+        conn.execute("INSERT INTO public.kyc_payout_holds (user_id, reason) VALUES (%s, 'non_pan_kyc')", (user,))
+    _, creator = _shadow(sid, pid, other_pid)
+    assert (creator["differs"], creator["restrictions"]["v2"]) == (["restriction"], ["kyc: non_pan_kyc"])

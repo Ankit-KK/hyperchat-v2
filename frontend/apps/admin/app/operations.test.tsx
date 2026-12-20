@@ -5,12 +5,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Result = { ok: true; status: number; data: unknown } | { ok: false; error: unknown };
 const ok = (data: unknown): Result => ({ ok: true, status: 200, data });
+const NOT_TRIED = {
+  status: "pending_delivery",
+  attempts: 0,
+  next_attempt_at: null,
+  last_error: null,
+  ended_because: null,
+  resolved_at: null,
+  resolved_by: null,
+  resolved_reason: null,
+};
 const calls: { name: string; args: unknown[] }[] = [];
 let answers: Record<string, (...args: unknown[]) => Result>;
 vi.mock("../lib/admin", async (original) => ({
   ...(await original<typeof import("../lib/admin")>()),
   ops: Object.fromEntries(
-    ["donations", "jobs", "alerts", "health", "integrity", "captures", "resolve"].map((name) => [
+    ["donations", "jobs", "alerts", "health", "integrity", "captures", "resolve", "audit"].map((name) => [
       name,
       async (...args: unknown[]) => {
         calls.push({ name, args });
@@ -122,6 +132,7 @@ beforeEach(() => {
             kind: "job_failed",
             created_at: "2026-12-01T10:00:00Z",
             notified_at: null,
+            delivery: NOT_TRIED,
           },
         ],
       }),
@@ -191,6 +202,7 @@ describe("operations", () => {
       kind: "job_failed",
       created_at: "2026-12-01T10:00:00Z",
       notified_at: null,
+      delivery: NOT_TRIED,
     });
     const pages =
       <T,>(make: (n: number) => T) =>
@@ -344,6 +356,7 @@ describe("operations review fixes", () => {
             },
             created_at: "2026-12-01T10:00:00Z",
             notified_at: null,
+            delivery: NOT_TRIED,
           },
         ],
       });
@@ -351,6 +364,59 @@ describe("operations review fixes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
     expect(await screen.findByText("streamer id: c1 · donation id: d1")).toBeTruthy();
     expect(screen.queryByText(/delivery/)).toBeNull();
+  });
+
+  it.each([
+    [{ status: "pending_delivery" }, /^Discord: waiting to be sent$/],
+    [
+      // past the old limit of 5 tries: still a retry, never "stopped"
+      {
+        status: "scheduled_retry",
+        attempts: 9,
+        last_error: "discord_not_found",
+        next_attempt_at: "2026-12-03T10:15:00Z",
+      },
+      /^Discord: not delivered yet \(discord_not_found\), next try .*2026/,
+    ],
+    [{ status: "delivered", attempts: 1 }, /^Discord: delivered$/],
+    [
+      { status: "manual_resolution_required", ended_because: "needs_manual_resolution" },
+      /manual resolution required \(it failed for 7 days\)$/,
+    ],
+    [
+      { status: "manual_resolution_required", attempts: 5, ended_because: "given_up_before_upgrade" },
+      /manual resolution required \(sending had stopped before the upgrade\)$/,
+    ],
+    [
+      {
+        status: "manually_resolved",
+        resolved_by: "ops.owner",
+        resolved_at: "2026-12-12T10:00:00Z",
+        resolved_reason: "refund made by hand, case 12",
+      },
+      /resolved by ops\.owner on .*2026.*: refund made by hand, case 12$/,
+    ],
+  ])("shows the backend's delivery status %o", async (d, text) => {
+    answers.alerts = () =>
+      ok({
+        alerts: [
+          {
+            id: "x3",
+            source: "payments",
+            severity: "critical",
+            code: "refund_required",
+            kind: "captured_without_donation",
+            context: { payment_id: "pay_1", delivery_attempts: 5 },
+            created_at: "2026-12-03T10:00:00Z",
+            notified_at: null,
+            delivery: { ...NOT_TRIED, ...d },
+          },
+        ],
+      });
+    render(<Operations ctx={ctx} />);
+    fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.queryByText(/stopped \(|not delivered yet/) !== null).toBe(d.status === "scheduled_retry");
   });
 
   it("records a duplicate only as a duplicate with no refund id, leaving the list", async () => {
@@ -368,5 +434,51 @@ describe("operations review fixes", () => {
       ),
     ).toBeTruthy();
     expect(screen.queryByText(/needs no refund/)).toBeNull();
+  });
+
+  it("shows the audit log by area, subject and date, pages it, and says who without naming anyone", async () => {
+    const event = {
+      created_at: "2026-12-01T10:00:00Z",
+      area: "creators",
+      action: "suspend",
+      actor_type: "account",
+      actor_id: "admin-1",
+      subject_type: "creator",
+      subject_id: "c1",
+      from_status: "active",
+      to_status: "suspended",
+      has_note: true,
+    };
+    const unknown = {
+      ...event,
+      action: "kyc_refreshed",
+      actor_type: "unknown",
+      actor_id: null,
+      has_note: false,
+    };
+    answers.audit = () => ok({ events: [event, unknown], total: 51 });
+    render(<Operations ctx={ctx} />);
+    fireEvent.click(screen.getByRole("button", { name: "Audit log" }));
+    expect(await screen.findByText("creator c1 · by account admin-1 · has a note")).toBeTruthy();
+    expect(screen.getAllByText(/active → suspended/)).toHaveLength(2);
+    expect(screen.getByText("creator c1 · by not recorded")).toBeTruthy();
+    const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+    expect(violations).toEqual([]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    });
+    fireEvent.change(screen.getByLabelText("Area"), { target: { value: "creators" } });
+    fireEvent.change(screen.getByLabelText(/^ID of the creator/), { target: { value: " c1 " } });
+    fireEvent.change(screen.getByLabelText("From (UTC)"), { target: { value: "2026-11-01" } });
+    expect(calls.filter((c) => c.name === "audit")).toHaveLength(2); // typing asks nothing
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    });
+    const none = { area: "", subject: "", from: "", to: "" };
+    expect(calls.filter((c) => c.name === "audit").map((c) => c.args)).toEqual([
+      [none, 0],
+      [none, 50],
+      [{ area: "creators", subject: "c1", from: "2026-11-01", to: "" }, 0],
+    ]);
   });
 });

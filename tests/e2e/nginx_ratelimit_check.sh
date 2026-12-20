@@ -241,11 +241,82 @@ r="$(site_get /nope)"; [ "$(status <<<"$r")" = 404 ] && grep -q '^missing$' <<<"
     && ok_fe "marketing: unknown path 404 with the site's 404 page" || bad_fe "marketing 404: $r"
 site_get /assets/a.js | grep -qi '^cache-control: public, max-age=31536000, immutable' \
     && ok_fe "marketing: /assets/ immutable" || bad_fe "marketing /assets/ cache"
+# the page limit (burst 80): nginx's own 429 must not be stored, and a page that was served keeps the app's own rule
+r="$(curl -sk -D - -o /dev/null --resolve "overlay.quicktestspace.site:$F443:127.0.0.1" "https://overlay.quicktestspace.site:$F443/?n=[1-200]" | tr -d '\r')"
+refused="$(grep -c '^HTTP/[0-9.]* 429' <<<"$r" || true)"; served="$(grep -c '^HTTP/[0-9.]* 200' <<<"$r" || true)"
+[ "$refused" -ge 20 ] && [ "$served" -ge 60 ] && [ "$(grep -ci '^cache-control: no-store$' <<<"$r" || true)" -eq "$refused" ] \
+    && ok_fe "every 429 ($refused) is no-store, the $served served pages are left alone" || bad_fe "429 caching: $refused refused, $served served"
 ngx -c "$T/fe.conf" -s quit 2>/dev/null || true; sleep 0.3
 if grep -rq "$FSECRET" "$T"/logs/fe-*; then bad_fe "a query-string token reached a log"
 else ok_fe "no query-string token in any log"; fi
 grep -q 'GET /reset-password HTTP' "$T/logs/fe-access.log" && ok_fe "the access log still records the path" \
     || bad_fe "control: the access log did not record the request"
+
+# Cloudflare (LB-7, docs/operations/cloudflare-country-validation.md): the real API vhosts, as shipped (include
+# commented out) and with the include turned on. 127.0.0.3 stands in for a Cloudflare edge (added to the sandbox copy's
+# trusted ranges), 127.0.0.2 for any other client. The stub answers with the X-Forwarded-For nginx sent: its last hop
+# must always be the TCP peer, because that is the one address app.core.proxy believes.
+CF443=$((PORT + 10)); CFSTUB=$((PORT + 11)); CF80=$((PORT + 12)); VIEWER=203.0.113.9; OTHER=198.51.100.7
+mkdir -p "$T/cf"
+for ca in ours other; do
+    openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj "/CN=$ca-ca.invalid" -keyout "$T/cf/$ca-ca.key" \
+        -out "$T/cf/$ca-ca.pem" >/dev/null 2>&1
+    openssl req -nodes -newkey rsa:2048 -subj "/CN=$ca-client.invalid" -keyout "$T/cf/$ca.key" -out "$T/cf/$ca.csr" >/dev/null 2>&1
+    openssl x509 -req -days 1 -in "$T/cf/$ca.csr" -CA "$T/cf/$ca-ca.pem" -CAkey "$T/cf/$ca-ca.key" -CAcreateserial \
+        -out "$T/cf/$ca.pem" >/dev/null 2>&1
+done
+{ sed "s#/etc/nginx/cloudflare/hyperchat-aop-ca.pem#$T/cf/ours-ca.pem#" "$SNIP/hyperchat-cloudflare-origin.conf"
+  echo "set_real_ip_from 127.0.0.3;"; } > "$T/cf/origin.conf"
+cfsite() { site "$1" | sed -e "s#listen 80;#listen 127.0.0.1:$CF80;#" \
+    -e "s#listen 443 ssl\( http2\)\{0,1\};#listen 127.0.0.1:$CF443 ssl\1;#" \
+    -e "s#/var/log/nginx/#$T/logs/cf-#g" -e "s#root /var/www/acme;#root $T/www;#" \
+    -e "s#proxy_pass http://unix:/run/hyperchat-\(prod-\)\{0,1\}api\.sock:;#proxy_pass http://127.0.0.1:$CFSTUB;#"; }
+cf_start() {  # $1 = site file, $2 = shipped | on
+    cfsite "$1" > "$T/cf/site.conf"
+    if [ "$2" = on ]; then
+        sed -i "s|^    # include .*/hyperchat-cloudflare-origin.conf;|    include $T/cf/origin.conf;|" "$T/cf/site.conf"
+        grep -q "^    include $T/cf/origin.conf;" "$T/cf/site.conf" || { echo "FAIL $1: no Cloudflare include to turn on"; fail=1; }
+    fi
+    cat > "$T/cf.conf" <<EOF
+pid $T/cf.pid;
+error_log $T/logs/cf-startup.log warn;
+events {}
+http {
+    $ISOLATED
+    server { listen 127.0.0.1:$CFSTUB; access_log off; return 200 "xff=\$http_x_forwarded_for\n"; }
+    include $T/cf/site.conf;
+}
+EOF
+    ngx -t -q -c "$T/cf.conf" && ngx -c "$T/cf.conf"; sleep 0.3
+}
+cf() {  # $1 = label, $2 = expected "<status> <X-Forwarded-For the app gets>", $3 = source address, $4... = curl args
+    local label="$1" want="$2" src="$3" out got; shift 3
+    out="$(curl -sk --interface "$src" --resolve "$CFHOST:$CF443:127.0.0.1" -H "CF-Connecting-IP: $VIEWER" \
+        -H 'CF-IPCountry: US' -H "X-Forwarded-For: $OTHER" -w 'status=%{http_code}' "$@" \
+        "https://$CFHOST:$CF443/api/v1/auth/session")"
+    got="${out##*status=} $(sed -n 's/^xff=//p' <<<"$out")"
+    if [ "${got% }" = "$want" ]; then echo "cloudflare $CFHOST $label: ok"
+    else echo "FAIL cloudflare $CFHOST $label: got [$got], want [$want]"; fail=1; fi
+}
+OURS=(--cert "$T/cf/ours.pem" --key "$T/cf/ours.key"); OTHERS=(--cert "$T/cf/other.pem" --key "$T/cf/other.key")
+CF_SITES="api.quicktestspace.site"; [ "${HYPERCHAT_NGINX_DEV_ONLY:-}" = 1 ] || CF_SITES="$CF_SITES api.hyperchat.space"
+for CFHOST in $CF_SITES; do
+    cf_start "$CFHOST.conf" shipped
+    cf "as shipped, any client: forged headers change nothing" "200 $OTHER, 127.0.0.2, 127.0.0.2" 127.0.0.2
+    cf "as shipped, an edge address is not rewritten" "200 $OTHER, 127.0.0.3, 127.0.0.3" 127.0.0.3
+    ngx -c "$T/cf.conf" -s quit 2>/dev/null || true; sleep 0.3
+    cf_start "$CFHOST.conf" on
+    cf "on, our zone: the viewer, then the edge as last hop" "200 $OTHER, $VIEWER, 127.0.0.3" 127.0.0.3 "${OURS[@]}"
+    cf "on, an edge address without a certificate" 403 127.0.0.3
+    cf "on, an edge address with another zone's certificate" 400 127.0.0.3 "${OTHERS[@]}"
+    cf "on, straight to the origin" 403 127.0.0.2
+    cf "on, our certificate from outside Cloudflare: not rewritten" "200 $OTHER, 127.0.0.2, 127.0.0.2" 127.0.0.2 "${OURS[@]}"
+    cf "on, this host's own rendering needs no certificate" "200 $OTHER, 127.0.0.1, 127.0.0.1" 127.0.0.1
+    ngx -c "$T/cf.conf" -s quit 2>/dev/null || true; sleep 0.3
+    grep -q "^$VIEWER " "$T/logs/cf-access.log" || { echo "FAIL $CFHOST: the access log does not show the viewer"; fail=1; }
+    rm -f "$T"/logs/cf-*
+done
+
 # HYPERCHAT_NGINX_DEV_ONLY=1: DEV's own host (Ubuntu 24.04, nginx 1.24) has no production file, and 1.24 lacks the
 # production vhost's "http2 on;": only the rate-limit zones and the DEV/catch-all syntax above run there.
 if [ "${HYPERCHAT_NGINX_DEV_ONLY:-}" != 1 ]; then
@@ -370,6 +441,101 @@ for host in api.hyperchat.space api.quicktestspace.site; do
 done
 echo "webhook limit: all five routes limited on both sites, own zone per site, other paths untouched"
 ngx -c "$T/logtest.conf" -s quit 2>/dev/null || true; sleep 0.3
+
+# P-12: the limits of "location /" (real DEV and production files). The sandbox alone believes X-Test-IP, so that one
+# curl can be any client. Each request list is one keep-alive connection; the buckets refill a little while it runs.
+COOKIE="Cookie: __Host-hc_session=x"
+app() {  # $1 = host, stdin = "<count> <method> <client> <path> [extra header]" -> one status per request
+    local n method client path extra i
+    while read -r n method client path extra; do for ((i = 0; i < n; i++)); do
+        printf 'url = "https://%s:%s%s"\nrequest = "%s"\nheader = "X-Test-IP: %s"\n' "$1" "$P443" "$path" "$method" "${client//%/$i}"
+        printf 'header = "X-Forwarded-For: 198.51.100.%s"\nheader = "CF-Connecting-IP: 198.51.100.%s"\n' "$((i % 250))" "$((i % 250))"
+        [ -z "$extra" ] || printf 'header = "%s"\n' "$extra"
+        printf 'resolve = "%s:%s:127.0.0.1"\ninsecure\nsilent\noutput = "/dev/null"\nwrite-out = "%%{http_code}\\n"\nnext\n' "$1" "$P443"
+    done; done | sed '$d' | curl -K -
+}
+passed() { grep -c '^200$' || true; }
+within() {  # $1 = what, $2 = number, $3 = least, $4 = most
+    if [ "$2" -ge "$3" ] && [ "$2" -le "$4" ]; then echo "$SITE $1: $2 passed"
+    else echo "FAIL $SITE $1: $2 passed, expected $3 to $4"; fail=1; fi
+}
+app_start() {  # a fresh nginx: empty buckets
+    rm -f "$T"/logs/site-access.log; ngx -t -q -c "$T/apptest.conf" && ngx -c "$T/apptest.conf"; sleep 0.3
+}
+app_stop() { ngx -c "$T/apptest.conf" -s quit 2>/dev/null || true; sleep 0.4; }
+sed -e "s#^http {#http { set_real_ip_from 127.0.0.0/8; real_ip_header X-Test-IP;#" "$T/logtest.conf" > "$T/apptest.conf"
+P=/api/v1/auth/session
+for order in shipped reversed; do
+  if [ "$order" = reversed ]; then  # the result must not depend on the order of the limit lines
+    mkdir -p "$T/snip-rev"; cp "$SNIP"/*.conf "$T/snip-rev/"
+    for f in app-limit prod-app-limit; do tac "$SNIP/hyperchat-$f.conf" > "$T/snip-rev/hyperchat-$f.conf"; done
+    sed -i "s#$SNIP/#$T/snip-rev/#g" "$T/logtest-sites.conf"
+  fi
+  for SITE in api.hyperchat.space api.quicktestspace.site; do
+    app_start
+    within "$order: one address carrying a session cookie, 300 at once" "$(app "$SITE" <<<"300 GET 203.0.113.1 $P $COOKIE" | passed)" 201 260
+    within "$order: one address without a session cookie, 150 at once, invented address headers" "$(app "$SITE" <<<"150 GET 203.0.113.2 $P" | passed)" 101 125
+    # 800 more refused requests of that address: were they counted for everybody, the next address would get nothing
+    app "$SITE" <<<"800 GET 203.0.113.2 $P" >/dev/null
+    within "$order: another address after 800 refused requests of the first" "$(app "$SITE" <<<"90 GET 203.0.113.3 $P" | passed)" 90 90
+    app_stop; app_start
+    within "$order: 150 addresses of one IPv6 /64" "$(app "$SITE" <<<"150 GET 2001:db8:77:1::% $P" | passed)" 101 125
+    within "$order: another /64 of it" "$(app "$SITE" <<<"20 GET 2001:db8:77:2::% $P" | passed)" 20 20
+    within "$order: everyone without a session cookie, 500 addresses" "$(app "$SITE" <<<"500 GET 2001:db8:%:1::1 $P" | passed)" 80 290
+    out="$(app "$SITE" <<<"400 GET 2001:db8:%:2::1 $P
+50 OPTIONS 203.0.113.8 /api/v1/dashboard/settings
+100 GET 203.0.113.9 $P $COOKIE")"
+    within "$order: permission requests and session cookies while strangers are over their total" "$(tail -n 150 <<<"$out" | passed)" 150 150
+    app_stop
+  done
+done
+sed -i "s#$T/snip-rev/#$SNIP/#g" "$T/logtest-sites.conf"
+for SITE in api.hyperchat.space api.quicktestspace.site; do
+    app_start
+    within "everyone carrying a session cookie, 2,000 addresses" "$(app "$SITE" <<<"2000 GET 2001:db8:%:3::1 $P $COOKIE" | passed)" 601 1999
+    app_stop; app_start
+    within "player files, 400 at once" "$(app "$SITE" <<<"400 GET 203.0.113.4 /obs/media.html" | passed)" 400 400
+    app "$SITE" <<<"900 GET 203.0.113.5 $P?probe=$SECRET" >/dev/null
+    logged="$(grep -c '^203.0.113.5 .* 429 ' "$T/logs/site-access.log" || true)"
+    within "refused requests in the access log (1 in 1,000 of about 790)" "$logged" 0 8
+    if grep -q "limiting requests" "$T"/logs/site-error.log "$T"/logs/logtest-error.log 2>/dev/null; then
+        echo "FAIL $SITE: a refused request wrote an error-log line"; fail=1; fi
+    # what a browser may read of nginx's own 429
+    dom="${SITE#api.}"
+    seen() {  # $1 = path, $2 = origin -> "<allowed origin or -> <credentials or ->" of a 429
+        local r
+        for _ in $(seq 1 300); do
+            r="$(curl -sk -D - --resolve "$SITE:$P443:127.0.0.1" -H 'X-Test-IP: 203.0.113.5' -H "Origin: $2" "https://$SITE:$P443$1")"
+            [ "$(status <<<"$r")" = 429 ] && break
+        done
+        r="$(tr -d '\r' <<<"$r")"
+        for h in '^retry-after: 1$' '^cache-control: no-store$' '^vary: origin$' '^access-control-expose-headers: retry-after$' '^x-content-type-options: nosniff$' \
+                 '^referrer-policy: no-referrer$' '^strict-transport-security: max-age=31536000$' '^content-type: application/json$'; do
+            [ "$(grep -ci "$h" <<<"$r")" -eq 1 ] || { echo "missing $h"; return; }; done
+        echo "$(sed -n 's/^access-control-allow-origin: //Ip' <<<"$r" | grep . || echo -)" \
+             "$(sed -n 's/^access-control-allow-credentials: //Ip' <<<"$r" | grep . || echo -)"
+    }
+    while read -r path origin want; do
+        got="$(seen "$path" "$origin")"
+        [ "$got" = "$want" ] || { echo "FAIL $SITE 429 for $origin on $path: got [$got], want [$want]"; fail=1; }
+    done <<EOF
+$P https://dashboard.$dom https://dashboard.$dom true
+$P https://admin.$dom https://admin.$dom true
+$P https://$dom https://$dom -
+$P https://overlay.$dom https://overlay.$dom -
+/api/v1/admin/users https://admin.$dom https://admin.$dom true
+/api/v1/admin/users https://dashboard.$dom - -
+/api/v1/agency/session https://dashboard.$dom - -
+$P https://$dom.example - -
+$P http://$dom - -
+$P https://$dom:8443 - -
+$P null - -
+EOF
+    [ "$(seen /api/v1/agency/session "https://partners.$dom")" = "https://partners.$dom true" ] \
+        || { echo "FAIL $SITE: the partner portal cannot read its 429"; fail=1; }
+    app_stop
+done
+echo "request limits (P-12): checked on both sites"
 else echo "DEV-only mode: production syntax, access/error-log and webhook-limit checks not run (they load the production vhost)"; fi
 
 ngx -c "$T/nginx.conf" -s quit 2>/dev/null || true; sleep 0.3

@@ -313,6 +313,13 @@ def test_fresh_start_cutover_load_reconciles_and_verifies(verify_db, legacy_db):
                          "media_url, media_type, tts_audio_url, status_token_hash, upload_token_hash) > 0"
                          ).fetchone()[0] == 0
         assert c.execute("SELECT count(*) FROM public.obs_tokens").fetchone()[0] == 0
+        # 0091: the legacy terms history is imported as it is, and the import creates no registry document and no
+        # acceptance; no imported account satisfies a creator document
+        assert c.execute("SELECT accepted_version FROM public.terms_acceptances").fetchall() == [("etl-v1",)]
+        assert c.execute("SELECT (SELECT count(*) FROM public.legal_documents), "
+                         "(SELECT count(*) FROM public.legal_acceptances)").fetchone() == (0, 0)
+        assert c.execute("SELECT count(*) FROM public.users u, public.legal_status(u.id, 'creator') s "
+                         "WHERE s.satisfied").fetchone()[0] == 0
         assert c.execute("SELECT brand_logo_url, background_url FROM public.streamers WHERE id IN (%s, %s) ORDER BY id",
                          (S_ALPHA, S_BETA)).fetchall() == [(f"{MEDIA_BASE}/creator/alpha.png",
                                                             "/assets/streamers/alpha/bg.png"),
@@ -464,6 +471,44 @@ def test_fresh_start_cutover_load_reconciles_and_verifies(verify_db, legacy_db):
         assert c.execute("SELECT total_amount FROM public.streamer_donator_totals WHERE streamer_id = %s AND "
                          "donator_name_lower = 'short'", (S_ALPHA,)).fetchone()[0] == Decimal("100.00")
     _assert_verified(_verify(verify_db), "after a writer debit on a migrated donation")
+
+
+def test_the_load_refuses_a_target_where_alert_delivery_already_ran(verify_db):
+    """0107 leaves alert_delivery_state empty; the row of a first delivery is a used target like any other."""
+    with psycopg.connect(_dsn(verify_db, "hyperchat_migrator"), autocommit=True) as c:
+        c.execute("SET ROLE hyperchat_owner")
+        assert c.execute("SELECT count(*) FROM public.alert_delivery_state").fetchone()[0] == 0
+        c.execute("INSERT INTO public.alert_delivery_state DEFAULT VALUES")
+    with psycopg.connect(_dsn(verify_db, "hyperchat_migrator")) as tgt:
+        with pytest.raises(SystemExit, match="not fresh.*alert_delivery_state"):
+            rehearsal.Loader(None, tgt).prepare_target()
+
+
+def test_a_fresh_target_holds_exactly_the_seeds_the_load_expects(verify_db):
+    """EXACT_SEEDS is the migrations' own content: a fresh database at head matches it row for row."""
+    with psycopg.connect(_dsn(verify_db, "hyperchat_migrator"), autocommit=True) as c:
+        c.execute("SET ROLE hyperchat_owner")
+        for table, columns, seeded in rehearsal.EXACT_SEEDS:
+            rows = c.execute(f"SELECT {', '.join(columns)} FROM public.{table}").fetchall()
+            assert frozenset(rows) == seeded and len(rows) == len(seeded), table
+
+
+@pytest.mark.parametrize("change", [
+    "INSERT INTO public.agency_currency_precision (currency, minor_digits) VALUES ('JPY', 0)",  # an extra row
+    "UPDATE public.agency_currency_precision SET minor_digits = 0 WHERE currency = 'INR'",     # a changed row
+    "DELETE FROM public.agency_currency_precision WHERE currency = 'PHP'",                      # a missing row
+])
+def test_the_load_refuses_a_changed_currency_seed(verify_db, change):
+    with psycopg.connect(_dsn(verify_db, "hyperchat_migrator"), autocommit=True) as c, c.transaction():
+        c.execute("SET ROLE hyperchat_owner")
+        # TEST-ONLY: the table is append-only for every role; this throwaway database stands in for one in use
+        c.execute("ALTER TABLE public.agency_currency_precision DISABLE TRIGGER USER")
+        c.execute(change)
+        c.execute("ALTER TABLE public.agency_currency_precision ENABLE TRIGGER USER")
+    with psycopg.connect(_dsn(verify_db, "hyperchat_migrator")) as tgt:
+        with pytest.raises(SystemExit, match="not fresh .*agency_currency_precision"):
+            rehearsal.Loader(None, tgt).prepare_target()
+        tgt.rollback()
 
 
 def test_the_load_refuses_a_target_that_is_not_fresh(verify_db):

@@ -41,11 +41,12 @@ from psycopg.types.json import Jsonb
 
 from app.core.errors import ApiError
 from app.security.audit import security_event
+from app.security.refusals import creator_image_refusal
 from app.storage.r2 import ObjectStore, StorageError, image_url
 from app.uploads.media import MB, base_type, sniff_image
 
 MAX_PIXELS = 40_000_000  # decode cap (decompression-bomb guard), checked from the header before any pixel is decoded
-DECODE_SLOTS = 2         # per process: decodes + R2 write transactions at once (the pool has 4 connections)
+DECODE_SLOTS = 1         # per process: decodes + R2 write transactions at once (the general pool has 3 connections)
 DAILY_UPLOADS = 20       # per creator, both kinds together, failed attempts included
 RATE_BUCKET = "upload:creator-image"
 RATE_WINDOW_SECONDS = 24 * 3600
@@ -245,7 +246,7 @@ class CreatorImageService:
     async def check_rate(self, streamer_id: str) -> None:
         if not await self.limiter.hit_rate_limit(f"creator:{streamer_id}", RATE_BUCKET, DAILY_UPLOADS,
                                                  RATE_WINDOW_SECONDS):
-            security_event("creator_image_rejected", reason="rate_limited", streamer_id=streamer_id)
+            creator_image_refusal("rate_limited", streamer_id)
             raise ApiError(429, "Too many image uploads today. Please try again tomorrow.", "image_rate_limited")
 
     async def current(self, streamer_id: str) -> dict:

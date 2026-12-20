@@ -25,11 +25,28 @@ REMOVES = {
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/terminate"): "Agency partnership terminations",
     ("POST", "/api/v1/admin/agencies/{agency_id}/close"): "Agency closures",
     ("POST", "/api/v1/admin/agencies/{agency_id}/suspend"): "Agency suspensions",  # 0080
+    ("POST", "/api/v1/admin/agencies/{agency_id}/classification"): "Agency classifications",  # 0108
     # 0074: a restore makes an invalidated invoice approved again and a raised threshold lower again
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "Agency invoice invalidations and threshold raises",
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "Agency invoice invalidations and threshold raises",
+    # 0090: a restore reopens a rejected payout batch and un-voids its instructions
+    ("POST", "/api/v1/admin/payouts/batches/{batch_id}/reject"): "Payout batch rejections",
+    # 0094: settlement evidence is added, not removed; a restore loses the imports after its point (re-import the files)
+    ("POST", "/api/v1/admin/ledger/settlements/import"): "Settlement imports",
+    # 0097: a restore forgets an export, which would let the same batch be exported (and paid from) twice
+    ("POST", "/api/v1/admin/payouts/batches/{batch_id}/export"): "Payout exports",
+    # 0067: a restore loses a fee change, and later donations would be posted at the earlier fee
+    ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates"): "Creator platform-fee changes",
+    # 0104: a restore makes a revoked agency verification current again
+    ("POST", "/api/v1/admin/agencies/{agency_id}/verification"): "Agency verification revocations",
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/void"): "Agency payment voids",
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/correct"): "Agency payment corrections",
+    # a payment lost in a restore is not neutral: the invoice reads approved again and could be paid twice
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment"): "Agency payment records",
 }
 GRANTS_OR_NEUTRAL = {
+    # 0099: records a read-only sync request; a restore loses only the request (the unit syncs again on schedule)
+    ("POST", "/api/v1/admin/ledger/settlements/sync"): "requests a read-only settlement sync",
     ("POST", "/api/v1/admin/creators"): "creates a creator",
     ("POST", "/api/v1/admin/creators/{streamer_id}/owner"): "assigns an owner to an unclaimed creator",
     ("POST", "/api/v1/admin/creators/{streamer_id}/activate"): "grants",
@@ -49,7 +66,12 @@ GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/commission-rates"): "sets a future rate (never edits one; no money moves)",
     ("POST", "/api/v1/admin/agencies/{agency_id}/owner-invite"): "grants (an invite)",
     ("POST", "/api/v1/admin/kyc/identity-matches/{case_id}/resolve"): "records the owner's decision only (0082: no account changes)",
+    ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/activate"): "grants (an activation; a refused activation writes nothing "
+                                                                             "to re-apply)",
     ("POST", "/api/v1/admin/users/{user_id}/kyc/refresh"):"reconciles with Didit; the KYC witness covers its result",
+    # 0090 (shadow payouts): a restore loses an approval or a manifest, which only fails closed (approve again)
+    ("POST", "/api/v1/admin/payouts/batches/{batch_id}/approve"): "grants (an approval)",
+    ("POST", "/api/v1/admin/payouts/batches/{batch_id}/manifest"): "records a shadow manifest (no money moves)",
 }
 
 

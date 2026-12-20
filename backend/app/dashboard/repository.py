@@ -235,6 +235,19 @@ class DashboardRepository:
                                f"WHERE {' AND '.join(where)} "
                                "ORDER BY d.created_at DESC, d.id DESC LIMIT %(limit)s", params)
 
+    async def agency_partnership(self, streamer_id: str) -> dict | None:
+        """The creator's one partnership (user_signups.streamer_id and agency_affiliations.signup_id are UNIQUE). Review
+        stages collapse into 'pending' and a refusal is 'closed', as the agency portal shows them; no reason, rate or
+        match result is read."""
+        return await self._one("""
+            SELECT g.name AS agency_name, f.accepted_at, f.terminated_at,
+                   CASE WHEN f.state IN ('needs_admin_review', 'pending_identity') THEN 'pending'
+                        WHEN f.state IN ('active', 'terminated') THEN f.state ELSE 'closed' END AS status
+            FROM public.user_signups s JOIN public.agency_affiliations f ON f.signup_id = s.id
+            JOIN public.agencies g ON g.id = f.agency_id
+            WHERE s.streamer_id = %s
+        """, (streamer_id,))
+
     async def donation_stats(self, streamer_id: str, *, day: tuple[datetime, datetime],
                              month: tuple[datetime, datetime]) -> dict:
         # PAY-15 stage 4 (S4-D2, S4-D4): revenue is NET of applied reversals; the reversed sums are reported next to
@@ -490,17 +503,3 @@ class DashboardRepository:
                               "WHERE id = %s AND streamer_id = %s", (moderator_id, streamer_id))
             row = await cur.fetchone()
             return ("unchanged", row) if row else None
-
-    # ── G5 terms ───────────────────────────────────────────────────────────
-    async def terms_accepted(self, user_id: str, version: str) -> bool:
-        row = await self._one("SELECT EXISTS (SELECT 1 FROM public.terms_acceptances WHERE user_id = %s "
-                              "AND accepted_version = %s) AS accepted", (user_id, version))
-        return row["accepted"]
-
-    async def accept_terms(self, user_id: str, version: str, user_agent: str | None) -> bool:
-        """Idempotent (UNIQUE (user_id, accepted_version)): True only when this call recorded it."""
-        async with self._conn() as conn, conn.cursor() as cur:
-            await cur.execute("INSERT INTO public.terms_acceptances (user_id, accepted_version, user_agent) "
-                              "VALUES (%s, %s, %s) ON CONFLICT (user_id, accepted_version) DO NOTHING",
-                              (user_id, version, user_agent))
-            return cur.rowcount == 1

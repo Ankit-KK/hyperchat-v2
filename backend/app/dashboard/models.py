@@ -69,7 +69,7 @@ class DashboardSettings(_Model):  # D-R1
     ai_music_min_amount: float | None  # null = the platform floor (Rs 150)
     ai_sfx_seconds: int
     ai_music_seconds: int
-    # GP-07 (migration 9003): the gateway the creator would like donors to see first; null = none. It only reorders
+    # GP-07 (migration 0109): the gateway the creator would like donors to see first; null = none. It only reorders
     # what a donor is offered: the donor's country (India and unknown: Razorpay only) and each gateway's own
     # eligibility always prevail, and it never makes a gateway available
     preferred_gateway: Literal["razorpay", "stripe"] | None
@@ -163,6 +163,19 @@ class DisplayNameResult(_Model):  # D-M8
     result: Literal["applied", "unchanged"]  # unchanged: already that name (no record, no quota used)
     name: str
     changes_remaining: int  # in the rolling window, after this request
+
+
+# ── Agency partnership (Partner Program PDP 4.2) ─────────────────────────────────
+
+class AgencyPartnership(_Model):
+    agency_name: str
+    status: Literal["pending", "active", "closed", "terminated"]  # review stages are one "pending"; never a reason
+    accepted_at: datetime           # when the creator accepted the partnership agreement
+    terminated_at: datetime | None  # when an administrator ended it
+
+
+class CreatorAgency(_Model):  # D-R9
+    partnership: AgencyPartnership | None  # None: this creator did not join through an agency
 
 
 # ── G2 donations ────────────────────────────────────────────────────────────────
@@ -325,18 +338,28 @@ class ModeratorRemoval(_Model):  # D-M4
     moderator: Moderator
 
 
-# ── G5 terms ────────────────────────────────────────────────────────────────────
+# ── G5 legal documents (migration 0091: the registry, docs/legal-acceptance.md) ───────────────────────────
 
-class TermsStatus(_Model):  # D-R7
-    current_version: str
-    accepted: bool
+class LegalDocument(_Model):
+    """One kind of document for creators and its current version (None: no version is effective yet)."""
+    document_key: str
+    action: Literal["accepted", "acknowledged"]
+    version: str | None
+    sha256: str | None
+    public_path: str | None  # the page on the official website (hyperchat-frontend)
+    published_at: datetime | None
+    effective_at: datetime | None
+    satisfied: bool  # this account holds a valid record
+
+
+class TermsStatus(_Model):
     is_admin: bool
+    complete: bool  # nothing outstanding (always true for an administrator)
+    documents: list[LegalDocument]
 
 
-class TermsAccept(_Model):  # D-M5 body: must name the current version (the client cannot pick another)
-    version: Annotated[StrictStr, Field(max_length=40)]
-
-
-class TermsAccepted(_Model):  # D-M5
-    accepted: bool
-    current_version: str
+class TermsRecord(_Model):
+    """Body of POST /api/v1/me/terms/accept and /acknowledge: exactly the version and hash the account was shown."""
+    document_key: Annotated[StrictStr, Field(min_length=1, max_length=40)]
+    version: Annotated[StrictStr, Field(min_length=1, max_length=40)]
+    sha256: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{64}$")]

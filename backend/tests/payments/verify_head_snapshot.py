@@ -129,7 +129,8 @@ def pristine(snap: dict, version: int) -> dict:
     return {
         "roles": roles, "members": members, "database_owner": OWNER,
         # 0029 creates payment_integrity_current as a view (a pre-6a-2.12 verifier ignores the kind)
-        "relations": [{"rel": r, "kind": "v" if r in ("payment_integrity_current", "payment_payout_blocks") else "r", "owner": OWNER,
+        "relations": [{"rel": r, "kind": "v" if r in ("payment_integrity_current", "payment_payout_blocks", "payment_refund_queue") else "r",
+                       "owner": OWNER,
                        "rls": False, "force_rls": False, "policy": False} for r in snap["read_relations"]],
         "schema_owner": "pg_database_owner",
         "table_rights": rights, "function_rights": fn_rights,

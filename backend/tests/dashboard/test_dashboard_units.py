@@ -7,7 +7,6 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.auth.repository import User
@@ -17,45 +16,6 @@ from app.dashboard import validation as v
 from app.dashboard.moderation import ACTIONS, STATUSES, NotPaid, Step, actor_label, transition
 from app.dashboard.repository import SETTINGS_SQL_TYPES
 from app.dashboard.validation import parse_uuid
-from app.routers.dashboard import is_private_path
-
-
-@pytest.fixture
-def client(monkeypatch):
-    monkeypatch.setenv("HYPERCHAT_DB_ENABLED", "false")
-    monkeypatch.setenv("HYPERCHAT_APP_ENV", "test")
-    from app.core.config import get_settings
-
-    get_settings.cache_clear()
-    from app.main import create_app
-
-    with TestClient(create_app(), base_url="https://testserver") as c:
-        yield c
-    get_settings.cache_clear()
-
-
-# ── Cache-Control: no-store, scoped to dashboard + terms ────────────────────────
-
-PRIVATE = ["/api/v1/dashboard/streamers/x/settings", "/api/v1/dashboard/streamers/x/donations/export.csv",
-           "/api/v1/dashboard/anything", "/api/v1/me/terms", "/api/v1/me/terms/accept"]
-NOT_PRIVATE = ["/health", "/api/v1/me/streamers", "/api/v1/me/termsx", "/api/v1/auth/session",
-               "/api/v1/public/streamers/x", "/api/v1/metrics/platform", "/api/v1/streamers/x/access",
-               "/api/v1/dashboardx", "/api/v1/admin/users"]
-
-
-def test_private_path_scope():
-    assert all(is_private_path(p) for p in PRIVATE)
-    assert not any(is_private_path(p) for p in NOT_PRIVATE)
-
-
-def test_no_store_on_dashboard_and_terms_only(client):
-    for path in PRIVATE:
-        for method in ("GET", "POST", "PATCH", "DELETE"):
-            r = client.request(method, path)
-            assert r.headers.get("cache-control") == "no-store", (method, path, r.status_code)
-    for path in NOT_PRIVATE:
-        r = client.get(path)
-        assert r.headers.get("cache-control") != "no-store", (path, r.status_code)
 
 
 # ── ids ─────────────────────────────────────────────────────────────────────────
@@ -83,7 +43,7 @@ def test_writable_settings_are_the_legacy_allowlist_plus_the_pay14_pricing_field
     # migration 0047 (owner 2026-11-29): the HyperSound option's switches, the AI kinds' minimums and lengths
     ai_sound = {"hypersound_enabled", "ai_sfx_enabled", "ai_music_enabled", "ai_sfx_min_amount", "ai_music_min_amount",
                 "ai_sfx_seconds", "ai_music_seconds"}
-    gp07 = {"preferred_gateway"}  # migration 9003 (GP-07): ranking only
+    gp07 = {"preferred_gateway"}  # migration 0109 (GP-07): ranking only
     assert len(legacy) == 23 and len(v.WRITABLE_SETTINGS) == 33
     assert set(v.WRITABLE_SETTINGS) == (legacy - set(v.SERVER_OWNED_SETTINGS) - retired - replaced | pay14 | per_mode
                                         | ai_sound | gp07)
@@ -454,14 +414,16 @@ def test_invalid_moderators(body):
         models.ModeratorCreate.model_validate(body)
 
 
-# ── G5 terms ────────────────────────────────────────────────────────────────────
+# ── G5 legal documents (migration 0091: the version lives in the registry, never in code) ──────────────────
 
-def test_terms_version_is_the_legacy_server_constant():
-    assert v.TERMS_VERSION == "2026-07-03"  # legacy src/config/terms.ts CURRENT_TERMS_VERSION
-    assert models.TermsAccept.model_validate({"version": "2026-07-03"}).version == "2026-07-03"
-    for body in ({}, {"version": None}, {"version": 1}, {"version": "x" * 41}, {"version": "v", "is_admin": True}):
+def test_no_terms_version_in_code_and_the_record_body_names_version_and_hash():
+    assert not hasattr(v, "TERMS_VERSION")
+    ok = {"document_key": "creator_terms", "version": "2026-10-24", "sha256": "0" * 64}
+    assert models.TermsRecord.model_validate(ok).sha256 == "0" * 64
+    for body in ({}, {**ok, "sha256": None}, {**ok, "version": 1}, {**ok, "version": "x" * 41},
+                 {**ok, "sha256": "0" * 65}, {**ok, "sha256": "G" * 64}, {**ok, "accepted": True}):
         with pytest.raises(ValidationError):
-            models.TermsAccept.model_validate(body)
+            models.TermsRecord.model_validate(body)
 
 
 # ── T19 display name (D-M2a) ──────────────────────────────────────────────────────

@@ -21,7 +21,7 @@ from app.auth.dependencies import client_ip
 from app.core.errors import ApiError
 from app.payments.models import AttemptRequest, CheckoutRequest, ConfirmRequest
 from app.payments.service import STRIPE_WEBHOOK_MAX_BYTES, WEBHOOK_MAX_BYTES, PaymentService
-from app.security.audit import security_event
+from app.security.refusals import anonymous_refusal
 
 checkout_router = APIRouter(prefix="/api/v1/public/streamers", tags=["payments"])
 donations_router = APIRouter(prefix="/api/v1/public/donations", tags=["payments"])
@@ -41,7 +41,7 @@ def _guard(action: str, *, origin: bool):
         if origin:
             value = request.headers.get("origin")
             if not value or value not in request.app.state.settings.donor_tier:
-                security_event("payment_rejected", reason="bad_origin", client_ip=client_ip(request))
+                anonymous_refusal("payment_rejected", "bad_origin", client_ip(request))
                 raise ApiError(403, "Request origin not allowed", "bad_origin")
         service = _service(request)
         await service.check_rate(action, client_ip(request))
