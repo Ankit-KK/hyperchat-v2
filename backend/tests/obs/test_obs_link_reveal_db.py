@@ -538,3 +538,19 @@ def test_a_linked_account_or_moderator_cannot_start_a_confirmation(on):
     make_user(f"9015-gwho-linked{DOMAIN}", streamer_id=sid)
     other, _ = browser(on, f"9015-gwho-linked{DOMAIN}")
     assert refused(other.get(f"{base}/confirm/google", follow_redirects=False), 403, "obs_link_owner_only")
+
+
+def test_a_new_link_is_never_a_way_around_the_google_rule(on):
+    """Q-130 A: making a link again returns only the NEW link and starts ending every existing one; it never shows an
+    existing link, and the old and new links stay refused to a Google account without a fresh confirmation."""
+    google_on(on)
+    b, h, sid, _, base = google_creator(on, "gregen")
+    old_id, old = make_link(b, h, base)
+    assert refused(reveal(b, h, base, old_id), 403, "obs_link_google_confirmation_required")
+    again = b.post(base, headers=h)
+    assert again.status_code == 201, again.text
+    assert old not in again.text and again.json()["previous_tokens_revoking"] == 1
+    new_id = again.json()["token"]["id"]
+    for token_id in (old_id, new_id):
+        assert refused(reveal(b, h, base, token_id), 403, "obs_link_google_confirmation_required")
+    assert recorded(sid) == []

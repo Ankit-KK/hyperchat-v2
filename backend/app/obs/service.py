@@ -156,25 +156,25 @@ class ObsService:
     async def google_confirm_callback(self, state: dict | None, code: str | None, returned_state: str | None,
                                       google, redirect_uri: str) -> dict:
         """The confirmation to sign into its cookie; ApiError (a reason code, nothing else) otherwise."""
-        def refuse(reason: str, **ids):
-            security_event("obs_link_confirm_refused", reason=reason, **ids)
+        def refuse(reason: str, streamer_id: str | None = None, user_id: str | None = None):
+            security_event("obs_link_confirm_refused", reason=reason, streamer_id=streamer_id, user_id=user_id)
             raise ApiError(403, "The confirmation failed: start again", reason)
 
         if state is None or not returned_state or not secrets.compare_digest(str(state.get("s", "")), returned_state):
             refuse("invalid_state")
-        ids = {"streamer_id": state["c"], "user_id": state["u"]}
+        streamer_id, user_id = state["c"], state["u"]
         if not code:
-            refuse("google_cancelled", **ids)
+            refuse("google_cancelled", streamer_id, user_id)
         try:
             identity = await google.exchange(code, state["v"], state["n"], redirect_uri=redirect_uri)
         except GoogleAuthError as exc:
-            refuse(f"google_{exc.reason}", **ids)
+            refuse(f"google_{exc.reason}", streamer_id, user_id)
         problem = confirm.auth_time_problem(identity.auth_time, time.time())
         if problem is not None:
-            refuse(problem, **ids)
-        if not await self.tokens.google_confirmable(state["c"], state["u"], state["x"], identity.subject):
-            refuse("not_the_owners_google_account", **ids)
-        security_event("obs_link_confirmed", level=logging.INFO, **ids)
+            refuse(problem, streamer_id, user_id)
+        if not await self.tokens.google_confirmable(streamer_id, user_id, state["x"], identity.subject):
+            refuse("not_the_owners_google_account", streamer_id, user_id)
+        security_event("obs_link_confirmed", level=logging.INFO, streamer_id=streamer_id, user_id=user_id)
         return confirm.new_confirmation(state["u"], state["x"], state["c"], identity.subject, identity.auth_time)
 
     async def list_tokens(self, access: StreamerAccess) -> dict:

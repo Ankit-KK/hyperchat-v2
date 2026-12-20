@@ -263,7 +263,6 @@
     "streamer_new_order_prefix(text,uuid)",
     "streamer_order_prefix_free(text,uuid)",
     "streamers_legal_activation()",
-    "streamers_obs_links_owner_change()",
     "streamers_order_prefix_guard()"
   ]
 }
