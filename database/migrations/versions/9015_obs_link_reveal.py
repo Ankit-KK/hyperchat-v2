@@ -1,7 +1,7 @@
 """13.8 (owner decision Q-42, 2026-12-16): a creator can see and copy their own OBS link again.
 
 Revision ID: 9015 (placeholder: the number is set when this PR's turn comes)
-Revises: 0100
+Revises: 0101  (temporary: 9015 is a placeholder; its number and parent are set when it merges)
 
 * obs_tokens.token_sealed / token_key_id: the link's token, encrypted by the API (AES-256-GCM, app.obs.links) with a key
   that is never in the database or its backups. Authentication still uses token_hash alone. Both columns are NULL for
@@ -28,7 +28,7 @@ import pathlib
 from alembic import op
 
 revision = "9015"
-down_revision = "0100"
+down_revision = "0101"
 branch_labels = None
 depends_on = None
 
