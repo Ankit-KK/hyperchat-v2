@@ -72,9 +72,12 @@ def _agrees(kind: str, ref: str, status: str, amount: str, currency: str) -> str
     phase, mapped = _mapped(kind, status)
     return f"""({mapped} IS NOT NULL AND EXISTS (
                   SELECT 1 FROM public.payment_integrity_current c
-                  WHERE c.provider = 'stripe' AND c.provider_ref = {ref} AND c.kind = {kind} AND NOT c.conflicting
+                  WHERE c.provider_ref = {ref} AND c.kind = {kind} AND NOT c.conflicting
                     AND c.phase IS NOT DISTINCT FROM {phase} AND c.status = {mapped}
-                    AND c.currency = {currency} AND c.amount_paise >= {amount}))"""
+                    AND c.currency = {currency} AND c.amount_paise >= {amount}
+                    -- the view has no provider column (0071 kept 0029's select list): Stripe's evidence alone
+                    AND NOT EXISTS (SELECT 1 FROM public.payment_integrity_events pe
+                                    WHERE pe.provider_ref = c.provider_ref AND pe.provider IS DISTINCT FROM 'stripe')))"""
 
 
 def _unmatched(f: str) -> str:

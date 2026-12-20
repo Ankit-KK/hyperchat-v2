@@ -7760,8 +7760,8 @@ def test_0101_round_trip_and_the_downgrade_refuses_while_a_reserve_row_exists(mo
 # ── 9022 (placeholder, 0128): Q92-G6 reconciler state ──
 _G6_PINS_0088 = {"payment_reconciler_record": "2627169aad48fd26c7841c19c3072f5c",
                  "payment_payout_block_rows": "4f371dd7fe8a03f61d1cf232468d4202"}
-_G6_PINS_9022 = {"payment_reconciler_record": "7d5874f927a29bd551ce45af38fab915",
-                 "payment_payout_block_rows": "524b2f2e2c4aea4e92326fe9958355c0"}
+_G6_PINS_9022 = {"payment_reconciler_record": "3ce3edc48159aa51e67db37ebf9828d7",
+                 "payment_payout_block_rows": "aa83a4bdbe16c10131a5f59b15ccb8fd"}
 
 
 def _g6_state() -> tuple:

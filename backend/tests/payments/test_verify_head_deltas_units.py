@@ -2084,8 +2084,8 @@ def test_the_platform_reserve_head_adds_its_tables_and_owner_only_functions_and_
 
 G6_HEAD = "9022"  # Q92-G6 (0128 placeholder): the Stripe reconciler compares the listed state
 FIXTURE_G6 = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{G6_HEAD}.json")).read_text(encoding="utf-8"))
-G6_FNS = {"payment_reconciler_record": "7d5874f927a29bd551ce45af38fab915",
-          "payment_payout_block_rows": "524b2f2e2c4aea4e92326fe9958355c0"}
+G6_FNS = {"payment_reconciler_record": "3ce3edc48159aa51e67db37ebf9828d7",
+          "payment_payout_block_rows": "aa83a4bdbe16c10131a5f59b15ccb8fd"}
 
 
 def test_the_reconciler_state_head_repins_two_definers_and_adds_one_readonly_table_and_changes_nothing_else():
