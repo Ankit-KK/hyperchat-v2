@@ -178,9 +178,10 @@ def test_the_snapshot_report_runs_on_a_read_only_session(env):
 
         async def execute(self, sql, *args, **kwargs):
             result = await self._conn.execute(sql, *args, **kwargs)
-            if str(sql).startswith("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"):
+            if str(sql).startswith("SET TRANSACTION READ ONLY"):
                 try:
-                    await self._conn.execute("DELETE FROM public.rate_limits WHERE false")
+                    async with self._conn.transaction():  # a savepoint: the report goes on afterwards
+                        await self._conn.execute("DELETE FROM public.rate_limits WHERE false")
                 except psycopg.errors.ReadOnlySqlTransaction as exc:
                     refused.append(exc.sqlstate)
             return result

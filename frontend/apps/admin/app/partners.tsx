@@ -446,7 +446,7 @@ function AgencyPanel({
           { action: "agency.classify", target: `agency:${a.id}` },
           { classification },
           (g) => partners.classify(a.id, { classification, reason: reason.trim() }, g),
-          { who, passkey: "always" },
+          { who, always: true },
         ),
       () => `Marked as a ${classification} agency.`,
     );

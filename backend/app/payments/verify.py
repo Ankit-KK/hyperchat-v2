@@ -2598,6 +2598,40 @@ HEAD_DELTAS = {
         table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _RESERVE_TABLES},
         runtime_rights={t: frozenset() for t in _RESERVE_TABLES},
     ),
+    "0102": _delta(
+        "creator fee hardening (row 7.12, 0102 on 0101; assigned by the owner 2026-12-15): ledger_creator_rate_set is "
+        "re-rendered (same signature, definer and hyperchat_app-only ACL) and refuses a change without the acting "
+        "administrator's own step-up grant in draft enforcement too, or with a start more than 366 days ahead; "
+        "ledger_admin_creator_rates is a new read-only definer (an active admin only, EXECUTE hyperchat_app) over one "
+        "creator's rate history. No table, table grant, trigger, role, rate row, ledger entry or rule changes.",
+        functions={"ledger_admin_creator_rates": _fn("p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer",
+                                                     "record", "plpgsql", _SPT_ONLY, volatile="s")},
+        pins={"ledger_creator_rate_set": "4d0503bef56c52b49c6e4bfa7c0ad03a",  # re-pinned; md5(prosrc), PostgreSQL 17
+              "ledger_admin_creator_rates": "b9201d5e36aafb4af0e77935223eb936"},
+        definers=frozenset({"ledger_admin_creator_rates"}),
+        fn_acls={"ledger_admin_creator_rates": frozenset({"hyperchat_app"})},
+    ),
+    "0103": no_payment_delta("Partner Program international agency support (Partner item 14; fail-closed, no country "
+                             "enabled): agency_currency_precision (seeded) and agency_payout_countries (new tables, "
+                             "not TRIGGER_RELS; append-only via 0067's ledger_entries_append_only, unchanged), a "
+                             "known-currency trigger on agency_invoice_thresholds and agency_invoices, and the "
+                             "agency_payout_availability reader. No payment object, role or grant on one changes"),
+    "0104": no_payment_delta("Partner Program G7 (fail-closed): agency_payee_verifications becomes a masked, "
+                             "append-only verify / revoke event log with its definer; agency_affiliations gains "
+                             "'active' (a guard trigger) and its activation definer (0082's case step and verdict); "
+                             "agency_invoice_decide (0080's body), agency_payout_availability and 0080's "
+                             "agency_affiliation_was_active re-created; two step-up actions. No payment object, role or grant on one changes"),
+    "0105": no_payment_delta("Partner Program G2 (fail-closed): agency_finance_switches (owner-only, append-only), a "
+                             "funds-control evidence seam returning NULL, and the agency commission eligibility writer "
+                             "and its pending walker (EXECUTE hyperchat_ledger_poster on the walker only). Reads the ledger and PAY-15; writes only "
+                             "agency_commission_eligibility. No payment object, role or grant on one changes"),
+    "0106": no_payment_delta("Partner Program item 12 (fail-closed, records only): agency_invoices gains 'paid' (0077's "
+                             "guard re-rendered: approved -> paid only with a live payment record, paid -> approved only "
+                             "by a void), agency_invoice_payments and agency_invoice_payment_voids (append-only), a "
+                             "derived reference-claim table with its triggers, the record, correct and void definers "
+                             "for hyperchat_app, agency_invoice_balance re-created from 0080 "
+                             "with paid_minor, and agency_invoices_payable for the poster role. Agency records only: no "
+                             "PAY-15 payment object, role or grant on one changes"),
     "0107": _delta(
         "ALERT-1 alert delivery reliability (owner 2026-12-15): the Discord channel carries a delivery fault, never the "
         "alert. system_alert_delivery_status is the one rule for where an alert stands and alert_next_attempt_at the one "
@@ -2622,7 +2656,7 @@ HEAD_DELTAS = {
                                                    _SPT_ONLY),
                    "alert_delivery_health": _fn("", "jsonb", "sql", _SPT_ONLY, volatile="s")},
         pins={"alert_channel_result": "eb12e8f4556e97b5c8127f83e0bde4f2",  # md5(prosrc), PostgreSQL 17
-              "alert_delivery_health": "aa1e8c3f08a1a57af0e3435c3694bb21",
+              "alert_delivery_health": "9f1488bb5f0db792c473663364b66178",
               "alert_next_attempt_at": "62eea038c50cd1b0ff77e3e1b0bd12b3",
               "payment_launch_readiness": "3a82ba51710a7e3f946229ecaf405cb6",
               "system_alert_acknowledge": "27c73dc3c9820eb400af99f4a9b5a14c",

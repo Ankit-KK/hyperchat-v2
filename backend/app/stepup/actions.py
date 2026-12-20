@@ -67,6 +67,11 @@ ROUTES = {
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/reject"): "payout.batch.reject",
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/manifest"): "payout.manifest.export",
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/export"): "payout.batch.export",  # 0097, export only
+    ("POST", "/api/v1/admin/agencies/{agency_id}/verification"): "agency.verification.record",  # 0104
+    ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/activate"): "agency.affiliation.activate",  # 0104
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment"): "agency.invoice.pay",  # 0106
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/void"): "agency.invoice.payment.void",  # 0106
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/correct"): "agency.invoice.payment.correct",  # 0106
 }
 UNBOUND = {"mfa.credential.revoke": "passkeys are revoked by the operator only (S1); no API route revokes one yet"}
 

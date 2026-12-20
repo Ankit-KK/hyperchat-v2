@@ -81,6 +81,14 @@ ACTIONS = {
     "payout.batch.export": "action",  # 0097: the neutral CSV export of a manifested batch
     # migration 0099 (A5): an admin asks for a read-only settlement sync now (the sync unit runs it; no money moves)
     "ledger.settlement.sync": "action",
+    # Partner Program G7 (migration 0104): an admin records or revokes an agency's verification, or activates a
+    # partnership
+    "agency.verification.record": "action",
+    "agency.affiliation.activate": "action",
+    # Partner Program item 12 (migration 0106): an admin records an agency invoice's payment, or voids it
+    "agency.invoice.pay": "action",
+    "agency.invoice.payment.void": "action",
+    "agency.invoice.payment.correct": "action",
     # migration 0108: an admin marks an agency real or test (public statistics only; no money moves)
     "agency.classify": "action",
 }

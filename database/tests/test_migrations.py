@@ -99,6 +99,10 @@ EXPECTED_TABLES = {
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
     "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",  # 0101 (platform reserve)
+    "agency_currency_precision", "agency_payout_countries",  # 0103 (international agencies)
+    "agency_finance_switches",  # 0105 (G2 eligibility writer)
+    "agency_invoice_payments", "agency_invoice_payment_voids",  # 0106 (agency payment records)
+    "agency_invoice_payment_references",  # 0106 (derived: one row per reference ever recorded)
     "alert_delivery_state",  # 0107 (ALERT-1)
     "agency_classification_events",  # 0108 (OBS-2)
 }
@@ -966,6 +970,23 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0101 (platform reserve): readonly SELECT on its two tables (its functions are owner-only); the
                 # migration's self-check pins it and test_0101 the round trip
                 "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",
+                # 0102 (creator fee hardening): the rate history reader (EXECUTE hyperchat_app); test_0102 pins it
+                "ledger_admin_creator_rates(uuid,uuid,integer,integer)",
+                # 0103 (international agencies): app and readonly SELECT on the currencies, readonly on the countries,
+                # the availability reader for app; the migration's self-check pins them exactly
+                "agency_currency_precision", "agency_payout_countries", "agency_payout_availability(uuid)",
+                # 0104 (G7): the verification and activation definers for app; the self-check pins them exactly
+                "agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)", "agency_affiliation_activate(uuid,uuid)",
+                # 0105 (G2): readonly SELECT on the switches, the pending walker for the ledger poster only
+                "agency_finance_switches",
+                "agency_commission_eligibility_post_pending(integer,bigint)",
+                # 0106 (payment records): app and readonly SELECT on both records, readonly alone on the derived
+                # reference table, app's EXECUTE on record, correct and void, hyperchat_ledger's on the payable
+                # predicate; the self-check pins them exactly
+                "agency_invoice_payments", "agency_invoice_payment_voids", "agency_invoice_payment_references",
+                "agency_invoice_payment_record(uuid,uuid,date,text,text,text,text)",
+                "agency_invoice_payment_correct(uuid,uuid,uuid,date,text,text,text,text,text)",
+                "agency_invoice_payment_void(uuid,uuid,text)", "agency_invoices_payable(timestamp with time zone)",
                 # 0107 (ALERT-1): the delivery role's EXECUTE on the batch pair, app and readonly on the counts;
                 # test_0107 pins the round trip
                 "system_alert_claim_batch()", "system_alert_batch_delivered(uuid[],text,text)", "alert_delivery_health()",
@@ -7763,6 +7784,210 @@ def test_0101_round_trip_and_the_downgrade_refuses_while_a_reserve_row_exists(mo
     assert _version() == HEAD
 
 
+# ── 0102: the creator fee needs its grant in the database; the rate history reader ──
+def _fee_functions() -> dict:
+    with _owner() as conn:
+        return {r[0]: r[1:] for r in conn.execute(
+            "SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile, "
+            "pg_get_function_identity_arguments(oid), pg_get_function_result(oid) FROM pg_proc WHERE proname IN "
+            "('ledger_creator_rate_set', 'ledger_admin_creator_rates') AND pronamespace = 'public'::regnamespace")}
+
+
+def test_0102_round_trip_changes_one_body_adds_one_reader_and_restores_0067s(monkeypatch):
+    """0102 changes the body of ledger_creator_rate_set and nothing else about it, and adds the history reader with the
+    same owner and settings; the downgrade restores 0067's body exactly. A rate stored without a grant and one that
+    starts after more than 366 days (0102's limit for new changes) survive both ways unchanged. (Entries and figures: backend/tests/payments/test_ledger_creator_fee_db.py.) Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    sid = None
+    rows = "SELECT to_jsonb(r) FROM public.ledger_creator_rates r WHERE r.streamer_id = %s"
+    try:
+        command.downgrade(cfg, "0101")
+        before = _fee_functions()
+        assert set(before) == {"ledger_creator_rate_set"}
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, status, kyc_track) VALUES "
+                               "('authtest-fee-0102', 'Fee 0102 test', 'active', 'legacy') RETURNING id").fetchone()[0]
+            with conn.transaction():
+                conn.execute("SELECT set_config('hyperchat.ledger_rate_writer', 'ledger_creator_rate_set', true)")
+                conn.execute("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, "
+                             "previous_fee_bp, previous_tds_bp, actor_user_id, actor_email, reason) VALUES (%s, 1000, "
+                             "0, now(), 1100, 0, gen_random_uuid(), 'mig@authtest.invalid', 'test: no grant recorded'), "
+                             "(%s, 900, 0, now() + interval '800 days', 1000, 0, gen_random_uuid(), "
+                             "'mig@authtest.invalid', 'test: far beyond the later limit')", (sid, sid))
+            stored = conn.execute(rows, (sid,)).fetchall()
+        assert len(stored) == 2
+        command.upgrade(cfg, "0102")
+        after = _fee_functions()
+        old, new = before["ledger_creator_rate_set"], after["ledger_creator_rate_set"]
+        assert old[0] != new[0] and old[1:] == new[1:]
+        reader = after["ledger_admin_creator_rates"]
+        assert reader[1:6] == (*new[1:5], "s")  # owner, ACL, settings, definer; STABLE
+        with _owner() as conn:
+            assert conn.execute(rows, (sid,)).fetchall() == stored
+        command.downgrade(cfg, "0101")
+        assert _fee_functions() == before
+        with _owner() as conn:
+            assert conn.execute(rows, (sid,)).fetchall() == stored
+    finally:
+        try:
+            with _owner() as conn, conn.transaction():
+                conn.execute("ALTER TABLE public.ledger_creator_rates DISABLE TRIGGER ledger_creator_rates_append_only")
+                conn.execute("DELETE FROM public.ledger_creator_rates WHERE streamer_id = %s", (sid,))
+                conn.execute("ALTER TABLE public.ledger_creator_rates ENABLE TRIGGER ledger_creator_rates_append_only")
+                conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
+        finally:  # a failed clean-up must not leave later tests on 0101
+            command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── Partner Program: international agency support (migration 0103) ──
+AGENCY_COUNTRIES = "0103"
+
+
+def _countries_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_payout_countries') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%currency_known'").fetchone()[0])
+
+
+def test_agency_countries_round_trip_and_the_downgrade_refuses_while_a_country_exists(monkeypatch):
+    """Head-agnostic: down to its base revision and back. A country row blocks the downgrade; the seed never does."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_COUNTRIES).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _countries_state() == (False, 0)
+        command.upgrade(cfg, AGENCY_COUNTRIES)
+        assert _countries_state() == (True, 2)
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.agency_payout_countries (country_code, payouts_enabled, currencies, "
+                         "evidence, reason, recorded_by) VALUES ('ZZ', false, '{}', '{\"t\": 1}', "
+                         "'migration test', 'test')")
+        with pytest.raises(Exception, match="downgrade of 0103 stopped"):
+            command.downgrade(cfg, base)
+        assert _countries_state() == (True, 2)
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.agency_payout_countries DISABLE TRIGGER "
+                         "agency_payout_countries_append_only")
+            conn.execute("DELETE FROM public.agency_payout_countries WHERE reason = 'migration test'")
+            conn.execute("ALTER TABLE public.agency_payout_countries ENABLE TRIGGER agency_payout_countries_append_only")
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program G7: agency verification and affiliation activation (migration 0104) ──
+AGENCY_VERIFICATION = "0104"
+
+
+def _verification_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_name = "
+                             "'agency_payee_verifications' AND column_name IN ('action', 'account_last4')").fetchone()[0],
+                conn.execute("SELECT to_regprocedure('public.agency_affiliation_activate(uuid,uuid)') IS NOT NULL"
+                             ).fetchone()[0],
+                conn.execute("SELECT pg_get_functiondef('public.agency_invoice_decide(uuid,uuid,text,text)'::regprocedure)"
+                             " LIKE '%agency_verified(%'").fetchone()[0])
+
+
+def test_agency_verification_round_trip_and_the_downgrade_refuses_while_an_event_exists(monkeypatch):
+    """Head-agnostic: down to its base and back; the base's decide is restored. A verification event blocks it."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_VERIFICATION).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _verification_state() == (0, False, False)
+        command.upgrade(cfg, AGENCY_VERIFICATION)
+        assert _verification_state() == (2, True, True)
+        with _owner() as conn:
+            agency = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Mig V', 'IN') "
+                                  "RETURNING id").fetchone()[0]
+            user = conn.execute("INSERT INTO public.users (email) VALUES ('migtest90-u@x.invalid') RETURNING id"
+                                ).fetchone()[0]
+            conn.execute("INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by, action, "
+                         "reason) VALUES (%s, '{\"t\": 1}', %s, 'revoked', 'migration test')", (agency, user))
+        with pytest.raises(Exception, match="downgrade of 0104 stopped"):
+            command.downgrade(cfg, base)
+        assert _verification_state() == (2, True, True)
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.agency_payee_verifications DISABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.agency_payee_verifications WHERE reason = 'migration test'")
+            conn.execute("ALTER TABLE public.agency_payee_verifications ENABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.agencies WHERE name = 'Mig V'")
+            conn.execute("DELETE FROM public.users WHERE email = 'migtest90-u@x.invalid'")
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program G2: the funds-control eligibility writer (migration 0105) ──
+AGENCY_ELIGIBILITY = "0105"
+
+
+def _eligibility_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_finance_switches') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT to_regprocedure('public.agency_commission_eligibility_post(uuid)') IS NOT NULL"
+                             ).fetchone()[0])
+
+
+def test_agency_eligibility_round_trip_and_the_downgrade_refuses_while_a_switch_exists(monkeypatch):
+    """Head-agnostic: down to its base and back. A switch record blocks the downgrade."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_ELIGIBILITY).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _eligibility_state() == (False, False)
+        command.upgrade(cfg, AGENCY_ELIGIBILITY)
+        assert _eligibility_state() == (True, True)
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.agency_finance_switches (switch, enabled, evidence, reason) "
+                         "VALUES ('eligibility', false, '{\"t\": 1}', 'migration test')")
+        with pytest.raises(Exception, match="downgrade of 0105 stopped"):
+            command.downgrade(cfg, base)
+        assert _eligibility_state() == (True, True)
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.agency_finance_switches DISABLE TRIGGER agency_finance_switches_append_only")
+            conn.execute("DELETE FROM public.agency_finance_switches WHERE reason = 'migration test'")
+            conn.execute("ALTER TABLE public.agency_finance_switches ENABLE TRIGGER agency_finance_switches_append_only")
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program item 12: agency payment records (migration 0106) ──
+AGENCY_PAYMENTS = "0106"
+
+
+def _payments_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_invoice_payments') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%paid%' FROM pg_constraint "
+                             "WHERE conname = 'agency_invoices_state_check'").fetchone()[0],
+                conn.execute("SELECT count(*) FROM information_schema.routines WHERE routine_name = "
+                             "'agency_invoice_balance' AND specific_schema = 'public'").fetchone()[0])
+
+
+def test_agency_payments_round_trip_restores_its_base(monkeypatch):
+    """Head-agnostic: down to its base (no 'paid', the 0080 balance) and back."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_PAYMENTS).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _payments_state() == (False, False, 1)
+        command.upgrade(cfg, AGENCY_PAYMENTS)
+        assert _payments_state() == (True, True, 1)
+    finally:
+        command.upgrade(cfg, "head")
+
+
 # ── 0107, ALERT-1: alert delivery reliability ──
 _ALERT_FNS_0107 = ("system_alert_claim", "system_alert_delivered", "system_alert_rearm", "payment_launch_readiness")
 
@@ -7801,9 +8026,26 @@ def test_0107_never_resends_a_given_up_alert_and_its_downgrade_keeps_every_alert
         alert("given_up", 5)
         alert("waiting", 3)
         alert("sent", 5, delivered=True)
+        with _owner() as conn:  # abandoned by 0054's own function: five failed tries, and one refused (a 4xx)
+            for code, outcomes in (("tried_five", ["retryable"] * 5), ("refused_once", ["permanent"])):
+                alert(code, 0)
+                (aid,) = conn.execute("SELECT id FROM public.system_alerts WHERE source = 'migtest0107' AND message = %s",
+                                      (code,)).fetchone()
+                assert [conn.execute("SELECT public.system_alert_delivered(%s, %s, 'discord_not_found')",
+                                     (aid, o)).fetchone()[0] for o in outcomes][-1] == "given_up"
         command.upgrade(cfg, "0107")
-        assert alerts() == {"given_up": ("given_up_before_upgrade", 5, True), "waiting": (None, 3, True),
-                            "sent": (None, 5, False)}
+        with _owner() as conn:  # 12-15 review: each abandoned critical alert is in the banner's count, by the one rule
+            health = conn.execute("SELECT public.alert_delivery_health()").fetchone()[0]
+            unsendable = "public.system_alert_delivery_status(notified_at, context) = 'manual_resolution_required'"
+            ours = conn.execute(f"SELECT count(*) FROM public.system_alerts WHERE source = 'migtest0107' AND {unsendable} "
+                                "AND severity = 'critical'").fetchone()[0]
+            everyone = conn.execute(f"SELECT count(*) FROM public.system_alerts WHERE notified_at IS NULL AND {unsendable} "
+                                    "AND severity = 'critical'").fetchone()[0]
+        assert ours == 3 and health["critical_unsendable"] == everyone >= 3
+        for code in ("tried_five", "refused_once"):
+            assert alerts()[code] == ("given_up_before_upgrade", 5, True), code
+        assert {k: v for k, v in alerts().items() if k in ("given_up", "waiting", "sent")} == {
+            "given_up": ("given_up_before_upgrade", 5, True), "waiting": (None, 3, True), "sent": (None, 5, False)}
         assert all(v != before[k] for k, v in _alert_functions_0107().items())
         with _owner() as conn:  # no row from the migration: the fresh-start data load refuses a target with rows
             assert conn.execute("SELECT count(*) FROM public.alert_delivery_state").fetchone()[0] == 0
@@ -7813,8 +8055,9 @@ def test_0107_never_resends_a_given_up_alert_and_its_downgrade_keeps_every_alert
                                 ).fetchone()[0] == "manual_resolution_required"
         alert("many_tries", 40)  # 0107 has no budget per alert
         command.downgrade(cfg, before_rev)
-        assert alerts() == {"given_up": ("given_up_before_upgrade", 5, True), "waiting": (None, 0, True),
-                            "sent": (None, 5, False), "many_tries": (None, 0, True)}
+        assert {k: v for k, v in alerts().items() if k not in ("tried_five", "refused_once")} == {
+            "given_up": ("given_up_before_upgrade", 5, True), "waiting": (None, 0, True),
+            "sent": (None, 5, False), "many_tries": (None, 0, True)}
         with _owner() as conn:  # the count the fresh budget replaced is kept
             assert conn.execute("SELECT context -> 'delivery_history' -> 0 ->> 'delivery_attempts' FROM "
                                 "public.system_alerts WHERE source = 'migtest0107' AND message = 'many_tries'"

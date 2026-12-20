@@ -21,6 +21,8 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Activate ${who}: its public page goes live at once and it can take donations.`;
     case "creator.reactivate":
       return `Reactivate ${who}: its public page comes back and it can take donations again.`;
+    case "kyc.identity_match.resolve":
+      return `Record that ${who} are ${s("decision") === "same_person" ? "the same person" : "different people"}. This only records the decision: it changes no account, page, payout or partnership.`;
     case "creator.suspend":
       return `Suspend ${who}: its public page disappears, as if it did not exist, and it refuses new donations. Its owner keeps the dashboard, the OBS links and the history. Reason: ${s("reason")}`;
     case "creator.owner.assign":
@@ -104,6 +106,8 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       };
       return `${what[s("action")] ?? `"${s("action")}" the invoice ${who}.`} No money moves.`;
     }
+    case "payments.refund.confirm":
+      return `Record that the refund of the duplicate payment ${who} was made (Razorpay) or asked of the partner (Stripe), reference ${s("reference")}: "${s("reason")}". The payment then reads "confirmed", not "refunded": a refund counts only with the provider's signed evidence. This only records it: it never refunds anything and moves no money.`;
     case "creator.soundboard":
       return p.enabled === true
         ? `Allow ${who} to use the Custom Soundboard. Its owner still has to accept the Custom Soundboard terms.`
@@ -207,8 +211,8 @@ const NOT_CONFIRMED = {
  * A sensitive change. Enforcement "active": withStepUp, whose single approval shows the API's own exact values. Any
  * other state: the API never asks for a passkey, so the same plain-words confirmation is shown first, with the values
  * about to be sent (`preview`), and only a confirmation sends the request (once, no grant). `passkey: false`: a change
- * no route binds to a passkey (suspend, sessions/revoke) that is still always asked first. `passkey: "always"`: the API
- * asks for the passkey in every enforcement state.
+ * no route binds to a passkey (suspend, sessions/revoke) that is still always asked first. `always`: the API asks for
+ * the passkey in every enforcement state.
  */
 export function useGuard(ctx: Ctx) {
   const { approve, panel, cancel } = useApproval();
@@ -216,9 +220,10 @@ export function useGuard(ctx: Ctx) {
     expect: Expected & { target: string },
     preview: Record<string, unknown>,
     send: (grant: string | null) => Promise<ApiResult<T>>,
-    { passkey = true, who }: { passkey?: boolean | "always"; who?: string } = {},
+    { passkey = true, who, always = false }: { passkey?: boolean; who?: string; always?: boolean } = {},
   ): Promise<ApiResult<T>> => {
-    if (passkey === "always" || (passkey && ctx.enforcement === "active"))
+    // always: a step-up the API requires even while enforcement is draft: never the draft shortcut
+    if (always || (passkey && ctx.enforcement === "active"))
       return withStepUp({
         send,
         expect,
