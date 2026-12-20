@@ -78,7 +78,8 @@ SEEDED_TABLES = ("alembic_version", "kyc_enforcement", "stepup_enforcement", "pa
                  "kyc_identity_matching_policy",  # 0082: the disabled singleton policy row
                  "payment_recovery_policy",  # 0088: the single enhanced-review threshold row the migration seeds
                  "legal_document_kinds",  # 0091: the document kinds (never a document or an acceptance)
-                 "ledger_settlement_policy")  # 0094: the grace-days singleton row
+                 "ledger_settlement_policy",  # 0094: the grace-days singleton row
+                 "obs_link_restore_checks")  # 9015: the verified row of the database the upgrade ran in
 
 DONATION_COLUMNS = (
     "id", "streamer_id", "order_id", "payment_provider", "provider_order_id", "donor_name", "amount", "currency",
