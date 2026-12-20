@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from starlette.responses import PlainTextResponse
+from starlette.responses import JSONResponse, PlainTextResponse
 
 from app.main import create_app
 from app.security.no_store import PUBLIC, NoStore, is_private_path
@@ -40,6 +40,33 @@ def test_refusals_made_before_the_routes_are_not_stored_either(app):
     assert big.status_code == 413 and big.headers["cache-control"] == "no-store"
     assert client.get("/api/v1/nothing-here").headers["cache-control"] == "no-store"
     assert "cache-control" not in client.get("/api/v1/public/nothing-here").headers
+
+
+def test_the_429_of_the_request_limits_is_not_stored(monkeypatch):
+    """RequestLimits answers it itself, before anything inside it runs: NoStore must sit outside."""
+    from app.core.config import get_settings
+    monkeypatch.setenv("HYPERCHAT_REQUEST_LIMITS_ENABLED", "true")
+    get_settings.cache_clear()
+    try:
+        client = TestClient(create_app())
+        answers = [client.get("/api/v1/nothing-here") for _ in range(130)]
+    finally:
+        get_settings.cache_clear()
+    refused = [r for r in answers if r.status_code == 429]
+    assert refused and answers[0].status_code == 404
+    assert all(r.json() == {"error": "Too many requests"} and "retry-after" in r.headers for r in refused)
+    assert all(r.headers["cache-control"] == "no-store" for r in answers)
+
+
+def test_a_public_routes_own_429_is_not_stored():
+    """RequestLimits and the private rule both leave public routes alone; their own limit's answer still says no-store."""
+    app = create_app()
+
+    @app.get("/api/v1/public/limited")
+    def limited():
+        return JSONResponse({}, 429, {"Cache-Control": "public, max-age=30"})
+    r = TestClient(app).get("/api/v1/public/limited")
+    assert r.status_code == 429 and r.headers.get_list("cache-control") == ["no-store"]
 
 
 async def _answer(path, headers=None, status=200):
