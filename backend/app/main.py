@@ -112,146 +112,148 @@ async def lifespan(app: FastAPI):
     if settings.app_env != "production":
         log.warning("non-production database", extra={"db_label": settings.db_label})
     app.state.db = Database(settings, split=True)
-    await app.state.db.open()
-    if settings.payment_accounting_enabled:  # PAY-15 6a-4: accounting on needs 0035's hardening in this database
-        if not app.state.db.enabled:
-            raise PreconditionError("Refusing to start: HYPERCHAT_PAYMENT_ACCOUNTING_ENABLED is true without a database")
-        await require_hardening(app.state.db.connection)
-    store = build_object_store(settings)  # None until every R2 variable is set and valid
-    app.state.invoice_store = build_invoice_store(settings)  # the private agency invoice store (0074) or None: 503
-    app.state.hypersounds = HypersoundLibrary(store)
-    payment_accounts = PaymentAccounts.from_settings(settings)
-    if app.state.db.enabled:
-        # Sign-in and the agency portal wait for a connection of their own small pools as hyperchat_auth, so neither
-        # can use up the role's connection limit for the other.
-        auth_db = agency_db = None
-        if settings.db_auth_user:
-            auth_db = await app.state.db.role_pool("auth", "auth", settings.db_pool_auth)
-            if settings.agency_tier:
-                agency_db = await app.state.db.role_pool("agency", "auth", settings.db_pool_agency)
-        if auth_db is None:  # migration 0024: without it the general role cannot write admin credentials/sessions
-            log.error("HYPERCHAT_DB_AUTH_USER is not set: administrators cannot sign in")
-        app.state.auth = AuthService.from_settings(settings, AuthRepository(
-            app.state.db.connection, auth_db, touch_seconds=settings.session_touch_seconds,
-            refusal_seconds=settings.rate_limit_memory_seconds))
-        app.state.authz = AuthzRepository(app.state.db.connection)
-        lifecycle = single_connection_factory(settings.db_conninfo(role="lifecycle")) \
-            if settings.db_lifecycle_user else None  # KYC PR4: creator status transitions only
-        app.state.admin = AdminService(AdminRepository(app.state.db.connection, lifecycle, auth_db),
-                                       payment_accounts=frozenset(payment_accounts.summary()["payments"]),
-                                       pusher_groups=tuple(settings.pusher_groups_configured))
-        app.state.admin.alerts = Alerts(app.state.db.connection)  # authority_changed: off-host restore record
-        app.state.kyc = KycService.from_settings(KycRepository(app.state.db.connection), settings,
-                                                 limiter=app.state.auth.repo,  # 503 until Didit is configured
-                                                 alerts=Alerts(app.state.db.connection))
-        app.state.applications = ApplicationService(ApplicationRepository(app.state.db.connection, lifecycle),
-                                                    admin=app.state.admin, auth=app.state.auth)
-        conn = app.state.db.connection
-        witness = KycWitness(settings.kyc_witness_path)  # KYC PR4: restore detection outside PostgreSQL
-        app.state.kyc_enforcement = EnforcementService(EnforcementRepository(conn), witness)
-        app.state.admin.enforcement = app.state.kyc_enforcement
-        app.state.public = PublicService(PublicRepository(conn), witness=witness,
-                                         production=settings.app_env == "production", store=store)
-        app.state.signups = SignupRepository(conn)
-        app.state.agency_applications = AgencyApplicationService(AgencyApplicationRepository(conn))
-        # the agency portal (G02): off without its own origin tier and the hyperchat_auth connection
-        app.state.agency_auth = (AgencyAuthService(
-            settings, AgencyAuthRepository(agency_db, touch_seconds=settings.session_touch_seconds),
-            app.state.auth.repo) if agency_db is not None else None)
-        app.state.partners = PartnerRepository(conn)
-        app.state.dashboard = DashboardService(DashboardRepository(conn))
-        app.state.legal = LegalRepository(conn)  # migration 0091: the creator gate fails closed without it
-        # S2: the isolated passkey verifier, over its Unix socket only (None: the passkey endpoints answer 503).
-        stepup = StepupClient(settings.stepup_socket) if settings.stepup_socket else None
-        app.state.mfa = MfaService(stepup, app.state.auth.repo)
-        log.info("stepup", extra={"stepup_configured": stepup is not None})
-        app.state.security = SecurityStores(PostgresNonceStore(conn), PostgresObsTokenStore(conn),
-                                            PostgresPartnerKeyStore(conn, touch_seconds=settings.session_touch_seconds))
-        # Donor uploads reuse the public creator lookup, the request_nonces store and the auth rate limiter.
-        app.state.uploads = UploadService(
-            grant_secret=settings.upload_grant_secret, creators=PublicCreators(app.state.public),
-            nonces=app.state.security.nonces, limiter=app.state.auth.repo, store=store,
-            limits=UploadLimits.from_settings(settings))
-        app.state.soundboard = SoundboardService(SoundboardRepository(conn), store, limiter=app.state.auth.repo)
-        # Phase 8: the API only enqueues transcription jobs; the worker (python -m app.worker) runs them.
-        app.state.transcriptions = TranscriptionService(
-            AudioRepository(conn), JobQueue(conn), app.state.auth.repo,
-            available=store is not None and "sarvam" in settings.audio_provider_names())
-        razorpay = RazorpayClient()
-        app.state.payments = PaymentService(
-            public=app.state.public, repo=PaymentRepository(conn, vaani_creators=settings.vaani_slugs,
-                                                         accounting=settings.payment_accounting_enabled),
-            accounts=payment_accounts, client=razorpay,
-            health=AccountHealth(razorpay), library=app.state.hypersounds, store=store, limiter=app.state.auth.repo,
-            alerts=Alerts(app.state.db.connection), db_shadow=settings.payment_db_shadow_enabled,
-            # migration 0054 (SEC-03 / SEC-06): production checkout opens only while payment_launch_readiness is ready
-            launch_gate=(lambda gateway="razorpay": launch_readiness(app.state.db.connection, gateway))
-            if settings.app_env == "production" else None,
-            # migration 0058: Stripe Checkout (off without a key) and the trusted-country stub (unset: unknown)
-            stripe=StripeClient(settings.stripe_secret_key.get_secret_value())
-            if settings.stripe_secret_key and settings.stripe_secret_key.get_secret_value() else None,
-            # register P-3 (W2): Cloudflare's country only behind its trust gate (off by default)
-            countries=CloudflareCountry() if settings.cloudflare_trust_enabled
-            else StaticCountry(settings.payment_static_country), frontend_url=settings.frontend_url,
-            # migration 0076 (W1): the read-only rk_ key for attempt finality (OD-S2), Stripe's currencies and
-            # minimums (OD-F1 / OD-G1) and the routing record's IP pepper (OD-S01-3)
-            stripe_reader=StripeClient(settings.stripe_readonly_key.get_secret_value())
-            if settings.stripe_readonly_key and settings.stripe_readonly_key.get_secret_value() else None,
-            stripe_minimums=settings.stripe_currency_minimums,
-            ip_pepper=settings.routing_ip_pepper.get_secret_value() if settings.routing_ip_pepper else None)
-        # Phase 9: channel authorization and client config; events are published by the worker.
-        app.state.realtime = RealtimeService(
-            enabled=settings.realtime_enabled, apps=PusherApps.from_settings(settings), repo=RealtimeRepository(conn),
-            obs_tokens=app.state.security.obs_tokens, limiter=app.state.auth.repo)
-        # Phase 10: OBS token management, the audio queue (claim / Media Source / replay) and the player's session.
-        app.state.obs = ObsService(
-            tokens=TokenRepository(conn), queue=AudioQueue(conn), realtime=RealtimeRepository(conn),
-            apps=PusherApps.from_settings(settings), realtime_enabled=settings.realtime_enabled,
-            public_base=settings.r2_public_base if store is not None else None, limiter=app.state.auth.repo,
-            store=store)
-        app.state.playback = PlaybackService(
-            public=app.state.public, soundboard=app.state.soundboard, library=app.state.hypersounds, store=store,
-            repo=PlaybackRepository(conn), limiter=app.state.auth.repo)
-        # Phase 11: bot webhooks only exist while bots are enabled AND the platform is configured (D13).
-        bot_repo, moderation_repo = BotRepository(conn), DashboardRepository(conn)
-        public_base = settings.r2_public_base if store is not None else None
-        if settings.bots_enabled and settings.telegram_configured:
-            app.state.telegram_bot = TelegramBot(
-                secret=settings.telegram_webhook_secret.get_secret_value().strip(),
-                client=TelegramClient(settings.telegram_bot_token.get_secret_value().strip()), repo=bot_repo,
-                moderation=moderation_repo, nonces=app.state.security.nonces, limiter=app.state.auth.repo,
-                recipients=settings.bot_recipients, frontend_url=settings.dashboard_link_url, public_base=public_base,
-                creators=settings.bot_creators, store=store)
-        if settings.bots_enabled and settings.discord_configured:
-            app.state.discord_bot = DiscordBot(public_key=settings.discord_public_key.strip(), repo=bot_repo,
-                                               moderation=moderation_repo, nonces=app.state.security.nonces,
-                                               creators=settings.bot_creators)
-    log.info("authentication", extra={"auth_configured": settings.auth_secret is not None,
-                                      "email_backend": settings.email_backend,
-                                      # Category names and domains only, never keys or senders' secrets.
-                                      "email_categories": {c: settings.email_category(c)[2]
-                                                           for c in settings.email_categories},
-                                      "google_enabled": settings.google_enabled})
-    # Variable names only, never values.
-    log.info("uploads", extra={"upload_grants_configured": settings.upload_grants_configured,
-                               "r2_configured": settings.r2_configured,
-                               "r2_signing_configured": settings.r2_signing_configured,
-                               "r2_missing_or_invalid": settings.r2_config_problems()})
-    # Account names only, never key ids or secrets.
-    log.info("payments", extra={"razorpay_accounts": payment_accounts.summary()})
-    log.info("audio", extra={"providers_enabled": settings.audio_providers_enabled,
-                             "providers": settings.audio_provider_names()})
-    # Group numbers and variable names only, never keys or secrets.
-    log.info("realtime", extra={"realtime_enabled": settings.realtime_enabled,
-                                "pusher_groups": settings.pusher_groups_configured,
-                                "pusher_invalid": settings.pusher_config_problems()})
-    # Booleans and counts only, never tokens, secrets or recipient ids.
-    log.info("bots", extra={"bots_enabled": settings.bots_enabled, "telegram_configured": settings.telegram_configured,
-                            "discord_configured": settings.discord_configured,
-                            "recipient_allowlist": None if settings.bot_recipients is None else len(settings.bot_recipients),
-                            "creator_allowlist": None if settings.bot_creators is None else len(settings.bot_creators)})
-    log.info("obs", extra={"audio_queue_window_hours": 24, "vaani_creators": len(settings.vaani_slugs)})
+    # From here on a failed startup check runs the same cleanup as a shutdown: the pools are closed and the
+    # error propagates, so the process exits instead of hanging on the pool's open tasks.
     try:
+        await app.state.db.open()
+        if settings.payment_accounting_enabled:  # PAY-15 6a-4: accounting on needs 0035's hardening in this database
+            if not app.state.db.enabled:
+                raise PreconditionError("Refusing to start: HYPERCHAT_PAYMENT_ACCOUNTING_ENABLED is true without a database")
+            await require_hardening(app.state.db.connection)
+        store = build_object_store(settings)  # None until every R2 variable is set and valid
+        app.state.invoice_store = build_invoice_store(settings)  # the private agency invoice store (0074) or None: 503
+        app.state.hypersounds = HypersoundLibrary(store)
+        payment_accounts = PaymentAccounts.from_settings(settings)
+        if app.state.db.enabled:
+            # Sign-in and the agency portal wait for a connection of their own small pools as hyperchat_auth, so neither
+            # can use up the role's connection limit for the other.
+            auth_db = agency_db = None
+            if settings.db_auth_user:
+                auth_db = await app.state.db.role_pool("auth", "auth", settings.db_pool_auth)
+                if settings.agency_tier:
+                    agency_db = await app.state.db.role_pool("agency", "auth", settings.db_pool_agency)
+            if auth_db is None:  # migration 0024: without it the general role cannot write admin credentials/sessions
+                log.error("HYPERCHAT_DB_AUTH_USER is not set: administrators cannot sign in")
+            app.state.auth = AuthService.from_settings(settings, AuthRepository(
+                app.state.db.connection, auth_db, touch_seconds=settings.session_touch_seconds,
+                refusal_seconds=settings.rate_limit_memory_seconds))
+            app.state.authz = AuthzRepository(app.state.db.connection)
+            lifecycle = single_connection_factory(settings.db_conninfo(role="lifecycle")) \
+                if settings.db_lifecycle_user else None  # KYC PR4: creator status transitions only
+            app.state.admin = AdminService(AdminRepository(app.state.db.connection, lifecycle, auth_db),
+                                           payment_accounts=frozenset(payment_accounts.summary()["payments"]),
+                                           pusher_groups=tuple(settings.pusher_groups_configured))
+            app.state.admin.alerts = Alerts(app.state.db.connection)  # authority_changed: off-host restore record
+            app.state.kyc = KycService.from_settings(KycRepository(app.state.db.connection), settings,
+                                                     limiter=app.state.auth.repo,  # 503 until Didit is configured
+                                                     alerts=Alerts(app.state.db.connection))
+            app.state.applications = ApplicationService(ApplicationRepository(app.state.db.connection, lifecycle),
+                                                        admin=app.state.admin, auth=app.state.auth)
+            conn = app.state.db.connection
+            witness = KycWitness(settings.kyc_witness_path)  # KYC PR4: restore detection outside PostgreSQL
+            app.state.kyc_enforcement = EnforcementService(EnforcementRepository(conn), witness)
+            app.state.admin.enforcement = app.state.kyc_enforcement
+            app.state.public = PublicService(PublicRepository(conn), witness=witness,
+                                             production=settings.app_env == "production", store=store)
+            app.state.signups = SignupRepository(conn)
+            app.state.agency_applications = AgencyApplicationService(AgencyApplicationRepository(conn))
+            # the agency portal (G02): off without its own origin tier and the hyperchat_auth connection
+            app.state.agency_auth = (AgencyAuthService(
+                settings, AgencyAuthRepository(agency_db, touch_seconds=settings.session_touch_seconds),
+                app.state.auth.repo) if agency_db is not None else None)
+            app.state.partners = PartnerRepository(conn)
+            app.state.dashboard = DashboardService(DashboardRepository(conn))
+            app.state.legal = LegalRepository(conn)  # migration 0091: the creator gate fails closed without it
+            # S2: the isolated passkey verifier, over its Unix socket only (None: the passkey endpoints answer 503).
+            stepup = StepupClient(settings.stepup_socket) if settings.stepup_socket else None
+            app.state.mfa = MfaService(stepup, app.state.auth.repo)
+            log.info("stepup", extra={"stepup_configured": stepup is not None})
+            app.state.security = SecurityStores(PostgresNonceStore(conn), PostgresObsTokenStore(conn),
+                                                PostgresPartnerKeyStore(conn, touch_seconds=settings.session_touch_seconds))
+            # Donor uploads reuse the public creator lookup, the request_nonces store and the auth rate limiter.
+            app.state.uploads = UploadService(
+                grant_secret=settings.upload_grant_secret, creators=PublicCreators(app.state.public),
+                nonces=app.state.security.nonces, limiter=app.state.auth.repo, store=store,
+                limits=UploadLimits.from_settings(settings))
+            app.state.soundboard = SoundboardService(SoundboardRepository(conn), store, limiter=app.state.auth.repo)
+            # Phase 8: the API only enqueues transcription jobs; the worker (python -m app.worker) runs them.
+            app.state.transcriptions = TranscriptionService(
+                AudioRepository(conn), JobQueue(conn), app.state.auth.repo,
+                available=store is not None and "sarvam" in settings.audio_provider_names())
+            razorpay = RazorpayClient()
+            app.state.payments = PaymentService(
+                public=app.state.public, repo=PaymentRepository(conn, vaani_creators=settings.vaani_slugs,
+                                                             accounting=settings.payment_accounting_enabled),
+                accounts=payment_accounts, client=razorpay,
+                health=AccountHealth(razorpay), library=app.state.hypersounds, store=store, limiter=app.state.auth.repo,
+                alerts=Alerts(app.state.db.connection), db_shadow=settings.payment_db_shadow_enabled,
+                # migration 0054 (SEC-03 / SEC-06): production checkout opens only while payment_launch_readiness is ready
+                launch_gate=(lambda gateway="razorpay": launch_readiness(app.state.db.connection, gateway))
+                if settings.app_env == "production" else None,
+                # migration 0058: Stripe Checkout (off without a key) and the trusted-country stub (unset: unknown)
+                stripe=StripeClient(settings.stripe_secret_key.get_secret_value())
+                if settings.stripe_secret_key and settings.stripe_secret_key.get_secret_value() else None,
+                # register P-3 (W2): Cloudflare's country only behind its trust gate (off by default)
+                countries=CloudflareCountry() if settings.cloudflare_trust_enabled
+                else StaticCountry(settings.payment_static_country), frontend_url=settings.frontend_url,
+                # migration 0076 (W1): the read-only rk_ key for attempt finality (OD-S2), Stripe's currencies and
+                # minimums (OD-F1 / OD-G1) and the routing record's IP pepper (OD-S01-3)
+                stripe_reader=StripeClient(settings.stripe_readonly_key.get_secret_value())
+                if settings.stripe_readonly_key and settings.stripe_readonly_key.get_secret_value() else None,
+                stripe_minimums=settings.stripe_currency_minimums,
+                ip_pepper=settings.routing_ip_pepper.get_secret_value() if settings.routing_ip_pepper else None)
+            # Phase 9: channel authorization and client config; events are published by the worker.
+            app.state.realtime = RealtimeService(
+                enabled=settings.realtime_enabled, apps=PusherApps.from_settings(settings), repo=RealtimeRepository(conn),
+                obs_tokens=app.state.security.obs_tokens, limiter=app.state.auth.repo)
+            # Phase 10: OBS token management, the audio queue (claim / Media Source / replay) and the player's session.
+            app.state.obs = ObsService(
+                tokens=TokenRepository(conn), queue=AudioQueue(conn), realtime=RealtimeRepository(conn),
+                apps=PusherApps.from_settings(settings), realtime_enabled=settings.realtime_enabled,
+                public_base=settings.r2_public_base if store is not None else None, limiter=app.state.auth.repo,
+                store=store)
+            app.state.playback = PlaybackService(
+                public=app.state.public, soundboard=app.state.soundboard, library=app.state.hypersounds, store=store,
+                repo=PlaybackRepository(conn), limiter=app.state.auth.repo)
+            # Phase 11: bot webhooks only exist while bots are enabled AND the platform is configured (D13).
+            bot_repo, moderation_repo = BotRepository(conn), DashboardRepository(conn)
+            public_base = settings.r2_public_base if store is not None else None
+            if settings.bots_enabled and settings.telegram_configured:
+                app.state.telegram_bot = TelegramBot(
+                    secret=settings.telegram_webhook_secret.get_secret_value().strip(),
+                    client=TelegramClient(settings.telegram_bot_token.get_secret_value().strip()), repo=bot_repo,
+                    moderation=moderation_repo, nonces=app.state.security.nonces, limiter=app.state.auth.repo,
+                    recipients=settings.bot_recipients, frontend_url=settings.dashboard_link_url, public_base=public_base,
+                    creators=settings.bot_creators, store=store)
+            if settings.bots_enabled and settings.discord_configured:
+                app.state.discord_bot = DiscordBot(public_key=settings.discord_public_key.strip(), repo=bot_repo,
+                                                   moderation=moderation_repo, nonces=app.state.security.nonces,
+                                                   creators=settings.bot_creators)
+        log.info("authentication", extra={"auth_configured": settings.auth_secret is not None,
+                                          "email_backend": settings.email_backend,
+                                          # Category names and domains only, never keys or senders' secrets.
+                                          "email_categories": {c: settings.email_category(c)[2]
+                                                               for c in settings.email_categories},
+                                          "google_enabled": settings.google_enabled})
+        # Variable names only, never values.
+        log.info("uploads", extra={"upload_grants_configured": settings.upload_grants_configured,
+                                   "r2_configured": settings.r2_configured,
+                                   "r2_signing_configured": settings.r2_signing_configured,
+                                   "r2_missing_or_invalid": settings.r2_config_problems()})
+        # Account names only, never key ids or secrets.
+        log.info("payments", extra={"razorpay_accounts": payment_accounts.summary()})
+        log.info("audio", extra={"providers_enabled": settings.audio_providers_enabled,
+                                 "providers": settings.audio_provider_names()})
+        # Group numbers and variable names only, never keys or secrets.
+        log.info("realtime", extra={"realtime_enabled": settings.realtime_enabled,
+                                    "pusher_groups": settings.pusher_groups_configured,
+                                    "pusher_invalid": settings.pusher_config_problems()})
+        # Booleans and counts only, never tokens, secrets or recipient ids.
+        log.info("bots", extra={"bots_enabled": settings.bots_enabled, "telegram_configured": settings.telegram_configured,
+                                "discord_configured": settings.discord_configured,
+                                "recipient_allowlist": None if settings.bot_recipients is None else len(settings.bot_recipients),
+                                "creator_allowlist": None if settings.bot_creators is None else len(settings.bot_creators)})
+        log.info("obs", extra={"audio_queue_window_hours": 24, "vaani_creators": len(settings.vaani_slugs)})
         yield
     finally:
         mfa = getattr(app.state, "mfa", None)
