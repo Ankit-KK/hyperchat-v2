@@ -21,6 +21,12 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Activate ${who}: its public page goes live at once and it can take donations.`;
     case "creator.reactivate":
       return `Reactivate ${who}: its public page comes back and it can take donations again.`;
+    case "ledger.settlement.import":
+      return `Record the ${s("provider")} settlement file (${s("rows")} rows, SHA-256 ${s("sha256").slice(0, 12)}…) as evidence. It writes no ledger entry and moves no money.`;
+    case "creator.fee_rate.set":
+      return `Set the platform fee of ${who} to ${Number(p.fee_bp) / 100}% from ${p.effective_from ? s("effective_from") : "now"}. Only donations created from then on use it: no past donation changes and no money moves. Reason: ${s("reason")}`;
+    case "kyc.identity_match.resolve":
+      return `Record that ${who} are ${s("decision") === "same_person" ? "the same person" : "different people"}. This only records the decision: it changes no account, page, payout or partnership.`;
     case "creator.suspend":
       return `Suspend ${who}: its public page disappears, as if it did not exist, and it refuses new donations. Its owner keeps the dashboard, the OBS links and the history. Reason: ${s("reason")}`;
     case "creator.owner.assign":
@@ -73,6 +79,10 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Reject the agency application of ${who}, with the reason given. No email is sent, and they may apply again.`;
     case "agency.owner.invite":
       return `Email an owner invitation for ${who} to ${s("email")}. Any earlier open owner invitation stops working. The owner account is created only if they accept within 7 days.`;
+    case "agency.suspend":
+      return `Suspend ${who} (cause: ${s("cause")}). Its commission keeps being recorded but is held, it cannot submit invoices and none is approved.${p.cause === "for_cause" ? " A for-cause hold opens that only the owner's recorded decision can close." : ""}`;
+    case "agency.reinstate":
+      return `Reinstate ${who}: it can submit invoices again. Held commission is not released by this; the owner records that.`;
     case "agency.close":
       return `Close ${who} for good (cause: ${s("cause")}). It can never reopen; every partnership it has with a creator ends; its open invitations are withdrawn; everyone signed in to its portal is signed out and cannot sign in again. No money moves: invoices already submitted stay reviewable and nothing it has earned is cancelled.`;
     case "agency.classify":
@@ -108,6 +118,8 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       };
       return `${what[s("action")] ?? `"${s("action")}" the invoice ${who}.`} No money moves.`;
     }
+    case "payments.refund.confirm":
+      return `Record that the refund of the duplicate payment ${who} was made (Razorpay) or asked of the partner (Stripe), reference ${s("reference")}: "${s("reason")}". The payment then reads "confirmed", not "refunded": a refund counts only with the provider's signed evidence. This only records it: it never refunds anything and moves no money.`;
     case "creator.soundboard":
       return p.enabled === true
         ? `Allow ${who} to use the Custom Soundboard. Its owner still has to accept the Custom Soundboard terms.`
@@ -211,8 +223,8 @@ const NOT_CONFIRMED = {
  * A sensitive change. Enforcement "active": withStepUp, whose single approval shows the API's own exact values. Any
  * other state: the API never asks for a passkey, so the same plain-words confirmation is shown first, with the values
  * about to be sent (`preview`), and only a confirmation sends the request (once, no grant). `passkey: false`: a change
- * no route binds to a passkey (suspend, sessions/revoke) that is still always asked first. `passkey: "always"`: the API
- * asks for the passkey in every enforcement state.
+ * no route binds to a passkey (suspend, sessions/revoke) that is still always asked first. `always`: the API asks for
+ * the passkey in every enforcement state.
  */
 export function useGuard(ctx: Ctx) {
   const { approve, panel, cancel } = useApproval();
@@ -220,9 +232,10 @@ export function useGuard(ctx: Ctx) {
     expect: Expected & { target: string },
     preview: Record<string, unknown>,
     send: (grant: string | null) => Promise<ApiResult<T>>,
-    { passkey = true, who }: { passkey?: boolean | "always"; who?: string } = {},
+    { passkey = true, who, always = false }: { passkey?: boolean; who?: string; always?: boolean } = {},
   ): Promise<ApiResult<T>> => {
-    if (passkey === "always" || (passkey && ctx.enforcement === "active"))
+    // always: a step-up the API requires even while enforcement is draft: never the draft shortcut
+    if (always || (passkey && ctx.enforcement === "active"))
       return withStepUp({
         send,
         expect,

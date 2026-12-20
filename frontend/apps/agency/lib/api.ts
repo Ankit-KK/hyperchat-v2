@@ -75,7 +75,35 @@ async function keepCsrf<T extends { csrf_token?: string }>(call: Promise<ApiResu
   return result;
 }
 
+export type RosterCreator = {
+  invitation_id: string;
+  display_name: string | null; // null while in review or refused: never anyone else's identity
+  onboarding: string | null; // applied, declined, onboarding, active, inactive
+  partnership: string; // pending, active, closed, terminated
+  joined_at: string;
+  ended_at: string | null;
+};
+export type Agreement = {
+  invitation_id: string;
+  display_name: string | null;
+  partnership: string;
+  agreement: { version: string; sha256: string; accepted_at: string };
+  rate: { current_bp: number | null; schedule: { rate_bp: number; effective_from: string }[] };
+  ended_at: string | null;
+};
+const pageQuery = (limit: number, offset: number) => ({
+  query: { limit: String(limit), offset: String(offset) },
+});
+
 export const agency = {
+  creators: (limit: number, offset: number) =>
+    as<{ creators: RosterCreator[]; total: number }>(
+      client.get("/api/v1/agency/creators", pageQuery(limit, offset)),
+    ),
+  agreements: (limit: number, offset: number) =>
+    as<{ agreements: Agreement[]; total: number }>(
+      client.get("/api/v1/agency/agreements", pageQuery(limit, offset)),
+    ),
   /** Who is signed in, and a fresh CSRF token. 401 means signed out. */
   session: () => keepCsrf(as<Principal & { csrf_token: string }>(client.get("/api/v1/agency/auth/session"))),
   login: (email: string, password: string) =>

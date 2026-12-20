@@ -167,41 +167,52 @@ function FreshLinks({ links, onDone }: { links: ObsLinks; onDone: () => void }) 
     }
   }
 
-  const rows: [string, string, string][] = [
+  // FI-3: the two player links first; the overlays are extras in their own section.
+  const primary: [string, string, string][] = [
     [
       "Browser Source link",
       links.player_url,
-      "In OBS: Sources, +, Browser, and paste it as the URL. It plays the sound.",
+      "Use this one for alert sound. In OBS: Sources, +, Browser, and paste it as the URL.",
     ],
-    ...overlayLinks(links.player_url),
     [
       "Media Source link",
       links.media_source_url,
-      "Only for an OBS Media Source that plays audio without the overlay.",
+      "Instead of the Browser Source link, for an OBS Media Source that only plays audio. It does not work in a Browser Source.",
     ],
   ];
+  const overlays = overlayLinks(links.player_url);
+  const row = ([label, url, hint]: [string, string, string]) => (
+    <div key={label} className="space-y-1">
+      <p className="font-medium">{label}</p>
+      {shown ? (
+        <code className="block break-all rounded-md border border-border bg-muted p-2 text-xs">{url}</code>
+      ) : (
+        <p className="text-muted-foreground">Hidden.</p>
+      )}
+      <p className="text-xs text-muted-foreground">{hint}</p>
+      <Button type="button" size="sm" variant="secondary" onClick={() => void copy(label, url)}>
+        Copy {label.toLowerCase()}
+      </Button>
+    </div>
+  );
   return (
     <div className="space-y-3 rounded-md border border-border p-4 text-sm">
       <p className="font-medium">Your new OBS link is ready. It will not be shown again.</p>
       {links.previous_tokens_revoking > 0 && (
         <p className="text-muted-foreground">The previous link stops working in {GRACE_SECONDS} seconds.</p>
       )}
-      {rows.map(([label, url, hint]) => (
-        <div key={label} className="space-y-1">
-          <p className="font-medium">{label}</p>
-          {shown ? (
-            <code className="block break-all rounded-md border border-border bg-muted p-2 text-xs">
-              {url}
-            </code>
-          ) : (
-            <p className="text-muted-foreground">Hidden.</p>
-          )}
-          <p className="text-xs text-muted-foreground">{hint}</p>
-          <Button type="button" size="sm" variant="secondary" onClick={() => void copy(label, url)}>
-            Copy {label.toLowerCase()}
-          </Button>
-        </div>
-      ))}
+      <section aria-label="Main links" className="space-y-3">
+        {primary.map(row)}
+      </section>
+      {overlays.length > 0 && (
+        <section aria-label="Optional overlays" className="space-y-3 border-t border-border pt-3">
+          <h3 className="font-medium">Optional overlays</h3>
+          <p className="text-xs text-muted-foreground">
+            Extra Browser Sources that show things on stream. None of them is needed for alert sound.
+          </p>
+          {overlays.map(row)}
+        </section>
+      )}
       <div aria-live="polite" className="text-xs">
         {copied && `${copied} copied.`}
       </div>

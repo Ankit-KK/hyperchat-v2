@@ -2,7 +2,7 @@
 SEC1-DESIGN-test-creator-marker-20261215).
 
 Revision ID: 0110
-Revises: 0108  (temporary: 0109 takes its place between them; the real parent is set when this PR's turn comes)
+Revises: 0109  (GP-07 creator gateway preference)
 
 * creator_classification_events: one row per creator and change: which value over which, who, the passkey approval, why
   and when. The newest row (highest id) is the creator's value; no row means not classified. No default, no backfill and
@@ -26,7 +26,7 @@ import pathlib
 from alembic import op
 
 revision = "0110"
-down_revision = "0108"
+down_revision = "0109"
 branch_labels = None
 depends_on = None
 

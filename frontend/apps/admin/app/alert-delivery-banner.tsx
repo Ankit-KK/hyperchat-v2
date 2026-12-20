@@ -17,9 +17,10 @@ export function deliveryProblems(d: AlertDelivery, now: number): string[] {
   else if (now - Date.parse(d.last_active_at) > SILENT_MS)
     out.push(`The alert delivery process has been silent since ${when(d.last_active_at)}.`);
   if (out.length && d.waiting) out.push(`Waiting: ${d.waiting}, of which critical: ${d.waiting_critical}.`);
-  if (d.needs_manual_resolution)
+  if (d.critical_unsendable)
     out.push(
-      `Critical alerts that reached nobody for 7 days and need the owner's decision: ${d.needs_manual_resolution}.`,
+      `Critical alerts that reached nobody and will not be sent again (after 7 days, given up by the delivery before ` +
+        `the upgrade, or recorded without a kind) need the owner's decision: ${d.critical_unsendable}.`,
     );
   return out;
 }

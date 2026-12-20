@@ -19,7 +19,6 @@ from app.auth.service import AuthError
 from app.core.config import get_settings
 from app.dashboard import validation as v
 from app.dashboard.models import DonationItem, DonationPage
-from app.db.pool import single_connection_factory
 from app.jobs.queue import KINDS, JobQueue
 from app.onboarding import auto_activate, checklist
 from app.payments import integrity
@@ -74,8 +73,7 @@ async def payment_integrity(request: Request, since: date | None = None,
     """The payment-integrity-report CLI's report (disputes, refunds, accounting holds, refund snapshots), read-only,
     plus `needs_attention` (the CLI's exit 1)."""
     admin_service(request)  # 503 without a database
-    # A short-lived connection of its own: the report sets its session READ ONLY, which must never reach the pool.
-    repo = PaymentRepository(single_connection_factory(get_settings().db_conninfo()))
+    repo = PaymentRepository(request.app.state.db.connection)  # each report is one READ ONLY transaction
     summary = integrity.report(await repo.integrity_report(since), await repo.accounting_report(),
                                await repo.refund_snapshot_report())
     summary["captured_without_donation"] = await alerts.Alerts(request.app.state.db.connection).open_captures()
