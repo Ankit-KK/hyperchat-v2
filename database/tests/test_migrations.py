@@ -99,6 +99,7 @@ EXPECTED_TABLES = {
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
     "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",  # 0101 (platform reserve)
+    "stripe_reconciler_last_seen",  # 9022 (Q92-G6, placeholder)
 }
 
 
@@ -963,7 +964,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)",
                 # 0101 (platform reserve): readonly SELECT on its two tables (its functions are owner-only); the
                 # migration's self-check pins it and test_0101 the round trip
-                "ledger_platform_reserve_limits", "ledger_platform_reserve_movements")
+                "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",
+                # 9022 (Q92-G6): readonly SELECT on its table, written only by payment_reconciler_record; test_9022
+                "stripe_reconciler_last_seen")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7750,5 +7753,49 @@ def test_0101_round_trip_and_the_downgrade_refuses_while_a_reserve_row_exists(mo
         assert _reserve_objects() == (0, 0)
     finally:
         _clear_reserve()
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 9022 (placeholder, 0128): Q92-G6 reconciler state ──
+_G6_PINS_0088 = {"payment_reconciler_record": "2627169aad48fd26c7841c19c3072f5c",
+                 "payment_payout_block_rows": "4f371dd7fe8a03f61d1cf232468d4202"}
+_G6_PINS_9022 = {"payment_reconciler_record": "7d5874f927a29bd551ce45af38fab915",
+                 "payment_payout_block_rows": "524b2f2e2c4aea4e92326fe9958355c0"}
+
+
+def _g6_state() -> tuple:
+    with _owner() as conn:
+        pins = dict(conn.execute("SELECT proname, md5(prosrc) FROM pg_proc WHERE pronamespace = 'public'::regnamespace "
+                                 "AND proname = ANY(%s)", (list(_G6_PINS_0088),)).fetchall())
+        return conn.execute("SELECT to_regclass('public.stripe_reconciler_last_seen') IS NOT NULL").fetchone()[0], pins
+
+
+def _clear_last_seen() -> None:
+    with _owner() as conn:
+        if conn.execute("SELECT to_regclass('public.stripe_reconciler_last_seen') IS NOT NULL").fetchone()[0]:
+            conn.execute("DELETE FROM public.stripe_reconciler_last_seen")
+
+
+def test_9022_round_trip_restores_0088_and_the_downgrade_refuses_while_a_listing_is_recorded(monkeypatch):
+    """9022 adds stripe_reconciler_last_seen and re-renders two 0088 definers (the pins are read on PostgreSQL 17 here);
+    the downgrade refuses while a listed state is recorded and otherwise restores 0088's bodies exactly."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        assert _g6_state() == (True, _G6_PINS_9022)
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.stripe_reconciler_last_seen (provider_ref, kind, provider_payment_id, "
+                         "provider_status, amount, currency) VALUES ('re_MIGTEST9022', 'refund', 'pi_MIGTEST9022', "
+                         "'failed', 100, 'INR')")
+        with pytest.raises(Exception, match="downgrade of 9022 stopped"):
+            command.downgrade(cfg, "0101")
+        assert _version() == HEAD and _g6_state() == (True, _G6_PINS_9022)
+        _clear_last_seen()
+        command.downgrade(cfg, "0101")
+        assert _g6_state() == (False, _G6_PINS_0088)
+    finally:
+        _clear_last_seen()
         command.upgrade(cfg, "head")
     assert _version() == HEAD

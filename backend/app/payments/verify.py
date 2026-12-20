@@ -2598,6 +2598,20 @@ HEAD_DELTAS = {
         table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _RESERVE_TABLES},
         runtime_rights={t: frozenset() for t in _RESERVE_TABLES},
     ),
+    "9022": _delta(
+        "Q92-G6 (0128, placeholder 9022 on 0101): the Stripe reconciler compares the listed STATE of a refund or "
+        "dispute with the current signed evidence of its id (exact match; a status 0071 does not know is always a "
+        "finding) and keeps Stripe's latest listed state per id in stripe_reconciler_last_seen (owner-owned, written "
+        "only by payment_reconciler_record, hyperchat_readonly SELECT). A finding stands while it has no owner "
+        "resolution, the evidence does not agree and Stripe still shows it. payment_reconciler_record and "
+        "payment_payout_block_rows are re-rendered from 0088 with only that test changed (same signatures, owner, "
+        "SECURITY DEFINER, search path and EXECUTE).",
+        pins={"payment_reconciler_record": "7d5874f927a29bd551ce45af38fab915",  # md5(prosrc), computed from 9022
+              "payment_payout_block_rows": "524b2f2e2c4aea4e92326fe9958355c0"},
+        relations={"stripe_reconciler_last_seen": {"data": False}},
+        table_acls={"stripe_reconciler_last_seen": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"stripe_reconciler_last_seen": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

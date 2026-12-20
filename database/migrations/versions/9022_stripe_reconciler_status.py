@@ -119,7 +119,11 @@ LAST_SEEN_SQL = f"""
         CONSTRAINT stripe_reconciler_last_seen_kind_ref CHECK ((kind = 'dispute') = (provider_ref ~ '^(du|dp)_'))
     )
 """
-EVERYONE = _M88.EVERYONE
+_ROLES_SPEC = importlib.util.spec_from_file_location(
+    "_hyperchat_runtime_roles_for_9022", pathlib.Path(__file__).parent.parent / "runtime_roles.py")
+_ROLES = importlib.util.module_from_spec(_ROLES_SPEC)
+_ROLES_SPEC.loader.exec_module(_ROLES)
+EVERYONE = _ROLES.everyone()  # every runtime role of today, as 0101: 0007's default privileges cover them all
 assert BLOCK_ROWS_NEW.lstrip().startswith("CREATE OR REPLACE FUNCTION")
 
 
