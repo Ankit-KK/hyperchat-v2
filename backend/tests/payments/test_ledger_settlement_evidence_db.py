@@ -236,3 +236,20 @@ def test_a_discrepancy_stored_before_0130_says_its_currency_is_unknown():
     with pytest.raises(Exception), fixture_db() as conn:  # a count never gets a currency
         conn.execute("INSERT INTO public.ledger_settlement_discrepancies (provider, settlement_ref, code, "
                      "computed_minor, computed_currency) VALUES ('razorpay', 'setl_TESTOLD02', 'line_conflict', 1, 'INR')")
+
+
+def test_the_sync_records_inr_for_an_unexplained_discrepancy_with_amounts():
+    """An INR line matched to a posted donation but disagreeing with it: the only line discrepancy that carries amounts
+    (0094: an unmatched one never does). Both are INR paise, so both currencies are INR and the list says recorded."""
+    _, pid = _inr_donation(_creator())  # 100.00 INR posted: 10000 paise expected
+    data = copy.deepcopy(load("razorpay"))
+    row = next(r for k, pages in data.items() if k.startswith("recon:")
+               for page in pages for r in page["items"] if r["entity_id"] == "pay_TESTPAY0000001")
+    row.update({"entity_id": pid, "amount": 9000, "credit": 9000, "fee": 0, "tax": 0})  # settled 9000: disagrees
+    assert _sync("razorpay", FakeProvider("razorpay", data)) == "succeeded"
+    assert _rows("SELECT code, reported_minor, computed_minor, reported_currency, computed_currency "
+                 "FROM public.ledger_settlement_discrepancies WHERE line_ref = %s", (pid,)) == [
+        ("unexplained", 9000, 10000, "INR", "INR")]
+    with db() as conn:
+        assert [r for r in conn.execute(LIST, ("razorpay", "unexplained")).fetchall()] == [
+            ("unexplained", 9000, 10000, "INR", "INR", "money", "recorded")]
