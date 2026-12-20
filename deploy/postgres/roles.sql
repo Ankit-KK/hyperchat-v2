@@ -37,12 +37,14 @@ END $$;
 ALTER ROLE hyperchat_migrator NOINHERIT;
 GRANT hyperchat_owner TO hyperchat_migrator;
 
-ALTER ROLE hyperchat_app      CONNECTION LIMIT 20;
-ALTER ROLE hyperchat_worker   CONNECTION LIMIT 10;
+-- Connection budget (gate P-12, docs/operations/request-limits.md): each limit holds the old and the new processes at the
+-- same time during a deployment. Checked by backend/tests/security/test_request_limits.py.
+ALTER ROLE hyperchat_app      CONNECTION LIMIT 40;
+ALTER ROLE hyperchat_worker   CONNECTION LIMIT 2;
 ALTER ROLE hyperchat_readonly CONNECTION LIMIT 5;
-ALTER ROLE hyperchat_lifecycle CONNECTION LIMIT 5;
+ALTER ROLE hyperchat_lifecycle CONNECTION LIMIT 8;
 ALTER ROLE hyperchat_lifecycle SET statement_timeout = '15s';
-ALTER ROLE hyperchat_auth CONNECTION LIMIT 10;
+ALTER ROLE hyperchat_auth CONNECTION LIMIT 16;
 ALTER ROLE hyperchat_auth SET statement_timeout = '15s';
 ALTER ROLE hyperchat_stepup CONNECTION LIMIT 5;
 ALTER ROLE hyperchat_stepup SET statement_timeout = '5s';
