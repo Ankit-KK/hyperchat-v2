@@ -180,3 +180,18 @@ creator, fee, start and reason. That holds while step-up enforcement is `draft` 
 - The 366-day limit is checked only for a new change. A start stored earlier stays, however far away it is.
 - A donation keeps the fee in force at its checkout. Nothing already posted is recalculated.
 - L-FEE-2 (the owner's list of creators with a fee other than the default) is still required before activation.
+
+## The creator fee now (0129)
+`GET /api/v1/admin/ledger/creators/{streamer_id}/fee` gives an administrator the fee in force and the changes after it,
+all read at one database time (`as_of`). Read-only, `no-store`, active administrators only.
+
+| Field | Meaning |
+|---|---|
+| `current_fee_bp` | the fee a donation made at `as_of` would take (the poster's rule, 0067) |
+| `current_source` | `rate` (a recorded rate) or `default` (none recorded: the 11 % default) |
+| `current_effective_from`, `current_rate_id` | the recorded rate's start and id; `null` for the default, which has no recorded start |
+| `scheduled`, `scheduled_total` | rates starting after `as_of`, soonest first, at most 50; the total counts all |
+| `changes_active`, `changes_active_reason` | always `false`, `l_fee_2_not_recorded`: L-FEE-2 has no database record, so a screen offers no change |
+
+`changes_active` refuses nothing by itself: `ledger_creator_rate_set` keeps its own passkey rule (0102). Only a later
+migration that records L-FEE-2 can make it `true`.

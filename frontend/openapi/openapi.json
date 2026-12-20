@@ -8356,6 +8356,51 @@
         ]
       }
     },
+    "/api/v1/admin/ledger/creators/{streamer_id}/fee": {
+      "get": {
+        "description": "A creator's platform fee now (0129), in basis points: the fee in force and since when (current_source \"default\"\nwith no start when no rate is recorded), the changes scheduled after it (soonest first, at most 50, with their\ntotal), all read at one database time `as_of`. changes_active is false: owner condition L-FEE-2 has no record yet,\nso a screen shows the fee and offers no change.",
+        "operationId": "creator_fee_api_v1_admin_ledger_creators__streamer_id__fee_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer_id",
+            "required": true,
+            "schema": {
+              "title": "Streamer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Creator Fee Api V1 Admin Ledger Creators  Streamer Id  Fee Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Fee",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
     "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates": {
       "get": {
         "description": "A creator's platform fee history (0102), newest start first, with the default fee and the one in force now, in\nbasis points. Each rate: the administrator's id, the reason, the fee before it, and whether a passkey approval is\nrecorded (rates set before 0102 may have none).",

@@ -2105,3 +2105,29 @@ def test_the_fee_hardening_head_re_pins_the_rate_definer_and_adds_one_reader_onl
     assert set(snap["definers"]) - set(before["definers"]) == {reader}
     assert all(snap[k] == before[k] for k in ("triggers", "runtime_rights", "roles"))
     assert found(at(FEE_HEAD), FEE_HEAD) == []
+
+
+FEE_READ_HEAD = "0129"  # creator fee read
+FIXTURE_FEE_READ = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{FEE_READ_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_fee_read_head_adds_one_reader_and_changes_nothing_else():
+    """Head 0129: ledger_admin_creator_fee joins as a hyperchat_app-only definer; every other expectation, 0102's two
+    functions included, is the preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(FEE_READ_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(FEE_READ_HEAD))
+    assert list(FIXTURE_FEE_READ["heads"]) == [FEE_READ_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_FEE_READ["heads"][FEE_READ_HEAD]
+    assert snap == FIXTURE_FEE_READ["snapshots"][FIXTURE_FEE_READ["heads"][FEE_READ_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, FEE_READ_HEAD) == FIXTURE_FEE_READ["behaviours"][
+        FIXTURE_FEE_READ["behaviour_heads"][FEE_READ_HEAD]]
+    reader = "ledger_admin_creator_fee"
+    for k in ("functions", "pins", "fn_acls"):
+        assert set(snap[k]) - set(before[k]) == {reader}, k
+        assert {n for n in before[k] if snap[k][n] != before[k][n]} == set(), k
+    assert snap["fn_acls"][reader] == ["hyperchat_app"]
+    assert set(snap["definers"]) - set(before["definers"]) == {reader}
+    assert all(snap[k] == before[k] for k in ("triggers", "runtime_rights", "roles"))
+    assert found(at(FEE_READ_HEAD), FEE_READ_HEAD) == []

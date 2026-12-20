@@ -2611,6 +2611,17 @@ HEAD_DELTAS = {
         definers=frozenset({"ledger_admin_creator_rates"}),
         fn_acls={"ledger_admin_creator_rates": frozenset({"hyperchat_app"})},
     ),
+    "0129": _delta(
+        "creator fee read (0129 on 0102; allocated by the owner 2026-12-20, round 13): ledger_admin_creator_fee is a "
+        "new read-only definer (an active admin only, EXECUTE hyperchat_app) giving one creator's fee in force, its "
+        "start, and the changes scheduled after it, at one database time. No table, table grant, trigger, role, rate "
+        "row, ledger entry, rule or other function changes.",
+        functions={"ledger_admin_creator_fee": _fn("p_actor uuid, p_streamer uuid", "record", "plpgsql", _SPT_ONLY,
+                                                   volatile="s")},
+        pins={"ledger_admin_creator_fee": "4bbec38c29ff1f4b2f3efc4672852921"},  # md5(prosrc), PostgreSQL 17
+        definers=frozenset({"ledger_admin_creator_fee"}),
+        fn_acls={"ledger_admin_creator_fee": frozenset({"hyperchat_app"})},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

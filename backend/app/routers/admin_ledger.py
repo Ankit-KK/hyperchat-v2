@@ -1,4 +1,4 @@
-"""Read-only admin views over the SHADOW ledger (migrations 0093 and 0102).
+"""Read-only admin views over the SHADOW ledger (migrations 0093, 0102 and 0129).
 
 GET only: no CSRF, no step-up, no write path. Every answer is `Cache-Control: no-store` and says mode "shadow": nothing
 here pays anyone. Each route runs one SECURITY DEFINER reader as hyperchat_app (the app role holds no table privilege on
@@ -75,6 +75,16 @@ async def creator_fee_rates(streamer_id: str, request: Request, limit: int = Que
     recorded (rates set before 0102 may have none)."""
     return await _read(request, "SELECT o_result, o_data FROM public.ledger_admin_creator_rates(%s, %s, %s, %s)",
                        (current.user.id, _creator(streamer_id), limit, offset))
+
+
+@router.get("/creators/{streamer_id}/fee")
+async def creator_fee(streamer_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
+    """A creator's platform fee now (0129), in basis points: the fee in force and since when (current_source "default"
+    with no start when no rate is recorded), the changes scheduled after it (soonest first, at most 50, with their
+    total), all read at one database time `as_of`. changes_active is false: owner condition L-FEE-2 has no record yet,
+    so a screen shows the fee and offers no change."""
+    return await _read(request, "SELECT o_result, o_data FROM public.ledger_admin_creator_fee(%s, %s)",
+                       (current.user.id, _creator(streamer_id)))
 
 
 @router.get("/entries")
