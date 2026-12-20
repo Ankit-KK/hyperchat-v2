@@ -1037,6 +1037,12 @@
     "hyperchat_worker"
    ]
   },
+  "public.ledger_settlement_sync_config_report(text,boolean)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_settle"
+   ]
+  },
   "public.ledger_settlement_sync_finish(uuid,boolean,text,timestamp with time zone,integer)": {
    "from": "0001",
    "roles": [
@@ -1065,6 +1071,12 @@
    "from": "0001",
    "roles": [
     "hyperchat_settle"
+   ]
+  },
+  "public.ledger_settlement_sync_switch_set(text,boolean,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
    ]
   },
   "public.ledger_settlement_validate(text,jsonb)": {
@@ -3994,6 +4006,30 @@
     "roles": []
    }
   },
+  "ledger_settlement_sync_config_reports": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "ledger_settlement_sync_requests": {
    "DELETE": {
     "from": "0001",
@@ -4019,6 +4055,30 @@
    }
   },
   "ledger_settlement_sync_runs": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_sync_switches": {
    "DELETE": {
     "from": "0001",
     "roles": []
@@ -6145,5 +6205,5 @@
    }
   }
  },
- "through": "0130"
+ "through": "0131"
 }
