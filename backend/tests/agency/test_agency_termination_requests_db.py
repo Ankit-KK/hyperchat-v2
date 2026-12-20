@@ -30,6 +30,8 @@ def creator_url(local: str, tail: str = "") -> str:
 
 def partnership(app, local: str) -> SimpleNamespace:
     """An agency owner (signed in), one partnership with a creator whose owner is signed in as well."""
+    with fixture_db() as conn:  # a test makes more agencies than one address may apply for in an hour
+        conn.execute("DELETE FROM public.rate_limits WHERE endpoint LIKE 'agency-application:%'")
     b, headers, agency_id = owner(app, local)
     invitation, token = invite(b, headers, local + "-c" + DOMAIN)
     signup = application(local + "-c", mobile=_mobile(local))

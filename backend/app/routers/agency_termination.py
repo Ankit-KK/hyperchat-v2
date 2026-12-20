@@ -66,7 +66,7 @@ async def agency_request_termination(invitation_id: str, body: RequestIn, reques
     if row["o_result"] != "requested":
         raise refusal(row["o_result"])
     security_event("agency_termination_requested", level=20, agency_id=principal.agency_id,
-                   request_id=str(row["o_request_id"]), reason="agency", client_ip=client_ip(request))
+                   termination_request_id=str(row["o_request_id"]), reason="agency", client_ip=client_ip(request))
     return {"request": {"id": str(row["o_request_id"]), "invitation_id": invitation_id, "state": "open",
                         "reason": body.reason, "created_at": row["o_created_at"].isoformat(), "closed_at": None}}
 
@@ -95,7 +95,7 @@ async def agency_withdraw_termination_request(request_id: str, request: Request,
         result = (await cur.fetchone())[0]
     if result != "withdrawn":
         raise refusal(result)
-    security_event("agency_termination_withdrawn", level=20, agency_id=principal.agency_id, request_id=request_id,
+    security_event("agency_termination_withdrawn", level=20, agency_id=principal.agency_id, termination_request_id=request_id,
                    reason="agency", client_ip=client_ip(request))
     return {"id": request_id, "state": "withdrawn"}
 
@@ -147,7 +147,7 @@ async def creator_request_termination(body: RequestIn, request: Request,
         status, message, code = _api_refusal(row["o_result"])
         raise ApiError(status, message, code)
     security_event("agency_termination_requested", level=20, user_id=access.current.user.id,
-                   streamer_id=access.streamer.id, request_id=str(row["o_request_id"]), reason="creator",
+                   streamer_id=access.streamer.id, termination_request_id=str(row["o_request_id"]), reason="creator",
                    client_ip=client_ip(request))
     return {"request": {"id": str(row["o_request_id"]), "state": "open", "reason": body.reason,
                         "created_at": row["o_created_at"].isoformat(), "closed_at": None}}
@@ -170,7 +170,7 @@ async def creator_withdraw_termination_request(request: Request,
         status, message, code = _api_refusal(result)
         raise ApiError(status, message, code)
     security_event("agency_termination_withdrawn", level=20, user_id=access.current.user.id,
-                   streamer_id=access.streamer.id, request_id=found[0], reason="creator", client_ip=client_ip(request))
+                   streamer_id=access.streamer.id, termination_request_id=found[0], reason="creator", client_ip=client_ip(request))
     return {"id": found[0], "state": "withdrawn"}
 
 
@@ -235,7 +235,7 @@ async def admin_approve_termination_request(request_id: str, body: DecisionIn, r
     await _decide(request, current, request_id, "approve", body.note, grant)
     security_event("agency_affiliation_terminated", level=20, user_id=current.user.id,
                    affiliation_id=row["affiliation_id"], reason=cause, client_ip=client_ip(request))
-    security_event("agency_termination_request_decided", level=20, user_id=current.user.id, request_id=request_id,
+    security_event("agency_termination_request_decided", level=20, user_id=current.user.id, termination_request_id=request_id,
                    reason="approved", client_ip=client_ip(request))
     return {"request": await _admin_row(request, request_id)}
 
@@ -250,6 +250,6 @@ async def admin_refuse_termination_request(request_id: str, body: DecisionIn, re
     await _admin_row(request, request_id)
     grant = stepup.bind(f"agency-termination-request:{uid(request_id)}", {})
     await _decide(request, current, request_id, "refuse", body.note, grant)
-    security_event("agency_termination_request_decided", level=20, user_id=current.user.id, request_id=request_id,
+    security_event("agency_termination_request_decided", level=20, user_id=current.user.id, termination_request_id=request_id,
                    reason="refused", client_ip=client_ip(request))
     return {"request": await _admin_row(request, request_id)}
