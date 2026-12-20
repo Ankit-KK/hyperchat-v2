@@ -49,5 +49,16 @@ def test_every_critical_alert_nothing_sends_any_more_is_counted_until_it_is_ackn
 
     assert counts() == (3, 2, 1, 1)
     acknowledge(given_up)
-    assert counts() == (2, 1, 1, 1)
+    # it leaves both counts; the one new waiting row is the acknowledgement's own audit alert (non-critical), never
+    # the acknowledged alert coming back
+    assert counts() == (2, 1, 2, 1)
+    with fixture_db() as conn:
+        waiting = conn.execute(
+            "SELECT id::text, source, severity, message, context ->> 'kind', context ->> 'acknowledged_alert_id' "
+            "FROM public.system_alerts WHERE notified_at IS NULL AND public.system_alert_delivery_status(notified_at, "
+            "context) IN ('pending_delivery', 'scheduled_retry') ORDER BY created_at").fetchall()
+        status = conn.execute("SELECT public.system_alert_delivery_status(notified_at, context) FROM "
+                              "public.system_alerts WHERE id = %s", (given_up,)).fetchone()[0]
+    assert [w[1:] for w in waiting[1:]] == [("alerts", "warning", "acknowledged", "alert_acknowledged", given_up)]
+    assert given_up not in [w[0] for w in waiting] and status == "manually_resolved"
 
