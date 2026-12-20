@@ -135,7 +135,8 @@ def test_the_runtime_roles_are_every_login_role_of_roles_sql_but_the_migrator():
     """T26: a role added to deploy/postgres/roles.sql is checked by restore_check too (it lacked three roles)."""
     sql = (REPO / "deploy/postgres/roles.sql").read_text(encoding="utf-8")
     declared = set(re.findall(r"\('(hyperchat_[a-z_]+)',\s*(?:true|false)\)", sql))  # 0077: an underscore in a name
-    assert len(declared) == 14  # 0065 (F-1): hyperchat_rates; 0067: hyperchat_ledger (NOLOGIN); 0077 (D2): invoice_scan
+    assert len(declared) == 16  # 0065: rates; 0067: ledger (NOLOGIN); 0077: invoice_scan; 0087: ledger_poster;
+    # 0099 (A5): hyperchat_settle
     assert set(restore_check.RUNTIME_ROLES) == declared - {"hyperchat_owner", "hyperchat_migrator"}
 
 
@@ -156,7 +157,15 @@ def test_the_protected_objects_reach_0059_with_their_from_revisions():
         allowed = sorted(sig for sig, e in f.items() if role in e["roles"] and not e.get("public"))  # not via PUBLIC
         assert allowed and all(sig.split("(")[0] in {"public.payment_recover_captured", "public.payment_monitor_alert",
                                                         "public.payment_monitor_heartbeat", "public.system_alert_claim",
-                                                        "public.system_alert_delivered"} for sig in allowed), allowed
+                                                        "public.system_alert_delivered",
+                                                        # 0084 (W4 B): the paymonitor's payout gate and reversal monitor
+                                                        "public.payment_payout_gate", "public.payment_reversal_monitor",
+                                                        "public.payment_reversal_monitor_failed",
+                                                        # 0088 (W8): the Stripe monitor, reconciler and recovery
+                                                        "public.payment_monitor_expiry_alerts",
+                                                        "public.payment_reconciler_record",
+                                                        "public.payment_stripe_coverage",
+                                                        "public.payment_recover_captured_stripe"} for sig in allowed), allowed
         assert any(sig.startswith(prefix) for sig in allowed)
 
 
@@ -243,7 +252,11 @@ def test_the_invariants_check_every_runtime_role_per_object_privilege_and_revisi
             conn.execute("ROLLBACK")
 
 
+# One Python + Alembic process per revision, about 2.8 s each in CI (287-291 s at 0101-0108), grows with every
+# migration: 900 s leaves room for about 320 revisions. Only this test; the 300 s default stays for all others.
+@pytest.mark.timeout(900)
 @requires_db
+@pytest.mark.timeout(900)  # migrates a disposable database one revision at a time: ~5 minutes on a loaded runner
 def test_the_protected_objects_file_matches_a_clean_migration_through_0059(env):
     """T26: regenerate from a disposable database migrated step by step to PROTECTED_THROUGH (an explicit revision, not
     the head, so a later migration never changes this test) and require the committed file to be exactly that."""

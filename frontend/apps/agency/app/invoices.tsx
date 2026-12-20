@@ -30,7 +30,7 @@ type Uploaded = { file: File; document_id: string; sha256: string };
  * the private store through a presigned PUT (POST /invoices/documents), then POST /invoices names it, with an
  * Idempotency-Key kept for the same body so a repeat after an unclear answer answers the first result. Nothing here
  * pays the agency: an approved invoice is a reviewed claim, and a paid one shows the date and reference HyperChat
- * recorded after paying it by hand (9005). Never an identity check or the details HyperChat verified (OD-P9).
+ * recorded after paying it by hand (0106). Never an identity check or the details HyperChat verified (OD-P9).
  */
 export function Invoices({ active, signedOut }: { active: boolean; signedOut: () => void }) {
   const list = useRead(agency.invoices, signedOut);

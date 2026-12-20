@@ -1,7 +1,7 @@
 import type { Payouts, PaymentBody, VerificationBody } from "./admin";
 
 /**
- * The forms of agency payment records and agency verification (backend 9002, 9005), as plain functions: what is typed
+ * The forms of agency payment records and agency verification (backend 0104, 0106), as plain functions: what is typed
  * becomes the request body, or a sentence saying what is missing. The API checks everything again and its own
  * refusal sentence is what the administrator sees; nothing here decides whether a payment may be recorded.
  */
@@ -13,7 +13,7 @@ export const PAYMENT_METHODS: [PaymentBody["method"], string][] = [
   ["other", "Other"],
 ];
 
-/** A payment made by hand: the record moves no money (9005). paid_on is a calendar date, YYYY-MM-DD. */
+/** A payment made by hand: the record moves no money (0106). paid_on is a calendar date, YYYY-MM-DD. */
 export function paymentBody(input: {
   paid_on: string;
   method: string;

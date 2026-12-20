@@ -29,7 +29,7 @@ export type Dashboard = {
   agency: Principal["agency"];
   invitations: Counts;
   affiliations: Counts;
-  /** 9001: payout availability for the agency's country; absent from an API before it. */
+  /** 0103: payout availability for the agency's country; absent from an API before it. */
   payouts?: Payouts;
 };
 export type Invitation = {
@@ -59,7 +59,7 @@ export type Invoice = {
   decision_reason: string | null;
   decided_at: string | null;
   created_at: string;
-  /** 9005: the live payment of a paid invoice, else null. */
+  /** 0106: the live payment of a paid invoice, else null. */
   payment?: Payment | null;
 };
 export type Upload = { document_id: string; upload_url: string; content_type: string; size: number };

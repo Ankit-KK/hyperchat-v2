@@ -1,6 +1,6 @@
 # Installing the five DEV email keys (operator runbook)
 
-**Status: instructions only. Nothing here has been run.** Installing the keys, changing `api.env`, restarting the API and activating any category each need **separate owner approval**. These steps are for DEV (`/etc/hyperchat/api.env`) only. Production has no approved sending domains: the API refuses to start with an active category in production.
+**Status: instructions only. Nothing here has been run.** Installing the keys, changing `api.env`, restarting the API and activating any category each need **separate owner approval**. These steps are for DEV (`/etc/hyperchat/api.env`) only. Production has no approved sending domains yet (owner decision O4), so no category may be activated there; the rules its configuration must pass are in [the architecture document](../email-architecture-proposal.md), section 6.
 
 ## Rules
 - **A key value never appears in a command line, shell history, `ps`, a log, terminal output, chat, Git or a PR.**

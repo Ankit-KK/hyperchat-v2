@@ -140,8 +140,13 @@ export function createApiClient({
       return { ok: true, status: response.status, data: parsed as T } as const;
     }
     const fields = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+    const wait = response.status === 429 ? Number(response.headers.get("retry-after")) : 0;
     const error =
-      typeof fields.error === "string" ? fields.error : `Request failed (HTTP ${response.status})`;
+      wait > 0 && (typeof fields.error !== "string" || fields.error === "Too many requests")
+        ? `Too many requests. Try again in ${wait} second${wait === 1 ? "" : "s"}.`
+        : typeof fields.error === "string"
+          ? fields.error
+          : `Request failed (HTTP ${response.status})`;
     const code = typeof fields.code === "string" ? fields.code : null;
     if (response.status === 401) return fail({ kind: "unauthorized", status: 401, error, code });
     return fail({

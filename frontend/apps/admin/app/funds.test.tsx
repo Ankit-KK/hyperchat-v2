@@ -197,6 +197,41 @@ describe("recording an agency payment", () => {
     expect(await screen.findByText("Payment voided: BT-001 is approved again.")).toBeTruthy();
   });
 
+  it("after a void, records a correction of exactly the voided payment, with a reason", async () => {
+    let state: object = {
+      state: "paid",
+      payment: { paid_on: "2026-12-09", method: "wire", reference: "R1" },
+    };
+    routes["GET /api/v1/admin/agency-invoices"] = () => answer({ invoices: [invoice(state)], total: 1 });
+    routes["POST /api/v1/admin/agency-invoices/inv1/payment/void"] = () => {
+      state = {};
+      return answer({ id: "inv1", state: "approved", payment_id: "p1" });
+    };
+    routes["POST /api/v1/admin/agency-invoices/inv1/payment/correct"] = () =>
+      answer({ id: "inv1", state: "paid", payment_id: "p2", corrects_payment_id: "p1" }, 201);
+    render(<Invoices ctx={draft} />);
+    await screen.findByText(/reference R1/);
+    type("Reason for voiding (required)", "Wrong date");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Void the payment…" })));
+    await confirm();
+    await opened();
+    type("Paid on", "2026-12-10");
+    type("Bank reference", "R1");
+    const send = () =>
+      act(async () => fireEvent.click(screen.getByRole("button", { name: "Record the correction…" })));
+    await send();
+    expect(screen.getByRole("alert").textContent).toBe("Give the reason for the correction.");
+    type("Reason for the correction (required)", "Paid on the 10th");
+    await send();
+    expect(screen.getByText(/correcting the voided record/)).toBeTruthy();
+    await confirm();
+    expect(posts()).toHaveLength(2);
+    expect(posts()[1]).toMatchObject({
+      path: "/api/v1/admin/agency-invoices/inv1/payment/correct",
+      body: { corrects_payment_id: "p1", correction_reason: "Paid on the 10th", reference: "R1" },
+    });
+  });
+
   it.each(["submitted", "under_review", "rejected", "invalidated"])(
     "offers no payment record for an invoice that is %s",
     async (state) => {
@@ -213,7 +248,9 @@ describe("recording an agency payment", () => {
     await opened();
     fireEvent.change(screen.getByLabelText("Show"), { target: { value: "paid" } });
     await waitFor(() =>
-      expect(requests.some((r) => r.path === "/api/v1/admin/agency-invoices?state=paid")).toBe(true),
+      expect(
+        requests.some((r) => r.path === "/api/v1/admin/agency-invoices?limit=50&offset=0&state=paid"),
+      ).toBe(true),
     );
     fireEvent.change(screen.getByLabelText("Agency"), { target: { value: "g1" } });
     expect(await screen.findByText(/paid 12500.50 INR\)/)).toBeTruthy();

@@ -23,11 +23,18 @@ Repository-side backup, verification and recovery for HyperChat V2 (A3).
 | Production backup tools | `app/backup/{sets,offsite}.py` of a merged commit and a venv with the boto3 closure, for production's off-site unit only | `/opt/hyperchat-backup-tools/releases/<commit>`, `current` link ([below](#production-tools-tree)) |
 
 ### Environments
+PostgreSQL 17 is the only application version. PostgreSQL 15 is used only to restore retained historical sets (every set taken
+before 2026-12-07 is a PostgreSQL 15 dump, and `restore_check` refuses any `pg_restore` of another major): CI keeps that path
+tested (`backend/tests/backup/test_pg15_historical_restore.py` restores a real PG15-format set with the PG15 tools and shows the
+17 tools refuse it; the job fails, never skips, when the PG15 tools are missing). That test builds its PG15 set at the current
+migration head; if a migration ever needs PostgreSQL 16 or later, pin the test to the retained sets' revision (0077) instead of
+dropping it.
+
 | | Production | DEV |
 |---|---|---|
 | Database | `hyperchat` | `hyperchat_dev` |
 | Cluster | `17/hyperchat`, port 5432 | `17/hyperchat_dev`, port 5433 (DEV's own host, PostgreSQL 17, since 2026-12-07); before that `15/restoretest`, port 5433, on the shared VPS |
-| Tools | `/usr/lib/postgresql/17/bin` | the cluster's major: `/usr/lib/postgresql/15/bin` or `/usr/lib/postgresql/17/bin` |
+| Tools | `/usr/lib/postgresql/17/bin` | `/usr/lib/postgresql/17/bin`; `/usr/lib/postgresql/15/bin` **only** to check and restore the retained historical sets taken on `15/restoretest` |
 | Local directory | `/var/backups/hyperchat` (root 0700) | `/var/backups/hyperchat-dev` (root 0700) |
 | KYC witness | `/var/lib/hyperchat-kyc/prod.witness` | `/var/lib/hyperchat-kyc/dev.witness` |
 | Off-site prefix | `prod/` | `dev/` |
@@ -345,6 +352,12 @@ On a VPS loss the journal is gone too: re-apply from the Discord alerts and the 
 complete record" column for anything they do not cover (for example changes made before `authority_changed`
 existed, or an alert that was never delivered: `GET /api/v1/admin/alerts?delivered=false` on the damaged database).
 
+Agency, payout-batch, payout-export and settlement-import events written by a release before the security-log fix
+(`backend/app/security/audit.py`, `_CHECKED`) carry the admin and the time but NOT the agency, affiliation, invoice,
+batch, file hash or row count: for those lines read the damaged database's remains or the off-site copies, and treat
+an old `payout_export_delivered` line with no batch as "some batch was exported": export nothing until the owner names
+it. A line with `refused_fields` had a value the logger refused; only the field's name is kept.
+
 | Undone by the restore | Re-apply from | With no complete record |
 |---|---|---|
 | Sessions | (the sessions step: every restored session is ended) | same |
@@ -362,6 +375,16 @@ existed, or an alert that was never delivered: `GET /api/v1/admin/alerts?deliver
 | Agency closures | `agency_closed` events (they name the agency and the cause) | close each again: `POST /api/v1/admin/agencies/{id}/close` with the recorded cause (the event names it; it re-terminates partnerships and re-revokes invitations and sessions) |
 | Agency suspensions (0080; a for-cause suspension or closure also opens a for-cause hold, and the owner's for-cause decisions and hold releases are database records a restore can undo) | `agency_suspended` and `agency_closed` events (they name the agency and the cause) | suspend each again: `POST /api/v1/admin/agencies/{id}/suspend` with the recorded cause; the owner re-records any for-cause decision or hold release made after the backup from the owner's own records |
 | Agency invoice invalidations and threshold raises (an invalidated invoice is `approved` again, a raised threshold is lower again) | `agency_invoice_decided` events with `action=invalidate` and `agency_invoice_threshold_set` events (they name the invoice or agency) | invalidate each again and re-set each threshold from the owner's records; invoice PDFs live in the private invoice bucket, outside the database backup |
+| Payout batch rejections (shadow, migration 0090: a rejected batch is open again and its voided instructions count as paid again) | `payout_batch_rejected` events (they name the batch) | reject each batch again that is still open: `POST /api/v1/admin/payouts/batches/{id}/reject` with a reason; a batch past its approval window is expired by the next walk anyway. Also re-record the payout approver row if the owner changed it after the backup (schema owner, owner-run SQL in PR #282) |
+| Settlement imports (0094; shadow evidence: a restore drops the batches imported after its point, and their matches and reconciliations with them) | `ledger_settlement_imported` log lines (provider, sha256, rows) and the custody store: the owner's encrypted originals, each named by its SHA-256 (`docs/ledger-settlements.md`) | re-import each lost file from the custody store with `expected_sha256` = its name: a file that does not hash to its name, or whose name is not a SHA-256 the custody store holds, is never imported (`sha256_mismatch`); then, as the owner, `SELECT public.ledger_settlement_rematch(NULL, NULL)` and `SELECT public.ledger_settlement_reconcile('razorpay', NULL)` (and `'stripe'`). Until then those payments read as unsettled and every payout stays blocked (L-FX-1) |
+| Settlement receipts (0094; the owner's bank-receipt entries have no file: a restore drops those entered after its point) | `ledger_settlement_receipt_recorded` log lines no longer exist (there is no app route); the bank statements are the record | re-enter each from the statement **as the owner, with psql** (`SELECT public.ledger_settlement_receipt_record(...)`, see `docs/ledger-settlements.md`); a bank reference is unique, so a repeat is refused rather than doubled; until then the settlement reads `no_receipt` or `late`, a status with no payout effect |
+| Platform reserve records (migration 0101; the owner's entries have no file or route: a restore drops the limits and movements entered after its point) | the owner's approvals and the evidence files they name (each movement holds the file's SHA-256) | re-enter the limits, then each movement **in order, as the owner, with psql**, with its original approval reference (see `docs/ledger-settlements.md`): one that survived answers `already_recorded` and is not doubled. No payout effect: no figure reads them |
+| Payout exports (migration 0097: a restore forgets that a batch was exported, so a second export of the same batch becomes possible) | `payout_export_delivered` security log lines (they name the batch and its sha256) and the off-site copies of `ledger_payout_exports` | before ANY export after a restore, check the log: a batch with a recorded export is never exported again from the restored database; reject it (`POST /api/v1/admin/payouts/batches/{id}/reject`) only after the owner confirms nothing was paid from the earlier file |
+| Creator platform-fee changes (0067: a restore drops a rate set after its point, so later donations are posted at the creator's earlier fee) | `ledger_creator_fee_rate_set` events (they name the creator and the admin, not the fee); the fee, its start and the reason from the owner's records | set each again **before the ledger poster runs**: `POST /api/v1/admin/ledger/creators/{id}/fee-rates`. It starts at the earliest now: a donation created in between keeps the earlier fee, so list those for the owner |
+| Agency payment records (a payment recorded after the backup is gone: the invoice reads approved again, `agency_invoices_payable` lists it and it could be PAID TWICE) | `agency_invoice_paid` events after the backup (they name the invoice) | **the first action after a restore.** Turn the agency payment switches on only for this (`HYPERCHAT_AGENCY_PAYMENTS_ENABLED=true` and a `payments` switch record turned on; the record call needs both), record each payment again from the bank statement (`POST /api/v1/admin/agency-invoices/{id}/payment` with the same date, method and reference), and make no agency payment or payout batch until every lost payment is recorded again (a payment that was later voided or corrected is recorded, voided and corrected again, in event order, per invoice; each void answers the id of the voided record, which the correction then names). Reference check: a reference whose payment record was lost is unknown to the restored database and could be recorded on a DIFFERENT invoice; check every reference in the bank statement against its invoice before recording it. Then turn the switches off again |
+| Agency payment corrections (a correction recorded after the backup is gone: the invoice reads approved again with its reference voided, so it could be PAID TWICE) | `agency_invoice_payment_corrected` events after the backup (they name the invoice) | in the same first-action window and before any agency payment: after the original payment and its void are re-applied, record the correction again: `POST /api/v1/admin/agency-invoices/{id}/payment/correct` with `corrects_payment_id` (the id the re-applied void answered), the reference the correction carried and a reason (from the incident record; say that it was re-applied after a restore). The reference stays bound to its invoice in any restored state, live or voided, so no other invoice can take it meanwhile |
+| Agency payment voids (a voided payment is live again; the invoice reads paid; its reference is live again, so no other invoice can take it) | `agency_invoice_payment_voided` events (they name the invoice) | void each again: `POST /api/v1/admin/agency-invoices/{id}/payment/void` with the recorded reason, before any correction of it |
+| Agency verification revocations (a revoked verification is current again; approvals and payments would pass) | `agency_verification_revoked` events (they name the agency) | revoke each again: `POST /api/v1/admin/agencies/{id}/verification` with `action=revoke` and the recorded reason |
 | Moderator removals | `moderator_removed` events | review each creator's moderators with the creator |
 | Owner transfers | `creator_owner_transferred` events | transfer again from the owner's records |
 | Creator suspensions | `creator_status_changed` events; witness lines once its history started | suspend again |
@@ -400,7 +423,7 @@ existed, or an alert that was never delivered: `GET /api/v1/admin/alerts?deliver
 
 ### VPS failure / restoration to a new VPS
 1. **Provision [APPROVAL]:**
-   - A new Ubuntu VPS, PostgreSQL 17 (production) / 15 (DEV) clusters.
+   - A new Ubuntu VPS, PostgreSQL 17 clusters (production and DEV; PostgreSQL 17 is the only application version).
    - `deploy/postgres/setup_cluster.sh`, `roles.sql`, pg_hba / pg_ident (`deploy/README.md`).
    - OS users `hyperchat`, `hyperchat-prod`, `hyperchat-[prod-]stepup`.
 2. **Releases:** deploy the same commit the old server ran; never an unreviewed one.

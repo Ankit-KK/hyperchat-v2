@@ -1,6 +1,8 @@
 """The CI skip guard (tests/ci_guard.py): database skips fail, other skips pass, unusable reports fail closed."""
 
-from tests.ci_guard import main
+import pytest
+
+from tests.ci_guard import FEE_TESTS, main, needs_0102
 
 CASE = '<testcase classname="tests.x" name="test_{n}">{body}</testcase>'
 
@@ -50,8 +52,36 @@ def test_the_guard_matches_the_backup_tests_own_skip_texts():
 
     from tests.ci_guard import DB_SKIP
     backup = Path(__file__).resolve().parent / "backup"
-    texts = [m for f in ("test_backup_schemas.py", "test_restore_check.py")
+    texts = [m for f in ("test_backup_schemas.py", "test_restore_check.py", "test_pg15_historical_restore.py")
              for m in re.findall(r'pytest\.skip\(f"([^"]*PostgreSQL[^"]*)"\)', (backup / f).read_text(encoding="utf-8"))]
-    assert len(texts) == 2
+    assert len(texts) == 3
     for text in texts:
         assert DB_SKIP.search(text.replace("{major}", "17")), text
+
+
+ROUTE, TOOL = "tests.payments.test_ledger_fee_rates_routes_db", "tests.test_deploy_fee_protections"
+
+
+@pytest.mark.parametrize("cases, code", [
+    ([(ROUTE, "test_a", ""), (ROUTE, "test_b[x]", ""), (ROUTE, "test_b[y]", ""), (TOOL, "test_c", "")], 0),
+    ([(ROUTE, "test_a", ""), (ROUTE, "test_b[x]", ""), (ROUTE, "test_b[y]", skip("why")), (TOOL, "test_c", "")], 1),
+    ([(ROUTE, "test_a", ""), (TOOL, "test_c", "")], 1),  # test_b never ran
+    ([(ROUTE, "test_a", ""), (ROUTE, "test_b", "")], 1),  # the other file never ran
+    ([], 1),
+])
+def test_once_0102_is_in_the_tree_every_fee_route_test_must_have_run(tmp_path, capsys, cases, code):
+    tests, versions = tmp_path / "backend/tests", tmp_path / "database/migrations/versions"
+    (tests / "payments").mkdir(parents=True)
+    (tests / FEE_TESTS[0]).write_text("def test_a(): ...\ndef test_b(x): ...\ndef helper(): ...\n")
+    (tests / FEE_TESTS[1]).write_text("def test_c(): ...\n")
+    rows = "".join(f'<testcase classname="{f}" name="{n}">{b}</testcase>' for f, n, b in cases)
+    junit = tmp_path / "junit.xml"
+    junit.write_text(f'<testsuites><testcase classname="tests.x" name="test_a"/>{rows}</testsuites>')
+    assert needs_0102([str(junit)], tmp_path) == 0  # no 0102 yet: they may skip, and the log says so
+    assert "no migration 0102" in capsys.readouterr().out
+    versions.mkdir(parents=True)
+    (versions / "0102_x.py").write_text("")
+    assert needs_0102([str(junit)], tmp_path) == code
+    out = capsys.readouterr().out
+    assert ("::error::" in out) == bool(code)
+    assert [f"ran: {f.split('.')[-1]}::{n}" in out for f, n, _ in cases] == [not b for _, _, b in cases]

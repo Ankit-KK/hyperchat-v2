@@ -21,6 +21,8 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Activate ${who}: its public page goes live at once and it can take donations.`;
     case "creator.reactivate":
       return `Reactivate ${who}: its public page comes back and it can take donations again.`;
+    case "kyc.identity_match.resolve":
+      return `Record that ${who} are ${s("decision") === "same_person" ? "the same person" : "different people"}. This only records the decision: it changes no account, page, payout or partnership.`;
     case "creator.suspend":
       return `Suspend ${who}: its public page disappears, as if it did not exist, and it refuses new donations. Its owner keeps the dashboard, the OBS links and the history. Reason: ${s("reason")}`;
     case "creator.owner.assign":
@@ -104,12 +106,16 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Record that the invoice ${who} was paid by ${s("method")} (reference ${s("reference")}), in full. This only records a payment made by hand outside HyperChat: it moves no money and calls no payment provider.`;
     case "agency.invoice.payment.void":
       return `Void the recorded payment of the invoice ${who}: the invoice reads approved again. This changes the record only; any money already sent is not recalled. A new payment needs a new reference.`;
+    case "agency.invoice.payment.correct":
+      return `Record again that the invoice ${who} was paid by ${s("method")} (reference ${s("reference")}), correcting the voided record. The voided record stays; this changes the record only and moves no money.`;
     case "agency.verification.record":
       return s("action") === "revoke"
         ? `Revoke the verification of ${who}: approving and paying its invoices stops at once.`
         : `Record that the identity and payment details of ${who} are verified (masked details only). It lets its invoices be approved and, once agency payments are switched on, paid. It pays nothing.`;
     case "agency.affiliation.activate":
       return `Activate the partnership ${who}: it becomes effective from now. No commission is earned for anything before now and no money moves. It is refused while the identity check against existing creators is unavailable or finds a match.`;
+    case "payments.refund.confirm":
+      return `Record that the refund of the duplicate payment ${who} was made (Razorpay) or asked of the partner (Stripe), reference ${s("reference")}: "${s("reason")}". The payment then reads "confirmed", not "refunded": a refund counts only with the provider's signed evidence. This only records it: it never refunds anything and moves no money.`;
     case "creator.soundboard":
       return p.enabled === true
         ? `Allow ${who} to use the Custom Soundboard. Its owner still has to accept the Custom Soundboard terms.`
@@ -221,9 +227,10 @@ export function useGuard(ctx: Ctx) {
     expect: Expected & { target: string },
     preview: Record<string, unknown>,
     send: (grant: string | null) => Promise<ApiResult<T>>,
-    { passkey = true, who }: { passkey?: boolean; who?: string } = {},
+    { passkey = true, who, always = false }: { passkey?: boolean; who?: string; always?: boolean } = {},
   ): Promise<ApiResult<T>> => {
-    if (passkey && ctx.enforcement === "active")
+    // always: a step-up the API requires even while enforcement is draft: never the draft shortcut
+    if (always || (passkey && ctx.enforcement === "active"))
       return withStepUp({
         send,
         expect,

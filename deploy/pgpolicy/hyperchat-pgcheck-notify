@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Discord text for hyperchat-dev-pgcheck.service, started by OnFailure= through hyperchat-dev-pgcheck-alert.service.
+# The check's exit status carries the meaning (PG-MAINTENANCE-POLICY): 3 first detection and 4 reminder = maintenance
+# required, 5 = overdue, anything else (2 cannot check, a crash, a signal, a timeout) = the check itself failed. The items
+# (unit or package, age, limit) come from the check's own last-run.txt, handed over as a systemd credential.
+# Delivery is the same as the off-site alert (curl --config from a systemd credential, never in argv); the off-site
+# notifier is not touched. Every message text is built in render() and nowhere else.
+#
+#   hyperchat-pgcheck-notify                                  send (uses $MONITOR_* from systemd and $CREDENTIALS_DIRECTORY)
+#   hyperchat-pgcheck-notify --dry-run STATUS [RESULT [FILE]] print the message for one exit status, send nothing
+#   hyperchat-pgcheck-notify --dry-run-all [FILE]             print every message (3, 4, 5, 2, 1, signal, timeout), send nothing
+set -u
+export LC_ALL=C
+UNIT=hyperchat-dev-pgcheck.service
+TITLE_REQUIRED="[DEV] PostgreSQL maintenance required"
+TITLE_OVERDUE="[DEV] PostgreSQL maintenance OVERDUE"
+TITLE_FAILED="[DEV] PostgreSQL maintenance check FAILED (unexpected)"
+
+sample() {  # what the check prints, for a dry run without a real last-run.txt
+  printf '%s\n' \
+    "pgcheck: update pending: postgresql-17 installed 17.12-1.pgdg24.04+1 candidate 17.13-1.pgdg24.04+1 age=0d limit=7d code=3" \
+    "pgcheck: restart pending (outdated libraries): hyperchat-api.service age=0d limit=7d code=3" \
+    "pgcheck: packaging update pending: postgresql-common installed 257build1.1 candidate 257build1.2 age=31d limit=30d code=5" \
+    "pgcheck: result: exit 3 (3 pending item(s) tracked)"
+}
+items() {  # items STATUS FILE: "name kind age limit code from to" per tracked item, only when the file belongs to this exit status
+  local st=$1 f=$2 txt
+  [ -r "$f" ] || return 1
+  txt="$(cat "$f")" || return 1
+  grep -qxE "pgcheck: result: exit $st \([0-9]+ pending item\(s\) tracked\)" <<<"$txt" || return 1
+  sed -nE \
+    -e 's/^pgcheck: update pending: ([^ ]+) installed ([^ ]+) candidate ([^ ]+) age=([0-9]+)d limit=([0-9]+)d code=([0-9])$/\1 update \4 \5 \6 \2 \3/p' \
+    -e 's/^pgcheck: packaging update pending: ([^ ]+) installed ([^ ]+) candidate ([^ ]+) age=([0-9]+)d limit=([0-9]+)d code=([0-9])$/\1 packaging \4 \5 \6 \2 \3/p' \
+    -e 's/^pgcheck: restart pending \(outdated libraries\): ([^ ]+) age=([0-9]+)d limit=([0-9]+)d code=([0-9])$/\1 restart \2 \3 \4 - -/p' <<<"$txt"
+}
+render() {  # render STATUS RESULT FILE: the one place where message text is built
+  local st=$1 res=$2 f=$3 title list="" d name kind age limit code from to item now host text
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; host="$(hostname)"
+  if [ "$res" = exit-code ] && [[ "$st" =~ ^[345]$ ]]; then
+    title="$TITLE_REQUIRED"; [ "$st" = 5 ] && title="$TITLE_OVERDUE"
+    d="$(items "$st" "$f")" || d=""
+    if [ -n "$d" ]; then
+      while read -r name kind age limit code from to; do
+        case $kind in
+          update) item="$name update $from to $to" ;;
+          packaging) item="$name packaging update $from to $to" ;;
+          *) item="$name restart" ;;
+        esac
+        item="$item (age ${age}d of ${limit}d)"; [ "$code" = 5 ] && item="$item OVERDUE"
+        list="${list:+$list, }$item"
+      done <<<"$d"
+    else list="details unavailable, see journalctl -u $UNIT"; fi
+    text="$title: $list. Apply in the maintenance window (PG-MAINTENANCE-POLICY). ($now, $host)"
+  else
+    text="$TITLE_FAILED: result=${res:-unknown} status=${st:-unknown} ($now, $host). See journalctl -u $UNIT"
+  fi
+  printf %s "$text" | tr -cd 'A-Za-z0-9 ._:@=()/,+[]-'  # safe characters only, so the JSON needs no escaping
+}
+dry_all() {  # dry_all [FILE]
+  local f=${1:-} tmp st res
+  if [ -z "$f" ] || [ ! -r "$f" ]; then f="$(mktemp)"; sample > "$f"; fi
+  tmp="$(mktemp)"
+  for pair in "3 exit-code" "4 exit-code" "5 exit-code" "2 exit-code" "1 exit-code" "KILL signal" "0 timeout"; do
+    st=${pair% *}; res=${pair#* }
+    sed -E "s/^pgcheck: result: exit [0-9]+/pgcheck: result: exit $st/" "$f" > "$tmp"
+    echo "[status=$st result=$res] $(render "$st" "$res" "$tmp")"
+  done
+  rm -f "$tmp"
+}
+case ${1:-} in
+  --dry-run)
+    [ -n "${2:-}" ] || { echo "usage: $0 --dry-run STATUS [RESULT [FILE]]" >&2; exit 2; }
+    f=${4:-${PGCHECK_LAST_RUN:-/var/lib/hyperchat-pgcheck/last-run.txt}}
+    render "$2" "${3:-exit-code}" "$f"; echo; exit 0 ;;
+  --dry-run-all) dry_all "${2:-}"; exit 0 ;;
+  "") ;;
+  *) echo "usage: $0 [--dry-run STATUS [RESULT [FILE]] | --dry-run-all [FILE]]" >&2; exit 2 ;;
+esac
+
+CD=${CREDENTIALS_DIRECTORY:-}; [ -d "$CD" ] || { echo "no credentials directory"; exit 2; }
+conf() { [ -s "$CD/$1" ] && ! grep -qx '# not configured' "$CD/$1"; }
+st=${MONITOR_EXIT_STATUS:-}; res=${MONITOR_SERVICE_RESULT:-}
+[ "${MONITOR_UNIT:-}" = "$UNIT" ] || { st=; res=; }   # another unit's variables are never used
+text="$(render "$st" "$res" "$CD/last-run.txt")"
+if conf notify.curl; then
+  curl -q --silent --show-error --fail --max-time 20 --retry 2 --retry-delay 5 --proto =https --proto-redir =https \
+    --config "$CD/notify.curl" -H 'Content-Type: application/json' --data-binary "{\"text\": \"$text\"}" >/dev/null \
+    && { echo "alert sent"; exit 0; } || { echo "alert NOT sent"; exit 1; }
+else echo "notify not configured (nothing sent)"; exit 1; fi

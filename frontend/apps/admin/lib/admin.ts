@@ -1,6 +1,6 @@
 "use client";
 
-import type { ApiResult } from "@hyperchat/api-client";
+import type { ApiResult, components } from "@hyperchat/api-client";
 import { adminApi } from "./api";
 import { grantHeaders } from "./stepup";
 
@@ -110,9 +110,9 @@ export const admin = {
         init: grantHeaders(grant),
       }),
     ),
-  invites: async (status: "pending" | "all") =>
-    cast<{ invites: Invite[] }>(
-      await adminApi.get("/api/v1/admin/invites", { query: { status, limit: "200" } }),
+  invites: async (status: "pending" | "all", offset: number) =>
+    cast<{ invites: Invite[]; total: number }>(
+      await adminApi.get("/api/v1/admin/invites", page(offset, { status })),
     ),
   revokeInvite: async (inviteId: string) =>
     cast<{ success: boolean }>(
@@ -158,7 +158,7 @@ export function outcomeOf(r: ApiResult<unknown>): Outcome {
   const e = r.error;
   if (e.kind === "unauthorized") return { kind: "signedOut" };
   if (e.kind === "http" && e.reason === "mfa_required") return { kind: "passkey" };
-  // payments_unavailable is a 503 sent before anything is written: a refusal, not an unclear answer (9005)
+  // payments_unavailable is a 503 sent before anything is written: a refusal, not an unclear answer (0106)
   if (e.kind === "http" && (e.status < 500 || e.code === "payments_unavailable"))
     return { kind: "refused", text: e.error };
   return {
@@ -452,6 +452,33 @@ export type EnforcementPreview = {
   creators: { streamer_id: string; streamer_slug: string; block_now: Block; block_when_active: Block }[];
 };
 
+/** 0082: two creator owners sharing a PAN fingerprint; the API gives no PAN and no digest. */
+export type IdentityCase = {
+  case_id: string;
+  opened_at: string;
+  user_low: string;
+  email_low: string;
+  creators_low: string[];
+  user_high: string;
+  email_high: string;
+  creators_high: string[];
+  decision: string | null; // same_person, different_people; null while open
+  reason: string | null;
+  reviewer_user_id: string | null;
+  resolved_at: string | null;
+};
+export const identityMatches = {
+  list: async () => cast<{ cases: IdentityCase[] }>(await adminApi.get("/api/v1/admin/kyc/identity-matches")),
+  /** Step-up kyc.identity_match.resolve, asked for even while enforcement is draft. */
+  resolve: async (id: string, body: { decision: string; reason: string }, grant: string | null) =>
+    cast<{ result?: string }>(
+      await adminApi.post("/api/v1/admin/kyc/identity-matches/{case_id}/resolve", body, {
+        params: { case_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+};
+
 export const kyc = {
   creator: async (id: string) =>
     cast<CreatorKyc>(await adminApi.get("/api/v1/admin/creators/{streamer_id}/kyc", creator(id))),
@@ -567,7 +594,34 @@ export type PaymentHealth = {
   status: string;
   checked_at: string;
 };
+export type AuditEvent = components["schemas"]["AuditEvent"];
+export type AuditFilters = { area: string; subject: string; from: string; to: string };
 export type Resolution = { reason: "refunded" | "not_charged" | "duplicate"; refund_id?: string };
+
+/** B5 (0089): one row of the refund queue (a duplicate capture on a paid donation intent), oldest alert first. */
+export type RefundRow = {
+  alert_id: string;
+  alerted_at: string;
+  provider: string;
+  payment_id: string;
+  order_id: string | null;
+  donation_id: string | null;
+  captured_paise: number | null; // both come from the alert's context, which carries them only when the event did
+  currency: string | null;
+  state: "queued" | "operator_confirmed" | "refund_partial" | "refunded" | "resolved";
+  refunded_paise: number | null;
+  evidence_overdue: boolean;
+  operator_confirmed_at: string | null;
+  operator_confirmed_by: string | null;
+  refund_reference: string | null;
+  operator_reason: string | null;
+  resolved_at: string | null;
+  resolved_reason: string | null;
+  resolved_by: string | null;
+  resolved_refund_id: string | null;
+};
+export type RefundView =
+  "open" | "queued" | "operator_confirmed" | "refund_partial" | "refunded" | "resolved" | "all";
 
 export const ops = {
   donations: async (streamer: string, cursor: string | null) =>
@@ -588,11 +642,44 @@ export const ops = {
         query: { limit: "50", offset: String(offset), ...(kind ? { kind } : {}) },
       }),
     ),
+  audit: async (f: AuditFilters, offset: number) =>
+    cast<{ events: AuditEvent[]; total: number }>(
+      await adminApi.get("/api/v1/admin/audit", {
+        query: {
+          limit: "50",
+          offset: String(offset),
+          ...(f.area ? { area: f.area } : {}),
+          ...(f.subject ? { subject_id: f.subject } : {}),
+          ...(f.from ? { date_from: f.from } : {}),
+          ...(f.to ? { date_to: f.to } : {}),
+        },
+      }),
+    ),
   health: async () => cast<PaymentHealth>(await adminApi.get("/api/v1/admin/payments/health")),
   integrity: async () => cast<Integrity>(await adminApi.get("/api/v1/admin/payments/integrity")),
   captures: async () =>
     cast<{ captured_without_donation: Capture[] }>(
       await adminApi.get("/api/v1/admin/payments/captured-without-donation"),
+    ),
+  refundQueue: async (state: RefundView, offset: number) =>
+    cast<{ state: string; limit: number; offset: number; refunds: RefundRow[] }>(
+      await adminApi.get("/api/v1/admin/payments/refund-queue", {
+        query: { state, limit: "50", offset: String(offset) },
+      }),
+    ),
+  /** Records a refund made (Razorpay) or asked of the partner (Stripe); never refunds. Not a step-up action. */
+  confirmRefund: async (paymentId: string, body: { reason: string; reference: string }) =>
+    cast<{
+      payment_id: string;
+      state: string;
+      confirmation_id: string;
+      confirmed_at: string;
+      confirmed_by: string;
+      reference: string;
+    }>(
+      await adminApi.post("/api/v1/admin/payments/refund-queue/{payment_id}/confirm", body, {
+        params: { payment_id: paymentId },
+      }),
     ),
   resolve: async (paymentId: string, body: Resolution) =>
     cast<{ payment_id: string; reason: string; refund_id: string | null; resolved_at: string }>(
@@ -652,7 +739,7 @@ export type Affiliation = {
   match_result: string;
   created_at: string;
   decided_at: string | null;
-  /** 9002: set once the partnership is effective. Never an identity verdict: no route returns one. */
+  /** 0104: set once the partnership is effective. Never an identity verdict: no route returns one. */
   activated_at?: string | null;
 };
 export type AffiliationDetail = {
@@ -764,7 +851,7 @@ export const partners = {
         init: grantHeaders(grant),
       }),
     ),
-  /** G7 (9002): pending_identity -> active. The API refuses (409) while the identity check is unavailable. */
+  /** G7 (0104): pending_identity -> active. The API refuses (409) while the identity check is unavailable. */
   activate: async (id: string, grant: string | null) =>
     cast<AffiliationDetail>(
       await adminApi.post("/api/v1/admin/agency-affiliations/{affiliation_id}/activate", undefined, {
@@ -827,7 +914,7 @@ export type AgencyInvoice = {
   tax_id: string | null;
   billing_address: string;
   scan: { outcome: string; reason: string | null; uri: boolean; attempts: number } | null;
-  /** 9005: the live payment of a paid invoice (made by hand, outside HyperChat), else null. */
+  /** 0106: the live payment of a paid invoice (made by hand, outside HyperChat), else null. */
   payment?: PaymentRecord | null;
 };
 export type PaymentRecord = { paid_on: string; method: string; reference: string };
@@ -858,7 +945,7 @@ export type InvoiceBalance = {
 };
 export type Decision = "review" | "approve" | "reject" | "invalidate";
 
-/** 9002: an agency's payee verification, masked details only (the evidence is never returned). */
+/** 0104: an agency's payee verification, masked details only (the evidence is never returned). */
 export type VerificationEvent = {
   id: string;
   action: "verified" | "revoked";
@@ -887,9 +974,9 @@ export type VerificationBody = {
 };
 
 export const invoices = {
-  list: async (state: string) =>
-    cast<{ invoices: AgencyInvoice[] }>(
-      await adminApi.get("/api/v1/admin/agency-invoices", { query: { state } }),
+  list: async (state: string, offset: number) =>
+    cast<{ invoices: AgencyInvoice[]; total: number }>(
+      await adminApi.get("/api/v1/admin/agency-invoices", page(offset, { state })),
     ),
   negative: async () =>
     cast<{
@@ -908,10 +995,22 @@ export const invoices = {
         init: grantHeaders(grant),
       }),
     ),
-  /** 9005: record a payment made by hand (it moves no money): approved -> paid, the invoice's full amount. */
+  /** 0106: record a payment made by hand (it moves no money): approved -> paid, the invoice's full amount. */
   pay: async (id: string, body: PaymentBody, grant: string | null) =>
     cast<{ id: string; state: string; payment_id: string }>(
       await adminApi.post("/api/v1/admin/agency-invoices/{invoice_id}/payment", body, {
+        params: { invoice_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  /** 0106: after a void, the replacement record (same invoice): approved -> paid. */
+  correctPayment: async (
+    id: string,
+    body: PaymentBody & { corrects_payment_id: string; correction_reason: string },
+    grant: string | null,
+  ) =>
+    cast<{ id: string; state: string; payment_id: string }>(
+      await adminApi.post("/api/v1/admin/agency-invoices/{invoice_id}/payment/correct", body, {
         params: { invoice_id: id },
         init: grantHeaders(grant),
       }),
@@ -947,6 +1046,111 @@ export const invoices = {
     ),
 };
 const agencyIdParams = (id: string) => ({ params: { agency_id: id } });
+
+// ── The shadow ledger (0093): read only. Nothing here is paid; every answer says mode "shadow". ──
+export type LedgerKind =
+  | "gross_recognized"
+  | "platform_allocation"
+  | "creator_entitlement"
+  | "tds_withheld"
+  | "agency_commission_accrued"
+  | "component_reversal"
+  | "fx_settlement_adjustment";
+export type LedgerTotal = {
+  entry_kind: string;
+  component: string;
+  entries: number;
+  amount_inr_paise: number;
+};
+/** A payout block in force for the creator (0084): its scope and reason, and how many; never a payment id. */
+export type LedgerPayoutBlock = { scope: "creator" | "donation"; reason: string; count: number };
+/** A provider's payout gate (0084): while no provider is ok, the batch close refuses the whole batch. */
+export type LedgerPayoutGate = { provider: string; ok: boolean; reasons: string[] };
+/** What the batch close would record instead of paying the creator; the first that applies, or null. */
+export type LedgerExclusion =
+  "account_missing" | "account_unverified" | "fx_unreconciled" | "payout_gate_closed" | "payout_block";
+export type LedgerSummary = {
+  mode: string;
+  streamer_id: string;
+  as_of: string;
+  basis: string;
+  payout_blocks: LedgerPayoutBlock[];
+  payout_gate: LedgerPayoutGate[];
+  excluded_reason: LedgerExclusion | null;
+  eligible_net_inr_paise: number;
+  reserved_inr_paise: number;
+  adjustments_inr_paise: number;
+  instructed_before_inr_paise: number;
+  balance_inr_paise: number;
+  retained_platform_inr_paise: number;
+  waived_inr_paise: number;
+  held_inr_paise: number;
+  totals: LedgerTotal[];
+  unsettled_fx: number;
+};
+export type LedgerEntry = {
+  id: number;
+  donation_id: string;
+  streamer_id: string;
+  entry_kind: string;
+  component: string;
+  currency: string;
+  amount_minor: number;
+  amount_inr_paise: number;
+  provider: string;
+  source_version: number;
+  fee_bp: number | null;
+  tds_bp: number | null;
+  rate_bp: number | null;
+  posted_at: string;
+};
+export type LedgerFxRecord = {
+  donation_id: string;
+  streamer_id: string;
+  currency: string;
+  amount_minor: number;
+  amount_inr_paise: number;
+  exchange_rate_inr: number;
+  rate_date: string;
+  rate_source: string;
+  recorded_at: string;
+  settled: boolean;
+};
+export type LedgerFx = {
+  mode: string;
+  limit: number;
+  unsettled_count: number;
+  unsettled_inr_paise: number;
+  records: LedgerFxRecord[];
+};
+
+export const ledger = {
+  summary: async (streamerId: string) =>
+    cast<LedgerSummary>(
+      await adminApi.get("/api/v1/admin/ledger/creators/{streamer_id}/summary", {
+        params: { streamer_id: streamerId },
+      }),
+    ),
+  entries: async (f: { streamer: string; kind: LedgerKind | ""; from: string; to: string }, offset: number) =>
+    cast<{ mode: string; limit: number; offset: number; entries: LedgerEntry[] }>(
+      await adminApi.get("/api/v1/admin/ledger/entries", {
+        query: {
+          limit: "50",
+          offset: String(offset),
+          ...(f.streamer ? { streamer_id: f.streamer } : {}),
+          ...(f.kind ? { kind: f.kind } : {}),
+          ...(f.from ? { date_from: `${f.from}T00:00:00Z` } : {}),
+          ...(f.to ? { date_to: `${f.to}T23:59:59Z` } : {}),
+        },
+      }),
+    ),
+  fx: async (streamer: string) =>
+    cast<LedgerFx>(
+      await adminApi.get("/api/v1/admin/ledger/fx", {
+        query: { limit: "50", ...(streamer ? { streamer_id: streamer } : {}) },
+      }),
+    ),
+};
 
 /** Integer minor units as a readable amount, with the currency's own number of decimals (INR 2, JPY 0). */
 export function decimalsOf(currency: string) {

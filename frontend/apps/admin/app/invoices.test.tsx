@@ -69,7 +69,7 @@ beforeEach(() => {
   assign.mockReset();
   vi.stubGlobal("location", { ...window.location, assign });
   answers = {
-    list: () => ok({ invoices: [invoice()] }),
+    list: () => ok({ invoices: [invoice()], total: 1 }),
     negative: () => ok({ agencies: [] }),
     decide: () => ok({ id: "inv1", state: "approved" }),
     document: () =>
@@ -113,28 +113,30 @@ afterEach(() => {
 });
 
 describe("agency invoices", () => {
-  it("says when the list is cut at the API's 500 (it has no paging), and not before", async () => {
-    answers.list = () =>
+  it("pages past 50 by the API's total, and starts a new state on its first page", async () => {
+    answers.list = (_state, offset) =>
       ok({
-        invoices: Array.from({ length: 500 }, (_, n) => invoice({ id: `inv${n}`, invoice_number: `N-${n}` })),
+        invoices: Array.from({ length: offset === 0 ? 50 : 1 }, (_, n) =>
+          invoice({ id: `inv${Number(offset) + n}`, invoice_number: `N-${Number(offset) + n}` }),
+        ),
+        total: 51,
       });
     render(<Invoices ctx={draft} />);
-    // One state is chosen (the default, submitted): only that older ones are not listed.
-    expect(
-      await screen.findByText(/newest 500 invoices in this state.*Older ones are not listed/),
-    ).toBeTruthy();
-    expect(screen.queryByText(/Choose one state/)).toBeNull();
-    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "all" } });
-    expect(
-      await screen.findByText(/newest 500 invoices, the most the API returns. Choose one state/),
-    ).toBeTruthy();
-    cleanup();
-    answers.list = () => ok({ invoices: Array.from({ length: 499 }, (_, n) => invoice({ id: `inv${n}` })) });
-    render(<Invoices ctx={draft} />);
-    await vi.waitFor(() => expect(names()).toContain("list"));
-    await vi.waitFor(() => expect(screen.getAllByRole("listitem").length).toBeGreaterThan(0));
-    expect(screen.queryByText(/Showing the newest 500 invoices/)).toBeNull();
-  }, 20_000); // about 1,000 rows rendered in jsdom: near the 5 s default under a parallel run
+    expect(await screen.findByText("1-50 of 51")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    });
+    expect(await screen.findByText("51-51 of 51")).toBeTruthy();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("Show"), { target: { value: "all" } });
+    });
+    expect(await screen.findByText("1-50 of 51")).toBeTruthy();
+    expect(calls.filter((c) => c.name === "list").map((c) => c.args)).toEqual([
+      ["submitted", 0],
+      ["submitted", 50],
+      ["all", 0],
+    ]);
+  });
 
   it("approves only as a claim, saying it is not a payment, through agency.invoice.decide on that invoice", async () => {
     render(<Invoices ctx={active} />);

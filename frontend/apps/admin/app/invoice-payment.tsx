@@ -11,9 +11,11 @@ type Guard = ReturnType<typeof useGuard>["guard"];
 type Run = ReturnType<typeof useRun>["run"];
 
 /**
- * Agency payment records (backend 9005): what an administrator paid by hand, outside HyperChat. Recording moves no
+ * Agency payment records (backend 0106): what an administrator paid by hand, outside HyperChat. Recording moves no
  * money and calls no payment provider; the API refuses it (with its own sentence, shown in the note above the list)
  * while payments are switched off, and for an unverified, held or closed agency. One full payment per invoice.
+ * After a void the next record must be a correction of the voided one. Only the void's answer names it: no read
+ * does, so after a reload the API's own correction_required sentence is all this screen can show.
  */
 export function PaymentPanel({
   invoice: i,
@@ -21,23 +23,28 @@ export function PaymentPanel({
   busy,
   guard,
   run,
-}: {
-  invoice: AgencyInvoice;
-  who: string;
-  busy: boolean;
-  guard: Guard;
-  run: Run;
-}) {
+  voided,
+  onVoided,
+}: Props & { voided: string | undefined; onVoided: (paymentId: string) => void }) {
   if (i.state === "approved")
-    return <RecordPayment invoice={i} who={who} busy={busy} guard={guard} run={run} />;
-  if (i.state === "paid") return <PaidInvoice invoice={i} who={who} busy={busy} guard={guard} run={run} />;
+    return <RecordPayment invoice={i} who={who} busy={busy} guard={guard} run={run} voided={voided} />;
+  if (i.state === "paid")
+    return <PaidInvoice invoice={i} who={who} busy={busy} guard={guard} run={run} onVoided={onVoided} />;
   return null;
 }
 
 type Props = { invoice: AgencyInvoice; who: string; busy: boolean; guard: Guard; run: Run };
 
-function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
-  const ids = { date: useId(), method: useId(), reference: useId(), note: useId() };
+function RecordPayment({
+  invoice: i,
+  who,
+  busy,
+  guard,
+  run,
+  voided,
+}: Props & { voided: string | undefined }) {
+  const ids = { date: useId(), method: useId(), reference: useId(), note: useId(), why: useId() };
+  const [why, setWhy] = useState("");
   const [paidOn, setPaidOn] = useState("");
   const [method, setMethod] = useState("bank_transfer");
   const [reference, setReference] = useState("");
@@ -53,14 +60,30 @@ function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
         const built = paymentBody({ paid_on: paidOn, method, reference, note });
         setProblem(built.ok ? null : built.text);
         if (!built.ok) return;
+        if (voided && !why.trim()) return setProblem("Give the reason for the correction.");
         void run(
-          () =>
-            guard(
-              { action: "agency.invoice.pay", target: `agency-invoice:${i.id}` },
-              { method: built.body.method, reference: built.body.reference },
-              (g) => invoices.pay(i.id, built.body, g),
+          () => {
+            const { method: by, reference: ref } = built.body;
+            const target = `agency-invoice:${i.id}`;
+            if (!voided)
+              return guard(
+                { action: "agency.invoice.pay", target },
+                { method: by, reference: ref },
+                (g) => invoices.pay(i.id, built.body, g),
+                { who },
+              );
+            return guard(
+              { action: "agency.invoice.payment.correct", target },
+              { method: by, reference: ref, corrects: voided },
+              (g) =>
+                invoices.correctPayment(
+                  i.id,
+                  { ...built.body, corrects_payment_id: voided, correction_reason: why.trim() },
+                  g,
+                ),
               { who },
-            ),
+            );
+          },
           () => `Payment recorded: ${i.invoice_number} is now paid. No money moved here.`,
         ).then((ok) => ok && (setReference(""), setNote("")));
       }}
@@ -97,8 +120,14 @@ function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
         <Label htmlFor={ids.note}>Note (optional)</Label>
         <Input id={ids.note} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
       </div>
+      {voided && (
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={ids.why}>Reason for the correction (required)</Label>
+          <Input id={ids.why} value={why} maxLength={500} onChange={(e) => setWhy(e.target.value)} />
+        </div>
+      )}
       <Button type="submit" size="sm" variant="secondary" disabled={busy}>
-        Record the payment…
+        {voided ? "Record the correction…" : "Record the payment…"}
       </Button>
       {problem && (
         <p role="alert" className="w-full text-sm text-destructive">
@@ -112,7 +141,14 @@ function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
   );
 }
 
-function PaidInvoice({ invoice: i, who, busy, guard, run }: Props) {
+function PaidInvoice({
+  invoice: i,
+  who,
+  busy,
+  guard,
+  run,
+  onVoided,
+}: Props & { onVoided: (paymentId: string) => void }) {
   const rid = useId();
   const [reason, setReason] = useState("");
   const p = i.payment;
@@ -136,7 +172,11 @@ function PaidInvoice({ invoice: i, who, busy, guard, run }: Props) {
               guard(
                 { action: "agency.invoice.payment.void", target: `agency-invoice:${i.id}` },
                 { action: "void" },
-                (g) => invoices.voidPayment(i.id, { reason: why }, g),
+                async (g) => {
+                  const r = await invoices.voidPayment(i.id, { reason: why }, g);
+                  if (r.ok) onVoided(r.data.payment_id);
+                  return r;
+                },
                 { who },
               ),
             () => `Payment voided: ${i.invoice_number} is approved again.`,

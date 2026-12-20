@@ -7,13 +7,13 @@ import { VERIFICATION_FIELDS, payoutText, verificationBody } from "../lib/funds"
 import { when } from "./applications";
 import type { useGuard } from "./approval";
 import { useRun } from "./kyc";
-import { useList } from "./use-list";
+import { useList } from "./paging";
 
 type Guard = ReturnType<typeof useGuard>["guard"];
 type Agency = { id: string; name: string; status: string };
 
 /**
- * An agency's payee verification (backend 9002, G7). Masked payment details only: the API refuses a full account
+ * An agency's payee verification (backend 0104, G7). Masked payment details only: the API refuses a full account
  * number and never returns the evidence. The newest event decides, and a revocation stops invoice approval and
  * payment at once. Recording a verification pays nothing. While no country is enabled, the API refuses to verify and
  * says so (country_not_enabled): its sentence is shown as it is.

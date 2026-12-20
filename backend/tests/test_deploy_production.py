@@ -178,7 +178,8 @@ def test_production_site_mirrors_dev_headers_body_size_and_timeouts():
     for pattern in (r"add_header [^;]+;", r"client_max_body_size [^;]+;", r"proxy_(?:connect|read)_timeout [^;]+;",
                     r"proxy_set_header [^;]+;", r"ssl_(?:protocols|session_cache|session_timeout|session_tickets) [^;]+;",
                     r"return 429 [^;]+;"):
-        assert re.findall(pattern, prod) == re.findall(pattern, dev), pattern
+        assert [v.replace("$hyperchat_prod_", "$hyperchat_") for v in re.findall(pattern, prod)] \
+            == re.findall(pattern, dev), pattern
 
 
 def test_bootstrap_site_needs_no_certificate():
@@ -215,11 +216,56 @@ def test_every_webhook_route_is_rate_limited(site_rel, prefix, zone):
     other = "hyperchat-prod-" if prefix == "hyperchat-" else "hyperchat-"
     assert f"{other}webhook-limit" not in site.replace(f"{prefix}webhook-limit", "")  # never the other site's zone
     zone_file, limit = read(f"nginx/snippets/{prefix}webhook-limit-zone.conf"), read(f"nginx/snippets/{prefix}webhook-limit.conf")
-    assert f"limit_req_zone $binary_remote_addr zone={zone}:10m rate=10r/s;" in zone_file
+    client = "$hyperchat_prod_client" if prefix == "hyperchat-prod-" else "$hyperchat_client"
+    assert f"limit_req_zone {client} zone={zone}:10m rate=10r/s;" in zone_file
     assert f"limit_req zone={zone} burst=50 nodelay;" in limit
     assert "limit_req_status 429;" in limit and "error_page 429 = @hyperchat_rate_limited;" in limit
     paths = {p for p in create_app().openapi()["paths"] if "webhook" in p}
     assert paths == {f"/api/v1/webhooks/{w}" for w in ("razorpay", "stripe", "didit", "telegram", "discord")}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("site_rel,prefix,domain,agency", [
+    ("nginx/api.quicktestspace.site.conf", "hyperchat-", "quicktestspace.site", ["https://partners.quicktestspace.site"]),
+    ("nginx/api.hyperchat.space.conf", "hyperchat-prod-", "hyperchat.space", ["https://partners.hyperchat.space"]),
+])
+async def test_nginx_own_429_allows_exactly_the_origins_the_api_allows(site_rel, prefix, domain, agency):
+    """P-12 (behaviour: tests/e2e/nginx_ratelimit_check.sh): the maps in the zone file against the API's own CORS."""
+    from app.security.cors import CorsMiddleware
+
+    zone = read(f"nginx/snippets/{prefix}app-limit-zone.conf")
+    site = read(site_rel)
+    assert f"    location / {{\n        include /etc/nginx/snippets/{prefix}app-limit.conf;" in site
+    assert "limit" not in site.split("location ^~ /obs/ {", 1)[1].split("}", 1)[0]
+
+    def rows(name):
+        body = re.search(rf'map "[^"]+" \${name} {{(.+?)\n}}', zone, re.S).group(1)
+        return dict(re.findall(r'"([^"]+)" (\S+);', body.replace('default "";', "")))
+    var = prefix.replace("-", "_")
+    origin_of, cookies_of = rows(f"{var}origin"), rows(f"{var}origin_cookies")
+    session = {f"https://{h}.{domain}" for h in ("auth", "dashboard")}
+    admin, public = {f"https://admin.{domain}"}, {f"https://{domain}", f"https://overlay.{domain}", f"https://auth.{domain}"}
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 429, "headers": []})
+
+    api = CorsMiddleware(app, allowed_origins=frozenset(session | admin), admin_origins=frozenset(admin),
+                         public_origins=frozenset(public), agency_origins=frozenset(agency))
+    known = session | admin | public | set(agency)
+    near = {f"http://{domain}", f"https://{domain}.example", f"https://{domain}:8443", "https://evil.invalid", "null", ""}
+    for area, path in (("site", "/api/v1/dashboard/stats"), ("admin", "/api/v1/admin/users"), ("admin", "/api/v1/auth/mfa"),
+                       ("agency", "/api/v1/agency/session"), ("site", "/api/v1/administrators")):
+        pattern = [(re.compile(p), a) for p, a in re.findall(r'"~(\^/api[^"]+)" (\w+);', zone)]
+        assert next((a for p, a in pattern if p.search(path)), "site") == area
+        for origin in known | near:
+            sent = []
+
+            async def send(message):
+                sent.append({k.decode(): v.decode() for k, v in message["headers"]})
+            await api({"type": "http", "method": "GET", "path": path, "headers": [(b"origin", origin.encode())]}, None, send)
+            allowed = sent[0].get("access-control-allow-origin")
+            assert origin_of.get(f"{area} {origin}") == allowed, (path, origin)
+            assert (f"{area} {origin}" in cookies_of) == bool(allowed and "access-control-allow-credentials" in sent[0])
 
 
 def test_dev_site_unchanged_in_meaning():
@@ -251,8 +297,11 @@ def test_production_ident_map_excludes_the_dev_user():
                     ("hyperchat", "root", "hyperchat_payrecovery"),  # 0053: recovery, root only
                     ("hyperchat", "hyperchat-prod-alerts", "hyperchat_alertdelivery"),  # 0054: their own users
                     ("hyperchat", "hyperchat-prod-paymonitor", "hyperchat_paymonitor"),
+                    ("hyperchat", "hyperchat-prod-stripemon", "hyperchat_paymonitor"),  # 0088 (W8)
                     ("hyperchat", "hyperchat-prod-rates", "hyperchat_rates"),  # 0065 (F-1): its own user
-                    ("hyperchat", "hyperchat-prod-invscan", "hyperchat_invoice_scan")}  # migration 0077 (D2)
+                    ("hyperchat", "hyperchat-prod-invscan", "hyperchat_invoice_scan"),  # migration 0077 (D2)
+                    ("hyperchat", "hyperchat-prod-ledger", "hyperchat_ledger_poster"),  # 0087
+                    ("hyperchat", "hyperchat-prod-settle", "hyperchat_settle")}  # migration 0099 (A5): its own user
     assert not any(system == "hyperchat" for _, system, _ in prod)
     dev = _map("postgres/pg_ident.conf")  # DEV cluster template: unchanged, no production user
     assert ("hyperchat", "hyperchat", "hyperchat_app") in dev and not any("hyperchat-prod" in e for e in dev)
@@ -337,3 +386,145 @@ def test_no_supabase_in_deployment_files():
             assert "supabase" not in path.read_text(errors="ignore").lower(), path
     for req in ("backend/requirements.txt", "backend/requirements-dev.txt", "database/requirements.txt"):
         assert "supabase" not in (REPO / req).read_text().lower(), req
+
+
+# ── DEV website on Oracle: nginx (behaviour: tests/e2e/nginx_ratelimit_check.sh) ─────────────────────────────────────
+
+FRONTEND_SITES = ["nginx/quicktestspace.site.conf", "nginx/admin.quicktestspace.site.conf",
+                  "nginx/partners.quicktestspace.site.conf"]
+FRONTEND_FILES = FRONTEND_SITES + ["nginx/hyperchat-site-internal.conf", "nginx/conf.d/hyperchat-frontend.conf",
+                                   "nginx/snippets/hyperchat-frontend-limit.conf",
+                                   "nginx/snippets/hyperchat-frontend-proxy.conf",
+                                   "nginx/snippets/hyperchat-frontend-server.conf"]
+# Every DEV website host; app.quicktestspace.site is in the web app's built-in map but has no DNS and no vhost.
+DEV_WEBSITE_HOSTS = {"quicktestspace.site", "www.quicktestspace.site", "auth.quicktestspace.site",
+                     "dashboard.quicktestspace.site", "overlay.quicktestspace.site", "admin.quicktestspace.site",
+                     "partners.quicktestspace.site"}
+NGINX_OWNED = ("Strict-Transport-Security", "X-Content-Type-Options", "X-Robots-Tag")
+
+
+def servers(rel: str) -> list[str]:
+    """The top-level server { } blocks of a site file (braces balanced)."""
+    text, out, depth, start = read(rel), [], 0, None
+    for i, ch in enumerate(text):
+        if ch == "{":
+            if depth == 0 and re.search(r"server\s*$", text[:i]):
+                start = i
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0 and start is not None:
+                out.append(text[start:i + 1])
+                start = None
+    return out
+
+
+def names(block: str) -> set[str]:
+    return set(re.search(r"server_name ([^;]+);", block).group(1).split())
+
+
+def tls_servers() -> list[str]:
+    return [b for rel in FRONTEND_SITES for b in servers(rel) if "listen 443" in b]
+
+
+def test_dev_website_hosts_match_the_apps_host_maps_and_the_runbook():
+    in_nginx = set().union(*(names(b) for rel in FRONTEND_SITES for b in servers(rel)))
+    assert in_nginx == DEV_WEBSITE_HOSTS
+    hosts_ts = (REPO / "frontend/apps/web/lib/hosts.ts").read_text()
+    web_map = set(re.findall(r'"([a-z.]+\.quicktestspace\.site|quicktestspace\.site)=\w+"', hosts_ts))
+    assert web_map == {"quicktestspace.site", "app.quicktestspace.site", "auth.quicktestspace.site",
+                       "dashboard.quicktestspace.site", "overlay.quicktestspace.site"}
+    assert '["www.quicktestspace.site", "quicktestspace.site"]' in hosts_ts  # the www redirect
+    admin = (REPO / "frontend/apps/admin/lib/policy.ts").read_text()
+    assert "admin.quicktestspace.site" in re.search(r'DEFAULT_ADMIN_HOSTS = "([^"]+)"', admin).group(1).split(",")
+    assert web_map - {"app.quicktestspace.site"} | {"www.quicktestspace.site", "admin.quicktestspace.site",
+                                                    "partners.quicktestspace.site"} == DEV_WEBSITE_HOSTS
+    runbook = (DEPLOY / "README.md").read_text().split("## DEV website on Oracle", 1)[1].split("\n## ", 1)[0]
+    table = set(re.findall(r"^\| `([a-z.]*quicktestspace\.site)` \|", runbook, re.M))
+    assert table == DEV_WEBSITE_HOSTS | {"api.quicktestspace.site"}
+
+
+def test_only_the_overlay_and_api_hosts_skip_the_dev_password():
+    protected, open_ = set(), set()
+    for block in tls_servers():
+        if "proxy_pass" not in block:
+            assert re.search(r"location / \{ return 308 https://quicktestspace\.site\$request_uri; \}", block)
+            continue  # www: a redirect only, before any password
+        (protected if 'auth_basic "HyperChat DEV";' in block else open_).update(names(block))
+    assert open_ == {"overlay.quicktestspace.site"}
+    assert protected == DEV_WEBSITE_HOSTS - {"www.quicktestspace.site", "overlay.quicktestspace.site"}
+    assert "auth_basic" not in read("nginx/api.quicktestspace.site.conf")  # webhooks, Google callback, OBS API
+    for rel in FRONTEND_SITES:  # Let's Encrypt HTTP-01 stays open on every port-80 server
+        for block in servers(rel):
+            if "listen 80;" in block:
+                assert "location ^~ /.well-known/acme-challenge/ { root /var/www/acme;" in block
+                assert "auth_basic" not in block
+
+
+def test_each_header_has_one_setter_and_the_password_never_reaches_an_app():
+    proxy = read("nginx/snippets/hyperchat-frontend-proxy.conf")
+    server = read("nginx/snippets/hyperchat-frontend-server.conf")
+    assert 'proxy_set_header Authorization "";' in proxy
+    for header in NGINX_OWNED:
+        assert f"proxy_hide_header {header};" in proxy
+        setters = [rel for rel in FRONTEND_FILES if re.search(rf"add_header {header}\b", read(rel))]
+        assert setters == ["nginx/snippets/hyperchat-frontend-server.conf"], (header, setters)
+    assert re.search(r'add_header X-Robots-Tag "noindex, nofollow" always;', server)
+    for rel in FRONTEND_FILES:  # the apps own CSP, framing and referrer policy; nginx never sets them
+        text = read(rel)
+        for header in ("Content-Security-Policy", "X-Frame-Options", "Referrer-Policy"):
+            assert f"add_header {header}" not in text, (rel, header)
+    internal = read("nginx/hyperchat-site-internal.conf")
+    assert re.findall(r"add_header (\S+)", internal) == ["Cache-Control"]  # the marketing site's immutable /assets/
+    # nginx's own 429 is never stored, on the website and on both API sites (behaviour: tests/e2e/nginx_ratelimit_check.sh)
+    assert 'map $status $hyperchat_frontend_cache { default ""; 429 no-store; }' in read("nginx/conf.d/hyperchat-frontend.conf")
+    assert "add_header Cache-Control $hyperchat_frontend_cache always;" in server
+    for site in ("api.quicktestspace.site", "api.hyperchat.space"):
+        own = read(f"nginx/{site}.conf").split("location @hyperchat_rate_limited {", 1)[1].split("}", 1)[0]
+        assert "add_header Cache-Control no-store always;" in own
+    for block in tls_servers():
+        if "proxy_pass" in block:
+            assert "include /etc/nginx/snippets/hyperchat-frontend-proxy.conf;" in block
+            assert "include /etc/nginx/snippets/hyperchat-frontend-limit.conf;" in block
+            assert re.search(r"proxy_pass http://127\.0\.0\.1:300[013];", block)
+        assert "include /etc/nginx/snippets/hyperchat-frontend-server.conf;" in block
+        assert "add_header" not in block  # a location- or server-level add_header would drop the snippet's ones
+
+
+def test_dev_website_logs_carry_no_query_string_and_refresh_is_never_public():
+    zone = read("nginx/conf.d/hyperchat-frontend.conf")
+    fmt = re.search(r"log_format hyperchat_frontend_noquery (.+?);", zone, re.S).group(1)
+    assert "$uri" in fmt and "$request_uri" not in fmt and "$args" not in fmt and "$http_referer" not in fmt
+    assert "$request " not in fmt and "$query_string" not in fmt
+    for rel in FRONTEND_SITES:
+        for line in re.findall(r"access_log [^;]+;", read(rel)):
+            assert line.endswith("hyperchat_frontend_noquery;"), (rel, line)
+    assert re.search(r"access_log \S+ hyperchat_frontend_noquery;", read("nginx/snippets/hyperchat-frontend-server.conf"))
+    for block in tls_servers():
+        if "proxy_pass http://127.0.0.1:3000;" in block:  # the web app: its refresh route is loopback-only
+            assert "location ~* ^/api/revalidate(/|$) { return 404; }" in block
+
+
+def test_the_dev_api_exempts_only_the_real_local_peer_and_production_nothing():
+    dev = read("nginx/snippets/hyperchat-public-limit-zone.conf")
+    rules = [line for line in dev.splitlines() if line and not line.startswith("#")]
+    assert rules == [
+        'map $binary_remote_addr $hyperchat_client { default $binary_remote_addr; '
+        '"~(?s)^(?<hyperchat_block>.{8}).{8}\\z" $hyperchat_block; }',
+        "geo $realip_remote_addr $hyperchat_public_local { default 0; 127.0.0.1/32 1; }",
+        'map $hyperchat_public_local $hyperchat_public_key { 1 ""; default $hyperchat_client; }',
+        "limit_req_zone $hyperchat_public_key zone=hyperchat_public:10m rate=10r/s;"]
+    assert "geo" not in read("nginx/snippets/hyperchat-prod-public-limit-zone.conf")
+    assert "real_ip" not in read("nginx/api.quicktestspace.site.conf")  # nothing rewrites the peer address today
+
+
+def test_every_dev_website_file_is_in_the_ci_nginx_check():
+    harness = (REPO / "tests/e2e/nginx_ratelimit_check.sh").read_text()
+    listed = re.search(r'FRONTEND_SITES="([^"]+)"', harness).group(1).split()
+    on_disk = {p.name for p in (DEPLOY / "nginx").glob("*.conf")} - {"00-catchall.conf", "api.quicktestspace.site.conf",
+                                                                    "api.hyperchat.space.conf",
+                                                                    "api.hyperchat.space.acme.conf"}
+    assert set(listed) == on_disk
+    assert re.search(r'CONFD="\$ROOT/deploy/nginx/conf.d/hyperchat-frontend.conf"', harness)
+    for rel in FRONTEND_SITES:  # the http-context file is never included by a site (conf.d loads it first)
+        assert "hyperchat-frontend.conf" not in read(rel)

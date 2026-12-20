@@ -1,12 +1,12 @@
 /**
- * What the portal tells an agency about getting paid (backend 9001/9002/9005): the API's payout availability for the
+ * What the portal tells an agency about getting paid (backend 0103/0104/0106): the API's payout availability for the
  * agency's country, and a paid invoice's date and reference. It is only ever words about the state: the portal never
  * pays, never shows an identity check or the details HyperChat verified, and never says payments are switched on.
  */
 export type Payouts = { available: boolean; reason: string; currencies: string[] };
 
 export function payoutNotice(p: Payouts | undefined): string | null {
-  if (!p) return null; // an API before 9001
+  if (!p) return null; // an API before 0103
   switch (p.reason) {
     case "ok":
       return (

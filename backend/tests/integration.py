@@ -15,6 +15,7 @@ synthetic user. TTS moderation audit rows of synthetic creators keep a NULL stre
 removed by their donation ids. Realtime outbox rows go with their creator (ON DELETE CASCADE).
 """
 
+import hashlib
 import logging
 import os
 import secrets
@@ -67,12 +68,57 @@ def current_database() -> str:
 
 
 def make_user(email: str, password: str | None = PASSWORD, role: str = "streamer", hashed: str | None = None,
-              streamer_id: str | None = None, is_active: bool = True) -> str:
+              streamer_id: str | None = None, is_active: bool = True, legal: bool = True) -> str:
+    """legal=True (the default): the account also holds records of every current creator document (migration 0091),
+    so creator routes behave as they did before the gate; legal=False leaves it without any (tests of the gate)."""
     h = hashed if hashed is not None else (hash_password(password) if password else None)
     with fixture_db() as conn:  # fixture setup (an admin cannot be written by the runtime role: migration 0024)
-        return conn.execute(
+        user_id = conn.execute(
             "INSERT INTO public.users (email, password_hash, role, streamer_id, is_active) "
             "VALUES (%s, %s, %s, %s, %s) RETURNING id::text", (email, h, role, streamer_id, is_active)).fetchone()[0]
+        if legal and role != "admin":
+            _accept_legal(conn, user_id)
+    return user_id
+
+
+LEGAL_TEST_VERSION = "authtest-1"
+LEGAL_TEST_COMMIT = "a" * 40
+
+
+def legal_registry() -> None:
+    """Fixture: one test version of each document kind that has none yet, published as the operator command does
+    (scratch databases only; registry rows are append-only and stay). Nothing when the schema predates 0091."""
+    with fixture_db() as conn:
+        if conn.execute("SELECT to_regclass('public.legal_documents') IS NULL").fetchone()[0]:
+            return
+        for (key,) in conn.execute("SELECT k.document_key FROM public.legal_document_kinds k WHERE NOT EXISTS "
+                                   "(SELECT 1 FROM public.legal_documents d WHERE d.document_key = k.document_key)"):
+            conn.execute("SELECT public.legal_document_publish(%s, %s, %s, %s, %s, '2026-01-01Z', '2026-01-01Z', "
+                         "true, 'authtest')", (key, LEGAL_TEST_VERSION, hashlib.sha256(key.encode()).hexdigest(),
+                                               "/" + key.replace("_", "-"), LEGAL_TEST_COMMIT))
+
+
+def accept_legal(user_id: str, audience: str = "creator") -> None:
+    """Fixture: the account's records of every current document of `audience`, written as the owner (test setup; the
+    API records through public.legal_record with a live session). Nothing when the schema predates 0091."""
+    with fixture_db() as conn:
+        _accept_legal(conn, user_id, audience)
+
+
+def _accept_legal(conn, user_id: str, audience: str = "creator") -> None:
+    if conn.execute("SELECT to_regclass('public.legal_acceptances') IS NULL").fetchone()[0]:
+        return
+    record = """
+        INSERT INTO public.legal_acceptances (user_id, document_id, document_key, version, sha256, action, session_id)
+        SELECT %s, d.id, d.document_key, d.version, d.sha256, k.action, gen_random_uuid()
+        FROM public.legal_document_kinds k
+        JOIN LATERAL (SELECT * FROM public.legal_documents d WHERE d.document_key = k.document_key
+                      AND d.effective_at <= now() ORDER BY d.effective_at DESC LIMIT 1) d ON true
+        WHERE k.audience = %s
+        ON CONFLICT (user_id, document_id) DO NOTHING"""
+    if conn.execute(record, (user_id, audience)).rowcount == 0:  # a fresh scratch database: publish, then record
+        legal_registry()
+        conn.execute(record, (user_id, audience))
 
 
 # Existing creators (migration 0020) are active and on the legacy KYC track with their owner as the baseline owner;
@@ -143,6 +189,24 @@ def update_streamer(streamer_id: str, **cols) -> None:
     sets = ", ".join(f"{k} = %({k})s" for k in cols)
     with fixture_db() as conn:
         conn.execute(f"UPDATE public.streamers SET {sets} WHERE id = %(id)s", {**cols, "id": streamer_id})
+
+
+SLUG_TABLES = ("streamers", "streamer_soundboard_slots", "soundboard_swap_log", "soundboard_tnc_acceptances", "api_keys")
+
+
+def force_rename_slug(streamer_id: str, new_slug: str) -> None:
+    """Fixture: a slug change, which migration 0086 refuses for every role. Asserts the refusal, then renames with the
+    guard triggers disabled in one transaction (as a superuser or a bad restore could), so tests can prove that object
+    ownership still fails closed if a slug ever changes."""
+    with fixture_db() as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="slug never changes"):
+            conn.execute("UPDATE public.streamers SET streamer_slug = %s WHERE id = %s", (new_slug, streamer_id))
+        with conn.transaction():  # a failure rolls the DISABLEs back too
+            for t in SLUG_TABLES:
+                conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER {t}_slug_immutable")
+            conn.execute("UPDATE public.streamers SET streamer_slug = %s WHERE id = %s", (new_slug, streamer_id))
+            for t in SLUG_TABLES:
+                conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER {t}_slug_immutable")
 
 
 def accept_soundboard_terms(streamer_id: str, user_id: str | None = None, version: str | None = None,
@@ -309,8 +373,15 @@ def drop_synthetic_payment_evidence() -> None:
                                "on a scratch database")
         # Stripe reversals stage A: pending Stripe evidence (append-only, RESTRICT on the webhook events); absent below
         pending = owner.execute("SELECT to_regclass('public.payment_integrity_pending')").fetchone()[0] is not None
+        # 0084 (W4 B): owner resolutions of mismatch events (append-only, RESTRICT on the webhook events)
+        resolved = owner.execute("SELECT to_regclass('public.payment_evidence_mismatch_resolutions')").fetchone()[0]
+        # 0085 (W4 C): Stripe charge snapshots (append-only, RESTRICT on the webhook events and donations)
+        snaps = owner.execute("SELECT to_regclass('public.stripe_charge_snapshots')").fetchone()[0]
         guards = EVIDENCE_GUARDS + ((("payment_integrity_pending", "payment_integrity_pending_guard"),)
-                                    if pending else ())
+                                    if pending else ()) + (((
+                                        "payment_evidence_mismatch_resolutions",
+                                        "payment_evidence_mismatch_resolutions_guard"),) if resolved else ()) + (
+            (("stripe_charge_snapshots", "stripe_charge_snapshots_guard"),) if snaps else ())
         with owner.transaction():
             for table, guard in guards:
                 owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {guard}")
@@ -321,6 +392,12 @@ def drop_synthetic_payment_evidence() -> None:
                           "OR order_id LIKE %(slug)s", params)  # 0053's audit (RESTRICT on donations)
             owner.execute(f"DELETE FROM public.payment_integrity_events WHERE webhook_event_id IN {synthetic_events} "
                           f"OR donation_id IN {SYNTHETIC_DONATIONS}", params)
+            if resolved:
+                owner.execute(f"DELETE FROM public.payment_evidence_mismatch_resolutions WHERE webhook_event_id IN "
+                              f"{synthetic_events}", params)
+            if snaps:
+                owner.execute(f"DELETE FROM public.stripe_charge_snapshots WHERE webhook_event_id IN {synthetic_events} "
+                              f"OR donation_id IN {SYNTHETIC_DONATIONS}", params)
             owner.execute(f"DELETE FROM public.payment_webhook_events WHERE id IN {synthetic_events}", params)
             for table, guard in guards:
                 owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {guard}")
@@ -363,6 +440,15 @@ def cleanup_synthetic_agencies(owner) -> None:
                               "(SELECT id FROM public.agency_invoices WHERE agency_id = ANY(%s))", (agencies,))
                 owner.execute("ALTER TABLE public.agency_invoice_document_scans ENABLE TRIGGER "
                               "agency_invoice_document_scans_guard")
+            if owner.execute("SELECT to_regclass('public.agency_invoice_payments')").fetchone()[0] is not None:
+                owner.execute("DELETE FROM public.agency_invoice_payment_references WHERE invoice_id IN "
+                              "(SELECT id FROM public.agency_invoices WHERE agency_id = ANY(%s))", (agencies,))  # derived
+                for table, where in (("agency_invoice_payment_voids", "payment_id IN (SELECT id FROM "
+                                      "public.agency_invoice_payments WHERE agency_id = ANY(%s))"),
+                                     ("agency_invoice_payments", "agency_id = ANY(%s)")):  # 0106: append-only
+                    owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+                    owner.execute(f"DELETE FROM public.{table} WHERE {where}", (agencies,))
+                    owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
             owner.execute("ALTER TABLE public.agency_invoices DISABLE TRIGGER agency_invoices_guard")
             owner.execute("DELETE FROM public.agency_invoices WHERE agency_id = ANY(%s)", (agencies,))
             owner.execute("ALTER TABLE public.agency_invoices ENABLE TRIGGER agency_invoices_guard")
@@ -456,6 +542,22 @@ def cleanup_synthetic_rows() -> None:
                 owner.execute("ALTER TABLE public.ledger_creator_rates ENABLE TRIGGER ledger_creator_rates_append_only")
             if owner.execute("SELECT to_regclass('public.ledger_payout_instructions') IS NOT NULL").fetchone()[0]:  # 0075
                 creators = "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)"
+                # 0090: the synthetic creators' batch lines, then every batch left without a line (and its events
+                # and manifest); a batch holds only lines, so nothing a real creator owns goes with it
+                if owner.execute("SELECT to_regclass('public.ledger_payout_batches') IS NOT NULL").fetchone()[0]:
+                    orphan = ("batch_id IN (SELECT b.id FROM public.ledger_payout_batches b WHERE NOT EXISTS "
+                              "(SELECT 1 FROM public.ledger_payout_batch_lines l WHERE l.batch_id = b.id))")
+                    for table, where in (("ledger_payout_batch_lines", f"streamer_id IN {creators}"),
+                                         ("ledger_payout_export_deliveries", orphan),  # 0097: before their export,
+                                         ("ledger_payout_exports", orphan),            # which is before the manifest
+                                         ("ledger_payout_manifests", orphan), ("ledger_payout_batch_events", orphan),
+                                         ("ledger_payout_batches", orphan.replace("batch_id IN", "id IN"))):
+                        if not owner.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{table}",)).fetchone()[0]:
+                            continue  # an export table does not exist before 0097
+                        owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+                        owner.execute(f"DELETE FROM public.{table} WHERE {where}",
+                                      (SLUG_PREFIX + "%",) if "%s" in where else None)
+                        owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
                 for table, where in (("ledger_payout_instruction_voids", "instruction_id IN (SELECT id FROM "
                                       f"public.ledger_payout_instructions WHERE streamer_id IN {creators})"),
                                      ("ledger_payout_instructions", f"streamer_id IN {creators}"),
@@ -478,6 +580,14 @@ def cleanup_synthetic_rows() -> None:
             owner.execute("DO $$ BEGIN IF to_regclass('public.exchange_rate_fetch_failures') IS NOT NULL THEN "
                           "DELETE FROM public.exchange_rate_fetch_failures; END IF; END $$")
             owner.execute("DELETE FROM public.system_alerts WHERE source = 'exchange_rates'")
+            # 0084 (W4 B): the reversal alerts and the payout clearances (append-only; scratch databases only)
+            owner.execute("DELETE FROM public.system_alerts WHERE source = 'payments_reversals'")
+            if owner.execute("SELECT to_regclass('public.payment_payout_clearances') IS NOT NULL").fetchone()[0]:
+                owner.execute("ALTER TABLE public.payment_payout_clearances DISABLE TRIGGER "
+                              "payment_payout_clearances_guard_truncate")
+                owner.execute("TRUNCATE public.payment_payout_clearances")
+                owner.execute("ALTER TABLE public.payment_payout_clearances ENABLE TRIGGER "
+                              "payment_payout_clearances_guard_truncate")
         with fixture_db() as owner:  # creator audits are RESTRICT / append-only for the runtime roles (0020, 0023)
             synthetic_creators = "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)"
             # 0042: automatic activations (RESTRICT on the creator and its status event), and the test operator's
@@ -508,6 +618,21 @@ def cleanup_synthetic_rows() -> None:
         with fixture_db() as owner:  # synthetic admins are not deletable by the runtime role (migration 0024)
             owner.execute("DELETE FROM public.stepup_rate_limits WHERE key IN (SELECT 'user:' || id FROM public.users "
                           "WHERE email::text LIKE %s)", ("%" + DOMAIN,))  # the verifier's own counters (0025)
+            # 0091: legal records are append-only for every role and RESTRICT on the user, as is the legacy history.
+            # Only when a synthetic record exists, and in one transaction: disabling a trigger is a catalog change,
+            # and four of them committed one by one cost ~150 ms in every test. The fixture registry rows stay.
+            if owner.execute("SELECT to_regclass('public.legal_acceptances') IS NOT NULL").fetchone()[0] \
+                    and owner.execute("SELECT EXISTS (SELECT 1 FROM public.legal_acceptances a JOIN public.users u "
+                                      "ON u.id = a.user_id WHERE u.email::text LIKE %s)",
+                                      ("%" + DOMAIN,)).fetchone()[0]:
+                with owner.transaction():
+                    owner.execute("SET LOCAL synchronous_commit = off")  # scratch rows
+                    owner.execute("ALTER TABLE public.legal_acceptances DISABLE TRIGGER legal_acceptances_append_only")
+                    owner.execute("DELETE FROM public.legal_acceptances WHERE user_id IN "
+                                  "(SELECT id FROM public.users WHERE email::text LIKE %s)", ("%" + DOMAIN,))
+                    owner.execute("ALTER TABLE public.legal_acceptances ENABLE TRIGGER legal_acceptances_append_only")
+            owner.execute("DELETE FROM public.terms_acceptances WHERE user_id IN "
+                          "(SELECT id FROM public.users WHERE email::text LIKE %s)", ("%" + DOMAIN,))
             # cascades sessions and every step-up row (passkeys, challenges, grants, assurance; 0025)
             owner.execute("DELETE FROM public.users WHERE email::text LIKE %s", ("%" + DOMAIN,))
         conn.execute("DELETE FROM public.partner_api_keys WHERE partner_slug LIKE %s", (SLUG_PREFIX + "%",))

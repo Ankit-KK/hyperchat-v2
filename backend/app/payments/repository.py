@@ -12,15 +12,23 @@ capture it cannot credit itself). Either all of it commits or none of it does. T
 own write to 'success', so confirm and the status poll only read.
 """
 
+import logging
 from datetime import datetime
 
+import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.audio.repository import AI_RECENT_SQL
 from app.jobs.queue import enqueue
+from app.legal import viewer
 from app.payments import accounting, rules
 from app.realtime import outbox
+
+log = logging.getLogger("hyperchat.payments")
+# OD-7 (W4 B): a settle error of these classes is the connection's or the server's, not the evidence's: it fails the
+# whole delivery (the provider retries it). Any other failure is the evaluation's and is rolled back to a savepoint.
+_TRANSIENT_CLASSES = ("08", "40", "53", "57", "58")
 
 # V2 provenance (the one rule): created by the checkout API, which always writes payment_account and
 # provider_order_id, and not imported (the ETL writes legacy_source_table and never payment_account; runtime roles
@@ -62,6 +70,10 @@ class PaymentRepository:
                                               "mins": rules.AI_WINDOW_MINUTES})
         return row["n"], row["in_flight"]
 
+    async def viewer_terms(self) -> dict:
+        """Migration 0092: the switch and the current Viewer Interaction Terms (app.legal.viewer)."""
+        return await viewer.current(self._conn)
+
     async def payment_settings(self, streamer_id: str) -> dict:
         return await self._one("""
             SELECT s.order_prefix, s.razorpay_account, h.status AS health_status, h.on_hold AS health_on_hold,
@@ -87,10 +99,13 @@ class PaymentRepository:
         routing = row.pop("routing", None)
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             if routing is not None and row["intent_id"] is None:  # migration 0076: a new donation intent (OD-S01-3)
+                terms = routing.get("viewer_terms")  # 0092: checked and stamped by the intents trigger
                 await cur.execute("INSERT INTO public.donation_intents (streamer_id, status_token_hash, country, "
-                                  "country_source, ip_hash) VALUES (%s, %s, %s, %s, %s) RETURNING id::text AS id",
+                                  "country_source, ip_hash, viewer_terms_version, viewer_terms_sha256) "
+                                  "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id::text AS id",
                                   (row["streamer_id"], row["status_token_hash"], routing["country"],
-                                   routing["country_source"], routing["ip_hash"]))
+                                   routing["country_source"], routing["ip_hash"], terms and terms.version,
+                                   terms and terms.sha256))
                 row["intent_id"] = (await cur.fetchone())["id"]
             await cur.execute("""
                 INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id,
@@ -213,7 +228,7 @@ class PaymentRepository:
             if result["result"] == "completed":
                 await self._completed(cur, donation_id, streamer_id, result)
             elif result.get("integrity") and donation_id is not None:
-                await self._settle_accounting(cur, donation_id)  # evidence: today's in-transaction settle
+                await self._settle_safely(cur, donation_id)  # evidence: today's in-transaction settle
             return result
 
     async def _completed(self, cur, donation_id: str, streamer_id: str, result: dict) -> None:
@@ -231,7 +246,49 @@ class PaymentRepository:
             if auto:  # the donor total was credited by the donations credit writer (0031) in the definer's UPDATE
                 await enqueue(cur, "donation_audio", donation_id, {"donation_id": donation_id})
                 await outbox.emit_totals_changed(cur, streamer_id)
-        await self._settle_accounting(cur, donation_id)  # evidence may have arrived before the capture
+        await self._settle_safely(cur, donation_id)  # evidence may have arrived before the capture
+
+    async def _settle_safely(self, cur, donation_id: str) -> str | None:
+        """OD-7 (W4 B): settle inside a savepoint. An evaluation failure never loses the signed evidence or the
+        completion recorded in the same transaction: it rolls back to the savepoint, writes the critical
+        payment_reversal_failed fact (migration 0084; the donation stays blocked from payout as evaluation_pending)
+        and the delivery commits. python -m app.cli payment-accounting-sweep evaluates it again. A transient error re-raises."""
+        try:
+            async with cur.connection.transaction():
+                return await self._settle_accounting(cur, donation_id)
+        except psycopg.OperationalError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - every non-transient failure of the evaluation is contained here
+            sqlstate = getattr(exc, "sqlstate", None)
+            if isinstance(exc, psycopg.Error) and (sqlstate is None or sqlstate[:2] in _TRANSIENT_CLASSES
+                                                   or sqlstate == "55P03"):
+                raise
+            await cur.execute("SELECT public.payment_accounting_settle_failed(%s, %s) AS alerted",
+                              (donation_id, sqlstate))
+            log.error("accounting settle failed", extra={"donation_id": donation_id, "sqlstate": sqlstate,
+                                                         "error": type(exc).__name__})
+            return "failed"
+
+    async def sweep_accounting(self, limit: int = 100) -> dict:
+        """OD-7 (W4 B): evaluate again every paid V2 donation whose current evidence has no evaluation (the
+        evaluation_pending payout block), one transaction each, lock order L-1. Nothing while accounting is off.
+        A donation whose evaluation answers None (imported or ambiguous provenance, PAY15-D8) is counted as skipped,
+        not settled: it stays evaluation_pending."""
+        summary = {"pending": 0, "settled": 0, "failed": 0, "inactive": 0, "skipped": 0}
+        if not self.accounting:
+            return summary
+        async with self._conn() as conn, conn.cursor() as cur:
+            await cur.execute("SELECT DISTINCT donation_id::text FROM public.payment_payout_block_rows() "
+                              "WHERE reason = 'evaluation_pending' ORDER BY 1 LIMIT %s", (limit,))
+            pending = [r[0] for r in await cur.fetchall()]
+        summary["pending"] = len(pending)
+        for donation_id in pending:
+            async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+                await self._lock_accounting_state(cur)  # L-1: the first lock
+                outcome = await self._settle_safely(cur, donation_id)
+            summary["failed" if outcome == "failed" else "inactive" if outcome == "inactive"
+                    else "skipped" if outcome is None else "settled"] += 1
+        return summary
 
     @staticmethod
     async def _lock_accounting_state(cur) -> dict:
@@ -252,6 +309,11 @@ class PaymentRepository:
         switch = await self._lock_accounting_state(cur)  # already held (L-1): re-read, no wait
         if switch["state"] != "active":
             return "inactive"  # off / frozen: nothing is evaluated (the database refuses it too)
+        # OD-2 (0085): the Stripe mode, read after the L-1 lock in this transaction (the guard changes no mode while
+        # active, and the lock blocks any state change until commit); NULL before 0085
+        await cur.execute("SELECT to_jsonb(s) ->> 'stripe_dispute_mode' AS stripe_mode "
+                          "FROM public.payment_accounting_state s")
+        stripe_mode = (await cur.fetchone())["stripe_mode"]
         await cur.execute(f"""
             SELECT d.id::text AS id, d.streamer_id::text AS streamer_id, d.amount, d.amount_inr,
                    d.currency::text AS currency, d.payment_status, d.provider_payment_id, d.legacy_source_table,
@@ -268,7 +330,8 @@ class PaymentRepository:
         """, (donation_id,))
         rows = await cur.fetchall()
         # refunds-only (PAY15 S6A-D3): in mode hold a lost dispute is held, never applied (the database enforces it too)
-        result = accounting.evaluate_in_mode(donation, rows, switch["dispute_mode"])
+        result = accounting.evaluate_in_mode(
+            donation, rows, accounting.gateway_mode(donation, switch["dispute_mode"], stripe_mode))
         # a clear result counts exactly the attributed processed refunds and lost disputes; the database checks it
         refs = [] if result.hold else sorted(
             r["provider_ref"] for r in rows
@@ -285,8 +348,8 @@ class PaymentRepository:
 
     async def integrity_report(self, since) -> list[dict]:
         """Current state per dispute / refund (payment_integrity_current), oldest deadline first. Read-only."""
-        async with self._conn() as conn:
-            await conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        async with self._conn() as conn, conn.transaction():
+            await conn.execute("SET TRANSACTION READ ONLY")
             async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute("""
                     SELECT c.provider_ref, c.kind, c.account, c.match_type, c.donation_id::text AS donation_id,
@@ -308,8 +371,8 @@ class PaymentRepository:
         """PAY-15 stage 5 (D6): the accounting state an operator reviews, read-only and complete (not limited by
         --since): held donations, F-BOTH review items, imported donations with evidence (D8, report only). Ids, enums
         and amounts only, never donor names or evidence payloads."""
-        async with self._conn() as conn:
-            await conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        async with self._conn() as conn, conn.transaction():
+            await conn.execute("SET TRANSACTION READ ONLY")
             async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute("""
                     SELECT r.donation_id::text AS donation_id, d.order_id, s.streamer_slug, r.hold,
@@ -369,8 +432,8 @@ class PaymentRepository:
         consistent (S = P), pending_refunds (P < S <= P + Q), missing_refund_evidence (S > P + Q: Razorpay reports
         more refunded than our refund evidence, a likely missed webhook), snapshot_behind (S < P), no_snapshot.
         Ids, amounts and times only. Nothing here is read by any money path."""
-        async with self._conn() as conn:
-            await conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        async with self._conn() as conn, conn.transaction():
+            await conn.execute("SET TRANSACTION READ ONLY")
             async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(self.REFUND_SNAPSHOT_SQL)
                 rows = await cur.fetchall()

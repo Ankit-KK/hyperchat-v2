@@ -19,10 +19,10 @@ import { useGuard } from "./approval";
 import { AgencyVerification } from "./agency-verification";
 import { PaymentPanel } from "./invoice-payment";
 import { useRun } from "./kyc";
-import { useList } from "./use-list";
+import { Pager, useList } from "./paging";
 
 /**
- * Agency invoices (phase 5h). An approved invoice is a reviewed claim, never a payment. A payment record (9005) says
+ * Agency invoices (phase 5h). An approved invoice is a reviewed claim, never a payment. A payment record (0106) says
  * what an administrator paid by hand outside HyperChat: nothing here pays an agency or moves money, and the API refuses
  * the record while agency payments are switched off. The document is an untrusted PDF the agency
  * uploaded: it is downloaded through a 60-second signed address (an attachment), never shown in this page, and only
@@ -39,13 +39,13 @@ const STATES: [string, string][] = [
   ["all", "All"],
 ];
 
-/** backend/app/routers/agency_invoices.py admin_list_invoices: ORDER BY created_at DESC LIMIT 500, no paging. */
-export const INVOICE_LIST_CAP = 500;
-
 export function Invoices({ ctx }: { ctx: Ctx }) {
   const { guard, panel, cancel } = useGuard(ctx);
   const [state, setState] = useState("submitted");
-  const list = useList(ctx, () => invoices.list(state), [state]);
+  const [offset, setOffset] = useState(0);
+  // invoice id -> the payment voided on this screen: the next record of it must correct that one (0106)
+  const [voided, setVoided] = useState<Record<string, string>>({});
+  const list = useList(ctx, () => invoices.list(state, offset), [state], offset);
   const negative = useList(ctx, () => invoices.negative(), []);
   const agencies = useList(ctx, () => partners.allAgencies(), []);
   const names = Object.fromEntries((agencies.data?.agencies ?? []).map((a) => [a.id, a.name]));
@@ -82,6 +82,7 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
           onChange={(e) => {
             cancel();
             setState(e.target.value);
+            setOffset(0);
           }}
           className="h-10 max-w-xs rounded-md border border-border bg-background px-3"
         >
@@ -93,15 +94,6 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
         </select>
       </div>
       {list.retry}
-      {list.data && list.data.invoices.length >= INVOICE_LIST_CAP && (
-        // The API lists at most the newest 500 and takes no page parameters (routers/agency_invoices.py): say so,
-        // never let a cut list look complete.
-        <Alert tone="info">
-          {state === "all"
-            ? `Showing the newest ${INVOICE_LIST_CAP} invoices, the most the API returns. Choose one state to see older ones in it.`
-            : `Showing the newest ${INVOICE_LIST_CAP} invoices in this state, the most the API returns. Older ones are not listed.`}
-        </Alert>
-      )}
       {list.data && list.data.invoices.length === 0 && (
         <p className="text-muted-foreground">No invoices here.</p>
       )}
@@ -115,9 +107,22 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
             guard={guard}
             run={run}
             ctx={ctx}
+            voided={voided[i.id]}
+            onVoided={(paymentId) => setVoided((v) => ({ ...v, [i.id]: paymentId }))}
           />
         ))}
       </ul>
+      {list.data && (
+        <Pager
+          offset={list.shownOffset}
+          count={list.data.invoices.length}
+          total={list.data.total}
+          onPage={(o) => {
+            cancel();
+            setOffset(o);
+          }}
+        />
+      )}
       <Thresholds ctx={ctx} guard={guard} cancel={cancel} agencies={agencies.data?.agencies ?? []} />
     </section>
   );
@@ -130,7 +135,11 @@ function InvoiceRow({
   guard,
   run,
   ctx,
+  voided,
+  onVoided,
 }: {
+  voided: string | undefined;
+  onVoided: (paymentId: string) => void;
   invoice: AgencyInvoice;
   agency: string;
   busy: boolean;
@@ -238,7 +247,15 @@ function InvoiceRow({
           </>
         )}
       </div>
-      <PaymentPanel invoice={i} who={who} busy={busy} guard={guard} run={run} />
+      <PaymentPanel
+        invoice={i}
+        who={who}
+        busy={busy}
+        guard={guard}
+        run={run}
+        voided={voided}
+        onVoided={onVoided}
+      />
       {i.state === "submitted" && i.document_state !== "clean" && (
         <p className="text-xs text-muted-foreground">
           The review can start once the document has passed its scan.
