@@ -499,16 +499,20 @@ async def record_agency_verification(agency_id: str, body: VerificationIn, reque
     try:
         async with request.app.state.db.connection() as conn, conn.transaction(), conn.cursor() as cur:
             await consume(cur, grant)
-            await cur.execute("SELECT o_result, o_verification_id::text FROM public.agency_verification_record("
+            await cur.execute("SELECT o_result FROM public.agency_verification_record("
                               "%s, %s, %s, %s, %s, %s)",
                               (agency_id, current.user.id, body.action, Jsonb(body.fields), Jsonb(body.evidence),
                                body.reason))
-            result, verification_id = await cur.fetchone()
+            (result,) = await cur.fetchone()
             if result not in ("verified", "revoked"):
                 raise _Refused(result)
     except _Refused as refused:
         status, message = _VERIFICATION_REFUSALS[str(refused)]
         raise AuthError(status, message, str(refused), str(refused)) from None
-    security_event(f"agency_verification_{result}", level=20, user_id=current.user.id, agency_id=agency_id,
-                   verification_id=verification_id, client_ip=client_ip(request))
+    if result == "revoked":  # a literal name: docs/backup-recovery.md searches the log for it
+        security_event("agency_verification_revoked", level=20, user_id=current.user.id, agency_id=agency_id,
+                       client_ip=client_ip(request))
+    else:
+        security_event("agency_verification_verified", level=20, user_id=current.user.id, agency_id=agency_id,
+                       client_ip=client_ip(request))
     return await get_agency_verification(agency_id, request, current)

@@ -120,11 +120,11 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
 - **Hold lifts** are owner-only, through `agency_commission_hold_lift(agency, basis, event, decision, donations[],
   expected_count, expected_net_minor, note)`, bound to explicit accruals.
   - The count and net (one currency) must match the owner's expected figures.
-  - Every accrual must have an affiliation proven active at checkout (`agency_affiliation_was_active`, a G7 seam that
-    answers false today). Every lift is therefore refused until G7.
+  - Every accrual must have an affiliation proven active at checkout (`agency_affiliation_was_active`, proven from
+    the activation record since 0104). Nothing can be activated today, so every lift is still refused in practice.
   - `affiliation_not_active` is lifted only by the basis `active_at_checkout` (no event or decision; the agency active
     or restricted): a donation checked out while the partnership was active but posted after its termination. That
-    basis lifts nothing else, and it too needs the G7 proof, so it is refused today.
+    basis lifts nothing else, and it needs the same proof.
   - `agency_commission_held(agency)` lists what is still blocked and why.
 - **For the funds work:**
   - `agency_commission_block_reason(donation)`: NULL, or `unknown_accrual` | `for_cause_hold` | `withheld` |

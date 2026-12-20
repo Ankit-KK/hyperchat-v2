@@ -2114,14 +2114,15 @@ FIXTURE_COUNTRIES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_
 
 def test_the_payout_countries_head_moves_no_payment_expectation():
     """Head 0103 (Partner item 14, fail-closed): new partner tables, triggers and a reader only, none a payment object;
-    its expectations are the creator fee head's (0102) exactly."""
+    its expectations are the preceding head's exactly (head-agnostic)."""
+    heads = list(verify.HEAD_DELTAS)
     snap = snapshot.canonical(after_fields(COUNTRIES_HEAD))
     assert list(FIXTURE_COUNTRIES["heads"]) == [COUNTRIES_HEAD]
     assert snapshot.digest(snap) == FIXTURE_COUNTRIES["heads"][COUNTRIES_HEAD]
     assert snap == FIXTURE_COUNTRIES["snapshots"][FIXTURE_COUNTRIES["heads"][COUNTRIES_HEAD]]
     assert snapshot.behaviour(i10_problems, snap, COUNTRIES_HEAD) == FIXTURE_COUNTRIES["behaviours"][
         FIXTURE_COUNTRIES["behaviour_heads"][COUNTRIES_HEAD]]
-    assert snap == snapshot.canonical(after_fields(FEE_HEAD))
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(COUNTRIES_HEAD) - 1]))
     assert found(at(COUNTRIES_HEAD), COUNTRIES_HEAD) == []
 
 
@@ -2132,14 +2133,15 @@ FIXTURE_VERIFICATION = json.loads((Path(__file__).with_name(f"verify_head_snapsh
 
 def test_the_agency_verification_head_moves_no_payment_expectation():
     """Head 0104 (G7, fail-closed): partner tables, definers and step-up actions only, none a payment object; its
-    expectations are the payout countries head's exactly."""
+    expectations are the preceding head's exactly (head-agnostic)."""
+    heads = list(verify.HEAD_DELTAS)
     snap = snapshot.canonical(after_fields(VERIFICATION_HEAD))
     assert list(FIXTURE_VERIFICATION["heads"]) == [VERIFICATION_HEAD]
     assert snapshot.digest(snap) == FIXTURE_VERIFICATION["heads"][VERIFICATION_HEAD]
     assert snap == FIXTURE_VERIFICATION["snapshots"][FIXTURE_VERIFICATION["heads"][VERIFICATION_HEAD]]
     assert snapshot.behaviour(i10_problems, snap, VERIFICATION_HEAD) == FIXTURE_VERIFICATION["behaviours"][
         FIXTURE_VERIFICATION["behaviour_heads"][VERIFICATION_HEAD]]
-    assert snap == snapshot.canonical(after_fields(COUNTRIES_HEAD))
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(VERIFICATION_HEAD) - 1]))
     assert found(at(VERIFICATION_HEAD), VERIFICATION_HEAD) == []
 
 
