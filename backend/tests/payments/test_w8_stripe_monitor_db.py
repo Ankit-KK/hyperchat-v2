@@ -287,6 +287,37 @@ def test_w8_an_older_refund_that_failed_after_it_succeeded_is_listed_again_and_f
     assert not any(k == "refunds" and gte <= now - 70 * 86400 <= lte for k, gte, lte in api.listed)
 
 
+def test_w8_a_changed_listing_hands_the_block_from_finding_to_finding_and_a_resolution_stays(sapp):
+    """Q92-G6, S2 review 2026-12-21: when Stripe's listing of one refund moves between states the evidence is not in,
+    the old finding stops and the new one blocks in the same run (the payout is never open in between); a finding
+    comes back when Stripe shows its state again, and one the owner resolved stays resolved."""
+    did, pi, _ = paid(sapp, "authtest-w8-moves")
+    now = int(time.time())
+    api, rid = FakeStripe(), ref()
+    send(sapp, "refund.updated", refund(pi, rid, "succeeded"))
+
+    def listed(status):
+        api.refunds = [_refund_obj(pi, rid, now - 3600, status=status)]
+        _run(api)
+        return [r for r in _blocks(did) if r == "reconciler_unmatched"]  # a processed refund may add its own
+
+    def finding(status):
+        with fixture_db() as conn:
+            return conn.execute("SELECT id FROM public.stripe_reconciler_findings WHERE provider_ref = %s AND "
+                                "provider_status = %s", (rid, status)).fetchone()[0]
+
+    assert listed("succeeded") == []  # A: agrees with the evidence
+    assert listed("failed") == ["reconciler_unmatched"]  # B: no failed evidence
+    assert listed("pending") == ["reconciler_unmatched"]  # C: B's finding ends, C's blocks in the same run
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.stripe_reconciler_resolutions (finding_id, reason) VALUES (%s, "
+                     "'test: checked at Stripe')", (finding("pending"),))
+    assert "reconciler_unmatched" not in _blocks(did)  # so B's finding no longer stood: only C's did
+    assert listed("failed") == ["reconciler_unmatched"]  # B shown again: its unresolved finding comes back
+    assert listed("pending") == []  # C shown again: resolved, stays resolved (B ended with the listing)
+    assert listed("succeeded") == []  # back in agreement with the evidence
+
+
 def test_w8_a_finding_with_no_v2_donation_blocks_nothing_and_is_alerted(sapp):
     paid(sapp, "authtest-w8-anchor")  # an unrelated paid donation anchors the coverage near now
     now = int(time.time())

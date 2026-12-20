@@ -88,10 +88,14 @@ These hold only once 0128 is merged and deployed; until then the gap stands on e
     blocked at once and alerted at the next run;
   * Stripe's latest listed state of each id is kept (`stripe_reconciler_last_seen`). A finding ends when Stripe and
     the evidence agree again, or when the owner resolves it, and comes back if Stripe shows that state again.
-  An object older than its window is not listed again; a change after that is not seen. Tests:
+  An object older than its window is not listed again; a change after that is not seen. Only the latest listing is
+  kept, so a listing fetched out of order could overwrite a newer state. Runs do not overlap only because one systemd
+  timer starts one oneshot unit, which is not started again while it still runs; there is no database lock. Never run
+  a second Stripe monitor (by hand or on another host) at the same time. Tests:
   `test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event_is_lost`,
   `test_a_final_status_that_never_arrives_keeps_the_payout_blocked`,
-  `test_w8_an_older_refund_that_failed_after_it_succeeded_is_listed_again_and_found`.
+  `test_w8_an_older_refund_that_failed_after_it_succeeded_is_listed_again_and_found`,
+  `test_w8_a_changed_listing_hands_the_block_from_finding_to_finding_and_a_resolution_stays`.
 
 ## Open gaps
 Each was shown by a test on PostgreSQL 17 (2026-12-16). Those tests are marked as expected failures with the same
