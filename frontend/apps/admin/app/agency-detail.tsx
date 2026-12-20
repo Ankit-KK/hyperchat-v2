@@ -2,7 +2,14 @@
 
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState } from "react";
-import { agencyDetail, major, type Agency, type Ctx, type MarginWarning } from "../lib/admin";
+import {
+  type AgencyMarginRow,
+  agencyDetail,
+  major,
+  type Agency,
+  type Ctx,
+  type MarginWarning,
+} from "../lib/admin";
 import type { useGuard } from "./approval";
 import type { useRun } from "./kyc";
 import { useList } from "./paging";
@@ -95,6 +102,24 @@ const rate = (bp: number | null) => (bp == null ? "unknown" : `${bp / 100}%`);
 const warningText = (w: MarginWarning) =>
   `${w.warning.replaceAll("_", " ")}: commission ${rate(w.rate_bp)}, platform fee ${rate(w.fee_bp)}, cost ${rate(w.cost_bp)}, margin ${rate(w.margin_bp)}`;
 
+/**
+ * 0081 sums cost and margin over the donations whose cost is known, so a 0 there can mean "nothing known". An amount
+ * is shown bare only when no donation was left out.
+ */
+function costed(p: AgencyMarginRow, minor: number) {
+  if (!p.cost_unknown) return major(minor, p.currency);
+  if (p.cost_unknown >= p.donations) return "unknown";
+  return `${major(minor, p.currency)} partial: ${p.cost_unknown} of ${p.donations} donation(s) without a known cost`;
+}
+
+function netMargin(rows: AgencyMarginRow[], inr: { net_margin_paise: number; loss_paise: number }) {
+  const unknown = rows.reduce((n, p) => n + p.cost_unknown, 0);
+  const left = `${unknown} donation(s) left out for unknown cost`;
+  if (unknown && rows.every((p) => p.cost_unknown >= p.donations))
+    return `Net margin unknown: ${left}, and no donation has a known cost.`;
+  return `Net margin ${major(inr.net_margin_paise, "INR")}, of which losses ${major(inr.loss_paise, "INR")} (recorded INR amounts)${unknown ? `. Partial: ${left}` : ""}.`;
+}
+
 export function AgencyMargins({ agencyId, ctx }: { agencyId: string; ctx: Ctx }) {
   const [shown, setShown] = useState(false);
   if (!shown)
@@ -147,19 +172,13 @@ function Margins({ agencyId, ctx }: { agencyId: string; ctx: Ctx }) {
                     {major(p.commission_minor, p.currency)}
                     {p.commission_held_minor ? ` (${major(p.commission_held_minor, p.currency)} held)` : ""}
                   </td>
-                  <td>{major(p.cost_minor, p.currency)}</td>
-                  <td>
-                    {major(p.margin_minor, p.currency)}
-                    {p.cost_unknown ? ` · ${p.cost_unknown} donation(s) without a known cost left out` : ""}
-                  </td>
+                  <td>{costed(p, p.cost_minor)}</td>
+                  <td>{costed(p, p.margin_minor)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <p>
-            Net margin {major(data.summary.inr_total.net_margin_paise, "INR")}, of which losses{" "}
-            {major(data.summary.inr_total.loss_paise, "INR")} (recorded INR amounts).
-          </p>
+          <p>{netMargin(data.partnerships, data.summary.inr_total)}</p>
         </>
       )}
     </section>

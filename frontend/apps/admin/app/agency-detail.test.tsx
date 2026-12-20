@@ -117,8 +117,42 @@ describe("margins and warnings", () => {
     ).toBeTruthy();
     expect(screen.getByText(/1000.00 INR/)).toBeTruthy();
     expect(screen.getByText("50.00 INR (10.00 INR held)")).toBeTruthy();
-    expect(screen.getByText(/1 donation\(s\) without a known cost left out/)).toBeTruthy();
+    expect(screen.getAllByText("25.00 INR partial: 1 of 3 donation(s) without a known cost")).toHaveLength(2);
+    expect(screen.getByText(/Partial: 1 donation\(s\) left out for unknown cost\./)).toBeTruthy();
     expect(screen.getByText(/Cost is an estimate/)).toBeTruthy();
+  });
+
+  it("never shows a zero cost or margin when no donation has a known cost", async () => {
+    answers.margins = () =>
+      ok({
+        warnings: [],
+        partnerships: [
+          {
+            affiliation_id: "a1",
+            currency: "INR",
+            donations: 2,
+            cost_unknown: 2,
+            gross_minor: 100000,
+            platform_minor: 10000,
+            commission_minor: 5000,
+            commission_held_minor: 0,
+            cost_minor: 0,
+            margin_minor: 0,
+          },
+        ],
+        summary: { inr_total: { net_margin_paise: 0, loss_paise: 0 } },
+      });
+    render(<AgencyMargins agencyId="g1" ctx={ctx} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Show commission margins" }));
+    });
+    expect(screen.getAllByText("unknown")).toHaveLength(2);
+    expect(
+      screen.getByText(
+        "Net margin unknown: 2 donation(s) left out for unknown cost, and no donation has a known cost.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/(^|\s)0\.00 INR/)).toBeNull();
   });
 
   it("names the agency on each warning and offers a retry when the read fails", async () => {
