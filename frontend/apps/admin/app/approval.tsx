@@ -21,6 +21,8 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Activate ${who}: its public page goes live at once and it can take donations.`;
     case "creator.reactivate":
       return `Reactivate ${who}: its public page comes back and it can take donations again.`;
+    case "creator.fee_rate.set":
+      return `Set the platform fee of ${who} to ${Number(p.fee_bp) / 100}% from ${p.effective_from ? s("effective_from") : "now"}. Only donations created from then on use it: no past donation changes and no money moves. Reason: ${s("reason")}`;
     case "kyc.identity_match.resolve":
       return `Record that ${who} are ${s("decision") === "same_person" ? "the same person" : "different people"}. This only records the decision: it changes no account, page, payout or partnership.`;
     case "creator.suspend":
