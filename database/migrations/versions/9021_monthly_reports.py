@@ -283,8 +283,8 @@ BUILD_PLATFORM_SQL = r"""
         ), fx AS (
             SELECT COALESCE(sum(f.amount_inr_paise) FILTER (WHERE NOT x.opening), 0)::bigint AS prov_inr,
                    (SELECT count(*) FROM public.ledger_fx_provisional f2 JOIN e x2 ON x2.id = f2.ledger_entry_id
-                    WHERE NOT EXISTS (SELECT 1 FROM e a WHERE a.donation_id = f2.donation_id
-                                      AND a.entry_kind = 'fx_settlement_adjustment')) AS unsettled
+                    WHERE NOT EXISTS (SELECT 1 FROM public.ledger_fx_settlements s
+                                      WHERE s.donation_id = f2.donation_id AND s.recorded_at < p_end)) AS unsettled
             FROM public.ledger_fx_provisional f JOIN e x ON x.id = f.ledger_entry_id
         ), px AS (
             SELECT COALESCE(sum(p.total_inr_paise) FILTER (WHERE p.recorded_at >= p_start), 0)::bigint AS in_period,
@@ -300,7 +300,9 @@ BUILD_PLATFORM_SQL = r"""
                                             ELSE g.c_minor END)::text,
                            'amount_inr_paise', (CASE ph.phase WHEN 'opening' THEN g.o_inr WHEN 'movement' THEN g.m_inr
                                                 ELSE g.c_inr END)::text,
-                           'note', '') AS line,
+                           'note', CASE WHEN g.entry_kind = 'component_reversal'
+                                        THEN 'reversal - subtract from the recognized row of this component'
+                                        ELSE '' END) AS line,
                        g.provider || '/' || g.currency || '/' || g.entry_kind || '/' || g.component || '/' || ph.ord AS ord
                 FROM g CROSS JOIN (VALUES ('opening', 1), ('movement', 2), ('closing', 3)) AS ph(phase, ord)
             ) l
@@ -381,6 +383,7 @@ BUILD_AGENCY_SQL = r"""
             SELECT COALESCE((SELECT bool_and(m.o_minor + m.acc_minor - m.rev_minor = m.c_minor
                                              AND m.o_inr + m.acc_inr - m.rev_inr = m.c_inr) FROM m), true) AS movement_ok,
                    COALESCE((SELECT bool_and(l.amount_minor = a.amount_minor AND l.currency::text = a.currency
+                                             AND l.amount_inr_paise = a.amount_inr_paise
                                              AND l.donation_id = a.donation_id AND l.component = 'commission')
                              FROM a JOIN public.ledger_entries l ON l.id = a.ledger_entry_id), true) AS ledger_ok
         ), pos AS (
@@ -452,7 +455,8 @@ BUILD_AGENCY_SQL = r"""
 
 
 def _platform_sql() -> str:
-    return _sql(BUILD_PLATFORM_SQL).replace("@@STATUS_G@@", _STATUS.format(c="g.currency")).replace(
+    return _sql(BUILD_PLATFORM_SQL).replace("@@STATUS_G@@", "CASE WHEN g.entry_kind = 'fx_settlement_adjustment' THEN 'final_settlement_adjustment' "
+        f"ELSE {_STATUS.format(c='g.currency')} END").replace(
         "@@WAITS@@", _wait_lines(PLATFORM_WAITS).replace(" AS sort_key", "").replace("AS line, w.section", "AS line, 'z' || w.section"))
 
 
