@@ -76,6 +76,18 @@ Running it twice, or while the webhook arrives, completes the payment once.
 it, once per finding. It removes the payout block and the ledger keeps the full amount (Q92-G5). It is for a finding
 that the owner has checked to be harmless.
 
+## Fixed in the 0128 draft (migration 9022; not merged, not deployed)
+These hold only once 0128 is merged and deployed; until then the gap stands on every environment.
+
+- **Q92-G6: a Stripe refund that first succeeds and then fails.** If the second event was lost, the monitor did not
+  notice: it compared the id and the amount, not the status, and the creator was paid too little. Now a listed refund
+  or dispute counts as known only when the current signed evidence of its id is in that state or a later one (Stripe's
+  own order: refunds pending, succeeded, failed or canceled; disputes inquiry, chargeback, appeal, final). Otherwise it
+  is a finding: the donation's payout is blocked at once and alerted at the next run, as for a missing one. The same
+  now catches a lost final event after the opening one arrived. Tests:
+  `test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event_is_lost`,
+  `test_a_final_status_that_never_arrives_keeps_the_payout_blocked`.
+
 ## Open gaps
 Each was shown by a test on PostgreSQL 17 (2026-12-16). Those tests are marked as expected failures with the same
 number, so **CI is green while these gaps are open.** Remove an entry only together with its fix.
@@ -90,9 +102,6 @@ number, so **CI is green while these gaps are open.** Remove an entry only toget
   owner's release then opens the payout with the ledger still at the full amount. Tests:
   `test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded`,
   `test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refund`.
-- **Q92-G6: a Stripe refund that first succeeds and then fails.** If the second event is lost, the monitor does not
-  notice: it compares the id and the amount, not the status. The creator is paid too little. Test:
-  `test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event_is_lost`.
 
 ## Provider keys of the processes that read (Q-106, 0128 being built)
 No process here may change anything at a provider. Each reads through a client that sends nothing but a GET of a

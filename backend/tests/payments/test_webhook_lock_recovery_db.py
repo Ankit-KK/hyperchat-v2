@@ -588,9 +588,15 @@ def test_a_final_status_that_never_arrives_keeps_the_payout_blocked(provider, ki
     for _ in range(2):
         assert p.monitor(o, **listed)["error"] is None
     post_twice(p, o)
-    assert in_ledger(o) == PAID and reasons(o) == [{"refund": "refund_pending", "dispute": "chargeback_open"}[kind]]
+    opening_block = {"refund": "refund_pending", "dispute": "chargeback_open"}[kind]
+    if p.name == "razorpay":
+        assert in_ledger(o) == PAID and reasons(o) == [opening_block]
+    else:  # Q92-G6: Stripe lists a final state the evidence has not reached: a finding, blocked and alerted
+        assert in_ledger(o) == PAID and sorted(reasons(o)) == sorted([opening_block, "reconciler_unmatched"])
+        assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
     redeliver(p, delivery, "integrity_recorded")
     corrected(p, o, kind)
+    assert "reconciler_unmatched" not in reasons(o)  # the signed final state reached the listed one
 
 
 def test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event_is_lost(stripe_only):
@@ -604,11 +610,16 @@ def test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event
         assert p.monitor(o, refunds=[(o, ref, "failed")])["error"] is None
     post_twice(p, o)
     assert in_ledger(o) == PAID - REFUND != o.held
-    flagged = reasons(o) + [a for a in alerts_for(ref, o.pid) if a != "payment_refund_succeeded"]
+    # Q92-G6 (closed by 9022): the listed status is compared with the current evidence, not only the id and amount
+    assert reasons(o) == ["reconciler_unmatched"]
+    assert [a for a in alerts_for(ref, o.pid) if a != "payment_refund_succeeded"] == ["stripe_reconciliation_unmatched"]
     redeliver(p, delivery, "integrity_recorded")
     corrected(p, o, "refund")
-    if not flagged:
-        gap("Q92-G6", "the Stripe reconciler compares the refund's id and amount, not its status")
+    assert "reconciler_unmatched" not in reasons(o)
+    for _ in range(2):  # the provider and the evidence agree now: no new finding, no new alert
+        assert p.monitor(o, refunds=[(o, ref, "failed")])["error"] is None
+    assert "reconciler_unmatched" not in reasons(o)
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
 
 
 def test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refund(stripe_only):
