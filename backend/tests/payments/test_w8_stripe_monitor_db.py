@@ -250,13 +250,17 @@ def test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_covering_ev
     assert sorted(a[1]["provider_ref"] for a in _alerts("stripe_reconciliation_unmatched")) == sorted([r1, r2])
     send(sapp, "refund.updated", refund(pi, r1, "succeeded", amount=2000))  # same id, but covers less: no release
     assert "reconciler_unmatched" in _blocks(did)
-    send(sapp, "refund.updated", refund(pi, r1, "succeeded"))  # same id, amount and currency: r1 released
+    # Q92-G6 (9022): r1's signed events now disagree on the amount, so 0071's view marks its evidence conflicting
+    # (H-CONFLICT). Conflicting evidence never agrees with a listing: r1 stays a finding for the owner.
+    send(sapp, "refund.updated", refund(pi, r1, "succeeded"))
+    assert "reconciler_unmatched" in _blocks(did)
+    send(sapp, "refund.updated", refund(pi, r2, "succeeded", amount=1000))  # same id, amount and currency: r2 released
     with fixture_db() as conn:
         (fid,) = conn.execute("SELECT id FROM public.stripe_reconciler_findings WHERE provider_ref = %s",
-                              (r2,)).fetchone()
-        assert "reconciler_unmatched" in _blocks(did)  # r2 still stands
+                              (r1,)).fetchone()
+        assert "reconciler_unmatched" in _blocks(did)  # r1 still stands
         conn.execute("INSERT INTO public.stripe_reconciler_resolutions (finding_id, reason) VALUES (%s, "
-                     "'test: the refund was cancelled at Stripe before it moved money')", (fid,))
+                     "'test: the owner checked the refund at Stripe: one refund of the full amount')", (fid,))
     assert "reconciler_unmatched" not in _blocks(did)
     for role in ("hyperchat_paymonitor", "hyperchat_app"):
         with pytest.raises(psycopg.errors.InsufficientPrivilege), db(role) as conn:

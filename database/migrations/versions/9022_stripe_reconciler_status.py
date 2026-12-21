@@ -49,7 +49,7 @@ def _once(text: str, old: str, new: str) -> str:
     return text.replace(old, new, 1)
 
 
-_M71, _M88 = _sibling("0071"), _sibling("0088")
+_M71, _M88, _M97 = _sibling("0071"), _sibling("0088"), _sibling("0097")
 RECORD = _M88.RECORD
 BLOCK_ROWS = _M88.BLOCK_ROWS
 # the bodies this revision replaces, as registered at head 0088 (app.payments.verify HEAD_DELTAS "0088")
@@ -163,6 +163,9 @@ def upgrade() -> None:
     op.execute(LAST_SEEN_SQL)
     op.execute(f"REVOKE ALL ON public.stripe_reconciler_last_seen FROM {EVERYONE}")
     op.execute("GRANT SELECT ON public.stripe_reconciler_last_seen TO hyperchat_readonly")
+    # 0097 L2: the payout block reads this table now, so every write of it takes the payout lock shared
+    op.execute("CREATE TRIGGER stripe_reconciler_last_seen_payout_fence AFTER INSERT OR UPDATE OR DELETE OR "
+               f"TRUNCATE ON public.stripe_reconciler_last_seen FOR EACH STATEMENT EXECUTE FUNCTION {_M97.FENCE_FN}")
     op.execute(RECORD_NEW)
     op.execute(BLOCK_ROWS_NEW)
     _definers_intact("9022 stopped")

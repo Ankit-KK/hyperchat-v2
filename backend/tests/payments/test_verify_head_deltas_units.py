@@ -2102,8 +2102,12 @@ def test_the_reconciler_state_head_repins_two_definers_and_adds_one_readonly_tab
     assert {n: snap["pins"][n] for n in G6_FNS} == G6_FNS
     assert {n: v for n, v in snap["pins"].items() if n not in G6_FNS} == {n: v for n, v in before["pins"].items()
                                                                           if n not in G6_FNS}
-    for k in ("functions", "fn_acls", "definers", "roles", "triggers"):
+    for k in ("functions", "fn_acls", "definers", "roles"):
         assert snap[k] == before[k], k
+    fence = "stripe_reconciler_last_seen.stripe_reconciler_last_seen_payout_fence"  # 0097 L2: the block reads it
+    assert {t: v for t, v in snap["triggers"].items() if t != fence} == before["triggers"]
+    assert snap["triggers"][fence] == ["payout_source_fence", "AFTER", "STATEMENT", ["DELETE", "INSERT", "TRUNCATE",
+                                                                                      "UPDATE"]]
     assert snap["runtime_rights"]["stripe_reconciler_last_seen"] == []
     assert found(at(G6_HEAD), G6_HEAD) == []
 

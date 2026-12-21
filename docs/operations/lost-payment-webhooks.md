@@ -85,17 +85,21 @@ These hold only once 0128 is merged and deployed; until then the gap stands on e
     later change of an older object is seen (this listing is not coverage; if it fails, the run fails);
   * a listed refund or dispute is known only when the current signed evidence of its id is in exactly that state
     (same currency, at least that amount). Any other state, an older one too, is a finding: the donation's payout is
-    blocked at once and alerted at the next run;
+    blocked at once and alerted at the next run. Evidence whose signed events disagree (0071's `conflicting`, for
+    example two amounts for one refund) never agrees: only the owner's resolution ends that finding;
   * Stripe's latest listed state of each id is kept (`stripe_reconciler_last_seen`). A finding ends when Stripe and
-    the evidence agree again, or when the owner resolves it, and comes back if Stripe shows that state again.
+    the evidence agree again, or when the owner resolves it, and comes back if Stripe shows that state again. The
+    payout block reads this table, so it carries 0097's payout fence: every write of it takes the payout lock shared;
   An object older than its window is not listed again; a change after that is not seen. Only the latest listing is
-  kept, so a listing fetched out of order could overwrite a newer state. Runs do not overlap only because one systemd
-  timer starts one oneshot unit, which is not started again while it still runs; there is no database lock. Never run
-  a second Stripe monitor (by hand or on another host) at the same time. Tests:
+  kept, so a listing fetched out of order could overwrite a newer state. The recording function takes an advisory
+  lock, which orders the writes but not the fetches from Stripe before them; runs do not overlap only because one
+  systemd timer starts one oneshot unit, which is not started again while it still runs. Never run a second Stripe
+  monitor (by hand or on another host) at the same time. Tests:
   `test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event_is_lost`,
   `test_a_final_status_that_never_arrives_keeps_the_payout_blocked`,
   `test_w8_an_older_refund_that_failed_after_it_succeeded_is_listed_again_and_found`,
-  `test_w8_a_changed_listing_hands_the_block_from_finding_to_finding_and_a_resolution_stays`.
+  `test_w8_a_changed_listing_hands_the_block_from_finding_to_finding_and_a_resolution_stays`,
+  `test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_covering_evidence_or_the_owner_releases`.
 
 ## Open gaps
 Each was shown by a test on PostgreSQL 17 (2026-12-16). Those tests are marked as expected failures with the same

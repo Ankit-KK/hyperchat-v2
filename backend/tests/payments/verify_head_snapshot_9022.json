@@ -33671,10 +33671,10 @@
   }
  },
  "heads": {
-  "9022": "15acc813804c294f19c95cbd2e4ee4d128fa8436d9685a88efc0e6c9329afbe9"
+  "9022": "f0c5329519ad80f09879c2803cce9dc5ddef801bbe72c443489edc569afaa6d0"
  },
  "snapshots": {
-  "15acc813804c294f19c95cbd2e4ee4d128fa8436d9685a88efc0e6c9329afbe9": {
+  "f0c5329519ad80f09879c2803cce9dc5ddef801bbe72c443489edc569afaa6d0": {
    "column_acl": [
     [
      "donations",
@@ -43246,6 +43246,17 @@
      ]
     ],
     "stripe_reconciler_findings.stripe_reconciler_findings_payout_fence": [
+     "payout_source_fence",
+     "AFTER",
+     "STATEMENT",
+     [
+      "DELETE",
+      "INSERT",
+      "TRUNCATE",
+      "UPDATE"
+     ]
+    ],
+    "stripe_reconciler_last_seen.stripe_reconciler_last_seen_payout_fence": [
      "payout_source_fence",
      "AFTER",
      "STATEMENT",

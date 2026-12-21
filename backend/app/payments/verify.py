@@ -2602,7 +2602,8 @@ HEAD_DELTAS = {
         "Q92-G6 (0128, placeholder 9022 on 0101): the Stripe reconciler compares the listed STATE of a refund or "
         "dispute with the current signed evidence of its id (exact match; a status 0071 does not know is always a "
         "finding) and keeps Stripe's latest listed state per id in stripe_reconciler_last_seen (owner-owned, written "
-        "only by payment_reconciler_record, hyperchat_readonly SELECT). A finding stands while it has no owner "
+        "only by payment_reconciler_record, hyperchat_readonly SELECT; 0097's payout fence trigger, since the block "
+        "reads it). A finding stands while it has no owner "
         "resolution, the evidence does not agree and Stripe still shows it. payment_reconciler_record and "
         "payment_payout_block_rows are re-rendered from 0088 with only that test changed (same signatures, owner, "
         "SECURITY DEFINER, search path and EXECUTE).",
@@ -2611,6 +2612,8 @@ HEAD_DELTAS = {
         relations={"stripe_reconciler_last_seen": {"data": False}},
         table_acls={"stripe_reconciler_last_seen": {"hyperchat_readonly": ("SELECT",)}},
         runtime_rights={"stripe_reconciler_last_seen": frozenset()},
+        triggers={("stripe_reconciler_last_seen", "stripe_reconciler_last_seen_payout_fence"): (
+            "payout_source_fence", "AFTER", "STATEMENT", frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))},
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
