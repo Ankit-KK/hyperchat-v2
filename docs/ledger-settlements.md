@@ -49,7 +49,7 @@ settlement line at all, and the donations still in `ledger_fx_unsettled` with no
 
 **Evidence is not an adjustment.** The settlement FX adjustment (`fx_settlement_adjustment`, signed INR) is ledger item 6;
 its `source_version` will be the positive `ledger_settlements.id` (0083's CHECK and 0067's unique key already expect that).
-Until it is posted, a Stripe donation stays in `ledger_fx_unsettled`. The payout of any foreign donation stays blocked until
+Until it is posted, a Stripe donation stays in `ledger_fx_unsettled`. The payout of any foreign donation, and of any Stripe donation, stays blocked until
 its shares are final (0122, `docs/payments-api.md`).
 
 ## The bank receipt and the reconciliation

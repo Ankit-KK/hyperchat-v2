@@ -38592,10 +38592,10 @@
   }
  },
  "heads": {
-  "0122": "b7c5dcf865d88504a544768632747010f1489ceee575f55e84da71c0ea4c2631"
+  "0122": "e398497ed813ce0d69b6797a5d0ae8d31763577099ce2fa50cd026ae77d4082f"
  },
  "snapshots": {
-  "b7c5dcf865d88504a544768632747010f1489ceee575f55e84da71c0ea4c2631": {
+  "e398497ed813ce0d69b6797a5d0ae8d31763577099ce2fa50cd026ae77d4082f": {
    "column_acl": [
     [
      "donations",
@@ -41166,15 +41166,15 @@
     "ledger_creator_rate_set": "4d0503bef56c52b49c6e4bfa7c0ad03a",
     "ledger_creator_rates_guard": "68e43dcb41c021cd96135e58a13d28b6",
     "ledger_entries_append_only": "505d4775cc4212b3465dada2ac70fd95",
-    "ledger_fx_account_holds": "37f2ceacc15aaf359d4702ab2111c8e4",
+    "ledger_fx_account_holds": "665ba2fb4e318868ebbe52068dcfb6f9",
     "ledger_fx_evidence_state": "eee2027850ad00c0f3235ad664d09bd8",
     "ledger_fx_refund_settle": "2f7177853dde9d9bdb2dd144bc09031c",
-    "ledger_fx_settle": "5a5811daf146783f7966761ba5752b87",
+    "ledger_fx_settle": "4c6cce8235a8b1d6a2138fbd72018fd3",
     "ledger_fx_settle_pending": "b1aa101e03369182b4b9aeb6fb205bb9",
     "ledger_fx_shares_pending_gated": "de0ad97622fb9ae39d739bdbd27a4aab",
     "ledger_fx_shares_settle": "63c70a0a3d86a24e2f1db2d7e6b1723a",
     "ledger_fx_shares_settle_pending": "3d268949ae5441bafcc0d758b53aa945",
-    "ledger_fx_unsettled": "ac607d5d79095b0d9b523fe902ee8bda",
+    "ledger_fx_unsettled": "f7faf11fda24ce64452493daf2f6fb39",
     "ledger_holdback_apply": "cdafa8b677f907cace378198a1e29081",
     "ledger_payout_account_fingerprint": "852476f13dbcbc611656f98d1b0a6dae",
     "ledger_payout_batch_approve": "c6295e9d28597aec472531df94cee1ac",
@@ -41184,7 +41184,7 @@
     "ledger_payout_batch_reject": "8559319fb8fe27abf88ce8b61c9ae365",
     "ledger_payout_config_guard": "88b99029f5247314660830730c2ec317",
     "ledger_payout_export_batch": "e099df8d663badb046ea8ddeea61ae2b",
-    "ledger_payout_figures": "3abca3e824a15ba6b56c96557765fcc8",
+    "ledger_payout_figures": "82cbe2ad1ded506c31c112e54f903e7e",
     "ledger_payout_lock": "fe80fc79d14d4870ad78b721c542ff18",
     "ledger_payout_manifest_build": "ca9131bfb76983790105b40f447054e3",
     "ledger_payout_shadow_build": "c7db2286529273283f3546c158e7d406",

@@ -32,6 +32,10 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   marker some job must have written first; the evidence tables join 0097's payout fence. 0090's blanket exclusion of every
   creator with a foreign donation ends; the line reason fx_unreconciled now means that account hold. The shadow build
   (0075) raises its critical alert for PAY-15 holds only, not for a donation that waits for its settlement.
+* An INR donation paid through STRIPE follows the same rules (Q-115): Stripe pays it out converted, so its INR is not
+  final either. It is withheld and reconciled like a foreign donation, ledger_fx_unsettled (0098) lists it, and
+  ledger_fx_settle answers awaiting_settlement_record. No evidence of a Stripe settlement exists yet, foreign or INR
+  (0098's own CHECKs refuse the record), so none of them can become final before the migration that brings it.
 * The administrators' entry list (0093) accepts the new kind as a filter.
 
 Activation: ledger_fx_shares_switch, 0096's pattern (owner-only writer, append-only, no row = off, no row is inserted).
@@ -100,6 +104,8 @@ HOLDS = "public.ledger_fx_account_holds(uuid)"
 EVIDENCE = "public.ledger_fx_evidence_state(uuid)"
 SETTER = "public.ledger_set_fx_shares(boolean, text, text, text)"
 GATED = "public.ledger_fx_shares_pending_gated(integer)"
+# the donations whose INR is final only with settlement evidence: every foreign one, and every one through Stripe (Q-115)
+CONVERTED = "({0}.currency <> 'INR' OR {0}.provider = 'stripe')"
 POSTER = "hyperchat_ledger_poster"
 
 TABLE_SQL = (f"""
@@ -278,11 +284,11 @@ EVIDENCE_SQL = """
 # ── payouts: withhold the one donation, not the creator ──────────────────────────
 FIGURES_SQL = _once(_replace_fn(_FIGURES.FIGURES_SQL), "min(l.provider) AS provider, max(l.fee_bp) AS fee_bp,\n",
                     "min(l.provider) AS provider, max(l.fee_bp) AS fee_bp,\n"
-                    "                   bool_or(l.currency <> 'INR') AS non_inr,\n")
+                    f"                   bool_or({CONVERTED.format('l')}) AS converted,\n")
 FIGURES_SQL = _once(FIGURES_SQL, "AND (pr.hold IS NOT NULL OR 'F-OPEN' = ANY (pr.flags))) AS held,\n", f"""\
 AND (pr.hold IS NOT NULL OR 'F-OPEN' = ANY (pr.flags)))
-                   -- L-FX-1: a non-INR donation until both shares are at the final rate
-                   OR (d.non_inr AND NOT EXISTS (SELECT 1 FROM {SHARES} fs WHERE fs.donation_id = d.donation_id
+                   -- L-FX-1, Q-115: a converted donation until both shares are at the final rate
+                   OR (d.converted AND NOT EXISTS (SELECT 1 FROM {SHARES} fs WHERE fs.donation_id = d.donation_id
                                                  AND fs.settled_at <= p_as_of)) AS held,
 """)
 
@@ -293,12 +299,19 @@ BUILD_SQL = _once(_replace_fn(_FIGURES.BUILD_SQL), "        IF v_block IS NULL A
                 WHERE x.streamer_id = p_streamer AND (pr.hold IS NOT NULL OR 'F-OPEN' = ANY (pr.flags))) THEN
 """)
 
-# the account-level hold: every foreign donation of the creator whose figures cannot be trusted
+# 0098: an INR donation through Stripe is not out of scope, it waits for its record; and it is listed as unsettled
+RATE_SQL = _once(_replace_fn(_SETTLE.SETTLE_SQL), "        ELSIF g.currency = 'INR' THEN\n",
+                 "        ELSIF g.currency = 'INR' AND g.provider <> 'stripe' THEN  -- Q-115\n")
+UNSETTLED_SQL = _once(_once(_SETTLE.UNSETTLED_SQL, "g.currency <> 'INR'", CONVERTED.format("g")),
+                      "every recognized non-INR donation, Razorpay and Stripe,",
+                      "every recognized non-INR donation and every Stripe one (Q-115),")
+
+# the account-level hold: every converted donation of the creator whose figures cannot be trusted
 HOLDS_SQL = f"""
     CREATE FUNCTION public.ledger_fx_account_holds(p_streamer uuid)
     RETURNS TABLE (o_donation_id uuid, o_since timestamptz, o_detail text)
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-        WITH d AS (  -- what the ledger holds per foreign donation, INR net of refunds and final differences
+        WITH d AS (  -- what the ledger holds per converted donation, INR net of refunds and final differences
             SELECT l.donation_id, max(l.posted_at) AS since, max(l.fee_bp) AS fee_bp, max(l.tds_bp) AS tds_bp,
                    sum(l.amount_minor) FILTER (WHERE l.entry_kind = 'gross_recognized') AS minor,
                    sum(l.amount_inr_paise) FILTER (WHERE l.entry_kind = 'gross_recognized') AS booked,
@@ -312,7 +325,7 @@ HOLDS_SQL = f"""
             FROM public.ledger_entries l
             CROSS JOIN LATERAL (SELECT CASE l.entry_kind WHEN 'component_reversal' THEN -l.amount_inr_paise
                                                          ELSE l.amount_inr_paise END AS inr) v
-            WHERE l.streamer_id = p_streamer AND l.currency <> 'INR'
+            WHERE l.streamer_id = p_streamer AND {CONVERTED.format('l')}
             GROUP BY l.donation_id),
         x AS (
             SELECT d.*, (COALESCE(f.final_gross_inr_paise, d.booked)
@@ -668,6 +681,7 @@ def upgrade() -> None:
         op.execute(f"ALTER TABLE public.ledger_entries ADD CONSTRAINT {name} CHECK ({after})")
     _accrual_check(_APPLIED.format("<=") + " AND applied_bp > 0")
     for sql in (POST_SQL, POST_STRIPE_SQL, STATE_SQL, COMMISSION_SQL, MARGIN_SQL, EVIDENCE_SQL, FIGURES_SQL, BUILD_SQL, HOLDS_SQL,
+                RATE_SQL, UNSETTLED_SQL,
                 BLOCKS_SQL, CLOSE_SQL, SUMMARY_SQL, ENTRIES_SQL, APPLY_SQL, REFUND_SQL, PENDING_SQL, SETTER_SQL,
                 GATED_SQL):  # a replaced function keeps its owner and grants
         op.execute(sql)
@@ -689,7 +703,7 @@ def downgrade() -> None:
     """)
     op.execute(f"DROP FUNCTION {GATED}, {SETTER}, {PENDING}, {REFUND}, {APPLY}")
     for sql in (_LEDGER.POST_SQL, _STRIPE.POST_SQL, _SEAMS.STATE_SQL, _COMMISSION.POST_SQL, _MARGINS.MARGIN_VIEW_SQL,
-                _FIGURES.FIGURES_SQL, _FIGURES.BUILD_SQL, _BLOCKS.IN_FORCE_SQL, _EXPORT.CLOSE_SQL,
+                _FIGURES.FIGURES_SQL, _FIGURES.BUILD_SQL, _SETTLE.SETTLE_SQL, _SETTLE.UNSETTLED_SQL, _BLOCKS.IN_FORCE_SQL, _EXPORT.CLOSE_SQL,
                 _SUMMARY.SUMMARY_SQL, _READS.ENTRIES_SQL):
         op.execute(_replace_fn(sql))
     op.execute(f"DROP FUNCTION {HOLDS}, {EVIDENCE}")

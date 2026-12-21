@@ -669,6 +669,99 @@ def test_a_stripe_donation_waits_for_its_record_and_its_poster_carries_the_same_
     assert blocks[0] == blocks[1]
 
 
+# ── Q-115: an INR donation paid through Stripe ───────────────────────────────────
+
+def _stripe_payable(conn) -> None:
+    """TEST-ONLY, rolled back: Stripe is not payable today (0075's rule), which would hide the withholding."""
+    conn.execute("INSERT INTO public.ledger_payout_rules (provider, payable, requires_funds_control, holdback_days, "
+                 "reserve_bp, reserve_days, effective_from, reason) VALUES ('stripe', true, false, 0, 0, 0, clock_timestamp(), 'test: Stripe payable')")
+
+
+FIGURES_NOW = "SELECT o_eligible_net, o_held FROM public.ledger_payout_figures(%s, clock_timestamp())"
+
+
+def test_an_inr_donation_through_stripe_waits_for_settlement_evidence_as_a_foreign_one_does():
+    """No evidence: it alone is withheld and listed as unsettled; the creator's Razorpay money is paid as before."""
+    sid = _creator()
+    own, _ = _paid(sid)
+    assert _post(own) == "recognized"
+    did = _stripe_paid(sid, "100", "INR")
+    assert _spost(did) == "recognized"
+    booked = _net(did)
+    assert _final(did) == _settle(did) == "awaiting_settlement_record"
+    assert _final(own) == "out_of_scope"  # an INR donation through Razorpay is not converted
+    assert _net(did) == booked and _marker(did) is None and _record(did) is None
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        assert conn.execute("SELECT o_donation_id::text FROM public.ledger_fx_unsettled(%s, now())",
+                            (sid,)).fetchall() == [(did,)]
+        assert conn.execute("SELECT count(*) FROM public.ledger_fx_account_holds(%s)", (sid,)).fetchone()[0] == 0
+        _stripe_payable(conn)
+        assert conn.execute(FIGURES_NOW, (sid,)).fetchone() == (8900, 8900)
+    with fixture_db() as conn, pytest.raises(psycopg.errors.CheckViolation):  # and nothing can record a rate yet
+        conn.execute("INSERT INTO public.ledger_fx_settlements (donation_id, streamer_id, provider, currency, "
+                     "amount_minor, provisional_inr_paise, provisional_rate, settled_inr_paise, actual_rate, "
+                     "difference_paise, gross_entry_id, evidence_kind, evidence_line_id, evidence_match_id, evidence_ref) "
+                     "SELECT donation_id, streamer_id, 'stripe', 'INR', 10000, 10000, 1, 9710, 0.971, -290, id, "
+                     "'razorpay_settlement_line', 1, 1, 'x' FROM public.ledger_entries WHERE donation_id = %s AND "
+                     "entry_kind = 'gross_recognized'", (did,))
+
+
+@pytest.mark.parametrize("settled", [9710, 10340, 10000])  # INR 100.00 -> foreign currency -> INR 97.10, 103.40, 100.00
+def test_the_shares_of_an_inr_donation_through_stripe_follow_what_arrived(importer, settled):  # noqa: F811
+    """STAND-IN evidence, always rolled back: no real Stripe evidence exists yet (P-14). An imported line plays its part,
+    0098's two CHECKs are off and its rate step is stubbed; everything after the rate is the real code."""
+    sid = _creator()
+    did = _stripe_paid(sid, "100", "INR")
+    assert _spost(did) == "recognized"
+    _settled_line(importer, "pay_" + secrets.token_hex(7), settled, fee=300, tax=54)  # a cost, never deducted from a share
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        def one(sql, *params):
+            return conn.execute(sql, params).fetchone()
+
+        def net() -> dict:
+            return dict(conn.execute(
+                "SELECT component, sum(CASE WHEN entry_kind = 'component_reversal' THEN -amount_inr_paise ELSE "
+                "amount_inr_paise END)::bigint FROM public.ledger_entries WHERE donation_id = %s AND component <> 'fx' "
+                "GROUP BY component", (did,)).fetchall())
+
+        line = one("SELECT max(id) FROM public.ledger_settlement_lines WHERE gross_minor = %s", settled)[0]
+        entry = one("SELECT id FROM public.ledger_entries WHERE donation_id = %s AND entry_kind = 'gross_recognized'", did)[0]
+        match = one("INSERT INTO public.ledger_settlement_matches (line_id, donation_id, ledger_entry_id, class) VALUES "
+                    "(%s, %s, %s, 'fx_difference') RETURNING id", line, did, entry)[0]
+        for name, in conn.execute("SELECT conname FROM pg_constraint WHERE conrelid = 'public.ledger_fx_settlements'"
+                                  "::regclass AND contype = 'c' AND pg_get_constraintdef(oid) ~ 'INR|razorpay''::text[)]'").fetchall():
+            conn.execute(f"ALTER TABLE public.ledger_fx_settlements DROP CONSTRAINT {name}")
+        conn.execute("INSERT INTO public.ledger_fx_settlements (donation_id, streamer_id, provider, currency, amount_minor, "
+                     "provisional_inr_paise, provisional_rate, settled_inr_paise, actual_rate, difference_paise, "
+                     "gross_entry_id, evidence_kind, evidence_line_id, evidence_match_id, evidence_ref) VALUES (%s, %s, "
+                     "'stripe', 'INR', 10000, 10000, 1, %s, %s, %s, %s, 'razorpay_settlement_line', %s, %s, 'stand-in')",
+                     (did, sid, settled, Decimal(settled) / GROSS, settled - GROSS, entry, line, match))
+        conn.execute("CREATE OR REPLACE FUNCTION public.ledger_fx_settle(p_donation uuid) RETURNS text LANGUAGE sql "
+                     "SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT 'already_settled'::text $$")
+        _stripe_payable(conn)
+        assert one(FIGURES_NOW, sid) == (0, 8900)  # the evidence alone pays nothing
+
+        assert one(FINAL, did)[0] == "final"
+        assert net() == _shares(settled)  # the approved fee on what arrived, no cost taken from it
+        assert [one(FINAL, did)[0] for _ in range(3)] == ["already_final"] * 3 and net() == _shares(settled)
+        assert one(FIGURES_NOW, sid) == (_shares(settled)["creator"], 0)
+
+        for before, reversed_minor in ((0, 4000), (4000, GROSS)):  # a partial refund, then the rest: pro rata on what arrived, then zero
+            conn.execute("INSERT INTO public.donation_credit_events (donation_id, streamer_id, donator_name_lower, cause, "
+                         "payment_status, moderation_status, credited_before, credited_after, delta_inr, delta_count, "
+                         "actor, reversed_before_paise, reversed_after_paise) VALUES (%s, %s, 'fan', 'evaluation', "
+                         "'success', 'approved', 0, 0, 0, 0, 'stand-in', %s, %s)",
+                         (did, sid, before, reversed_minor))  # PAY-15's figure, all the poster reads
+            assert one("SELECT public.ledger_post_stripe_donation(%s)", did)[0] == "reversed"
+            assert {k: v for k, v in net().items() if v} == {
+                k: v for k, v in _shares(_left(settled, reversed_minor)).items() if v}
+            assert one("SELECT count(*) FROM public.ledger_fx_account_holds(%s)", sid)[0] == 0
+        # what the donor paid is untouched: the dashboard and the history read it from the donation
+        assert one("SELECT amount, currency, amount_inr FROM public.donations WHERE id = %s", did) == (
+            Decimal("100.00"), "INR", Decimal("100.00"))
+    assert _marker(did) is None and _final(did) == "awaiting_settlement_record"  # nothing of it stayed
+
+
 # ── least privilege ─────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("role", ROLES)

@@ -751,12 +751,17 @@ Shadow only: nothing here pays or settles (P-8).
     disagrees or was withdrawn, or its booked shares are not the approved split of what is left. That is read live at the
     batch close, approval, manifest, export and re-delivery, and it ends only when evidence, record and shares agree
     again. Disputes, pending refunds, holds and reserves act as before.
+  - *INR donations through Stripe (owner Q-115):* Stripe pays them out converted, so they follow the rules above like a
+    foreign donation: withheld, listed by `ledger_fx_unsettled`, and `awaiting_settlement_record` from
+    `ledger_fx_settle`. No Stripe settlement evidence can be recorded yet, so no Stripe donation can become final before the
+    migration that brings it. The donation itself, and so the dashboard and history, keeps what the donor paid.
+    Settlement evidence never releases a payout by itself.
   - *Activation:* `hyperchat_ledger_poster` may run `ledger_fx_shares_pending_gated(max)` only: 0098's walker, then this
     one. It answers `{"disabled": 0}` until the owner runs `ledger_set_fx_shares(true, operator, approval reference,
     reason)`. No program calls it yet.
 - **L-FX-1:** `ledger_fx_unsettled(streamer, as_of)` (owner-only) lists the provisional conversions that no settlement
-  record explains yet: since 0098, every recognized non-INR donation on either gateway without a record (a bare fx
-  entry explains nothing). They block those donations' payouts: `ledger_payout_figures` does so since 0122, by the final-share
+  record explains yet: since 0098, every recognized non-INR donation on either gateway, and since 0122 every
+  Stripe donation, without a record (a bare fx entry explains nothing). They block those donations' payouts: `ledger_payout_figures` does so since 0122, by the final-share
   record itself. 0083 does not touch 0075; its Stripe rule stays non-payable.
 - **Checker:** `app.ledger.check` L7 requires one matching FX record per non-INR Stripe recognition.
 

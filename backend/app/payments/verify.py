@@ -2818,7 +2818,8 @@ HEAD_DELTAS = {
         "evidenced rate, and HyperChat's own fx_refund_difference. Both posters reverse later refunds at that rate; the "
         "seam and the commission poster (now capped by the recorded ceiling) read it; the payout figures withhold the "
         "foreign donation that is not final; payout_blocks_in_force holds the whole account while a foreign donation is "
-        "not reconciled, and the batch close excludes a creator for that instead of for any foreign donation. The shadow build "
+        "not reconciled, and the batch close excludes a creator for that instead of for any foreign donation. An INR donation "
+        "paid through Stripe counts as foreign in all of it (Q-115; 0098's settle and list too). The shadow build "
         "alerts for PAY-15 holds only. 0097's "
         "payout fence joins the four tables they read. Same signatures, owners and ACLs.",
         functions={"ledger_fx_shares_settle": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
@@ -2833,15 +2834,17 @@ HEAD_DELTAS = {
               "ledger_fx_shares_settle_pending": "3d268949ae5441bafcc0d758b53aa945",
               "ledger_fx_refund_settle": "2f7177853dde9d9bdb2dd144bc09031c",
               "ledger_fx_evidence_state": "eee2027850ad00c0f3235ad664d09bd8",
-              "ledger_fx_account_holds": "37f2ceacc15aaf359d4702ab2111c8e4",
+              "ledger_fx_account_holds": "665ba2fb4e318868ebbe52068dcfb6f9",
               "ledger_set_fx_shares": "16dbd5eecc4af1b173e21ced7d53e1e9",
               "ledger_fx_shares_pending_gated": "de0ad97622fb9ae39d739bdbd27a4aab",
               "ledger_post_donation": "46e58a110844d70cda54e1fd2bdb282a",  # from here on: replaced bodies
               "ledger_post_stripe_donation": "46764557ca71d2bc326652aad4ca4b63",
               "ledger_reversal_state": "e5553f2cdaa62f0d0eba9188670fb91b",
               "agency_commission_post": "6a43b3ee5bb6c6ec47a3a1b0316c02d8",
-              "ledger_payout_figures": "3abca3e824a15ba6b56c96557765fcc8",
+              "ledger_payout_figures": "82cbe2ad1ded506c31c112e54f903e7e",
               "ledger_payout_shadow_build": "c7db2286529273283f3546c158e7d406",
+              "ledger_fx_settle": "4c6cce8235a8b1d6a2138fbd72018fd3",
+              "ledger_fx_unsettled": "f7faf11fda24ce64452493daf2f6fb39",
               "payout_blocks_in_force": "bc2f19fef1a4bc62510320f33201ccc5",
               "ledger_payout_batch_close": "bc9be829744512186617b8b609d164f2"},
         triggers={**{(t, f"{t}_{suffix}"): spec
