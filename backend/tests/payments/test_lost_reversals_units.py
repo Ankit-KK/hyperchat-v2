@@ -207,6 +207,11 @@ def test_a_dispute_needs_the_same_deduction_from_the_monitor():
     for deducted, standing in ((10000, "to_record"), (0, "waiting"), (None, "waiting")):
         r = reviewed([], (), listed("disp_A", "lost", 10000, "dispute", phase="chargeback", deducted=deducted), dispute)
         assert r["evidence"]["items"][0]["standing"] == standing
+    for signed, standing in ((10000, "recorded"), (5000, "to_record"), (0, "to_record"), (None, "to_record")):
+        r = reviewed([], [current_row("disp_A", "lost", 10000, kind="dispute", phase="chargeback",
+                                      amount_deducted_paise=signed)],
+                     listed("disp_A", "lost", 10000, "dispute", phase="chargeback", deducted=10000), dispute)
+        assert r["evidence"]["items"][0]["standing"] == standing and r["ledger"]["reversed_after"] == 10000
     assert lr._disputes([current_row("rfnd_A", "processed")], listed("disp_B", "open", kind="dispute")) == ["disp_B"]
 
 

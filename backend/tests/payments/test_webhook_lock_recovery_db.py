@@ -81,11 +81,11 @@ class Razorpay:
                                           payment_id=o.pid, order_id=o.session, amount=amount, created_at=self.at(),
                                           payment={"amount": PAID, "amount_refunded": total or amount}))
 
-    def dispute(self, o, ref: str, status: str = "lost"):
+    def dispute(self, o, ref: str, status: str = "lost", deducted: int | None = PAID):
         return self._event(integrity_body({"open": "payment.dispute.created"}.get(status, f"payment.dispute.{status}"),
                                           ref=ref, payment_id=o.pid, order_id=o.session, amount=PAID,
                                           created_at=self.at(),
-                                          amount_deducted=PAID if status == "lost" else 0))
+                                          amount_deducted=deducted if status == "lost" else 0))
 
     @staticmethod
     def at() -> int:
@@ -165,9 +165,9 @@ class Stripe:
         return self._event("refund.failed" if status == "failed" else "refund.updated", st_reversals.refund(
             o.pid, ref, {"processed": "succeeded"}.get(status, status), amount))
 
-    def dispute(self, o, ref: str, status: str = "lost"):
+    def dispute(self, o, ref: str, status: str = "lost", bt=None):
         return self._event("charge.dispute.created" if status == "open" else "charge.dispute.closed",
-                           st_reversals.dispute(o.pid, ref, {"open": "needs_response"}.get(status, status)))
+                           st_reversals.dispute(o.pid, ref, {"open": "needs_response"}.get(status, status), bt=bt))
 
     def ref(self, kind: str) -> str:
         return st_reversals.ref({"refund": "re_", "dispute": "du_"}[kind])
@@ -797,6 +797,42 @@ def test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded(provid
     corrected(p, o, kind)
     assert not p.monitor(o, **listed)["error"] and "reconciler_unmatched" not in reasons(o)
     assert _entries(o.did) == entries
+
+
+@pytest.mark.parametrize("signed", [PAID // 2, None], ids=["another", "none"])
+def test_a_lost_dispute_whose_signed_deduction_is_not_the_providers_blocks_and_can_be_recorded(razorpay_only, owner, signed):
+    """S2's F1: the signed event says another deduction than Razorpay now shows, or none. The ledger took too little from
+    the creator, or nothing: the payout is blocked, it is alerted, and the owner's record puts it right."""
+    p = razorpay_only
+    o, ref = paid(p), p.ref("dispute")
+    redeliver(p, p.dispute(o, ref, deducted=signed), "integrity_recorded")
+    post_twice(p, o)
+    assert in_ledger(o) == PAID - (signed or 0) and "reconciler_unmatched" not in reasons(o)
+    listed = {"disputes": [(o, ref, "lost")]}  # Razorpay: all of it was deducted
+    for _ in range(2):
+        assert p.monitor(o, **listed)["reconciler_error"] is None
+    assert "reconciler_unmatched" in reasons(o)
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
+    me = owner(p)
+    me.provider.objects = p.objects(o, **listed)
+    assert [i["standing"] for i in me.review(o.did).json()["evidence"]["items"]] == ["to_record"]
+    r = me.record(o.did)
+    assert (r.status_code, r.json()["recorded"]) == (200, 1), r.text
+    o.held = 0
+    corrected(p, o, "dispute")
+    assert not {"reconciler_unmatched", "accounting_hold"} & set(reasons(o))
+    assert p.monitor(o, **listed)["reconciler_error"] is None and "reconciler_unmatched" not in reasons(o)
+
+
+def test_a_stripe_dispute_whose_signed_withdrawal_is_missing_is_found_and_an_unknown_listing_says_nothing(stripe_only):
+    p = stripe_only
+    o, ref = paid(p), p.ref("dispute")
+    redeliver(p, p.dispute(o, ref, bt=[]), "integrity_recorded")  # signed: nothing withdrawn
+    p.monitor(o, disputes=[(o, ref, "lost")])  # Stripe: withdrawn
+    assert "reconciler_unmatched" in reasons(o)
+    with fixture_db() as conn:  # as last listed before 9023, whose rows have no deduction
+        conn.execute("UPDATE public.stripe_reconciler_last_seen SET deducted = NULL WHERE provider_ref = %s", (ref,))
+    assert "reconciler_unmatched" not in reasons(o) and "accounting_hold" in reasons(o)
 
 
 # ── the operator procedure (docs/operations/lost-payment-webhooks.md) ─────────────────────────────────────────────

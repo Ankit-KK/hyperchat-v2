@@ -13,8 +13,9 @@ creation time and a refund can change later. payment_razorpay_reconciler_record 
 * stripe_reconciler_findings, _last_seen and _resolutions serve both providers (the names stay). Their id rules also
   accept Razorpay's; a finding gains provider, phase, account and live/test mode, last_seen gains phase.
 * A listed object agrees when the current signed evidence of its id (payment_integrity_current, not conflicting) has
-  the same status, phase, currency and EXACTLY the same amount. Anything else is a finding, also a status Razorpay
-  invents later (the evidence tables cannot hold it).
+  the same status, phase, currency, EXACTLY the same amount and, for a dispute, the same deduction (none is not 0: the
+  deduction is what a lost dispute takes from the creator). Anything else is a finding, also a status Razorpay invents
+  later (the evidence tables cannot hold it).
 * A finding stands while it has no owner resolution, it is still what Razorpay showed last, and the current evidence
   neither agrees nor was created by Razorpay after that listing. The last part is needed because older objects are
   listed once a day only: a later signed event would otherwise look like a difference until the next listing. It uses
@@ -24,8 +25,8 @@ creation time and a refund can change later. payment_razorpay_reconciler_record 
   Razorpay PAYOUT gate (reconciler_gap), never Razorpay checkout.
 Changed, with the rest of each body as before: payment_payout_block_rows (reconciler_unmatched also for a Razorpay
 donation), payment_payout_gate (reconciler_gap for Razorpay) and payment_reconciler_record (Stripe: alerts its own
-provider's findings only, and stores the key's mode and a dispute's deduction). None of these writes evidence, a
-donation or a ledger row.
+provider's findings only, stores the key's mode and a dispute's deduction, and compares that deduction too). None of
+these writes evidence, a donation or a ledger row.
 
 Q92-G5, the owner's record (design sections 2, 3 and 5):
 * payment_owner_reversal_records: append-only, written only by payment_owner_reversal_record. "At time T the provider's
@@ -112,10 +113,11 @@ STRIPE_REF, PI_PATTERN = _M71.STRIPE_REF, _M71.PI_PATTERN
 V2_RAZORPAY_PAID = _M84.V2_PAID + " AND d.payment_provider = 'razorpay'"
 
 
-def _rz_state(c: str, kind: str, ref: str, status: str, phase: str, amount: str, currency: str) -> str:
+def _rz_state(c: str, kind: str, ref: str, status: str, phase: str, amount: str, currency: str, deducted: str) -> str:
     """Current evidence row `c` is exactly this Razorpay state."""
     return (f"{c}.provider_ref = {ref} AND {c}.kind = {kind} AND NOT {c}.conflicting AND {c}.status = {status} "
-            f"AND {c}.phase IS NOT DISTINCT FROM {phase} AND {c}.currency = {currency} AND {c}.amount_paise = {amount}")
+            f"AND {c}.phase IS NOT DISTINCT FROM {phase} AND {c}.currency = {currency} AND {c}.amount_paise = {amount} "
+            f"AND {c}.amount_deducted_paise IS NOT DISTINCT FROM {deducted}")  # a refund has none on either side
 
 
 def _released(f: str) -> str:
@@ -125,9 +127,21 @@ def _released(f: str) -> str:
                    OR EXISTS (SELECT 1 FROM public.{LAST_SEEN} sl WHERE sl.provider_ref = {f}.provider_ref))"""
 
 
+def _listed_deducted(f: str) -> str:
+    """The deduction the provider's latest listing showed for finding `f`'s id."""
+    return f"(SELECT sd.deducted FROM public.{LAST_SEEN} sd WHERE sd.provider_ref = {f}.provider_ref)"
+
+
+def _same_deduction(agrees: str, listed: str) -> str:
+    """0128's rule, and the listed deduction. None listed says nothing: a dispute last listed before this revision has
+    none stored, and Stripe lists nothing older than 180 days again."""
+    return _once(agrees, "AND NOT c.conflicting", "AND NOT c.conflicting\n                    AND c.amount_deducted_paise "
+                 f"IS NOT DISTINCT FROM coalesce({listed}, c.amount_deducted_paise)")
+
+
 def _stripe_unmatched(f: str) -> str:
-    """0128's rule with that change."""
-    return _once(_M128._unmatched(f),
+    """0128's rule with those two changes."""
+    return _once(_same_deduction(_M128._unmatched(f), _listed_deducted(f)),
                  f"NOT EXISTS (SELECT 1 FROM public.stripe_reconciler_resolutions sr WHERE sr.finding_id = {f}.id)",
                  _released(f))
 
@@ -135,7 +149,7 @@ def _stripe_unmatched(f: str) -> str:
 def _rz_unmatched(f: str) -> str:
     """Razorpay finding `f` stands (the module docstring's rule). Its ids belong to Razorpay alone (0071's checks)."""
     same = _rz_state("c", f"{f}.kind", f"{f}.provider_ref", f"{f}.provider_status", f"{f}.phase", f"{f}.amount",
-                     f"{f}.currency")
+                     f"{f}.currency", _listed_deducted(f))
     return f"""{_released(f)}
                   AND NOT EXISTS (SELECT 1 FROM public.{LAST_SEEN} ls
                                   WHERE ls.provider_ref = {f}.provider_ref
@@ -163,6 +177,8 @@ RECORD_NEW = _once(RECORD_NEW, """(provider_ref, kind, provider_payment_id, prov
         ON CONFLICT (provider_ref) DO UPDATE SET provider_status = EXCLUDED.provider_status,
             mode = EXCLUDED.mode, deducted = EXCLUDED.deducted,
 """)
+_LISTED_AGREES = _M128._agrees("v_kind", "v_ref", "v_status", "v_amount", "v_currency")
+RECORD_NEW = _once(RECORD_NEW, _LISTED_AGREES, _same_deduction(_LISTED_AGREES, "(e ->> 'deducted')::bigint"))
 RECORD_NEW = _once(RECORD_NEW, _M128._unmatched("f"), _stripe_unmatched("f"))
 RECORD_NEW = _once(RECORD_NEW, "WHERE f.first_seen_at < v_last AND", "WHERE f.provider = 'stripe' AND f.first_seen_at < v_last AND")
 BLOCK_ROWS_BEFORE = _M128.BLOCK_ROWS_NEW
@@ -290,7 +306,7 @@ BEGIN
             seen_at = now();
         -- a listed state the current evidence is in is no finding (a finding is never evidence)
         IF NOT EXISTS (SELECT 1 FROM public.payment_integrity_current c
-                       WHERE {_rz_state("c", "v_kind", "v_ref", "v_status", "v_phase", "v_amount", "v_currency")}) THEN
+                       WHERE {_rz_state("c", "v_kind", "v_ref", "v_status", "v_phase", "v_amount", "v_currency", "v_deducted")}) THEN
             INSERT INTO public.{FINDINGS} (provider, kind, provider_ref, provider_payment_id, provider_status, phase,
                                            amount, currency, account, mode)
             VALUES ('razorpay', v_kind, v_ref, v_payment, v_status, v_phase, v_amount, v_currency,
@@ -551,7 +567,8 @@ BEGIN
         ELSIF NOT EXISTS (SELECT 1 FROM public.payment_integrity_current c
                           WHERE c.provider_ref = v_ref AND c.kind = v_kind AND c.provider_payment_id = d.payment
                             AND NOT c.conflicting AND c.phase IS NOT DISTINCT FROM v_phase AND c.status = v_status
-                            AND c.amount_paise = v_amount AND c.currency = x ->> 'currency') THEN
+                            AND c.amount_paise = v_amount AND c.currency = x ->> 'currency'
+                            AND c.amount_deducted_paise IS NOT DISTINCT FROM v_deducted) THEN
             o_result := 'finding_missing'; RETURN;  -- the monitor has not listed this state yet: after its next run
         END IF;
     END LOOP;

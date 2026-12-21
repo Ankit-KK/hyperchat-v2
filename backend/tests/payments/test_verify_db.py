@@ -3594,12 +3594,12 @@ def test_i20_follows_the_razorpay_reconciler_rule(vdb):
     vdb.go("active", "apply")
     sid = vdb.creator()
 
-    def list_state(ref, pid, status, amount=2500, phase=None):
+    def list_state(ref, pid, status, amount=2500, phase=None, **over):
         with vdb.owner() as c:
             c.execute("SELECT public.payment_razorpay_reconciler_record(%s::jsonb, NULL, NULL, NULL)", (json.dumps([
                 {"kind": "dispute" if ref.startswith("disp_") else "refund", "provider_ref": ref, "payment_id": pid,
                  "status": status, "phase": phase, "amount": amount, "currency": "INR", "account": "primary",
-                 "mode": "test"}]),))
+                 "mode": "test", **over}]),))
     want, earlier = {}, int(time.time()) - 3600 - 1_800_000_000  # Razorpay's time of the event, against this listing
     for name, evidence, listed, blocks in (("missing", None, ("processed", 2500), True),
                                            ("amount", "processed", ("processed", 2400), True),
@@ -3616,6 +3616,12 @@ def test_i20_follows_the_razorpay_reconciler_rule(vdb):
     vdb.evidence(did, pid, "dispute", ref, "open", at=earlier)
     list_state(ref, pid, "open", 10000, "arbitration")
     want[did] = True
+    for signed, listed, blocks in ((5000, 10000, True), (None, 10000, True), (5000, None, True), (5000, 5000, False)):
+        did, pid = vdb.donation(sid)  # a lost dispute: the deduction is what it takes from the creator
+        ref = "disp_" + secrets.token_hex(6)
+        vdb.evidence(did, pid, "dispute", ref, "lost", deducted=signed, at=earlier)
+        list_state(ref, pid, "lost", 10000, "chargeback", deducted=listed)
+        want[did] = blocks
     with vdb.owner() as c:
         got = {r[0] for r in c.execute("SELECT donation_id::text FROM public.payment_payout_blocks WHERE donation_id = "
                                        "ANY (%s::uuid[]) AND reason = 'reconciler_unmatched'", (list(want),)).fetchall()}

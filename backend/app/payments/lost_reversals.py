@@ -211,8 +211,9 @@ def review(evidence: dict, donation: dict, current: list, seen: dict, state: dic
         else:
             phase, status = i["phase"], i["status"]
         row, listed = now.get(i["provider_ref"]), seen.get(i["provider_ref"])
-        if row and not row["conflicting"] and (row["phase"], row["status"], row["amount_paise"], row["currency"]) == (
-                phase, status, i["amount"], i["currency"]):
+        if row and not row["conflicting"] and (row["phase"], row["status"], row["amount_paise"], row["currency"],
+                                               row["amount_deducted_paise"]) == (
+                phase, status, i["amount"], i["currency"], i["deducted"]):
             standing = "recorded"
         elif status and listed and all(listed[a] == i[b] for a, b in (
                 ("provider_status", "status"), ("phase", "phase"), ("amount", "amount"), ("currency", "currency"),

@@ -131,6 +131,10 @@ These hold only once 0128 is merged and deployed; until then the gap stands on e
 
 - **Q92-G4: a lost Razorpay refund or dispute was seen by nothing.** Now the monitor finds, blocks and alerts it. Tests:
   `test_a_refund_or_dispute_that_is_never_redelivered_is_found` and the Razorpay tests after it.
+  A dispute's deduction is compared too, for both providers: a signed loss with another deduction than the provider
+  shows now, or with none, is a finding, and the owner can record the provider's. A Stripe dispute last listed before
+  9023 has no stored deduction and is not compared on it. Test:
+  `test_a_lost_dispute_whose_signed_deduction_is_not_the_providers_blocks_and_can_be_recorded`.
 - **Q92-G5: a refund or dispute that can no longer be resent could not be recorded,** for either provider, and the owner's
   release of a Stripe finding opened the payout with the ledger still at the full amount. Now section 3. Tests:
   `test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded`,

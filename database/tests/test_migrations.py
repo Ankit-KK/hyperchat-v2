@@ -8957,14 +8957,14 @@ def test_0128_round_trip_restores_0088_and_the_downgrade_refuses_while_a_listing
 _G4_PINS_BEFORE = {**_G6_PINS_0128, "payment_payout_gate": "af11c166bb52a129b42396a87b7064eb",
                    "payment_reversal_monitor": "9d9e84d6585e248f7da05dd7f3bf9cdd",
                    "payment_stripe_coverage": "57840401b6da46409aaa81b7f96f7da7"}
-_G4_PINS = {"payment_reconciler_record": "263f3aaa971ec35f77b5b9d02db8c3a8",
-            "payment_payout_block_rows": "970b36a821f88fbb8c02b265b1954969",
+_G4_PINS = {"payment_reconciler_record": "a32f6046b25a2d5d578ad705f90b49b9",
+            "payment_payout_block_rows": "61a05ad6e49d129c86160d05cbac641c",
             "payment_payout_gate": "91229a0eea7510c721508bc721e3adf2",
             "payment_reversal_monitor": "cf33cf6827e6212a1737edc9cac7646f",
             "payment_stripe_coverage": "fd80512d5daab8ac7b8c974477448b36",
-            "payment_owner_reversal_record": "da07143eb145681e2f6d30b517b22564",
+            "payment_owner_reversal_record": "110fb790731987a2a9eff64c471fad69",
             "payment_razorpay_coverage": "f95ce4312cde8022b323129754fc6383",
-            "payment_razorpay_reconciler_record": "db5de0fb235c7bcf520d3e25237bcd10"}
+            "payment_razorpay_reconciler_record": "7d6f32acaa7c1d01b6bad4b15c417215"}
 
 
 def _g4_state() -> tuple:

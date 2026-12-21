@@ -277,7 +277,7 @@ RECONCILER_FINDINGS = ("SELECT f.kind, f.provider_ref, f.provider_payment_id, f.
                        "FROM public.stripe_reconciler_findings f ORDER BY f.id")
 # 0128 (Q92-G6): what Stripe showed at its latest listing of each refund and dispute
 RECONCILER_LAST_SEEN = ("SELECT s.provider_ref, s.provider_status, s.amount, s.currency, "
-                        "to_jsonb(s) ->> 'phase' AS phase, s.seen_at "
+                        "to_jsonb(s) ->> 'phase' AS phase, (to_jsonb(s) ->> 'deducted')::bigint AS deducted, s.seen_at "
                         "FROM public.stripe_reconciler_last_seen s ORDER BY s.provider_ref")
 ADOPTION_GAPS = ("SELECT p.webhook_event_id::text AS webhook_event_id, p.provider_payment_id, d.id::text AS donation_id "
                  "FROM public.payment_integrity_pending p JOIN public.donations d "
@@ -2943,14 +2943,14 @@ HEAD_DELTAS = {
             "payment_owner_reversal_record": _fn(
                 "p_donation uuid, p_evidence jsonb, p_shown_at timestamp with time zone, p_digest text, p_reason text, "
                 "OUT o_result text, OUT o_recorded integer", "record", "plpgsql", _SPT_ONLY)},
-        pins={"payment_reconciler_record": "263f3aaa971ec35f77b5b9d02db8c3a8",  # md5(prosrc), computed from 9023
-              "payment_payout_block_rows": "970b36a821f88fbb8c02b265b1954969",
+        pins={"payment_reconciler_record": "a32f6046b25a2d5d578ad705f90b49b9",  # md5(prosrc), computed from 9023
+              "payment_payout_block_rows": "61a05ad6e49d129c86160d05cbac641c",
               "payment_reversal_monitor": "cf33cf6827e6212a1737edc9cac7646f",
               "payment_stripe_coverage": "fd80512d5daab8ac7b8c974477448b36",
-              "payment_owner_reversal_record": "da07143eb145681e2f6d30b517b22564",
+              "payment_owner_reversal_record": "110fb790731987a2a9eff64c471fad69",
               "payment_payout_gate": "91229a0eea7510c721508bc721e3adf2",
               "payment_razorpay_coverage": "f95ce4312cde8022b323129754fc6383",
-              "payment_razorpay_reconciler_record": "db5de0fb235c7bcf520d3e25237bcd10"},
+              "payment_razorpay_reconciler_record": "7d6f32acaa7c1d01b6bad4b15c417215"},
         definers=frozenset({"payment_razorpay_coverage", "payment_razorpay_reconciler_record",
                             "payment_owner_reversal_record"}),
         fn_acls={"payment_razorpay_coverage": frozenset({"hyperchat_paymonitor", "hyperchat_readonly"}),
@@ -3870,10 +3870,11 @@ class Verifier:
             now = max(self.budget.each(events), key=_rank_key)
             top = _rank_key(now)[:2]
             clash = held or _conflicting(e for e in self.budget.each(events) if _rank_key(e)[:2] == top)
+            seen = last_seen.get(f["provider_ref"])
+            listed_deduction = seen["deducted"] if seen else None  # 9023's column; NULL before it
             if not stripe:  # 9023 (_rz_unmatched): exactly the listed state, or an event Razorpay made after the listing
-                seen = last_seen.get(f["provider_ref"])
                 return not clash and (
-                    all(now[k] == f[w] for k, w in (("kind", "kind"), ("status", "provider_status"), ("phase", "phase"),
+                    now["amount_deducted_paise"] == listed_deduction and all(now[k] == f[w] for k, w in (("kind", "kind"), ("status", "provider_status"), ("phase", "phase"),
                                                     ("amount_paise", "amount"), ("currency", "currency")))
                     or bool(seen and now["provider_event_at"] and now["provider_event_at"] > seen["seen_at"]))
             listed = ((None, stripe_integrity.REFUND_STATUS.get(f["provider_status"])) if f["kind"] == "refund"
@@ -3881,6 +3882,7 @@ class Verifier:
             return (listed[1] is not None and (now["kind"], now["phase"], now["status"]) == (f["kind"], *listed)
                     and now["currency"] == f["currency"] and now["amount_paise"] is not None
                     and now["amount_paise"] >= f["amount"]
+                    and listed_deduction in (None, now["amount_deducted_paise"])  # 9023 (_same_deduction)
                     and not clash)
 
         def stands(f):
