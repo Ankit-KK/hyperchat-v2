@@ -2810,8 +2810,9 @@ HEAD_DELTAS = {
                              "and the import ledger, two definer functions that purge expired links; "
                              "no payment object, role or grant on one changes"),
     "0121": no_payment_delta("a creator can see their own OBS link again (Q-42): obs_tokens gains a sealed copy and the "
-                             "database it was made in, obs_link_reveals (append-only) records who was shown one, and a "
-                             "trigger on streamers clears the sealed copies on an owner change. No PAY-15 payment "
+                             "database it was made in, obs_link_reveals (append-only) records who was shown one, "
+                             "obs_link_restore_checks which database's links were verified, and a trigger on "
+                             "streamers ends every link on an owner change. No PAY-15 payment "
                              "object, role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
