@@ -3882,7 +3882,8 @@ class Verifier:
             return (listed[1] is not None and (now["kind"], now["phase"], now["status"]) == (f["kind"], *listed)
                     and now["currency"] == f["currency"] and now["amount_paise"] is not None
                     and now["amount_paise"] >= f["amount"]
-                    and listed_deduction in (None, now["amount_deducted_paise"])  # 9023 (_same_deduction)
+                    # 9023 (_same_deduction): none listed says nothing; Stripe's is all or 0, and 0 or none is held
+                    and listed_deduction in (None, now["amount_deducted_paise"])
                     and not clash)
 
         def stands(f):

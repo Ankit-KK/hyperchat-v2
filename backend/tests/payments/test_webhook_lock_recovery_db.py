@@ -22,7 +22,7 @@ from app.payments.accounts import PaymentAccounts
 from app.payments.reconcile import Reconciler
 from app.payments.repository import PaymentRepository
 from tests import test_launch_hardening_0054_db as monitors
-from tests.integration import db, fixture_db, make_streamer, requires_db
+from tests.integration import DOMAIN, db, fixture_db, make_streamer, make_user, requires_db
 from tests.jobs.test_jobs_db import factory
 from tests.payments import test_payments_db as rz
 from tests.payments import test_recover_db as rz_recovery
@@ -811,7 +811,7 @@ def test_a_lost_dispute_whose_signed_deduction_is_not_the_providers_blocks_and_c
     listed = {"disputes": [(o, ref, "lost")]}  # Razorpay: all of it was deducted
     for _ in range(2):
         assert p.monitor(o, **listed)["reconciler_error"] is None
-    assert "reconciler_unmatched" in reasons(o)
+    assert "reconciler_unmatched" in reasons(o) and all("reconciler_unmatched" in seen for seen in owner_sees(o))
     assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
     me = owner(p)
     me.provider.objects = p.objects(o, **listed)
@@ -824,15 +824,32 @@ def test_a_lost_dispute_whose_signed_deduction_is_not_the_providers_blocks_and_c
     assert p.monitor(o, **listed)["reconciler_error"] is None and "reconciler_unmatched" not in reasons(o)
 
 
+def owner_sees(o) -> tuple[set, set]:
+    """The reasons where the owner looks: the payout build's predicate and the admin ledger summary."""
+    root = make_user(f"lr-f1-root-{secrets.token_hex(4)}{DOMAIN}", role="admin")
+    with fixture_db() as conn:
+        in_force = {r[0] for r in conn.execute("SELECT reason FROM public.payout_blocks_in_force(%s, now()) WHERE "
+                                               "donation_id = %s", (o.sid, o.did)).fetchall()}
+        (summary,) = conn.execute("SELECT o_data FROM public.ledger_admin_summary(%s, %s)", (root, o.sid)).fetchone()
+    return in_force, {b["reason"] for b in summary["payout_blocks"]}
+
+
 def test_a_stripe_dispute_whose_signed_withdrawal_is_missing_is_found_and_an_unknown_listing_says_nothing(stripe_only):
     p = stripe_only
     o, ref = paid(p), p.ref("dispute")
     redeliver(p, p.dispute(o, ref, bt=[]), "integrity_recorded")  # signed: nothing withdrawn
     p.monitor(o, disputes=[(o, ref, "lost")])  # Stripe: withdrawn
     assert "reconciler_unmatched" in reasons(o)
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
     with fixture_db() as conn:  # as last listed before 9023, whose rows have no deduction
         conn.execute("UPDATE public.stripe_reconciler_last_seen SET deducted = NULL WHERE provider_ref = %s", (ref,))
     assert "reconciler_unmatched" not in reasons(o) and "accounting_hold" in reasons(o)
+    # S2: the same finding standing again only because of the deduction is not alerted twice, so it must show where
+    # the owner looks
+    p.monitor(o, disputes=[(o, ref, "lost")])
+    assert "reconciler_unmatched" in reasons(o)
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
+    assert all("reconciler_unmatched" in seen for seen in owner_sees(o))
 
 
 # ── the operator procedure (docs/operations/lost-payment-webhooks.md) ─────────────────────────────────────────────

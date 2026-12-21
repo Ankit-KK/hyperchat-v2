@@ -134,7 +134,9 @@ def _listed_deducted(f: str) -> str:
 
 def _same_deduction(agrees: str, listed: str) -> str:
     """0128's rule, and the listed deduction. None listed says nothing: a dispute last listed before this revision has
-    none stored, and Stripe lists nothing older than 180 days again."""
+    none stored, and Stripe lists nothing older than 180 days again. That cannot overpay: a Stripe deduction is the
+    whole dispute amount or 0, a lost dispute with 0 or none is held (accounting.evaluate, H-NO-DEDUCTION), and a
+    withdrawal reversed after a win changes the status, which is still compared."""
     return _once(agrees, "AND NOT c.conflicting", "AND NOT c.conflicting\n                    AND c.amount_deducted_paise "
                  f"IS NOT DISTINCT FROM coalesce({listed}, c.amount_deducted_paise)")
 
