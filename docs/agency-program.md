@@ -86,6 +86,7 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
   resolves nothing.
 - Database: no runtime role inserts an account (only `agency_owner_invite_accept`, EXECUTE `hyperchat_auth`); only
   `hyperchat_auth` can read a password hash or token hash; a session can only slide while live or be revoked once.
+  Once revoked it takes no update at all, from any role (migration 0115); signing in again makes a new session.
 - An inactive account's sessions stop resolving immediately, and so do an agency's when its access becomes `none`.
 - Access (migration 0080) is one database rule, `agency_portal_access(agency)`, used by sign-in, the session insert,
   every request and the password reset:

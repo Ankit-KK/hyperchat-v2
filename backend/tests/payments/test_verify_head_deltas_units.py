@@ -2436,3 +2436,21 @@ def test_a_role_may_hold_create_on_the_schema_only_between_its_own_grant_and_rev
     assert schema_usage_problems([usage, give.replace("public", "zz"), take.replace("public", "zz")], delta)
     statements, _ = _head_inputs(ACCOUNT_HISTORY_HEAD)  # the migration itself
     assert [s for s in statements if "CREATE ON SCHEMA" in s] == [give, take]
+
+
+AGENCY_SESSION_HEAD = "0115"  # a revoked agency session is final
+FIXTURE_AGENCY_SESSION = json.loads((Path(__file__).with_name(
+    f"verify_head_snapshot_{AGENCY_SESSION_HEAD}.json")).read_text(encoding="utf-8"))
+
+
+def test_the_agency_session_head_moves_no_payment_expectation():
+    """Head 0115: one trigger function's body. Its expectations are the preceding head's exactly."""
+    head, fixture = AGENCY_SESSION_HEAD, FIXTURE_AGENCY_SESSION
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(head))
+    assert list(fixture["heads"]) == [head]
+    assert snapshot.digest(snap) == fixture["heads"][head]
+    assert snap == fixture["snapshots"][fixture["heads"][head]]
+    assert snapshot.behaviour(i10_problems, snap, head) == fixture["behaviours"][fixture["behaviour_heads"][head]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(head) - 1]))
+    assert found(at(head), head) == []

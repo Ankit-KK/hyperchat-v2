@@ -2789,6 +2789,8 @@ HEAD_DELTAS = {
             ("function", f"public.admin_closed_history({_HISTORY_ARGS})", "", "OWNER"), ("schema", "public", "", "USAGE"),
             *(("column", f"public.{rel}", c, "SELECT") for rel, cols in HISTORY_COLUMNS.items() for c in cols)})},
     ),
+    "0115": no_payment_delta("a revoked agency session is final (Q-82, owner 2026-12-16): only the body of 0063's "
+                             "agency_sessions_guard changes (not pinned, not TRIGGER_RELS); no table, grant or role"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

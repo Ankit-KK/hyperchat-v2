@@ -8475,3 +8475,59 @@ def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_r
             conn.execute("ALTER TABLE public.admin_account_events ENABLE TRIGGER admin_account_events_append_only")
         command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+def test_0115_round_trip_changes_only_the_session_guard_and_keeps_the_rows(monkeypatch):
+    """A revoked agency session takes no update from 0115 on; down and back restores 0063's body exactly and loses no
+    row, revoked or not. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0115").down_revision
+    slide = "UPDATE public.agency_sessions SET idle_expires_at = now() + interval '2 days' WHERE token_hash = %s"
+    live, revoked = "a" * 64, "b" * 64
+
+    def guard() -> tuple:
+        with _owner() as conn:
+            return conn.execute("SELECT md5(prosrc), prosecdef, proowner::regrole::text, proacl::text FROM pg_proc "
+                                "WHERE oid = 'public.agency_sessions_guard()'::regprocedure").fetchone()
+
+    def slides() -> bool:
+        with _owner() as conn:
+            assert conn.execute(slide, (live,)).rowcount == 1  # a live session always may
+            try:
+                with conn.transaction():
+                    return conn.execute(slide, (revoked,)).rowcount == 1
+            except psycopg.errors.InsufficientPrivilege:
+                return False
+    agency = None
+    try:
+        with _owner() as conn:
+            agency = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Migtest Sessions', 'IN') "
+                                  "RETURNING id").fetchone()[0]
+            account = conn.execute("INSERT INTO public.agency_accounts (agency_id, email, password_hash) VALUES "
+                                   "(%s, 'migtest0115@example.invalid', repeat('h', 40)) RETURNING id",
+                                   (agency,)).fetchone()[0]
+            for token, at in ((live, None), (revoked, "now")):
+                conn.execute("INSERT INTO public.agency_sessions (id, account_id, token_hash, csrf_token_hash, "
+                             "idle_expires_at, absolute_expires_at, revoked_at) VALUES (gen_random_uuid(), %s, %s, "
+                             "repeat('c', 64), now() + interval '1 day', now() + interval '9 days', %s::timestamptz)",
+                             (account, token, at))
+        new = guard()
+        assert not slides()
+        command.downgrade(cfg, base)
+        old = guard()
+        assert slides() and old[0] != new[0] and old[1:] == new[1:]
+        command.upgrade(cfg, "0115")
+        assert guard() == new and not slides()
+        with _owner() as conn:
+            assert conn.execute("SELECT count(*) FILTER (WHERE revoked_at IS NULL), count(*) FROM "
+                                "public.agency_sessions WHERE account_id = %s", (account,)).fetchone() == (1, 2)
+    finally:
+        command.upgrade(cfg, "0115")
+        if agency:
+            with _owner() as conn:
+                conn.execute("DELETE FROM public.agency_accounts WHERE agency_id = %s", (agency,))  # and its sessions
+                conn.execute("DELETE FROM public.agencies WHERE id = %s", (agency,))
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
