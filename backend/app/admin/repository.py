@@ -351,7 +351,7 @@ class AdminRepository:
             where.append("is_active = %s")
             params.append(active)
         cond = " AND ".join(where)
-        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+        async with self._auth() as conn, conn.cursor(row_factory=dict_row) as cur:  # has_password reads the hash
             await cur.execute(f"SELECT count(*) AS n FROM public.users WHERE {cond}", params)
             total = (await cur.fetchone())["n"]
             await cur.execute(f"SELECT {_ADMIN_USER_COLS} FROM public.users WHERE {cond} "
@@ -359,7 +359,7 @@ class AdminRepository:
             return await cur.fetchall(), total
 
     async def user(self, user_id: str) -> dict | None:
-        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+        async with self._auth() as conn, conn.cursor(row_factory=dict_row) as cur:  # has_password reads the hash
             await cur.execute(f"SELECT {_ADMIN_USER_COLS} FROM public.users WHERE id = %s", (user_id,))
             return await cur.fetchone()
 
