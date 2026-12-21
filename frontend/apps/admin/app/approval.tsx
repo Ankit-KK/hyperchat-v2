@@ -21,6 +21,10 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Activate ${who}: its public page goes live at once and it can take donations.`;
     case "creator.reactivate":
       return `Reactivate ${who}: its public page comes back and it can take donations again.`;
+    case "ledger.settlement.import":
+      return `Record the ${s("provider")} settlement file (${s("rows")} rows, SHA-256 ${s("sha256").slice(0, 12)}…) as evidence. It writes no ledger entry and moves no money.`;
+    case "creator.fee_rate.set":
+      return `Set the platform fee of ${who} to ${Number(p.fee_bp) / 100}% from ${p.effective_from ? s("effective_from") : "now"}. Only donations created from then on use it: no past donation changes and no money moves. Reason: ${s("reason")}`;
     case "kyc.identity_match.resolve":
       return `Record that ${who} are ${s("decision") === "same_person" ? "the same person" : "different people"}. This only records the decision: it changes no account, page, payout or partnership.`;
     case "creator.suspend":
@@ -75,8 +79,22 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Reject the agency application of ${who}, with the reason given. No email is sent, and they may apply again.`;
     case "agency.owner.invite":
       return `Email an owner invitation for ${who} to ${s("email")}. Any earlier open owner invitation stops working. The owner account is created only if they accept within 7 days.`;
+    case "agency.suspend":
+      return `Suspend ${who} (cause: ${s("cause")}). Its commission keeps being recorded but is held, it cannot submit invoices and none is approved.${p.cause === "for_cause" ? " A for-cause hold opens that only the owner's recorded decision can close." : ""}`;
+    case "agency.reinstate":
+      return `Reinstate ${who}: it can submit invoices again. Held commission is not released by this; the owner records that.`;
     case "agency.close":
       return `Close ${who} for good (cause: ${s("cause")}). It can never reopen; every partnership it has with a creator ends; its open invitations are withdrawn; everyone signed in to its portal is signed out and cannot sign in again. No money moves: invoices already submitted stay reviewable and nothing it has earned is cancelled.`;
+    case "agency.classify":
+      return p.classification === "real"
+        ? `Mark ${who} as a real agency: the public statistics count it and its creators. Nothing else changes: not its partnerships, commission, invoices or holds.`
+        : `Mark ${who} as a test agency: the public statistics leave it and its creators out. Nothing else changes: not its partnerships, commission, invoices or holds.`;
+    case "creator.classify":
+      return p.classification === "real"
+        ? `Mark ${s("creators")} creator(s) as real: ${who}. The public statistics count a real creator unless it belongs to an agency that is not marked real. Nothing else changes: not its page, donations, fees, commission or payouts.`
+        : `Mark ${s("creators")} creator(s) as a test: ${who}. The public statistics leave them and all their donations out. Nothing else changes: not their pages, donations, fees, commission or payouts.`;
+    case "agency.commission.release":
+      return `Release ${s("count")} held commission${p.count === 1 ? "" : "s"} of ${who}, ${major(Number(p.net_minor), s("currency"))} in total. This only lifts the hold: the agency can then count the amount toward an invoice. Nothing is paid, and a release cannot be taken back here. Reason: ${s("reason")}`;
     case "agency.affiliation.clear":
       return `Clear the partnership ${who}: it moves on to the creator's identity check. Nothing becomes active yet, no commission is earned and no money moves.`;
     case "agency.affiliation.refuse":
@@ -207,7 +225,8 @@ const NOT_CONFIRMED = {
  * A sensitive change. Enforcement "active": withStepUp, whose single approval shows the API's own exact values. Any
  * other state: the API never asks for a passkey, so the same plain-words confirmation is shown first, with the values
  * about to be sent (`preview`), and only a confirmation sends the request (once, no grant). `passkey: false`: a change
- * no route binds to a passkey (suspend, sessions/revoke) that is still always asked first.
+ * no route binds to a passkey (suspend, sessions/revoke) that is still always asked first. `always`: the API asks for
+ * the passkey in every enforcement state.
  */
 export function useGuard(ctx: Ctx) {
   const { approve, panel, cancel } = useApproval();

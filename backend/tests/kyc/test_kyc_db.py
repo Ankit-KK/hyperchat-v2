@@ -628,7 +628,7 @@ def test_verification_belongs_to_the_user_and_never_moves_with_a_creator(kyc):
     sid = start(kyc, headers)["session_id"]
     hook(kyc, session_id=sid, vendor=a, status="Approved", created_at=int(time.time()), decision=approved_decision(sid))
     b = make_user("kyc-b" + DOMAIN)
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.streamers SET user_id = %s WHERE streamer_slug = 'authtest-kyc-xfer'", (b,))
         block = conn.execute("SELECT public.creator_donation_block(id) FROM public.streamers "
                              "WHERE streamer_slug = 'authtest-kyc-xfer'").fetchone()[0]

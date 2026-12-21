@@ -17,11 +17,12 @@ which raises one `alerts_rate_limited`.)
 - The payment-critical kinds are not on that path at all: only the definer that observes the fact writes them, so
   the API / worker credential can neither forge them nor spend their budget. `captured_without_donation`: 0053's
   receive definer; `payment_recovered` / `payment_recovery_refused`: 0053's recovery definer;
-  `payment_capture_unfinalized` / `payment_monitor_failed`: the SEC-06 monitor's definers; `alert_rearmed`:
-  `system_alert_rearm` (owner only).
+  `payment_capture_unfinalized` / `payment_monitor_failed`: the SEC-06 monitor's definers; `alert_rearmed` and
+  `alert_acknowledged`: `system_alert_rearm` and `system_alert_acknowledge` (owner only).
 - Only `hyperchat_alertdelivery` (deploy/postgres/roles.sql, mapped from its own OS user only) can claim an alert
   (`system_alert_claim`) and record the outcome (`system_alert_delivered`). `notified_at` is set once and never
-  cleared, and the attempt count only grows.
+  cleared. From migration 0107 it also claims and confirms summaries (`system_alert_claim_batch`,
+  `system_alert_batch_delivered`).
 
 ## What is alerted
 
@@ -62,6 +63,8 @@ which raises one `alerts_rate_limited`.)
 | `settlement_sync_failed` | `settlement_sync` | migration 0099 (A5), written only by the settlement sync definers as the owner: a sync run for a provider ended in failure (the code says why, e.g. `auth` or `rejected`; `bad_request`: the database could neither store nor report a settlement it was sent). The watermark stays, so the next pass reads the same window again. Once a day per provider and code; `error` | the reason code | `kind`, `provider` |
 | `settlement_sync_stale` | `settlement_sync` | migration 0099 (A5): the worker's watch found a provider with no successful sync for the longer of 24 hours and 3 times its interval, or none ever. Once a day per provider; `error` | `not_current` or `never_succeeded` | `kind`, `provider` |
 | `settlement_discrepancy` | `settlement_sync` | migration 0099 (A5): a synced settlement did not reconcile (its total against its lines, or a line against the expected figure) or its report was refused (e.g. `bad_row`, `unknown_type`); the finding is kept in `ledger_settlement_discrepancies`, nothing is corrected. Once a day per settlement and code; `error` | the discrepancy code | `kind`, `provider`, `settlement_ref` |
+| `alert_acknowledged` | `alerts` | the owner acknowledged an alert nobody was sent (migration 0107, below); severity `warning` | `acknowledged` | `acknowledged_alert_id`, `acknowledged_kind`, `acknowledged_state`, `operator`, `reason` |
+| `agency_commission_released` | `admin` | migration 0113, written only by `agency_commission_release` as the owner, in the transaction of the release: an administrator released held agency commission. One row per release, outside the hourly limit, so a release never exists without it. A failed delivery leaves the release as it is; the alert stays listed as undelivered | `agency_commission_released` | `agency_id`, `release_id`, `count` (never an amount) |
 | `alerts_rate_limited` | `alerts` | an alert kind went over its hourly rate (migration 0054): its further alerts that hour are not written | `rate_limited` | `limited_kind` |
 
 - **Severity:** `error`, except `captured_without_donation`, `payment_capture_unfinalized`, `ledger_payout_blocked` and `fx_settlement_conflict` (`critical`), the reversal kinds of 0084 (as their rows say), a resolution (`info`) and `exchange_rates_owner_override` (`warning`).
@@ -86,24 +89,67 @@ HYPERCHAT_ALERT_POLL_SECONDS=30            # loop interval and retry backoff bas
 - **When it sends:** only when both the channel and the bot token are set. Delivery does not need `HYPERCHAT_BOTS_ENABLED`.
 - **Where it runs:** `python -m app.alert_delivery` (`deploy/systemd/hyperchat-alert-delivery.service`, `hyperchat-prod-alert-delivery.service`), with `HYPERCHAT_DB_USER=hyperchat_alertdelivery` (it refuses any other role) and only the settings in `deploy/alert-delivery.env.example`. It runs as `hyperchat[-prod]-alerts` from its own root-owned copy of the release, `/opt/hyperchat[-prod]-alerts` (RG-1), which `deploy/tools/release-trees.sh` switches together with the API's; it never gets the API's group, `api.env` or the step-up socket (deploy/README.md "Process release trees"). Installing it on DEV or production is a separate owner go; until then alerts are recorded and listed, not sent.
 - **Outside production:** the channel must also be on `HYPERCHAT_BOT_RECIPIENT_ALLOWLIST` (bots D13). Otherwise the process logs `not_allowlisted` and exits: nothing is sent.
-- **The message:** one per alert, holding the environment, kind, source, severity, code, ids, time and alert id. Mentions are never parsed (`allowed_mentions: {parse: []}`).
-- **Claiming:** each cycle claims the oldest undelivered alerts with `FOR UPDATE SKIP LOCKED` (`system_alert_claim`). Two delivery processes never send the same alert.
-- **Outcomes:**
+- **The message:** one per alert (summaries: below), holding the environment, kind, source, severity, code, ids, time and alert id. Mentions are never parsed (`allowed_mentions: {parse: []}`).
+- **One message at a time (migration 0107):** a claim locks the single row of `alert_delivery_state`, so two delivery processes never send the same alert. Messages are at least one second apart. The migration leaves that table empty; the first claim creates the row.
 
-| Outcome | Recorded on the alert |
+### When the channel fails (migration 0107, ALERT-1)
+
+A failed send is the channel's fault, never the alert's. Before 0107 each alert had five tries in about 7.5 minutes, or one for a 4xx, and was then lost.
+
+| Discord's answer | What happens |
 |---|---|
-| sent | `notified_at` set |
-| 429, 5xx, timeout or network error | the attempt is counted (`context.delivery_attempts`, `delivery_attempted_at`) and `delivery_error` is recorded. The next try waits `interval × 2^(attempts−1)`. |
-| 401, 403, 404 or another 4xx | given up at once, with `delivery_error` |
-| 5 attempts used | never sent again. It stays undelivered and listed. |
+| accepted | `notified_at` set |
+| 401, 403, 404, 429, 5xx, timeout, network error | recorded on the alert (`delivery_attempts`, `delivery_attempted_at`, `delivery_error`) and on the channel. Everything waits `interval × 2^n`, at most 15 minutes, and as long as a 429 asks for (`not_before`, at most an hour; it holds for every delivery process and after a restart). Then one alert is tried: critical first, then the least tried |
+| another 4xx (the text is refused) | sent once more as a fixed short text with the alert id (`delivery_note: shortened`). Refused too: the channel's fault, as above |
 
-Delivery is at-least-once: if a message was sent but its `notified_at` write was lost, it is sent again.
+- **Critical alerts** are always sent one by one, however many wait. The database refuses a critical alert in a summary.
+- **Other alerts:** two or more of one kind that waited over 10 minutes share one summary with the count, the oldest and newest time and the first 20 ids (`delivery_note: summary`). Each stays listed under its own id.
+- **After an outage of 5 minutes or more** one notice says how long it lasted, how many alerts are still to send, and how many need manual resolution or expired.
+- **After 7 days** of a failing channel (or of the alert's own failed tries), `context.delivery_state` says what became of it. A stopped delivery process alone ends nothing: what waited is sent when it runs again.
+
+| `delivery_state` | Meaning |
+|---|---|
+| `needs_manual_resolution` | a critical alert. It stays open, `notified_at` stays null and `payment_launch_readiness` keeps failing. When delivery works again it is announced on its own, marked ACTION NEEDED (`delivery_announced_at`); that resolves nothing. Only `system_alert_acknowledge` ends it |
+| `expired` | any other alert. Not sent again, still listed as undelivered |
+| `given_up_before_upgrade` | 0054 had given it up before 0107 was installed. Not sent again, still listed; a critical one still counts for readiness |
+
+**The admin banner** (every admin screen, from `GET /api/v1/admin/alert-delivery`) names every critical alert that
+nothing will send any more and nobody acknowledged (`critical_unsendable`): one that reached nobody for 7 days, one 0054
+gave up on before 0107 (five failed tries, or one refused try), and an old row without a `kind` or with no context.
+It is counted with `system_alert_delivery_status`, the same rule as the list and readiness, so they cannot disagree.
+A non-critical one raises no banner. An acknowledgement ends it.
+
+**Owner actions** (through the migrator; no role holds EXECUTE; each writes an audit alert with the operator and reason):
+- `SELECT public.system_alert_acknowledge(<alert id>, '<operator>', '<reason, 10-200 characters>')` ends an open alert whose delivery ended: readiness no longer counts it as undelivered and shows it in `alerts_acknowledged`. It changes only the delivery record (`delivery_acknowledged_at`, `_by`, `_reason`). It never closes or hides a refund case, a hold or any other record; those have their own actions.
+- `SELECT public.system_alert_rearm(...)` sends an `expired` or `given_up_before_upgrade` alert again. Its earlier attempts, error and end stay in `delivery_history`. A `needs_manual_resolution` alert cannot be re-armed.
+
+**Nothing removes an alert.** No runtime role may delete one, no function does, and a status change keeps the delivery record: attempts, first and last try, last error, why it ended, and who resolved it.
+
+Delivery is at-least-once: if a message was sent but its result was lost, that one message is sent again.
+
+**Order of installation:** the migration first. The delivery process of an earlier release works on it (a backlog then goes out one by one, without summaries or notices); the new process needs it.
 
 ## Reading alerts
 
 `GET /api/v1/admin/alerts?kind=<any kind above>&delivered=true|false&limit&offset` is admins only and
-`no-store`. It lists alerts newest first, with their delivery state. Alerts that are not delivered, including ones
-that were given up, show `notified_at: null` and their `delivery_error`.
+`no-store`. It lists alerts newest first, each with `delivery`. The admin screen shows only that and computes nothing.
+
+| `delivery.status` | Meaning |
+|---|---|
+| `pending_delivery` | never tried |
+| `scheduled_retry` | tried and failed (`last_error`); `next_attempt_at` is when delivery may try again. One alert is tried then, the others follow once it works |
+| `delivered` | Discord accepted it, alone or in a summary |
+| `manual_resolution_required` | nothing will resolve it by itself; `ended_because` is its `delivery_state` (null: an old row without a kind) |
+| `manually_resolved` | `resolved_by`, `resolved_at` and `resolved_reason` of `system_alert_acknowledge` |
+
+`public.system_alert_delivery_status` decides the status. The claim, the 7-day step, the acknowledgement,
+`payment_launch_readiness` and this list all use it. `public.alert_next_attempt_at` gives the time, and the claim waits
+for the same one.
+
+**Two different resolutions.** `delivery` is about the Discord message only. Recording a captured payment as refunded,
+not charged or duplicate (`resolve_capture`, Operations, Payments) closes the payment case and leaves the delivery
+status alone. `system_alert_acknowledge` closes the delivery and leaves the payment case open. An undelivered critical
+alert about a refund needs both.
 
 ## Follow-up
 

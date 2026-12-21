@@ -10,8 +10,9 @@ It can still record well-formed alerts within each kind's rate (see migration 00
   source       the subsystem that failed: 'worker' (a job exhausted its attempts) or 'payments' (an account on hold)
   severity     'error'
   message      a short reason code (app.jobs.retry.reason_code), never free text
-  context      {"kind": <alert kind>, <entity ids>} plus the delivery state: delivery_attempts, delivery_attempted_at,
-               delivery_error (a reason code)
+  context      {"kind": <alert kind>, <entity ids>} plus the delivery record, every key under the delivery_ prefix no
+               runtime role can write: delivery_attempts, delivery_attempted_at, delivery_error (a reason code), and
+               delivery_state once delivery ended without a send (migration 0107)
   notified_at  set when the alert reached the operator channel (NULL = recorded, not delivered)
 
 Never a donor name, a message, a token or a key: every context value is a database id or a reason code. Recording is
@@ -21,12 +22,15 @@ The loop, every HYPERCHAT_ALERT_POLL_SECONDS:
   1. payment holds: a creator whose streamer_payment_health row went on hold (invalid_key / missing_key; never the
      transient network_error) gets one payment_on_hold alert (the payments code itself is not changed during the
      PAY-15 soak, so the hold is read from the row the checkout path writes)
-  2. delivery (only with HYPERCHAT_ALERT_DISCORD_CHANNEL_ID and HYPERCHAT_DISCORD_BOT_TOKEN set): each undelivered
-     alert is claimed (FOR UPDATE SKIP LOCKED: several workers never send the same one) and sent as one message
-       sent              -> notified_at = now()
-       Retryable error   -> attempt counted, delivery_error recorded; tried again after interval * 2^(attempts-1)
-       Permanent error   -> given up at once (attempts = MAX_ATTEMPTS), delivery_error recorded
-     after MAX_ATTEMPTS an alert is never sent again; it stays listed (GET /api/v1/admin/alerts?delivered=false).
+  2. delivery (only with HYPERCHAT_ALERT_DISCORD_CHANNEL_ID and HYPERCHAT_DISCORD_BOT_TOKEN set), migration 0107: one
+     message at a time across all delivery processes, at most one a second. A failed send is the channel's fault, not
+     the alert's: everything waits (interval * 2^n, at most 15 minutes), then one alert is tried again, critical first.
+       a critical alert     always its own message; undelivered after 7 days of failing it needs_manual_resolution:
+                            still open, still announced when delivery works again, ended only by the owner
+                            (system_alert_acknowledge)
+       any other alert      two or more of a kind that waited over 10 minutes share one summary; after 7 days: expired
+       a refused message    (Discord's 400) is sent once more as a fixed short text naming the alert id
+     Nothing undelivered disappears: it stays listed (GET /api/v1/admin/alerts?delivered=false).
 Delivery is at-least-once: a message sent whose notified_at write was lost is sent again.
 """
 
@@ -63,6 +67,8 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          "payment_recovered", "payment_recovery_refused",
          # migration 0054: an operator re-armed a given-up alert (system_alert_rearm, owner only; who, which, why)
          "alert_rearmed",
+         # migration 0107: the owner acknowledged an alert nobody was sent (system_alert_acknowledge; who, which, why)
+         "alert_acknowledged",
          # migration 0065 (F-1), written only by its exchange-rate definers as the owner (never system_alert_record): a
          # recorded or refused move, stale rates, repeated fetch failures, an owner override
          "exchange_rates_recorded_move", "exchange_rates_refused", "exchange_rates_not_current",
@@ -91,13 +97,16 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          # migration 0099 (A5), written only by the settlement sync definers as the owner (source settlement_sync;
          # context provider and settlement reference only): a failed run, a stale provider, a settlement discrepancy
          "settlement_sync_failed", "settlement_sync_stale", "settlement_discrepancy",
+         # migration 0113, written only by agency_commission_release as the owner, in the release's own transaction
+         # (source admin; agency id, release id and count): one row per release, outside the hourly limit
+         "agency_commission_released",
          # migration 9021 (Q-13), written only by the report definers as the owner (source reports; the period
          # and ids only): a report that does not reconcile with the ledger, or whose opening differs from the
          # previous month's stored closing; nothing was stored
          "report_not_reconciled", "report_opening_mismatch")
 DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_monitor_failed", "payment_recovered",
-                 "payment_recovery_refused", "alert_rearmed", "exchange_rates_recorded_move", "exchange_rates_refused",
-                 "exchange_rates_not_current", "exchange_rates_fetch_failing", "exchange_rates_owner_override",
+                 "payment_recovery_refused", "alert_rearmed", "alert_acknowledged", "exchange_rates_recorded_move",
+                 "exchange_rates_refused", "exchange_rates_not_current", "exchange_rates_fetch_failing", "exchange_rates_owner_override",
                  "ledger_payout_blocked",
                  "payment_dispute_opened", "payment_dispute_closed", "payment_dispute_funds_withdrawn",
                  "payment_refund_succeeded", "payment_refund_failed", "payment_reversal_held", "payment_reversal_failed",
@@ -105,6 +114,7 @@ DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_
                  "payment_payout_gate_closed", "payment_reconciliation_mismatch", "payment_early_fraud_warning",
                  "stripe_reconciliation_unmatched", "stripe_expiry_unsignaled", "fx_settlement_conflict",
                  "settlement_sync_failed", "settlement_sync_stale", "settlement_discrepancy",
+                 "agency_commission_released",
                  "report_not_reconciled", "report_opening_mismatch")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
 RESOLVE_REASONS = ("refunded", "not_charged", "duplicate")
@@ -120,7 +130,9 @@ _OPEN_CAPTURES = f"""
     WHERE a.context->>'kind' = '{CAPTURE_KIND}'
       AND NOT EXISTS (SELECT 1 FROM public.system_alerts r WHERE r.context->>'kind' = '{RESOLVED_KIND}'
                       AND r.context->>'payment_id' = a.context->>'payment_id')"""
-MAX_ATTEMPTS = 5
+MAX_ATTEMPTS = 5  # 0054's budget per alert: still passed to system_alert_claim, ignored from migration 0107 on
+REFUSED = "discord_rejected"  # a 4xx that is about the message, not the token, permission or channel
+SUMMARY_IDS = 20  # ids named in one summary message; the admin page lists every alert
 HOLD_STATUSES = ("invalid_key", "missing_key")
 _COLUMNS = ("id::text AS id, source, severity, message AS code, context->>'kind' AS kind, "
             "context - 'kind' AS context, created_at, notified_at")
@@ -194,37 +206,79 @@ class Alerts:
     async def list(self, *, kind: str | None, delivered: bool | None, limit: int, offset: int) -> list[dict]:
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(f"""
-                SELECT {_COLUMNS} FROM public.system_alerts
+                SELECT {_COLUMNS}, public.system_alert_delivery_status(notified_at, context) AS status,
+                       public.alert_next_attempt_at() AS next_attempt_at
+                FROM public.system_alerts
                 WHERE (%(kind)s::text IS NULL OR context->>'kind' = %(kind)s)
                   AND (%(delivered)s::boolean IS NULL OR (notified_at IS NOT NULL) = %(delivered)s)
                 ORDER BY created_at DESC, id DESC LIMIT %(limit)s OFFSET %(offset)s
             """, {"kind": kind, "delivered": delivered, "limit": limit, "offset": offset})
-            return await cur.fetchall()
+            return [{**{k: v for k, v in row.items() if k not in ("status", "next_attempt_at")}, "delivery": _delivery(row)}
+                    for row in await cur.fetchall()]
+
+    async def health(self) -> dict:
+        """Counts and times of alert delivery (migration 0107's alert_delivery_health), never an alert's content."""
+        async with self._conn() as conn, conn.cursor() as cur:
+            await cur.execute("SELECT public.alert_delivery_health()")
+            row = await cur.fetchone()
+        return row[0] if not isinstance(row, dict) else next(iter(row.values()))
 
     async def deliver_one(self, send, retry_base_seconds: float) -> str | None:
-        """Claim the oldest due undelivered alert, `await send(alert)` it and record the outcome in the same
-        transaction. Returns 'sent' / 'retry' / 'given_up', or None when nothing is due.
-        Runs as hyperchat_alertdelivery (migration 0054): system_alert_claim / system_alert_delivered are the only things
-        that role can do, and no other role can mark an alert delivered."""
+        """Claim the next due alert, `await send(alert)` it and record the outcome in the same transaction. Returns
+        'sent' / 'retry', or None when nothing is due (or the channel is in its wait). `send` may return a reason code
+        that is kept on the alert ('shortened').
+        Runs as hyperchat_alertdelivery: the claim and delivered definers are the only things that role can do, and no
+        other role can mark an alert delivered (migrations 0054, 0107)."""
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("SELECT public.system_alert_claim(%s, %s) AS row", (MAX_ATTEMPTS, float(retry_base_seconds)))
             row = (await cur.fetchone())["row"]
             if row is None:
                 return None
             alert = _claimed(row)
-            attempts = int(alert["context"].get("delivery_attempts", 0)) + 1
-            try:
-                await send(alert)
-            except (Retryable, Permanent) as exc:
-                await cur.execute("SELECT public.system_alert_delivered(%s, %s, %s) AS outcome",
-                                  (alert["id"], "permanent" if isinstance(exc, Permanent) else "retryable", exc.reason))
-                outcome = (await cur.fetchone())["outcome"]
-                log.warning("alert delivery failed", extra={"alert_id": alert["id"], "reason": exc.reason,
-                                                            "attempt": attempts, "outcome": outcome})
-                return outcome
-            await cur.execute("SELECT public.system_alert_delivered(%s, 'sent', NULL) AS outcome", (alert["id"],))
-            log.info("alert delivered", extra={"alert_id": alert["id"], "kind": alert["kind"], "attempt": attempts})
-            return (await cur.fetchone())["outcome"]
+            return await self._finish(cur, send, alert, "SELECT public.system_alert_delivered(%s, %s, %s) AS outcome",
+                                      alert["id"], {"alert_id": alert["id"], "kind": alert["kind"]})
+
+    async def deliver_batch(self, send) -> str | None:
+        """The same for one outage notice or one summary of waiting non-critical alerts; None: there is none to send
+        (always while a critical alert waits, and while the channel is failing)."""
+        async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("SELECT public.system_alert_claim_batch() AS row")
+            batch = (await cur.fetchone())["row"]
+            if batch is None:
+                return None
+            return await self._finish(
+                cur, send, batch, "SELECT public.system_alert_batch_delivered(%s::uuid[], %s, %s) AS outcome",
+                batch.get("ids", []), {"batch": batch["type"], "kind": batch.get("kind")})
+
+    async def _finish(self, cur, send, item: dict, sql: str, target, log_ids: dict) -> str:
+        wait = None
+        try:
+            result, reason = "sent", await send(item)
+        except (Retryable, Permanent) as exc:
+            result, reason = "permanent" if isinstance(exc, Permanent) else "retryable", exc.reason
+            wait = getattr(exc, "retry_after", None)  # Discord's own wait (a 429)
+        await cur.execute(sql, (target, result, reason))
+        outcome = (await cur.fetchone())["outcome"]
+        if wait:
+            await cur.execute("SELECT public.system_alert_channel_wait(%s)", (wait,))
+        if result == "sent":
+            log.info("alert delivered", extra={**log_ids, "note": reason})
+        else:
+            log.warning("alert delivery failed", extra={**log_ids, "reason": reason, "outcome": outcome})
+        return outcome
+
+
+def _delivery(row: dict) -> dict:
+    """Where an alert's delivery stands, for the admin screen: the database's one status (the rule the claim and the
+    retries use, migration 0107) and what belongs to it. About the Discord message only, never the case it reports."""
+    status, context = row["status"], row["context"] or {}
+    return {"status": status, "attempts": int(context.get("delivery_attempts") or 0),
+            "next_attempt_at": row["next_attempt_at"] if status == "scheduled_retry" else None,
+            "last_error": context.get("delivery_error") if status != "delivered" else None,
+            "ended_because": context.get("delivery_state") if status.startswith("manual") else None,
+            "resolved_at": context.get("delivery_acknowledged_at"),
+            "resolved_by": context.get("delivery_acknowledged_by"),
+            "resolved_reason": context.get("delivery_acknowledged_reason")}
 
 
 def _claimed(row: dict) -> dict:
@@ -241,6 +295,33 @@ def discord_message(alert: dict, app_env: str) -> dict:
     ids = " ".join(f"{k}={v}" for k, v in sorted(alert["context"].items()) if not k.startswith("delivery_"))
     text = (f"HyperChat {app_env} alert: {alert['kind']} ({alert['source']}, {alert['severity']}) "
             f"code={alert['code']} {ids} at={alert['created_at'].isoformat(timespec='seconds')} id={alert['id']}")
+    if alert["context"].get("delivery_state") == "needs_manual_resolution":
+        text = "ACTION NEEDED, not delivered for 7 days, open until the owner resolves it. " + text
+    return _message(text)
+
+
+def short_message(alert: dict, app_env: str) -> dict:
+    """What is sent when Discord refuses an alert's own text: nothing variable but its severity and id."""
+    return _message(f"HyperChat {app_env} alert ({alert['severity']}) id={alert['id']}: see the admin alerts page")
+
+
+def batch_message(batch: dict, app_env: str) -> dict:
+    """The outage notice, or one summary of waiting non-critical alerts of one kind."""
+    if batch["type"] == "outage":
+        return _message(f"HyperChat {app_env} alerts: delivery works again. It failed from {_at(batch['since'])} to "
+                        f"{_at(batch['until'])}. Still to send: {batch['waiting']}. Needing manual resolution: "
+                        f"{batch['manual']}. Expired, not sent: {batch['expired']}.")
+    ids = batch["ids"]
+    more = f" and {len(ids) - SUMMARY_IDS} more" if len(ids) > SUMMARY_IDS else ""
+    return _message(f"HyperChat {app_env} alerts: {len(ids)} x {batch['kind']}, oldest {_at(batch['oldest'])}, newest "
+                    f"{_at(batch['newest'])}; each is on the admin alerts page. ids={' '.join(ids[:SUMMARY_IDS])}{more}")
+
+
+def _at(value: str) -> str:
+    return datetime.fromisoformat(value).isoformat(timespec="seconds")
+
+
+def _message(text: str) -> dict:
     return {"content": text[:2000], "allowed_mentions": {"parse": []}}
 
 
@@ -248,9 +329,9 @@ class AlertNotifier:
     """The worker loop (see the module docstring). `discord` is None (or `channel_id` unset) = record only."""
 
     def __init__(self, alerts: Alerts, *, discord, channel_id: str | None, app_env: str,
-                 interval: float = 30.0, batch: int = 20, scan: bool = True) -> None:
+                 interval: float = 30.0, batch: int = 20, scan: bool = True, pace: float = 1.0) -> None:
         self.alerts, self.discord, self.channel_id, self.app_env = alerts, discord, channel_id, app_env
-        self.interval, self.batch = interval, batch
+        self.interval, self.batch, self.pace = interval, batch, pace  # pace: seconds between two messages
         self.scan = scan  # the worker scans holds (and delivers nothing); app.alert_delivery delivers only
         self.held: dict[str, str] | None = None  # creator -> hold status at the last scan (None: not scanned yet)
         self.stopping: asyncio.Event | None = None
@@ -275,19 +356,37 @@ class AlertNotifier:
         self.held = {r["streamer_id"]: r["status"] for r in rows}
         return new
 
-    async def _send(self, alert: dict) -> None:
-        await self.discord.create_message(self.channel_id, discord_message(alert, self.app_env))
+    async def _send(self, payload: dict) -> None:
+        await self.discord.create_message(self.channel_id, payload)
+
+    async def _send_alert(self, alert: dict) -> str | None:
+        try:
+            await self._send(discord_message(alert, self.app_env))
+            return None
+        except Permanent as exc:
+            if exc.reason != REFUSED:
+                raise
+        await self._send(short_message(alert, self.app_env))  # refused too: the channel is at fault
+        return "shortened"
+
+    async def _send_batch(self, batch: dict) -> None:
+        await self._send(batch_message(batch, self.app_env))
 
     async def run_once(self) -> dict:
-        counts = {"recorded": await self.scan_holds() if self.scan else 0, "sent": 0, "retry": 0, "given_up": 0}
+        counts = {"recorded": await self.scan_holds() if self.scan else 0, "sent": 0, "retry": 0}
         if self.enabled:
-            for _ in range(self.batch):
+            for n in range(self.batch):
+                if n and self.pace and not (self.stopping and self.stopping.is_set()):
+                    await asyncio.sleep(self.pace)
                 if self.stopping is not None and self.stopping.is_set():  # shutting down: the rest waits
                     break
-                outcome = await self.alerts.deliver_one(self._send, self.interval)
+                outcome = (await self.alerts.deliver_batch(self._send_batch)
+                           or await self.alerts.deliver_one(self._send_alert, self.interval))
                 if outcome is None:
                     break
                 counts[outcome] += 1
+                if outcome == "retry":  # the channel is failing: nothing else is due before its wait is over
+                    break
         return counts
 
     async def run(self, stop: asyncio.Event) -> None:

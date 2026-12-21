@@ -345,11 +345,12 @@ class AuthService:
         if not await self.repo.hit_rate_limit(f"user:{user.id}", "auth:password-change", *PASSWORD_CHANGE_LIMIT):
             security_event("password_change_rate_limited", reason="user_limit", user_id=user.id, client_ip=ip)
             raise AuthError(429, TOO_MANY, "password_change_rate_limited")
-        if not await _verify(current or "", user.password_hash):
+        stored = await self.repo.password_hash(user.id)  # the session's user carries no hash (Q-16)
+        if not await _verify(current or "", stored):
             security_event("password_change_rejected", reason="bad_current_password", user_id=user.id, client_ip=ip)
             raise AuthError(400, "Current password is incorrect", "bad_current_password")
         new_hash = await _hash(new_password)  # before any row lock
-        revoked = await self.repo.change_password(user.id, user.password_hash, new_hash, keep_session_id=session.id)
+        revoked = await self.repo.change_password(user.id, stored, new_hash, keep_session_id=session.id)
         if revoked is None:  # (other sessions are revoked in the same transaction as the password change)
             # The password changed since it was verified (a reset or another change finished first): that one wins.
             security_event("password_change_rejected", reason="password_changed_meanwhile", user_id=user.id,

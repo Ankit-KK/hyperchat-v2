@@ -21,12 +21,13 @@ SHA = "ab" * 32
 SAMPLE = {
     **dict.fromkeys(("user_id", "target_user_id", "previous_user_id", "streamer_id", "signup_id", "invite_id",
                      "agency_id", "agency_account_id", "affiliation_id", "application_id", "case_id", "invitation_id",
-                     "invoice_id", "rate_id", "threshold_id", "report_id"), UUID),
+                     "invoice_id", "rate_id", "threshold_id", "termination_request_id", "report_id"), UUID),
     "reason": "for_cause", "status": "active", "path": "/api/v1/x", "method": "POST", "client_ip": "192.0.2.1",
     "streamer_slug": "some-creator", "partner_slug": "some-partner", "account": "primary", "order_id": "order_TEST1",
     "count": 2, "batch_id": 7, "delivery": 1, "rows": 120, "sha256": SHA, "payment_id": "pay_TEST1", "imported": False,
     "action": "invalidate", "decision": "same_person", "provider": "razorpay", "result": "exported",
     "agency_redemption": "needs_admin_review",
+    "donation_id": UUID, "card_country": "US", "routed_country": "GB",  # P-2 (0109): the card-country review signal
 }
 # What each event named in the re-apply table must carry for the operator to repeat the change.
 RECOVERY = {
@@ -35,12 +36,22 @@ RECOVERY = {
     "password_reset_completed": {"user_id"},
     "partner_key_revoked": {"partner_slug"},
     "invite_revoked": {"invite_id"},
+    "agency_commission_released": {"agency_id", "count"},
     "agency_affiliation_resolved": {"affiliation_id", "reason"},
     "agency_affiliation_terminated": {"affiliation_id", "reason"},
     "agency_closed": {"agency_id", "reason"},
+    # 11.16: reason is the side ("agency" | "creator") or the outcome ("approved" | "refused")
+    "agency_termination_requested": {"termination_request_id", "reason"},
+    "agency_termination_withdrawn": {"termination_request_id", "reason"},
+    "agency_termination_request_decided": {"termination_request_id", "reason"},
     "agency_suspended": {"agency_id", "reason"},
+    "agency_classified": {"agency_id", "reason"},
     "agency_invoice_decided": {"invoice_id", "action"},
+    "agency_invoice_paid": {"invoice_id"},
+    "agency_invoice_payment_voided": {"invoice_id"},
+    "agency_invoice_payment_corrected": {"invoice_id"},
     "agency_invoice_threshold_set": {"agency_id", "threshold_id"},
+    "agency_verification_revoked": {"agency_id"},
     "payout_batch_rejected": {"batch_id"},
     "ledger_settlement_imported": {"provider", "sha256", "rows", "batch_id"},
     "ledger_creator_fee_rate_set": {"streamer_id", "user_id"},
@@ -48,6 +59,7 @@ RECOVERY = {
     "moderator_removed": {"streamer_id"},
     "creator_owner_transferred": {"streamer_id", "previous_user_id", "target_user_id"},
     "creator_status_changed": {"streamer_id", "reason", "status"},
+    "creator_classified": {"streamer_id", "reason"},
 }
 
 
@@ -124,12 +136,12 @@ def test_a_recovery_event_carries_what_the_runbook_reads(event):
         assert {f: line.get(f) for f in RECOVERY[event]} == {f: SAMPLE[f] for f in RECOVERY[event]}, where
 
 
-SENSITIVE = ("donor@example.invalid", "ABCDE1234F", "HDFC0001234", "123456789012", 123456789012, 9876543210,
+SENSITIVE = ("donor@example.invalid", "ABCDE1234F", "HDFC0001234", "123456780120", 123456780120, 9876543210,
              "Asha Kumar", "asha", "a free text note", "eyJhbGciOi.TEST.ONLY", "rzp_live_TESTONLY", "whsec_TESTONLY",
              "pi_TEST1_secret_TESTONLY", "", ["x"], {"a": 1})
 CHECKED = ("agency_id", "agency_account_id", "affiliation_id", "application_id", "case_id", "invitation_id",
-           "invoice_id", "rate_id", "threshold_id", "report_id", "batch_id", "delivery", "rows", "sha256", "payment_id",
-           "imported",
+           "invoice_id", "rate_id", "threshold_id", "termination_request_id", "report_id", "batch_id", "delivery", "rows", "sha256",
+           "payment_id", "imported",
            "action", "decision", "provider", "result", "agency_redemption")
 
 

@@ -17,6 +17,7 @@ _ALLOWED_FIELDS = frozenset({
     "order_id", "account",  # payments: our order id and the Razorpay account NAME (never a key)
     "previous_user_id",  # D13: the creator's owner before a transfer (an id)
     "signup_id",  # 0051: the application a confirmation link belongs to (an id, never the address)
+    "donation_id", "card_country", "routed_country",  # P-2: the card-country review signal (an id, two ISO codes)
 })
 
 
@@ -37,7 +38,7 @@ def _number(v) -> bool:  # at most 8 digits: never a bank account, card or phone
 _CHECKED = {
     **dict.fromkeys(("affiliation_id", "agency_account_id", "agency_id", "application_id", "case_id", "invitation_id",
                      "invoice_id", "rate_id", "threshold_id",
-                     "report_id"), _text(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")),
+                     "termination_request_id", "report_id"), _text(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")),
     **dict.fromkeys(("batch_id", "delivery", "rows"), _number),
     "payment_id": _text(r"(pay|pi)_[A-Za-z0-9]{1,64}"),  # no second underscore: a Stripe client secret has one
     "sha256": _text(r"[0-9a-f]{64}"),  # an invite token has this shape too: the test pins which events may pass it
