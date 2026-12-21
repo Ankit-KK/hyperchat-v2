@@ -24,9 +24,9 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
     case "creator.suspend":
       return `Suspend ${who}: its public page disappears, as if it did not exist, and it refuses new donations. Its owner keeps the dashboard, the OBS links and the history. Reason: ${s("reason")}`;
     case "creator.owner.assign":
-      return `Make the account ${s("user_id")} the owner of ${who}. If ${who} is live and that account has no approved identity verification, ${who} stops taking new donations until it has one.`;
+      return `Make the account ${s("user_id")} the owner of ${who}. Any OBS links ${who} already has stop working. If ${who} is live and that account has no approved identity verification, ${who} stops taking new donations until it has one.`;
     case "creator.owner.transfer":
-      return `Move ${who} from the account ${s("expected_owner_id")} to the account ${s("user_id")}. The current owner is signed out everywhere and loses this creator's dashboard. Its OBS links keep working: make new ones if the wrong person had them.`;
+      return `Move ${who} from the account ${s("expected_owner_id")} to the account ${s("user_id")}. The current owner is signed out everywhere and loses this creator's dashboard. All its OBS links stop working at once: the new owner makes new ones.`;
     case "admin.user.change": {
       const role: Record<string, string> = {
         streamer: "creator account",
