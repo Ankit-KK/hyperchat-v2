@@ -316,3 +316,25 @@ def test_a_released_hold_is_not_shown_as_on_hold(portal):  # noqa: F811
                      "200, 'TEST-ONLY lift')", (agency_id, [held]))
         assert position(conn) == {"released_from_hold": "200"}
         assert old_position(conn) == {"on_hold_affiliation_not_active": "200"}  # the old rule still said on hold
+
+
+def test_a_commission_entry_with_no_accrual_at_all_fails_the_agency_reconciliation(portal):  # noqa: F811
+    from tests.agency.test_agency_invoicing_db import partner
+    _, _, agency_id, aff = partner(portal, "rep-f6")
+
+    def reconciles(conn) -> str:
+        return conn.execute("SELECT public.report_build_agency(%s, '2000-01-01', now() + interval '1 day') "
+                            "-> 'reconciliation' ->> 'ok'", (agency_id,)).fetchone()[0]
+
+    old_rule = ("SELECT NOT EXISTS (SELECT 1 FROM public.ledger_entries l WHERE l.entry_kind = 'agency_commission_accrued' "
+                "AND l.donation_id IN (SELECT donation_id FROM public.agency_commission_accruals WHERE agency_id = %s) "
+                "AND NOT EXISTS (SELECT 1 FROM public.agency_commission_accruals a WHERE a.ledger_entry_id = l.id))")
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        assert reconciles(conn) == "true"
+        conn.execute("INSERT INTO public.ledger_entries (donation_id, streamer_id, entry_kind, component, currency, "
+                     "amount_minor, amount_inr_paise, provider, account, provider_payment_id, source_version, fee_bp, "
+                     "tds_bp, agreement_id, rate_bp, rule_digest) VALUES (gen_random_uuid(), gen_random_uuid(), "
+                     "'agency_commission_accrued', 'commission', 'INR', 100, 100, 'razorpay', 'primary', "
+                     "'pay_TESTrepf6', 0, 1100, 0, %s, 300, md5('t'))", (aff,))
+        assert conn.execute(old_rule, (agency_id,)).fetchone()[0] is True  # the old rule never saw this entry
+        assert reconciles(conn) == "false"

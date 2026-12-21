@@ -63,6 +63,8 @@ COLUMNS = {
     "ledger_adjustments.actor_user_id": "owner-run, no runtime role may execute its writer",
     "payment_refund_confirmations.actor_user_id": "confirming a refund needs no passkey today (open owner question)",
     "stepup_actor_records.actor_user_id": "the proof itself",
+    "report_versions.actor_user_id": "a correction takes the administrator from the claimed grant (report_correct); a "
+                                     "range request needs no passkey (information only) and the timer names none",
     "streamer_name_changes.actor_user_id": "no passkey action: the creator or an administrator renames",
     "moderation_actions.actor_user_id": NOT_ADMIN, "moderation_actions.moderator_id": NOT_ADMIN,
     "donations.approved_by_moderator_id": NOT_ADMIN, "banned_donors.banned_by_moderator_id": NOT_ADMIN,
@@ -98,6 +100,7 @@ FUNCTIONS = {
     "ledger_settlement_import": GRANT_USER, "ledger_settlement_sync_request": GRANT_USER,
     "kyc_identity_match_resolve": GRANT_USER, "agency_classify": GRANT_USER, "creator_classify": GRANT_USER,
     "agency_commission_release": GRANT_USER,
+    "report_correct": GRANT_USER,  # 9021: the actor is the claimed grant's administrator, never an argument
 }
 UNGUARDED_FUNCTIONS = {
     "agency_owner_invite_withdraw": "records no name: withdraws only the administrator's own invitation",
@@ -107,6 +110,11 @@ UNGUARDED_FUNCTIONS = {
     "ledger_shadow_adjustment_record": COLUMNS["ledger_adjustments.actor_user_id"],
     "payment_refund_confirm": COLUMNS["payment_refund_confirmations.actor_user_id"],
     "donation_audio_replay": "a creator or moderator replays an alert; no passkey action, records only a label",
+    "report_actor_ok": "reads only: whether the named account is an active administrator",
+    "report_generate_core": "internal: only the month, range and correction entry points call it; they decide the actor",
+    "report_admin_list": "reads only", "report_admin_get": "reads only",
+    "report_request_range": "an information-only range report needs no passkey; it records the named administrator, "
+                            "and the report is the record (report_versions.actor_user_id)",
 }
 FIND_COLUMNS = """
     SELECT c.relname || '.' || a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid

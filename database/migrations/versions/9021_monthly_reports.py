@@ -392,7 +392,8 @@ BUILD_AGENCY_SQL = r"""
                                                            AND l.donation_id = a.donation_id AND l.component = 'commission'))
                     AND NOT EXISTS (SELECT 1 FROM public.ledger_entries l
                                     WHERE l.entry_kind = 'agency_commission_accrued' AND l.posted_at < p_end
-                                      AND l.donation_id IN (SELECT a.donation_id FROM a)
+                                      AND l.agreement_id IN (SELECT f.id FROM public.agency_affiliations f
+                                                             WHERE f.agency_id = p_agency)  -- 0073: the affiliation
                                       AND NOT EXISTS (SELECT 1 FROM a WHERE a.ledger_entry_id = l.id))) AS ledger_ok
         ), pos AS (  -- the live block reason (0080, as the admin reads use it): a released hold is no longer on hold
             SELECT a.currency, CASE WHEN br.r IS NOT NULL THEN 'on_hold_' || br.r
