@@ -5,8 +5,9 @@
 -- It clears password_hash ONLY where it is still exactly the hash this run wrote (the ledger's SHA-256). Accounts whose
 -- hash changed since (Argon2id upgrade at sign-in, reset, change) are left as they are and must be decided one by one
 -- (import_status.sql lists them). It never clears a hash by its format, and never one another run or V2 wrote.
--- An account made an administrator since the import is never written (hyperchat_auth could; migration 0024 does not stop
--- it): import_status.sql then still shows it in still_imported_hash. Stop there and ask the owner.
+-- It never writes an administrator (hyperchat_auth could; migration 0024 does not stop it). The refusal is in the UPDATE:
+-- PostgreSQL locks each row and checks the role again on the locked version, so a promotion at the same moment counts.
+-- import_status.sql then still shows the account in still_imported_hash: stop there and ask the owner.
 -- The ledger rows stay as history. Running it twice changes nothing the second time.
 BEGIN;
 SET LOCAL lock_timeout = '5s';

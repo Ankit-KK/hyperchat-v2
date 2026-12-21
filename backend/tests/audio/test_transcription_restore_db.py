@@ -129,6 +129,11 @@ def test_a_set_from_before_0116_that_is_upgraded(tx_client, voice, restores, mig
     """No records at all in the set: without the stop every old donation would start at zero."""
     _, did, *_ = voice
     before = restores.into_new(restores.dump(target()[0]))
+    restores.use(before)
+    with fixture_db() as conn, conn.transaction():  # this copy only: earlier tests' proofs, which 0117 refuses to drop
+        conn.execute("ALTER TABLE public.stepup_actor_records DISABLE TRIGGER USER")
+        conn.execute("DELETE FROM public.stepup_actor_records")
+        conn.execute("ALTER TABLE public.stepup_actor_records ENABLE TRIGGER USER")
     restores.alembic(before, "downgrade", migration.down_revision)  # nothing is recorded yet, so it may
     restored = restores.into_new(restores.dump(before))
     restores.use(restored)
