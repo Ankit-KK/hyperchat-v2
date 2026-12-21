@@ -2226,3 +2226,21 @@ def test_the_agency_classification_head_moves_no_payment_expectation():
         FIXTURE_CLASSIFICATION["behaviour_heads"][CLASSIFICATION_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(CLASSIFICATION_HEAD) - 1]))
     assert found(at(CLASSIFICATION_HEAD), CLASSIFICATION_HEAD) == []
+
+
+GP07_HEAD = "0109"  # GP-07 creator gateway preference
+FIXTURE_GP07 = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{GP07_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_gateway_preference_head_moves_no_payment_expectation():
+    """Head 0109: one streamers column only; its expectations are the preceding head's exactly."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(GP07_HEAD))
+    assert list(FIXTURE_GP07["heads"]) == [GP07_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_GP07["heads"][GP07_HEAD]
+    assert snap == FIXTURE_GP07["snapshots"][FIXTURE_GP07["heads"][GP07_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, GP07_HEAD) == FIXTURE_GP07["behaviours"][
+        FIXTURE_GP07["behaviour_heads"][GP07_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(GP07_HEAD) - 1]))
+    assert found(at(GP07_HEAD), GP07_HEAD) == []

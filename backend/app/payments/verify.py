@@ -2686,6 +2686,9 @@ HEAD_DELTAS = {
                              "test; public statistics only), its append-only history (not TRIGGER_RELS) and the app "
                              "definer agency_classify; the step-up action CHECK widened; no existing definer redrawn, "
                              "no commission, invoice, hold, payout, ledger or payment object changed"),
+    "0109": no_payment_delta("GP-07 creator gateway preference: a nullable streamers.preferred_gateway column with a "
+                             "CHECK (razorpay | stripe), written by the dashboard settings and read only to rank the "
+                             "payment options. No function, trigger, role or grant changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
