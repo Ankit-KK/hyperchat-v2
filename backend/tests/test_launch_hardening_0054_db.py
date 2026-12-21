@@ -27,7 +27,7 @@ from app.payments.razorpay import Payment, RazorpayAccount, RazorpayError
 from app.paymonitor import Monitor
 from app.realtime import outbox
 from app.storage.memory import InMemoryObjectStore
-from tests.integration import db, fixture_db, make_donation, make_streamer, requires_db
+from tests.integration import db, fixture_db, make_donation, make_streamer, requires_db, wipe_alerts
 from tests.jobs.test_jobs_db import factory
 
 pytestmark = requires_db
@@ -53,8 +53,8 @@ def clean(env):
 def quiet_alerts(env, strict_scratch_db):
     """system_alerts and the monitor's runs start empty (alert rows carry no synthetic marker)."""
     def wipe():
+        wipe_alerts()
         with fixture_db() as conn:
-            conn.execute("DELETE FROM public.system_alerts")
             conn.execute("DELETE FROM public.payment_monitor_runs")
     wipe()
     yield
@@ -219,13 +219,10 @@ def test_job_enqueue_spends_no_quota_twice_and_notifies_once(clean):
         conn.execute("UPDATE public.jobs SET status = 'succeeded', completed_at = now() WHERE id = %s", (first,))
     assert enqueue("moderator_notify", did) is None  # never notified twice
     _, voice = paid(voice_message_url=f"{BASE}/voice-messages/a_1700000000000_{'0' * 32}.webm")
-    with fixture_db() as conn:
-        conn.execute("INSERT INTO public.donation_transcripts (donation_id, streamer_id, transcript, provider, model) "
-                     "SELECT id, streamer_id, 'x', 'sarvam', 'm' FROM public.donations WHERE id = %s", (voice,))
-    assert enqueue("voice_transcription", voice) is None  # transcribed already
+    assert enqueue("voice_transcription", voice) is None  # 0116: only transcription_request, which counts them
     for kind, dedupe, delay in (("donation_audio", "authtest-other", 0.0), ("donation_audio", None, -1.0),
                                 ("donation_audio", None, 3601.0), ("donation_audio", None, float("nan")),
-                                ("cleanup", None, 0.0)):
+                                ("cleanup", None, 0.0), ("transcription", None, 0.0)):
         with pytest.raises(psycopg.errors.InvalidParameterValue):
             enqueue(kind, did, dedupe=dedupe, delay=delay)
 
@@ -320,6 +317,9 @@ def test_replay_goes_through_its_definer_with_the_database_rate(clean):
         conn.execute("INSERT INTO public.moderation_actions (streamer_id, moderator_name, donation_id, action_type, "
                      "action_source, previous_status, new_status) SELECT %s, 'x', %s, 'replay', 'dashboard', "
                      "'approved', 'approved' FROM generate_series(1, 29)", (sid, did))
+        # past the API's per-donation cooldown (REQ-P3), still inside the hour the database counts
+        conn.execute("UPDATE public.moderation_actions SET created_at = created_at - interval '1 minute' "
+                     "WHERE donation_id = %s", (did,))
     with pytest.raises(ReplayRateLimited):
         run(q.replay(sid, did, actor_user_id=None, actor_label="Dashboard"))
 
@@ -549,6 +549,8 @@ def _critical(minutes_ago: int, attempts: int | None = None) -> str:
                "order_id": "order_RA54", "account": "primary"}
         if attempts is not None:
             ctx |= {"delivery_attempts": attempts, "delivery_error": "discord_forbidden"}
+        if attempts == 5:  # what 0107 made of an alert 0054 had given up
+            ctx["delivery_state"] = "given_up_before_upgrade"
         return conn.execute("INSERT INTO public.system_alerts (source, severity, message, context, created_at) "
                             "VALUES ('payments', 'critical', 'refund_required', %s, now() - make_interval(mins => %s)) "
                             "RETURNING id::text", (Jsonb(ctx), minutes_ago)).fetchone()[0]
@@ -588,7 +590,7 @@ def test_only_the_owner_re_arms_only_a_given_up_alert_audited_and_rate_limited(q
     with fixture_db() as conn:
         ctx = conn.execute("SELECT context FROM public.system_alerts WHERE id = %s", (given_up,)).fetchone()[0]
         assert ctx["delivery_attempts"] == 0 and ctx["rearmed_count"] == 1 and ctx["delivery_error"] == "discord_forbidden"
-        assert ctx["payment_id"].startswith("pay_RA54") and "delivery_attempted_at" not in ctx  # nothing else changed
+        assert ctx["payment_id"].startswith("pay_RA54") and not {"delivery_attempted_at", "delivery_state"} & set(ctx)  # nothing else changed
         assert conn.execute("SELECT source, severity, message, context FROM public.system_alerts WHERE id = %s",
                             (audit,)).fetchone() == (
             "alerts", "warning", "rearmed", {"kind": "alert_rearmed", "rearmed_alert_id": given_up,

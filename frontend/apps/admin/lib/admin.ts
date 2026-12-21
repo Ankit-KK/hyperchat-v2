@@ -1,6 +1,6 @@
 "use client";
 
-import type { ApiResult } from "@hyperchat/api-client";
+import type { ApiResult, components } from "@hyperchat/api-client";
 import { adminApi } from "./api";
 import { grantHeaders } from "./stepup";
 
@@ -110,9 +110,9 @@ export const admin = {
         init: grantHeaders(grant),
       }),
     ),
-  invites: async (status: "pending" | "all") =>
-    cast<{ invites: Invite[] }>(
-      await adminApi.get("/api/v1/admin/invites", { query: { status, limit: "200" } }),
+  invites: async (status: "pending" | "all", offset: number) =>
+    cast<{ invites: Invite[]; total: number }>(
+      await adminApi.get("/api/v1/admin/invites", page(offset, { status })),
     ),
   revokeInvite: async (inviteId: string) =>
     cast<{ success: boolean }>(
@@ -158,7 +158,9 @@ export function outcomeOf(r: ApiResult<unknown>): Outcome {
   const e = r.error;
   if (e.kind === "unauthorized") return { kind: "signedOut" };
   if (e.kind === "http" && e.reason === "mfa_required") return { kind: "passkey" };
-  if (e.kind === "http" && e.status < 500) return { kind: "refused", text: e.error };
+  // payments_unavailable is a 503 sent before anything is written: a refusal, not an unclear answer (0106)
+  if (e.kind === "http" && (e.status < 500 || e.code === "payments_unavailable"))
+    return { kind: "refused", text: e.error };
   return {
     kind: "unsure",
     text:
@@ -183,6 +185,9 @@ export type Creator = {
   claimed: boolean; // has an owner (whose id is never returned here)
   created_at: string;
 };
+export type Classification = "real" | "test";
+/** The list's own rows: the mark for the public figures (0110), null when nobody classified the creator yet. */
+export type ListedCreator = Creator & { classification: Classification | null };
 /** creator_donation_block (migration 0023): null when the creator can take new donations. */
 export type DonationBlock = string | null;
 export type Changed = { creator: Creator; donation_block?: DonationBlock };
@@ -228,12 +233,31 @@ const page = (offset: number, more: Record<string, string> = {}) => ({
 });
 
 export const creators = {
-  list: async (q: string, status: string, offset: number) =>
-    cast<{ total: number; creators: Creator[] }>(
+  /** Step-up creator.fee_rate.set, asked for even while enforcement is draft. Prospective only. */
+  setFeeRate: async (id: string, body: import("./fee").FeeBody, grant: string | null) =>
+    cast<{ rate_id: number; streamer_id: string; fee_bp: number; effective_from: string | null }>(
+      await adminApi.post("/api/v1/admin/ledger/creators/{streamer_id}/fee-rates", body, {
+        params: { streamer_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  list: async (q: string, status: string, offset: number, classification = "") =>
+    cast<{ total: number; creators: ListedCreator[] }>(
       await adminApi.get(
         "/api/v1/admin/creators",
-        page(offset, { ...(q ? { q } : {}), ...(status ? { status } : {}) }),
+        page(offset, {
+          ...(q ? { q } : {}),
+          ...(status ? { status } : {}),
+          ...(classification ? { classification } : {}),
+        }),
       ),
+    ),
+  classify: async (
+    body: { creator_ids: string[]; classification: Classification; reason: string },
+    grant: string | null,
+  ) =>
+    cast<{ classification: Classification; creator_ids: string[] }>(
+      await adminApi.post("/api/v1/admin/creators/classification", body, { init: grantHeaders(grant) }),
     ),
   create: async (body: NewCreator, grant: string | null) =>
     cast<{ creator: Creator }>(
@@ -450,6 +474,33 @@ export type EnforcementPreview = {
   creators: { streamer_id: string; streamer_slug: string; block_now: Block; block_when_active: Block }[];
 };
 
+/** 0082: two creator owners sharing a PAN fingerprint; the API gives no PAN and no digest. */
+export type IdentityCase = {
+  case_id: string;
+  opened_at: string;
+  user_low: string;
+  email_low: string;
+  creators_low: string[];
+  user_high: string;
+  email_high: string;
+  creators_high: string[];
+  decision: string | null; // same_person, different_people; null while open
+  reason: string | null;
+  reviewer_user_id: string | null;
+  resolved_at: string | null;
+};
+export const identityMatches = {
+  list: async () => cast<{ cases: IdentityCase[] }>(await adminApi.get("/api/v1/admin/kyc/identity-matches")),
+  /** Step-up kyc.identity_match.resolve, asked for even while enforcement is draft. */
+  resolve: async (id: string, body: { decision: string; reason: string }, grant: string | null) =>
+    cast<{ result?: string }>(
+      await adminApi.post("/api/v1/admin/kyc/identity-matches/{case_id}/resolve", body, {
+        params: { case_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+};
+
 export const kyc = {
   creator: async (id: string) =>
     cast<CreatorKyc>(await adminApi.get("/api/v1/admin/creators/{streamer_id}/kyc", creator(id))),
@@ -526,6 +577,54 @@ export type SystemAlert = {
   context: Record<string, unknown> | null;
   created_at: string;
   notified_at: string | null;
+  delivery: DeliveryStatus;
+};
+/** Where the Discord message of an alert stands, decided by the database (migration 0107); never recomputed here. */
+export type DeliveryStatus = {
+  status:
+    "pending_delivery" | "scheduled_retry" | "delivered" | "manual_resolution_required" | "manually_resolved";
+  attempts: number;
+  next_attempt_at: string | null;
+  last_error: string | null;
+  ended_because: string | null;
+  resolved_at: string | null;
+  resolved_by: string | null;
+  resolved_reason: string | null;
+};
+/** Counts and times only (GET /api/v1/admin/alert-delivery). */
+export type AlertDelivery = {
+  failing_since: string | null;
+  last_error: string | null;
+  last_success_at: string | null;
+  last_active_at: string | null;
+  waiting: number;
+  waiting_critical: number;
+  oldest_waiting_at: string | null;
+  needs_manual_resolution: number;
+  expired: number;
+  given_up_before_upgrade: number;
+  acknowledged: number;
+  /** Every critical alert nothing will send any more and nobody resolved (also one 0054 gave up on). */
+  critical_unsendable: number;
+};
+/** One stored activation or Partner application email (0112): ids, codes and times, never an address. */
+export type EmailDelivery = {
+  id: string;
+  kind: "creator_activated" | "application_received" | "application_decided";
+  subject_id: string;
+  slug: string | null;
+  status_shown: string;
+  state: "waiting" | "sending" | "sent" | "superseded" | "failed" | "expired" | "unknown";
+  tries: number;
+  reason: string | null;
+  as_of: string;
+  next_try_at: string | null;
+  finished_at: string | null;
+};
+export type EmailDeliveries = {
+  total: number;
+  attention: { failed: number; expired: number; unknown: number };
+  deliveries: EmailDelivery[];
 };
 export type Capture = {
   id: string;
@@ -565,7 +664,35 @@ export type PaymentHealth = {
   status: string;
   checked_at: string;
 };
+export type AuditEvent = components["schemas"]["AuditEvent"];
+export type AuditPage = { events: AuditEvent[]; total: number; accounts_since: string };
+export type AuditFilters = { area: string; subject: string; from: string; to: string };
 export type Resolution = { reason: "refunded" | "not_charged" | "duplicate"; refund_id?: string };
+
+/** B5 (0089): one row of the refund queue (a duplicate capture on a paid donation intent), oldest alert first. */
+export type RefundRow = {
+  alert_id: string;
+  alerted_at: string;
+  provider: string;
+  payment_id: string;
+  order_id: string | null;
+  donation_id: string | null;
+  captured_paise: number | null; // both come from the alert's context, which carries them only when the event did
+  currency: string | null;
+  state: "queued" | "operator_confirmed" | "refund_partial" | "refunded" | "resolved";
+  refunded_paise: number | null;
+  evidence_overdue: boolean;
+  operator_confirmed_at: string | null;
+  operator_confirmed_by: string | null;
+  refund_reference: string | null;
+  operator_reason: string | null;
+  resolved_at: string | null;
+  resolved_reason: string | null;
+  resolved_by: string | null;
+  resolved_refund_id: string | null;
+};
+export type RefundView =
+  "open" | "queued" | "operator_confirmed" | "refund_partial" | "refunded" | "resolved" | "all";
 
 export const ops = {
   donations: async (streamer: string, cursor: string | null) =>
@@ -586,11 +713,51 @@ export const ops = {
         query: { limit: "50", offset: String(offset), ...(kind ? { kind } : {}) },
       }),
     ),
+  alertDelivery: async () => cast<AlertDelivery>(await adminApi.get("/api/v1/admin/alert-delivery")),
+  emails: async (state: string, offset: number) =>
+    cast<EmailDeliveries>(
+      await adminApi.get("/api/v1/admin/email-deliveries", {
+        query: { limit: "50", offset: String(offset), ...(state ? { state } : {}) },
+      }),
+    ),
+  audit: async (f: AuditFilters, offset: number) =>
+    cast<AuditPage>(
+      await adminApi.get("/api/v1/admin/audit", {
+        query: {
+          limit: "50",
+          offset: String(offset),
+          ...(f.area ? { area: f.area } : {}),
+          ...(f.subject ? { subject_id: f.subject } : {}),
+          ...(f.from ? { date_from: f.from } : {}),
+          ...(f.to ? { date_to: f.to } : {}),
+        },
+      }),
+    ),
   health: async () => cast<PaymentHealth>(await adminApi.get("/api/v1/admin/payments/health")),
   integrity: async () => cast<Integrity>(await adminApi.get("/api/v1/admin/payments/integrity")),
   captures: async () =>
     cast<{ captured_without_donation: Capture[] }>(
       await adminApi.get("/api/v1/admin/payments/captured-without-donation"),
+    ),
+  refundQueue: async (state: RefundView, offset: number) =>
+    cast<{ state: string; limit: number; offset: number; refunds: RefundRow[] }>(
+      await adminApi.get("/api/v1/admin/payments/refund-queue", {
+        query: { state, limit: "50", offset: String(offset) },
+      }),
+    ),
+  /** Records a refund made (Razorpay) or asked of the partner (Stripe); never refunds. Not a step-up action. */
+  confirmRefund: async (paymentId: string, body: { reason: string; reference: string }) =>
+    cast<{
+      payment_id: string;
+      state: string;
+      confirmation_id: string;
+      confirmed_at: string;
+      confirmed_by: string;
+      reference: string;
+    }>(
+      await adminApi.post("/api/v1/admin/payments/refund-queue/{payment_id}/confirm", body, {
+        params: { payment_id: paymentId },
+      }),
     ),
   resolve: async (paymentId: string, body: Resolution) =>
     cast<{ payment_id: string; reason: string; refund_id: string | null; resolved_at: string }>(
@@ -634,11 +801,30 @@ export type Agency = {
   name: string;
   country_code: string;
   status: string; // active, suspended, closed
+  classification: "real" | "test" | null; // null: nobody marked it yet; public statistics count only "real"
   created_at: string;
   contact_email: string;
   owner_account_id: string | null;
   owner_last_login_at: string | null;
   owner_invite: string | null; // pending, accepted, revoked, expired
+};
+/** One held commission (0113). `refusal` is null when an administrator may release it. */
+export type HeldCommission = {
+  donation_id: string;
+  affiliation_id: string;
+  creator_name: string;
+  currency: string;
+  net_minor: number;
+  posted_at: string;
+  ended_at: string | null;
+  refusal: string | null;
+};
+export type CommissionRelease = {
+  donations: string[];
+  net_minor: number;
+  currency: string;
+  digest: string;
+  reason: string;
 };
 export type Affiliation = {
   id: string;
@@ -646,10 +832,12 @@ export type Affiliation = {
   agency_name: string;
   applicant_name: string;
   applicant_email: string;
-  state: string; // needs_admin_review, pending_identity, refused, terminated
+  state: string; // needs_admin_review, pending_identity, active, refused, terminated
   match_result: string;
   created_at: string;
   decided_at: string | null;
+  /** 0104: set once the partnership is effective. Never an identity verdict: no route returns one. */
+  activated_at?: string | null;
 };
 export type AffiliationDetail = {
   affiliation: Affiliation;
@@ -675,6 +863,56 @@ export type CommissionRates = {
 export type CloseCause = "agency_request" | "admin_decision" | "for_cause";
 export type EndCause = CloseCause | "creator_request";
 const agencyId = (id: string) => ({ params: { agency_id: id } });
+
+/** 0080/0081: suspension and the margins of one agency. Admin only. */
+export type MarginWarning = {
+  agency_id?: string; // on the all-agencies list
+  affiliation_id: string;
+  warning: string;
+  rate_bp: number | null;
+  fee_bp: number | null;
+  cost_bp: number | null;
+  margin_bp: number | null;
+};
+export type AgencyMarginRow = {
+  affiliation_id: string;
+  currency: string;
+  donations: number;
+  cost_unknown: number;
+  gross_minor: number;
+  platform_minor: number;
+  commission_minor: number;
+  commission_held_minor: number;
+  cost_minor: number;
+  margin_minor: number;
+};
+const agencyPath = (id: string) => ({ params: { agency_id: id } });
+export const agencyDetail = {
+  suspend: async (id: string, body: { cause: string; note: string }, grant: string | null) =>
+    cast<{ agency: Agency }>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/suspend", body as never, {
+        ...agencyPath(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  reinstate: async (id: string, body: { note: string }, grant: string | null) =>
+    cast<{ agency: Agency }>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/reinstate", body, {
+        ...agencyPath(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  margins: async (id: string) =>
+    cast<{
+      partnerships: AgencyMarginRow[];
+      warnings: MarginWarning[];
+      summary: { inr_total: { net_margin_paise: number; loss_paise: number } };
+    }>(await adminApi.get("/api/v1/admin/agencies/{agency_id}/margins", agencyPath(id))),
+  warnings: async () =>
+    cast<{ warnings: MarginWarning[] }>(
+      await adminApi.get("/api/v1/admin/agency-affiliations/margin-warnings"),
+    ),
+};
 
 export const partners = {
   keys: async () => cast<{ keys: PartnerKey[] }>(await adminApi.get("/api/v1/admin/partner-keys")),
@@ -736,9 +974,31 @@ export const partners = {
         init: grantHeaders(grant),
       }),
     ),
+  held: async (id: string) =>
+    cast<{ held: HeldCommission[] }>(
+      await adminApi.get("/api/v1/admin/agencies/{agency_id}/held-commission", agencyId(id)),
+    ),
+  release: async (id: string, body: CommissionRelease, grant: string | null) =>
+    cast<{ release_id: string; count: number; net_minor: number; currency: string }>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/held-commission/release", body, {
+        ...agencyId(id),
+        init: grantHeaders(grant),
+      }),
+    ),
   close: async (id: string, body: { cause: CloseCause; note: string }, grant: string | null) =>
     cast<{ agency: Agency }>(
       await adminApi.post("/api/v1/admin/agencies/{agency_id}/close", body, {
+        ...agencyId(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  classify: async (
+    id: string,
+    body: { classification: "real" | "test"; reason: string },
+    grant: string | null,
+  ) =>
+    cast<{ agency: Agency }>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/classification", body, {
         ...agencyId(id),
         init: grantHeaders(grant),
       }),
@@ -757,6 +1017,25 @@ export const partners = {
     cast<AffiliationDetail>(
       await adminApi.post("/api/v1/admin/agency-affiliations/{affiliation_id}/resolve", body, {
         params: { affiliation_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  /** G7 (0104): pending_identity -> active. The API refuses (409) while the identity check is unavailable. */
+  activate: async (id: string, grant: string | null) =>
+    cast<AffiliationDetail>(
+      await adminApi.post("/api/v1/admin/agency-affiliations/{affiliation_id}/activate", undefined, {
+        params: { affiliation_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  verification: async (id: string) =>
+    cast<VerificationRead>(
+      await adminApi.get("/api/v1/admin/agencies/{agency_id}/verification", agencyId(id)),
+    ),
+  recordVerification: async (id: string, body: VerificationBody, grant: string | null) =>
+    cast<VerificationRead>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/verification", body, {
+        ...agencyId(id),
         init: grantHeaders(grant),
       }),
     ),
@@ -794,7 +1073,7 @@ export type AgencyInvoice = {
   amount_minor: number;
   invoice_number: string;
   invoice_date: string;
-  state: string; // submitted, under_review, approved, rejected, invalidated
+  state: string; // submitted, under_review, approved, paid, rejected, invalidated
   document_state: string; // quarantined, clean, rejected
   decision_reason: string | null;
   decided_at: string | null;
@@ -804,6 +1083,17 @@ export type AgencyInvoice = {
   tax_id: string | null;
   billing_address: string;
   scan: { outcome: string; reason: string | null; uri: boolean; attempts: number } | null;
+  /** 0106: the live payment of a paid invoice (made by hand, outside HyperChat), else null. */
+  payment?: PaymentRecord | null;
+  /** 0106: the newest voided payment not yet corrected, else null. The next record of the invoice must correct it. */
+  voided_payment?: (PaymentRecord & { id: string }) | null;
+};
+export type PaymentRecord = { paid_on: string; method: string; reference: string };
+export type PaymentBody = {
+  paid_on: string;
+  method: "bank_transfer" | "wire" | "other";
+  reference: string;
+  note: string | null;
 };
 export type InvoiceBalance = {
   balance: {
@@ -812,6 +1102,7 @@ export type InvoiceBalance = {
     reserved_minor: number;
     available_minor: number;
     threshold_minor: number | null;
+    paid_minor?: number;
   }[];
   thresholds: {
     id: string;
@@ -825,10 +1116,38 @@ export type InvoiceBalance = {
 };
 export type Decision = "review" | "approve" | "reject" | "invalidate";
 
+/** 0104: an agency's payee verification, masked details only (the evidence is never returned). */
+export type VerificationEvent = {
+  id: string;
+  action: "verified" | "revoked";
+  country_code: string | null;
+  legal_name: string | null;
+  organization_type: string | null;
+  registration_id: string | null;
+  tax_id_type: string | null;
+  tax_id: string | null;
+  registered_address: string | null;
+  payout_method: string | null;
+  account_last4: string | null;
+  bank_code: string | null;
+  beneficiary_ref: string | null;
+  reason: string | null;
+  verified_by: string;
+  verified_at: string;
+};
+export type Payouts = { available: boolean; reason: string; currencies: string[] };
+export type VerificationRead = { verified: boolean; events: VerificationEvent[]; payouts: Payouts };
+export type VerificationBody = {
+  action: "verify" | "revoke";
+  fields: Record<string, string>;
+  evidence: Record<string, string>;
+  reason: string | null;
+};
+
 export const invoices = {
-  list: async (state: string) =>
-    cast<{ invoices: AgencyInvoice[] }>(
-      await adminApi.get("/api/v1/admin/agency-invoices", { query: { state } }),
+  list: async (state: string, offset: number) =>
+    cast<{ invoices: AgencyInvoice[]; total: number }>(
+      await adminApi.get("/api/v1/admin/agency-invoices", page(offset, { state })),
     ),
   negative: async () =>
     cast<{
@@ -843,6 +1162,33 @@ export const invoices = {
   decide: async (id: string, body: { action: Decision; reason: string | null }, grant: string | null) =>
     cast<{ id: string; state: string }>(
       await adminApi.post("/api/v1/admin/agency-invoices/{invoice_id}/decision", body, {
+        params: { invoice_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  /** 0106: record a payment made by hand (it moves no money): approved -> paid, the invoice's full amount. */
+  pay: async (id: string, body: PaymentBody, grant: string | null) =>
+    cast<{ id: string; state: string; payment_id: string }>(
+      await adminApi.post("/api/v1/admin/agency-invoices/{invoice_id}/payment", body, {
+        params: { invoice_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  /** 0106: after a void, the replacement record (same invoice): approved -> paid. */
+  correctPayment: async (
+    id: string,
+    body: PaymentBody & { corrects_payment_id: string; correction_reason: string },
+    grant: string | null,
+  ) =>
+    cast<{ id: string; state: string; payment_id: string }>(
+      await adminApi.post("/api/v1/admin/agency-invoices/{invoice_id}/payment/correct", body, {
+        params: { invoice_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  voidPayment: async (id: string, body: { reason: string }, grant: string | null) =>
+    cast<{ id: string; state: string; payment_id: string }>(
+      await adminApi.post("/api/v1/admin/agency-invoices/{invoice_id}/payment/void", body, {
         params: { invoice_id: id },
         init: grantHeaders(grant),
       }),
@@ -889,14 +1235,18 @@ export type LedgerTotal = {
 };
 /** A payout block in force for the creator (0084): its scope and reason, and how many; never a payment id. */
 export type LedgerPayoutBlock = { scope: "creator" | "donation"; reason: string; count: number };
-/** What 0090's batch close would record instead of paying the creator; the first that applies, or null. */
-export type LedgerExclusion = "account_missing" | "account_unverified" | "fx_unreconciled";
+/** A provider's payout gate (0084): while no provider is ok, the batch close refuses the whole batch. */
+export type LedgerPayoutGate = { provider: string; ok: boolean; reasons: string[] };
+/** What the batch close would record instead of paying the creator; the first that applies, or null. */
+export type LedgerExclusion =
+  "account_missing" | "account_unverified" | "fx_unreconciled" | "payout_gate_closed" | "payout_block";
 export type LedgerSummary = {
   mode: string;
   streamer_id: string;
   as_of: string;
   basis: string;
   payout_blocks: LedgerPayoutBlock[];
+  payout_gate: LedgerPayoutGate[];
   excluded_reason: LedgerExclusion | null;
   eligible_net_inr_paise: number;
   reserved_inr_paise: number;

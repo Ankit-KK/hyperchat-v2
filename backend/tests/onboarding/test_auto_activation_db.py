@@ -30,12 +30,15 @@ def switch(on: bool) -> str:
                             (on, OPERATOR)).fetchone()[0]
 
 
+def activator() -> AutoActivator:
+    return AutoActivator(connection_factory(Settings()), connection_factory(Settings(), role="lifecycle"),
+                         frozenset({"primary"}), poll_seconds=60)
+
+
 @pytest.fixture
 def auto(app, kyc, boss):  # noqa: F811
     """The worker's loop as the worker builds it; the switch goes back off and step-up back to draft afterwards."""
-    activator = AutoActivator(connection_factory(Settings()), connection_factory(Settings(), role="lifecycle"),
-                              frozenset({"primary"}), poll_seconds=60)
-    yield activator
+    yield activator()
     switch(False)
     set_enforcement("draft")
 
@@ -259,3 +262,21 @@ def test_with_step_up_active_only_the_automatic_transition_skips_the_passkey(app
                              (manual, admin))
     assert status(manual) == "pending"
     assert lifecycle_activate(manual) == "ok" and status(manual) == "active"  # the automatic path, no grant
+
+
+def test_an_automatic_and_a_manual_activation_each_store_one_email(app, repo, approved, auto):
+    """Both write the creator_status_events row the email collector reads (0112; sending: test_email_delivery_db)."""
+    automatic, _, _ = eligible(app, repo, approved, "aa-mail")
+    manual, _, _ = eligible(app, repo, approved, "aa-mail-manual")
+    admin = make_user("aa-mail-admin" + DOMAIN, role="admin")
+    with db("hyperchat_lifecycle") as conn:
+        assert conn.execute("SELECT public.kyc_change_creator_status(%s, 'activate', 'pending', %s, NULL, 'primary')",
+                            (manual, admin)).fetchone()[0] == "ok"
+    switch(True)
+    assert (automatic, "ok") in asyncio.run(auto.run_once())
+    with db() as conn:
+        for _ in range(2):  # a second pass adds nothing
+            conn.execute("SELECT public.email_delivery_collect()")
+        got = conn.execute("SELECT subject_id::text, kind, state FROM public.email_deliveries WHERE subject_id = "
+                           "ANY(%s::uuid[])", ([automatic, manual],)).fetchall()
+    assert sorted(got) == sorted((c, "creator_activated", "waiting") for c in (automatic, manual))

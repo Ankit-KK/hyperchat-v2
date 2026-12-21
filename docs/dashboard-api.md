@@ -16,7 +16,8 @@ repository, service) and `backend/app/routers/dashboard.py`.
 - **Scoping:** every query filters by the creator's id, so a donation or moderator id that belongs
   to another creator (or is not a UUID) is a 404 and nothing is changed.
 - **Caching:** every response under `/api/v1/dashboard/` and `/api/v1/me/terms` (success *and*
-  error) has `Cache-Control: no-store`. Other APIs are unaffected.
+  error) has `Cache-Control: no-store`. So has every other path under `/api/`
+  that does not set its own (`app/security/no_store.py`); only the public read routes are left alone.
 - **Format:** snake_case JSON with fixed field sets; request bodies reject unknown fields (422) and
   use strict JSON types (`"true"`, `1` or `"3"` are not booleans/integers).
 - **No side effects outside the database:** no Pusher, TTS/music/SFX, Telegram, Discord, OBS or
@@ -43,6 +44,7 @@ Creator paths are `/api/v1/dashboard/streamers/{streamer}/…`.
 | D-M3 | `POST …/moderators` | 201 `Moderator` | 409 duplicate, 422 |
 | D-M4 | `DELETE …/moderators/{moderator_id}` | 200 `{result, moderator}` | 404 |
 | D-M7 | `PATCH …/moderators/{moderator_id}` | 200 `{result, changed, moderator}` | 403 CSRF, 404, 409 removed, 422 |
+| D-R9 | `GET …/agency` | 200 `{partnership}`, null without an agency; otherwise `{agency_name, status, accepted_at, terminated_at}` | 401, 403, 404 |
 | D-R7 | `GET /api/v1/me/terms` | 200 `{is_admin, complete, documents}` | 401, 503 |
 | D-M5 | `POST /api/v1/me/terms/accept` | 200 `{is_admin, complete, documents}` | 401, 403 CSRF, 404, 409, 422, 503 |
 | D-M5b | `POST /api/v1/me/terms/acknowledge` | 200 `{is_admin, complete, documents}` | 401, 403 CSRF, 404, 409, 422, 503 |
@@ -118,6 +120,7 @@ legacy moderation fields replaced by migration 0046's three switches):
 | `goal_overlay_id` | integer 0–6 |
 | `brand_color` | `#RRGGBB` |
 | `el_voice_id` | 10–64 letters/digits; `""` or null clears it (stored as NULL) |
+| `preferred_gateway` | GP-07 (migration 0109): `"razorpay"`, `"stripe"` or null (no preference, clears it). Ranking only: it puts that gateway first in a donor's payment options when the donor may use it at all. Show the creator that the donor's country and each gateway's eligibility always prevail: a donor in India or of unknown country sees Razorpay only, and Stripe appears only while it is enabled and ready |
 | `message_min_amount` | PAY-14: JSON number in INR, 40 (the text platform floor) – 10,000; stored as `min_text_amount_inr`. Served `null` until set (the floor applies) |
 | `voice_min_amount` | PAY-14: JSON number in INR, 150 – 10,000 (owner decision 2026-11-25: voice notes incur paid transcription); stored as `min_voice_amount_inr` |
 | `media_min_amount` | PAY-14: JSON number in INR, 100 – 10,000 (owner decision 2026-11-25) |

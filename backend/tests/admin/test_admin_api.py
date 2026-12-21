@@ -8,6 +8,7 @@ from app.admin.repository import AdminRepository, LastAdminError
 from app.cli import connection_factory
 from app.core.config import Settings
 from tests.integration import (
+    acting_admin,
     DOMAIN,
     ORIGIN,
     db,
@@ -151,6 +152,24 @@ def test_invite_list_and_revoke(app):
     assert app.get("/api/v1/admin/invites", params={"status": "weird"}).status_code == 400
 
 
+def test_invite_list_pages_with_a_total(app):
+    _admin(app)
+    L = "/api/v1/admin/invites"
+    before = app.get(L).json()["total"]
+    with db("hyperchat_auth") as conn:  # one created_at for all three: the order must still be stable across pages
+        conn.execute("INSERT INTO public.user_invites (email, role, token_hash, expires_at) SELECT 'page' || n || %s, "
+                     "'user', md5(%s || n) || md5(n || %s), now() + interval '1 day' FROM generate_series(1, 3) n",
+                     (DOMAIN, DOMAIN, DOMAIN))
+    everything = app.get(L, params={"limit": 200}).json()
+    assert (everything["total"], everything["limit"], everything["offset"]) == (before + 3, 200, 0)
+    pages = [app.get(L, params={"limit": 1, "offset": n}).json() for n in range(before + 4)]
+    assert {p["total"] for p in pages} == {before + 3} and pages[-1]["invites"] == []
+    assert [i["id"] for p in pages for i in p["invites"]] == [i["id"] for i in everything["invites"]]
+    assert app.get(L, params={"status": "all"}).json()["total"] >= before + 3
+    for bad in ({"offset": -1}, {"limit": 0}, {"limit": 201}):
+        assert app.get(L, params=bad).status_code == 422
+
+
 def test_changes_are_audited_without_secrets(app):
     headers = _admin(app)
     target = make_user("audited" + DOMAIN)
@@ -166,14 +185,14 @@ def test_last_sign_in_admin_cannot_be_removed_even_concurrently(strict_scratch_d
     make_user("nopassadmin" + DOMAIN, role="admin", password=None)  # cannot sign in: does not count
     repo = AdminRepository(connection_factory(Settings()), auth_factory=connection_factory(Settings(), "auth"))
     with pytest.raises(LastAdminError):
-        asyncio.run(repo.update_user(only_admin, {"role": "user"}))
+        asyncio.run(repo.update_user(acting_admin(), only_admin, {"role": "user"}))
     with pytest.raises(LastAdminError):
-        asyncio.run(repo.update_user(only_admin, {"is_active": False}))
+        asyncio.run(repo.update_user(acting_admin(), only_admin, {"is_active": False}))
     second = make_user("secondadmin" + DOMAIN, role="admin")
-    user, changed, _ = asyncio.run(repo.update_user(only_admin, {"role": "user"}))
+    user, changed, _ = asyncio.run(repo.update_user(acting_admin(), only_admin, {"role": "user"}))
     assert changed == ["role"] and user["role"] == "user"
     with pytest.raises(LastAdminError):
-        asyncio.run(repo.update_user(second, {"is_active": False}))
+        asyncio.run(repo.update_user(acting_admin(), second, {"is_active": False}))
 
 
 # ── creator onboarding (CRE-2) ──────────────────────────────────────────────────
@@ -313,7 +332,7 @@ def test_concurrent_onboarding_of_one_slug_creates_one_creator(env):
 
     async def create():
         try:
-            return await repo.create_creator({"streamer_slug": "authtest-race-new", "streamer_name": "R",
+            return await repo.create_creator(acting_admin(), {"streamer_slug": "authtest-race-new", "streamer_name": "R",
                                               "razorpay_account": "primary", "custom_page_path": "/x"}, ())
         except CreatorConflict as exc:
             return exc.field
@@ -358,6 +377,6 @@ def test_concurrent_owner_assignments_have_one_winner(env):
     repo = AdminRepository(connection_factory(Settings()), auth_factory=connection_factory(Settings(), "auth"))
 
     async def race():
-        return await asyncio.gather(*(repo.assign_owner(sid, u) for u in users))
+        return await asyncio.gather(*(repo.assign_owner(acting_admin(), sid, u) for u in users))
     results = [r for r, _ in asyncio.run(race())]
     assert sorted(results) == ["claimed", "claimed", "claimed", "ok"]

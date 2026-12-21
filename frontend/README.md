@@ -219,7 +219,7 @@ After the session check, `dashboard.` lists the creators the account can open (`
 when there are several) and shows, per creator:
 
 - The setup checklist (`GET /me/onboarding`), read only, until the creator is active. Nothing here activates anything.
-- Creator Terms and Privacy (W-3): links to the website's pages by the public host's full address (the dashboard layout passes `publicOriginFor`'s answer down); none on an unmapped host. V2 shows no policy text of its own. Recording acceptance (Creator Terms, Privacy and Refunds, each separately) is package L-B and waits for the legal-acceptance API: nothing here writes to today's `/me/terms`.
+- Creator Terms and Privacy (W-3): links to the website's pages by the public host's full address (the dashboard layout passes `publicOriginFor`'s answer down); none on an unmapped host. V2 shows no policy text of its own. The account's own records (Creator Terms, Privacy and Refunds, each separately) are taken by the legal screen in front of the dashboard ("legal documents (L-B)" below), never here.
 - Identity verification (owner only): the API's own PAN notice text, recorded (`POST /me/kyc/pan-acknowledgement`)
   before `POST /me/kyc/session` answers with Didit's https address. Didit returns to `dashboard./kyc/return`, which only
   reads `GET /me/kyc`.
@@ -462,7 +462,7 @@ The overlay host serves three OBS Browser Sources: `/alerts`, `/goal` and `/lead
 `https://overlay.<domain>/<view>#token=<OBS token>` (new tokens and URLs only; nothing legacy is redirected).
 
 - The token is read once from the URL fragment (never the query), kept in memory, and
-  sent only as `x-obs-token` on the token's own calls (`GET /obs/session`, `/obs/overlay-config`, `/obs/leaderboard`,
+  sent only as `x-obs-token` on the token's own calls (`GET /obs/session`, `/obs/overlay-config`, `/obs/leaderboard`, `/obs/alerts/current`,
   `POST /realtime/pusher/auth`). It is never logged or stored. Every overlay request is `credentials: "omit"`. The
   public goal read (`GET /public/streamers/{slug}/goal`) carries no token.
 - In a normal browser the fragment then leaves the address bar. Inside OBS (`window.obsstudio`, which obs-browser
@@ -518,6 +518,29 @@ stays in memory and goes as `x-csrf-token` with every write.
   cause, hold or identity check is shown.
 - The public agency application form is on the public host, not here: `POST /public/agency-applications` accepts
   only the donor tier.
+
+### Creator dashboard: legal documents (L-B)
+
+The screen in front of the creator dashboard for the legal-acceptance API (migration 0091,
+`docs/legal-acceptance.md`); its types are the generated `schema.d.ts`.
+
+- Only accounts with a creator page are asked, as the API gates only creator routes: after sign-in the dashboard reads
+  `GET /api/v1/me/streamers` (owned or linked, any status). With none it opens. A list that cannot be read keeps it
+  closed. It shows only the creators that list named.
+- With a creator page it reads `GET /api/v1/me/terms` and opens only when `complete` is true. Otherwise it
+  lists every document: the Creator Terms with their own unticked box and button (`POST .../accept`), each notice
+  (Privacy Policy, Cancellation and Refund Policy) with its own "I have reviewed" button (`POST .../acknowledge`,
+  never consent). No accept-all, nothing pre-ticked, one request per document with exactly the version and hash
+  shown, and a link to the website's page with the version and effective date.
+- `legal_version_mismatch` reads the documents again and asks again; nothing is sent again by itself. A missing
+  version, a page this host cannot link, an unknown action, a failed read or a 503 keep the dashboard closed with
+  the document still listed and a "Try again" the creator presses.
+- Mid-session, any creator call that answers `legal_acceptance_required` or `legal_registry_unavailable` (one choke
+  point in `creator-api.ts`, CSV export included) brings the screen back. If the read then says complete, the screen
+  shows "Try again" rather than reopening into the same refusal.
+- Sign-out, the password change and identity verification stay reachable; the text says that, if the page is already live, donations, overlays and
+  earnings are not affected. Each account records its own. The setup checklist shows the new `legal_accepted` row.
+- The Custom Soundboard's own terms are not part of this: still read only, with no accept button.
 
 ## Sharing the apex with the marketing website
 

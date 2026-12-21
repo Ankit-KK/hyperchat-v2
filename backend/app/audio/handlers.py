@@ -1,7 +1,8 @@
-"""Job handlers: donation_audio and voice_transcription.
+"""Job handlers: donation_audio and transcription.
 
 donation_audio (enqueued in the transaction that approves a paid donation). The donation is re-read when the
-job runs; a donation that is gone, unpaid, no longer approved or already has audio finishes as "skipped".
+job runs; a donation that is gone, unpaid, no longer approved, fully reversed (REQ-P1) or already has audio finishes
+as "skipped".
 Otherwise, in legacy order:
   1. hypersound            nothing to generate (the library sound plays)
   2. voice message         nothing to generate; the URL must be this creator's Phase 6 upload in this
@@ -22,17 +23,24 @@ permanent failure, or the last attempt failing, writes the silence URL instead (
 Phase 9: whenever the donation's audio is resolved (URL written, or its own voice message / hypersound), the
 same completion transaction writes the realtime 'audio-ready' event (app.realtime.outbox.emit_audio_ready).
 
-voice_transcription (requested from the dashboard). Reads only the donation's own voice object (validated
-key, size-capped read), sends it to Sarvam and stores the transcript once.
+transcription (requested from the dashboard). Reads only the donation's own voice object (validated
+key, size-capped read), sends it to Sarvam and stores the transcript once. Directly before the call the database reserves
+it (migration 0116): the claim still owns the job, the donation is eligible and not fully reversed (Q-69), and one of its 3
+calls is left. Nothing gives a reserved call back. The save checks ownership and reversal again. Only a 429 is tried again
+by itself; after any other outcome the provider may have charged, so the job ends (docs/audio-jobs.md).
 """
 
+import asyncio
 import hashlib
 import hmac
 import logging
 import random
 import re
+import time
 from dataclasses import dataclass
 from decimal import Decimal
+
+import psycopg
 
 from app.audio import text as tts_text
 from app.audio.moderation import Decision, moderate_for_tts
@@ -40,7 +48,7 @@ from app.audio.providers import MusicProvider, SoundEffectProvider, SpeechProvid
 from app.audio.repository import PROBE_LIMIT, AudioRepository, supporter_hash
 from app.audio.silence import ensure_silence
 from app.core.errors import ApiError
-from app.jobs.queue import Job
+from app.jobs.queue import Job, LeaseLost
 from app.jobs.retry import Backoff, Done, Effects, Permanent, Retryable, Waiting
 from app.payments import rules as payment_rules
 from app.storage.r2 import SILENCE_KEY, ObjectStore, StorageError
@@ -148,6 +156,8 @@ class DonationAudioHandler:
             return Done({"outcome": "skipped", "reason": "donation_missing"})
         if d["payment_status"] != "success" or d["moderation_status"] not in ("approved", "auto_approved"):
             return Done({"outcome": "skipped", "reason": "not_approved"})
+        if d["fully_reversed"]:  # REQ-P1: it is never played, so no provider is paid for it
+            return Done({"outcome": "skipped", "reason": "reversed"})
         if d["tts_audio_url"]:
             return Done({"outcome": "skipped", "reason": "already_has_audio"})
         if d["hypersound_url"]:
@@ -281,23 +291,43 @@ class DonationAudioHandler:
         return self._set(did, self.store.public_url(SILENCE_KEY))
 
 
+MAX_CALLS = 3  # provider calls per donation, for good: migration 0116 enforces it
+
+
 class VoiceTranscriptionHandler:
-    kind = "voice_transcription"
+    kind = "transcription"
     backoff = Backoff(base_seconds=30, cap_seconds=300, jitter=0.2)
+    # everything ends inside the job's lease (180 s), counted from the claim: no call starts later than
+    # lease - SAVE - CALL, so a worker that was frozen or had a slow download never starts one too late
+    CALL_SECONDS = 60.0  # the whole paid call (the HTTP client's own limit is per network step)
+    SAVE_SECONDS = 45.0  # kept free after it for storing the answer, with all its tries
+    FINISH_SECONDS = 5.0  # the part of those kept for finishing the job itself
+    RESERVE_SECONDS = 5.0  # the download ends this long before latest_start, for reserving the call
+    save_delays = (1, 2, 4, 8)  # seconds between tries to store an answer
+
+    # the database's refusals to reserve a call (migration 0116)
+    SKIPS = {"transcribed": "already_transcribed", "not_eligible": "not_eligible", "reversed": "reversed"}
+    REFUSALS = {"unclear": "earlier_attempt_interrupted", "too_old": "message_too_old",
+                "stopped": "transcription_stopped", "exhausted": "attempts_exhausted"}
 
     def __init__(self, repo: AudioRepository, store: ObjectStore | None,
                  provider: TranscriptionProvider | None) -> None:
         self.repo, self.store, self.provider = repo, store, provider
 
+    @staticmethod
+    def _skip(d: dict | None) -> Done | None:
+        reason = ("donation_missing" if d is None
+                  else "already_transcribed" if d["transcribed"]
+                  else "not_eligible" if d["payment_status"] != "success" or not d["voice_message_url"]
+                  else "reversed" if d["fully_reversed"]  # Q-69: also when it was reversed after the request
+                  else None)
+        return Done({"outcome": "skipped", "reason": reason}) if reason else None
+
     async def run(self, job: Job) -> Done:
         did = _donation_id(job)
         d = await self.repo.donation_context(did)
-        if d is None:
-            return Done({"outcome": "skipped", "reason": "donation_missing"})
-        if d["transcribed"]:
-            return Done({"outcome": "skipped", "reason": "already_transcribed"})
-        if d["payment_status"] != "success" or not d["voice_message_url"]:
-            return Done({"outcome": "skipped", "reason": "not_eligible"})
+        if skip := self._skip(d):
+            return skip
         if self.provider is None or self.store is None:
             raise Permanent("providers_disabled")
         try:  # only ever this donation's own Phase 6 voice object in this environment's bucket
@@ -305,20 +335,84 @@ class VoiceTranscriptionHandler:
                                            "voice")
         except ApiError:
             raise Permanent("voice_invalid") from None
+        latest_start = job.lease_until - self.SAVE_SECONDS - self.CALL_SECONDS
         try:
-            audio = await self.store.get_voice(key, max_bytes=VOICE_MAX_BYTES)
+            async with asyncio.timeout_at(latest_start - self.RESERVE_SECONDS):
+                audio = await self.store.get_voice(key, max_bytes=VOICE_MAX_BYTES)
+        except TimeoutError:
+            raise Retryable("storage_unavailable") from None
         except StorageError as exc:
             if str(exc) == "too_large":
                 raise Permanent("voice_too_large") from None
             if "NoSuchKey" in str(exc) or "404" in str(exc):
                 raise Permanent("voice_missing") from None
             raise Retryable("storage_unavailable") from None
-        transcript = await self.provider.transcribe(audio)
+        if time.monotonic() > latest_start:  # no call is reserved yet, so another attempt may follow
+            raise Retryable("too_late_for_call")
+        reserved = await self.repo.reserve_call(job)  # committed, and its connection is given back
+        result = reserved["result"]
+        if result == "lost":
+            raise LeaseLost()
+        if result in self.SKIPS:
+            return Done({"outcome": "skipped", "reason": self.SKIPS[result]})
+        if result != "reserved":
+            raise Permanent(self.REFUSALS[result])
+        call = reserved["call"]
+        try:
+            if time.monotonic() > latest_start:
+                await self._outcome(job, call, "not_called")
+                raise Permanent("too_late_for_call")  # the reserved call is used up all the same
+            try:
+                async with asyncio.timeout(self.CALL_SECONDS):
+                    transcript = await self.provider.transcribe(audio)
+            except TimeoutError:
+                await self._outcome(job, call, "timeout")
+                raise Permanent("provider_timeout") from None
+            except Retryable as exc:
+                # a 429 may be tried again, unless it asks for a longer wait than the backoff allows or was the last
+                # call; whether the provider charges for it is not documented
+                limited = exc.reason == "provider_rate_limited"
+                noted = await self._outcome(job, call, "rate_limited" if limited else "failed")
+                if limited and noted and call < MAX_CALLS and (exc.retry_after or 0) <= self.backoff.cap_seconds:
+                    raise
+                raise Permanent(exc.reason) from None
+            except Exception as exc:
+                await self._outcome(job, call, "failed")
+                if isinstance(exc, Permanent):
+                    raise
+                log.warning("transcription error", extra={"job_id": job.id, "error": type(exc).__name__})
+                raise Permanent("internal_error") from None
+            try:
+                async with asyncio.timeout_at(job.lease_until - self.FINISH_SECONDS):
+                    stored = await self._save(job, call, transcript)
+            except TimeoutError:
+                raise Permanent("save_timeout") from None
+        except asyncio.CancelledError:  # shutdown: the call counts; a released job would only be refused (unclear)
+            raise Permanent("interrupted") from None
+        if stored == "lost":
+            raise LeaseLost()
+        return Done({"outcome": "transcribed" if stored == "stored" else "not_stored", "chars": len(transcript)})
 
-        async def effects(cur) -> None:
-            await self.repo.insert_transcript(cur, donation_id=did, streamer_id=d["streamer_id"],
-                                              transcript=transcript, model=self.provider.model)
-        return Done({"outcome": "transcribed", "chars": len(transcript)}, effects)
+    async def _outcome(self, job: Job, call: int, outcome: str) -> bool:
+        """Whether it was noted. Without it the call stays unclear, and the job gets no other one."""
+        try:
+            return await self.repo.call_outcome(job, call, outcome)
+        except psycopg.Error as exc:
+            log.warning("transcription outcome not noted", extra={"job_id": job.id, "error": type(exc).__name__})
+            return False
+
+    async def _save(self, job: Job, call: int, transcript: str) -> str:
+        """The database's answer (store_transcript). After the last try its error ends the attempt: the lease expires,
+        and the next claim is refused another call."""
+        for delay in (*self.save_delays, None):
+            try:
+                return await self.repo.store_transcript(job, call, transcript, self.provider.model)
+            except psycopg.Error as exc:
+                if delay is None:
+                    raise
+                log.warning("transcript not saved yet", extra={"reason": "database_unavailable",
+                                                               "error": type(exc).__name__})
+                await asyncio.sleep(delay)
 
     async def fallback(self, job: Job, reason: str) -> Effects | None:
         return None

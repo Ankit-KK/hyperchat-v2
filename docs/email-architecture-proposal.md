@@ -63,7 +63,7 @@
 ### 2.1 Categories, senders, routing
 | Category | Domain (DEV) | Sender | Templates (today → later) |
 |---|---|---|---|
-| `onboarding` | `onboarding.quicktestspace.site` (verified) | `HyperChat <no-reply@onboarding.quicktestspace.site>` | `invite` (T2, T3) |
+| `onboarding` | `onboarding.quicktestspace.site` (verified) | `HyperChat <no-reply@onboarding.quicktestspace.site>` | `invite` (T2, T3); `creator-activated` (automatic activation, sent by the worker); `agency-application-status` (Partner Program applications) |
 | `authentication` | `auth.quicktestspace.site` (verified) | `HyperChat Security <no-reply@auth.quicktestspace.site>` | `reset-password` (T1); later security alerts |
 | `notifications` | `notifications.quicktestspace.site` (verified) | `HyperChat <no-reply@notifications.quicktestspace.site>` | none yet |
 | `payments` | `payments.quicktestspace.site` (verified) | `HyperChat Payments <no-reply@payments.quicktestspace.site>` | none yet (needs a donor-email decision) |
@@ -104,7 +104,7 @@ The service:
   - a `from` address whose domain equals exactly its `VERIFIED_DOMAIN`, and that domain equal to the category's expected domain;
   - a key;
   - for `auth` and `payments`, a key that isn't the same value as another category's (shared keys are allowed only for onboarding, notifications and support, and only explicitly);
-  - in production, no `quicktestspace.site` domain; on DEV and test, nothing else.
+  - in production, no `quicktestspace.site` domain; on DEV and test, nothing else (production's domains: section 6).
 - **Refused before any HTTP call** (`EmailCategoryInactive`): a send in an inactive category, or with a missing key or domain.
 - **The startup log** names active categories and their domains, never keys.
 - **Verification is an operator step, never inside the API process.** The CLI described here is **[P1, not implemented]**; today the operator checks the domain in the Resend dashboard. A sending-only key can't read domain status. A root-only CLI, `app.cli email-domain-check --category X`, would use a full-access key from a root-only file outside `api.env` to confirm `verified` before the operator sets `VERIFIED_DOMAIN`. Resend also refuses an unverified domain at send time (403), which is classified as permanent.
@@ -162,7 +162,7 @@ DNS changes, Resend account settings, installing keys on DEV or production, real
 - **Startup validation:**
   - the domain and sender belong to the category;
   - the key is a Resend key, and is not shared with another category;
-  - no category may be active in production.
+  - production domains come from configuration only (below).
 - **Provider errors are classified;** an `Idempotency-Key` is sent per message.
   - **A 2xx is always success,** even when its body cannot be read (the message id is then empty).
   - **Logs** carry no recipient identifier, address, link, token, key or body.
@@ -184,6 +184,51 @@ DNS changes, Resend account settings, installing keys on DEV or production, real
 - **Stricter than section 2.3:**
   - every active category needs its **own** key; no shared keys at all;
   - a key must look like a Resend key (`re_`);
-  - **no category may be active in production** until production sending domains are decided (owner decision D2).
+- **Production sending domains** (launch blocker LB-2). An active category takes its domain from
+  `HYPERCHAT_EMAIL_<CATEGORY>_VERIFIED_DOMAIN`; none is built into the code. The API and worker refuse to start when:
+  - the domain is missing or is not a plain domain name;
+  - it is `quicktestspace.site` or any name under it;
+  - the `FROM` address is not on exactly that domain;
+  - the key is missing, is not a Resend key, or is shared with another active category.
+
+  The domains themselves are still the owner's decision (O4), so the production template keeps every category off. Set
+  the variable only to a domain the owner approved for that category and Resend shows as verified: the code cannot
+  check either fact.
 - **The legacy `HYPERCHAT_RESEND_API_KEY` / `HYPERCHAT_EMAIL_FROM`** are no longer used by the API. Only the opt-in #103 check reads them.
 - **F1** was fixed separately in #105 (merged). With P0, an inactive onboarding category also answers that 502 and revokes the link.
+
+## 7. Stored delivery: activation and Partner application emails (migration 0112, owner decision Q-74)
+
+`app.email_delivery`, one loop of the worker. Only these emails are stored; they carry no secret. Invitations, address
+confirmations and password resets are sent as before.
+
+**The record.** `email_deliveries` holds the kind, the creator's or application's id, the status shown, the state, the
+tries and a reason code: never an address, a name or a text. The current address is read when sending. Runtime roles
+read the table and change it only through the checked functions. The migration stores its own time: nothing that
+happened before it is ever emailed.
+
+| State | Meaning |
+|---|---|
+| `waiting`, `sending` | to be sent; a worker has it |
+| `sent` | the provider accepted it |
+| `superseded` | no longer true, not sent |
+| `failed` | the provider refused it, or it was not sent and cannot be |
+| `expired` | never accepted within 7 days |
+| `unknown` | it may have arrived; never tried again |
+
+**Never twice.** Every try of a delivery uses the same idempotency key and must be the same message (a keyed hash is
+stored, not the message). Resend keeps a key for 24 hours, so an unclear try (timeout, 5xx, a worker that stopped) is
+repeated only for 23 hours after the first one, then the delivery is `unknown`. If the address changed after a try,
+there is no further try. A creator may therefore get no email after a long outage at exactly the wrong moment; never a
+second one.
+
+**Channel faults** (a wrong key, a refused sending domain, a used-up quota) pause all stored emails; one is tried after
+1, 5 and 30 minutes, 2 hours, then every 6 hours. Without an active `onboarding` category nothing is tried and nothing
+is marked sent.
+
+**Administrators** see the counts of `failed`, `expired` and `unknown` and the list under Operations, Emails
+(`GET /api/v1/admin/email-deliveries`). There is no "send again". On DEV the recipient allow-list makes most `failed`.
+
+**Restore and rollback.** After a whole-database restore, and before going forward again after a rollback to a release
+without 0112, the owner runs `SELECT public.email_delivery_restart();` before the worker starts: see
+`docs/backup-recovery.md`.

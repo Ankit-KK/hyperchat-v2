@@ -2,11 +2,13 @@
 
   set_audio_url      tts_audio_url only while it is NULL, the donation is still paid + approved and has no
                      voice message / hypersound of its own (those play themselves): never overwritten
-  insert_transcript  once per donation (ON CONFLICT DO NOTHING)
+  transcription_*    migration 0116's functions: at most 3 requests and 3 provider calls per donation, counted and
+                     checked in the database; a transcript once per donation, never for a fully reversed one (Q-69)
   audio_ready        Phase 9: the realtime 'audio-ready' event, only while the donation is paid + approved and
                      its audio is resolved (app.realtime.outbox.emit_audio_ready)
 
-All run inside the job's completion transaction (app.jobs.queue.finish), fenced by the job lease.
+All but the last-but-one run inside the job's completion transaction (app.jobs.queue.finish), fenced by the job lease.
+The transcription functions are their own transactions and check the claim themselves.
 """
 
 import hashlib
@@ -16,6 +18,8 @@ import unicodedata
 from psycopg.rows import dict_row
 
 from app.audio.moderation import MODERATION_VERSION, NORMALIZATION_VERSION, Decision
+from app.jobs.queue import Job
+from app.payments.figures import FULLY_REVERSED
 from app.payments.rules import AI_WINDOW_MINUTES
 from app.realtime.outbox import emit_audio_ready
 
@@ -46,6 +50,18 @@ def supporter_hash(key: str, streamer_id: str, supporter_name: str) -> str:
     return hmac.new(f"tts-moderation:{key}".encode(), ident.encode(), hashlib.sha256).hexdigest()
 
 
+CONTEXT_SQL = f"""
+    SELECT d.id::text AS id, d.streamer_id::text AS streamer_id, d.donor_name, d.amount,
+           d.currency::text AS currency, d.amount_inr, d.message, d.payment_status, d.moderation_status,
+           d.tts_audio_url, d.voice_message_url, d.hypersound_url, d.media_url, d.media_type,
+           d.ai_kind, d.ai_prompt, d.ai_seconds, s.streamer_slug, s.streamer_name, s.tts_enabled, s.min_tts_amount_inr, s.tts_voice_id,
+           s.el_voice_id, s.tts_language_boost,
+           EXISTS (SELECT 1 FROM public.donation_transcripts t WHERE t.donation_id = d.id) AS transcribed,
+           {FULLY_REVERSED} AS fully_reversed
+    FROM public.donations d JOIN public.streamers s ON s.id = d.streamer_id WHERE d.id = %s
+"""
+
+
 class AudioRepository:
     def __init__(self, connection_factory) -> None:
         self._conn = connection_factory
@@ -56,15 +72,7 @@ class AudioRepository:
             return await cur.fetchone()
 
     async def donation_context(self, donation_id: str) -> dict | None:
-        return await self._one("""
-            SELECT d.id::text AS id, d.streamer_id::text AS streamer_id, d.donor_name, d.amount,
-                   d.currency::text AS currency, d.amount_inr, d.message, d.payment_status, d.moderation_status,
-                   d.tts_audio_url, d.voice_message_url, d.hypersound_url, d.media_url, d.media_type,
-                   d.ai_kind, d.ai_prompt, d.ai_seconds, s.streamer_slug, s.streamer_name, s.tts_enabled, s.min_tts_amount_inr, s.tts_voice_id,
-                   s.el_voice_id, s.tts_language_boost,
-                   EXISTS (SELECT 1 FROM public.donation_transcripts t WHERE t.donation_id = d.id) AS transcribed
-            FROM public.donations d JOIN public.streamers s ON s.id = d.streamer_id WHERE d.id = %s
-        """, (donation_id,))
+        return await self._one(CONTEXT_SQL, (donation_id,))
 
     async def recent_ai(self, streamer_id: str, donor_name: str, kind: str, donation_id: str) -> tuple[int, bool]:
         """(this donor's paid AI requests of `kind` to this creator in the window made before `donation_id`; whether
@@ -103,18 +111,37 @@ class AudioRepository:
     async def audio_ready(cur, donation_id: str) -> bool:
         return await emit_audio_ready(cur, donation_id)
 
-    @staticmethod
-    async def insert_transcript(cur, *, donation_id: str, streamer_id: str, transcript: str, model: str) -> None:
-        await cur.execute("""
-            INSERT INTO public.donation_transcripts (donation_id, streamer_id, transcript, provider, model)
-            VALUES (%s, %s, %s, 'sarvam', %s) ON CONFLICT (donation_id) DO NOTHING
-        """, (donation_id, streamer_id, transcript, model))
+    # ── transcription (migration 0116; each function is one transaction) ────
+    async def _call(self, sql: str, params):
+        async with self._conn() as conn, conn.cursor() as cur:
+            await cur.execute(sql, params)
+            return (await cur.fetchone())[0]
+
+    async def request_transcription(self, donation_id: str) -> str:
+        """'accepted' (a job is queued and one of the 3 requests used), or why not, with nothing used: active,
+        transcribed, not_eligible, reversed, too_old, stopped, exhausted."""
+        return await self._call("SELECT public.transcription_request(%s::uuid)", (donation_id,))
+
+    async def reserve_call(self, job: Job) -> dict:
+        """{"result": "reserved", "call": n} once one of the donation's 3 provider calls is committed as used, or
+        {"result": why not}: lost, transcribed, not_eligible, reversed, unclear, too_old, stopped, exhausted."""
+        return await self._call("SELECT public.transcription_reserve(%s::uuid, %s)", (job.id, job.claim_no))
+
+    async def call_outcome(self, job: Job, call: int, outcome: str) -> bool:
+        return await self._call("SELECT public.transcription_outcome(%s::uuid, %s, %s, %s)",
+                                (job.id, job.claim_no, call, outcome))
+
+    async def store_transcript(self, job: Job, call: int, transcript: str, model: str) -> str:
+        """stored, or why not: lost (the job is not ours any more), reversed, transcribed, not_eligible."""
+        return await self._call("SELECT public.transcription_save(%s::uuid, %s, %s, %s, %s)",
+                                (job.id, job.claim_no, call, transcript, model))
 
     # ── dashboard transcription endpoints ───────────────────────────────────
     async def voice_donation(self, streamer_id: str, donation_id: str) -> dict | None:
         """The creator's own donation (scoped by streamer_id) with its transcript, if any."""
-        return await self._one("""
-            SELECT d.id::text AS id, d.payment_status, d.voice_message_url, t.transcript
+        return await self._one(f"""
+            SELECT d.id::text AS id, d.payment_status, d.voice_message_url, t.transcript,
+                   {FULLY_REVERSED} AS fully_reversed
             FROM public.donations d LEFT JOIN public.donation_transcripts t ON t.donation_id = d.id
             WHERE d.id = %s AND d.streamer_id = %s
         """, (donation_id, streamer_id))

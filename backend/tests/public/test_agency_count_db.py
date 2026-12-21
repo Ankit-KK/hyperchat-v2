@@ -19,10 +19,14 @@ def _fresh() -> int:
         return r.json()["active_agencies"]
 
 
-def _approve(app, headers, local: str) -> str:
+def _approve(app, headers, local: str, classification: str | None = "real") -> str:
     r = app.post(f"{AP}/{apply(app, local)}/approve", headers=headers)
     assert r.status_code == 200, r.text
-    return r.json()["agency"]["id"]
+    agency = r.json()["agency"]["id"]
+    if classification:  # 0108: only an agency marked real is counted (TEST-ONLY: set as the owner)
+        with fixture_db() as conn:
+            conn.execute("UPDATE public.agencies SET classification = %s WHERE id = %s", (classification, agency))
+    return agency
 
 
 def test_only_approved_active_agencies_are_counted(agency_app):  # noqa: F811
@@ -37,6 +41,20 @@ def test_only_approved_active_agencies_are_counted(agency_app):  # noqa: F811
         with fixture_db() as conn:
             conn.execute("UPDATE public.agencies SET status = %s WHERE id = %s", (status, first))
         assert _fresh() == before + count, status
+
+
+def test_a_test_agency_and_an_unclassified_one_are_not_counted(agency_app):  # noqa: F811
+    headers, before = admin(agency_app), _fresh()
+    _approve(agency_app, headers, "count-test", "test")
+    unclassified = _approve(agency_app, headers, "count-unset", None)
+    assert _fresh() == before
+    with fixture_db() as conn:  # the old rule (status only) would have counted both
+        old = conn.execute("SELECT count(*) FROM public.agencies g JOIN public.agency_applications a ON a.agency_id = "
+                           "g.id AND a.review_status = 'approved' WHERE g.status = 'active' AND g.id = ANY(%s)",
+                           ([unclassified],)).fetchone()[0]
+        assert old == 1
+        conn.execute("UPDATE public.agencies SET classification = 'real' WHERE id = %s", (unclassified,))
+    assert _fresh() == before + 1
 
 
 def test_an_agency_without_an_approved_application_is_not_counted(env):

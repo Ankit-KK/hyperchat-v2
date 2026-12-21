@@ -68,7 +68,8 @@ def test_every_template_has_exactly_one_known_category():
                                  "verify-email": "authentication", "confirm-application": "onboarding",
                                  "agency-owner-invite": "onboarding", "confirm-application-agency": "onboarding",
                                  "agency-invitation-not-eligible": "onboarding",
-                                 "agency-reset-password": "authentication"}
+                                 "agency-reset-password": "authentication", "creator-activated": "onboarding",
+                                 "agency-application-status": "onboarding"}
     assert set(TEMPLATE_CATEGORY.values()) <= set(EMAIL_DEV_DOMAINS)
 
 
@@ -92,7 +93,7 @@ async def test_resend_with_no_active_category_refuses_every_template():
     sender = sender_from_settings(settings(**ONBOARDING), resend.client())  # configured but not activated
     for template in TEMPLATE_CATEGORY:
         with pytest.raises(EmailCategoryInactive):
-            await sender.send(render(template, TO, LINK, AgencyName="Agency"))  # 0078: the agency template names one
+            await sender.send(render(template, TO, LINK, AgencyName="Agency", Status="s", AsOf="t"))  # 0078: the agency template names one
     assert resend.seen == []
 
 
@@ -140,9 +141,53 @@ def test_misconfigured_categories_refuse_to_start_without_echoing_values(active,
     assert ONB_KEY not in text and AUTH_KEY not in text and "sk_live_not_resend" not in text
 
 
-def test_no_category_can_be_activated_in_production_yet():
-    with pytest.raises(ValidationError, match="no email category is approved for production"):
-        settings("onboarding", app_env="production", **ONBOARDING)
+# Production (LB-2): the approved domain of each category comes from configuration. Example domains only.
+PRODUCTION = {"db_label": "PROD example", "frontend_url": "https://front.example.com",
+              "email_onboarding_from": "HyperChat <no-reply@onboarding.example.com>",
+              "email_onboarding_resend_api_key": ONB_KEY, "email_onboarding_verified_domain": "Onboarding.Example.com",
+              "email_authentication_from": "HyperChat Security <no-reply@auth.example.com>",
+              "email_authentication_resend_api_key": AUTH_KEY,
+              "email_authentication_verified_domain": "auth.example.com"}
+
+
+async def test_production_sends_from_the_configured_approved_domains():
+    s = settings("onboarding,authentication", app_env="production", **PRODUCTION)
+    assert [s.email_category(c)[2] for c in s.email_categories] == ["onboarding.example.com", "auth.example.com"]
+    resend = Resend()
+    sender = sender_from_settings(s, resend.client())
+    await sender.send(render("invite", TO, LINK))
+    await sender.send(render("reset-password", TO, LINK))
+    assert [sent(r) for r in resend.seen] == [(f"Bearer {ONB_KEY}", PRODUCTION["email_onboarding_from"]),
+                                              (f"Bearer {AUTH_KEY}", PRODUCTION["email_authentication_from"])]
+
+
+@pytest.mark.parametrize(("fields", "refusal"), [
+    *[({"email_onboarding_verified_domain": d}, "ONBOARDING_VERIFIED_DOMAIN is missing or not a domain name")
+      for d in ("", "  ", "localhost", "onboarding.example.com.", "*.example.com", "a@example.com", "exa mple.com",
+                "https://example.com", "-x.example.com")],
+    *[({"email_onboarding_verified_domain": d, "email_onboarding_from": f"no-reply@{d}"},
+       "ONBOARDING_VERIFIED_DOMAIN is a DEV domain")
+      for d in (*EMAIL_DEV_DOMAINS.values(), "quicktestspace.site", "new.quicktestspace.site",
+                "ONBOARDING.QuickTestSpace.site")],
+    *[({"email_onboarding_from": f}, "ONBOARDING_FROM must be an address on HYPERCHAT_EMAIL_ONBOARDING_VERIFIED_DOMAIN")
+      for f in ("", "no-reply@example.com", "no-reply@auth.example.com", "no-reply@onboarding.example.com.invalid",
+                "@onboarding.example.com", ONBOARDING["email_onboarding_from"])],
+    ({"email_onboarding_resend_api_key": None}, "ONBOARDING_RESEND_API_KEY is missing"),
+    ({"email_onboarding_resend_api_key": "sk_live_not_resend"}, "ONBOARDING_RESEND_API_KEY is missing or not a Resend"),
+    ({"email_authentication_resend_api_key": ONB_KEY}, "AUTHENTICATION_RESEND_API_KEY is the same key as"),
+])
+def test_production_refuses_an_unapproved_or_mismatched_configuration(fields, refusal):
+    with pytest.raises(ValidationError, match="Refusing to start") as exc:
+        settings("onboarding,authentication", app_env="production", **{**PRODUCTION, **fields})
+    text = str(exc.value)
+    assert refusal in text
+    assert ONB_KEY not in text and AUTH_KEY not in text and "sk_live_not_resend" not in text
+
+
+@pytest.mark.parametrize("app_env", ["development", "test"])
+def test_a_production_domain_is_refused_outside_production(app_env):
+    with pytest.raises(ValidationError, match="VERIFIED_DOMAIN must be onboarding.quicktestspace.site"):
+        settings("onboarding", app_env=app_env, **PRODUCTION)
 
 
 def test_a_valid_category_is_accepted_and_others_stay_inactive():
@@ -163,12 +208,35 @@ async def test_provider_errors_are_classified(status, reason):
     assert exc.value.reason == reason
 
 
+@pytest.mark.parametrize(("status", "body", "outcome"), [
+    (401, {"name": "restricted_api_key"}, "channel"), (403, {"name": "validation_error"}, "channel"),
+    (429, {"name": "daily_quota_exceeded"}, "channel"), (404, None, "channel"),
+    (422, {"name": "invalid_from_address"}, "channel"),
+    (422, {"name": "validation_error"}, "refused"), (400, None, "refused"), (413, None, "refused"),
+    (409, {"name": "concurrent_idempotent_requests"}, "unclear"),
+    (409, {"name": "invalid_idempotent_request"}, "conflict"), (409, ["odd"], "conflict"),
+    (408, None, "unclear"), (500, None, "unclear"), (503, None, "unclear"), (302, None, "unclear"),
+])
+async def test_a_stored_delivery_learns_what_the_answer_says_about_its_message(status, body, outcome):
+    sender = sender_from_settings(settings("onboarding", **ONBOARDING), Resend(status, body).client())
+    with pytest.raises(EmailDeliveryError) as exc:
+        await sender.send(render("invite", TO, LINK))
+    assert (exc.value.outcome, exc.value.code) == (outcome, f"http_{status}")
+
+
+async def test_a_stored_delivery_uses_its_own_key_and_gets_the_message_id():
+    resend = Resend()
+    sender = sender_from_settings(settings("onboarding", **ONBOARDING), resend.client())
+    assert await sender.send(render("invite", TO, LINK, idempotency_key="email-delivery-1")) == "msg_test_1"
+    assert [r.headers["idempotency-key"] for r in resend.seen] == ["email-delivery-1"]
+
+
 async def test_network_errors_are_transient():
     resend = Resend(error=httpx.ConnectTimeout("timed out"))
     sender = sender_from_settings(settings("onboarding", **ONBOARDING), resend.client())
     with pytest.raises(EmailDeliveryError) as exc:
         await sender.send(render("invite", TO, LINK))
-    assert exc.value.reason == "transient"
+    assert exc.value.reason == "transient" and exc.value.outcome == "unclear"
 
 
 async def test_the_same_message_keeps_its_idempotency_key_and_another_link_gets_a_new_one():

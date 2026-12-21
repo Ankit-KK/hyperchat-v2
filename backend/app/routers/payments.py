@@ -14,14 +14,14 @@ The status token is only ever read from the X-Status-Token header, never from th
 
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.responses import JSONResponse
 
 from app.auth.dependencies import client_ip
 from app.core.errors import ApiError
 from app.payments.models import AttemptRequest, CheckoutRequest, ConfirmRequest
 from app.payments.service import STRIPE_WEBHOOK_MAX_BYTES, WEBHOOK_MAX_BYTES, PaymentService
-from app.security.audit import security_event
+from app.security.refusals import anonymous_refusal
 
 checkout_router = APIRouter(prefix="/api/v1/public/streamers", tags=["payments"])
 donations_router = APIRouter(prefix="/api/v1/public/donations", tags=["payments"])
@@ -41,7 +41,7 @@ def _guard(action: str, *, origin: bool):
         if origin:
             value = request.headers.get("origin")
             if not value or value not in request.app.state.settings.donor_tier:
-                security_event("payment_rejected", reason="bad_origin", client_ip=client_ip(request))
+                anonymous_refusal("payment_rejected", "bad_origin", client_ip(request))
                 raise ApiError(403, "Request origin not allowed", "bad_origin")
         service = _service(request)
         await service.check_rate(action, client_ip(request))
@@ -94,13 +94,15 @@ async def razorpay_webhook(request: Request):
 
 
 @webhooks_router.post("/stripe")
-async def stripe_webhook(request: Request):
+async def stripe_webhook(request: Request, background: BackgroundTasks):
     """Migration 0058, as the Razorpay webhook: server to server, the raw body capped, then verified inside
     PostgreSQL (Stripe-Signature) before anything is parsed or written."""
     received_at = datetime.now(UTC)
     service = _service(request)
     body = await _capped_body(request, STRIPE_WEBHOOK_MAX_BYTES)
-    result = await service.stripe_webhook(body, request.headers.get("stripe-signature"), received_at)
+    # P-2: the card-country read runs after this response is sent (background.add_task)
+    result = await service.stripe_webhook(body, request.headers.get("stripe-signature"), received_at,
+                                          background.add_task)
     return JSONResponse(result, headers=NO_STORE)
 
 

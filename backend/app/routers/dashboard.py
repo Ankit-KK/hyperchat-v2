@@ -4,12 +4,12 @@ documents, migration 0091) and the read-only onboarding checklist /api/v1/me/onb
 Creator routes depend on require_streamer_access (owner, linked account or admin; an unclaimed creator
 is admin-only; every account but an administrator needs its legal records, app.legal.access); POST/PATCH/DELETE also
 pass require_user's Origin + CSRF check. Responses on these
-paths are never cached (install_no_store).
+paths are never cached (app.security.no_store).
 """
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, FastAPI, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.auth.dependencies import CurrentUser, require_user
@@ -18,6 +18,7 @@ from app.core.errors import ApiError
 from app.dashboard import csv_export
 from app.dashboard.models import (
     BannedDonorList,
+    CreatorAgency,
     DashboardSettings,
     DisplayNameResult,
     DisplayNameUpdate,
@@ -45,25 +46,6 @@ from app.onboarding import checklist
 
 dashboard_router = APIRouter(prefix="/api/v1/dashboard/streamers/{streamer}", tags=["dashboard"])
 me_router = APIRouter(prefix="/api/v1/me", tags=["dashboard"])
-
-
-def is_private_path(path: str) -> bool:
-    """Dashboard and terms paths: per-user data that no browser or proxy may cache."""
-    return (path == "/api/v1/dashboard" or path.startswith("/api/v1/dashboard/")
-            or path == "/api/v1/me/terms" or path.startswith("/api/v1/me/terms/")
-            or path == "/api/v1/me/onboarding")
-
-
-def install_no_store(app: FastAPI) -> None:
-    """Cache-Control: no-store on every dashboard/terms response. Runs outside the exception handlers,
-    so validation (422), authorization (401/403) and business errors (400/404/409) get it too."""
-
-    @app.middleware("http")
-    async def _no_store(request: Request, call_next):
-        response = await call_next(request)
-        if is_private_path(request.url.path):
-            response.headers["Cache-Control"] = "no-store"
-        return response
 
 
 def _service(request: Request) -> DashboardService:
@@ -126,6 +108,15 @@ async def export_donations(request: Request, start: str | None = Query(None, ali
     filename, rows = await _service(request).export_donations(access, start, end)
     return StreamingResponse(csv_export.encode(rows), media_type="text/csv; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+# ── Agency partnership ──────────────────────────────────────────────────────────
+
+@dashboard_router.get("/agency", response_model=CreatorAgency)
+async def creator_agency(request: Request,
+                         access: StreamerAccess = Depends(require_streamer_access)) -> CreatorAgency:
+    """The creator's own agency and the partnership's status and dates; never a commission figure or a reason."""
+    return await _service(request).agency(access)
 
 
 # ── G3 moderation ───────────────────────────────────────────────────────────────

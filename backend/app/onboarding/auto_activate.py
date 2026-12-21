@@ -13,8 +13,7 @@ Each pass, while the operator switch (public.onboarding_settings.auto_activation
 A refusal ('status_changed', a condition that changed between the pick and the lock, ...) changes nothing and is
 picked again only while the rule still says yes. Logs carry ids and codes only.
 
-shortcut: no activation email yet; the page is public as soon as the creator is active. Add a mail category when the
-owner wants one.
+The owner's email is app.email_delivery's: it finds the creator_status_events row, manual activations included.
 """
 
 import asyncio

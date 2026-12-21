@@ -7,6 +7,8 @@ from psycopg import errors as pg_errors
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.admin.account_history import record
+from app.auth.dependencies import CurrentUser
 from app.auth.repository import burn_email_tokens, burn_reset_tokens
 from app.dashboard.repository import _DONATION_COLS
 from app.payments import figures
@@ -65,6 +67,8 @@ LAUNCH_DEFAULTS = {
                            {"min_amount": 500, "max_chars": 500}],
     "goal_is_active": False,
 }
+CREATOR_CLASSIFICATION = """(SELECT e.classification FROM public.creator_classification_events e
+    WHERE e.streamer_id = streamers.id ORDER BY e.id DESC LIMIT 1)"""  # 0110: real, test or NULL (not classified)
 _CREATOR_COLS = """id::text, streamer_slug AS slug, streamer_name AS name, status, razorpay_account, pusher_group,
     order_prefix, brand_color, text_approval_required, voice_approval_required, media_approval_required,
     user_id IS NOT NULL AS claimed, created_at"""
@@ -115,18 +119,24 @@ class AdminRepository:
         self._auth = auth_factory or connection_factory  # hyperchat_auth (role / activity / email / bootstrap)
 
     # ── creators ───────────────────────────────────────────────────────────
-    async def create_creator(self, fields: dict, pusher_groups: tuple[int, ...], grant: Grant | None = None) -> dict:
+    async def create_creator(self, by: CurrentUser, fields: dict, pusher_groups: tuple[int, ...],
+                             grant: Grant | None = None) -> dict:
         """Insert a new, unclaimed creator with the legacy launch defaults, in one transaction (insert_creator). A
         step-up grant (S2) is consumed first, in the same transaction."""
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             await consume(cur, grant)
-            return await insert_creator(cur, fields, pusher_groups)
+            creator = await insert_creator(cur, fields, pusher_groups)
+            await record(cur, by, "creator_created", creator["id"])
+            return creator
 
-    async def assign_owner(self, streamer_id: str, user_id: str, grant: Grant | None = None) -> tuple[str, dict | None]:
+    async def assign_owner(self, by: CurrentUser, streamer_id: str, user_id: str,
+                           grant: Grant | None = None) -> tuple[str, dict | None]:
         async with self._conn() as conn:
             async with conn.transaction() as tx, conn.cursor(row_factory=dict_row) as cur:
                 await consume(cur, grant)
                 result = await self._assign_owner(cur, streamer_id, user_id)
+                if result[0] == "ok":
+                    await record(cur, by, "creator_owner_assigned", streamer_id, related_id=user_id)
                 if grant is not None and result[0] != "ok":
                     raise psycopg.Rollback(tx)  # a refused operation never spends its grant
         return result
@@ -150,12 +160,16 @@ class AdminRepository:
                           (user_id, streamer_id))
         return "ok", await cur.fetchone()
 
-    async def transfer_owner(self, streamer_id: str, user_id: str, expected_owner_id: str,
-                             actor_id: str | None = None, grant: Grant | None = None) -> tuple[str, dict | None, dict]:
+    async def transfer_owner(self, by: CurrentUser, streamer_id: str, user_id: str, expected_owner_id: str,
+                             grant: Grant | None = None) -> tuple[str, dict | None, dict]:
         async with self._conn() as conn:
             async with conn.transaction() as tx, conn.cursor(row_factory=dict_row) as cur:
                 await consume(cur, grant)
-                result = await self._transfer_owner(cur, streamer_id, user_id, expected_owner_id, actor_id)
+                result = await self._transfer_owner(cur, streamer_id, user_id, expected_owner_id, by.user.id)
+                if result[0] == "ok":
+                    await record(cur, by, "creator_owner_transferred", streamer_id, related_id=user_id)
+                    await record(cur, by, "creator_owner_removed", streamer_id,
+                                 related_id=result[2]["previous_owner_id"], sessions=result[2]["sessions_revoked"])
                 if grant is not None and result[0] != "ok":
                     raise psycopg.Rollback(tx)  # a refused operation never spends its grant
         return result
@@ -204,8 +218,9 @@ class AdminRepository:
         return "ok", row, {"previous_owner_id": owner, "sessions_revoked": revoked, "old_owner_unlinked": unlinked,
                            "active_obs_tokens": obs}
 
-    async def list_creators(self, *, query: str | None, status: str | None,
+    async def list_creators(self, *, query: str | None, status: str | None, classification: str | None = None,
                             limit: int, offset: int) -> tuple[list[dict], int]:
+        """`classification`: real, test or unclassified (0110; administrators only, so not in _CREATOR_COLS)."""
         where, params = ["true"], []
         if query:
             where.append("(streamer_slug ILIKE %s OR streamer_name ILIKE %s)")
@@ -213,13 +228,30 @@ class AdminRepository:
         if status:
             where.append("status = %s")
             params.append(status)
+        if classification:
+            where.append(f"COALESCE({CREATOR_CLASSIFICATION}, 'unclassified') = %s")
+            params.append(classification)
         cond = " AND ".join(where)
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(f"SELECT count(*) AS n FROM public.streamers WHERE {cond}", params)
             total = (await cur.fetchone())["n"]
-            await cur.execute(f"SELECT {_CREATOR_COLS} FROM public.streamers WHERE {cond} "
+            await cur.execute(f"SELECT {_CREATOR_COLS}, {CREATOR_CLASSIFICATION} AS classification "
+                              f"FROM public.streamers WHERE {cond} "
                               "ORDER BY streamer_slug LIMIT %s OFFSET %s", [*params, limit, offset])
             return await cur.fetchall(), total
+
+    async def classify_creators(self, creator_ids: list[str], actor_id: str, classification: str, reason: str,
+                                grant: Grant) -> str:
+        """public.creator_classify (migration 0110): "classified", or a refusal code with nothing changed and the
+        grant unspent."""
+        async with self._conn() as conn, conn.transaction() as tx, conn.cursor() as cur:
+            await consume(cur, grant)
+            await cur.execute("SELECT public.creator_classify(%s::uuid[], %s, %s, %s)",
+                              (creator_ids, actor_id, classification, reason))
+            result = (await cur.fetchone())[0]
+            if result != "classified":
+                raise psycopg.Rollback(tx)
+        return result
 
     async def list_donations(self, *, streamer_slug: str | None, limit: int,
                              after: tuple[datetime, str] | None) -> list[dict]:
@@ -284,7 +316,7 @@ class AdminRepository:
             await cur.execute(f"SELECT {_CREATOR_COLS} FROM public.streamers WHERE id = %s", (streamer_id,))
             return "ok", await cur.fetchone()
 
-    async def set_soundboard_eligibility(self, streamer_id: str, enabled: bool,
+    async def set_soundboard_eligibility(self, by: CurrentUser, streamer_id: str, enabled: bool,
                                          grant: Grant | None = None) -> bool | None:
         """streamers.soundboard_enabled (D3 eligibility only: terms acceptances are never created or removed here).
         Returns the previous value, or None for an unknown creator. A step-up grant (SEC-A) is consumed first, in the
@@ -300,6 +332,7 @@ class AdminRepository:
                 if row["soundboard_enabled"] != enabled:
                     await cur.execute("UPDATE public.streamers SET soundboard_enabled = %s WHERE id = %s",
                                       (enabled, streamer_id))
+                    await record(cur, by, "soundboard_access_changed", streamer_id)
                 return row["soundboard_enabled"]
         except UnknownStreamerError:
             return None
@@ -330,17 +363,18 @@ class AdminRepository:
             await cur.execute(f"SELECT {_ADMIN_USER_COLS} FROM public.users WHERE id = %s", (user_id,))
             return await cur.fetchone()
 
-    async def update_user(self, user_id: str, changes: dict,
+    async def update_user(self, by: CurrentUser, user_id: str, changes: dict,
                           grant: Grant | None = None) -> tuple[dict | None, list[str], int]:
         async with self._auth() as conn:
             async with conn.transaction() as tx, conn.cursor(row_factory=dict_row) as cur:
                 await consume(cur, grant)
-                result = await self._update_user(cur, user_id, changes)
+                result = await self._update_user(cur, by, user_id, changes)
                 if grant is not None and not result[1]:
                     raise psycopg.Rollback(tx)  # a refused operation never spends its grant
         return result
 
-    async def _update_user(self, cur, user_id: str, changes: dict) -> tuple[dict | None, list[str], int]:
+    async def _update_user(self, cur, by: CurrentUser, user_id: str,
+                           changes: dict) -> tuple[dict | None, list[str], int]:
         """Apply role / is_active / streamer_id changes atomically.
 
         Returns (user, changed_fields, sessions_revoked). Any change revokes the user's sessions, so
@@ -373,9 +407,15 @@ class AdminRepository:
         if changes.get("is_active") is False:  # security audit F10: deactivation also kills open reset links
             await burn_reset_tokens(cur, user_id)
         revoked = await self._revoke_sessions(cur, user_id)  # users -> reset tokens -> sessions (lock order)
+        old_new = {k: (current[k], changes[k]) for k in changed}
+        link = old_new.get("streamer_id", (None, None))
+        await record(cur, by, "account_changed", user_id, related_id=link[1] or link[0], fields=changed,
+                     role=old_new.get("role", (None, None)), active=old_new.get("is_active", (None, None)),
+                     sessions=revoked)
         return await self._fetch_user(cur, user_id), changed, revoked
 
-    async def change_email(self, user_id: str, email: str, grant: Grant | None = None) -> tuple[str, dict | None, dict]:
+    async def change_email(self, by: CurrentUser, user_id: str, email: str,
+                           grant: Grant | None = None) -> tuple[str, dict | None, dict]:
         """D11: correct a user's email (admin recovery). One transaction under the user-row lock: the new address
         becomes unverified, open reset links are burned, linked Google identities are removed (they may belong to the
         old address's holder; an ordinary user re-links by verified email, an administrator only through the operator, migration 0026) and every session is revoked. Nothing is
@@ -388,6 +428,10 @@ class AdminRepository:
                 async with conn.transaction() as tx, conn.cursor(row_factory=dict_row) as cur:
                     await consume(cur, grant)
                     result = await self._change_email(cur, user_id, email)
+                    if result[0] == "ok":
+                        await record(cur, by, "account_email_changed", user_id, sessions=result[2]["sessions_revoked"])
+                        if result[1]["role"] == "admin" and result[2]["identities_removed"]:
+                            await record(cur, by, "google_account_unlinked", user_id)
                     if grant is not None and result[0] != "ok":
                         raise psycopg.Rollback(tx)  # a refused change never spends its grant
             return result
@@ -423,9 +467,12 @@ class AdminRepository:
         return "ok", await self._fetch_user(cur, user_id), {
             "sessions_revoked": revoked, "reset_tokens_burned": burned, "identities_removed": identities}
 
-    async def revoke_sessions(self, user_id: str) -> int:
-        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
-            return await self._revoke_sessions(cur, user_id)
+    async def revoke_sessions(self, by: CurrentUser, user_id: str) -> int:
+        async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+            revoked = await self._revoke_sessions(cur, user_id)
+            if revoked:
+                await record(cur, by, "sessions_ended", user_id, sessions=revoked)
+            return revoked
 
     @staticmethod
     async def _revoke_sessions(cur, user_id: str) -> int:
@@ -439,20 +486,23 @@ class AdminRepository:
         return await cur.fetchone()
 
     # ── invites ────────────────────────────────────────────────────────────
-    async def list_invites(self, *, status: str, limit: int) -> list[dict]:
+    async def list_invites(self, *, status: str, limit: int, offset: int) -> tuple[list[dict], int]:
         cond = ("accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()" if status == "pending"
                 else "true")
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(f"SELECT count(*) AS n FROM public.user_invites WHERE {cond}")
+            total = (await cur.fetchone())["n"]
             await cur.execute(f"SELECT {_INVITE_COLS} FROM public.user_invites WHERE {cond} "
-                              "ORDER BY created_at DESC LIMIT %s", (limit,))
-            return await cur.fetchall()
+                              "ORDER BY created_at DESC, id LIMIT %s OFFSET %s", (limit, offset))
+            return await cur.fetchall(), total
 
-    async def revoke_invite(self, invite_id: str) -> str:
+    async def revoke_invite(self, by: CurrentUser, invite_id: str) -> str:
         """'ok' when revoked now, 'not_found', or the invite's current status when it cannot be revoked."""
-        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+        async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("UPDATE public.user_invites SET revoked_at = now() WHERE id = %s "
                               "AND accepted_at IS NULL AND revoked_at IS NULL RETURNING id", (invite_id,))
             if await cur.fetchone():
+                await record(cur, by, "invitation_withdrawn", invite_id)
                 return "ok"
             await cur.execute(f"SELECT {_INVITE_COLS} FROM public.user_invites WHERE id = %s", (invite_id,))
             row = await cur.fetchone()

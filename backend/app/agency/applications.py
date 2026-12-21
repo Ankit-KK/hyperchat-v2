@@ -22,12 +22,24 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_
 
 from app.auth.repository import User
 from app.auth.service import AuthError
+from app.auth.tokens import email_throttle_key, sha256_hex
 from app.public.signups import EMAIL
 from app.security.audit import security_event
 from app.stepup.grants import Grant, consume
 
 STATUSES = ("submitted", "approved", "rejected")
 ORG_TYPES = ("agency", "esports_organization", "talent_manager", "creator_network", "other")
+NOTICE_RATE = ("agency-application:email", 3, 3600)  # form-triggered emails per address and hour
+# What the applicant is told. Never the rejection reason (an internal note), the organisation's name (anyone can type
+# one on the public form) or whether another application or agency exists.
+NOTICES = {
+    "submitted": "We have received your application to the HyperChat Partner Program. It is waiting for review, and we "
+                 "will email you when there is a decision.",
+    "approved": "Your application to the HyperChat Partner Program was approved. Opening your partner portal account "
+                "is a separate step: we will contact you about it.",
+    "rejected": "We reviewed your application to the HyperChat Partner Program and can't accept it. You may apply "
+                "again.",
+}
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _HTTPS = re.compile(r"^https://[^\s]+\Z")
 _COLS = """a.id::text, a.organization_name, a.organization_type, a.country_code, a.representative_name,
@@ -123,6 +135,10 @@ class AgencyApplicationRepository:
                               "ON CONFLICT DO NOTHING RETURNING id::text", fields)
             row = await cur.fetchone()
             return row[0] if row else None
+
+    async def request_receipt(self, email: str) -> None:
+        async with self._conn() as conn, conn.cursor() as cur:
+            await cur.execute("SELECT public.email_delivery_request_receipt(%s)", (email,))
 
     async def search(self, status: str | None, limit: int, offset: int) -> tuple[list[dict], int]:
         cond, params = ("a.review_status = %s", [status]) if status else ("true", [])
@@ -221,3 +237,16 @@ class AgencyApplicationService:
         self._check(await self.repo.reject(application_id, admin.id, reason), "rejected")
         security_event("agency_application_reviewed", level=20, user_id=admin.id, reason="reject", client_ip=ip)
         return await self.get(application_id)
+
+    # ── emails to the applicant ──────────────────────────────────────────────────────────────────────────────
+    async def request_receipt(self, email: str, ip: str | None, auth) -> None:
+        """After every accepted form, and after the response: ask for an email with the status of the address's newest
+        application, so a repeat gets its status and the caller of the form learns nothing. app.email_delivery sends
+        it, and a decision's email by itself. Never raises: an email cannot change an answer."""
+        try:
+            if not await auth.repo.hit_rate_limit(f"email:{sha256_hex(email_throttle_key(email))}", *NOTICE_RATE):
+                security_event("agency_application_notice_not_sent", reason="address_rate_limited", client_ip=ip)
+                return
+            await self.repo.request_receipt(email)
+        except Exception as exc:  # noqa: BLE001 - background work: log and stop
+            security_event("agency_application_notice_failed", level=40, reason=type(exc).__name__, client_ip=ip)

@@ -517,7 +517,7 @@ def test_the_daily_gate_key_changes_no_other_alert_key_nor_the_gate_itself():
     still alerts per hour, and the gate result and the blocks are the same before and after a monitor run."""
     import re
     with fixture_db() as conn:  # the key of every alert the monitor and its failure path write, as installed
-        src = conn.execute("SELECT string_agg(prosrc, ' ') FROM pg_proc WHERE proname IN "
+        src = conn.execute("SELECT string_agg(prosrc, ' ' ORDER BY proname) FROM pg_proc WHERE proname IN "
                            "('payment_reversal_monitor', 'payment_reversal_monitor_failed')").fetchone()[0]
     keys = [" ".join(k.split()) for k in re.findall(r"v_key(?: text)? :=\s*(.+?);", src, re.S)]
     assert keys == [

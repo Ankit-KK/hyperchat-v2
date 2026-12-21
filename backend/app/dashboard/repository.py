@@ -42,7 +42,7 @@ _SETTINGS_COLS = """streamer_slug AS slug, streamer_name AS name, status,
     COALESCE(leaderboard_widget_enabled, true) AS leaderboard_widget_enabled,
     goal_name, goal_target_amount, COALESCE(goal_is_active, false) AS goal_is_active, goal_activated_at,
     hypersound_enabled, ai_sfx_enabled, ai_music_enabled, ai_sfx_min_amount_inr AS ai_sfx_min_amount,
-    ai_music_min_amount_inr AS ai_music_min_amount, ai_sfx_seconds, ai_music_seconds"""
+    ai_music_min_amount_inr AS ai_music_min_amount, ai_sfx_seconds, ai_music_seconds, preferred_gateway"""
 
 # Column types of the writable settings: parameters are cast so that IS DISTINCT FROM compares values
 # exactly as stored (e.g. numeric 1.00 equals 1.0).
@@ -60,6 +60,7 @@ SETTINGS_SQL_TYPES = {
     "hypersound_enabled": "boolean", "ai_sfx_enabled": "boolean", "ai_music_enabled": "boolean",
     "ai_sfx_min_amount": "numeric", "ai_music_min_amount": "numeric", "ai_sfx_seconds": "smallint",
     "ai_music_seconds": "smallint",
+    "preferred_gateway": "text",
 }
 # PAY-14 fields stored under their existing legacy column names (the ones checkout and public pricing read).
 SETTINGS_COLUMNS = {"message_min_amount": "min_text_amount_inr", "voice_min_amount": "min_voice_amount_inr",
@@ -233,6 +234,19 @@ class DashboardRepository:
         return await self._all(f"SELECT {columns} FROM public.donations d {figures.REVERSAL_JOIN} "
                                f"WHERE {' AND '.join(where)} "
                                "ORDER BY d.created_at DESC, d.id DESC LIMIT %(limit)s", params)
+
+    async def agency_partnership(self, streamer_id: str) -> dict | None:
+        """The creator's one partnership (user_signups.streamer_id and agency_affiliations.signup_id are UNIQUE). Review
+        stages collapse into 'pending' and a refusal is 'closed', as the agency portal shows them; no reason, rate or
+        match result is read."""
+        return await self._one("""
+            SELECT g.name AS agency_name, f.accepted_at, f.terminated_at,
+                   CASE WHEN f.state IN ('needs_admin_review', 'pending_identity') THEN 'pending'
+                        WHEN f.state IN ('active', 'terminated') THEN f.state ELSE 'closed' END AS status
+            FROM public.user_signups s JOIN public.agency_affiliations f ON f.signup_id = s.id
+            JOIN public.agencies g ON g.id = f.agency_id
+            WHERE s.streamer_id = %s
+        """, (streamer_id,))
 
     async def donation_stats(self, streamer_id: str, *, day: tuple[datetime, datetime],
                              month: tuple[datetime, datetime]) -> dict:

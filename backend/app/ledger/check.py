@@ -99,9 +99,9 @@ LEDGER_ROWS = f"""
 """
 
 # paid V2 donations a poster has not recognized yet (each poster's scope; reported as behind): Razorpay (0067) and
-# Stripe attempts of a donation intent (0083)
-UNRECOGNIZED = """
-    SELECT count(*) FROM public.donations d
+# Stripe attempts of a donation intent (0083). The shadow comparison (app.ledger.shadow) counts by the same rule.
+UNRECOGNIZED_DONATIONS = """
+    FROM public.donations d
     WHERE d.payment_status = 'success' AND d.legacy_source_table IS NULL
       AND ((d.payment_provider = 'razorpay' AND d.payment_account = 'primary')
            OR (d.payment_provider = 'stripe' AND d.payment_account = 'stripe' AND d.intent_id IS NOT NULL))
@@ -109,6 +109,7 @@ UNRECOGNIZED = """
       AND NOT EXISTS (SELECT 1 FROM public.ledger_entries l
                       WHERE l.donation_id = d.id AND l.entry_kind = 'gross_recognized')
 """
+UNRECOGNIZED = f"SELECT count(*) {UNRECOGNIZED_DONATIONS}"
 
 # settlement matches whose ledger entry is not the recognition they claim (L8)
 SETTLEMENT_ORPHANS = """

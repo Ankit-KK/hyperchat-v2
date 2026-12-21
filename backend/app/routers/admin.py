@@ -3,7 +3,9 @@
 Invites are still created with POST /api/v1/auth/invites (with streamer_id to give the invitee a new creator).
 """
 
+from hashlib import sha256
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
@@ -18,6 +20,7 @@ from app.payments.razorpay import PAYMENT_ID
 from app.payments.stripe import PAYMENT_INTENT
 from app.security.audit import security_event
 from app.stepup.actions import StepUp, step_up, uid
+from app.stepup.grants import StepUpRequired
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -41,6 +44,13 @@ class CreatorCreate(BaseModel):
 class SoundboardEligibility(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: StrictBool
+
+
+class CreatorsClassify(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    creator_ids: list[UUID] = Field(min_length=1, max_length=100)
+    classification: Literal["real", "test"]
+    reason: StrictStr = Field(min_length=1, max_length=500)
 
 
 class OwnerTransfer(BaseModel):
@@ -118,7 +128,7 @@ async def update_user(user_id: str, body: UserPatch, request: Request,
         after = {k: before.get(k) for k in ("role", "is_active", "streamer_id")}
         after.update({k: uid(v) if k == "streamer_id" else v for k, v in changes.items()})
         grant = stepup.bind(f"user:{key or user_id}", after)
-    return await svc.update_user(current.user, user_id, changes, grant)
+    return await svc.update_user(current, user_id, changes, grant)
 
 
 @router.put("/users/{user_id}/email")
@@ -127,12 +137,12 @@ async def change_user_email(user_id: str, body: EmailChange, request: Request,
                             stepup: StepUp = Depends(step_up("admin.user.email"))) -> dict:
     """D11: correct a user's email (admin recovery). Revokes sessions, burns reset links, removes Google links."""
     grant = stepup.bind(f"user:{uid(user_id) or user_id}", {"email": body.email.strip().lower()})  # as stored
-    return await admin_service(request).change_email(current.user, user_id, body.email, client_ip(request), grant)
+    return await admin_service(request).change_email(current, user_id, body.email, client_ip(request), grant)
 
 
 @router.post("/users/{user_id}/sessions/revoke")
 async def revoke_user_sessions(user_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
-    return await admin_service(request).revoke_sessions(current.user, user_id)
+    return await admin_service(request).revoke_sessions(current, user_id)
 
 
 class CaptureResolution(BaseModel):
@@ -156,7 +166,7 @@ async def resolve_captured_without_donation(payment_id: str, body: CaptureResolu
         payment_id, reason=body.reason, refund_id=body.refund_id, actor_user_id=current.user.id)
     if done is None:
         raise AuthError(404, "No open captured-without-donation payment with this id", "not_found")
-    security_event("admin_capture_resolved", actor_user_id=current.user.id, payment_id=payment_id, reason=body.reason)
+    security_event("admin_capture_resolved", user_id=current.user.id, payment_id=payment_id, reason=body.reason)
     return done
 
 
@@ -187,7 +197,7 @@ async def confirm_queued_refund(payment_id: str, body: RefundConfirmation, reque
     if row["result"] != "confirmed":
         status, message = _REFUND_ERRORS.get(row["result"], (409, "Not confirmed"))
         raise AuthError(status, message, row["result"])
-    security_event("admin_refund_confirmed", actor_user_id=current.user.id, payment_id=payment_id)
+    security_event("admin_refund_confirmed", user_id=current.user.id, payment_id=payment_id)
     return {"payment_id": payment_id, "state": "operator_confirmed", "confirmation_id": row["confirmation_id"],
             "confirmed_at": row["confirmed_at"], "confirmed_by": current.user.id, "reference": body.reference}
 
@@ -197,7 +207,7 @@ async def create_creator(body: CreatorCreate, request: Request, current: Current
                          stepup: StepUp = Depends(step_up("creator.create"))) -> dict:
     svc = admin_service(request)
     grant = stepup.bind("creator:new", _creator_params(svc, body))
-    return await svc.create_creator(current.user, body.model_dump(), grant)
+    return await svc.create_creator(current, body.model_dump(), grant)
 
 
 @router.post("/creators/{streamer_id}/owner")
@@ -205,7 +215,7 @@ async def assign_creator_owner(streamer_id: str, body: OwnerAssign, request: Req
                                current: CurrentUser = Depends(require_admin),
                                stepup: StepUp = Depends(step_up("creator.owner.assign"))) -> dict:
     grant = stepup.bind(f"creator:{uid(streamer_id) or streamer_id}", {"user_id": uid(body.user_id)})
-    return await admin_service(request).assign_creator_owner(current.user, streamer_id, body.user_id, grant)
+    return await admin_service(request).assign_creator_owner(current, streamer_id, body.user_id, grant)
 
 
 @router.post("/creators/{streamer_id}/owner/transfer")
@@ -215,7 +225,7 @@ async def transfer_creator_owner(streamer_id: str, body: OwnerTransfer, request:
     """D13: move a claimed creator to another active user; the previous owner is unlinked and signed out."""
     grant = stepup.bind(f"creator:{uid(streamer_id) or streamer_id}",
                         {"user_id": uid(body.user_id), "expected_owner_id": uid(body.expected_owner_id)})
-    return await admin_service(request).transfer_creator_owner(current.user, streamer_id, body.user_id,
+    return await admin_service(request).transfer_creator_owner(current, streamer_id, body.user_id,
                                                                body.expected_owner_id, client_ip(request), grant)
 
 
@@ -326,7 +336,40 @@ async def set_creator_soundboard(streamer_id: str, body: SoundboardEligibility, 
                                  stepup: StepUp = Depends(step_up("creator.soundboard"))) -> dict:
     """Custom Soundboard eligibility only (D3); the owner must still accept the current terms."""
     grant = stepup.bind(f"creator:{uid(streamer_id) or streamer_id}", {"enabled": body.enabled})
-    return await admin_service(request).set_soundboard_eligibility(current.user, streamer_id, body.enabled, grant)
+    return await admin_service(request).set_soundboard_eligibility(current, streamer_id, body.enabled, grant)
+
+
+_CLASSIFY_REFUSALS = {
+    "not_authorized": (403, "Only an active administrator can classify creators"),
+    "bad_request": (400, "Name each creator once (1 to 100) and choose real or test"),
+    "reason_required": (400, "reason is required (at most 500 characters)"),
+    "not_found": (404, "A creator in the list was not found: nothing was changed"),
+    "unchanged": (409, "A creator in the list already has this classification: nothing was changed"),
+    "step_up_required": (403, "Approve this action with your passkey"),
+}
+
+
+@router.post("/creators/classification")
+async def classify_creators(body: CreatorsClassify, request: Request, current: CurrentUser = Depends(require_admin),
+                            stepup: StepUp = Depends(step_up("creator.classify"))) -> dict:
+    """Mark 1 to 100 named creators real or test, all or none (migration 0110). Public statistics count only creators
+    marked real; nothing else reads it. Step-up creator.classify, required even in draft, on creators:{SHA-256 of the
+    ids, sorted and joined by ','} with {classification, creators: how many}: another list or value needs another one."""
+    ids = sorted(str(c) for c in body.creator_ids)
+    target = f"creators:{sha256(','.join(ids).encode()).hexdigest()}"
+    params = {"classification": body.classification, "creators": len(ids)}
+    grant = stepup.bind(target, params)
+    if grant is None:  # as 0082
+        raise StepUpRequired("creator.classify", target, params)
+    result = await admin_service(request).repo.classify_creators(ids, current.user.id, body.classification, body.reason,
+                                                                 grant)
+    if result != "classified":
+        status, message = _CLASSIFY_REFUSALS[result]
+        raise AuthError(status, message, result)
+    for creator_id in ids:  # one each: the record to apply again after a restore (docs/backup-recovery.md)
+        security_event("creator_classified", level=20, user_id=current.user.id, streamer_id=creator_id,
+                       reason=body.classification, client_ip=client_ip(request))
+    return {"classification": body.classification, "creator_ids": ids}
 
 
 @router.get("/payments/health")
@@ -344,10 +387,11 @@ async def payment_health(request: Request, response: Response, current: CurrentU
 
 @router.get("/invites")
 async def list_invites(request: Request, status: str = "pending", limit: int = Query(50, ge=1, le=200),
+                       offset: int = Query(0, ge=0, le=100_000),
                        current: CurrentUser = Depends(require_admin)) -> dict:
-    return await admin_service(request).list_invites(status=status, limit=limit)
+    return await admin_service(request).list_invites(status=status, limit=limit, offset=offset)
 
 
 @router.post("/invites/{invite_id}/revoke")
 async def revoke_invite(invite_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
-    return await admin_service(request).revoke_invite(current.user, invite_id)
+    return await admin_service(request).revoke_invite(current, invite_id)

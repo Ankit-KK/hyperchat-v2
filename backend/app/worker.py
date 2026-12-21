@@ -8,10 +8,12 @@ docs/alerting.md; delivery is app.alert_delivery under its own role, migration 0
 With HYPERCHAT_AUTO_INVITE_ENABLED=true and the `onboarding` email category active, a fourth loop invites
 approved creator applicants (app.onboarding.auto_invite, docs/onboarding.md). With the lifecycle role configured, a
 fifth loop activates creators that meet every onboarding condition, only while the database's operator switch is on
-(app.onboarding.auto_activate, migration 0042). The ECB exchange rates are no longer fetched here: since migration
-0065 (F-1) only hyperchat_rates may record them, so they run as their own unit (python -m app.public.exchange_rates,
-deploy/systemd/hyperchat-rates.*). With HYPERCHAT_FRONTEND_REVALIDATE_URL and _SECRET set, a sixth loop asks the
-Next.js app to revalidate the pages of creators that changed (G7, app.public.revalidate). A last loop asks the
+(app.onboarding.auto_activate, migration 0042). One loop always runs for the stored emails (activation, Partner
+applications; app.email_delivery, migration 0112): without active onboarding email it only records. The ECB exchange
+rates are no longer fetched here: since migration 0065 (F-1) only hyperchat_rates may record them, so they run as
+their own unit (python -m app.public.exchange_rates, deploy/systemd/hyperchat-rates.*).
+With HYPERCHAT_FRONTEND_REVALIDATE_URL and _SECRET set, a sixth loop asks the Next.js app to revalidate the pages of
+creators that changed (G7, app.public.revalidate). A last loop asks the
 database hourly whether the rates are stale (exchange_rates_check_stale, 0065), so a stopped rates unit is noticed.
 Paid providers are only constructed when HYPERCHAT_AUDIO_PROVIDERS_ENABLED=true and their key is set (D7);
 otherwise donation audio resolves to the silent fallback and transcription jobs fail as unavailable.
@@ -37,6 +39,7 @@ from app.bots.repository import BotRepository
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db.pool import Database, single_connection_factory
+from app.email_delivery import EmailDeliverer
 from app.jobs.queue import JobQueue
 from app.jobs.runner import Worker
 from app.onboarding.auto_activate import AutoActivator
@@ -117,6 +120,14 @@ def build_auto_activator(settings: Settings, connection_factory) -> AutoActivato
                          accounts, poll_seconds=settings.auto_activation_poll_seconds)
 
 
+def build_email_deliverer(settings: Settings, connection_factory) -> EmailDeliverer:
+    """The stored emails (migration 0112): always collected, sent only while the onboarding category is active."""
+    return EmailDeliverer(connection_factory, sender_from_settings(settings),
+                          active=settings.email_backend == "resend" and "onboarding" in settings.email_categories,
+                          hash_key=settings.auth_secret.get_secret_value() if settings.auth_secret else "",
+                          dashboard_url=settings.dashboard_link_url, public_url=settings.public_link_url)
+
+
 def build_notifier(settings: Settings, connection_factory) -> AlertNotifier:
     """Operator alerts (docs/alerting.md): the worker records payment-hold alerts only. Delivery is app.alert_delivery,
     under its own database role (migration 0054): this role cannot mark an alert delivered."""
@@ -178,6 +189,7 @@ async def run(settings: Settings, stop: asyncio.Event | None = None) -> int:
             "pusher_invalid": settings.pusher_config_problems()})
         inviter = build_auto_inviter(settings, db.connection)
         activator = build_auto_activator(settings, db.connection)
+        deliverer = build_email_deliverer(settings, db.connection)
         log.info("onboarding configuration", extra={"auto_invite_enabled": inviter is not None,
                                                     "auto_activation_loop": activator is not None})
         revalidator = build_revalidator(settings, db.connection)
@@ -186,7 +198,7 @@ async def run(settings: Settings, stop: asyncio.Event | None = None) -> int:
             await asyncio.gather(
                 Worker(JobQueue(db.connection), handlers, concurrency=settings.worker_concurrency,
                        on_failure=Alerts(db.connection).job_failed).run(stop),
-                publisher.run(stop), build_notifier(settings, db.connection).run(stop),
+                publisher.run(stop), build_notifier(settings, db.connection).run(stop), deliverer.run(stop),
                 *([inviter.run(stop)] if inviter else []), *([activator.run(stop)] if activator else []),
                 *([revalidator.run(stop)] if revalidator else []),
                 stale_watch(db.connection, stop),  # migration 0065: the database alerts stale rates itself
@@ -194,6 +206,7 @@ async def run(settings: Settings, stop: asyncio.Event | None = None) -> int:
         finally:
             if inviter is not None:
                 await inviter.sender.aclose()
+            await deliverer.sender.aclose()
             if revalidator is not None:
                 await revalidator.client.aclose()
     finally:

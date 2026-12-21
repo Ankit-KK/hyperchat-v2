@@ -8,7 +8,10 @@ grant on every sensitive administrator write, whatever code issues it.
 **Status:**
 - **Code ready** (S3 merged): the guards exist and are tested; nothing changes for a caller without a grant while
   the state is `draft`.
-- **Not deployed:** no environment has 0025, 0026 or 0027.
+- **Deployed on DEV, inert:** DEV's database carries the step-up migrations (0025 to 0028, 0037 and 0095), and its
+  state is `draft`. The verifier is **not installed** there, so the passkey endpoints answer 503 and no passkey is
+  enrolled. Production does not have these migrations. The release and migration head of each environment change
+  with every deploy, so they are in the deploy record, not here.
 - **Not activated:** the enforcement state is `draft` everywhere. Activation is a separate, explicitly approved
   operator step (see "S3: activation prerequisites"); its audited command (P4, migration 0095) is described under
   "P4: audited activation", and running it needs its own owner go.
@@ -116,6 +119,14 @@ answer carries the exact `{action, target, params}` to approve.
 | `POST /api/v1/admin/applications/{id}/approve` | `application.approve` | `application:{id}` | `{slug, name, razorpay_account, email}`: `email` is the applicant's address, lower-cased (NV-3, migration 0037) |
 | `POST /api/v1/admin/users/{id}/kyc/payout-hold/clear` | `kyc.payout_hold.clear` | `user:{id}` | `{hold_id}`: the user's open payout hold (migration 0041 adds the action and anchors `kyc_clear_payout_hold`) |
 | `POST /api/v1/admin/agency-applications/{id}/approve` | `agency.application.approve` | `agency-application:{id}` | `{email, organization_name}`: the application's contact address and organisation name as stored (migration 0062 adds the action and anchors `agency_application_approve`) |
+| `POST /api/v1/admin/agencies/{id}/owner-invite` | `agency.owner.invite` | `agency:{id}` | `{email}`: the application's contact address (migration 0063) |
+| `POST /api/v1/admin/agency-affiliations/{id}/resolve`, decision `clear` only | `agency.affiliation.clear` | `agency-affiliation:{id}` | `{}` (migration 0064) |
+| `POST /api/v1/admin/agencies/{id}/suspend` | `agency.suspend` | `agency:{id}` | `{cause}` as sent (migration 0080) |
+| `POST /api/v1/admin/agencies/{id}/reinstate` | `agency.reinstate` | `agency:{id}` | `{}` (migration 0080) |
+| `POST /api/v1/admin/agencies/{id}/classification` | `agency.classify` | `agency:{id}` | `{classification}` as sent: `real` or `test`. Required in `draft` too (migration 0108) |
+| `POST /api/v1/admin/creators/classification` | `creator.classify` | `creators:{sha256}`: the creator ids, sorted and joined by `,`, so another list needs another approval | `{classification, creators}`: `real` or `test`, and how many creators (1 to 100). Required in `draft` too (migration 0110) |
+| `POST /api/v1/admin/agencies/{id}/held-commission/release` | `agency.commission.release` | `agency:{id}` | `{count, currency, digest, net_minor, reason}` (migration 0113): `digest` is the SHA-256 of the lines `donation id:net amount`, sorted by id and joined by newlines. Always needs a grant, also while enforcement is draft |
+| `POST /api/v1/admin/kyc/identity-matches/{id}/resolve` | `kyc.identity_match.resolve` | `identity-match-case:{id}` | `{decision}`. Required in `draft` too (migration 0082) |
 | `POST /api/v1/admin/agency-affiliations/{id}/commission-rates` | `agency.commission.set` | `agency-affiliation:{id}` | `{rate_bp, effective_from}`: the rate in basis points and its start as epoch seconds, as the database receives them (anchored in `agency_commission_rate_set`) |
 | `POST /api/v1/admin/agency-affiliations/{id}/terminate` | `agency.affiliation.terminate` | `agency-affiliation:{id}` | `{cause}` as sent (migration 0070 adds the action and anchors `agency_affiliation_terminate`) |
 | `POST /api/v1/admin/agencies/{id}/close` | `agency.close` | `agency:{id}` | `{cause}` as sent (migration 0070 adds the action and anchors `agency_close`) |
@@ -137,7 +148,8 @@ answer carries the exact `{action, target, params}` to approve.
 - **SEC-A actions:** `creator.soundboard` and `application.reopen` (migration 0037: added to the action CHECK, and
   anchored on `streamers.soundboard_enabled` and on `user_signups.review_status` rejected → submitted). Without
   0037 the verifier cannot issue a challenge for them and `active` refuses both routes.
-- **Unbound actions:** `mfa.credential.revoke`. Passkeys are revoked by the operator only.
+- **Unbound actions:** `mfa.credential.revoke` (passkeys are revoked by the operator only) and `creator.fee_rate.set`
+  (0067; no admin route yet).
 - **Not step-up actions (aal2 only once enforcement is active):**
   - defensive actions: suspend, restrict, revoke grace, revoke sessions, revoke a partner key
   - reads
@@ -159,7 +171,7 @@ answer carries the exact `{action, target, params}` to approve.
 - **Concurrency:** two requests with one grant serialize on the grant's row, and exactly one succeeds.
 
 ### Compatibility while `draft`
-- **`draft`:** a bound route without `X-Step-Up-Grant` still works, so existing admins are not locked out before enrolling. With a grant it is consumed and must be valid (fail closed): since S3 the database also refuses the write when the presented grant does not match it.
+- **`draft`:** a bound route without `X-Step-Up-Grant` still works, so existing admins are not locked out before enrolling. The exceptions are the routes marked "required in `draft` too" above (identity-match resolve, payout batches, settlement import): they refuse without a grant, so they cannot be used until the verifier is installed and a passkey is approved. With a grant it is consumed and must be valid (fail closed): since S3 the database also refuses the write when the presented grant does not match it.
 - **`active`** (only by the operator, after its separate approval): `require_admin` needs aal2 (passkey endpoints excepted), a bound route without a grant answers `step_up_required`, and **the database refuses the write itself** without a matching grant (S3), whatever the caller.
 
 ### Google sign-in for administrators
@@ -208,7 +220,6 @@ answer carries the exact `{action, target, params}` to approve.
 - **Operator Google client** for `link-google` (only if administrators need Google sign-in): `HYPERCHAT_OPERATOR_GOOGLE_CLIENT_ID` / `_SECRET` in the operator's root-only environment, never in `api.env`.
 - **Migration 0026** after 0025.
 - **No new roles or grants.** The API's existing unit can connect to the socket: AF_UNIX is allowed, and a read-only `/run` does not block connecting to a socket.
-- **PostgreSQL 15:** 0026 uses only a row trigger, `FOR SHARE` and `pg_catalog` functions (PostgreSQL 11+). The same postgres:15 CI job proposed for 0025 would cover it.
 
 ## S3: database enforcement (migration 0027)
 
@@ -334,13 +345,12 @@ compromised identity can and cannot do" above; ordinary-user account takeover (s
   need superuser or ownership; `SET CONSTRAINTS … IMMEDIATE` only runs the deferred creator check earlier.
 - The first activation (`creator.activate`) is covered by the same guard branch as reactivation and by the
   DB tests, but the end-to-end API test drives reactivation (first activation needs a KYC-approved owner fixture).
-- Verified on PostgreSQL 16 locally and 17 in CI. **PostgreSQL 15 (DEV) is not tested**: 0027 uses only PL/pgSQL
-  row and deferred constraint triggers, `jsonb`, `to_json`, pgcrypto `digest` and `pg_current_xact_id_if_assigned`
-  (PostgreSQL 13+); the postgres:15 CI job proposed for 0025 would cover it.
+- Tested on PostgreSQL 17 in CI, the only version DEV and production run.
 
-### S3: activation prerequisites (each separately approved; nothing here was run)
+### S3: activation prerequisites (each separately approved)
 Activation stays the operator's (`stepup_enforcement` changes only as `hyperchat_owner`, and 0025 refuses it while
-any active administrator has fewer than two active passkeys). Before it is even requested:
+any active administrator has fewer than two active passkeys). On DEV only the migrations in 1 and 8 are in place;
+the verifier, the passkeys and the rehearsals are not. Before activation is even requested:
 1. 0025, 0026, 0027 and 0028 deployed and the API on the matching release (with the post-S3 closure below), on the
    target environment.
 2. The verifier installed and healthy on its own OS user, socket and role; `check_isolation.sh` all `OK`; the API's
@@ -353,11 +363,20 @@ any active administrator has fewer than two active passkeys). Before it is even 
    ever needed.
 6. A full rehearsal on DEV first: activate, perform each sensitive action from the frontend with a passkey, confirm
    a write without a grant is refused, return to `draft`.
-7. The frontend's ceremony UI exists (phase 13): without it no administrator can produce a grant.
-8. The SEC-A migration (`creator.soundboard`, `application.reopen` in the action CHECK, plus their anchors) is
+7. The frontend's ceremony UI works on the target: without it no administrator can produce a grant. The admin app has
+   the code (`frontend/apps/admin/lib/webauthn.ts`, `stepup.ts`); it cannot be exercised before the verifier is installed.
+8. The SEC-A migration 0037 (`creator.soundboard`, `application.reopen` in the action CHECK, plus their anchors) is
    deployed; without it soundboard eligibility and application reopen are refused once `active`.
 9. A missing `stepup_enforcement` row (SEC-F) is treated as enforced by the database and answers
    `503 stepup_unavailable` on every admin route in the API: restore the row, never delete it.
+
+### The recorded administrator (migration 0117)
+A grant proves who approved; a record names who did it. `stepup_actor_guard` ties the two: in a transaction that spent
+a grant, a guarded column (`reviewed_by`, `invited_by`, `actor_user_id`, ...) takes only the grant's administrator,
+whoever writes it. `stepup_actor_records` (append-only, readable by `hyperchat_readonly`) keeps one row per recorded
+name: `grant_id` set = proven by a passkey, NULL = not proven (no passkey needed, or step-up in draft), no row =
+recorded before the migration. Every column and function, with the reason for each one without a guard, is listed in
+`backend/tests/stepup/test_actor_guard_db.py`; a new one fails there until it is classified.
 
 ## Post-S3 closure: admin assurance everywhere, admin session limits, audited rollback (migration 0028)
 
@@ -428,11 +447,11 @@ applied wherever administrator authority is used, not only under `/api/v1/admin`
 
 ## Admin host (PDP v2.0 G4)
 
-Once the admin app has its own host, a ceremony must only be completable there. The verifier's
-`HYPERCHAT_WEBAUTHN_ORIGINS` then names the admin host instead of today's frontend; the relying-party id stays the
+The admin app has its own host (on DEV it already runs there), so a ceremony must only be completable there. The
+verifier's `HYPERCHAT_WEBAUTHN_ORIGINS` must name the admin host instead of the templates' older value; the relying-party id stays the
 same (every origin must be the RP ID or a subdomain of it, `app/stepup/config.py`), so passkeys stay valid:
 
-| Environment | `HYPERCHAT_WEBAUTHN_RP_ID` (unchanged) | `HYPERCHAT_WEBAUTHN_ORIGINS` today | with the admin host |
+| Environment | `HYPERCHAT_WEBAUTHN_RP_ID` (unchanged) | `HYPERCHAT_WEBAUTHN_ORIGINS` in the template | value to install |
 |---|---|---|---|
 | DEV (`deploy/stepup.env.example`) | `quicktestspace.site` | `https://app.quicktestspace.site` | `https://admin.quicktestspace.site` |
 | production (`deploy/stepup.env.production.example`) | `hyperchat.space` | `https://hyperchat.space` | `https://admin.hyperchat.space` |
@@ -467,37 +486,32 @@ approved window before the first passkey enrollment, together with the API's `HY
 
 Password reset, email change and Google sign-in never touch passkeys or give assurance.
 
-## Deployment sequence (later, each step **[APPROVAL]**; nothing here was run)
+## Deployment sequence (each step **[APPROVAL]**)
 
-Real state from the read-only inspection (2026-10-23; the S0 audit of 2026-10-17 found the same):
-- **DEV:** PostgreSQL 15 (`15/restoretest`), database at **0019**, release `229fe42381e2`.
-- **Production:** PostgreSQL 17 (`17/hyperchat`), database at **0009**, release `940137070657`.
-- **Both:**
-  - the old `pg_hba` and `pg_ident` (no lifecycle, auth or stepup roles); none of those roles exist;
-  - no `hyperchat-stepup` unit, no KYC witness;
-  - DEV also has an unexplained role named `hyperchat`, to be investigated before any role change.
+Where each environment stands:
+- **DEV** runs on its own Oracle Cloud VM with PostgreSQL 17 (`17/hyperchat_dev`) since 2026-12-07; it is no longer on
+  the VPS and no longer on PostgreSQL 15. The roles of step 2 and the migrations of steps 3 and 6 are in place. Steps 4 and 5 are not
+  done: no verifier, no passkeys. Check the verifier's own `pg_ident` line before step 4.
+- **Production** (the VPS, PostgreSQL 17 `17/hyperchat`) had none of it at the last read-only check: its database
+  predates the step-up migrations.
+- Current releases and migration heads: the deploy record of each environment. Read the live state before any step.
 
-Steps 1–3 and the S3 migrations (step 6) for DEV are written out, with approval gates, stop conditions and rollback, in
-[`docs/operations/dev-rehearsal-0020-0028.md`](operations/dev-rehearsal-0020-0028.md). Steps 4–5 follow only after
-that rehearsal.
+[`docs/operations/dev-rehearsal-0020-0028.md`](operations/dev-rehearsal-0020-0028.md) is the historical record of the
+first DEV rehearsal, on the old PostgreSQL 15 cluster; do not run its commands against today's DEV.
 
-1. **PostgreSQL 15 verification: done.** The CI job "PostgreSQL 15 compatibility (migrations + permissions)" (#80) runs
-   on `postgres:15` whenever migrations, roles, auth, KYC, step-up, admin, backup or CI files change:
-   - the migration round trips and role privileges (`database/tests`, without the PostgreSQL-17-only D1 importer tests);
-   - `tests/auth`, `tests/kyc`, `tests/stepup`, `tests/admin` and `tests/backup`.
-
-   It passes on `main`. The whole backend suite also passed locally on PostgreSQL 15.19.
-2. **Roles and authentication rules**, per cluster (DEV `15/restoretest`, then production `17/hyperchat`):
+1. **PostgreSQL version: done.** Both environments run PostgreSQL 17, and CI tests on 17 only.
+2. **Roles and authentication rules**, per cluster:
    - Re-run `roles.sql` (creates `hyperchat_lifecycle`, `hyperchat_auth`, `hyperchat_stepup`).
    - Re-run `setup_cluster.sh` (`sync_pg_hba.sh` puts the rule with all login roles above the generic rule, with a backup).
    - Add the `pg_ident` lines (API user → lifecycle and auth; `hyperchat[-prod]-stepup` → `hyperchat_stepup`) and reload.
    - Then `bash deploy/check_isolation.sh dev|prod` must pass its PostgreSQL section.
-3. **Migrations in order.** DEV goes 0020 → 0028 in one rehearsal (the 0019 release cannot run on 0024+, so code and
-   schema switch together); production goes 0010 → 0028, after its own approvals for every intermediate phase. Set `HYPERCHAT_DB_LIFECYCLE_USER` and `HYPERCHAT_DB_AUTH_USER` in `api.env` **before** restarting onto 0023 and 0024. KYC enforcement stays `draft`; MFA enforcement stays `draft`.
+3. **Migrations in order,** with the matching release: a release older than 0024 cannot run on 0024+, so code and schema
+   switch together. Production needs its own approvals for every intermediate phase. Set `HYPERCHAT_DB_LIFECYCLE_USER` and `HYPERCHAT_DB_AUTH_USER` in `api.env` **before** restarting onto 0023 and 0024. KYC enforcement stays `draft`; MFA enforcement stays `draft`.
 4. **Verifier install:**
    - `useradd --system --no-create-home --shell /usr/sbin/nologin hyperchat-stepup` (no supplementary groups)
    - `/opt/hyperchat-stepup` and `/etc/hyperchat-stepup` as `root:hyperchat-stepup 750`
-   - `stepup.env` from `deploy/stepup.env.example` (or `.production.example`) as `root:hyperchat-stepup 640`
+   - `stepup.env` from `deploy/stepup.env.example` (or `.production.example`) as `root:hyperchat-stepup 640`, with the
+     admin host in `HYPERCHAT_WEBAUTHN_ORIGINS` ("Admin host" above)
    - a release built like the API's, owned by root
    - units from `deploy/systemd/hyperchat[-prod]-stepup.{socket,service}`; `systemctl enable --now` the **socket**
    - `check_isolation.sh` must print only `OK`

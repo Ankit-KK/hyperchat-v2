@@ -9,7 +9,7 @@ allowlist; requests without an `Origin` header (OBS browser sources) work.
 | Tier | Credential | Data |
 |---|---|---|
 | **Anonymous donor data** | none | E1 profile (donor-page fields), E2 pricing, E4 soundboard, E6 goal (also the tokenless legacy goal overlay), hypersounds, E9 contact config, E7/E8 platform metrics, E11 agency count; the donor actions (upload grant and uploads, checkout, signup) |
-| **OBS-token data** | `x-obs-token` (or `?token=`), the creator taken from the token | `GET /api/v1/obs/overlay-config` (overlay display settings), `GET /api/v1/obs/leaderboard` (top donor), `GET /api/v1/obs/session`, the audio claim, the private overlay channels |
+| **OBS-token data** | `x-obs-token` (or `?token=`), the creator taken from the token | `GET /api/v1/obs/overlay-config` (overlay display settings), `GET /api/v1/obs/leaderboard` (top donor), `GET /api/v1/obs/alerts/current` (a just missed alert), `GET /api/v1/obs/session`, the audio claim, the private overlay channels |
 | **Session-protected dashboard data** | dashboard session (owner, linked account or admin) | every creator setting (`GET /api/v1/dashboard/streamers/{streamer}/settings`), donations, moderation, OBS token management |
 
 CORS and rate limiting restrict browsers and volume; they are not authentication. Overlay settings
@@ -24,11 +24,11 @@ CORS and rate limiting restrict browsers and volume; they are not authentication
 | E4 | `GET …/{slug}/soundboard` | 60 s | `sounds[{id, display_name, audio_url, thumb_url}]` |
 | E5 | ~~`GET …/{slug}/leaderboard`~~ | – | **removed (2026-10-15)**: OBS-token data, `GET /api/v1/obs/leaderboard` (the token's creator) |
 | E6 | `GET …/{slug}/goal` | 10 s | `active, name, target_amount_inr, progress_inr, brand_color, goal_overlay_id`; every field except `active` is `null` while no goal is active (no stale goal) |
-| E7 | `GET /api/v1/metrics/platform` | 300 s (+ in-process cache) | `total_interactions, total_alerts, active_streams` |
-| E8 | `GET /api/v1/metrics/showcase` | 60 s (+ in-process cache) | `streamers_live, alerts_last_24h, last_sync` |
+| E7 | `GET /api/v1/metrics/platform` | 300 s (+ in-process cache) | `total_interactions, total_alerts, active_streams`, of the creators marked real (agency-program.md) |
+| E8 | `GET /api/v1/metrics/showcase` | 60 s (+ in-process cache) | `streamers_live, alerts_last_24h, last_sync`, of the creators marked real (agency-program.md) |
 | E9 | `GET /api/v1/public/config` (D5) | 300 s | `contact {name, email, phones[], discord_url}` |
 | E10 | `GET /api/v1/public/streamers?limit=50&cursor=&q=` (G5) | 60 s | `creators[{slug, name, brand_logo_url, background_url, brand_color}], next_cursor, has_more`: **active** creators only (see [Creator list](#creator-list-e10-review-gap-g5)) |
-| E11 | `GET /api/v1/metrics/agencies` | 300 s (+ in-process cache) | `active_agencies`: the number of approved agencies whose status is `active`. Pending, rejected, suspended and closed ones are not counted; no name or other detail is public |
+| E11 | `GET /api/v1/metrics/agencies` | 300 s (+ in-process cache) | `active_agencies`: the number of approved agencies whose status is `active` and that an administrator marked real (agency-program.md; test and unclassified agencies are not counted). Pending, rejected, suspended and closed ones are not counted; no name or other detail is public |
 
 Errors: `404 {"error": "Streamer not found"}` for unknown, malformed, `pending` and `rejected` slugs
 (identical, so the endpoints cannot tell a hidden creator from an unknown slug; active creators are listed by E10); `404 {"error": "Soundboard not

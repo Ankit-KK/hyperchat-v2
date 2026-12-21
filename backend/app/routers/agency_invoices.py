@@ -1,5 +1,6 @@
 """Partner Program invoicing (migration 0074): per-agency thresholds, invoice submission with a reservation, and admin
-review. Fail-closed: NOTHING HERE MAKES AN INVOICE PAYABLE. There is no paid state, payment record or payout.
+review. Fail-closed: NOTHING HERE MAKES AN INVOICE PAYABLE or moves money. An administrator may record a payment made by
+hand (migration 0106), switched off by default.
 
 The database definers decide every rule (balance, threshold, reservation, transitions, step-up); these routes only
 authenticate, check the uploaded document's metadata in the PRIVATE invoice store, and map the definers' results.
@@ -39,6 +40,16 @@ UPLOAD_LIMIT = ("agency:invoice-upload", 30, 24 * 3600)  # per agency per day
 SUBMIT_LIMIT = ("agency:invoice-submit", 30, 24 * 3600)
 _INVOICE_COLUMNS = ("id::text, currency, amount_minor, invoice_number, invoice_date, state, document_state, "
                     "decision_reason, decided_at, created_at")
+# 0106: the live (not voided) payment of a paid invoice, or null: what was paid by hand, never an account detail
+_PAYMENT = ("(SELECT jsonb_build_object('paid_on', p.paid_on, 'method', p.method, 'reference', p.reference) "
+            "FROM public.agency_invoice_payments p WHERE p.invoice_id = i.id AND NOT EXISTS "
+            "(SELECT 1 FROM public.agency_invoice_payment_voids v WHERE v.payment_id = p.id)) AS payment")
+# 0106, admin list only: the newest voided payment no later record corrected, or null: the id a correction must name
+_VOIDED_PAYMENT = (
+    "(SELECT jsonb_build_object('id', p.id, 'reference', p.reference, 'method', p.method, 'paid_on', p.paid_on) "
+    "FROM public.agency_invoice_payments p JOIN public.agency_invoice_payment_voids v ON v.payment_id = p.id "
+    "WHERE p.invoice_id = i.id AND NOT EXISTS (SELECT 1 FROM public.agency_invoice_payments r "
+    "WHERE r.corrects_payment_id = p.id) ORDER BY p.recorded_at DESC, p.id DESC LIMIT 1) AS voided_payment")
 
 # The newest D2 scan attempt of an invoice's document (0077) for the admin list, or null: outcome pending | pass | reject
 # | retry, its reason code, whether the PDF links out (/URI: flagged for the reviewer, never a reject) and the attempts.
@@ -60,6 +71,7 @@ _SUBMIT_REFUSALS = {
     "idempotency_conflict": (409, "This Idempotency-Key was used for a different invoice"),
     # 0080: a for-cause hold, told to the agency neutrally (it never learns of a fraud hold from an error)
     "invoicing_on_hold": (409, "Invoicing is on hold for this agency"),
+    "unknown_currency": (422, "This currency is not supported for agency invoices"),
 }
 _SUBMIT_CODES = {"for_cause_hold": "invoicing_on_hold"}
 _DECIDE_REFUSALS = {
@@ -82,6 +94,7 @@ _THRESHOLD_REFUSALS = {
     "bad_request": (400, "currency must be a 3-letter code and minimum_minor positive"),
     "not_found": (404, "Agency not found"),
     "agency_closed": (409, "A closed agency takes no new threshold"),
+    "unknown_currency": (422, "This currency is not supported for agency invoices"),
 }
 
 
@@ -129,8 +142,14 @@ def clean_key(agency_id: str, document_id: str) -> str:
     return f"agency-invoices/{agency_id}/{document_id}.pdf"
 
 
+async def _known_currency(cur, currency: str) -> bool:
+    """0103: agency money uses only the currencies with a recorded precision (a trigger refuses any other)."""
+    await cur.execute("SELECT 1 FROM public.agency_currency_precision WHERE currency = %s", (currency,))
+    return await cur.fetchone() is not None
+
+
 async def _balance(cur, agency_id: str) -> list[dict]:
-    await cur.execute("SELECT currency, eligible_minor, reserved_minor, available_minor, threshold_minor "
+    await cur.execute("SELECT currency, eligible_minor, reserved_minor, available_minor, threshold_minor, paid_minor "
                       "FROM public.agency_invoice_balance(%s)", (agency_id,))
     return await cur.fetchall()
 
@@ -177,7 +196,7 @@ async def agency_invoices(request: Request, principal: AgencyPrincipal = Depends
     """The agency's aggregate balance per currency and its own invoices. Never a creator or a donation."""
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         balance = await _balance(cur, principal.agency_id)
-        await cur.execute(f"SELECT {_INVOICE_COLUMNS} FROM public.agency_invoices WHERE agency_id = %s "
+        await cur.execute(f"SELECT {_INVOICE_COLUMNS}, {_PAYMENT} FROM public.agency_invoices i WHERE agency_id = %s "
                           "ORDER BY created_at DESC LIMIT 200", (principal.agency_id,))
         invoices = [_iso(r) for r in await cur.fetchall()]
     return {"balance": balance, "invoices": invoices}
@@ -228,6 +247,8 @@ async def submit_invoice(body: InvoiceIn, request: Request, principal: AgencyPri
     request_hash = hashlib.sha256(json.dumps(body.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
     async with request.app.state.db.connection() as conn, conn.transaction(), \
             conn.cursor(row_factory=dict_row) as cur:
+        if not await _known_currency(cur, body.currency):
+            raise SubmitRefused("unknown_currency", None)
         await cur.execute("SELECT o_result, o_invoice_id::text, o_maximum FROM public.agency_invoice_submit("
                           "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                           (principal.agency_id, principal.account_id, document_id, body.currency, body.amount_minor,
@@ -291,6 +312,8 @@ async def set_invoice_threshold(agency_id: str, body: ThresholdIn, request: Requ
     try:
         async with request.app.state.db.connection() as conn, conn.transaction(), \
                 conn.cursor(row_factory=dict_row) as cur:
+            if not await _known_currency(cur, body.currency):
+                raise _Refused("unknown_currency")
             await consume(cur, grant)
             await cur.execute("SELECT o_result, o_threshold_id::text FROM public.agency_invoice_threshold_set("
                               "%s, %s, %s, %s, %s)",
@@ -308,13 +331,17 @@ async def set_invoice_threshold(agency_id: str, body: ThresholdIn, request: Requ
 
 @admin_invoices_router.get("")
 async def admin_list_invoices(request: Request, current: CurrentUser = Depends(require_admin),
-                              state: Literal["submitted", "under_review", "approved", "rejected", "invalidated",
-                                             "all"] = Query("submitted")) -> dict:
+                              state: Literal["submitted", "under_review", "approved", "paid", "rejected",
+                                             "invalidated", "all"] = Query("submitted"),
+                              limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000)) -> dict:
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(f"SELECT {_INVOICE_COLUMNS}, agency_id::text, legal_name, tax_id, billing_address, "
-                          f"{_LATEST_SCAN} AS scan FROM public.agency_invoices i WHERE %s = 'all' OR state = %s "
-                          "ORDER BY created_at DESC LIMIT 500", (state, state))
-        return {"invoices": [_iso(r) for r in await cur.fetchall()]}
+        await cur.execute("SELECT count(*) AS n FROM public.agency_invoices WHERE %s = 'all' OR state = %s",
+                          (state, state))
+        total = (await cur.fetchone())["n"]
+        await cur.execute(f"SELECT {_INVOICE_COLUMNS}, {_PAYMENT}, {_VOIDED_PAYMENT}, agency_id::text, legal_name, "
+                          f"tax_id, billing_address, {_LATEST_SCAN} AS scan FROM public.agency_invoices i WHERE %s = 'all' OR state = %s "
+                          "ORDER BY created_at DESC, i.id LIMIT %s OFFSET %s", (state, state, limit, offset))
+        return {"total": total, "limit": limit, "offset": offset, "invoices": [_iso(r) for r in await cur.fetchall()]}
 
 
 @admin_invoices_router.get("/negative-balances")
@@ -363,3 +390,131 @@ async def admin_invoice_document(invoice_id: str, request: Request,
     if row is None:
         raise AuthError(404, "Invoice not found", "not_found")
     return await _document_link(request, row[0], invoice_id)
+
+
+# ── admin: agency payment records (Partner item 12, migration 0106; OD-P7: one full payment per invoice) ───────────
+
+class PaymentIn(BaseModel):
+    """What an administrator paid by hand: the record moves no money and calls no provider."""
+    model_config = ConfigDict(extra="forbid")
+    paid_on: date
+    method: Literal["bank_transfer", "wire", "other"]
+    reference: StrictStr = Field(min_length=1, max_length=64, pattern=r"^\S(.*\S)?$")  # the definer btrims: none to trim
+    note: StrictStr | None = Field(default=None, max_length=500)
+    payout_line_ref: StrictStr | None = Field(default=None, max_length=100)  # optional free text, read by nothing
+
+
+class VoidIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: StrictStr = Field(min_length=1, max_length=500)
+
+
+class CorrectionIn(PaymentIn):
+    """A NEW payment record replacing a voided one of the same invoice, with the same reference. Nothing is sent to
+    a bank; the voided record and its void stay as they are."""
+    corrects_payment_id: uuid.UUID
+    correction_reason: StrictStr = Field(min_length=1, max_length=500)
+
+
+_PAYMENT_REFUSALS = {
+    "not_authorized": (403, "Only an active administrator can record a payment"),
+    "bad_request": (400, "Check the payment date (not in the future, not before the invoice date), method and reference"),
+    "not_found": (404, "Invoice not found"),
+    "payments_disabled": (409, "Agency payments are not switched on"),
+    "invalid_state": (409, "Only an approved invoice can be paid, and only a paid one voided"),
+    "agency_suspended": (409, "The agency is suspended: payments are held"),
+    "for_cause_hold": (409, "The agency's payments are held pending the owner's decision"),
+    "agency_closed": (409, "The agency is closed for cause"),
+    "agency_unverified": (409, "The agency's identity and payment details are not verified"),
+    "country_not_enabled": (409, "Agency payouts are not enabled in this agency's country"),
+    "currency_not_enabled": (409, "Agency payouts are not enabled in this currency for the agency's country"),
+    "negative_balance": (409, "The agency's balance is negative: review it before paying"),
+    "reference_voided": (409, "This reference belongs to a voided payment of this invoice: use a correction"),
+    "reference_in_use": (409, "This reference is already recorded for a live payment"),
+    "reference_other_invoice": (409, "This reference was recorded for another invoice and cannot be used for this one"),
+    "reason_required": (400, "A reason is required to void or correct a payment"),
+    "correction_target_invalid": (404, "The payment to correct was not found on this invoice"),
+    "correction_target_live": (409, "Only a voided payment can be corrected"),
+    "already_corrected": (409, "This voided payment already has a correction"),
+    "correction_not_latest": (409, "Correct the newest voided payment of this invoice"),
+    "correction_required": (409, "This invoice has a voided payment: record the next payment as a correction of it, "
+                                 "with a reason (a returned transfer and a second real one included)"),
+}
+
+
+def _payments_enabled(request: Request) -> None:
+    if not request.app.state.settings.agency_payments_enabled:
+        raise AuthError(503, "Agency payment records are switched off", "payments_unavailable", "payments_unavailable")
+
+
+async def _payment_call(request: Request, grant, sql: str, args: tuple, ok: str) -> str:
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            await consume(cur, grant)
+            await cur.execute(sql, args)
+            result, payment_id = await cur.fetchone()
+            if result != ok:
+                raise _Refused(result)
+    except _Refused as refused:
+        status, message = _PAYMENT_REFUSALS[str(refused)]
+        raise AuthError(status, message, str(refused), str(refused)) from None
+    return payment_id
+
+
+@admin_invoices_router.post("/{invoice_id}/payment", status_code=201)
+async def record_invoice_payment(invoice_id: str, body: PaymentIn, request: Request,
+                                 current: CurrentUser = Depends(require_admin),
+                                 stepup: StepUp = Depends(step_up("agency.invoice.pay"))) -> dict:
+    """approved -> paid, for the invoice's full amount (step-up agency.invoice.pay on agency-invoice:{id} with
+    {method, reference}). 503 while HYPERCHAT_AGENCY_PAYMENTS_ENABLED is false; the database refuses on its own while
+    its 'payments' switch record is off."""
+    _payments_enabled(request)
+    invoice_id = _uuid(invoice_id, "Invoice not found")
+    grant = stepup.bind(f"agency-invoice:{uid(invoice_id)}", {"method": body.method, "reference": body.reference})
+    payment_id = await _payment_call(
+        request, grant, "SELECT o_result, o_payment_id::text FROM public.agency_invoice_payment_record("
+        "%s, %s, %s, %s, %s, %s, %s)",
+        (invoice_id, current.user.id, body.paid_on, body.method, body.reference, body.note, body.payout_line_ref), "paid")
+    security_event("agency_invoice_paid", level=20, user_id=current.user.id, invoice_id=invoice_id,
+                   client_ip=client_ip(request))
+    return {"id": invoice_id, "state": "paid", "payment_id": payment_id}
+
+
+@admin_invoices_router.post("/{invoice_id}/payment/correct", status_code=201)
+async def correct_invoice_payment(invoice_id: str, body: CorrectionIn, request: Request,
+                                  current: CurrentUser = Depends(require_admin),
+                                  stepup: StepUp = Depends(step_up("agency.invoice.payment.correct"))) -> dict:
+    """approved -> paid again, by a NEW record that replaces a voided payment of this invoice and reuses its reference
+    (step-up agency.invoice.payment.correct on agency-invoice:{id} with {method, reference, corrects}: the passkey
+    approval is bound to the corrected record, so a plain payment grant cannot be used). A reason is required. The
+    voided record and its void are never changed; no bank transfer is initiated."""
+    _payments_enabled(request)
+    invoice_id = _uuid(invoice_id, "Invoice not found")
+    corrects = str(body.corrects_payment_id)
+    grant = stepup.bind(f"agency-invoice:{uid(invoice_id)}",
+                        {"method": body.method, "reference": body.reference, "corrects": corrects})
+    payment_id = await _payment_call(
+        request, grant, "SELECT o_result, o_payment_id::text FROM public.agency_invoice_payment_correct("
+        "%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (invoice_id, current.user.id, corrects, body.paid_on, body.method, body.reference, body.correction_reason,
+         body.note, body.payout_line_ref), "paid")
+    security_event("agency_invoice_payment_corrected", level=20, user_id=current.user.id, invoice_id=invoice_id,
+                   client_ip=client_ip(request))
+    return {"id": invoice_id, "state": "paid", "payment_id": payment_id, "corrects_payment_id": corrects}
+
+
+@admin_invoices_router.post("/{invoice_id}/payment/void")
+async def void_invoice_payment(invoice_id: str, body: VoidIn, request: Request,
+                               current: CurrentUser = Depends(require_admin),
+                               stepup: StepUp = Depends(step_up("agency.invoice.payment.void"))) -> dict:
+    """paid -> approved (step-up agency.invoice.payment.void on agency-invoice:{id} with {action: void}). The payment
+    record stays, voided by a sibling event; its reference is reused only by a correction of this invoice."""
+    _payments_enabled(request)
+    invoice_id = _uuid(invoice_id, "Invoice not found")
+    grant = stepup.bind(f"agency-invoice:{uid(invoice_id)}", {"action": "void"})
+    payment_id = await _payment_call(
+        request, grant, "SELECT o_result, o_payment_id::text FROM public.agency_invoice_payment_void(%s, %s, %s)",
+        (invoice_id, current.user.id, body.reason), "voided")
+    security_event("agency_invoice_payment_voided", level=20, user_id=current.user.id, invoice_id=invoice_id,
+                   client_ip=client_ip(request))
+    return {"id": invoice_id, "state": "approved", "payment_id": payment_id}

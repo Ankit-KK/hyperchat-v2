@@ -5,7 +5,13 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { failure, type Outcome } from "../../../components/forms";
 import { usePublicOrigin } from "../../../components/public-origin";
-import { creatorApi, type Checklist, type CreatorRef, type KycStatus } from "./creator-api";
+import {
+  creatorApi,
+  type Checklist,
+  type CreatorAgency,
+  type CreatorRef,
+  type KycStatus,
+} from "./creator-api";
 import { Images } from "./images";
 import { Interactions } from "./interactions";
 import { Moderation } from "./moderation";
@@ -25,6 +31,7 @@ const CONDITION_LABELS: Record<string, string> = {
   no_restriction: "No restriction on the account",
   razorpay_account: "Payment account ready",
   lifecycle_eligible: "Ready to go live",
+  legal_accepted: "Legal documents reviewed",
 };
 const STATE_LABELS: Record<string, string> = {
   ok: "Done",
@@ -53,14 +60,15 @@ const SECTIONS: [Section, string][] = [
  * shown only when chosen; while the creator pages load, fail or do not exist there is no navigation, so it is shown
  * below that message, and sign-out is always reachable. It does not depend on the chosen creator.
  */
-export function CreatorHome({ account }: { account?: ReactNode }) {
-  const [creators, setCreators] = useState<CreatorRef[] | null>(null);
+export function CreatorHome({ account, creators: given }: { account?: ReactNode; creators?: CreatorRef[] }) {
+  const [creators, setCreators] = useState<CreatorRef[] | null>(given ?? null);
   const [chosen, setChosen] = useState<string | null>(null);
   const [section, setSection] = useState<Section>("setup");
   const [problem, setProblem] = useState<Outcome>(null);
   const switcher = useId();
 
   useEffect(() => {
+    if (given) return; // the legal screen's list: only the creators it decided on are shown
     let live = true;
     void creatorApi.creators().then((r) => {
       if (!live) return;
@@ -70,7 +78,7 @@ export function CreatorHome({ account }: { account?: ReactNode }) {
     return () => {
       live = false;
     };
-  }, []);
+  }, [given]);
 
   const alone = (message: ReactNode) => (
     <div className="space-y-8">
@@ -124,6 +132,7 @@ export function CreatorHome({ account }: { account?: ReactNode }) {
         <div key={current.id} className="space-y-8">
           <PageLink creator={current} />
           <OnboardingChecklist creator={current} />
+          <AgencyCard creator={current} />
           <PoliciesCard />
           <KycCard />
         </div>
@@ -266,10 +275,59 @@ export function OnboardingChecklist({ creator }: { creator: CreatorRef }) {
   );
 }
 
+const AGENCY_STATES: Record<string, string> = {
+  pending: "Being reviewed",
+  active: "Active",
+  closed: "Closed with the agency",
+  terminated: "Ended by HyperChat",
+};
+const agencyDay = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "Asia/Kolkata",
+  });
+
+/** Read only. Nothing is shown for a creator who did not join through an agency. */
+export function AgencyCard({ creator }: { creator: CreatorRef }) {
+  const [agency, setAgency] = useState<CreatorAgency["partnership"]>(null);
+  const [problem, setProblem] = useState<Outcome>(null);
+
+  useEffect(() => {
+    let live = true;
+    void creatorApi.agency(creator.id).then((r) => {
+      if (!live) return;
+      if (!r.ok) return setProblem(failure(r));
+      setAgency(r.data.partnership);
+    });
+    return () => {
+      live = false;
+    };
+  }, [creator.id]);
+
+  if (problem) return <Alert tone={problem.tone}>{problem.text}</Alert>;
+  if (!agency) return null;
+  return (
+    <section aria-labelledby="agency-heading" className="max-w-xl space-y-1">
+      <h2 id="agency-heading" className="text-lg font-semibold">
+        Your agency
+      </h2>
+      <p className="text-sm">
+        {agency.agency_name} · {AGENCY_STATES[agency.status] ?? agency.status}
+      </p>
+      <p className="text-sm text-muted-foreground">
+        You accepted the partnership on {agencyDay(agency.accepted_at)}.
+        {agency.terminated_at ? ` It ended on ${agencyDay(agency.terminated_at)}.` : ""}
+      </p>
+    </section>
+  );
+}
+
 /**
  * W-3 (owner 2026-12-08): the website's Creator Terms and Privacy are the canonical policies; this card links to them
- * by the public host's full address and V2 never shows its own copy. Recording acceptance is package L-B: it waits for
- * the legal-acceptance API (migration 0091), so nothing here writes to today's /me/terms.
+ * by the public host's full address and V2 never shows its own copy. The account's own records of them are taken by
+ * the legal screen in front of the dashboard (legal.tsx, migration 0091), never here.
  */
 export function PoliciesCard() {
   const home = usePublicOrigin();
