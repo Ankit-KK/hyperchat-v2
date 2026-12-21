@@ -158,7 +158,9 @@ export function outcomeOf(r: ApiResult<unknown>): Outcome {
   const e = r.error;
   if (e.kind === "unauthorized") return { kind: "signedOut" };
   if (e.kind === "http" && e.reason === "mfa_required") return { kind: "passkey" };
-  if (e.kind === "http" && e.status < 500) return { kind: "refused", text: e.error };
+  // payments_unavailable is a 503 sent before anything is written: a refusal, not an unclear answer (0106)
+  if (e.kind === "http" && (e.status < 500 || e.code === "payments_unavailable"))
+    return { kind: "refused", text: e.error };
   return {
     kind: "unsure",
     text:
@@ -830,10 +832,12 @@ export type Affiliation = {
   agency_name: string;
   applicant_name: string;
   applicant_email: string;
-  state: string; // needs_admin_review, pending_identity, refused, terminated
+  state: string; // needs_admin_review, pending_identity, active, refused, terminated
   match_result: string;
   created_at: string;
   decided_at: string | null;
+  /** 0104: set once the partnership is effective. Never an identity verdict: no route returns one. */
+  activated_at?: string | null;
 };
 export type AffiliationDetail = {
   affiliation: Affiliation;
@@ -1016,6 +1020,25 @@ export const partners = {
         init: grantHeaders(grant),
       }),
     ),
+  /** G7 (0104): pending_identity -> active. The API refuses (409) while the identity check is unavailable. */
+  activate: async (id: string, grant: string | null) =>
+    cast<AffiliationDetail>(
+      await adminApi.post("/api/v1/admin/agency-affiliations/{affiliation_id}/activate", undefined, {
+        params: { affiliation_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  verification: async (id: string) =>
+    cast<VerificationRead>(
+      await adminApi.get("/api/v1/admin/agencies/{agency_id}/verification", agencyId(id)),
+    ),
+  recordVerification: async (id: string, body: VerificationBody, grant: string | null) =>
+    cast<VerificationRead>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/verification", body, {
+        ...agencyId(id),
+        init: grantHeaders(grant),
+      }),
+    ),
   terminate: async (id: string, body: { cause: EndCause; note: string | null }, grant: string | null) =>
     cast<AffiliationDetail>(
       await adminApi.post("/api/v1/admin/agency-affiliations/{affiliation_id}/terminate", body, {
@@ -1050,7 +1073,7 @@ export type AgencyInvoice = {
   amount_minor: number;
   invoice_number: string;
   invoice_date: string;
-  state: string; // submitted, under_review, approved, rejected, invalidated
+  state: string; // submitted, under_review, approved, paid, rejected, invalidated
   document_state: string; // quarantined, clean, rejected
   decision_reason: string | null;
   decided_at: string | null;
@@ -1060,6 +1083,17 @@ export type AgencyInvoice = {
   tax_id: string | null;
   billing_address: string;
   scan: { outcome: string; reason: string | null; uri: boolean; attempts: number } | null;
+  /** 0106: the live payment of a paid invoice (made by hand, outside HyperChat), else null. */
+  payment?: PaymentRecord | null;
+  /** 0106: the newest voided payment not yet corrected, else null. The next record of the invoice must correct it. */
+  voided_payment?: (PaymentRecord & { id: string }) | null;
+};
+export type PaymentRecord = { paid_on: string; method: string; reference: string };
+export type PaymentBody = {
+  paid_on: string;
+  method: "bank_transfer" | "wire" | "other";
+  reference: string;
+  note: string | null;
 };
 export type InvoiceBalance = {
   balance: {
@@ -1068,6 +1102,7 @@ export type InvoiceBalance = {
     reserved_minor: number;
     available_minor: number;
     threshold_minor: number | null;
+    paid_minor?: number;
   }[];
   thresholds: {
     id: string;
@@ -1080,6 +1115,34 @@ export type InvoiceBalance = {
   }[];
 };
 export type Decision = "review" | "approve" | "reject" | "invalidate";
+
+/** 0104: an agency's payee verification, masked details only (the evidence is never returned). */
+export type VerificationEvent = {
+  id: string;
+  action: "verified" | "revoked";
+  country_code: string | null;
+  legal_name: string | null;
+  organization_type: string | null;
+  registration_id: string | null;
+  tax_id_type: string | null;
+  tax_id: string | null;
+  registered_address: string | null;
+  payout_method: string | null;
+  account_last4: string | null;
+  bank_code: string | null;
+  beneficiary_ref: string | null;
+  reason: string | null;
+  verified_by: string;
+  verified_at: string;
+};
+export type Payouts = { available: boolean; reason: string; currencies: string[] };
+export type VerificationRead = { verified: boolean; events: VerificationEvent[]; payouts: Payouts };
+export type VerificationBody = {
+  action: "verify" | "revoke";
+  fields: Record<string, string>;
+  evidence: Record<string, string>;
+  reason: string | null;
+};
 
 export const invoices = {
   list: async (state: string, offset: number) =>
@@ -1099,6 +1162,33 @@ export const invoices = {
   decide: async (id: string, body: { action: Decision; reason: string | null }, grant: string | null) =>
     cast<{ id: string; state: string }>(
       await adminApi.post("/api/v1/admin/agency-invoices/{invoice_id}/decision", body, {
+        params: { invoice_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  /** 0106: record a payment made by hand (it moves no money): approved -> paid, the invoice's full amount. */
+  pay: async (id: string, body: PaymentBody, grant: string | null) =>
+    cast<{ id: string; state: string; payment_id: string }>(
+      await adminApi.post("/api/v1/admin/agency-invoices/{invoice_id}/payment", body, {
+        params: { invoice_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  /** 0106: after a void, the replacement record (same invoice): approved -> paid. */
+  correctPayment: async (
+    id: string,
+    body: PaymentBody & { corrects_payment_id: string; correction_reason: string },
+    grant: string | null,
+  ) =>
+    cast<{ id: string; state: string; payment_id: string }>(
+      await adminApi.post("/api/v1/admin/agency-invoices/{invoice_id}/payment/correct", body, {
+        params: { invoice_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  voidPayment: async (id: string, body: { reason: string }, grant: string | null) =>
+    cast<{ id: string; state: string; payment_id: string }>(
+      await adminApi.post("/api/v1/admin/agency-invoices/{invoice_id}/payment/void", body, {
         params: { invoice_id: id },
         init: grantHeaders(grant),
       }),

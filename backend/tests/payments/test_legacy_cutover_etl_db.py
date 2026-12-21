@@ -395,8 +395,10 @@ def test_fresh_start_cutover_load_reconciles_and_verifies(verify_db, legacy_db):
         with pytest.raises(psycopg.errors.CheckViolation):
             c.execute("UPDATE public.streamer_voice_tiers SET max_duration_seconds = 60 WHERE streamer_id = %s",
                       (S_ALPHA,))
-        # 0024: the D1 apply role may never write an administrator's credentials (why the importer excludes them)
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+    # 0118: the API and worker roles write no password hash at all, an administrator's included
+    for role in ("hyperchat_app", "hyperchat_worker"):
+        with psycopg.connect(_dsn(verify_db, role), autocommit=True) as c, \
+                pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied for table users"):
             c.execute("UPDATE public.users SET password_hash = 'x' WHERE id = %s", (U_ADMIN,))
 
     # a second load into the same (no longer fresh) database refuses and changes nothing
@@ -404,8 +406,8 @@ def test_fresh_start_cutover_load_reconciles_and_verifies(verify_db, legacy_db):
         with pytest.raises(SystemExit, match="holds append-only evidence"):
             rehearsal.run(src, tgt, _dsn(verify_db, "hyperchat_readonly"), verify_db)
 
-    # D1: the password import on the loaded schema (as hyperchat_app, the documented apply role). The admin account
-    # (admin_emails) is excluded: 0024 refuses a runtime-role write to an admin row, which would roll back the run.
+    # D1: the password import on the loaded schema (as hyperchat_auth, the documented apply role since 0118). That role
+    # may write an administrator's row, so the importer refuses it: in the plan, under the row lock and in the UPDATE.
     def digest(v: str) -> str:
         return hashlib.sha256(v.encode()).hexdigest()
 
@@ -413,17 +415,28 @@ def test_fresh_start_cutover_load_reconciles_and_verifies(verify_db, legacy_db):
     source = [imp.Source(SUPA[U_S1], digest("s1" + D), digest("s1" + D), gotrue, True, False, False),
               imp.Source(SUPA[U_ADMIN], digest("admin" + D), digest("admin" + D), gotrue, True, False, False),
               imp.Source(SUPA[U_S2], digest("s2" + D), digest("s2" + D), None, True, False, False)]
-    with psycopg.connect(_dsn(verify_db, "hyperchat_app")) as conn:
+    with psycopg.connect(_dsn(verify_db, "hyperchat_auth")) as conn:
         p = imp.plan(source, imp.read_targets(conn))
         conn.rollback()
         assert (p.counts["eligible"], p.counts["target_admin_account"], p.counts["source_without_password"]) == \
             (1, 1, 1) and not p.blocked
         p.fingerprint = digest("synthetic source snapshot")
+        reviewed, admin = p.updates, imp.Update(U_ADMIN, SUPA[U_ADMIN], digest("admin" + D), gotrue)
+        p.updates = [*reviewed, admin]  # as if promoted after the plan: the whole run is refused, s1 included
+        with pytest.raises(imp.Refused, match="target changed since the plan; nothing was written"):
+            imp.apply(conn, p, run_id=str(uuid.uuid4()))
+        with conn.cursor() as cur:
+            assert imp._write(cur, admin) == 0
+        conn.rollback()
+        p.updates = reviewed
         assert imp.apply(conn, p, run_id=str(uuid.uuid4())) == 1
+    with psycopg.connect(_dsn(verify_db, "hyperchat_migrator"), autocommit=True) as c:
+        c.execute("SET ROLE hyperchat_owner")
+        assert c.execute("SELECT id::text FROM public.users WHERE password_hash IS NOT NULL").fetchall() == [(U_S1,)]
     _assert_verified(_verify(verify_db), "after the password import")
 
     # NV3-3: Supabase-deleted (plain) and -banned (admin) accounts are deactivated by --deactivate as the migration
-    # role (an admin row and a runtime-role is_active change are both guarded for hyperchat_app); never re-activated.
+    # role (0027 refuses a runtime role an is_active change without a step-up grant); never re-activated.
     # NV4-3: and the accounts the D1 exclusion policy keeps on hold until identity is resolved, though their own
     # Supabase row is unflagged: s2 has no Supabase row (a hard delete; it owns creator beta), rogue's Supabase email
     # differs from its V2 email. s1 matches exactly and stays active.
