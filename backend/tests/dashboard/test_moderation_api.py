@@ -172,7 +172,7 @@ def test_admin_actor_is_recorded_and_survives_user_deletion(app):
     assert _actions(sid)[0]["actor_user_id"] == admin and _donation(did)["label"] == "Dashboard"
     with fixture_db() as conn:  # an admin row is not deletable by the runtime role (migration 0024)
         conn.execute("DELETE FROM public.users WHERE id = %s", (admin,))
-    assert _actions(sid)[0]["actor_user_id"] is None and len(_actions(sid)) == 1  # ON DELETE SET NULL
+    assert _actions(sid)[0]["actor_user_id"] == admin and len(_actions(sid)) == 1  # 0114: no foreign key
 
 
 def test_repeated_actions_are_unchanged_and_write_nothing(app):

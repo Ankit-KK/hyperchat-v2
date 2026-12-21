@@ -29,7 +29,8 @@ pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 GATED = "public.ledger_post_stripe_pending_gated(integer)"
 SETTER = "public.ledger_set_stripe_posting(boolean, text, text, text)"
 UNGATED = "public.ledger_post_stripe_pending(integer)"
-WALKERS = {"public.ledger_post_pending(integer)", "public.agency_commission_post_pending(integer)", GATED}
+WALKERS = {"public.ledger_post_pending(integer)", "public.agency_commission_post_pending(integer)", GATED,
+           "public.agency_commission_eligibility_post_pending(integer,bigint)"}  # 0105 (F3): the fourth walker
 REASON = "authtest: M-LB1 suite switch change"
 FOUR = ["creator_entitlement", "gross_recognized", "platform_allocation", "tds_withheld"]
 

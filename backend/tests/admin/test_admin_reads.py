@@ -72,7 +72,7 @@ def test_creators_search_filter_and_paging(app):
     assert {c["status"] for c in body["creators"]} == {"active", "pending"}
     assert set(body["creators"][0]) == {"id", "slug", "name", "status", "razorpay_account", "pusher_group",
                                         "order_prefix", "brand_color", "text_approval_required", "voice_approval_required", "media_approval_required",
-                                        "claimed", "created_at"}
+                                        "claimed", "created_at", "classification"}
     assert [c["slug"] for c in ok(app, "/creators", q="BETA")["creators"]] == ["authtest-ar-c2"]  # name, any case
     pending = ok(app, "/creators", q="authtest-ar-c", status="pending")
     assert pending["total"] == 1 and pending["creators"][0]["slug"] == "authtest-ar-c3"
@@ -140,6 +140,7 @@ def test_jobs_filters_paging_and_no_bodies(app):
     for day in (1, 2, 3):
         _job(f"{tag}-f{day}", "failed", datetime(2099, 1, day, tzinfo=UTC), marker=marker)
     _job(f"{tag}-v", "failed", datetime(2099, 1, 4, tzinfo=UTC), kind="voice_transcription", marker=marker)
+    _job(f"{tag}-t", "succeeded", datetime(2099, 1, 4, tzinfo=UTC), kind="transcription", marker=marker)
     _job(f"{tag}-s", "succeeded", datetime(2099, 1, 5, tzinfo=UTC), marker=marker)
     body = ok(app, "/jobs", kind="donation_audio", limit=2)  # default status: failed
     assert [j["dedupe_key"] for j in body["jobs"]] == [f"{tag}-f3", f"{tag}-f2"]
@@ -149,6 +150,9 @@ def test_jobs_filters_paging_and_no_bodies(app):
         f"{tag}-f1"]
     assert ok(app, "/jobs", limit=1)["jobs"][0]["dedupe_key"] == f"{tag}-v"
     assert ok(app, "/jobs", status="succeeded", limit=1)["jobs"][0]["dedupe_key"] == f"{tag}-s"
+    for kind, status, name in (("transcription", "succeeded", "t"), ("voice_transcription", "failed", "v")):  # 0116
+        (row,) = ok(app, "/jobs", kind=kind, status=status, limit=1)["jobs"]
+        assert (row["kind"], row["dedupe_key"]) == (kind, f"{tag}-{name}")
     for params in ({}, {"status": "succeeded"}, {"kind": "voice_transcription"}):
         r = app.get(f"{A}/jobs", params=params)
         assert marker not in r.text and "payload" not in r.text and '"result"' not in r.text
