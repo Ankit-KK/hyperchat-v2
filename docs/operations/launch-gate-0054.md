@@ -32,11 +32,13 @@ role but the owner (`current_user`), so the owner-run recovery of 0053 is not bo
 - `trigger:<rel.trigger>`: a guard missing or disabled;
 - `write:<role>[:<table>]`: a write right restored to a runtime, monitor or delivery role;
 - `monitor_missing` / `monitor_failing` / `monitor_stale`: no monitor run, the last one failed, or none in 15 minutes;
-- `alerts_undelivered`: a critical alert undelivered for more than 15 minutes, given-up ones included. Once delivery
-  works again, a given-up alert is re-armed with `SELECT public.system_alert_rearm(<alert id>, '<operator>',
-  '<reason, 10-200 characters>')` as the owner (through the migrator). The function is owner only and re-arms only a
-  given-up alert (its delivery count goes back to 0; nothing else of it changes). It writes an `alert_rearmed` audit
-  alert (who, which, why), which is delivered too, and allows at most 10 re-arms an hour.
+- `alerts_undelivered`: a critical alert undelivered for more than 15 minutes, whatever its delivery state (0107,
+  `docs/alerting.md`). Only one the owner acknowledged no longer counts, and the answer's `alerts_acknowledged` says
+  how many there are. An alert 0054 had given up, or one that expired, is re-armed with
+  `SELECT public.system_alert_rearm(<alert id>, '<operator>', '<reason, 10-200 characters>')` as the owner (through
+  the migrator; owner only). Its delivery count goes back to 0 and it is sent again; nothing else of it changes. This
+  writes an `alert_rearmed` audit alert (who, which, why), which is delivered too, and allows at most 10 re-arms an
+  hour.
 
 `app.launch_gate.checkout_readiness` treats a missing function (0054 not applied), an error or a malformed answer
 as not ready. Production's gate is `app.launch_gate.launch_readiness`: `checkout_readiness` plus (migration 0092, L-C,

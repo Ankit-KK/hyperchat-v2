@@ -2,7 +2,7 @@
 B, and Q-88; design OBS-393-DESIGN-0116).
 
 Revision ID: 0116
-Revises: 0101  (temporary: 0115 is the real parent, set when this PR's turn comes)
+Revises: 0115
 
 Per donation at most 3 accepted requests and 3 provider calls in total, for good. The records are separate from the
 jobs, so no clean-up resets them, and each call is recorded and committed before the provider is contacted: nothing
@@ -36,7 +36,7 @@ import pathlib
 from alembic import op
 
 revision = "0116"
-down_revision = "0101"
+down_revision = "0115"
 branch_labels = None
 depends_on = None
 

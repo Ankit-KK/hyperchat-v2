@@ -17,6 +17,27 @@ import { connectLive, type LiveState } from "./live-updates";
 import { Moderators } from "./moderators";
 
 export const POLL_MS = 60_000; // always, live or not: a socket can look open and be dead (a laptop that slept)
+export const LIVE_GAP_MS = 3_000;
+
+/** Runs `run` at once, then at most once every LIVE_GAP_MS; whatever happens meanwhile is one more run at the end. */
+function grouped(run: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let again = false;
+  const open = () => {
+    timer = undefined;
+    if (again) fire();
+  };
+  function fire() {
+    if (timer !== undefined) {
+      again = true;
+      return;
+    }
+    again = false;
+    timer = setTimeout(open, LIVE_GAP_MS);
+    run();
+  }
+  return { fire, stop: () => clearTimeout(timer) };
+}
 
 /** The moderation queue (the API's queue is the authority), the banned donors and the moderators. */
 export function Moderation({ creator }: { creator: CreatorRef }) {
@@ -24,7 +45,14 @@ export function Moderation({ creator }: { creator: CreatorRef }) {
   const [live, setLive] = useState<LiveState>("connecting");
   const bump = useCallback(() => setChanged((n) => n + 1), []);
 
-  useEffect(() => connectLive(creator.id, bump, setLive), [creator.id, bump]);
+  useEffect(() => {
+    const events = grouped(bump); // a busy stream: each reload is two requests
+    const disconnect = connectLive(creator.id, events.fire, setLive);
+    return () => {
+      disconnect();
+      events.stop();
+    };
+  }, [creator.id, bump]);
   useEffect(() => {
     const timer = setInterval(bump, POLL_MS);
     return () => clearInterval(timer);

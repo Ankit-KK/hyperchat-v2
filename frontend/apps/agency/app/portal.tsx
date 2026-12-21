@@ -7,6 +7,7 @@ import { agency, onRestricted, type Principal } from "../lib/api";
 import { ForgotPassword } from "./forgot-password";
 import { Invitations } from "./invitations";
 import { Invoices } from "./invoices";
+import { Agreements, Creators } from "./roster";
 import { AuthFrame, Field, Submit, message, refusal, text, useRead, type Outcome } from "./ui";
 
 type State =
@@ -17,6 +18,8 @@ type State =
 
 const TABS: Record<Section, string> = {
   overview: "Overview",
+  creators: "Creators",
+  agreements: "Agreements",
   invitations: "Creator invitations",
   invoices: "Invoices",
 };
@@ -69,7 +72,7 @@ export function Portal() {
         </div>
         <SignOut onDone={() => setState({ kind: "out", note: null })} />
       </header>
-      <nav aria-label="Portal" className="flex gap-2">
+      <nav aria-label="Portal" className="flex flex-wrap gap-2">
         {view.sections.map((key) => (
           <Button
             key={key}
@@ -84,6 +87,8 @@ export function Portal() {
       </nav>
       {view.notice && <Alert>{view.notice}</Alert>}
       {shown === "overview" && <Overview signedOut={signedOut} />}
+      {shown === "creators" && <Creators signedOut={signedOut} />}
+      {shown === "agreements" && <Agreements signedOut={signedOut} />}
       {shown === "invitations" && <Invitations canInvite={view.canInvite} signedOut={signedOut} />}
       {shown === "invoices" && <Invoices active={view.canSubmit} signedOut={signedOut} />}
     </Frame>

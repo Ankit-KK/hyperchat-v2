@@ -20,7 +20,7 @@ import pytest
 
 from app.auth.passwords import verify_password
 from app.auth.tokens import new_hex_token, sha256_hex
-from tests.integration import DOMAIN, db, fixture_db, make_user, requires_db
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_user, requires_db
 
 pytestmark = requires_db
 IP = "203.0.113.140"
@@ -400,7 +400,7 @@ def test_a_deactivation_arriving_during_an_acceptance_waits_then_revokes_its_ses
         try:
             accepting = asyncio.create_task(accept(auth, token))
             assert await asyncio.to_thread(waiting_on_lock, "UPDATE public.password_reset_tokens")
-            deactivating = asyncio.create_task(admin_repo.update_user(user_id, {"is_active": False}))
+            deactivating = asyncio.create_task(admin_repo.update_user(acting_admin(), user_id, {"is_active": False}))
             assert await asyncio.to_thread(waiting_on_lock, "AS can_sign_in FROM public.users u")
             await finish(blocker, commit=False)
         finally:
