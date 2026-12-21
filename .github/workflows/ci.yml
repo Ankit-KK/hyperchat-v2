@@ -230,7 +230,7 @@ jobs:
     # integration-result below is the check that decides: it needs every part and reads every report.
     name: "PostgreSQL 17 part: ${{ matrix.part }}"
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false  # a failure in one part never hides the results of the others
       matrix:

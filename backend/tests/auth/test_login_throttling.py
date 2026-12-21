@@ -310,8 +310,9 @@ def test_account_throttled_attempts_still_cost_one_hash(nginx, monkeypatch):
 
 
 def test_concurrent_attempts_cannot_get_past_the_ip_limit(env, monkeypatch):
-    """30 simultaneous attempts from one IP (different accounts) through the app's own connection pool (10
-    connections; the role allows 20): the atomic IP counter lets exactly 20 reach a password check."""
+    """30 simultaneous attempts from one IP (different accounts) through the app's own connection pools (general: 10
+    connections, the role allows 20; sign-in: hyperchat_auth's, as app.main opens it): the atomic IP counter lets
+    exactly 20 reach a password check."""
     import app.auth.service as service
     from app.auth.repository import AuthRepository
     from app.core.config import Settings
@@ -323,7 +324,8 @@ def test_concurrent_attempts_cannot_get_past_the_ip_limit(env, monkeypatch):
     async def race():
         db_pool = Database(settings)
         await db_pool.open()
-        auth = service.AuthService.from_settings(settings, AuthRepository(db_pool.connection))
+        auth_pool = await db_pool.role_pool("auth", "auth", settings.db_pool_auth)
+        auth = service.AuthService.from_settings(settings, AuthRepository(db_pool.connection, auth_pool))
 
         async def one(i):
             try:

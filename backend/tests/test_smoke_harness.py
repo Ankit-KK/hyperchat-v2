@@ -296,6 +296,9 @@ def test_since_0118_every_account_is_written_by_the_owner_not_the_runtime_role(s
             for name, linked_to in (("-linked-app", creator), ("-plain-app", None)):
                 with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied for table users"):
                     app.execute(sp.USER_INSERT, (TAG + name + DOMAIN, None, "streamer", linked_to, True))
+            with db("hyperchat_auth") as auth, pytest.raises(psycopg.errors.InsufficientPrivilege,
+                                                             match="created only by an invitation"):  # 0027's guard
+                auth.execute(sp.USER_INSERT, (TAG + "-linked-auth" + DOMAIN, None, "streamer", creator, True))
             linked = owner.execute(sp.USER_INSERT, (TAG + "-linked" + DOMAIN, None, "streamer", creator, True)).fetchone()[0]
             plain = owner.execute(sp.USER_INSERT, (TAG + "-plain" + DOMAIN, None, "user", None, True)).fetchone()[0]
             assert owner.execute("SELECT count(*) FROM public.users WHERE id IN (%s, %s)", (linked, plain)).fetchone()[0] == 2
