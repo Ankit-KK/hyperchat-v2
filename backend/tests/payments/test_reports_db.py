@@ -238,3 +238,59 @@ def test_a_csv_cell_cannot_start_a_formula():
             cell = conn.execute("SELECT public.report_csv_cell(%s)", (text,)).fetchone()[0]
             assert cell.startswith('"\''), (text, cell)
         assert conn.execute("SELECT public.report_csv_cell(%s)", ('a "b"\nc',)).fetchone()[0] == '"a ""b"" c"'
+
+
+def _month_back(n: int) -> date:
+    first = today_ist().replace(day=1)
+    for _ in range(n):
+        first = (first - timedelta(days=1)).replace(day=1)
+    return first
+
+
+def test_a_group_that_first_appears_in_a_later_month_does_not_break_the_chain(portal):  # noqa: F811
+    """The opening holds only groups with an entry before the period, as the earlier month's stored closing does: a
+    group (here USD) that appears for the first time in month 2 is no 'opening_mismatch'."""
+    from tests.payments.test_accounting_db import _creator
+    from tests.payments.test_ledger_fx_settlement_db import _rzp_usd
+    switch_on()
+    one, two = _month_back(3), _month_back(2)
+    posted_donation(datetime(one.year, one.month, 10, 12, tzinfo=UTC))
+    assert month_call("platform", None, one)[0] == "created"
+    did, _ = _rzp_usd(_creator())
+    date_back(did, datetime(two.year, two.month, 10, 12, tzinfo=UTC))
+    result, report_id, version = month_call("platform", None, two)
+    assert (result, version) == ("created", 1), result
+    with fixture_db() as conn:
+        data = json.loads(conn.execute("SELECT data_json FROM public.report_versions WHERE report_id = %s",
+                                       (report_id,)).fetchone()[0])
+    assert any("/USD/" in key for key in data["closing"])
+
+
+def test_an_entry_dated_into_a_stored_month_still_stops_the_next_month(portal):  # noqa: F811
+    switch_on()
+    one, two = _month_back(3), _month_back(2)
+    posted_donation(datetime(one.year, one.month, 10, 12, tzinfo=UTC))
+    assert month_call("platform", None, one)[0] == "created"
+    posted_donation(datetime(one.year, one.month, 11, 12, tzinfo=UTC), "777")  # a late entry in the stored month
+    assert month_call("platform", None, two)[0] == "opening_mismatch"
+
+
+def test_a_released_hold_is_not_shown_as_on_hold(portal):  # noqa: F811
+    from tests.agency.test_agency_invoicing_db import eligible, partner
+    _, _, agency_id, aff = partner(portal, "rep-held")
+    held = eligible(agency_id, aff, 200, state="on_hold")  # posted on hold: affiliation_not_active
+
+    def position(conn) -> dict:
+        lines = conn.execute("SELECT public.report_build_agency(%s, '2000-01-01', now() + interval '1 day') -> 'lines'",
+                             (agency_id,)).fetchone()[0]
+        return {x["key"]: x["amount_minor"] for x in lines if x["section"] == "commission_position"}
+
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        assert position(conn) == {"on_hold_affiliation_not_active": "200"}
+        # lifts are refused until G7, so the seam is redrawn TEST-ONLY inside one owner transaction, rolled back
+        conn.execute("CREATE OR REPLACE FUNCTION public.agency_affiliation_was_active(p_affiliation uuid, "
+                     "p_at timestamptz) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER "
+                     "SET search_path = pg_catalog, public, pg_temp AS $$ SELECT true $$")
+        conn.execute("SELECT public.agency_commission_hold_lift(%s, 'active_at_checkout', NULL, NULL, %s::uuid[], 1, "
+                     "200, 'TEST-ONLY lift')", (agency_id, [held]))
+        assert position(conn) == {"released_from_hold": "200"}

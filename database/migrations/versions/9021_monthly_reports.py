@@ -90,12 +90,12 @@ SOURCE = "reports"
 # what a report cannot show yet: the section and the migration it waits for (never zero, never paid)
 PLATFORM_WAITS = (
     ("provider_fees", "0124"), ("international_transfer_expenses", "0124"), ("fx_adjustments_final", "0122"),
-    ("held_funds_rejected_donations", "0123"), ("creator_reserves", "0101 and 0125"), ("agency_payments", "0106"),
+    ("held_funds_rejected_donations", "0123"), ("creator_reserves", "0125"), ("agency_payments", "a later report version"),
     ("creator_payouts_paid", "the payout result import"), ("outstanding_creator_liabilities", "0125"),
-    ("outstanding_agency_liabilities", "0106"), ("unreconciled_transactions", "0124"),
-    ("of_which_test_accounts", "0108 and 0110"), ("net_platform_earnings", "0124"),
+    ("outstanding_agency_liabilities", "0125"), ("unreconciled_transactions", "0124"),
+    ("of_which_test_accounts", "a later report version"), ("net_platform_earnings", "0124"),
 )
-AGENCY_WAITS = (("agency_payments", "0106"), ("of_which_test_accounts", "0108 and 0110"))
+AGENCY_WAITS = (("agency_payments", "a later report version"), ("of_which_test_accounts", "a later report version"))
 
 NEW_TABLES = ("report_settings", "report_versions")
 INTERNAL = (
@@ -255,31 +255,26 @@ BUILD_PLATFORM_SQL = r"""
                    COALESCE(sum(e.amount_minor), 0)::bigint AS c_minor,
                    COALESCE(sum(e.amount_inr_paise) FILTER (WHERE e.opening), 0)::bigint AS o_inr,
                    COALESCE(sum(e.amount_inr_paise) FILTER (WHERE NOT e.opening), 0)::bigint AS m_inr,
-                   COALESCE(sum(e.amount_inr_paise), 0)::bigint AS c_inr
+                   COALESCE(sum(e.amount_inr_paise), 0)::bigint AS c_inr,
+                   count(*) FILTER (WHERE e.opening) AS n_open
             FROM e GROUP BY e.provider, e.currency, e.entry_kind, e.component
-        ), i AS (
-            SELECT g.provider, g.currency,
-                   COALESCE(sum(g.c_minor) FILTER (WHERE g.entry_kind <> 'component_reversal' AND g.component = 'gross'), 0) AS gm,
-                   COALESCE(sum(g.c_minor) FILTER (WHERE g.entry_kind <> 'component_reversal'
-                                                   AND g.component IN ('creator', 'tds', 'platform')), 0) AS pm,
-                   COALESCE(sum(g.c_inr) FILTER (WHERE g.entry_kind <> 'component_reversal' AND g.component = 'gross'), 0) AS gi,
-                   COALESCE(sum(g.c_inr) FILTER (WHERE g.entry_kind <> 'component_reversal'
-                                                 AND g.component IN ('creator', 'tds', 'platform')), 0) AS pinr,
-                   COALESCE(sum(g.c_minor) FILTER (WHERE g.entry_kind = 'component_reversal' AND g.component = 'gross'), 0) AS rgm,
-                   COALESCE(sum(g.c_minor) FILTER (WHERE g.entry_kind = 'component_reversal'
-                                                   AND g.component IN ('creator', 'tds', 'platform')), 0) AS rpm,
-                   COALESCE(sum(g.c_inr) FILTER (WHERE g.entry_kind = 'component_reversal' AND g.component = 'gross'), 0) AS rgi,
-                   COALESCE(sum(g.c_inr) FILTER (WHERE g.entry_kind = 'component_reversal'
-                                                 AND g.component IN ('creator', 'tds', 'platform')), 0) AS rpinr
-            FROM g GROUP BY g.provider, g.currency
+        ), i AS (  -- L1 per donation (not netted across donations): gross = creator + tds + platform, and in the reversal
+            SELECT COALESCE(sum(e.amount_minor) FILTER (WHERE e.entry_kind <> 'component_reversal' AND e.component = 'gross'), 0) AS gm,
+                   COALESCE(sum(e.amount_minor) FILTER (WHERE e.entry_kind <> 'component_reversal'
+                                                        AND e.component IN ('creator', 'tds', 'platform')), 0) AS pm,
+                   COALESCE(sum(e.amount_inr_paise) FILTER (WHERE e.entry_kind <> 'component_reversal' AND e.component = 'gross'), 0) AS gi,
+                   COALESCE(sum(e.amount_inr_paise) FILTER (WHERE e.entry_kind <> 'component_reversal'
+                                                            AND e.component IN ('creator', 'tds', 'platform')), 0) AS pinr,
+                   COALESCE(sum(e.amount_minor) FILTER (WHERE e.entry_kind = 'component_reversal' AND e.component = 'gross'), 0) AS rgm,
+                   COALESCE(sum(e.amount_minor) FILTER (WHERE e.entry_kind = 'component_reversal'
+                                                        AND e.component IN ('creator', 'tds', 'platform')), 0) AS rpm,
+                   COALESCE(sum(e.amount_inr_paise) FILTER (WHERE e.entry_kind = 'component_reversal' AND e.component = 'gross'), 0) AS rgi,
+                   COALESCE(sum(e.amount_inr_paise) FILTER (WHERE e.entry_kind = 'component_reversal'
+                                                            AND e.component IN ('creator', 'tds', 'platform')), 0) AS rpinr
+            FROM e GROUP BY e.donation_id
         ), chk AS (
-            SELECT
-              COALESCE((SELECT bool_and(i.gm = i.pm AND i.gi = i.pinr AND i.rgm = i.rpm AND i.rgi = i.rpinr) FROM i), true)
-                  AS identity_ok,
-              ((SELECT COALESCE(sum(g.c_inr), 0) FROM g) = (SELECT COALESCE(sum(e.amount_inr_paise), 0) FROM e)
-               AND (SELECT COALESCE(sum(g.n), 0) FROM g) = (SELECT count(*) FROM e)) AS complete_ok,
-              COALESCE((SELECT bool_and(g.o_minor + g.m_minor = g.c_minor AND g.o_inr + g.m_inr = g.c_inr) FROM g), true)
-                  AS movement_ok
+            SELECT COALESCE((SELECT bool_and(i.gm = i.pm AND i.gi = i.pinr AND i.rgm = i.rpm AND i.rgi = i.rpinr) FROM i), true)
+                  AS identity_ok
         ), fx AS (
             -- 0098: every recognized non-INR donation on both gateways is provisional until its settlement record exists
             -- (the same rule as ledger_fx_unsettled); ledger_fx_provisional holds Stripe's alone
@@ -332,16 +327,16 @@ BUILD_PLATFORM_SQL = r"""
             'ledger_high_water', COALESCE((SELECT max(e.id) FROM e), 0),
             'opening', COALESCE((SELECT jsonb_object_agg(g.provider || '/' || g.currency || '/' || g.entry_kind || '/'
                                                           || g.component,
-                                    jsonb_build_object('minor', g.o_minor::text, 'inr', g.o_inr::text)) FROM g), '{}'::jsonb),
+                                    jsonb_build_object('minor', g.o_minor::text, 'inr', g.o_inr::text))
+                          FILTER (WHERE g.n_open > 0) FROM g), '{}'::jsonb),
             'closing', COALESCE((SELECT jsonb_object_agg(g.provider || '/' || g.currency || '/' || g.entry_kind || '/'
                                                           || g.component,
                                     jsonb_build_object('minor', g.c_minor::text, 'inr', g.c_inr::text)) FROM g), '{}'::jsonb),
             'reconciliation', jsonb_build_object(
-                'ok', (SELECT identity_ok AND complete_ok AND movement_ok FROM chk),
+                'ok', (SELECT identity_ok FROM chk),
                 'checks', jsonb_build_array(
-                    jsonb_build_object('name', 'gross_equals_creator_tds_platform', 'ok', (SELECT identity_ok FROM chk)),
-                    jsonb_build_object('name', 'groups_add_up_to_the_ledger', 'ok', (SELECT complete_ok FROM chk)),
-                    jsonb_build_object('name', 'opening_plus_movement_equals_closing', 'ok', (SELECT movement_ok FROM chk)))),
+                    jsonb_build_object('name', 'gross_equals_creator_tds_platform_per_donation',
+                                       'ok', (SELECT identity_ok FROM chk)))),
             'lines', COALESCE((SELECT jsonb_agg(u.line ORDER BY u.src, u.ord COLLATE "C") FROM (
                                    SELECT line, ord, 1 AS src FROM ls UNION ALL SELECT line, ord, 2 FROM extra) u), '[]'::jsonb))
         INTO v;
@@ -359,7 +354,7 @@ BUILD_AGENCY_SQL = r"""
                    x.amount_inr_paise, x.state, x.hold_reason, x.ledger_entry_id, (x.posted_at < p_start) AS opening
             FROM public.agency_commission_accruals x WHERE x.agency_id = p_agency AND x.posted_at < p_end
         ), r AS MATERIALIZED (
-            SELECT l.donation_id, l.currency::text AS currency, l.amount_minor, l.amount_inr_paise,
+            SELECT l.id, l.donation_id, l.currency::text AS currency, l.amount_minor, l.amount_inr_paise,
                    (l.posted_at < p_start) AS opening
             FROM public.ledger_entries l
             WHERE l.entry_kind = 'component_reversal' AND l.component = 'commission' AND l.posted_at < p_end
@@ -376,22 +371,28 @@ BUILD_AGENCY_SQL = r"""
                    COALESCE((SELECT sum(a.amount_inr_paise) FROM a WHERE a.currency = cur.currency AND NOT a.opening), 0) AS acc_inr,
                    COALESCE((SELECT sum(r.amount_minor) FROM r WHERE r.currency = cur.currency AND NOT r.opening), 0) AS rev_minor,
                    COALESCE((SELECT sum(r.amount_inr_paise) FROM r WHERE r.currency = cur.currency AND NOT r.opening), 0) AS rev_inr,
+                   (SELECT count(*) FROM a WHERE a.currency = cur.currency AND a.opening)
+                     + (SELECT count(*) FROM r WHERE r.currency = cur.currency AND r.opening) AS n_open,
                    COALESCE((SELECT sum(a.amount_minor) FROM a WHERE a.currency = cur.currency), 0)
                      - COALESCE((SELECT sum(r.amount_minor) FROM r WHERE r.currency = cur.currency), 0) AS c_minor,
                    COALESCE((SELECT sum(a.amount_inr_paise) FROM a WHERE a.currency = cur.currency), 0)
                      - COALESCE((SELECT sum(r.amount_inr_paise) FROM r WHERE r.currency = cur.currency), 0) AS c_inr
             FROM cur
-        ), chk AS (
-            SELECT COALESCE((SELECT bool_and(m.o_minor + m.acc_minor - m.rev_minor = m.c_minor
-                                             AND m.o_inr + m.acc_inr - m.rev_inr = m.c_inr) FROM m), true) AS movement_ok,
-                   COALESCE((SELECT bool_and(l.amount_minor = a.amount_minor AND l.currency::text = a.currency
-                                             AND l.amount_inr_paise = a.amount_inr_paise
-                                             AND l.donation_id = a.donation_id AND l.component = 'commission')
-                             FROM a JOIN public.ledger_entries l ON l.id = a.ledger_entry_id), true) AS ledger_ok
-        ), pos AS (
-            SELECT a.currency, CASE WHEN a.state = 'on_hold' THEN 'on_hold_' || a.hold_reason ELSE a.state END AS st,
+        ), chk AS (  -- every accrual has its own ledger entry, and every commission entry of these donations an accrual
+            SELECT (NOT EXISTS (SELECT 1 FROM a LEFT JOIN public.ledger_entries l ON l.id = a.ledger_entry_id
+                                WHERE l.id IS NULL OR NOT (l.amount_minor = a.amount_minor AND l.currency::text = a.currency
+                                                           AND l.amount_inr_paise = a.amount_inr_paise
+                                                           AND l.donation_id = a.donation_id AND l.component = 'commission'))
+                    AND NOT EXISTS (SELECT 1 FROM public.ledger_entries l
+                                    WHERE l.entry_kind = 'agency_commission_accrued' AND l.posted_at < p_end
+                                      AND l.donation_id IN (SELECT a.donation_id FROM a)
+                                      AND NOT EXISTS (SELECT 1 FROM a WHERE a.ledger_entry_id = l.id))) AS ledger_ok
+        ), pos AS (  -- the live block reason (0080, as the admin reads use it): a released hold is no longer on hold
+            SELECT a.currency, CASE WHEN br.r IS NOT NULL THEN 'on_hold_' || br.r
+                                    WHEN a.state = 'on_hold' THEN 'released_from_hold' ELSE a.state END AS st,
                    sum(public.agency_commission_net_minor(a.donation_id))::bigint AS net
-            FROM a GROUP BY a.currency, 2
+            FROM a CROSS JOIN LATERAL (SELECT public.agency_commission_block_reason(a.donation_id) AS r) br
+            GROUP BY a.currency, 2
         ), bal AS (
             SELECT b.currency, b.eligible_minor, b.reserved_minor, b.available_minor
             FROM public.agency_invoice_balance(p_agency) b
@@ -439,15 +440,16 @@ BUILD_AGENCY_SQL = r"""
             @@WAITS@@
         )
         SELECT jsonb_build_object(
-            'ledger_high_water', COALESCE((SELECT max(a.ledger_entry_id) FROM a), 0),
+            'ledger_high_water', GREATEST(COALESCE((SELECT max(a.ledger_entry_id) FROM a), 0),
+                                          COALESCE((SELECT max(r.id) FROM r), 0)),
             'opening', COALESCE((SELECT jsonb_object_agg(m.currency, jsonb_build_object('minor', m.o_minor::text,
-                                                                                         'inr', m.o_inr::text)) FROM m), '{}'::jsonb),
+                                                                                         'inr', m.o_inr::text))
+                                 FILTER (WHERE m.n_open > 0) FROM m), '{}'::jsonb),
             'closing', COALESCE((SELECT jsonb_object_agg(m.currency, jsonb_build_object('minor', m.c_minor::text,
                                                                                          'inr', m.c_inr::text)) FROM m), '{}'::jsonb),
             'reconciliation', jsonb_build_object(
-                'ok', (SELECT movement_ok AND ledger_ok FROM chk),
+                'ok', (SELECT ledger_ok FROM chk),
                 'checks', jsonb_build_array(
-                    jsonb_build_object('name', 'opening_plus_movement_equals_closing', 'ok', (SELECT movement_ok FROM chk)),
                     jsonb_build_object('name', 'accruals_equal_their_ledger_entries', 'ok', (SELECT ledger_ok FROM chk)))),
             'lines', COALESCE((SELECT jsonb_agg(u.line ORDER BY u.ord COLLATE "C") FROM ls u), '[]'::jsonb))
         INTO v;
