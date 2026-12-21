@@ -14,6 +14,9 @@ import secrets
 import subprocess
 import threading
 import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from urllib.parse import parse_qs, urlparse
 
 import psycopg
@@ -651,3 +654,68 @@ def test_a_new_link_is_never_a_way_around_the_google_rule(on):
     for token_id in (old_id, new_id):
         assert refused(reveal(b, h, base, token_id), 403, "obs_link_google_confirmation_required")
     assert recorded(sid) == []
+
+
+# ── 0118: linked Google identities are read as hyperchat_auth, within that role's 16 connections ─────────────
+
+@pytest.fixture
+def held(on, monkeypatch):
+    """Per pool of the running API: how often a connection was taken, the most held at once, and its database role."""
+    taken, now, most, roles = Counter(), Counter(), Counter(), {}
+
+    def watch(kind, pool):
+        real = pool.connection
+
+        @asynccontextmanager
+        async def connection(*args, **kwargs):
+            async with real(*args, **kwargs) as conn:
+                taken[kind] += 1
+                now[kind] += 1
+                most[kind], roles[kind] = max(most[kind], now[kind]), conn.info.user
+                most["all"] = max(most["all"], now.total())
+                try:
+                    yield conn
+                finally:
+                    now[kind] -= 1
+        monkeypatch.setattr(pool, "connection", connection)
+    for kind, pool in on.app_state.db._pools.items():
+        watch(kind, pool)
+
+    def reset():
+        assert now.total() == 0
+        taken.clear()
+        most.clear()
+    return taken, most, roles, reset
+
+
+def test_a_showing_reads_google_identities_as_hyperchat_auth_one_connection_at_a_time(on, held):
+    taken, most, roles, reset = held
+    google_on(on)
+    b, h, sid, uid, base = google_creator(on, "gauth")
+    token_id, token = make_link(b, h, base)
+    with db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):  # so it cannot be the API's general role
+        conn.execute("SELECT provider_subject FROM public.user_identities")
+    reset()
+    assert confirm_with_google(on, b, base, "sub-gauth", int(time.time()) - 30) == "done"
+    assert taken["auth"] == 1 and most["auth"] == most["all"] == 1  # the callback's check of the linked subject
+    reset()
+    assert token in reveal(b, h, base, token_id).text
+    assert roles["auth"] == "hyperchat_auth" and roles["general"] == "hyperchat_app"
+    assert taken["auth"] == 1 and most["auth"] == 1  # one read in the whole request
+    assert most["all"] == 1  # and no connection of another pool held meanwhile
+    assert recorded(sid) == [(token_id, uid)]
+
+
+def test_many_showings_at_once_stay_within_the_auth_pool(on, held):
+    """More showings than the pool has connections: they wait for one, none is refused, the pool never grows. All API
+    processes together stay within the role's 16 (test_every_role_can_hold_the_old_and_the_new_processes_at_once)."""
+    taken, most, _, reset = held
+    size = on.app_state.db._pools["auth"].max_size
+    b, h, sid, _, base = creator(on, "burst")
+    token_id, _ = make_link(b, h, base)
+    reset()
+    with ThreadPoolExecutor(4 * size) as threads:
+        codes = [f.result().status_code for f in [threads.submit(reveal, b, h, base, token_id)
+                                                  for _ in range(4 * size)]]
+    assert codes == [200] * (4 * size) and taken["auth"] == 4 * size and most["auth"] <= size
+    assert len(recorded(sid)) == 4 * size

@@ -54,3 +54,23 @@ def test_the_key_comes_from_the_systemd_credential(monkeypatch, tmp_path):
     (tmp_path / "obs-link-keys").write_text(line(7) + "\n", encoding="utf-8")
     monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(tmp_path))
     assert links.load_keys() == {7: KEY}
+
+
+def test_the_api_refuses_to_start_without_the_role_that_reads_google_identities(monkeypatch):
+    """The reveal reads linked Google identities as hyperchat_auth (0118). Refused before any connection is opened, so
+    this needs no database."""
+    from fastapi.testclient import TestClient
+
+    from app.core.config import get_settings
+    from app.main import create_app
+    from app.payments.switch import PreconditionError
+    for name, value in {"NAME": "hyperchat_none", "USER": "hyperchat_app", "HOST": "127.0.0.1", "PORT": "1",
+                        "LABEL": "TEST-NONE"}.items():
+        monkeypatch.setenv(f"HYPERCHAT_DB_{name}", value)
+    monkeypatch.delenv("HYPERCHAT_DB_AUTH_USER", raising=False)
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(PreconditionError, match="HYPERCHAT_DB_AUTH_USER"), TestClient(create_app()):
+            pass
+    finally:
+        get_settings.cache_clear()
