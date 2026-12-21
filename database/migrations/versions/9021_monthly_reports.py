@@ -275,6 +275,11 @@ BUILD_PLATFORM_SQL = r"""
         ), chk AS (
             SELECT COALESCE((SELECT bool_and(i.gm = i.pm AND i.gi = i.pinr AND i.rgm = i.rpm AND i.rgi = i.rpinr) FROM i), true)
                   AS identity_ok
+        ), dn AS (  -- an independent source (L4): each recognized gross is its donation's own amount_inr
+            SELECT COALESCE(bool_and(d.id IS NOT NULL AND q.gi = (d.amount_inr * 100)::bigint), true) AS ok
+            FROM (SELECT e.donation_id, sum(e.amount_inr_paise) AS gi FROM e
+                  WHERE e.entry_kind = 'gross_recognized' GROUP BY e.donation_id) q
+            LEFT JOIN public.donations d ON d.id = q.donation_id
         ), fx AS (
             -- 0098: every recognized non-INR donation on both gateways is provisional until its settlement record exists
             -- (the same rule as ledger_fx_unsettled); ledger_fx_provisional holds Stripe's alone
@@ -333,10 +338,12 @@ BUILD_PLATFORM_SQL = r"""
                                                           || g.component,
                                     jsonb_build_object('minor', g.c_minor::text, 'inr', g.c_inr::text)) FROM g), '{}'::jsonb),
             'reconciliation', jsonb_build_object(
-                'ok', (SELECT identity_ok FROM chk),
+                'ok', (SELECT identity_ok FROM chk) AND (SELECT ok FROM dn),
                 'checks', jsonb_build_array(
                     jsonb_build_object('name', 'gross_equals_creator_tds_platform_per_donation',
-                                       'ok', (SELECT identity_ok FROM chk)))),
+                                       'ok', (SELECT identity_ok FROM chk)),
+                    jsonb_build_object('name', 'recognized_gross_equals_the_donation_amount_inr',
+                                       'ok', (SELECT ok FROM dn)))),
             'lines', COALESCE((SELECT jsonb_agg(u.line ORDER BY u.src, u.ord COLLATE "C") FROM (
                                    SELECT line, ord, 1 AS src FROM ls UNION ALL SELECT line, ord, 2 FROM extra) u), '[]'::jsonb))
         INTO v;
