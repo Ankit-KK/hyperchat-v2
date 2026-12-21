@@ -421,7 +421,7 @@ function CreatorPanel({
               (g) => creators.transferOwner(c.id, body, g),
               (d) =>
                 d.changed
-                  ? `Moved to the new owner. ${d.sessions_revoked} session(s) of the old owner were ended.${d.active_obs_tokens ? ` ${d.active_obs_tokens} OBS link(s) still work: make new ones if the wrong person had them.` : ""}${blockText(d.donation_block)}`
+                  ? `Moved to the new owner. ${d.sessions_revoked} session(s) of the old owner were ended. Its OBS links stopped working: the new owner makes new ones.${blockText(d.donation_block)}`
                   : "That account already owns this creator: nothing changed.",
               { who },
             )

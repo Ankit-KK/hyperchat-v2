@@ -1307,8 +1307,6 @@ try:
                     SELECT (SELECT to_jsonb(s) - 'user_id' - 'updated_at' FROM public.streamers s WHERE s.id = %(s)s),
                            (SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id) FROM public.donations d
                             WHERE d.streamer_id = %(s)s),
-                           (SELECT jsonb_agg(to_jsonb(o) ORDER BY o.id) FROM public.obs_tokens o
-                            WHERE o.streamer_id = %(s)s),
                            (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM public.soundboard_tnc_acceptances t
                             WHERE t.streamer_id = %(s)s)""", {"s": ids["d13"]}).fetchone())
 
@@ -1336,10 +1334,10 @@ try:
         before, new_before = d13_snapshot(), d13_account("d13new")
         r = admin.write("POST", url, json={"user_id": ids["d13new"], "expected_owner_id": ids["d13old"]})
         body = r.json() if r.status_code == 200 else {}
-        check(S, "D13 transfer -> 200 (previous owner, 1 session revoked, unlinked, 1 active OBS token)",
+        check(S, "D13 transfer -> 200 (previous owner, 1 session revoked, unlinked, no active OBS token)",
               body.get("changed") is True and body.get("previous_owner_id") == ids["d13old"]
               and body.get("sessions_revoked") == 1 and body.get("old_owner_unlinked") is True
-              and body.get("active_obs_tokens") == 1 and "@" not in r.text, r.text[:300])
+              and body.get("active_obs_tokens") == 0 and "@" not in r.text, r.text[:300])
         check(S, "D13 the old owner's session is revoked", d13_old.get("/api/v1/auth/session").status_code == 401)
         check(S, "D13 the old owner's link to this creator is cleared", d13_account("d13old")[3] is None)
         reset_login_counters()
@@ -1349,7 +1347,11 @@ try:
               d13_old2.status == 200 and d13_old2.get(access).status_code == 403)
         check(S, "D13 the new owner has access on the existing session", d13_new.get(access).status_code == 200)
         check(S, "D13 the new owner's account is untouched", d13_account("d13new") == new_before)
-        check(S, "D13 creator, donations, OBS tokens and acceptances unchanged", d13_snapshot() == before)
+        check(S, "D13 creator, donations and acceptances unchanged", d13_snapshot() == before)
+        with db() as c:  # 0121 (Q-126 R2): the transfer ended the link; its row stays
+            links = c.execute("SELECT count(*), count(*) FILTER (WHERE is_active OR revoked_at IS NULL) "
+                              "FROM public.obs_tokens WHERE streamer_id = %s", (ids["d13"],)).fetchone()
+        check(S, "D13 the creator's OBS link ended with the transfer", tuple(links) == (1, 0), str(links))
         st = d13_new.get(f"/api/v1/dashboard/streamers/{slug_d13}/soundboard/terms").json()
         check(S, "D13 soundboard unusable until the new owner accepts",
               st.get("eligible") is True and st.get("usable") is False and st.get("can_accept") is True

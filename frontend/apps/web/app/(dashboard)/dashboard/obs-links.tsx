@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { failure, type Outcome } from "../../../components/forms";
 import { creatorApi, type CreatorRef, type ObsLinks, type ObsToken } from "./creator-api";
 import { siblingOrigin } from "../../../lib/hosts";
+import { API_ORIGIN } from "../../../lib/api";
 import { when } from "./interactions";
 
 export const GRACE_SECONDS = 60; // backend/app/obs/tokens.py: a replaced link keeps working this long
@@ -20,9 +21,10 @@ const UNSURE: Outcome = {
 };
 
 /**
- * The creator's OBS links. They are secrets: anyone with one can play this creator's alerts. A new link is answered
- * once, by the create call; it is kept only in this view's memory while it is open, hidden until the creator asks,
- * and never put in a page URL, browser storage or a log. The list shows each link's state and use, never the link.
+ * The creator's OBS links. They are secrets: anyone with one can play this creator's alerts. A link is answered by the
+ * create call, and again by the reveal call for its owner (recorded and limited by the server); it is kept only in this
+ * view's memory while it is open, hidden until the creator asks, and never put in a page URL, browser storage or a log.
+ * The list shows each link's state and use, never the link.
  */
 export function ObsLinksView({ creator }: { creator: CreatorRef }) {
   const [tokens, setTokens] = useState<ObsToken[] | null>(null);
@@ -69,10 +71,20 @@ export function ObsLinksView({ creator }: { creator: CreatorRef }) {
         </h2>
         <p className="text-sm text-muted-foreground">
           Add the link to OBS as a Browser Source to play alerts on stream. Keep it private: anyone with it
-          can play your alerts. HyperChat shows a link only once, when it is made.
+          can play your alerts. If this creator account was moved to you, make a new link: the previous owner
+          may still have the old one.
         </p>
         {fresh ? (
-          <FreshLinks links={fresh} onDone={() => setFresh(null)} />
+          <FreshLinks
+            links={fresh}
+            title={
+              fresh.token.can_show
+                ? "Your new OBS link is ready."
+                : "Your new OBS link is ready. It will not be shown again."
+            }
+            replaced={fresh.previous_tokens_revoking > 0}
+            onDone={() => setFresh(null)}
+          />
         ) : confirming ? (
           <div className="space-y-2 rounded-md border border-border p-3 text-sm">
             <p>
@@ -152,8 +164,20 @@ export function overlayLinks(playerUrl: string): [string, string, string][] {
   ];
 }
 
-/** The new link, hidden until asked for, copied without ever being shown if the creator prefers. */
-function FreshLinks({ links, onDone }: { links: ObsLinks; onDone: () => void }) {
+type Urls = Pick<ObsLinks, "player_url" | "media_source_url">;
+
+/** A link's URLs, hidden until asked for, copied without ever being shown if the creator prefers. */
+function FreshLinks({
+  links,
+  title,
+  replaced = false,
+  onDone,
+}: {
+  links: Urls;
+  title: string;
+  replaced?: boolean;
+  onDone: () => void;
+}) {
   const [shown, setShown] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
 
@@ -197,8 +221,8 @@ function FreshLinks({ links, onDone }: { links: ObsLinks; onDone: () => void }) 
   );
   return (
     <div className="space-y-3 rounded-md border border-border p-4 text-sm">
-      <p className="font-medium">Your new OBS link is ready. It will not be shown again.</p>
-      {links.previous_tokens_revoking > 0 && (
+      <p className="font-medium">{title}</p>
+      {replaced && (
         <p className="text-muted-foreground">The previous link stops working in {GRACE_SECONDS} seconds.</p>
       )}
       <section aria-label="Main links" className="space-y-3">
@@ -228,6 +252,60 @@ function FreshLinks({ links, onDone }: { links: ObsLinks; onDone: () => void }) 
   );
 }
 
+/** Q-126: refusals a fresh Google sign-in answers (backend/app/obs/service.py REVEAL_REFUSALS). */
+const GOOGLE_CONFIRM = new Set([
+  "obs_link_google_confirmation_required",
+  "obs_link_confirmation_used",
+  "obs_link_confirmation_not_yours",
+  "obs_link_confirmation_invalid",
+  "obs_link_auth_time_stale",
+]);
+
+const RESULT_PARAM = "obs_link_confirm";
+const AGAIN = 'Choose "Get this link again" to start over.';
+/** What the API's callback put in the address (backend/app/routers/obs.py google_confirmation_callback). */
+const CONFIRM_RESULTS: Record<string, string> = {
+  invalid_state: `The Google confirmation expired or was started in another browser. ${AGAIN}`,
+  google_cancelled: `The Google confirmation was cancelled. ${AGAIN}`,
+  auth_time_stale:
+    "Your Google sign-in is more than 5 minutes old. Sign out of Google, sign in again, then confirm again.",
+  auth_time_missing: "Google did not say when you signed in, so the link cannot be shown.",
+  auth_time_invalid: "Google's sign-in time could not be read, so the link cannot be shown.",
+  auth_time_in_future: "Google's sign-in time is in the future, so the link cannot be shown.",
+  not_the_owners_google_account: `That is not the Google account linked to this creator page's owner. ${AGAIN}`,
+  google_email_not_verified: "That Google account's email address is not verified with Google.",
+};
+
+/** The result of a Google confirmation the browser just came back from, or null: a fixed text, never the value. */
+export function googleConfirmResult(): { tone: "info" | "error"; text: string; stale?: boolean } | null {
+  const result = new URLSearchParams(window.location.search).get(RESULT_PARAM);
+  if (result === null) return null;
+  if (result === "done")
+    return {
+      tone: "info",
+      text: 'Confirmed with Google. Choose "Get this link again" on the same creator page within 5 minutes.',
+    };
+  return {
+    tone: "error",
+    text: Object.hasOwn(CONFIRM_RESULTS, result)
+      ? CONFIRM_RESULTS[result]!
+      : `Google could not confirm your sign-in. ${AGAIN}`,
+    stale: result === "auth_time_stale",
+  };
+}
+
+/** Takes the result out of the address, so that a reload or a bookmark does not show it again. */
+export function forgetGoogleConfirmResult() {
+  if (!new URLSearchParams(window.location.search).has(RESULT_PARAM)) return;
+  const url = new URL(window.location.href);
+  url.searchParams.delete(RESULT_PARAM);
+  window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+}
+
+/** Google, then back to the dashboard: a full navigation (the API sets the confirmation, HttpOnly, for 5 minutes). */
+export const googleConfirmUrl = (creator: string) =>
+  `${API_ORIGIN}/api/v1/dashboard/streamers/${encodeURIComponent(creator)}/obs-tokens/confirm/google`;
+
 const STATE_LABEL: Record<string, string> = {
   active: "In use",
   revoking: "Stops working soon",
@@ -248,6 +326,19 @@ function TokenRow({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>(null);
+  const [links, setLinks] = useState<Urls | null>(null);
+  const [google, setGoogle] = useState(false);
+
+  async function reveal() {
+    if (busy) return;
+    setBusy(true);
+    setOutcome(null);
+    const r = await creatorApi.revealObsLink(creator.id, token.id);
+    setBusy(false);
+    setGoogle(!r.ok && r.error.kind === "http" && GOOGLE_CONFIRM.has(r.error.code ?? ""));
+    if (!r.ok) return setOutcome(failure(r));
+    setLinks(r.data);
+  }
 
   async function revoke() {
     if (busy) return;
@@ -294,11 +385,33 @@ function TokenRow({
             </div>
           </div>
         ) : (
-          <Button type="button" size="sm" variant="secondary" onClick={() => setConfirming(true)}>
-            Revoke…
-          </Button>
+          <div className="flex gap-2">
+            {token.can_show && !links && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void reveal()}
+              >
+                Get this link again
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="secondary" onClick={() => setConfirming(true)}>
+              Revoke…
+            </Button>
+          </div>
         ))}
+      {links && <FreshLinks links={links} title="This is your OBS link." onDone={() => setLinks(null)} />}
       {outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
+      {google && (
+        <p>
+          <a className="underline" href={googleConfirmUrl(creator.id)}>
+            Confirm with Google
+          </a>{" "}
+          (a new Google sign-in within the last 5 minutes), then come back and get this link again.
+        </p>
+      )}
     </li>
   );
 }

@@ -113,6 +113,7 @@ EXPECTED_TABLES = {
     "stepup_actor_records",  # 0117 (recorded administrator = passkey holder)
     "agency_profiles", "agency_profile_events",  # 0119 (agency profile and contacts)
     "agency_termination_requests",  # 0120 (termination requests)
+    "obs_link_reveals", "obs_link_restore_checks",  # 0121 (own OBS links)
 }
 
 
@@ -1035,7 +1036,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_termination_requests", "agency_termination_request_create_agency(uuid,uuid,text)",
                 "agency_termination_request_create_creator(uuid,uuid,text)",
                 "agency_termination_request_withdraw(uuid,uuid,uuid)",
-                "agency_termination_request_decide(uuid,uuid,text,text)")
+                "agency_termination_request_decide(uuid,uuid,text,text)",
+                # 0121 (own OBS links): the reveal records, the restore checks and the link's home; test_0121 pins them
+                "obs_link_reveals", "obs_link_restore_checks", "obs_link_home()")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -8970,6 +8973,8 @@ def test_0118_refuses_to_finish_with_another_right_on_the_sign_in_tables(monkeyp
             conn.execute("REVOKE SELECT (password_hash) ON public.users FROM hyperchat_lifecycle")
         command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
 # ── Partner Program 11.16: termination requests (migration 0120) ──
 AGENCY_REQUESTS = "0120"
 REFUSE_ACTION = "agency.termination_request.refuse"
@@ -9037,6 +9042,69 @@ def test_agency_termination_requests_round_trip_and_the_downgrade_refuses_while_
             conn.execute("DELETE FROM public.user_signups WHERE id = %s", (signup,))
             conn.execute("DELETE FROM public.agency_accounts WHERE id = %s", (acct,))
             conn.execute("DELETE FROM public.agencies WHERE id = %s", (gid,))
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 13.8: a creator's own OBS links shown again (migration 0121) ──
+OBS_LINKS = "0121"
+
+
+def _obs_link_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND "
+                             "table_name = 'obs_tokens' AND column_name IN ('token_sealed', 'token_key_id', 'home')"
+                             ).fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_class WHERE relname IN ('obs_link_reveals', "
+                             "'obs_link_restore_checks')").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname IN ('obs_tokens_seal', "
+                             "'streamers_obs_links_owner_change')").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN "
+                             "('obs_link_home', 'obs_tokens_seal', 'streamers_obs_links_owner_change', "
+                             "'obs_link_reveals_append_only')").fetchone()[0])
+
+
+def test_obs_links_round_trip_keeps_existing_links_and_refuses_while_a_reveal_is_recorded(monkeypatch):
+    """Head-agnostic. A link made before the upgrade keeps working (this database's home) and has no sealed value; the
+    downgrade refuses, changing nothing, while a reveal is recorded, and otherwise keeps every link."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(OBS_LINKS).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _obs_link_state() == (0, 0, 0, 0)
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest-0121', "
+                               "'Migtest 0121') RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO public.obs_tokens (streamer_id, token_hash) VALUES (%s, 'migtest-0121')", (sid,))
+        command.upgrade(cfg, OBS_LINKS)
+        assert _obs_link_state() == (3, 2, 2, 4)
+        with _owner() as conn:
+            assert conn.execute("SELECT home = public.obs_link_home(), token_sealed, token_key_id, is_active FROM "
+                                "public.obs_tokens WHERE token_hash = 'migtest-0121'").fetchone() == (True, None, None,
+                                                                                                     True)
+            # Q-126 R3: the database the upgrade runs in is verified from the start; a restored copy is not
+            assert conn.execute("SELECT home = public.obs_link_home(), revoked, still_usable FROM "
+                                "public.obs_link_restore_checks").fetchall() == [(True, 0, 0)]
+            conn.execute("INSERT INTO public.obs_link_reveals (token_id, streamer_id, user_id) VALUES "
+                         "(gen_random_uuid(), %s, gen_random_uuid())", (sid,))
+        try:
+            with pytest.raises(Exception, match="downgrade of 0121 stopped"):
+                command.downgrade(cfg, base)
+            assert _obs_link_state() == (3, 2, 2, 4)
+        finally:
+            with _owner() as conn:
+                conn.execute("ALTER TABLE public.obs_link_reveals DISABLE TRIGGER obs_link_reveals_append_only")
+                conn.execute("DELETE FROM public.obs_link_reveals WHERE streamer_id = %s", (sid,))
+                conn.execute("ALTER TABLE public.obs_link_reveals ENABLE TRIGGER obs_link_reveals_append_only")
+        command.downgrade(cfg, base)
+        assert _obs_link_state() == (0, 0, 0, 0)
+        with _owner() as conn:
+            assert conn.execute("SELECT is_active FROM public.obs_tokens WHERE token_hash = 'migtest-0121'"
+                                ).fetchone() == (True,)
+            conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
