@@ -27,6 +27,7 @@ SAMPLE = {
     "count": 2, "batch_id": 7, "delivery": 1, "rows": 120, "sha256": SHA, "payment_id": "pay_TEST1", "imported": False,
     "action": "invalidate", "decision": "same_person", "provider": "razorpay", "result": "exported",
     "agency_redemption": "needs_admin_review",
+    "donation_id": UUID, "card_country": "US", "routed_country": "GB",  # P-2 (0109): the card-country review signal
 }
 # What each event named in the re-apply table must carry for the operator to repeat the change.
 RECOVERY = {
