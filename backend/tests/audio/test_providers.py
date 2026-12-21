@@ -4,6 +4,8 @@ classification (Retryable vs Permanent). No real provider is ever contacted; key
 import asyncio
 import json
 
+import math
+
 import httpx
 import pytest
 
@@ -208,6 +210,16 @@ def test_sarvam_response_fields(payload, expected):
 def test_sarvam_malformed(response):
     s = SarvamProvider(KEY, transport=httpx.MockTransport(lambda r: response))
     assert error_of(s.transcribe(b"v")) == ("Retryable", "bad_response")
+
+
+@pytest.mark.parametrize("header, seconds", [({}, None), ({"retry-after": "7"}, 7), ({"retry-after": "3600"}, 3600),
+                                             ({"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"}, math.inf)])
+def test_sarvam_passes_the_whole_retry_after_on(header, seconds):
+    """Cut to a cap, or ignored as a date, it would be tried again too early: the handler decides."""
+    s = SarvamProvider(KEY, transport=httpx.MockTransport(lambda r: httpx.Response(429, headers=header)))
+    with pytest.raises(Retryable, match="provider_rate_limited") as exc:
+        run(s.transcribe(b"v"))
+    assert exc.value.retry_after == seconds
 
 
 def test_providers_never_expose_keys_and_require_one():

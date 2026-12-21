@@ -1,4 +1,4 @@
-"""The agency's private profile and contacts (Partner Program 11.14, migration 9011).
+"""The agency's private profile and contacts (Partner Program 11.14, migration 0119).
 
 An agency owner sees and edits only its own organisation: website, social links, description, one contact (name, email,
 optional phone) and a logo. Everything verification relies on stays read-only: the organisation's name (creators agreed

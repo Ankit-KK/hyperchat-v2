@@ -59,7 +59,7 @@ A sixth path was found during the assessment: **credentials prepared on an ordin
 - **Insert-only admin creation.** Admins come only from an **admin invitation** or the **bootstrap CLI**, and both are a plain `INSERT ... ON CONFLICT (email) DO NOTHING`, with no `DO UPDATE` fallback. An account with the address, even one another transaction inserts while they run, refuses the whole transaction: the invitation is not consumed (409), and bootstrap exits with "already exists". An application (creator-owner) invitation is insert-only the same way.
 - **Ordinary invitations never touch an admin row.** A user or creator-staff invitation may still give a password to an existing password-less, active account, but never to an admin (409).
 
-**What stays with `hyperchat_app`:** everything about ordinary users and creators. That covers reads, rate limits, session sliding and revocation, logout, the owner-transfer unlink and cleanup deletes.
+**What stays with `hyperchat_app`:** rate limits, session sliding and revocation, logout and cleanup. Ordinary accounts' sign-in data moved too, with migration 0118: see [Stage 3](#stage-3-creator-sign-in-data-migration-0118).
 
 **Why this design:**
 - It's the smallest change that makes `hyperchat_app` unable to create or alter admin authority.
@@ -73,7 +73,24 @@ A sixth path was found during the assessment: **credentials prepared on an ordin
 | **SQL injection** in any `hyperchat_app` query, a leaked `hyperchat_app` connection, or a component holding only `hyperchat_app` | **Yes, for administrators.** It can't become, impersonate or extend an admin, so it can't reach admin APIs or the lifecycle transition. |
 | **SQL injection inside the authentication code** (`hyperchat_auth` queries) | That code is small and fully parameterized, but `hyperchat_auth` could write admin rows. It is a much smaller surface, not zero. |
 | **Compromise of the API process or its OS user** (`hyperchat` / `hyperchat-prod`) | **No.** Peer authentication maps the same OS user to `hyperchat_app`, `hyperchat_auth` and `hyperchat_lifecycle`, and the process holds the session secret. An extra PostgreSQL role does not protect against a process that is legitimately allowed to open all of them. |
-| **Ordinary (non-admin) accounts against `hyperchat_app`** | **Not in scope.** The app role can still change a creator's or user's credentials and sessions. Admin promotion is closed, so this can't escalate to admin. |
+| **Ordinary (non-admin) accounts against `hyperchat_app`** | **Yes, since migration 0118** (stage 3 below), apart from what that section lists as remaining. |
+
+## Stage 3: creator sign-in data (migration 0118)
+| Table | `hyperchat_app` | `hyperchat_worker` | `hyperchat_readonly` |
+|---|---|---|---|
+| `users` | reads id, email, username, role, creator, active, email verified, legacy id; writes nothing | nothing | every column but `password_hash` |
+| `sessions` | reads what the session check needs (its own `token_hash` lookup, times, revocation; not the CSRF hash); may slide the idle limit, revoke, delete | nothing | nothing |
+| `user_invites` | every column but `token_hash`; may revoke, delete | nothing | every column but `token_hash` |
+| `password_reset_tokens`, `user_email_tokens` | nothing; `*_purge(boolean)` deletes links a day after they expired | nothing | nothing |
+| `user_identities` | nothing | nothing | nothing |
+
+- **A creator's owner** (`streamers.user_id`) is changed only by `hyperchat_auth`, enforced by the trigger `aab_streamers_owner_guard`. It asks for the session's role, so a `SECURITY DEFINER` function called by another role cannot do it either. The schema owner (migrations, the legacy import) still can.
+- **Moved to `hyperchat_auth`:** the first owner, the owner transfer, and the application invitation issued with a passkey grant. They share the sign-in pool (2 connections per API process, 16 for the role): these are rare admin actions, so neither number changes, but one waits behind a sign-in when both connections are busy.
+- **The legacy password import** (`database/etl/auth_hash_import.py`) and its report run as `hyperchat_auth`; the import refuses administrators itself.
+- **0024's guards stay** as the second layer, should a right ever be granted back.
+- **Restore check:** `app.backup.restore_check` compares the column rights too, from 0118 on.
+- **Remaining:** `hyperchat_app` can read session `token_hash` values (SHA-256 of a random token, not usable as a cookie), can end or slide a live session, and can withdraw an invitation. A compromised API process still holds all its roles, as above.
+- **Deployment:** the release and the migration go out together with the services stopped; the older release still writes owners and invitations as `hyperchat_app`. Going back means the downgrade and the older release together.
 
 ## Remaining limitations and the next stage
 **Stage 2, required before production launch: an admin step-up factor verified outside the API process.**

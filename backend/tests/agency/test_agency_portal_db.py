@@ -332,14 +332,15 @@ def test_cr11_only_the_agency_functions_touch_agency_identities(portal):
     # 0070 session-insert trigger reads the account's agency (a closed agency gets no new session); the 0074 invoice
     # submission checks that the submitting account belongs to the agency; the 0079 password reset is the agency
     # identity's own (it never reads users or password_reset_tokens: test_agency_password_reset_db)
-    # 9011 (profile): both definers check that the signed-in owner account is active and read its agency
+    # 0119 (profile): both definers check that the signed-in owner account is active and read its agency
     assert touching - {"agency_invitation_create", "agency_invitation_revoke", "agency_close",
                        "agency_session_agency_open", "agency_invoice_submit", "agency_profile_update",
                        "agency_profile_logo_set"} == {
         "agency_owner_invite_issue", "agency_owner_invite_accept", "agency_owner_invite_withdraw",
         "agency_password_reset_issue", "agency_password_reset_redeem",
         "agency_for_cause_holds_guard"}  # 0080: an agency-wide hold on a closed agency revokes its own sessions
-    assert triggers == {"agency_sessions_guard", "agency_sessions_agency_open"}
+    # 0117: the recorded-administrator check on agency_owner_invites.invited_by reads no agency identity
+    assert triggers == {"agency_sessions_guard", "agency_sessions_agency_open", "stepup_actor_guard"}
 
 
 def test_cr11_the_agency_session_is_its_own_row_cookie_and_origin(portal):

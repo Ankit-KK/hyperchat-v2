@@ -1,4 +1,4 @@
-"""Partner Program 11.14 (migration 9011): the agency's private profile and contacts. Real app, scratch database,
+"""Partner Program 11.14 (migration 0119): the agency's private profile and contacts. Real app, scratch database,
 synthetic rows only; the media store is in memory."""
 
 import io

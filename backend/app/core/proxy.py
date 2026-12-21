@@ -51,6 +51,19 @@ _UNKNOWN_COUNTRIES = {"XX", "T1"}  # Cloudflare: no country data, Tor exit (T1 f
 _cf_country: ContextVar[str | None] = ContextVar("hyperchat_cf_country", default=None)
 
 
+def limit_address(address: str | None) -> str:
+    """What a limit per client address counts: an IPv4 address, or the /64 block of an IPv6 address (one connection
+    usually gets a whole block, so single addresses would hand out as many fresh limits as one likes). Logs and stored
+    addresses keep the full address. Anything that is no address comes back as it is."""
+    try:
+        ip = ipaddress.ip_address(address or "")
+    except ValueError:
+        return str(address)
+    if ip.version == 4 or ip.ipv4_mapped:
+        return str(ip if ip.version == 4 else ip.ipv4_mapped)
+    return str(ipaddress.ip_network((int(ip) >> 64 << 64, 64)))
+
+
 def cloudflare_country() -> str | None:
     """The country Cloudflare reported for the current request, only when it provably came from a Cloudflare edge
     with the gate on; otherwise None (unknown: Razorpay only)."""

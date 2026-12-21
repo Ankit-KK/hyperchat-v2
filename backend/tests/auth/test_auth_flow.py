@@ -40,7 +40,7 @@ def test_login_sets_hardened_cookie_and_stores_only_hashes(app):
     assert "secure" in low and "httponly" in low and "samesite=lax" in low and "path=/" in low
     assert "domain=" not in low
     token = app.cookies.get("__Host-hc_session")
-    with _db() as conn:
+    with fixture_db() as conn:
         rows = conn.execute("SELECT token_hash, csrf_token_hash FROM public.sessions s JOIN public.users u "
                             "ON u.id = s.user_id WHERE u.email = %s", ("login" + DOMAIN,)).fetchall()
     assert rows == [(sha256_hex(token), sha256_hex(r.json()["csrf_token"]))]
@@ -70,7 +70,7 @@ def test_legacy_bcrypt_hash_logs_in_and_is_upgraded_to_argon2id(app):
     legacy = bcrypt.hashpw(PASSWORD.encode(), bcrypt.gensalt(rounds=4)).decode()
     _user("bcrypt" + DOMAIN, hashed=legacy)
     assert _login(app, "bcrypt" + DOMAIN).status_code == 200
-    with _db() as conn:
+    with fixture_db() as conn:
         stored = conn.execute("SELECT password_hash FROM public.users WHERE email = %s",
                               ("bcrypt" + DOMAIN,)).fetchone()[0]
     assert stored.startswith("$argon2id$")
@@ -80,7 +80,7 @@ def test_legacy_bcrypt_hash_logs_in_and_is_upgraded_to_argon2id(app):
 def test_account_without_password_or_disabled_cannot_log_in(app):
     _user("nopass" + DOMAIN, password=None)
     _user("disabled" + DOMAIN)
-    with _db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.users SET is_active = false WHERE email = %s", ("disabled" + DOMAIN,))
     assert _login(app, "nopass" + DOMAIN, "").status_code in (401, 422)
     assert _login(app, "nopass" + DOMAIN, "anything").status_code == 401
@@ -127,7 +127,7 @@ def test_logout_all_revokes_every_session(app):
 def test_expired_session_is_rejected(app):
     _user("expired" + DOMAIN)
     _login(app, "expired" + DOMAIN)
-    with _db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.sessions SET idle_expires_at = now() - interval '1 second' WHERE user_id = "
                      "(SELECT id FROM public.users WHERE email = %s)", ("expired" + DOMAIN,))
     assert app.get("/api/v1/auth/session").status_code == 401
@@ -153,7 +153,7 @@ def test_reset_is_single_use_revokes_sessions_and_never_logs_the_token(app):
     assert _login(signed_in, "reset" + DOMAIN).status_code == 200
     app.post("/api/v1/auth/password/forgot", json={"email": "reset" + DOMAIN})
     token = app.app_state.auth.sender.last_token()
-    with _db() as conn:
+    with fixture_db() as conn:
         stored = conn.execute("SELECT token_hash FROM public.password_reset_tokens t JOIN public.users u "
                               "ON u.id = t.user_id WHERE u.email = %s", ("reset" + DOMAIN,)).fetchone()[0]
     assert stored == sha256_hex(token) and stored != token
@@ -208,11 +208,11 @@ def test_reset_link_of_a_deactivated_account_is_refused(app):
     would otherwise work again once the account is reactivated)."""
     _user("disabled" + DOMAIN)
     link = _reset_link(app, "disabled" + DOMAIN)
-    with _db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.users SET is_active = false WHERE email = %s", ("disabled" + DOMAIN,))
     r = app.post("/api/v1/auth/password/reset", json={"token": link, "new_password": "Attacker-Pass-42"})
     assert r.status_code == 400
-    with _db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.users SET is_active = true WHERE email = %s", ("disabled" + DOMAIN,))
     assert _login(_new_client(app), "disabled" + DOMAIN, "Attacker-Pass-42").status_code == 401
     assert _login(_new_client(app), "disabled" + DOMAIN).status_code == 200  # the original password is untouched
@@ -231,7 +231,7 @@ def test_admin_deactivation_burns_reset_links_for_good(app):
     assert on.status_code == 200 and on.json()["user"]["is_active"] is True
     late = app.post("/api/v1/auth/password/reset", json={"token": link, "new_password": "Attacker-Pass-42"})
     assert late.status_code == 400
-    with _db() as conn:
+    with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.password_reset_tokens t JOIN public.users u ON u.id = t.user_id "
                             "WHERE u.email = %s AND t.used_at IS NULL", ("deact" + DOMAIN,)).fetchone()[0] == 0
     assert _login(_new_client(app), "deact" + DOMAIN, "Attacker-Pass-42").status_code == 401
@@ -420,7 +420,7 @@ def test_invite_for_a_deactivated_imported_account_is_refused_without_a_session(
                                 json={"token": token, "password": "Imported-Pass-42"})
     assert acc.status_code == 403 and acc.json() == {"error": "This account is disabled"}
     assert "set-cookie" not in acc.headers
-    with _db() as conn:
+    with fixture_db() as conn:
         hashed, active = conn.execute("SELECT password_hash, is_active FROM public.users WHERE id = %s",
                                       (uid,)).fetchone()
         unused = conn.execute("SELECT accepted_at IS NULL FROM public.user_invites WHERE token_hash = %s",
@@ -469,7 +469,7 @@ class _AcceptedThenTimeout(CaptureSender):
 
 def _invite_state(token):
     """(still unaccepted, revoked) of the invitation behind a link."""
-    with _db() as conn:
+    with fixture_db() as conn:
         return conn.execute("SELECT accepted_at IS NULL, revoked_at IS NOT NULL FROM public.user_invites "
                             "WHERE token_hash = %s", (sha256_hex(token),)).fetchone()
 
@@ -643,7 +643,7 @@ def test_google_links_existing_account_by_verified_email_then_by_subject(app):
     r = app.get("/api/v1/auth/google/callback", params={"code": "c1", "state": state}, follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == FRONT + "/dashboard/settings"
     assert app.get("/api/v1/auth/session").json()["user"]["id"] == uid
-    with _db() as conn:
+    with fixture_db() as conn:
         assert conn.execute("SELECT user_id::text FROM public.user_identities WHERE provider = 'google' "
                             "AND provider_subject = 'google-sub-1'").fetchone()[0] == uid
     # Second login: Google now reports a different email, but the subject is already linked.

@@ -54,7 +54,7 @@ def events(signup_id: str) -> list[tuple]:
 
 
 def invites(signup_id: str) -> list[tuple]:
-    with db() as conn:
+    with fixture_db() as conn:
         return conn.execute("SELECT id::text, token_hash, invited_by, revoked_at IS NOT NULL, email::text "
                             "FROM public.user_invites WHERE signup_id = %s ORDER BY created_at, id",
                             (signup_id,)).fetchall()
@@ -62,7 +62,8 @@ def invites(signup_id: str) -> list[tuple]:
 
 @pytest.fixture
 def repo(env) -> ApplicationRepository:
-    return ApplicationRepository(connection_factory(Settings()), connection_factory(Settings(), role="lifecycle"))
+    return ApplicationRepository(connection_factory(Settings()), connection_factory(Settings(), role="lifecycle"),
+                                 connection_factory(Settings(), role="auth"))
 
 
 @pytest.fixture

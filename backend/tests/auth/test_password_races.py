@@ -9,7 +9,7 @@ import pytest
 
 from app.auth.passwords import hash_password, verify_password
 from app.auth.tokens import new_hex_token, sha256_hex
-from tests.integration import DOMAIN, PASSWORD, db, make_user, requires_db
+from tests.integration import DOMAIN, PASSWORD, db, fixture_db, make_user, requires_db
 
 pytestmark = requires_db
 IP = "203.0.113.120"
@@ -17,7 +17,7 @@ WAIT = 10  # seconds: an upper bound for the events, never a sleep
 
 
 def stored_hash(email: str) -> str:
-    with db() as conn:
+    with fixture_db() as conn:
         return conn.execute("SELECT password_hash FROM public.users WHERE email = %s", (email,)).fetchone()[0]
 
 
@@ -117,7 +117,7 @@ def test_a_reset_waits_for_an_open_password_change_transaction_then_is_refused(a
 
     async def scenario():
         link = await reset_link(auth, user_id)
-        change = db()  # one open transaction, like AuthRepository.change_password before its commit
+        change = db("hyperchat_auth")  # one open transaction, like AuthRepository.change_password before its commit
         change.autocommit = False
         change.execute("UPDATE public.users SET password_hash = %s, password_changed_at = now() WHERE id = %s",
                        (owner_hash, user_id))
@@ -263,7 +263,7 @@ def test_a_sign_in_waits_for_an_open_reset_transaction_then_gets_no_session(auth
     reset_hash = hash_password("Reset-Pass-42")
 
     async def scenario():
-        reset = db()
+        reset = db("hyperchat_auth")
         reset.autocommit = False
         reset.execute("SELECT 1 FROM public.users WHERE id = %s FOR UPDATE", (user_id,))
         reset.execute("UPDATE public.users SET password_hash = %s WHERE id = %s", (reset_hash, user_id))

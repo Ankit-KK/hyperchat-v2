@@ -145,8 +145,8 @@ def test_banned_or_deleted_supabase_accounts_are_planned_for_deactivation_never_
 
 
 def test_an_admin_account_is_excluded_never_planned():
-    """Migration 0024 refuses the apply role (hyperchat_app) every write to an admin row: a planned admin would roll
-    the whole import back at cutover (admin_emails become admins in the ETL), so admins are counted and skipped."""
+    """The apply role (hyperchat_auth) may write an administrator's row, so the tool itself must not: admins
+    (admin_emails become admins in the ETL) are counted and skipped."""
     t = [x if x.legacy_id != IDS["e1"] else Target(x.id, x.legacy_id, x.email, x.email_norm, False, True)
          for x in _targets()]
     p = plan(_sources(), t)

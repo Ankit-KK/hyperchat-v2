@@ -381,9 +381,13 @@ def test_worker_wiring_bot_links_to_the_dashboard_and_auto_invites_to_the_auth_u
     from types import SimpleNamespace
 
     from app import worker
+    from app.jobs.queue import KINDS
+    from app.jobs.runner import Worker
 
     handlers = worker.build_handlers(settings(**LINKS), None, None)
     assert handlers["moderator_notify"].frontend_url == DASH
+    # the worker claims by the handlers' own kinds: the new transcription kind, never the one 0116 ended
+    assert set(Worker(None, handlers).handlers) == set(KINDS) - {"donation_audio"} and "voice_transcription" not in KINDS
     monkeypatch.setattr(worker, "sender_from_settings", lambda s: Recorder())
     ns = SimpleNamespace(auto_invite_enabled=True, email_backend="resend", email_categories=("onboarding",),
                          auth_link_url=AUTH, invite_ttl_days=7, auto_invite_poll_seconds=60,
