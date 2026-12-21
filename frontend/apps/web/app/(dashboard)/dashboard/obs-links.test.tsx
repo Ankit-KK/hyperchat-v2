@@ -146,6 +146,27 @@ describe("OBS links", () => {
     }
   });
 
+  it("shows the two player links first and keeps the overlays in their own section (FI-3)", async () => {
+    vi.stubGlobal("location", { origin: "https://dashboard.quicktestspace.site" });
+    answers.createObsToken = () => ok(links);
+    answers.obsTokens = () => ok({ tokens: [] });
+    render(<ObsLinksView creator={creator} />);
+    await screen.findByText("No OBS link yet.");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Make an OBS link" }));
+    });
+    const main = within(screen.getByRole("region", { name: "Main links" }));
+    expect(main.getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Copy browser source link",
+      "Copy media source link",
+    ]);
+    expect(main.getByText(/does not work in a Browser Source/)).toBeTruthy();
+    const extra = within(screen.getByRole("region", { name: "Optional overlays" }));
+    expect(extra.getAllByRole("button")).toHaveLength(3);
+    expect(document.body.textContent).not.toContain(SECRET); // still hidden until asked
+    vi.unstubAllGlobals();
+  });
+
   it("shows no overlay links on a host without an overlay twin", async () => {
     expect(overlayLinks(links.player_url)).toEqual([]); // jsdom's localhost
   });

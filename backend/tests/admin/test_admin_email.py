@@ -9,7 +9,18 @@ from app.admin.repository import AdminRepository, LastAdminError
 from app.auth.google import GoogleIdentity
 from app.cli import connection_factory
 from app.core.config import Settings
-from tests.integration import DOMAIN, ORIGIN, db, fixture_db, login, make_user, new_browser, requires_db, signed_in
+from tests.integration import (
+    DOMAIN,
+    ORIGIN,
+    acting_admin,
+    db,
+    fixture_db,
+    login,
+    make_user,
+    new_browser,
+    requires_db,
+    signed_in,
+)
 
 pytestmark = requires_db
 U = "/api/v1/admin/users"
@@ -197,10 +208,10 @@ def test_a_google_only_last_admin_keeps_a_way_in(strict_scratch_db, env):
                      "VALUES (%s, 'google', 'd11-sub-admin')", (google_admin,))
     repo = AdminRepository(connection_factory(Settings()), auth_factory=connection_factory(Settings(), "auth"))
     with pytest.raises(LastAdminError):
-        asyncio.run(repo.change_email(google_admin, NEW))
+        asyncio.run(repo.change_email(acting_admin(), google_admin, NEW))
     assert _row(google_admin) == ("d11-gadmin" + DOMAIN, False, 0, 0, 1)
     make_user("d11-second" + DOMAIN, role="admin")
-    result, user, counts = asyncio.run(repo.change_email(google_admin, NEW))
+    result, user, counts = asyncio.run(repo.change_email(acting_admin(), google_admin, NEW))
     assert (result, user["email"], counts["identities_removed"]) == ("ok", NEW, 1)
 
 
@@ -209,7 +220,7 @@ def test_two_users_racing_for_one_address_have_one_winner(env):
     repo = AdminRepository(connection_factory(Settings()), auth_factory=connection_factory(Settings(), "auth"))
 
     async def race():
-        return await asyncio.gather(*(repo.change_email(u, NEW) for u in users))
+        return await asyncio.gather(*(repo.change_email(acting_admin(), u, NEW) for u in users))
     results = [r for r, _, _ in asyncio.run(race())]
     assert sorted(results) == ["email_taken", "email_taken", "email_taken", "ok"]
     emails = sorted(_row(u)[0] for u in users)

@@ -2,7 +2,7 @@
 needs its own go.
 
 Revision ID: 0115
-Revises: 0114  (TEMPORARY down_revision 0099: 0100-0114 are not on main yet; the real parent is set once, at its turn)
+Revises: 0114
 
 0063's trigger kept revoked_at of a revoked session, but still let its idle expiry and last-seen time move (the creator
 sessions' trigger, 0024, does not). From here any UPDATE of a revoked session is refused, for every role and whatever
@@ -15,7 +15,7 @@ Only the body of agency_sessions_guard changes: same owner, no grant, no data. T
 from alembic import op
 
 revision = "0115"
-down_revision = "0099"  # TEMPORARY: 0114 at its turn (see above)
+down_revision = "0114"
 branch_labels = None
 depends_on = None
 
