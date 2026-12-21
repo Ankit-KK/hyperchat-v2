@@ -26,6 +26,7 @@ vi.mock("./applications", async (original) => ({
   ...(await original<typeof import("./applications")>()),
   Applications: () => <p>applications screen</p>,
 }));
+vi.mock("./alert-delivery-banner", () => ({ AlertDeliveryBanner: () => null }));
 vi.mock("./invites", () => ({ Invites: () => <p>invitations screen</p> }));
 const { AdminShell } = await import("./admin-shell");
 

@@ -98,6 +98,19 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
       agency after it (a `released` decision, or a reinstatement after `withheld`, gives restricted access back);
     - closed with no readable closure record.
 
+### Real or test (migration 0108; OBS-2)
+
+`POST /api/v1/admin/agencies/{id}/classification` `{classification: real|test, reason}` (step-up `agency.classify`
+`{classification}`), in any status and both ways. The passkey is required in every enforcement state, `draft` included
+(0082's rule): the route and the database both refuse without it. The history (`agency_classification_events`) is
+append-only and keeps the administrator, the approval and the reason.
+
+- An agency is **not classified** until an administrator marks it: no default, no backfill.
+- The public figures (`/api/v1/metrics/*`) leave out the creators of every agency not marked `real`. A refused
+  partnership excludes nobody; an ended one still does. Creators without an agency are always counted.
+- Nothing else reads it: affiliations, commission, accruals, invoices, holds and payouts are the same for all. Only
+  administrators see it, never the agency or its creators.
+
 ### Suspension, reinstatement and holds (migration 0080; OD-P4, OD-P5)
 
 | Route | Step-up | What it does |
@@ -514,6 +527,8 @@ path here sends money. Paying any agency still needs the owner's separate approv
     is linked to the voided one and carries a reason. That also covers a transfer the bank returned and a second real
     one (the reason says so).
   - A void is re-applied after a whole-database restore (docs/backup-recovery.md).
+- The admin invoice list gives each invoice `voided_payment` (`id`, `reference`, `method`, `paid_on`) or null: the
+  voided payment no later record corrected, whose `id` a correction names. The agency list does not have it.
 - `POST .../payment/correct` `{corrects_payment_id, correction_reason, paid_on, method, reference, note?}` (201; step-up
   `agency.invoice.payment.correct` on `agency-invoice:{id}` with `{method, reference, corrects}`, so a plain payment
   grant cannot be used) records a NEW payment that replaces the newest voided payment of the same invoice. It carries

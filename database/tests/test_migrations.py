@@ -103,6 +103,8 @@ EXPECTED_TABLES = {
     "agency_finance_switches",  # 0105 (G2 eligibility writer)
     "agency_invoice_payments", "agency_invoice_payment_voids",  # 0106 (agency payment records)
     "agency_invoice_payment_references",  # 0106 (derived: one row per reference ever recorded)
+    "alert_delivery_state",  # 0107 (ALERT-1)
+    "agency_classification_events",  # 0108 (OBS-2)
 }
 
 
@@ -984,7 +986,14 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_invoice_payments", "agency_invoice_payment_voids", "agency_invoice_payment_references",
                 "agency_invoice_payment_record(uuid,uuid,date,text,text,text,text)",
                 "agency_invoice_payment_correct(uuid,uuid,uuid,date,text,text,text,text,text)",
-                "agency_invoice_payment_void(uuid,uuid,text)", "agency_invoices_payable(timestamp with time zone)")
+                "agency_invoice_payment_void(uuid,uuid,text)", "agency_invoices_payable(timestamp with time zone)",
+                # 0107 (ALERT-1): the delivery role's EXECUTE on the batch pair, app and readonly on the counts;
+                # test_0107 pins the round trip
+                "system_alert_claim_batch()", "system_alert_batch_delivered(uuid[],text,text)", "alert_delivery_health()",
+                "system_alert_delivery_status(timestamp with time zone,jsonb)", "alert_next_attempt_at()",
+                "system_alert_channel_wait(double precision)",
+                # 0108 (OBS-2): app and readonly SELECT on the history, app's EXECUTE on the one writer
+                "agency_classification_events", "agency_classify(uuid,uuid,text,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7977,3 +7986,136 @@ def test_agency_payments_round_trip_restores_its_base(monkeypatch):
         assert _payments_state() == (True, True, 1)
     finally:
         command.upgrade(cfg, "head")
+
+
+# ── 0107, ALERT-1: alert delivery reliability ──
+_ALERT_FNS_0107 = ("system_alert_claim", "system_alert_delivered", "system_alert_rearm", "payment_launch_readiness")
+
+
+def _alert_functions_0107() -> dict:
+    with psycopg.connect(_libpq(DSN)) as conn:
+        return dict(conn.execute("SELECT proname, pg_get_functiondef(oid) || coalesce(proacl::text, '') FROM pg_proc WHERE "
+                                 "pronamespace = 'public'::regnamespace AND proname = ANY(%s)", (list(_ALERT_FNS_0107),)))
+
+
+def test_0107_never_resends_a_given_up_alert_and_its_downgrade_keeps_every_alert(monkeypatch):
+    """The upgrade ends only what 0054 had given up (Q-57: not sent again); what still waited is claimable. The
+    downgrade restores the four functions exactly, keeps every alert, gives what waits a fresh 0054 budget and never
+    sends what had ended. Head-agnostic."""
+    (path,) = (DATABASE / "migrations" / "versions").glob("0107_*.py")
+    before_rev = re.search(r'^down_revision = "(\w+)"', path.read_text(encoding="utf-8"), re.M).group(1)
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+
+    def alert(code: str, attempts: int, delivered: bool = False) -> None:
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.system_alerts (source, severity, message, context, notified_at) VALUES "
+                         "('migtest0107', 'critical', %s, jsonb_build_object('kind', 'job_failed', 'delivery_attempts', "
+                         "%s::int), CASE WHEN %s THEN now() END)", (code, attempts, delivered))
+
+    def alerts() -> dict:
+        with _owner() as conn:
+            return {r[0]: r[1:] for r in conn.execute(
+                "SELECT message, context ->> 'delivery_state', (context ->> 'delivery_attempts')::int, "
+                "notified_at IS NULL FROM public.system_alerts WHERE source = 'migtest0107'")}
+
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, before_rev)
+        before = _alert_functions_0107()
+        alert("given_up", 5)
+        alert("waiting", 3)
+        alert("sent", 5, delivered=True)
+        with _owner() as conn:  # abandoned by 0054's own function: five failed tries, and one refused (a 4xx)
+            for code, outcomes in (("tried_five", ["retryable"] * 5), ("refused_once", ["permanent"])):
+                alert(code, 0)
+                (aid,) = conn.execute("SELECT id FROM public.system_alerts WHERE source = 'migtest0107' AND message = %s",
+                                      (code,)).fetchone()
+                assert [conn.execute("SELECT public.system_alert_delivered(%s, %s, 'discord_not_found')",
+                                     (aid, o)).fetchone()[0] for o in outcomes][-1] == "given_up"
+        command.upgrade(cfg, "0107")
+        with _owner() as conn:  # 12-15 review: each abandoned critical alert is in the banner's count, by the one rule
+            health = conn.execute("SELECT public.alert_delivery_health()").fetchone()[0]
+            unsendable = "public.system_alert_delivery_status(notified_at, context) = 'manual_resolution_required'"
+            ours = conn.execute(f"SELECT count(*) FROM public.system_alerts WHERE source = 'migtest0107' AND {unsendable} "
+                                "AND severity = 'critical'").fetchone()[0]
+            everyone = conn.execute(f"SELECT count(*) FROM public.system_alerts WHERE notified_at IS NULL AND {unsendable} "
+                                    "AND severity = 'critical'").fetchone()[0]
+        assert ours == 3 and health["critical_unsendable"] == everyone >= 3
+        for code in ("tried_five", "refused_once"):
+            assert alerts()[code] == ("given_up_before_upgrade", 5, True), code
+        assert {k: v for k, v in alerts().items() if k in ("given_up", "waiting", "sent")} == {
+            "given_up": ("given_up_before_upgrade", 5, True), "waiting": (None, 3, True), "sent": (None, 5, False)}
+        assert all(v != before[k] for k, v in _alert_functions_0107().items())
+        with _owner() as conn:  # no row from the migration: the fresh-start data load refuses a target with rows
+            assert conn.execute("SELECT count(*) FROM public.alert_delivery_state").fetchone()[0] == 0
+        with _owner() as conn:  # what 0054 gave up comes back as an open item, never hidden
+            assert conn.execute("SELECT public.system_alert_delivery_status(notified_at, context) FROM "
+                                "public.system_alerts WHERE source = 'migtest0107' AND message = 'given_up'"
+                                ).fetchone()[0] == "manual_resolution_required"
+        alert("many_tries", 40)  # 0107 has no budget per alert
+        command.downgrade(cfg, before_rev)
+        assert {k: v for k, v in alerts().items() if k not in ("tried_five", "refused_once")} == {
+            "given_up": ("given_up_before_upgrade", 5, True), "waiting": (None, 0, True),
+            "sent": (None, 5, False), "many_tries": (None, 0, True)}
+        with _owner() as conn:  # the count the fresh budget replaced is kept
+            assert conn.execute("SELECT context -> 'delivery_history' -> 0 ->> 'delivery_attempts' FROM "
+                                "public.system_alerts WHERE source = 'migtest0107' AND message = 'many_tries'"
+                                ).fetchone()[0] == "40"
+        assert _alert_functions_0107() == before
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.system_alerts WHERE source = 'migtest0107'")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_0108_classifies_no_agency_by_itself_and_its_downgrade_refuses_while_a_classification_exists(monkeypatch):
+    """No default and no backfill: an agency from before stays unclassified. The downgrade refuses, changing nothing,
+    while an event exists; without one it leaves 0107's schema. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0108").down_revision
+
+    def state() -> tuple:
+        with _owner() as conn:
+            return (conn.execute("SELECT to_regclass('public.agency_classification_events')::text, "
+                                 "to_regproc('public.agency_classify')::text, (SELECT count(*) FROM "
+                                 "information_schema.columns WHERE table_name = 'agencies' AND column_name = "
+                                 "'classification')").fetchone(),
+                    "agency.classify" in conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname "
+                                                      "= 'stepup_challenges_action_check'").fetchone()[0])
+    gid = uid = None
+    try:
+        command.downgrade(cfg, base)
+        assert state() == ((None, None, 0), False)
+        with _owner() as conn:
+            gid = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Migtest 0108', 'IN') "
+                               "RETURNING id").fetchone()[0]
+            uid = conn.execute("INSERT INTO public.users (email, role) VALUES ('migtest108@example.invalid', 'admin') "
+                               "RETURNING id").fetchone()[0]
+        command.upgrade(cfg, "0108")
+        there = state()
+        assert there == (("agency_classification_events", "agency_classify", 1), True)
+        with _owner() as conn:
+            assert conn.execute("SELECT classification FROM public.agencies WHERE id = %s", (gid,)).fetchone()[0] is None
+            assert conn.execute("SELECT public.agency_classify(%s, %s, 'test', 'migration test')",
+                                (gid, uid)).fetchone()[0] == "step_up_required"  # draft, and no passkey: refused
+            conn.execute("INSERT INTO public.agency_classification_events (agency_id, classification, actor_user_id, "
+                         "grant_id, reason) VALUES (%s, 'test', %s, gen_random_uuid(), 'migration test')", (gid, uid))
+        with pytest.raises(Exception, match="downgrade of 0108 stopped"):
+            command.downgrade(cfg, base)
+        assert state() == there
+    finally:
+        command.upgrade(cfg, "0108")
+        with _owner() as conn:
+            conn.execute("ALTER TABLE public.agency_classification_events DISABLE TRIGGER "
+                         "agency_classification_events_append_only")
+            conn.execute("DELETE FROM public.agency_classification_events WHERE agency_id = %s", (gid,))
+            conn.execute("ALTER TABLE public.agency_classification_events ENABLE TRIGGER "
+                         "agency_classification_events_append_only")
+            conn.execute("DELETE FROM public.agencies WHERE id = %s", (gid,))
+            conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD

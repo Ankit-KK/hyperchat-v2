@@ -230,6 +230,14 @@ const page = (offset: number, more: Record<string, string> = {}) => ({
 });
 
 export const creators = {
+  /** Step-up creator.fee_rate.set, asked for even while enforcement is draft. Prospective only. */
+  setFeeRate: async (id: string, body: import("./fee").FeeBody, grant: string | null) =>
+    cast<{ rate_id: number; streamer_id: string; fee_bp: number; effective_from: string | null }>(
+      await adminApi.post("/api/v1/admin/ledger/creators/{streamer_id}/fee-rates", body, {
+        params: { streamer_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
   list: async (q: string, status: string, offset: number) =>
     cast<{ total: number; creators: Creator[] }>(
       await adminApi.get(
@@ -555,6 +563,35 @@ export type SystemAlert = {
   context: Record<string, unknown> | null;
   created_at: string;
   notified_at: string | null;
+  delivery: DeliveryStatus;
+};
+/** Where the Discord message of an alert stands, decided by the database (migration 0107); never recomputed here. */
+export type DeliveryStatus = {
+  status:
+    "pending_delivery" | "scheduled_retry" | "delivered" | "manual_resolution_required" | "manually_resolved";
+  attempts: number;
+  next_attempt_at: string | null;
+  last_error: string | null;
+  ended_because: string | null;
+  resolved_at: string | null;
+  resolved_by: string | null;
+  resolved_reason: string | null;
+};
+/** Counts and times only (GET /api/v1/admin/alert-delivery). */
+export type AlertDelivery = {
+  failing_since: string | null;
+  last_error: string | null;
+  last_success_at: string | null;
+  last_active_at: string | null;
+  waiting: number;
+  waiting_critical: number;
+  oldest_waiting_at: string | null;
+  needs_manual_resolution: number;
+  expired: number;
+  given_up_before_upgrade: number;
+  acknowledged: number;
+  /** Every critical alert nothing will send any more and nobody resolved (also one 0054 gave up on). */
+  critical_unsendable: number;
 };
 export type Capture = {
   id: string;
@@ -642,6 +679,7 @@ export const ops = {
         query: { limit: "50", offset: String(offset), ...(kind ? { kind } : {}) },
       }),
     ),
+  alertDelivery: async () => cast<AlertDelivery>(await adminApi.get("/api/v1/admin/alert-delivery")),
   audit: async (f: AuditFilters, offset: number) =>
     cast<{ events: AuditEvent[]; total: number }>(
       await adminApi.get("/api/v1/admin/audit", {
@@ -723,6 +761,7 @@ export type Agency = {
   name: string;
   country_code: string;
   status: string; // active, suspended, closed
+  classification: "real" | "test" | null; // null: nobody marked it yet; public statistics count only "real"
   created_at: string;
   contact_email: string;
   owner_account_id: string | null;
@@ -766,6 +805,56 @@ export type CommissionRates = {
 export type CloseCause = "agency_request" | "admin_decision" | "for_cause";
 export type EndCause = CloseCause | "creator_request";
 const agencyId = (id: string) => ({ params: { agency_id: id } });
+
+/** 0080/0081: suspension and the margins of one agency. Admin only. */
+export type MarginWarning = {
+  agency_id?: string; // on the all-agencies list
+  affiliation_id: string;
+  warning: string;
+  rate_bp: number | null;
+  fee_bp: number | null;
+  cost_bp: number | null;
+  margin_bp: number | null;
+};
+export type AgencyMarginRow = {
+  affiliation_id: string;
+  currency: string;
+  donations: number;
+  cost_unknown: number;
+  gross_minor: number;
+  platform_minor: number;
+  commission_minor: number;
+  commission_held_minor: number;
+  cost_minor: number;
+  margin_minor: number;
+};
+const agencyPath = (id: string) => ({ params: { agency_id: id } });
+export const agencyDetail = {
+  suspend: async (id: string, body: { cause: string; note: string }, grant: string | null) =>
+    cast<{ agency: Agency }>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/suspend", body as never, {
+        ...agencyPath(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  reinstate: async (id: string, body: { note: string }, grant: string | null) =>
+    cast<{ agency: Agency }>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/reinstate", body, {
+        ...agencyPath(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  margins: async (id: string) =>
+    cast<{
+      partnerships: AgencyMarginRow[];
+      warnings: MarginWarning[];
+      summary: { inr_total: { net_margin_paise: number; loss_paise: number } };
+    }>(await adminApi.get("/api/v1/admin/agencies/{agency_id}/margins", agencyPath(id))),
+  warnings: async () =>
+    cast<{ warnings: MarginWarning[] }>(
+      await adminApi.get("/api/v1/admin/agency-affiliations/margin-warnings"),
+    ),
+};
 
 export const partners = {
   keys: async () => cast<{ keys: PartnerKey[] }>(await adminApi.get("/api/v1/admin/partner-keys")),
@@ -830,6 +919,17 @@ export const partners = {
   close: async (id: string, body: { cause: CloseCause; note: string }, grant: string | null) =>
     cast<{ agency: Agency }>(
       await adminApi.post("/api/v1/admin/agencies/{agency_id}/close", body, {
+        ...agencyId(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  classify: async (
+    id: string,
+    body: { classification: "real" | "test"; reason: string },
+    grant: string | null,
+  ) =>
+    cast<{ agency: Agency }>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/classification", body, {
         ...agencyId(id),
         init: grantHeaders(grant),
       }),

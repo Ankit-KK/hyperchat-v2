@@ -20,7 +20,7 @@ Operations, "Audit log". It only reads, over history tables that already exist (
 | `applications` | `application_events` |
 | `kyc` | `kyc_enforcement_events`; `kyc_events`, only administrator refreshes; `kyc_payout_holds`, only those an administrator cleared |
 | `moderation` | `moderation_actions` |
-| `agencies` | `agency_application_events`, `agency_status_events`, `agency_affiliation_events`, `agency_invoice_events`, `agency_invoice_thresholds`, `agency_commission_rates`, `agency_for_cause_holds`, `agency_for_cause_decisions`, `agency_commission_loss_approvals`, `agency_commission_hold_lifts`, `agency_margin_cost_inputs` |
+| `agencies` | `agency_application_events`, `agency_status_events`, `agency_classification_events`, `agency_affiliation_events`, `agency_invoice_events`, `agency_invoice_thresholds`, `agency_commission_rates`, `agency_for_cause_holds`, `agency_for_cause_decisions`, `agency_commission_loss_approvals`, `agency_commission_hold_lifts`, `agency_margin_cost_inputs` |
 | `payments` | `payment_accounting_events`; `system_alerts`, only resolved captures |
 
 ## What it does not show

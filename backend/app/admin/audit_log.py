@@ -57,6 +57,9 @@ _ARMS = (
     _arm("agencies", "agency_status_events", action="'agency_' || t.action", subject="agency",
          subject_id="t.agency_id", actor_id="t.actor_user_id", agency="t.agency_id", before="t.previous_status",
          note=_HAS_NOTE),
+    _arm("agencies", "agency_classification_events", action="'agency_classified'", subject="agency",  # 0108
+         subject_id="t.agency_id", actor_id="t.actor_user_id", agency="t.agency_id", before="t.previous",
+         after="t.classification", note="t.reason IS NOT NULL"),
     _arm("agencies", "agency_affiliation_events", action="'affiliation_' || t.action", subject="affiliation",
          subject_id="t.affiliation_id", actor_id="t.actor_user_id", agency="f.agency_id", join=_AFFILIATION,
          actor="WHEN t.action = 'created' THEN 'automatic'",  # its note is the identity check's verdict: not shown

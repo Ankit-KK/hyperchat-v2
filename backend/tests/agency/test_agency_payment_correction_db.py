@@ -7,12 +7,13 @@ approval is bound to the correction. Voiding and correcting only record what an 
 Country rows, switch records, verifications and accruals are written TEST-ONLY, as the owner."""
 
 import threading
+from datetime import date
 
 import psycopg
 import pytest
 
 from tests.agency.test_agency_commission_rates_db import admin_id
-from tests.agency.test_agency_invoicing_db import ADMIN_INV, balance, store  # noqa: F401 (store: the fixture)
+from tests.agency.test_agency_invoicing_db import ADMIN_INV, AGENCY, INV, balance, store  # noqa: F401 (store: fixture)
 from tests.agency.test_agency_payments_db import _forget_switches, approved, enabled, pay, void  # noqa: F401
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (portal: the fixture `enabled` needs)
 from tests.integration import db, fixture_db, requires_db
@@ -26,7 +27,6 @@ CORRECT_SQL = ("SELECT o_result, o_payment_id::text FROM public.agency_invoice_p
 
 def correct(a, h, invoice: str, corrects: str, reference: str = "UTR0001", reason: str = "wrong date entered",
             method: str = "bank_transfer"):
-    from datetime import date
     return a.post(f"{ADMIN_INV}/{invoice}/payment/correct", headers=h, json={
         "corrects_payment_id": corrects, "correction_reason": reason, "paid_on": date.today().isoformat(),
         "method": method, "reference": reference})
@@ -40,6 +40,12 @@ def paid_and_voided(a, h, invoice: str, reference: str = "UTR0001") -> str:
     r = void(a, h, invoice)
     assert r.status_code == 200 and r.json()["payment_id"] == paid, r.text
     return paid
+
+
+def listed(a, invoice: str) -> dict:
+    r = a.get(f"{ADMIN_INV}?state=all&limit=200")
+    assert r.status_code == 200, r.text
+    return next(x for x in r.json()["invoices"] if x["id"] == invoice)
 
 
 def rows(invoice: str) -> list[tuple]:
@@ -84,6 +90,26 @@ def test_a_correction_is_a_new_linked_record_and_the_old_ones_never_change(enabl
     assert balance(b)["paid_minor"] == 3000
     assert claims(invoice) == [("UTR0001", voided, new)]  # bound to the invoice, live on the replacement
     assert correct(a, h, invoice, voided).json()["code"] == "invalid_state"  # it is paid again: nothing to correct
+
+
+def test_the_admin_list_names_the_voided_payment_a_correction_must_use(enabled, store):  # noqa: F811
+    b, _, _, invoice, a, h = approved(enabled, "apc-list", "XW")
+    assert listed(a, invoice)["voided_payment"] is None  # never paid
+    first = paid_and_voided(a, h, invoice)
+    got = listed(a, invoice)
+    assert got["payment"] is None and got["voided_payment"] == {
+        "id": first, "reference": "UTR0001", "method": "bank_transfer", "paid_on": date.today().isoformat()}
+    agency_list = b.get(INV, headers=AGENCY).json()["invoices"]
+    assert all("voided_payment" not in x for x in agency_list)  # admin only
+    second = correct(a, h, invoice, got["voided_payment"]["id"]).json()["payment_id"]
+    assert listed(a, invoice)["voided_payment"] is None  # corrected
+    assert void(a, h, invoice).json()["payment_id"] == second  # corrected, then voided again
+    assert listed(a, invoice)["voided_payment"]["id"] == second  # never the replaced first one
+    third = correct(a, h, invoice, second, reference="UTR-THIRD").json()["payment_id"]
+    assert void(a, h, invoice).json()["payment_id"] == third
+    assert listed(a, invoice)["voided_payment"]["id"] == third
+    assert correct(a, h, invoice, third, reference="UTR-THIRD").status_code == 201
+    assert listed(a, invoice)["voided_payment"] is None
 
 
 def test_repeated_corrections_chain_and_each_voided_record_has_one_replacement(enabled, store):  # noqa: F811
@@ -190,6 +216,7 @@ def test_a_correction_must_name_the_newest_voided_payment(enabled, store):  # no
     r = correct(a, h, invoice, older, "UTR-OLD")
     assert (r.status_code, r.json()["code"]) == (409, "correction_not_latest"), r.text
     assert len(rows(invoice)) == 2
+    assert listed(a, invoice)["voided_payment"]["id"] == newest  # two unreplaced: the list names the newest
     assert correct(a, h, invoice, newest, "UTR-NEWEST").status_code == 201
 
 
