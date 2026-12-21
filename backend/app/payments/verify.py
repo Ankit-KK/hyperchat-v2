@@ -2806,7 +2806,8 @@ HEAD_DELTAS = {
                              "object, role or grant on one changes"),
     "0118": no_payment_delta("creator sign-in data only through hyperchat_auth (row 20.7, Q-16): narrower rights on the "
                              "six sign-in tables, streamers_owner_guard (invoker, no EXECUTE) on streamers (not a "
-                             "TRIGGER_REL), four grants for hyperchat_auth's owner transfer and application invitation; "
+                             "TRIGGER_REL), hyperchat_auth's grants for the owner transfer, the application invitation "
+                             "and the import ledger, two definer functions that purge expired links; "
                              "no payment object, role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order

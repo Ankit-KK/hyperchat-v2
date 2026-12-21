@@ -486,7 +486,7 @@ def test_the_sign_in_columns_are_migration_0118s():
 
 
 @requires_db
-def test_the_invariants_notice_one_sign_in_column_granted_back(env):
+def test_the_invariants_notice_one_sign_in_column_granted_back_or_lost(env):
     """0118: the protected-objects file holds table privileges; a single column would be invisible in it."""
     from tests.integration import fixture_db
     with fixture_db() as conn:
@@ -498,13 +498,16 @@ def test_the_invariants_notice_one_sign_in_column_granted_back(env):
         try:
             assert restore_check.invariants(conn, bset, version)["runtime_role_privilege_leaks"] == []
             for grant, leak in (
-                    ("SELECT (password_hash) ON public.users TO hyperchat_app", "hyperchat_app SELECT users.password_hash"),
-                    ("UPDATE (password_hash) ON public.users TO hyperchat_worker",
+                    ("GRANT SELECT (password_hash) ON public.users TO hyperchat_app",
+                     "hyperchat_app SELECT users.password_hash"),
+                    ("GRANT UPDATE (password_hash) ON public.users TO hyperchat_worker",
                      "hyperchat_worker UPDATE users.password_hash"),
-                    ("SELECT (token_hash) ON public.user_invites TO hyperchat_readonly",
-                     "hyperchat_readonly SELECT user_invites.token_hash")):
+                    ("GRANT SELECT (token_hash) ON public.user_invites TO hyperchat_readonly",
+                     "hyperchat_readonly SELECT user_invites.token_hash"),
+                    ("REVOKE SELECT (created_at) ON public.sessions FROM hyperchat_app",
+                     "missing: hyperchat_app SELECT sessions.created_at")):
                 conn.execute("SAVEPOINT s")
-                conn.execute("GRANT " + grant)
+                conn.execute(grant)
                 broken = restore_check.invariants(conn, bset, version)
                 assert broken["ok"] is False and broken["runtime_role_privilege_leaks"] == [leak]
                 conn.execute("ROLLBACK TO SAVEPOINT s")

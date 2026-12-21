@@ -41,8 +41,8 @@ _ROLES = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_ROLES)
 EVERYONE = _ROLES.everyone()
 
-APP, WORKER, READONLY, AUTH, STEPUP = ("hyperchat_app", "hyperchat_worker", "hyperchat_readonly", "hyperchat_auth",
-                                       "hyperchat_stepup")
+APP, WORKER = _ROLES.DEFAULT_DML
+READONLY, AUTH, STEPUP = "hyperchat_readonly", "hyperchat_auth", "hyperchat_stepup"
 TABLES = ("users", "sessions", "user_identities", "password_reset_tokens", "user_invites", "user_email_tokens")
 _INVITE = ("id", "email", "role", "streamer_id", "invited_by", "expires_at", "accepted_at", "accepted_user_id",
            "revoked_at", "created_at", "signup_id")  # not token_hash

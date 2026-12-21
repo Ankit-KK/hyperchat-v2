@@ -122,17 +122,22 @@ def privilege_leaks(conn: psycopg.Connection, version: str, roles: set[str]) -> 
 
 def sign_in_column_leaks(conn: psycopg.Connection, version: str, roles: set[str]) -> list[str]:
     """'<role> <PRIVILEGE> <table>.<column>' for every column of a sign-in table a runtime role other than
-    hyperchat_auth may use beyond SIGN_IN_COLUMNS. A whole-table grant is privilege_leaks' finding, not repeated here."""
+    hyperchat_auth may use beyond SIGN_IN_COLUMNS, and 'missing: ...' for one it lost: nobody could stay signed in.
+    A whole-table grant is privilege_leaks' finding, not repeated here."""
     if version < SIGN_IN_FROM:
         return []
-    return sorted(f"{r} {p} {t}.{c}" for r, p, t, c in conn.execute("""
-        SELECT r.rolname, v.priv, c.relname, a.attname FROM pg_catalog.pg_class c
+    held = {(r, p, t, c): whole for r, p, t, c, whole in conn.execute("""
+        SELECT r.rolname, v.priv, c.relname, a.attname, has_table_privilege(r.oid, c.oid, v.priv)
+        FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
         CROSS JOIN pg_catalog.pg_roles r CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE']) v(priv)
         WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY(%s) AND r.rolname = ANY(%s)
-          AND has_column_privilege(r.oid, c.oid, a.attnum, v.priv) AND NOT has_table_privilege(r.oid, c.oid, v.priv)""",
-        (list(SIGN_IN_TABLES), sorted(roles - {"hyperchat_auth"})))
-        if c not in SIGN_IN_COLUMNS.get((r, p, t), "").split())
+          AND has_column_privilege(r.oid, c.oid, a.attnum, v.priv)""",
+        (list(SIGN_IN_TABLES), sorted(roles - {"hyperchat_auth"})))}
+    expected = {(r, p, t, c) for (r, p, t), columns in SIGN_IN_COLUMNS.items() if r in roles for c in columns.split()}
+    return sorted([f"{r} {p} {t}.{c}" for (r, p, t, c), whole in held.items()
+                   if not whole and (r, p, t, c) not in expected]
+                  + [f"missing: {r} {p} {t}.{c}" for r, p, t, c in expected - held.keys()])
 
 
 def unknown_objects(conn: psycopg.Connection) -> list[str]:
