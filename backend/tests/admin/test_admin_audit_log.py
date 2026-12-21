@@ -149,6 +149,8 @@ ROWS = [
                                   sessions_revoked=0), ("agency_closed", "account", True)),
     ("agency_classification_events", dict(agency_id=AGENCY, classification="test", actor_user_id=ACTOR, grant_id=X,
                                           reason=PII), ("agency_classified", "account", True)),
+    ("agency_payee_verifications", dict(agency_id=AGENCY, action="revoked", evidence=f'{{"x": "{PII}"}}', reason=PII,
+                                        verified_by=ACTOR), ("payee_revoked", "account", True)),
     ("agency_affiliation_events", dict(affiliation_id=AFFILIATION, action="created", note=PII),
      ("affiliation_created", "automatic", False)),
     ("agency_invoice_events", dict(id=1, invoice_id=INVOICE, action="submitted", to_state="submitted",
@@ -210,7 +212,8 @@ def every_table(monkeypatch):
                     await conn.execute(f"INSERT INTO audit_fixture.{table} (id, agency_id) VALUES (%s, %s)",
                                        (key, AGENCY))
                 for n, (table, cols, _) in enumerate(ROWS):
-                    cols = {**cols, "created_at": NOW + timedelta(minutes=n)} if table != "kyc_payout_holds" else cols
+                    at = "verified_at" if table == "agency_payee_verifications" else "created_at"
+                    cols = {**cols, at: NOW + timedelta(minutes=n)} if table != "kyc_payout_holds" else cols
                     await conn.execute(f"INSERT INTO audit_fixture.{table} ({', '.join(cols)}) "
                                        f"VALUES ({', '.join(['%s'] * len(cols))})", list(cols.values()))
 
@@ -251,8 +254,8 @@ def test_every_table_shows_its_events_and_never_a_name_a_note_or_a_payment_id(ev
 
 def test_an_agency_id_finds_everything_recorded_under_the_agency(every_table):
     events, total = every_table(subject=AGENCY)
-    assert total == 12 and {e["subject_type"] for e in events} == {"agency", "affiliation", "invoice"}
+    assert total == 13 and {e["subject_type"] for e in events} == {"agency", "affiliation", "invoice"}
     assert every_table(subject=AFFILIATION)[1] == 3
     assert every_table(actor=ACTOR, area="kyc")[1] == 2
     # over every area: another alert kind's malformed actor must not fail the list
-    assert every_table(actor=ACTOR)[1] == 15
+    assert every_table(actor=ACTOR)[1] == 16
