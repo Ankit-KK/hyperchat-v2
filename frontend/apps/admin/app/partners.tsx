@@ -19,6 +19,7 @@ import {
 } from "../lib/admin";
 import { sha256Hex } from "../lib/canonical";
 import { when } from "./applications";
+import { AgencyMargins, AgencyStatus, MarginWarnings } from "./agency-detail";
 import { SecretLink, useGuard } from "./approval";
 import { useRun } from "./kyc";
 import { Pager, useList } from "./paging";
@@ -372,6 +373,8 @@ const CLOSE_CAUSES: [CloseCause, string][] = [
   ["for_cause", "For cause"],
 ];
 
+const CLASSIFIED = { real: "Real agency", test: "Test agency", none: "Not classified" };
+
 function Agencies({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: () => void }) {
   const [offset, setOffset] = useState(0);
   const { data, shownOffset, reread, retry } = useList(ctx, () => partners.agencies(offset), [], offset);
@@ -385,6 +388,7 @@ function Agencies({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: () =
     <section aria-label="Agencies" className="space-y-3 text-sm">
       {retry}
       {data && <Pager offset={shownOffset} count={data.agencies.length} onPage={setOffset} />}
+      <MarginWarnings ctx={ctx} names={new Map(data?.agencies.map((a) => [a.id, a.name]) ?? [])} />
       {current && (
         <AgencyPanel
           key={current.id}
@@ -403,7 +407,7 @@ function Agencies({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: () =
               <span>
                 <span className="font-medium">{a.name}</span>{" "}
                 <span className="text-muted-foreground">
-                  {a.country_code} · {a.status} ·{" "}
+                  {a.country_code} · {a.status} · {CLASSIFIED[a.classification ?? "none"]} ·{" "}
                   {a.owner_account_id ? "has an owner" : `owner invitation: ${a.owner_invite ?? "none"}`}
                 </span>
               </span>
@@ -438,7 +442,19 @@ function AgencyPanel({
 }) {
   const { busy, note, run } = useRun(ctx, onChanged);
   const [link, setLink] = useState<string | null>(null);
-  const ids = { cause: useId(), note: useId() };
+  const ids = { cause: useId(), note: useId(), reason: useId() };
+  const [reason, setReason] = useState("");
+  const classify = (classification: "real" | "test") =>
+    void run(
+      () =>
+        guard(
+          { action: "agency.classify", target: `agency:${a.id}` },
+          { classification },
+          (g) => partners.classify(a.id, { classification, reason: reason.trim() }, g),
+          { who, always: true },
+        ),
+      () => `Marked as a ${classification} agency.`,
+    );
   const [cause, setCause] = useState<CloseCause>("agency_request");
   const [text, setText] = useState("");
   const who = `the agency "${a.name}"`;
@@ -451,7 +467,7 @@ function AgencyPanel({
         </Button>
       </div>
       <p>
-        {a.status} · contact {a.contact_email}
+        {a.status} · {CLASSIFIED[a.classification ?? "none"]} · contact {a.contact_email}
         {a.owner_last_login_at ? ` · owner last signed in ${when(a.owner_last_login_at)}` : ""}
       </p>
       <Notice note={note} />
@@ -480,6 +496,27 @@ function AgencyPanel({
           {a.owner_invite === "pending" ? "Send the owner invitation again…" : "Invite the owner…"}
         </Button>
       )}
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={ids.reason}>Why it is real or a test (required)</Label>
+          <Input id={ids.reason} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+        </div>
+        {(["real", "test"] as const)
+          .filter((c) => c !== a.classification)
+          .map((c) => (
+            <Button
+              key={c}
+              size="sm"
+              variant="secondary"
+              disabled={busy || !reason.trim()}
+              onClick={() => classify(c)}
+            >
+              Mark as a {c} agency…
+            </Button>
+          ))}
+      </div>
+      <AgencyStatus agency={a} guard={guard} busy={busy} run={run} who={who} />
+      <AgencyMargins agencyId={a.id} ctx={ctx} />
       {a.status !== "closed" && (
         <form
           method="post"

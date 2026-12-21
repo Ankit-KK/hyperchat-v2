@@ -36,6 +36,9 @@ _ARMS = (
     _arm("creators", "creator_status_events", action="t.action", subject="creator", subject_id="t.streamer_id",
          actor_id="t.actor_user_id", actor=f"WHEN {_AUTO_ACTIVATED} THEN 'automatic'", before="t.from_status",
          after="t.to_status", note=f"(t.reason IS NOT NULL AND NOT {_AUTO_ACTIVATED})"),
+    _arm("creators", "creator_classification_events", action="'creator_classified'", subject="creator",  # 0110
+         subject_id="t.streamer_id", actor_id="t.actor_user_id", before="t.previous", after="t.classification",
+         note="t.reason IS NOT NULL"),
     # 0038 writes the note 'auto' on an automatic invitation; 0078 refuses an agency invitation by itself
     _arm("applications", "application_events", action="t.action", subject="application", subject_id="t.signup_id",
          actor_id="t.actor_user_id", note=f"({_HAS_NOTE} AND t.note <> 'auto')",
@@ -57,6 +60,9 @@ _ARMS = (
     _arm("agencies", "agency_status_events", action="'agency_' || t.action", subject="agency",
          subject_id="t.agency_id", actor_id="t.actor_user_id", agency="t.agency_id", before="t.previous_status",
          note=_HAS_NOTE),
+    _arm("agencies", "agency_classification_events", action="'agency_classified'", subject="agency",  # 0108
+         subject_id="t.agency_id", actor_id="t.actor_user_id", agency="t.agency_id", before="t.previous",
+         after="t.classification", note="t.reason IS NOT NULL"),
     _arm("agencies", "agency_affiliation_events", action="'affiliation_' || t.action", subject="affiliation",
          subject_id="t.affiliation_id", actor_id="t.actor_user_id", agency="f.agency_id", join=_AFFILIATION,
          actor="WHEN t.action = 'created' THEN 'automatic'",  # its note is the identity check's verdict: not shown

@@ -65,6 +65,8 @@ LAUNCH_DEFAULTS = {
                            {"min_amount": 500, "max_chars": 500}],
     "goal_is_active": False,
 }
+CREATOR_CLASSIFICATION = """(SELECT e.classification FROM public.creator_classification_events e
+    WHERE e.streamer_id = streamers.id ORDER BY e.id DESC LIMIT 1)"""  # 0110: real, test or NULL (not classified)
 _CREATOR_COLS = """id::text, streamer_slug AS slug, streamer_name AS name, status, razorpay_account, pusher_group,
     order_prefix, brand_color, text_approval_required, voice_approval_required, media_approval_required,
     user_id IS NOT NULL AS claimed, created_at"""
@@ -204,8 +206,9 @@ class AdminRepository:
         return "ok", row, {"previous_owner_id": owner, "sessions_revoked": revoked, "old_owner_unlinked": unlinked,
                            "active_obs_tokens": obs}
 
-    async def list_creators(self, *, query: str | None, status: str | None,
+    async def list_creators(self, *, query: str | None, status: str | None, classification: str | None = None,
                             limit: int, offset: int) -> tuple[list[dict], int]:
+        """`classification`: real, test or unclassified (0110; administrators only, so not in _CREATOR_COLS)."""
         where, params = ["true"], []
         if query:
             where.append("(streamer_slug ILIKE %s OR streamer_name ILIKE %s)")
@@ -213,13 +216,30 @@ class AdminRepository:
         if status:
             where.append("status = %s")
             params.append(status)
+        if classification:
+            where.append(f"COALESCE({CREATOR_CLASSIFICATION}, 'unclassified') = %s")
+            params.append(classification)
         cond = " AND ".join(where)
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(f"SELECT count(*) AS n FROM public.streamers WHERE {cond}", params)
             total = (await cur.fetchone())["n"]
-            await cur.execute(f"SELECT {_CREATOR_COLS} FROM public.streamers WHERE {cond} "
+            await cur.execute(f"SELECT {_CREATOR_COLS}, {CREATOR_CLASSIFICATION} AS classification "
+                              f"FROM public.streamers WHERE {cond} "
                               "ORDER BY streamer_slug LIMIT %s OFFSET %s", [*params, limit, offset])
             return await cur.fetchall(), total
+
+    async def classify_creators(self, creator_ids: list[str], actor_id: str, classification: str, reason: str,
+                                grant: Grant) -> str:
+        """public.creator_classify (migration 0110): "classified", or a refusal code with nothing changed and the
+        grant unspent."""
+        async with self._conn() as conn, conn.transaction() as tx, conn.cursor() as cur:
+            await consume(cur, grant)
+            await cur.execute("SELECT public.creator_classify(%s::uuid[], %s, %s, %s)",
+                              (creator_ids, actor_id, classification, reason))
+            result = (await cur.fetchone())[0]
+            if result != "classified":
+                raise psycopg.Rollback(tx)
+        return result
 
     async def list_donations(self, *, streamer_slug: str | None, limit: int,
                              after: tuple[datetime, str] | None) -> list[dict]:

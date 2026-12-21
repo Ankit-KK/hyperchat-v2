@@ -141,6 +141,15 @@ function SummaryOf({ ctx, streamer }: { ctx: Ctx; streamer: string }) {
               reason that applies is shown.
             </Alert>
           )}
+          {s.payout_gate.every((g) => !g.ok) && (
+            <Alert tone="info">
+              No payout batch can close now: the payout gate is closed for every provider (
+              {s.payout_gate
+                .map((g) => `${g.provider}: ${g.reasons.join(", ").replace(/_/g, " ")}`)
+                .join("; ")}
+              ).
+            </Alert>
+          )}
           {s.payout_blocks.length === 0 ? (
             <p>No payout block in force.</p>
           ) : (

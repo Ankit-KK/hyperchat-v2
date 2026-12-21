@@ -11,6 +11,9 @@ import {
   type AuditFilters,
   type Capture,
   type Ctx,
+  type DeliveryStatus,
+  type EmailDeliveries,
+  type EmailDelivery,
   type Job,
   type PaymentHealth,
   type Resolution,
@@ -20,33 +23,45 @@ import { plain } from "../lib/text";
 import { Retry, when } from "./applications";
 import { Ledger } from "./ledger";
 import { Pager, useList } from "./paging";
+import { RefundQueue } from "./refund-queue";
 import { useGuard } from "./approval";
 
 /**
  * Operations and payments (phase 5f): donations, jobs, alerts, payment health and integrity are read only. The one
  * change is recording how a captured payment without a donation was settled; it is always asked first and only
  * records (the refund itself is made by hand in the Razorpay dashboard: the API never refunds). Confirming a queued
- * refund is not offered: no route lists the refund queue (B5). Donor names and messages appear on screen only, never
+ * refund is the Refunds view (the queue list, B5/0089). Donor names and messages appear on screen only, never
  * in a URL, a log or browser storage; stored media addresses are private and never loaded.
  */
-type View = "donations" | "jobs" | "alerts" | "payments" | "ledger" | "audit";
+type View = "donations" | "jobs" | "alerts" | "emails" | "payments" | "refunds" | "ledger" | "audit";
 const money = (paise: number | null, currency: string | null) =>
   paise == null ? "" : `${(paise / 100).toFixed(2)} ${currency ?? ""}`.trim();
 
 export function Operations({ ctx }: { ctx: Ctx }) {
   const [view, setView] = useState<View>("donations");
+  const mail = useRead<EmailDeliveries>(ctx, () => ops.emails("", 0), []);
+  const missed = mail.data?.attention;
   return (
     <section aria-labelledby="ops-heading" className="space-y-4">
       <h2 id="ops-heading" className="text-lg font-semibold">
         Operations and payments
       </h2>
+      {mail.retry}
+      {missed && missed.failed + missed.expired + missed.unknown > 0 && (
+        <p className="text-sm">
+          Emails that need a look: {missed.failed} not accepted, {missed.expired} expired, {missed.unknown}{" "}
+          maybe delivered.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2" role="group" aria-label="Operations views">
         {(
           [
             ["donations", "Donations"],
             ["jobs", "Jobs"],
             ["alerts", "Alerts"],
+            ["emails", "Emails"],
             ["payments", "Payments"],
+            ["refunds", "Refunds"],
             ["ledger", "Ledger (shadow)"],
             ["audit", "Audit log"],
           ] as const
@@ -65,7 +80,9 @@ export function Operations({ ctx }: { ctx: Ctx }) {
       {view === "donations" && <Donations ctx={ctx} />}
       {view === "jobs" && <Jobs ctx={ctx} />}
       {view === "alerts" && <Alerts ctx={ctx} />}
+      {view === "emails" && <Emails ctx={ctx} />}
       {view === "payments" && <Payments ctx={ctx} />}
+      {view === "refunds" && <RefundQueue ctx={ctx} />}
       {view === "ledger" && <Ledger ctx={ctx} />}
       {view === "audit" && <Audit ctx={ctx} />}
     </section>
@@ -245,12 +262,26 @@ function Jobs({ ctx }: { ctx: Ctx }) {
   );
 }
 
-const MAX_DELIVERY_ATTEMPTS = 5; // backend app/alerts.py MAX_ATTEMPTS: then it is never sent again by itself
+const ENDED: Record<string, string> = {
+  needs_manual_resolution: "it failed for 7 days",
+  expired: "it failed for 7 days",
+  given_up_before_upgrade: "sending had stopped before the upgrade",
+};
 
-function deliveryText(a: SystemAlert) {
-  if (a.notified_at) return "sent to Discord";
-  if (Number(a.context?.delivery_attempts ?? 0) < MAX_DELIVERY_ATTEMPTS) return "not delivered yet";
-  return `not delivered: Discord sending stopped (${String(a.context?.delivery_error ?? "unknown")})`;
+/** The backend's delivery status in words. About the Discord message only, not the payment or job it reports. */
+function deliveryText(d: DeliveryStatus) {
+  switch (d.status) {
+    case "pending_delivery":
+      return "Discord: waiting to be sent";
+    case "scheduled_retry":
+      return `Discord: not delivered yet (${d.last_error ?? "unknown"}), next try ${when(d.next_attempt_at)}`;
+    case "delivered":
+      return "Discord: delivered";
+    case "manual_resolution_required":
+      return `Discord: not delivered, manual resolution required (${ENDED[d.ended_because ?? ""] ?? "it cannot be sent"})`;
+    case "manually_resolved":
+      return `Discord: not delivered, resolved by ${d.resolved_by} on ${when(d.resolved_at)}: ${d.resolved_reason}`;
+  }
 }
 
 function Alerts({ ctx }: { ctx: Ctx }) {
@@ -297,12 +328,71 @@ function Alerts({ ctx }: { ctx: Ctx }) {
               {contextText(a.context) && (
                 <span className="block text-muted-foreground">{contextText(a.context)}</span>
               )}
-              {` · ${deliveryText(a)}`}
+              <span className="block">{deliveryText(a.delivery)}</span>
             </li>
           ))}
         </ul>
       )}
       {data && <Pager offset={shownOffset} count={data.alerts.length} onPage={setOffset} />}
+    </section>
+  );
+}
+
+const EMAIL_KIND: Record<EmailDelivery["kind"], string> = {
+  creator_activated: "Creator activated",
+  application_received: "Partner application received",
+  application_decided: "Partner application decided",
+};
+const EMAIL_STATE: Record<EmailDelivery["state"], string> = {
+  failed: "Not accepted",
+  expired: "Expired, never sent",
+  unknown: "Maybe delivered",
+  waiting: "Waiting",
+  sending: "Being sent",
+  sent: "Sent",
+  superseded: "No longer true, not sent",
+};
+
+/** The stored emails, read only: there is no "send again". The address is on the creator's or application's page. */
+function Emails({ ctx }: { ctx: Ctx }) {
+  const id = useId();
+  const [state, setState] = useState("failed");
+  const [offset, setOffset] = useState(0);
+  const { data, shownOffset, retry } = useList<EmailDeliveries>(
+    ctx,
+    () => ops.emails(state, offset),
+    [state],
+    offset,
+  );
+  return (
+    <section aria-label="Emails" className="space-y-3">
+      <Select
+        id={id}
+        label="State"
+        value={state}
+        onChange={(v) => {
+          setState(v);
+          setOffset(0);
+        }}
+        options={[...Object.entries(EMAIL_STATE), ["", "Any"]]}
+      />
+      {retry}
+      {data && data.deliveries.length === 0 && <p className="text-muted-foreground">No emails here.</p>}
+      {data && data.deliveries.length > 0 && (
+        <ul className="divide-y divide-border rounded-md border border-border text-sm">
+          {data.deliveries.map((e) => (
+            <li key={e.id} className="px-3 py-2">
+              <span className="font-medium">{EMAIL_KIND[e.kind]}</span> · {e.slug ?? e.subject_id} ·{" "}
+              {EMAIL_STATE[e.state]} · {e.tries === 1 ? "1 try" : `${e.tries} tries`}
+              {e.reason && ` · ${words(e.reason)}`} · {when(e.as_of)}
+              {e.next_try_at && ` · next try ${when(e.next_try_at)}`}
+            </li>
+          ))}
+        </ul>
+      )}
+      {data && (
+        <Pager offset={shownOffset} count={data.deliveries.length} total={data.total} onPage={setOffset} />
+      )}
     </section>
   );
 }
@@ -507,8 +597,8 @@ function Payments({ ctx }: { ctx: Ctx }) {
             </h3>
             <p className="text-muted-foreground">
               Money Razorpay captured for an order HyperChat has no donation for. Refund it by hand in the
-              Razorpay dashboard, then record it here; recording never refunds anything. Confirming a queued
-              refund is not offered here: no route lists the refund queue.
+              Razorpay dashboard, then record it here; recording never refunds anything. Duplicate captures
+              waiting for a refund are in the Refunds view.
             </p>
             <ul className="space-y-3">
               {data.captured_without_donation.map((c) => (

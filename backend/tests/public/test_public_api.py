@@ -17,6 +17,7 @@ from tests.integration import (
     db,
     fixture_db,
     make_streamer,
+    mark_creators,
     make_user,
     requires_db,
     signed_in,
@@ -270,7 +271,10 @@ def test_metrics_aggregates_corrected_24h_and_cache(strict_scratch_db, env):
     b = streamer("authtest-m-b")
     streamer("authtest-m-pending", status="pending")
     streamer("authtest-m-rejected", status="rejected")
-    streamer("authtest-m-idle")
+    idle = streamer("authtest-m-idle")
+    unmarked = streamer("authtest-m-unmarked")        # not classified (0110): counted in no figure
+    donation(unmarked, 10)
+    mark_creators([a, b, idle], "real")
     old = datetime.now(UTC) - timedelta(hours=25)
     donation(a, 10)                                   # success + approved, recent
     donation(a, 20, moderation="approved", at=old)    # success + approved, older than 24 h

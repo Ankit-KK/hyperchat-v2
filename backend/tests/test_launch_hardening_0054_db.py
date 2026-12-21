@@ -27,7 +27,7 @@ from app.payments.razorpay import Payment, RazorpayAccount, RazorpayError
 from app.paymonitor import Monitor
 from app.realtime import outbox
 from app.storage.memory import InMemoryObjectStore
-from tests.integration import db, fixture_db, make_donation, make_streamer, requires_db
+from tests.integration import db, fixture_db, make_donation, make_streamer, requires_db, wipe_alerts
 from tests.jobs.test_jobs_db import factory
 
 pytestmark = requires_db
@@ -53,8 +53,8 @@ def clean(env):
 def quiet_alerts(env, strict_scratch_db):
     """system_alerts and the monitor's runs start empty (alert rows carry no synthetic marker)."""
     def wipe():
+        wipe_alerts()
         with fixture_db() as conn:
-            conn.execute("DELETE FROM public.system_alerts")
             conn.execute("DELETE FROM public.payment_monitor_runs")
     wipe()
     yield
@@ -552,6 +552,8 @@ def _critical(minutes_ago: int, attempts: int | None = None) -> str:
                "order_id": "order_RA54", "account": "primary"}
         if attempts is not None:
             ctx |= {"delivery_attempts": attempts, "delivery_error": "discord_forbidden"}
+        if attempts == 5:  # what 0107 made of an alert 0054 had given up
+            ctx["delivery_state"] = "given_up_before_upgrade"
         return conn.execute("INSERT INTO public.system_alerts (source, severity, message, context, created_at) "
                             "VALUES ('payments', 'critical', 'refund_required', %s, now() - make_interval(mins => %s)) "
                             "RETURNING id::text", (Jsonb(ctx), minutes_ago)).fetchone()[0]
@@ -591,7 +593,7 @@ def test_only_the_owner_re_arms_only_a_given_up_alert_audited_and_rate_limited(q
     with fixture_db() as conn:
         ctx = conn.execute("SELECT context FROM public.system_alerts WHERE id = %s", (given_up,)).fetchone()[0]
         assert ctx["delivery_attempts"] == 0 and ctx["rearmed_count"] == 1 and ctx["delivery_error"] == "discord_forbidden"
-        assert ctx["payment_id"].startswith("pay_RA54") and "delivery_attempted_at" not in ctx  # nothing else changed
+        assert ctx["payment_id"].startswith("pay_RA54") and not {"delivery_attempted_at", "delivery_state"} & set(ctx)  # nothing else changed
         assert conn.execute("SELECT source, severity, message, context FROM public.system_alerts WHERE id = %s",
                             (audit,)).fetchone() == (
             "alerts", "warning", "rearmed", {"kind": "alert_rearmed", "rearmed_alert_id": given_up,

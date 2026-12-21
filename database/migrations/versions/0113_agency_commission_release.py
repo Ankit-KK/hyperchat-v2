@@ -2,7 +2,7 @@
 (Q-68, Q-73; owner approval 2026-12-15 with additions). Draft: deployment needs its own go.
 
 Revision ID: 0113
-Revises: 0112  (TEMPORARY down_revision 0099: 0100-0112 are not on main yet; the real parent is set once, at its turn)
+Revises: 0112
 
 It lifts a hold and nothing else: no invoice, payout, settlement or ledger function is called and nothing is paid.
 Invoice approval, agency verification, refund evidence and the funds rules still decide later whether anything is paid.
@@ -38,7 +38,7 @@ import re
 from alembic import op
 
 revision = "0113"
-down_revision = "0099"  # TEMPORARY: 0112 at its turn (see above)
+down_revision = "0112"
 branch_labels = None
 depends_on = None
 HERE = pathlib.Path(__file__).resolve()

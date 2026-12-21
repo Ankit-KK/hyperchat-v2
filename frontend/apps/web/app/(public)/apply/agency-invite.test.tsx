@@ -170,11 +170,15 @@ describe("/apply from an agency link", () => {
     render(<ApplyForm agreements={TEXTS} />);
     await settle();
     fill();
-    fireEvent.click(screen.getByLabelText(/I have read and accept the creator agreement/));
+    const accept = () =>
+      screen.getByLabelText(/I have read and accept the creator agreement/) as HTMLInputElement;
+    const ticked = accept();
+    fireEvent.click(ticked);
     await send();
     await waitFor(() => expect(calls.map((c) => c.path)).toEqual([LOOKUP, SIGNUP, LOOKUP])); // fetched again, never resent
-    const box = screen.getByLabelText(/I have read and accept the creator agreement/) as HTMLInputElement;
-    expect(box.checked).toBe(false);
+    // the ticked box stays, disabled, until the fresh answer is hashed (crypto.subtle, a few turns after the call)
+    await waitFor(() => expect(accept()).not.toBe(ticked));
+    expect(accept().checked).toBe(false);
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Tsukii"); // typed answers kept
     await send(); // without the new acceptance: nothing more is sent
     expect(calls.filter((c) => c.path === SIGNUP)).toHaveLength(1);

@@ -56,21 +56,26 @@ ROUTES = {
     ("POST", "/api/v1/admin/agencies/{agency_id}/close"): "agency.close",
     ("POST", "/api/v1/admin/agencies/{agency_id}/suspend"): "agency.suspend",  # 0080
     ("POST", "/api/v1/admin/agencies/{agency_id}/reinstate"): "agency.reinstate",  # 0080
+    ("POST", "/api/v1/admin/agencies/{agency_id}/classification"): "agency.classify",  # 0108
+    ("POST", "/api/v1/admin/creators/classification"): "creator.classify",  # 0110
     ("POST", "/api/v1/admin/agencies/{agency_id}/held-commission/release"): "agency.commission.release",  # 0113
     ("POST", "/api/v1/admin/kyc/identity-matches/{case_id}/resolve"): "kyc.identity_match.resolve",  # 0082
     ("POST", "/api/v1/admin/ledger/settlements/import"): "ledger.settlement.import",  # 0094
     ("POST", "/api/v1/admin/ledger/settlements/sync"): "ledger.settlement.sync",  # 0099
+    ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates"): "creator.fee_rate.set",  # 0067
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "agency.invoice_threshold.set",  # 0074
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "agency.invoice.decide",  # 0074
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/approve"): "payout.batch.approve",  # 0090, shadow
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/reject"): "payout.batch.reject",
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/manifest"): "payout.manifest.export",
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/export"): "payout.batch.export",  # 0097, export only
+    ("POST", "/api/v1/admin/agencies/{agency_id}/verification"): "agency.verification.record",  # 0104
+    ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/activate"): "agency.affiliation.activate",  # 0104
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment"): "agency.invoice.pay",  # 0106
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/void"): "agency.invoice.payment.void",  # 0106
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/correct"): "agency.invoice.payment.correct",  # 0106
 }
-UNBOUND = {"mfa.credential.revoke": "passkeys are revoked by the operator only (S1); no API route revokes one yet",
-           "creator.fee_rate.set": "L-FEE-1 (0067): the shared ledger's database definer enforces the admin, "
-                                   "the step-up and the audit; the admin route is a later item (no rate is set before "
-                                   "the L-FEE-2 verification)"}
+UNBOUND = {"mfa.credential.revoke": "passkeys are revoked by the operator only (S1); no API route revokes one yet"}
 
 
 @dataclass(frozen=True)
