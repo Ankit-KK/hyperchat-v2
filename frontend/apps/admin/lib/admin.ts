@@ -1227,7 +1227,8 @@ export type LedgerKind =
   | "agency_commission_accrued"
   | "component_reversal"
   | "fx_settlement_adjustment"
-  | "fx_final_share";
+  | "fx_final_share"
+  | "fx_refund_difference";
 export type LedgerTotal = {
   entry_kind: string;
   component: string;

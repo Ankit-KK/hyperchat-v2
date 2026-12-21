@@ -17,6 +17,7 @@ export const KINDS: [LedgerKind | "", string][] = [
   ["component_reversal", "Reversal (refund or dispute)"],
   ["fx_settlement_adjustment", "Settlement FX adjustment"],
   ["fx_final_share", "Share at the final exchange rate"],
+  ["fx_refund_difference", "HyperChat's exchange difference on a refund"],
 ];
 
 /** The summary's balance is the ledger's, before anything below is applied: say so wherever it is shown. */
@@ -25,7 +26,7 @@ export const BALANCE_BASIS = "Ledger balance before payout blocks and exclusions
 export const EXCLUSIONS: Record<LedgerExclusion, string> = {
   account_missing: "the creator has no payout account",
   account_unverified: "the creator's payout account is not verified",
-  fx_unreconciled: "the creator has a foreign-currency donation whose rupee figure is not reconciled",
+  fx_unreconciled: "a foreign-currency donation of the creator does not match its settlement evidence",
   payout_gate_closed: "the payout gate of a provider the creator was paid through is closed",
   payout_block: "a payout block is in force for the creator",
 };

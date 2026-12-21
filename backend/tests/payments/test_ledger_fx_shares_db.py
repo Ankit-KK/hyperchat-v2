@@ -17,22 +17,28 @@ from tests.agency.test_agency_commission_accrual_db import accrue, seed_rate
 from tests.agency.test_agency_commission_rates_db import affiliation
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
 from tests.integration import db, fixture_db, requires_db
-from tests.payments.test_accounting_db import _creator
+from tests.payments.test_accounting_db import _creator, _evidence, _paid
 from tests.payments.test_ledger_db import ROLES, _check, _post, _refund, _set_rate
-from tests.payments.test_ledger_fx_settlement_db import (PROVISIONAL, _clean_fx, _record,  # noqa: F401
-                                                         _rzp_usd, _settle, _settled_line)
+from tests.payments.test_ledger_fx_settlement_db import (PROVISIONAL, _alerts, _clean_fx, _record,  # noqa: F401
+                                                         _rematch, _rzp_usd, _settle, _settled_line)
 from tests.payments.test_ledger_payout_db import _build, _now
-from tests.payments.test_ledger_settlement_db import _clean, importer  # noqa: F401 (fixtures)
+from tests.payments.test_ledger_settlement_db import _clean, _line, _ref, importer  # noqa: F401 (fixtures)
 from tests.payments.test_ledger_shadow_db import _run, _v1
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
 from tests.payments.test_payout_batches_db import _close, _earn, _lines, gate_open  # noqa: F401 (autouse fixture)
 from tests.payments.test_payout_batches_db import _creator as _payout_creator
+from tests.payments.test_payout_batches_db import _voided, policy  # noqa: F401 (policy: the fixture)
+from tests.payments.test_payout_fence_db import _dispute, _staged
+from tests.stepup.test_sec_a_f_db import api  # noqa: F401 (the fixture)
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 FINAL = "SELECT public.ledger_fx_shares_settle(%s)"
 WALK = "SELECT public.ledger_fx_shares_settle_pending(%s)"
-TABLES = ("ledger_fx_settlement_conflicts", "ledger_fx_share_settlements")
+TABLES = ("ledger_fx_refund_settlements", "ledger_fx_shares_switch", "ledger_fx_share_settlements")
+REFUND = "SELECT public.ledger_fx_refund_settle(%s)"
+GATED = "SELECT public.ledger_fx_shares_pending_gated(%s)"
+SWITCH = "SELECT public.ledger_set_fx_shares(%s, 'authtest-operator', 'authtest-reference', 'test only: switch')"
 GROSS = 10000  # 100.00 USD
 
 
@@ -263,7 +269,7 @@ def test_the_walker_follows_the_records_and_a_waiting_donation_holds_back_nobody
     assert _marker(waits) is None and _marker(first) and _marker(second)
 
 
-# ── agency commission (open owner question: both ways, stored rate, capped) ──────
+# ── agency commission (Q-134) ────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("gross", [891500, 889900])
 def test_commission_follows_the_final_share_and_a_later_refund_is_still_mirrored(importer, portal, gross):  # noqa: F811
@@ -301,6 +307,48 @@ def test_commission_follows_the_final_share_and_a_later_refund_is_still_mirrored
         _assert_clean(d)
 
 
+@pytest.mark.parametrize("ceiling, rate, expected_bp", [(500, 900, 500), (1100, 300, 300)])
+def test_commission_is_capped_by_the_recorded_ceiling_and_keeps_the_donations_own_rate(importer, portal, ceiling, rate, expected_bp):  # noqa: F811,E501
+    aff, sid = affiliation(portal, "fxceil-" + secrets.token_hex(3))
+    seed_rate(aff, rate, datetime.now(UTC) - timedelta(days=1))
+    (did, pid), (late, late_pid) = _rzp_usd(sid), _rzp_usd(sid)
+    assert accrue(did) == "on_hold" and _net(did)["commission"] == check.tds_share(PROVISIONAL, rate)
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.agency_commission_policy SET ceiling_bp = NULL")
+    try:
+        for p in (pid, late_pid):
+            _settled_line(importer, p, 891500)
+        assert _final(did) == "no_ceiling" and _marker(did) is None  # fail closed: still withheld, nothing moved
+        assert _net(did)["creator"] == _shares(PROVISIONAL)["creator"]
+        assert _final(late) == "final" and accrue(late) == "no_ceiling" and "commission" not in _net(late)
+        with fixture_db() as conn:
+            conn.execute("UPDATE public.agency_commission_policy SET ceiling_bp = %s", (ceiling,))
+        assert _final(did) == "final" and accrue(late) == "on_hold"
+        for d in (did, late):
+            assert _net(d)["commission"] == check.tds_share(891500, expected_bp)
+        with fixture_db() as conn:  # a later policy change does not reach a donation already final
+            conn.execute("UPDATE public.agency_commission_policy SET ceiling_bp = 1100")
+        refs: list = []
+        _refund(did, pid, 5000, refs, "USD")
+        assert (_post(did), accrue(did)) == ("reversed", "reversed")
+        assert _net(did)["commission"] == check.tds_share(_left(891500, 5000), expected_bp)
+        for d in (did, late):
+            _assert_clean(d)
+    finally:
+        with fixture_db() as conn:
+            conn.execute("UPDATE public.agency_commission_policy SET ceiling_bp = 1100")
+
+
+def test_a_zero_fee_creator_generates_no_commission_before_or_after_the_final_rate(importer, portal):  # noqa: F811
+    aff, sid = affiliation(portal, "fxzero-" + secrets.token_hex(3))
+    seed_rate(aff, 300, datetime.now(UTC) - timedelta(days=1))
+    _set_rate(sid, 0)
+    did, pid = _rzp_usd(sid)
+    assert accrue(did) == "zero_fee"
+    _settled_line(importer, pid, 891500)
+    assert _final(did) == "final" and accrue(did) == "zero_fee" and "commission" not in _net(did)
+
+
 # ── payouts ─────────────────────────────────────────────────────────────────────
 
 def test_only_the_unsettled_donation_is_withheld_and_a_later_difference_goes_to_the_next_payout(importer):  # noqa: F811
@@ -320,18 +368,266 @@ def test_only_the_unsettled_donation_is_withheld_and_a_later_difference_goes_to_
                             (instruction,)).fetchone()[0] == _shares(889900)["creator"]
 
 
-def test_evidence_that_changes_after_the_final_rate_withholds_the_donation_again(importer):  # noqa: F811
+def _blocks(sid: str) -> list[tuple]:
+    with fixture_db() as conn:
+        return conn.execute("SELECT scope, donation_id::text, reason, detail FROM "
+                            "public.payout_blocks_in_force(%s, now()) ORDER BY 1, 2, 3", (sid,)).fetchall()
+
+
+def _stage_block(batch: int) -> str | None:
+    """What approval, manifest, export and re-delivery all ask (0097)."""
+    with fixture_db() as conn:
+        return conn.execute("SELECT public.ledger_payout_batch_payment_block(%s)", (batch,)).fetchone()[0]
+
+
+@pytest.mark.parametrize("change", ["conflict", "withdrawn"])
+def test_changed_evidence_holds_the_whole_account_at_once_with_no_walker_and_releases_it(importer, change):  # noqa: F811
+    """Q-135: no job has to notice it first. The close, and every stage of a batch closed before, read it live."""
+    sid, _ = _payout_creator()
+    _earn(sid, 100)
+    did, pid = _rzp_usd(sid)
+    _settled_line(importer, pid, 891500)
+    assert _final(did) == "final" and _blocks(sid) == []
+    final = _shares(891500)["creator"]
+    before = _now()
+    assert _build(sid, before)[0] == "instructed"
+    _, batch = _close(before)
+    assert _lines(batch)[sid][:2] == (8900 + final, None) and _stage_block(batch) is None
+
+    if change == "conflict":
+        _settled_line(importer, pid, 891000)
+    else:
+        _rematch(did, "pending")
+    assert _blocks(sid) == [("creator", did, "fx_unreconciled", f"settlement evidence {change}")]
+    assert _stage_block(batch) == "payout_block"
+    assert _final(did) == ("refused_conflict" if change == "conflict" else "evidence_withdrawn")
+    assert _net(did) == _shares(891500)  # nothing is overwritten
+    _earn(sid, 200)
+    after = _now()
+    assert _build(sid, after)[0] == "instructed"
+    _, held = _close(after)
+    assert _lines(held)[sid][1] == "fx_unreconciled" and _voided(sid) == 1  # the other money waits too, and stays owed
+    if change == "withdrawn":  # the same evidence settles again: only then is the account released
+        _rematch(did, "settled")
+        assert _blocks(sid) == [] and _stage_block(batch) is None and _final(did) == "already_final"
+
+
+def test_two_settled_lines_that_disagree_before_any_record_hold_the_account(importer):  # noqa: F811
     sid = _creator()
     did, pid = _rzp_usd(sid)
     _settled_line(importer, pid, 891500)
-    assert _final(did) == "final"
-    final = _shares(891500)["creator"]
-    assert _payable(sid) == (final, 0)
     _settled_line(importer, pid, 891000)
-    with fixture_db() as conn:  # 0098's own walker notices it
-        assert conn.execute("SELECT public.ledger_fx_settle_pending(1000)").fetchone()[0].get("refused_conflict") == 1
-    assert _payable(sid) == (0, final) and _final(did) == "refused_conflict"
-    assert _net(did) == _shares(891500)  # nothing is overwritten
+    assert _blocks(sid) == [("creator", did, "fx_unreconciled", "settlement evidence conflict")]
+    assert _final(did) == "refused_evidence_conflict" and _marker(did) is None
+
+
+def test_no_share_becomes_final_on_evidence_that_was_withdrawn(importer):  # noqa: F811
+    sid = _creator()
+    did, pid = _rzp_usd(sid)
+    _settled_line(importer, pid, 891500)
+    assert _settle(did) == "settled"
+    _rematch(did, "pending")
+    assert _final(did) == "evidence_withdrawn" and _marker(did) is None and _net(did) == _shares(PROVISIONAL)
+    assert _blocks(sid)[0][2] == "fx_unreconciled"
+    _rematch(did, "settled")
+    assert _final(did) == "final" and _blocks(sid) == []
+
+
+@pytest.mark.parametrize("final", [False, True])
+def test_booked_shares_that_are_not_the_approved_split_hold_the_account(importer, final):  # noqa: F811
+    """A tampered or half-posted ledger row: the amount cannot be isolated, so the account is held."""
+    sid = _creator()
+    did, pid = _rzp_usd(sid)
+    if final:
+        _settled_line(importer, pid, 891500)
+        assert _final(did) == "final"
+    assert _blocks(sid) == []
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        conn.execute("ALTER TABLE public.ledger_entries DISABLE TRIGGER USER")
+        conn.execute("UPDATE public.ledger_entries SET amount_inr_paise = amount_inr_paise + 1 WHERE donation_id = %s "
+                     "AND entry_kind = 'creator_entitlement'", (did,))
+        rows = conn.execute("SELECT scope, reason, detail FROM public.payout_blocks_in_force(%s, now())",
+                            (sid,)).fetchall()
+    assert rows == [("creator", "fx_unreconciled", "the booked shares are not the approved split of what is left")]
+
+
+def test_one_creator_with_settled_unsettled_and_disputed_donations(importer):  # noqa: F811
+    """Mixed: only the unsettled one is withheld and the rest is payable; a dispute still holds the whole account, and
+    finalising a donation never releases it."""
+    sid, _ = _payout_creator()
+    _earn(sid, 100)
+    (done, p1), (waits, p2) = _rzp_usd(sid), _rzp_usd(sid)
+    _settled_line(importer, p1, 891500)
+    assert _final(done) == "final"
+    final = _shares(891500)["creator"]
+    assert _payable(sid) == (8900 + final, _shares(PROVISIONAL)["creator"]) and _blocks(sid) == []
+    disputed, pid = _paid(sid, 50)
+    with fixture_db() as conn:
+        _dispute(conn, disputed, pid)
+    before = {b[2] for b in _blocks(sid)}
+    assert "chargeback_open" in before
+    _settled_line(importer, p2, 889900)
+    assert _final(waits) == "final"  # the donation itself is released ...
+    assert {b[2] for b in _blocks(sid)} == before  # ... the account is not
+    as_of = _now()
+    _build(sid, as_of)
+    _, batch = _close(as_of)
+    assert _lines(batch).get(sid, (None, "payout_block"))[1] == "payout_block"
+
+
+def test_the_same_settlement_event_repeated_and_in_parallel_moves_the_shares_once(importer):  # noqa: F811
+    did, pid = _rzp_usd(_creator())
+    for _ in range(2):  # two settlement files that state the same settled gross
+        _settled_line(importer, pid, 891500)
+    start, out = threading.Barrier(4), []
+
+    def run():
+        start.wait(timeout=10)
+        out.append(_final(did))
+
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert sorted(out) == ["already_final"] * 3 + ["final"]
+    _settled_line(importer, pid, 891500)
+    assert _final(did) == "already_final" and _net(did) == _shares(891500)
+    assert _final_entries(did)["gross"] == 760
+    _assert_clean(did)
+
+
+@pytest.mark.parametrize("stage", ["approve", "manifest", "export", "redeliver"])
+def test_every_payout_stage_refuses_while_a_foreign_donation_is_not_reconciled(importer, api, policy, stage):  # noqa: F811
+    step, sid, _ = _staged(api, policy, stage, f"fxshare-{stage}")
+    did, pid = _rzp_usd(sid)
+    _settled_line(importer, pid, 891500)
+    _settled_line(importer, pid, 891000)  # two settled lines disagree
+    r = step()
+    assert r.status_code == 409 and r.json()["code"] == "payout_block", r.text
+
+
+# ── what a refund really cost (Q-133) ───────────────────────────────────────────
+
+def _refund_line(importer, ref: str, pid: str, inr: int, *, settled=True) -> None:  # noqa: F811
+    result, _ = importer([_line(ref, pid, -inr, kind="refund", settlement=_ref("setl_TEST"), settled=settled)])
+    assert result["result"] == "imported", result
+
+
+def _refunded(did: str) -> str:
+    with fixture_db() as conn:
+        return conn.execute(REFUND, (did,)).fetchone()[0]
+
+
+def _refund_rows(did: str) -> tuple[list, list]:
+    """(records, entries) of the refund rate difference."""
+    with fixture_db() as conn:
+        records = conn.execute("SELECT refunded_minor, reversed_inr_paise, refund_inr_paise, difference_paise, "
+                               "change_paise FROM public.ledger_fx_refund_settlements WHERE donation_id = %s "
+                               "ORDER BY id", (did,)).fetchall()
+        entries = conn.execute("SELECT amount_minor, amount_inr_paise, component FROM public.ledger_entries WHERE "
+                               "donation_id = %s AND entry_kind = 'fx_refund_difference' ORDER BY id", (did,)).fetchall()
+    return records, entries
+
+
+@pytest.mark.parametrize("cost", [900000, 891500, 880000])
+def test_a_full_refund_at_another_rate_is_hyperchats_own_difference(importer, cost):  # noqa: F811
+    did, pid = _rzp_usd(_creator())
+    _settled_line(importer, pid, 891500)
+    assert _refunded(did) == "not_final"
+    assert _final(did) == "final" and _refunded(did) == "no_refund"
+    refs: list = []
+    _refund(did, pid, 10000, refs, "USD")
+    assert _refunded(did) == "reversal_pending" and _post(did) == "reversed"
+    zero = _net(did)
+    assert _refunded(did) == "missing_evidence" and _refund_rows(did) == ([], [])  # missing, never zero
+    _refund_line(importer, refs[0][0], pid, cost, settled=False)
+    assert _refunded(did) == "missing_evidence"  # a line the provider has not settled is not evidence
+    _refund_line(importer, refs[0][0], pid, cost)
+    difference = 891500 - cost  # negative: the refund cost more than the donation brought
+    assert _refunded(did) == "refund_recorded" and _refunded(did) == "already_recorded"
+    record = (10000, 891500, cost, difference, difference)
+    assert _refund_rows(did) == ([record], [(0, difference, "fx")] if difference else [])
+    assert _net(did) == zero and set(zero.values()) == {0}  # creator, platform and gross never see it
+    _assert_clean(did)
+
+
+def test_partial_refunds_before_and_after_the_final_rate_add_up_to_one_difference(importer):  # noqa: F811
+    did, pid = _rzp_usd(_creator())
+    refs: list = []
+    _refund(did, pid, 3333, refs, "USD")
+    assert _post(did) == "reversed"
+    _settled_line(importer, pid, 891500)
+    assert _final(did) == "final"
+    _refund_line(importer, refs[0][0], pid, 300000)
+    assert _refunded(did) == "refund_recorded"
+    first = 891500 * 3333 // GROSS
+    _refund(did, pid, 6000, refs, "USD")
+    assert _post(did) == "reversed" and _refunded(did) == "missing_evidence"  # one of the two has no line yet
+    assert len(_refund_rows(did)[0]) == 1
+    _refund_line(importer, refs[1][0], pid, 230000)
+    assert _refunded(did) == "refund_recorded"
+    both = 891500 * 6000 // GROSS
+    assert _refund_rows(did) == (
+        [(3333, first, 300000, first - 300000, first - 300000),
+         (6000, both, 530000, both - 530000, both - 530000 - (first - 300000))],
+        [(0, first - 300000, "fx"), (0, both - 530000 - (first - 300000), "fx")])
+    assert _net(did) == _shares(_left(891500, 6000))
+    _assert_clean(did)
+
+
+def test_a_refund_settled_twice_is_refused_and_alerted_once(importer):  # noqa: F811
+    did, pid = _rzp_usd(_creator())
+    _settled_line(importer, pid, 891500)
+    assert _final(did) == "final"
+    refs: list = []
+    _refund(did, pid, 5000, refs, "USD")
+    assert _post(did) == "reversed"
+    for cost in (445000, 446000):
+        _refund_line(importer, refs[0][0], pid, cost)
+    assert _refunded(did) == "refused_refund_evidence" and _refunded(did) == "refused_refund_evidence"
+    assert _refund_rows(did) == ([], []) and _alerts(did) == ["refused_refund_evidence"]
+
+
+def test_the_checker_names_a_refund_whose_real_cost_is_missing(importer):  # noqa: F811
+    did, pid = _rzp_usd(_creator())
+    _settled_line(importer, pid, 891500)
+    assert _final(did) == "final"
+    refs: list = []
+    _refund(did, pid, 5000, refs, "USD")
+    assert _post(did) == "reversed"
+    assert did in _check()["refund_cost_missing"]["donations"]
+    _refund_line(importer, refs[0][0], pid, 445000)
+    assert _refunded(did) == "refund_recorded" and did not in _check()["refund_cost_missing"]["donations"]
+
+
+# ── activation ──────────────────────────────────────────────────────────────────
+
+def test_the_poster_role_moves_nothing_until_the_owner_switches_it_on(importer):  # noqa: F811
+    did, pid = _rzp_usd(_creator())
+    refs: list = []
+    _refund(did, pid, 5000, refs, "USD")
+    assert _post(did) == "reversed"
+    _settled_line(importer, pid, 891500)
+    _refund_line(importer, refs[0][0], pid, 445000)
+
+    def run() -> dict:
+        with db("hyperchat_ledger_poster") as conn:
+            return conn.execute(GATED, (1000,)).fetchone()[0]
+
+    assert run() == {"disabled": 0} and _record(did) is None and _marker(did) is None
+    for args in ((None, "a", "b", "c" * 10), (True, " ", "b", "c" * 10), (True, "a", "", "c" * 10), (True, "a", "b", "x")):
+        with fixture_db() as conn, pytest.raises(psycopg.errors.DataError if args[0] is None
+                                                 else psycopg.errors.CheckViolation):
+            conn.execute("SELECT public.ledger_set_fx_shares(%s, %s, %s, %s)", args)
+    with fixture_db() as conn:
+        assert conn.execute(SWITCH, (True,)).fetchone()[0] is True
+    out = run()
+    assert out["rates"]["settled"] >= 1 and out["shares"]["final"] >= 1 and out["shares"]["refund_recorded"] >= 1
+    assert _net(did) == _shares(_left(891500, 5000)) and len(_refund_rows(did)[0]) == 1
+    with fixture_db() as conn:
+        conn.execute(SWITCH, (False,))
+    assert run() == {"disabled": 0}
 
 
 def test_a_stripe_donation_waits_for_its_record_and_its_poster_carries_the_same_final_reversal():
@@ -352,12 +648,16 @@ def test_a_stripe_donation_waits_for_its_record_and_its_poster_carries_the_same_
 @pytest.mark.parametrize("role", ROLES)
 def test_no_runtime_role_settles_shares_or_writes_and_only_readonly_reads(role):
     with fixture_db() as conn:
-        for f in ("public.ledger_fx_shares_settle(uuid)", "public.ledger_fx_shares_settle_pending(integer)"):
+        assert conn.execute("SELECT has_function_privilege(%s, 'public.ledger_fx_shares_pending_gated(integer)', "
+                            "'EXECUTE')", (role,)).fetchone()[0] == (role == "hyperchat_ledger_poster")
+        for f in ("ledger_fx_shares_settle(uuid)", "ledger_fx_shares_settle_pending(integer)",
+                  "ledger_fx_refund_settle(uuid)", "ledger_fx_account_holds(uuid)", "ledger_fx_evidence_state(uuid)",
+                  "ledger_set_fx_shares(boolean, text, text, text)"):
             assert not conn.execute("SELECT has_function_privilege(%s, %s, 'EXECUTE')", (role, f)).fetchone()[0]
         for t in TABLES:
             assert conn.execute("SELECT has_table_privilege(%s, %s, 'SELECT'), has_table_privilege(%s, %s, "
                                 "'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')",
-                                (role, f"public.{t}") * 2).fetchone() == (role == "hyperchat_readonly", False)
+                                (role, f"public.{t}") * 2).fetchone() == (role == "hyperchat_readonly" and t != "ledger_fx_shares_switch", False)
 
 
 @pytest.mark.parametrize("table", TABLES)
@@ -365,9 +665,16 @@ def test_the_records_are_append_only_for_the_owner_too(importer, table):  # noqa
     did, pid = _rzp_usd(_creator())
     _settled_line(importer, pid, 891500)
     assert _final(did) == "final"
-    _settled_line(importer, pid, 891000)
-    assert _final(did) == "refused_conflict"  # one row in each table
-    for sql in (f"UPDATE public.{table} SET settlement_id = settlement_id", f"DELETE FROM public.{table}",
-                f"TRUNCATE public.{table}"):
+    refs: list = []
+    _refund(did, pid, 5000, refs, "USD")
+    assert _post(did) == "reversed"
+    _refund_line(importer, refs[0][0], pid, 445000)
+    assert _refunded(did) == "refund_recorded"
+    with fixture_db() as conn:
+        conn.execute(SWITCH, (False,))  # one row in each table
+    column = {"ledger_fx_shares_switch": "enabled"}.get(table, "donation_id")
+    cascade = " CASCADE" if table == "ledger_fx_share_settlements" else ""
+    for sql in (f"UPDATE public.{table} SET {column} = {column}", f"DELETE FROM public.{table}",
+                f"TRUNCATE public.{table}{cascade}"):
         with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
             conn.execute(sql)

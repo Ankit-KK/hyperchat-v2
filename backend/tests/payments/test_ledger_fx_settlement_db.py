@@ -35,11 +35,6 @@ def _clean_fx(_clean):  # noqa: F811 (set up after #345's cleanup, so torn down 
     yield
     with fixture_db() as conn, conn.transaction():
         conn.execute("ALTER TABLE public.ledger_fx_settlements DISABLE TRIGGER ledger_fx_settlements_append_only")
-        conn.execute("ALTER TABLE public.ledger_fx_settlement_conflicts DISABLE TRIGGER "
-                     "ledger_fx_settlement_conflicts_append_only")
-        conn.execute("DELETE FROM public.ledger_fx_settlement_conflicts")  # 0122: references the records
-        conn.execute("ALTER TABLE public.ledger_fx_settlement_conflicts ENABLE TRIGGER "
-                     "ledger_fx_settlement_conflicts_append_only")
         conn.execute("DELETE FROM public.ledger_fx_settlements")
         conn.execute("ALTER TABLE public.ledger_fx_settlements ENABLE TRIGGER ledger_fx_settlements_append_only")
 
@@ -298,8 +293,7 @@ def test_settlement_moves_no_creator_or_platform_figure_and_no_donation_amount(i
 # test_ledger_settlement_db's guard lets these two read settlement evidence because they write FX settlement records
 # only. Pinned on the live bodies, so a later edit that reaches a payout fails here.
 _FX_WRITERS = ("ledger_fx_settle(uuid)", "ledger_fx_settle_pending(integer)")
-# the record, its fx entry, its alert and (0122) the marker that its evidence changed, which only withholds
-_FX_WRITES = {"ledger_fx_settlements", "ledger_entries", "system_alerts", "ledger_fx_settlement_conflicts"}
+_FX_WRITES = {"ledger_fx_settlements", "ledger_entries", "system_alerts"}  # the record, its fx entry, its alert
 
 
 def test_the_fx_settlement_writers_touch_no_payout_table_rule_or_function():

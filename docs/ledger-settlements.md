@@ -138,6 +138,7 @@ A restore drops the batches imported and the receipts entered after its point. T
    `SELECT public.ledger_settlement_reconcile('razorpay', NULL);` (and `'stripe'`) to re-evaluate everything.
 4. As the owner run `SELECT public.ledger_fx_settle_pending(1000);`, then
    `SELECT public.ledger_fx_shares_settle_pending(1000);`, each until it settles nothing more (0098, 0122).
+   The second also records what each refund really cost, once its own line is settled.
 
 Until then those payments read as unsettled and those donations are withheld from payouts (L-FX-1): fail closed.
 

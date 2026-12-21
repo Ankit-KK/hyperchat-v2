@@ -111,7 +111,7 @@ EXPECTED_TABLES = {
     "admin_account_events",  # 0114 (the admin account history)
     "transcription_requests", "transcription_calls", "transcription_restarts",  # 0116
     "stepup_actor_records",  # 0117 (recorded administrator = passkey holder)
-    "ledger_fx_share_settlements", "ledger_fx_settlement_conflicts",  # 0122 (final rate for both shares)
+    "ledger_fx_share_settlements", "ledger_fx_refund_settlements", "ledger_fx_shares_switch",  # 0122 (final rate for both shares)
 }
 
 
@@ -1025,8 +1025,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "transcription_state()",
                 # 0117: readonly SELECT on the records; the migration's self-check pins it
                 "stepup_actor_records",
-                # 0122: readonly SELECT on both; the migration's self-check pins it and test_0122 the round trip
-                "ledger_fx_share_settlements", "ledger_fx_settlement_conflicts")
+                # 0122: readonly SELECT on two, the poster's EXECUTE on the gated walker; its self-check pins them and
+                # test_0122 the round trip
+                "ledger_fx_share_settlements", "ledger_fx_refund_settlements",
+                "ledger_fx_shares_pending_gated(integer)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -8900,7 +8902,7 @@ def test_0118_refuses_to_finish_with_another_right_on_the_sign_in_tables(monkeyp
 
 # ── 0122: the final exchange rate for both shares ──
 _REPLACED_0122 = ("ledger_post_donation", "ledger_post_stripe_donation", "ledger_reversal_state",
-                  "agency_commission_post", "agency_commission_margins", "ledger_fx_settle", "ledger_payout_figures",
+                  "agency_commission_post", "agency_commission_margins", "payout_blocks_in_force", "ledger_payout_figures",
                   "ledger_payout_batch_close", "ledger_admin_summary", "ledger_admin_entries")
 
 
@@ -8911,16 +8913,20 @@ def _final_shares_0122() -> tuple:
             "SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile, "
             "pg_get_function_identity_arguments(oid), pg_get_function_result(oid) FROM pg_proc WHERE proname = ANY(%s) "
             "AND pronamespace = 'public'::regnamespace", (list(_REPLACED_0122),))}
-        checks = dict(conn.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = "
-                                   "'public.ledger_entries'::regclass AND contype = 'c'").fetchall())
-        added = conn.execute("SELECT count(*) FROM pg_proc WHERE proname LIKE 'ledger\\_fx\\_shares\\_%'").fetchone()[0]
+        checks = dict(conn.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid IN "
+                                   "('public.ledger_entries'::regclass, 'public.agency_commission_accruals'::regclass) "
+                                   "AND contype = 'c'").fetchall())
+        added = conn.execute("SELECT count(*) FROM pg_proc WHERE proname LIKE 'ledger\\_fx\\_shares\\_%' OR proname IN "
+                             "('ledger_fx_refund_settle', 'ledger_fx_account_holds', 'ledger_fx_evidence_state', "
+                             "'ledger_set_fx_shares')").fetchone()[0]
         tables = conn.execute("SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relname IN "
-                              "('ledger_fx_share_settlements', 'ledger_fx_settlement_conflicts')").fetchone()[0]
-    return functions, checks, added, tables
+                              "('ledger_fx_share_settlements', 'ledger_fx_refund_settlements', 'ledger_fx_shares_switch')").fetchone()[0]
+        fences = conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%_payout_fence'").fetchone()[0]
+    return functions, checks, (added, fences), tables
 
 
 def test_0122_round_trip_restores_every_body_and_check_and_refuses_while_a_final_share_exists(monkeypatch):
-    """0122 changes ten bodies (never their signature, owner, ACL or settings) and the entry CHECKs; its downgrade
+    """0122 changes ten bodies and one accrual CHECK (never their signature, owner, ACL or settings) and the entry CHECKs; its downgrade
     restores them exactly, and refuses while a record exists. Head-agnostic."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
@@ -8933,10 +8939,10 @@ def test_0122_round_trip_restores_every_body_and_check_and_refuses_while_a_final
     try:
         command.downgrade(cfg, base)
         before = _final_shares_0122()
-        assert set(before[0]) == set(_REPLACED_0122) and before[2:] == (0, 0)
+        assert set(before[0]) == set(_REPLACED_0122) and before[2][0] == before[3] == 0
         command.upgrade(cfg, "0122")
         after = _final_shares_0122()
-        assert after[2:] == (2, 2)
+        assert after[2:] == ((7, before[2][1] + 4), 3)
         assert {n: v[1:] for n, v in after[0].items()} == {n: v[1:] for n, v in before[0].items()}
         assert all(after[0][n][0] != before[0][n][0] for n in _REPLACED_0122)
         assert set(after[1]) - set(before[1]) == {"ledger_entries_fx_final_share"}

@@ -61,13 +61,32 @@ open | approved | manifested --window (3 days max)--> expired
     held by a later block is rejected by the owner (allowed until it is exported), which voids its instructions. The
     next walk builds a **new** batch that excludes the blocked creator, and the owner approves that batch afresh.
 
+## Every gate a payout passes, with its test
+
+Withholding one unsettled foreign donation (0122) opens none of these. Each still refuses on its own.
+
+| Gate | Where | Test (`backend/tests/payments/`) |
+|---|---|---|
+| Accounting not active, creator not active, KYC hold, ledger behind, fee above the ceiling, evaluation error | `ledger_payout_shadow_build` | `test_ledger_payout_db.py`: `test_a_block_keeps_its_evidence_...` (accounting), `test_a_suspended_creator_blocks`, `test_a_kyc_hold_blocks_until_it_is_cleared`, `test_an_unmirrored_reversal_blocks`, `test_a_fee_above_the_ceiling_blocks`, `test_an_evaluation_error_commits_...` |
+| Pay-15 hold on one donation | `ledger_payout_figures` | `test_ledger_payout_db.py`: `test_a_pay15_hold_withholds_only_that_donation_until_it_clears` |
+| Hold-back, reserve, not-payable rules | `ledger_payout_figures` | `test_ledger_payout_db.py`: `test_rules_are_data_holdback_reserve_and_not_payable` |
+| Shares not final: that donation only | `ledger_payout_figures` | `test_ledger_fx_shares_db.py`: `test_only_the_unsettled_donation_is_withheld_...`, `test_one_creator_with_settled_unsettled_and_disputed_donations` |
+| Evidence disagrees or was withdrawn, or the booked split is wrong: whole account | `payout_blocks_in_force` | `test_ledger_fx_shares_db.py`: `test_changed_evidence_holds_the_whole_account_...`, `test_two_settled_lines_that_disagree_...`, `test_booked_shares_that_are_not_the_approved_split_...` |
+| The same hold at approval, manifest, export and re-delivery | `ledger_payout_batch_payment_block` | `test_ledger_fx_shares_db.py`: `test_every_payout_stage_refuses_while_a_foreign_donation_is_not_reconciled` |
+| Provider gate closed; disputes and other blocks | batch build and every later stage | `test_payout_batches_db.py`: `test_a_closed_gate_or_a_w4_block_refuses_every_step_...`; `test_payout_fence_db.py`: C1, C2 |
+| Payout account missing, unverified or changed | batch build, approval | `test_payout_batches_db.py`: `test_close_excludes_a_creator_without_a_verified_account_...`, `test_rejection_voids_the_batch_and_a_changed_account_...` |
+| A refund after the build | approval | `test_payout_batches_db.py`: `test_a_refund_after_the_build_refuses_approval` |
+| Recorded owner and a fresh step-up | approval, reject, export | `test_payout_batches_db.py`: `test_only_the_recorded_owner_approves_...`, `test_the_definers_refuse_without_a_grant_...` |
+| No change during a payout decision | the fence | `test_payout_fence_db.py`: T1 to T9 |
+| Nothing can pay | the whole payout path | `test_payout_batches_db.py`: `test_nothing_in_the_payout_path_can_pay_or_execute` |
+
 ## Concurrency: the payout fence (L2, owner 12-13)
 
 A block is not written by anyone: it is derived from source facts, such as evidence, PAY-15 state, monitor runs,
 reconciler findings and ledger rows. So the fence is on the sources.
 
 * **Writers.** Every source table carries the statement trigger `<table>_payout_fence`:
-  * The tables are 0097's `FENCED`. They are every base table read by `payment_payout_block_rows`,
+  * The tables are 0097's `FENCED` and, since 0122, the settlement lines, matches, records and final shares. They are every base table read by `payment_payout_block_rows`,
     `payment_payout_gate`, `payout_blocks_in_force`, `payment_stripe_coverage` and `ledger_payout_figures`.
   * Each statement that writes one takes `pg_advisory_xact_lock_shared(1887003233, 0)` (key 'pyba') until commit,
     whoever writes: a definer, app SQL, the ETL or psql.

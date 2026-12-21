@@ -726,23 +726,33 @@ Shadow only: nothing here pays or settles (P-8).
   refused, nothing is overwritten, and a critical `fx_settlement_conflict` alert is raised (once per donation
   and reason per day). The walker raises it on its own: each pass also re-checks donations whose evidence disagrees
   or whose record no longer matches newer evidence (skipping one alerted in the last day, so none starves the rest).
-  The record alone moves no share; since 0122 that refusal also leaves a `ledger_fx_settlement_conflicts` row.
+  The record alone moves no share.
 - **Final shares (Q-10, migration 0122):** `ledger_fx_shares_settle(donation)` and `ledger_fx_shares_settle_pending(max)`
-  (owner-only definers; no role runs them yet) move both shares to the evidenced rate, once per donation. They settle
+  (owner-only definers) move both shares to the evidenced rate, once per donation. They settle
   through `ledger_fx_settle`, then add `fx_final_share` entries (`amount_minor` 0, signed INR, components gross, creator,
   tds, platform and an accrued commission) that bring each share to the OD-L1 rule on what is left of the settled gross,
   at the fee stored with the donation. `ledger_fx_share_settlements` is the only marker of it: with an equal rate or after
   a full refund there are no entries. The entries split 0098's `fx_settlement_adjustment` memo; never add the two.
-  Results: `final`, `already_final`, `held`, `reversal_pending`, `refused_rule_bounds`, or `ledger_fx_settle`'s refusal.
+  Results: `final`, `already_final`, `held`, `reversal_pending`, `evidence_withdrawn`, `no_ceiling`, `refused_rule_bounds`, or `ledger_fx_settle`'s refusal.
   - *Refunds:* what was refunded before is settled on what is left. A later refund reverses the final shares pro rata
-    (both posters), so a full refund ends at zero. The rate difference of the refund itself stays with HyperChat.
-  - *Commission (open owner question):* follows the final gross both ways at its stored rate, never above the platform
-    share. `agency_commission_accruals` keeps the figure it was accrued at; the ledger holds the net.
-  - *Payouts:* `ledger_payout_figures` withholds a foreign donation (`o_held`, at its provisional rate) until its shares
-    are final, and again from the moment its evidence changes. The batch close and the admin summary no longer exclude the
-    whole creator (`fx_unreconciled` stays only on old lines). The figures are cumulative, so a difference on money
-    already paid changes the next payout.
-  - Nothing releases a conflict yet: that needs an owner-approved path.
+    (both posters), so a full refund ends at zero.
+  - *What a refund really cost (owner Q-133):* `ledger_fx_refund_settle(donation)` compares the reversed share of the
+    final gross with the settled INR lines of the donation's refunds (matched by refund id) and books the difference as
+    HyperChat's own `fx_refund_difference` (component `fx`; negative: the refund cost more). It is in no share. Without a
+    settled line for every processed refund it answers `missing_evidence` and records nothing; the ledger check names
+    such donations under `refund_cost_missing`. Missing is never zero.
+  - *Commission (owner Q-134):* the donation's recorded rate on the final gross, both ways, never above the platform share
+    or `agency_commission_policy.ceiling_bp`. Without a recorded ceiling nothing becomes final (`no_ceiling`).
+    `agency_commission_accruals` keeps the figure it was accrued at; the ledger holds the net.
+  - *Payouts (owner Q-135):* `ledger_payout_figures` withholds a foreign donation (`o_held`, at its provisional rate)
+    until its shares are final; the creator's other money stays payable. The **whole account** is held
+    (`payout_blocks_in_force`, creator scope, reason `fx_unreconciled`) while a foreign donation's settlement evidence
+    disagrees or was withdrawn, or its booked shares are not the approved split of what is left. That is read live at the
+    batch close, approval, manifest, export and re-delivery, and it ends only when evidence, record and shares agree
+    again. Disputes, pending refunds, holds and reserves act as before.
+  - *Activation:* `hyperchat_ledger_poster` may run `ledger_fx_shares_pending_gated(max)` only: 0098's walker, then this
+    one. It answers `{"disabled": 0}` until the owner runs `ledger_set_fx_shares(true, operator, approval reference,
+    reason)`. No program calls it yet.
 - **L-FX-1:** `ledger_fx_unsettled(streamer, as_of)` (owner-only) lists the provisional conversions that no settlement
   record explains yet: since 0098, every recognized non-INR donation on either gateway without a record (a bare fx
   entry explains nothing). They block those donations' payouts: `ledger_payout_figures` does so since 0122, by the final-share

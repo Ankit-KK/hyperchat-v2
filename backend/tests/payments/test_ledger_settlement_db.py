@@ -662,6 +662,9 @@ def test_an_import_and_a_receipt_change_no_ledger_entry_payout_rule_instruction_
 # 0098 (A1): the only readers outside the family, by exact signature. They write FX settlement records only (and a
 # difference's fx entry and alert); test_ledger_fx_settlement_db pins that they touch no payout table, rule or function.
 FX_SETTLEMENT_READERS = ("ledger_fx_settle(uuid)", "ledger_fx_settle_pending(integer)")
+# 0122 (owner Q-133, Q-135): a BLOCK (the evidence no longer agrees with the record: the account is held) and what a
+# refund really cost HyperChat. Neither authorizes a payout; test_ledger_fx_shares_db pins what each does.
+FINAL_RATE_READERS = ("ledger_fx_evidence_state(uuid)", "ledger_fx_refund_settle(uuid)")
 HISTORY_READER = "admin_closed_history(timestamp with time zone, timestamp with time zone)"
 
 
@@ -669,7 +672,7 @@ def test_no_function_outside_the_settlement_family_reads_the_settlement_tables()
     """A settlement, a receipt or a reconciliation never authorizes a creator or agency payout. Nothing reads them today
     (0075's eligibility is its own rules); a later payout PR may add a BLOCK on them, never an authorization, and edits
     this guard in the same reviewed change. 0098 (A1) did so for its two FX settlement writers only: they record the
-    actual settlement rate and authorize nothing. 0114 adds the administrators' history: it answers when and by whom
+    actual settlement rate and authorize nothing. 0122 adds a block and the cost of a refund. 0114 adds the administrators' history: it answers when and by whom
     something was recorded, has no column for an amount or a reference, and no database function may use it, so no
     payout decision can rest on it. Any other reader still fails here."""
     with fixture_db() as conn:
@@ -681,7 +684,7 @@ def test_no_function_outside_the_settlement_family_reads_the_settlement_tables()
         history = conn.execute("SELECT pg_get_function_result(%s::regprocedure), provolatile::text, (SELECT count(*) "
                                "FROM pg_proc WHERE prosrc ~* 'admin_closed_history') FROM pg_proc WHERE oid = "
                                "%s::regprocedure", (f"public.{HISTORY_READER}",) * 2).fetchone()
-    assert sorted(r[0] for r in readers) == sorted((*FX_SETTLEMENT_READERS, HISTORY_READER))
+    assert sorted(r[0] for r in readers) == sorted((*FX_SETTLEMENT_READERS, *FINAL_RATE_READERS, HISTORY_READER))
     assert history == ("TABLE(created_at timestamp with time zone, action text, actor_user_id uuid, actor_type text, "
                        "creator_id uuid)", "s", 0)
 

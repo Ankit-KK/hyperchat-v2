@@ -19,7 +19,7 @@ from app.auth.service import AuthError
 
 LedgerKind = Literal["gross_recognized", "platform_allocation", "creator_entitlement", "tds_withheld",
                      "agency_commission_accrued", "component_reversal", "fx_settlement_adjustment",
-                     "fx_final_share"]
+                     "fx_final_share", "fx_refund_difference"]
 
 _REFUSALS = {
     "not_authorized": (403, "Only an active administrator can read the ledger"),
