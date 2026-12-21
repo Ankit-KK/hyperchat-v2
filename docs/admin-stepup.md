@@ -370,6 +370,14 @@ the verifier, the passkeys and the rehearsals are not. Before activation is even
 9. A missing `stepup_enforcement` row (SEC-F) is treated as enforced by the database and answers
    `503 stepup_unavailable` on every admin route in the API: restore the row, never delete it.
 
+### The recorded administrator (migration 0117)
+A grant proves who approved; a record names who did it. `stepup_actor_guard` ties the two: in a transaction that spent
+a grant, a guarded column (`reviewed_by`, `invited_by`, `actor_user_id`, ...) takes only the grant's administrator,
+whoever writes it. `stepup_actor_records` (append-only, readable by `hyperchat_readonly`) keeps one row per recorded
+name: `grant_id` set = proven by a passkey, NULL = not proven (no passkey needed, or step-up in draft), no row =
+recorded before the migration. Every column and function, with the reason for each one without a guard, is listed in
+`backend/tests/stepup/test_actor_guard_db.py`; a new one fails there until it is classified.
+
 ## Post-S3 closure: admin assurance everywhere, admin session limits, audited rollback (migration 0028)
 
 Findings A1, A4 and A5 of the post-S3 audit (main `ff9fc2d`).

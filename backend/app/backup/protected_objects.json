@@ -1575,6 +1575,10 @@
    "from": "0001",
    "roles": []
   },
+  "public.stepup_actor_guard()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.stepup_admin_ok(uuid)": {
    "from": "0001",
    "roles": [
@@ -5833,6 +5837,30 @@
     ]
    }
   },
+  "stepup_actor_records": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "stepup_challenges": {
    "DELETE": {
     "from": "0001",
@@ -6792,5 +6820,5 @@
    }
   }
  },
- "through": "0116"
+ "through": "0117"
 }
