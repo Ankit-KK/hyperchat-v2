@@ -35,7 +35,7 @@ LATER = "now() + interval '1 day'"
 
 
 @pytest.fixture
-def victim() -> dict:
+def victim(env) -> dict:  # env removes every synthetic row before and after the test
     """An ordinary creator with one row in every sign-in table, and another account."""
     uid = make_user("signin-victim" + DOMAIN)
     ids = {"user": uid, "other": make_user("signin-other" + DOMAIN), "creator": make_streamer("authtest-signin", uid)}
@@ -103,6 +103,7 @@ def test_no_other_role_writes_sign_in_data(victim, role):
         ("UPDATE public.user_invites SET email = 'thief@evil.invalid' WHERE id = %s", (victim["invite"],)),
     ]
     with db(role) as conn:
+        conn.execute("SET default_transaction_read_only = off")  # the missing right refuses, not readonly's default
         for sql, args in writes:
             with pytest.raises(REFUSED, match="permission denied"):
                 conn.execute(sql, args)
@@ -119,8 +120,10 @@ def test_only_the_authentication_role_changes_a_creators_owner(victim):
             conn.execute("UPDATE public.streamers SET streamer_name = 'Renamed', user_id = user_id WHERE id = %s",
                          (victim["creator"],))  # an ordinary edit that names the column without changing it
     for role in ("hyperchat_readonly", *OTHERS):
-        with db(role) as conn, pytest.raises(REFUSED):
-            conn.execute(change, args)
+        with db(role) as conn:
+            conn.execute("SET default_transaction_read_only = off")  # the missing right refuses, not readonly's default
+            with pytest.raises(REFUSED, match="permission denied"):
+                conn.execute(change, args)
     with db("hyperchat_auth") as conn:
         assert conn.execute(change, args).rowcount == 1
 

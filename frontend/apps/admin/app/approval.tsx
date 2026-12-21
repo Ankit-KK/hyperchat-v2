@@ -120,6 +120,18 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       };
       return `${what[s("action")] ?? `"${s("action")}" the invoice ${who}.`} No money moves.`;
     }
+    case "agency.invoice.pay":
+      return `Record that the invoice ${who} was paid by ${s("method")} (reference ${s("reference")}), in full. This only records a payment made by hand outside HyperChat: it moves no money and calls no payment provider.`;
+    case "agency.invoice.payment.void":
+      return `Void the recorded payment of the invoice ${who}: the invoice reads approved again. This changes the record only; any money already sent is not recalled. A new payment needs a new reference.`;
+    case "agency.invoice.payment.correct":
+      return `Record again that the invoice ${who} was paid by ${s("method")} (reference ${s("reference")}), correcting the voided record. The voided record stays; this changes the record only and moves no money.`;
+    case "agency.verification.record":
+      return s("action") === "revoke"
+        ? `Revoke the verification of ${who}: approving and paying its invoices stops at once.`
+        : `Record that the identity and payment details of ${who} are verified (masked details only). It lets its invoices be approved and, once agency payments are switched on, paid. It pays nothing.`;
+    case "agency.affiliation.activate":
+      return `Activate the partnership ${who}: it becomes effective from now. No commission is earned for anything before now and no money moves. It is refused while the identity check against existing creators is unavailable or finds a match.`;
     case "payments.refund.confirm":
       return `Record that the refund of the duplicate payment ${who} was made (Razorpay) or asked of the partner (Stripe), reference ${s("reference")}: "${s("reason")}". The payment then reads "confirmed", not "refunded": a refund counts only with the provider's signed evidence. This only records it: it never refunds anything and moves no money.`;
     case "creator.soundboard":
