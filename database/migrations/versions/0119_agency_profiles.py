@@ -2,8 +2,8 @@
 "Organization settings": private organisation name and logo, profile, contacts; no public directory; an agency owner
 sees only its own organisation).
 
-Revision ID: 9011  (placeholder, number at merge)
-Revises: 0101
+Revision ID: 0119  (assigned by the owner 2026-12-21)
+Revises: 0118
 
 * agency_profiles: one row per agency, seeded from the approved application (website, social links, description; the
   contact starts as the application's representative and contact address). The owner may change the website, social
@@ -28,8 +28,8 @@ import pathlib
 
 from alembic import op
 
-revision = "9011"
-down_revision = "0101"
+revision = "0119"
+down_revision = "0118"
 branch_labels = None
 depends_on = None
 
@@ -37,7 +37,7 @@ DEFINER = "SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
 
 
 def _load(path: pathlib.Path):
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{path.stem}_for_9011", path)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{path.stem}_for_0119", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -238,7 +238,7 @@ SELF_CHECK_SQL = f"""
             END LOOP;
         END LOOP;
         IF cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '9011 stopped: unexpected privileges: %', array_to_string(bad, '; ');
+            RAISE EXCEPTION '0119 stopped: unexpected privileges: %', array_to_string(bad, '; ');
         END IF;
     END $$
 """
@@ -274,7 +274,7 @@ def downgrade() -> None:
         BEGIN
             SELECT count(*) INTO n FROM public.{EVENTS};
             IF n > 0 THEN
-                RAISE EXCEPTION 'downgrade of 9011 stopped: % profile change record(s) exist (nothing was changed); '
+                RAISE EXCEPTION 'downgrade of 0119 stopped: % profile change record(s) exist (nothing was changed); '
                                 'the operational rollback is a restore', n;
             END IF;
         END $$

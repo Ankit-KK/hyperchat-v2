@@ -2,8 +2,8 @@
 an authorized HyperChat admin decides and records effective time. Creator retains their HyperChat account, ownership,
 donation records and normal ability to operate.").
 
-Revision ID: 9012  (placeholder, number at merge)
-Revises: 9011 (the agency profile; both are placeholders, so the chain is one: 0100 -> 9011 -> 9012)
+Revision ID: 0120  (assigned by the owner 2026-12-21)
+Revises: 0119  (the agency profile)
 
 * agency_termination_requests: one request to end ONE partnership, from the agency (its owner account) or from the
   creator (the creator's owner), with an optional reason. At most one is open per partnership AND side, enforced by a
@@ -36,8 +36,8 @@ import pathlib
 
 from alembic import op
 
-revision = "9012"
-down_revision = "9011"
+revision = "0120"
+down_revision = "0119"
 branch_labels = None
 depends_on = None
 
@@ -45,7 +45,7 @@ DEFINER = "SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
 
 
 def _load(path: pathlib.Path):
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{path.stem}_for_9012", path)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{path.stem}_for_0120", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -300,7 +300,7 @@ SELF_CHECK_SQL = f"""
             END LOOP;
         END LOOP;
         IF cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '9012 stopped: unexpected privileges: %', array_to_string(bad, '; ');
+            RAISE EXCEPTION '0120 stopped: unexpected privileges: %', array_to_string(bad, '; ');
         END IF;
     END $$
 """
@@ -340,11 +340,11 @@ def downgrade() -> None:
         BEGIN
             SELECT count(*) INTO n FROM public.{REQUESTS};
             IF n > 0 THEN
-                RAISE EXCEPTION 'downgrade of 9012 stopped: % termination request(s) exist (nothing was changed); '
+                RAISE EXCEPTION 'downgrade of 0120 stopped: % termination request(s) exist (nothing was changed); '
                                 'the operational rollback is a restore', n;
             END IF;
             IF EXISTS (SELECT 1 FROM public.stepup_challenges WHERE action = '{REFUSE_ACTION}') THEN
-                RAISE EXCEPTION 'downgrade of 9012 stopped: step-up challenges for {REFUSE_ACTION} exist';
+                RAISE EXCEPTION 'downgrade of 0120 stopped: step-up challenges for {REFUSE_ACTION} exist';
             END IF;
         END $$
     """)

@@ -54,15 +54,39 @@ RUNTIME_ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperch
                  "hyperchat_invoice_scan",  # migration 0077 (D2): the agency invoice PDF scanner
                  "hyperchat_ledger_poster",  # migration 0087: the ledger poster
                  "hyperchat_ledger",  # 0067: NOLOGIN, but its EXECUTE grants are checked like every roles.sql role
-                 "hyperchat_settle")  # migration 0099 (A5): the read-only settlement sync
+                 "hyperchat_settle",  # migration 0099 (A5): the read-only settlement sync
+                 "hyperchat_history")  # migration 0114 (Q-87): NOLOGIN, owns OTHER_OWNER's function
+# The only object hyperchat_owner does not own: a set from 0114 on must restore it to its narrow reader.
+OTHER_OWNER = ("public.admin_closed_history(timestamp with time zone,timestamp with time zone)", "hyperchat_history")
 # T26: what each runtime role may do on every public function and table (per privilege) that existed at any revision
 # up to PROTECTED_THROUGH, and the revision from which that holds (an older set legitimately
 # shows a wider grant: FU-3). Generated from a clean step-by-step migration (tests/backup/protected_objects_gen.py),
 # never from the database being checked. An object the file does not know, or a set newer than PROTECTED_THROUGH, fails
 # the check (unknown_objects); a listed object absent from an older set is simply not there.
 PROTECTED_OBJECTS = Path(__file__).with_name("protected_objects.json")
-PROTECTED_THROUGH = "9012"
+PROTECTED_THROUGH = "0120"
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
+# Migration 0118 (Q-16): the columns of the sign-in tables each runtime role but hyperchat_auth may use. The file above
+# holds table privileges only, so a restored grant on password_hash alone would pass without this.
+SIGN_IN_FROM = "0118"
+SIGN_IN_TABLES = ("users", "sessions", "user_identities", "password_reset_tokens", "user_invites", "user_email_tokens")
+_INVITE = "id email role streamer_id invited_by expires_at accepted_at accepted_user_id revoked_at created_at signup_id"
+SIGN_IN_COLUMNS = {
+    ("hyperchat_app", "SELECT", "users"): "id email username role streamer_id is_active email_verified_at "
+                                          "legacy_supabase_user_id",
+    ("hyperchat_app", "SELECT", "sessions"): "id user_id token_hash created_at last_seen_at idle_expires_at "
+                                             "absolute_expires_at revoked_at",
+    ("hyperchat_app", "SELECT", "user_invites"): _INVITE,
+    ("hyperchat_app", "UPDATE", "sessions"): "last_seen_at idle_expires_at revoked_at",
+    ("hyperchat_app", "UPDATE", "user_invites"): "revoked_at",
+    ("hyperchat_readonly", "SELECT", "users"): "id email username role streamer_id is_active failed_login_attempts "
+                                               "locked_until legacy_supabase_user_id email_verified_at "
+                                               "email_verified_via password_changed_at last_login_at created_at "
+                                               "updated_at",
+    ("hyperchat_readonly", "SELECT", "user_invites"): _INVITE,
+    ("hyperchat_stepup", "SELECT", "users"): "id email role is_active",
+    ("hyperchat_stepup", "SELECT", "sessions"): "id user_id revoked_at idle_expires_at absolute_expires_at",
+}
 
 
 def protected_objects() -> dict:
@@ -94,6 +118,26 @@ def privilege_leaks(conn: psycopg.Connection, version: str, roles: set[str]) -> 
     finally:
         conn.execute("RESET search_path")
     return sorted(f"{r} {p} {o}" for r, p, o in held)
+
+
+def sign_in_column_leaks(conn: psycopg.Connection, version: str, roles: set[str]) -> list[str]:
+    """'<role> <PRIVILEGE> <table>.<column>' for every column of a sign-in table a runtime role other than
+    hyperchat_auth may use beyond SIGN_IN_COLUMNS, and 'missing: ...' for one it lost: nobody could stay signed in.
+    A whole-table grant is privilege_leaks' finding, not repeated here."""
+    if version < SIGN_IN_FROM:
+        return []
+    held = {(r, p, t, c): whole for r, p, t, c, whole in conn.execute("""
+        SELECT r.rolname, v.priv, c.relname, a.attname, has_table_privilege(r.oid, c.oid, v.priv)
+        FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+        CROSS JOIN pg_catalog.pg_roles r CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE']) v(priv)
+        WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY(%s) AND r.rolname = ANY(%s)
+          AND has_column_privilege(r.oid, c.oid, a.attnum, v.priv)""",
+        (list(SIGN_IN_TABLES), sorted(roles - {"hyperchat_auth"})))}
+    expected = {(r, p, t, c) for (r, p, t), columns in SIGN_IN_COLUMNS.items() if r in roles for c in columns.split()}
+    return sorted([f"{r} {p} {t}.{c}" for (r, p, t, c), whole in held.items()
+                   if not whole and (r, p, t, c) not in expected]
+                  + [f"missing: {r} {p} {t}.{c}" for r, p, t, c in expected - held.keys()])
 
 
 def unknown_objects(conn: psycopg.Connection) -> list[str]:
@@ -198,6 +242,20 @@ def _psql_file(pg_bin: Path, target: dict, dbname: str, sql_file: Path) -> None:
 
 # ── the checks ─────────────────────────────────────────────────────────────────────────────────────────────
 
+def not_owned(conn: psycopg.Connection) -> int:
+    """The objects of `public` without their designed owner: hyperchat_owner, or OTHER_OWNER for its one function."""
+    return conn.execute("""
+        SELECT (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'S', 'm', 'p')
+                  AND pg_get_userbyid(c.relowner) <> 'hyperchat_owner'
+                  AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e'))
+             + (SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+                  AND pg_get_userbyid(p.proowner) <>
+                      CASE WHEN p.oid = to_regprocedure(%s) THEN %s ELSE 'hyperchat_owner' END
+                  AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e'))""",
+                        OTHER_OWNER).fetchone()[0]
+
+
 def invariants(conn: psycopg.Connection, bset: BackupSet, head: str | None) -> dict:
     q = lambda sql, *a: conn.execute(sql, a).fetchone()[0]  # noqa: E731
     out: dict = {}
@@ -205,14 +263,7 @@ def invariants(conn: psycopg.Connection, bset: BackupSet, head: str | None) -> d
     out["alembic_version"] = version
     out["alembic_matches_manifest"] = version == bset.manifest.get("alembic_version")
     out["alembic_matches_expected_head"] = head is None or version == head
-    out["objects_not_owned_by_hyperchat_owner"] = q("""
-        SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'S', 'm', 'p')
-          AND pg_get_userbyid(c.relowner) <> 'hyperchat_owner'
-          AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')""") + q("""
-        SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
-          AND pg_get_userbyid(p.proowner) <> 'hyperchat_owner'
-          AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')""")
+    out["objects_not_owned_by_hyperchat_owner"] = not_owned(conn)
     out["public_table_privileges"] = q("""
         SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a
         WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.grantee = 0""")
@@ -220,7 +271,7 @@ def invariants(conn: psycopg.Connection, bset: BackupSet, head: str | None) -> d
                              FROM pg_trigger WHERE NOT tgisinternal AND tgname ~ '^aa[abc]_'""").fetchone()
     out["guard_triggers_enabled"], out["guard_triggers_disabled"] = guards
     roles = {r[0] for r in conn.execute("SELECT rolname FROM pg_roles WHERE rolname = ANY(%s)", (list(RUNTIME_ROLES),))}
-    leaks = privilege_leaks(conn, version, roles)
+    leaks = privilege_leaks(conn, version, roles) + sign_in_column_leaks(conn, version, roles)
     out["runtime_role_privilege_leaks"] = leaks
     out["runtime_roles_present"] = sorted(roles)
     out["runtime_roles_missing"] = sorted(set(RUNTIME_ROLES) - roles)  # their privileges could not be checked
@@ -390,7 +441,8 @@ def main(argv: list[str] | None = None) -> int:
         + ["sessions_revoke_required"]
         + authority_blockers(result.get("invariants", {}).get("stepup_enforcement"), args.expect_stepup,
                              result.get("invariants", {}).get("auto_activation"))
-        + ["external_reconciliation_required", "owner_approval_required"])
+        # 0116: transcription records made after the backup are missing, whatever the set's revision
+        + ["transcription_restart_required", "external_reconciliation_required", "owner_approval_required"])
     text = json.dumps(result, default=str, sort_keys=True)
     if args.output:
         Path(args.output).write_text(text + "\n", encoding="utf-8")

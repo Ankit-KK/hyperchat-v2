@@ -1,11 +1,14 @@
 import logging
 import os
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.tokens import new_token
 from app.core.config import get_settings
+from app.db.pool import KIND, Database
 from app.security import refusals
 from tests.integration import (
     FRONT,
@@ -24,6 +27,26 @@ from tests.integration import (
 def _fresh_refusal_log():
     """app.security.refusals counts per process: one test's refusals must not suppress another's log lines."""
     refusals._hours.clear()
+
+
+@pytest.fixture(autouse=True)
+def _one_connection_per_request(monkeypatch):
+    """Gate P-12: a request that holds a connection and asks the same pool of the API for another one can wait for
+    itself when the pool is full. Any request of any test that does it fails."""
+    held: ContextVar[frozenset] = ContextVar("held", default=frozenset())
+    real = Database.connection
+
+    @asynccontextmanager
+    async def checked(self, timeout: float = 5.0):
+        pool = KIND.get() if KIND.get() in self._pools else "general"
+        assert not self._split or pool not in held.get(), f"a second connection of the {pool} pool in one request"
+        token = held.set(held.get() | {pool})
+        try:
+            async with real(self, timeout) as conn:
+                yield conn
+        finally:
+            held.reset(token)
+    monkeypatch.setattr(Database, "connection", checked)
 
 
 @pytest.fixture
@@ -94,6 +117,8 @@ def env(monkeypatch, scratch_db):
         "HYPERCHAT_AUTH_SECRET": new_token(32),  # random per test, never printed
         "HYPERCHAT_FRONTEND_URL": FRONT, "HYPERCHAT_EMAIL_BACKEND": "disabled",
         "HYPERCHAT_AUTH_RETURN_INVITE_LINKS": "false", "HYPERCHAT_LOG_LEVEL": "DEBUG",
+        # tests free a limit by deleting its rows; the memory of refusals has its own tests (test_request_limits_db.py)
+        "HYPERCHAT_RATE_LIMIT_MEMORY_SECONDS": "0",
     }.items():
         monkeypatch.setenv(key, value)
     get_settings.cache_clear()

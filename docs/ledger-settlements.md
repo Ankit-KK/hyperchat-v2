@@ -162,3 +162,31 @@ There is no route or screen. Only the schema owner may write, with psql, in a no
   force, `o_below_min` and the totals per kind. `hyperchat_readonly` may read both tables.
 
 Rows are append-only, for the owner too: correct a mistake with an `adjust` movement and its own approval.
+
+## The creator fee: who may change it, and its history (0102)
+`ledger_creator_rate_set` (0067) is the only writer of `ledger_creator_rates`. Since 0102 the database itself refuses a
+change unless the acting administrator's own passkey grant was consumed **in the same transaction**, for exactly this
+creator, fee, start and reason. That holds while step-up enforcement is `draft` too.
+
+| Result | Meaning |
+|---|---|
+| `step_up_required` | no grant was consumed in this transaction (none presented, spent or expired) |
+| `not_authorized` | the actor is not an active administrator, or the grant is another administrator's |
+| `effective_too_far` | the start is more than 366 days (8784 hours) after now; exactly 366 days is allowed |
+| an `insufficient_privilege` error | a grant was consumed, but for another creator, fee, start or reason |
+
+- `GET /api/v1/admin/ledger/creators/{streamer_id}/fee-rates?limit=&offset=` shows an administrator the fee history,
+  newest start first, the default fee and the fee in force now. `has_grant` is false only for a fee set before 0102.
+- The 366-day limit is checked only for a new change. A start stored earlier stays, however far away it is.
+- A donation keeps the fee in force at its checkout. Nothing already posted is recalculated.
+- L-FEE-2 (the owner's list of creators with a fee other than the default) is still required before activation.
+
+## The payable balance, read only (0111)
+`hyperchat_readonly` may run `ledger_payout_figures(creator, as_of)`, the one calculation of a creator's payable balance
+(0075), and the rounding rule it calls (`ledger_rule_tds`). So V2's own figure can be compared with V1's without a second
+copy of the calculation.
+
+- Both run with the caller's rights and cannot write. The role sees nothing that its own SELECT rights do not already
+  give it, and it gets no build, batch, approval or export function.
+- The figure is a calculation, not a decision to pay. It knows no V1 payout: a donation that V2 processed and V1 paid is
+  still in it. V2 pays nothing before the payout cutover gate (P-11) has passed.

@@ -5,7 +5,7 @@ restore_check refuses any pg_restore whose major differs from the set's source (
 those sets can only be checked with PostgreSQL 15 tools. With the PG15 CI job gone, this file keeps that path tested for real,
 inside the PostgreSQL 17 job (which installs the PG15 binaries next to the 17 ones):
 
-  * test_a_real_pg15_set_...: a genuine PG15-format set (a private PG15 cluster, the migrations at head, the real backup script
+  * test_a_real_pg15_set_...: a genuine PG15-format set (a private PG15 cluster, the migrations at 0077, the real backup script
     with PG15 tools) is checked and restored by restore_check --pg-bin <15>/bin into a scratch PG15 cluster, and the 17 tools
     refuse it;
   * test_missing_pg15_tools_...: when the PG15 tools are missing the test FAILS in CI (HYPERCHAT_REQUIRE_PG15_TOOLS=1) and is
@@ -29,6 +29,7 @@ from tests.ci_guard import DB_SKIP
 
 PG15_BIN = Path(os.environ.get("HYPERCHAT_TEST_PG15_BIN") or "/usr/lib/postgresql/15/bin")
 CURRENT_BIN = Path(os.environ.get("HYPERCHAT_TEST_PG_BIN") or "/usr/lib/postgresql/17/bin")
+PG15_REVISION = "0077"  # of the retained sets; 0114 needs PostgreSQL 16 (a membership with INHERIT FALSE)
 TOOLS = ("pg_dump", "pg_restore", "initdb", "pg_ctl", "psql")
 RUNTIME_ROLES = ("hyperchat_migrator, hyperchat_app, hyperchat_worker, hyperchat_readonly, hyperchat_lifecycle, hyperchat_auth, "
                  "hyperchat_stepup, hyperchat_payrecovery, hyperchat_paymonitor, hyperchat_alertdelivery, hyperchat_rates, "
@@ -108,7 +109,7 @@ def test_a_real_pg15_set_is_checked_and_restored_with_pg15_tools_and_refused_by_
     user_args = ["--scratch-user", "nobody"] if as_root else []
     db = "hc_backuptest_pg15"
 
-    # 1. a genuine PG15 source: a private PG15 cluster, the roles, the database, the migrations at head
+    # 1. a genuine PG15 source: a private PG15 cluster, the roles, the database, the migrations at the retained sets' revision
     with restore_check.scratch_cluster(pg15, "nobody" if as_root else None) as src:
         restore_check._psql_file(pg15, src, "postgres", REPO / "deploy/postgres/roles.sql")
         with psycopg.connect(host=src["host"], port=src["port"], user=src["user"], dbname="postgres", autocommit=True) as admin:
@@ -116,9 +117,7 @@ def test_a_real_pg15_set_is_checked_and_restored_with_pg15_tools_and_refused_by_
             admin.execute(f'CREATE DATABASE "{db}" OWNER hyperchat_owner')
             admin.execute(f'REVOKE ALL ON DATABASE "{db}" FROM PUBLIC')
             admin.execute(f'GRANT CONNECT ON DATABASE "{db}" TO {RUNTIME_ROLES}')
-        # shortcut: builds the PG15 set at current head; if a migration ever needs PostgreSQL 16+, pin this to the retained
-        # sets' revision (0077) instead of dropping the test
-        migrate = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=REPO / "database", capture_output=True,
+        migrate = subprocess.run([sys.executable, "-m", "alembic", "upgrade", PG15_REVISION], cwd=REPO / "database", capture_output=True,
                                  text=True, timeout=600,
                                  env={**os.environ, "HYPERCHAT_MIGRATION_DSN":
                                       f"postgresql+psycopg://hyperchat_migrator@/{db}?host={src['host']}&port={src['port']}"})
@@ -133,11 +132,12 @@ def test_a_real_pg15_set_is_checked_and_restored_with_pg15_tools_and_refused_by_
     (base,) = sets_in(tmp_path / "backups")  # the source cluster is gone: only the retained files remain, as in real life
 
     # 3. the PG15 tools check and restore it into a scratch PG15 cluster
-    code, out = check("--dir", str(tmp_path / "backups"), "--set", base, "--env", "test", "--pg-bin", str(pg15), "--scratch", *user_args)
+    code, out = check("--dir", str(tmp_path / "backups"), "--set", base, "--env", "test", "--pg-bin", str(pg15), "--scratch",
+                      "--expect-head", PG15_REVISION, *user_args)
     assert code == 0 and out["structurally_valid"] and out["backup_valid"] and out["restore_valid"], out
     assert int(out["source_server_version_num"]) // 10000 == 15
     assert out["target"] == {"mode": "scratch"}
-    assert out["invariants"]["alembic_version"] == restore_check.expected_head() and out["invariants"]["alembic_matches_manifest"]
+    assert out["invariants"]["alembic_version"] == PG15_REVISION and out["invariants"]["alembic_matches_manifest"]
     assert out["kyc_witness"] == "consistent" and out["invariants"]["runtime_role_privilege_leaks"] == []
 
     # 4. the same major rule from the other side: the PostgreSQL 17 tools refuse a PG15 set

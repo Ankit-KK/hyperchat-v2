@@ -1,4 +1,4 @@
-"""The agency profile (Partner Program 11.14, migration 9011): /api/v1/agency/profile for the agency owner (its own
+"""The agency profile (Partner Program 11.14, migration 0119): /api/v1/agency/profile for the agency owner (its own
 organisation only, access 'full'), and a read for administrators. See app.agency.profile and docs/agency-program.md.
 
 Agency routes answer only an agency session from the agency tier; writes also need its CSRF token. The portal's

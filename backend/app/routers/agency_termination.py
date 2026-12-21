@@ -1,4 +1,4 @@
-"""Termination requests (Partner Program 11.16, migration 9012): see app.agency.termination and docs/agency-program.md.
+"""Termination requests (Partner Program 11.16, migration 0120): see app.agency.termination and docs/agency-program.md.
 
 * Agency portal (/api/v1/agency, agency session, CSRF on writes, access 'full'): ask to end one partnership (named by
   the invitation that created it), list its own requests, withdraw an open one.

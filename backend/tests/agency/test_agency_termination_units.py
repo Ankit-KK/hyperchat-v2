@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from app.agency.termination import REFUSALS, STATES, DecisionIn, RequestIn, refusal
 
 MIGRATION = next((Path(__file__).resolve().parents[3] / "database" / "migrations" / "versions").glob(
-    "9012_agency_termination_requests.py"))
+    "0120_agency_termination_requests.py"))
 SUCCESS = {"requested", "withdrawn", "approved", "refused"}
 
 

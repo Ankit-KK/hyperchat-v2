@@ -1059,7 +1059,7 @@ def pristine(version=170000):
                       "tgtype": tgtype(timing, level, events), "enabled": "O", "tgnargs": 0, "tgargs": "",
                       "deferrable": False, "initdeferred": False, "is_constraint": False, "no_qual": True,
                       "update_cols": []} for (rel, name), (fn, timing, level, events) in TRIGGER_PINS.items()],
-        "rules": [],
+        "rules": [], "holdings": [],
         "functions": [{"schema": "public", "name": n, "args": e["args"], "returns": e["returns"],
                        "lanname": e["lanname"], "prokind": "f", "provolatile": e["provolatile"], "proparallel": "u",
                        "proisstrict": False, "proleakproof": False, "prosecdef": n in verify.DEFINER_FUNCTIONS,
@@ -1452,15 +1452,23 @@ def registry_problems(head, statements, text, delta, roles_sql: str) -> list[str
         elif _defining_md5(name, head) != a["pin"]:
             out.append(f"adopted_pin:{name}")
     out += [f"role_not_in_roles_sql:{n}" for n in sorted(delta["roles"]) if f"'{n}'" not in roles_sql]
+    for member, role in sorted(delta["memberships"]):  # Q-87: roles.sql names the designed edge, as 'role>member'
+        out += [] if f"'{role}>{member}'" in roles_sql else [f"membership_not_in_roles_sql:{member}->{role}"]
     out += schema_usage_problems(statements, delta)
     return out + acl_value_problems(head, statements, delta)
 
 
 def schema_usage_problems(statements, delta) -> list[str]:
     """6a-2.13: the schema public grants a migration makes equal its schema_usage entry exactly; anything else on the
-    schema (a REVOKE, CREATE, a grant option, several grantees in one clause, or in a $$ body) cannot hide in it."""
+    schema (a REVOKE, CREATE, a grant option, several grantees in one clause, or in a $$ body) cannot hide in it.
+    One exception (Q-87): PostgreSQL lets a role own a function only with CREATE on its schema, so a role that owns one
+    of this head's functions may hold CREATE between two whole statements, granted once and then revoked once."""
     import re
     granted, out = set(), []
+    for role in sorted(set(delta["owners"].values())):
+        give, take = (f"GRANT CREATE ON SCHEMA public TO {role}", f"REVOKE CREATE ON SCHEMA public FROM {role}")
+        if statements.count(give) == statements.count(take) == 1 and statements.index(give) < statements.index(take):
+            statements = [s for s in statements if s not in (give, take)]
     for s in statements:
         for m in re.finditer(r"\b(GRANT|REVOKE)\b[^;]*?\bON\s+SCHEMA\b[^;]*", s, re.I):
             clause = " ".join(m.group(0).split())
@@ -1880,7 +1888,8 @@ class FakeConn:
             verify.CAT_FUNCTION_RIGHTS: cat["function_rights"], verify.CAT_SCHEMA_CREATE: cat["schema_create"],
             verify.CAT_FUNCTION_ACL: cat["function_acl"], verify.CAT_SCHEMA_ACL: cat["schema_acl"],
             verify.CAT_TABLE_ACL: cat["table_acl"], verify.CAT_TRIGGERS: cat["triggers"],
-            verify.CAT_RULES: cat["rules"], verify.CAT_FUNCTIONS: cat["functions"], **(answers or {})}
+            verify.CAT_RULES: cat["rules"], verify.CAT_FUNCTIONS: cat["functions"],
+            verify.CAT_HOLDINGS: cat["holdings"], **(answers or {})}
 
     def cursor(self, **kw):
         return FakeCursor(self)

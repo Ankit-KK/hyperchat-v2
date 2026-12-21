@@ -1,4 +1,4 @@
-"""Partner Program 11.16 (migration 9012): termination requests from the agency or the creator's owner, decided by an
+"""Partner Program 11.16 (migration 0120): termination requests from the agency or the creator's owner, decided by an
 administrator. Real app, scratch database, synthetic rows only. Partnerships are `pending_identity` here (the state a
 redemption leaves; #285 adds `active`): termination works from every state but refused and terminated."""
 
