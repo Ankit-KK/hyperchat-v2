@@ -5,7 +5,9 @@ alone may since migration 0118).
            (obs_tokens.token_hash). Under a per-creator advisory lock, the creator's other usable tokens are
            scheduled for revocation 60 s later (legacy rotation grace: a running OBS source is not cut off
            mid-item). The token is returned once, inside the OBS URLs; it is also stored sealed (app.obs.links)
-           when the server has a key for that, so that its owner can be shown it again.
+           when the server has a key for that, so that its owner can be shown it again. Only while the creator's
+           owner is still the one the access check saw (owner, linked account and administrator alike): checked in
+           the same transaction, under the creator's row lock.
   reveal   the sealed token of a usable link, to the creator's present owner only. An account with no linked Google
            identity: a session that signed in within the last 15 minutes. An account with one: a Google browser session
            never counts (owner, 2026-12-16; Q-126), only a fresh Google confirmation (app.obs.confirm), spent here once.
@@ -61,17 +63,28 @@ class RevealRefused(Exception):
         self.reason = reason
 
 
+class OwnerChanged(Exception):
+    """The creator's owner is no longer the one the request's access check saw: no link made, none replaced."""
+
+
 class TokenRepository:
     def __init__(self, connection_factory, auth_factory, keys: dict[int, bytes] | None = None) -> None:
         self._conn = connection_factory
         self._auth = auth_factory  # hyperchat_auth
         self.keys = load_keys() if keys is None else keys
 
-    async def create(self, streamer_id: str) -> tuple[str, dict, int]:
-        """(token, the new row, number of previous tokens scheduled for revocation)."""
+    async def create(self, streamer_id: str, owner_id: str | None) -> tuple[str, dict, int]:
+        """(token, the new row, number of previous tokens scheduled for revocation). OwnerChanged unless `owner_id`,
+        the owner the access check saw, still owns the creator. The creator's row is locked first (lock order:
+        streamers, then obs_tokens), so an owner change either commits before this check or waits for this commit and
+        then ends the new link too (streamers_obs_links_owner_change). The insert's foreign key would not wait."""
         token, token_id = new_token(), str(uuid.uuid4())
         sealed, key_id = seal(self.keys, token, token_id, streamer_id)
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("SELECT user_id::text FROM public.streamers WHERE id = %s FOR SHARE", (streamer_id,))
+            creator = await cur.fetchone()
+            if creator is None or creator["user_id"] != owner_id:
+                raise OwnerChanged
             await cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s::text, 0))",
                               (f"hyperchat:obs-tokens:{streamer_id}",))
             await cur.execute("""

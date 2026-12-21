@@ -235,13 +235,13 @@ def test_replay_is_scoped_to_the_creator(clean):
 def test_token_lifecycle_rotation_grace_and_revoke(clean):
     sid = make_streamer("authtest-p10-tok")
     repo, store = TokenRepository(factory(), factory("hyperchat_auth")), PostgresObsTokenStore(factory())
-    first, row1, rotated = run(repo.create(sid))
+    first, row1, rotated = run(repo.create(sid, None))
     assert rotated == 0 and row1["state"] == "active"
     with db() as conn:  # only the hash is stored
         assert conn.execute("SELECT count(*) FROM public.obs_tokens WHERE token_hash = %s", (first,)).fetchone()[0] == 0
         assert conn.execute("SELECT count(*) FROM public.obs_tokens WHERE token_hash = %s",
                             (sha256_hex(first),)).fetchone()[0] == 1
-    second, _, rotated = run(repo.create(sid))
+    second, _, rotated = run(repo.create(sid, None))
     assert rotated == 1
     states = {r["id"]: r["state"] for r in run(repo.list(sid))}
     assert states[row1["id"]] == "revoking"

@@ -258,7 +258,49 @@ const GOOGLE_CONFIRM = new Set([
   "obs_link_confirmation_used",
   "obs_link_confirmation_not_yours",
   "obs_link_confirmation_invalid",
+  "obs_link_auth_time_stale",
 ]);
+
+const RESULT_PARAM = "obs_link_confirm";
+const AGAIN = 'Choose "Get this link again" to start over.';
+/** What the API's callback put in the address (backend/app/routers/obs.py google_confirmation_callback). */
+const CONFIRM_RESULTS: Record<string, string> = {
+  invalid_state: `The Google confirmation expired or was started in another browser. ${AGAIN}`,
+  google_cancelled: `The Google confirmation was cancelled. ${AGAIN}`,
+  auth_time_stale:
+    "Your Google sign-in is more than 5 minutes old. Sign out of Google, sign in again, then confirm again.",
+  auth_time_missing: "Google did not say when you signed in, so the link cannot be shown.",
+  auth_time_invalid: "Google's sign-in time could not be read, so the link cannot be shown.",
+  auth_time_in_future: "Google's sign-in time is in the future, so the link cannot be shown.",
+  not_the_owners_google_account: `That is not the Google account linked to this creator page's owner. ${AGAIN}`,
+  google_email_not_verified: "That Google account's email address is not verified with Google.",
+};
+
+/** The result of a Google confirmation the browser just came back from, or null: a fixed text, never the value. */
+export function googleConfirmResult(): { tone: "info" | "error"; text: string; stale?: boolean } | null {
+  const result = new URLSearchParams(window.location.search).get(RESULT_PARAM);
+  if (result === null) return null;
+  if (result === "done")
+    return {
+      tone: "info",
+      text: 'Confirmed with Google. Choose "Get this link again" on the same creator page within 5 minutes.',
+    };
+  return {
+    tone: "error",
+    text: Object.hasOwn(CONFIRM_RESULTS, result)
+      ? CONFIRM_RESULTS[result]!
+      : `Google could not confirm your sign-in. ${AGAIN}`,
+    stale: result === "auth_time_stale",
+  };
+}
+
+/** Takes the result out of the address, so that a reload or a bookmark does not show it again. */
+export function forgetGoogleConfirmResult() {
+  if (!new URLSearchParams(window.location.search).has(RESULT_PARAM)) return;
+  const url = new URL(window.location.href);
+  url.searchParams.delete(RESULT_PARAM);
+  window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+}
 
 /** Google, then back to the dashboard: a full navigation (the API sets the confirmation, HttpOnly, for 5 minutes). */
 export const googleConfirmUrl = (creator: string) =>

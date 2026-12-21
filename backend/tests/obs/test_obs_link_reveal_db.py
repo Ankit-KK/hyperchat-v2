@@ -4,10 +4,12 @@
     recorded and limited, and the link is in no log
   * a replaced, revoked, expired or older link is not shown; a lost key or a moved value shows nothing
   * the database clears the sealed value itself when a link ends or the owner changes, whoever does it
-  * a transfer at the same moment: the previous owner is never shown the link after it
+  * a transfer at the same moment: the previous owner is never shown the link after it, and never makes, replaces or
+    is shown one with a request that was already past its access check
   * a link made in another database (a restored backup) is accepted nowhere; the restore step revokes every link
 """
 
+import asyncio
 import os
 import re
 import secrets
@@ -24,7 +26,7 @@ import pytest
 
 from app.backup import obs_links
 from app.obs.links import seal
-from app.obs.tokens import TokenRepository
+from app.obs.tokens import OwnerChanged, TokenRepository
 from app.realtime.payloads import RealtimeRepository
 from app.security.crypto import sha256_hex
 from app.security.pg_stores import PostgresObsTokenStore
@@ -397,6 +399,191 @@ def test_a_showing_holds_off_a_transfer_until_it_is_recorded(on):
     assert recorded(sid) == [(token_id, uid)]
 
 
+# ── a transfer and the making of a link at the same moment (R1, 2026-12-22) ──────────────────────────────
+
+def links(sid) -> list:
+    with db() as conn:
+        return conn.execute("SELECT id::text, is_active AND (revoked_at IS NULL OR revoked_at > now()), revoked_at "
+                            "FROM public.obs_tokens WHERE streamer_id = %s", (sid,)).fetchall()
+
+
+def move(conn, sid, new) -> None:
+    conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s", (new, sid))
+
+
+def waits_for_a_lock(thread) -> None:
+    """The thread's statement is waiting for a row lock now (seen in PostgreSQL, not guessed from a pause)."""
+    deadline = time.monotonic() + 10
+    with fixture_db() as conn:
+        conn.execute("RESET ROLE")
+        while time.monotonic() < deadline and thread.is_alive():
+            if conn.execute("SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE NOT l.granted "
+                            "AND l.locktype IN ('transactionid', 'tuple') AND a.datname = current_database()").fetchone()[0]:
+                return
+            time.sleep(0.05)
+    raise AssertionError("it never waited")
+
+
+@pytest.mark.parametrize("who", ["owner", "linked", "admin"])
+def test_a_link_asked_for_during_a_transfer_is_refused_and_not_made(on, who):
+    """The transfer first: the request passed its access check while the transfer was not committed. It waits for it
+    and is refused, whoever asks; the previous link is ended by the transfer, not replaced."""
+    b, h, sid, _, base = creator(on, f"r1{who}")
+    old_id, old = make_link(b, h, base)
+    if who != "owner":
+        make_user(f"0121-r1by{who}{DOMAIN}", **({"streamer_id": sid} if who == "linked" else {"role": "admin"}))
+        b, h = browser(on, f"0121-r1by{who}{DOMAIN}")
+    new = make_user(f"0121-r1{who}-new{DOMAIN}")
+    answers = []
+    with db("hyperchat_auth") as conn:
+        with conn.transaction():
+            move(conn, sid, new)
+            t = threading.Thread(target=lambda: answers.append(b.post(base, headers=h)))
+            t.start()
+            waits_for_a_lock(t)
+            assert answers == []
+        t.join(15)
+    assert answers[0].status_code == 409 and "#token=" not in answers[0].text, answers[0].text
+    assert [(i, usable) for i, usable, _ in links(sid)] == [(old_id, False)] and not accepted(old)
+
+
+class Held(psycopg.AsyncCursor):
+    """create()'s own statements; `locked` False drops the row lock; it stops after the insert until told to go on."""
+    locked, inserted, go = True, None, None
+
+    async def execute(self, query, params=None, **kwargs):
+        if not self.locked:
+            query = query.replace(" FOR SHARE", "")
+        result = await super().execute(query, params, **kwargs)
+        if self.go is not None and "INSERT INTO public.obs_tokens" in query:
+            self.inserted.set()
+            assert await asyncio.to_thread(self.go.wait, 30)
+        return result
+
+
+def creating(sid, owner, *, locked, inserted=None, go=None):
+    """(thread, results): TokenRepository.create on its own connection, through Held."""
+    cursor = type("Cursor", (Held,), {"locked": locked, "inserted": inserted, "go": go})
+    results = []
+
+    @asynccontextmanager
+    async def connection():
+        async with factory()() as conn:
+            conn.cursor_factory = cursor
+            yield conn
+
+    def make():
+        try:
+            results.append(run(TokenRepository(connection, factory("hyperchat_auth"), keys=dict(KEYS)
+                                               ).create(sid, owner))[0])
+        except OwnerChanged as exc:
+            results.append(exc)
+    return threading.Thread(target=make), results
+
+
+@pytest.mark.parametrize("locked", [True, False], ids=["as-built", "without-the-lock"])
+def test_transfer_first_then_the_link(on, locked):
+    """The control without the row lock is the defect: the previous owner's new link works after the transfer."""
+    _, _, sid, uid, _ = creator(on, f"r1first{int(locked)}")
+    new = make_user(f"0121-r1first{int(locked)}-new{DOMAIN}")
+    t, results = creating(sid, uid, locked=locked)
+    with db("hyperchat_auth") as conn, conn.transaction():
+        move(conn, sid, new)
+        t.start()
+        if locked:
+            waits_for_a_lock(t)
+        else:
+            t.join(15)
+            assert not t.is_alive()  # nothing made it wait
+    t.join(15)
+    if locked:
+        assert isinstance(results[0], OwnerChanged) and links(sid) == []
+    else:
+        assert accepted(results[0])
+
+
+@pytest.mark.parametrize("locked", [True, False], ids=["as-built", "without-the-lock"])
+def test_the_link_first_then_the_transfer(on, locked):
+    """The link is inserted and not committed when the transfer comes: the transfer waits, then ends that link too. The
+    control without the row lock: the transfer does not wait, does not see the link, and the link works afterwards."""
+    _, _, sid, uid, _ = creator(on, f"r1second{int(locked)}")
+    new = make_user(f"0121-r1second{int(locked)}-new{DOMAIN}")
+    inserted, go = threading.Event(), threading.Event()
+    t, results = creating(sid, uid, locked=locked, inserted=inserted, go=go)
+
+    def transfer():
+        with db("hyperchat_auth") as conn:
+            move(conn, sid, new)
+    mover = threading.Thread(target=transfer)
+    t.start()
+    try:
+        assert inserted.wait(15)
+        mover.start()
+        if locked:
+            waits_for_a_lock(mover)
+        else:
+            mover.join(15)
+            assert not mover.is_alive()
+    finally:
+        go.set()
+        t.join(15)
+        mover.join(15)
+    assert accepted(results[0]) is not locked
+    assert [usable for _, usable, _ in links(sid)] == [not locked]
+    with db() as conn:
+        assert conn.execute("SELECT user_id::text FROM public.streamers WHERE id = %s", (sid,)).fetchone()[0] == new
+
+
+@pytest.mark.parametrize("what", ["create", "regenerate", "reveal", "reveal-google"])
+def test_a_former_owners_late_request_does_nothing(on, monkeypatch, what):
+    """The request passed its access check (and, for Google, holds a confirmation obtained before the transfer), and
+    reaches the database after the transfer committed and the new owner made a link."""
+    b, h, sid, uid, base = creator(on, f"late-{what}")
+    if what == "reveal-google":
+        google_on(on)
+        link_google(uid, "sub-late")
+    old_id = old = None
+    if what != "create":
+        old_id, old = make_link(b, h, base)
+    if what == "reveal-google":
+        assert confirm_with_google(on, b, base, "sub-late", int(time.time()) - 5) == "done"
+    new = make_user(f"0121-late-{what}-new{DOMAIN}")
+    n, nh = browser(on, f"0121-late-{what}-new{DOMAIN}")
+    tokens, name = on.app_state.obs.tokens, "reveal" if what.startswith("reveal") else "create"
+    real, passed, go = getattr(tokens, name), threading.Event(), threading.Event()
+
+    async def late(*args, **kwargs):
+        if not passed.is_set():  # the former owner's request only: the first one
+            passed.set()
+            assert await asyncio.to_thread(go.wait, 30)
+        return await real(*args, **kwargs)
+    monkeypatch.setattr(tokens, name, late)
+    answers = []
+    t = threading.Thread(target=lambda: answers.append(
+        reveal(b, h, base, old_id) if name == "reveal" else b.post(base, headers=h)))
+    t.start()
+    try:
+        assert passed.wait(15)
+        with db("hyperchat_auth") as conn:
+            move(conn, sid, new)
+        mine_id, mine = make_link(n, nh, base)
+    finally:
+        go.set()
+        t.join(15)
+    if name == "reveal":
+        assert refused(answers[0], 403, "obs_link_owner_only")
+    else:
+        assert answers[0].status_code == 409 and "#token=" not in answers[0].text, answers[0].text
+    assert recorded(sid) == [] and accepted(mine) and (old is None or not accepted(old))
+    # one usable link: the new owner's, not even scheduled to end
+    assert [(i, ends) for i, usable, ends in links(sid) if usable] == [(mine_id, None)]
+    if what == "reveal-google":  # not even spent
+        with fixture_db() as conn:
+            assert conn.execute("SELECT count(*) FROM public.request_nonces WHERE user_id = %s AND nonce LIKE "
+                                "'obs-link-confirm:%%'", (uid,)).fetchone()[0] == 0
+    assert b.post(base, headers=h).status_code == 403  # and the next request fails its access check
+
+
 def test_the_record_cannot_be_changed_or_deleted_and_only_the_api_writes_it(on):
     b, h, sid, _, base = creator(on, "perm")
     token_id, _ = make_link(b, h, base)
@@ -442,7 +629,7 @@ def test_a_real_restore_accepts_no_link_of_the_backup_and_the_step_ends_them_all
     pg_bin = _pg_bin(major)
     if pg_bin is None:
         pytest.skip(f"no PostgreSQL {major} binaries matching the test server")
-    b, h, sid, _, base = creator(on, "restore")
+    b, h, sid, uid, base = creator(on, "restore")
     _, token = make_link(b, h, base)
     name, port = target()
     user, copy = os.environ.get("PGUSER", "postgres"), f"hc_restorecheck_{secrets.token_hex(6)}"
@@ -471,7 +658,7 @@ def test_a_real_restore_accepts_no_link_of_the_backup_and_the_step_ends_them_all
                            input=dump, check=True, capture_output=True)
             store = PostgresObsTokenStore(Copy())
             assert run(store.validate(sha256_hex(token))) is None and accepted(token)  # the original is untouched
-            fresh, _, _ = run(TokenRepository(Copy(), Copy(), keys=dict(KEYS)).create(sid))
+            fresh, _, _ = run(TokenRepository(Copy(), Copy(), keys=dict(KEYS)).create(sid, uid))
             assert run(store.validate(sha256_hex(fresh))) is not None  # a link made after the restore works
             dsn = f"host={PG_HOST} port={port} user={user} dbname={copy}"
 

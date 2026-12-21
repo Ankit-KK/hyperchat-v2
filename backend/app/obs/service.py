@@ -20,7 +20,7 @@ from app.obs import confirm
 from app.obs.media import SILENCE_PATH
 from app.dashboard.moderation import actor_label
 from app.obs.queue import AudioQueue, ClaimResult, NotReplayable, ReplayedJustNow, ReplayRateLimited
-from app.obs.tokens import RevealRefused, TokenRepository, obs_urls
+from app.obs.tokens import OwnerChanged, RevealRefused, TokenRepository, obs_urls
 from app.realtime.auth import AUTH_ENDPOINT
 from app.realtime.channels import OBS_SUFFIXES, channel_name, obs_channel_name, token_tag
 from app.realtime.outbox import OVERLAY_SETTINGS
@@ -101,7 +101,10 @@ class ObsService:
     # ── dashboard: token management ──────────────────────────────────────────
     async def create_token(self, access: StreamerAccess, api_base: str) -> dict:
         await self._limit(f"streamer:{access.streamer.id}", RATE_TOKEN_CREATE)
-        token, row, rotated = await self.tokens.create(access.streamer.id)
+        try:
+            token, row, rotated = await self.tokens.create(access.streamer.id, access.streamer.user_id)
+        except OwnerChanged:
+            raise ApiError(409, "This creator's owner has changed: no link was made", "creator_owner_changed") from None
         log.info("obs token created", extra={"streamer_id": access.streamer.id, "token_id": row["id"],
                                              "rotated": rotated, "via": access.via})
         return {"token": _token_view(row, self._can_show(access)), "previous_tokens_revoking": rotated, **obs_urls(api_base, token)}

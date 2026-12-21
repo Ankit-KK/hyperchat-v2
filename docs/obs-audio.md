@@ -123,6 +123,8 @@ creator id (`tts-audio/<creator id>/…`, Phase 8 key layout); they are sent on 
   - schedules the creator's other tokens for revocation in 60 s
   - returns the token once, inside `player_url` (`…/obs/player#token=…`) and `media_source_url` (`…/api/v1/obs/audio/next?token=…`)
   - limited to 10 per hour per creator
+  - refused with 409 (nothing made, nothing replaced) when the creator's owner changed after the request's access check:
+    the check is repeated in the transaction that makes the link, under the creator's row lock
 - **`GET`:** id, state (`active | revoking | revoked | expired | inactive`), times, usage count.
 - **`DELETE /{id}`:** revokes immediately.
 

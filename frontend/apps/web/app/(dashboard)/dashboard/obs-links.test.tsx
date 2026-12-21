@@ -270,6 +270,33 @@ describe("OBS links", () => {
     expect(window.location.href).toBe(href);
   });
 
+  it("offers Google again when the confirmation was too old, and says when a transfer stopped a new link", async () => {
+    answers.obsTokens = () => ok({ tokens: [token({ can_show: true })] });
+    const text = "Sign out of Google, sign in again, then confirm within 5 minutes";
+    answers.revealObsLink = () => ({
+      ok: false,
+      error: { kind: "http", status: 403, error: text, code: "obs_link_auth_time_stale" },
+    });
+    await open();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Get this link again" }));
+    });
+    expect(screen.getByText(text)).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Confirm with Google" });
+    expect(link.getAttribute("href")).toBe(googleConfirmUrl("c1"));
+    const moved = "This creator's owner has changed: no link was made";
+    answers.createObsToken = () => ({
+      ok: false,
+      error: { kind: "http", status: 409, error: moved, code: "creator_owner_changed" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Make a new link…" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Make a new link" }));
+    });
+    expect(screen.getByText(moved)).toBeTruthy();
+    expect(screen.queryByText(/could not confirm the new link/)).toBeNull();
+  });
+
   it("revokes a link only after a confirmation", async () => {
     await open();
     const list = within(screen.getByRole("region", { name: "Your links" }));
