@@ -2,7 +2,7 @@
 deployment needs its own go.
 
 Revision ID: 0117
-Revises: 0101
+Revises: 0115  (TEMPORARY until 0116 is in the base)
 
 stepup_consume checks the grant against the administrator and session the API names, and stepup_authorize checks its
 action, target and parameters. Neither sees the administrator the operation then RECORDS: that name was the API's word.
@@ -33,7 +33,7 @@ import pathlib
 from alembic import op
 
 revision = "0117"
-down_revision = "0101"
+down_revision = "0115"  # TEMPORARY: 0116 at its turn
 branch_labels = None
 depends_on = None
 

@@ -38,6 +38,7 @@ def cors_headers(origin: str, allowed_origins: frozenset[str],
         "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, PATCH, OPTIONS",
         "Access-Control-Allow-Credentials": "true",
         "Access-Control-Max-Age": "86400",
+        "Access-Control-Expose-Headers": "Retry-After",  # a browser hides it otherwise
     }
     if origin and origin in allowed_origins:
         headers["Access-Control-Allow-Origin"] = origin
