@@ -2818,7 +2818,8 @@ HEAD_DELTAS = {
         "evidenced rate, and HyperChat's own fx_refund_difference. Both posters reverse later refunds at that rate; the "
         "seam and the commission poster (now capped by the recorded ceiling) read it; the payout figures withhold the "
         "foreign donation that is not final; payout_blocks_in_force holds the whole account while a foreign donation is "
-        "not reconciled, and the batch close excludes a creator for that instead of for any foreign donation. 0097's "
+        "not reconciled, and the batch close excludes a creator for that instead of for any foreign donation. The shadow build "
+        "alerts for PAY-15 holds only. 0097's "
         "payout fence joins the four tables they read. Same signatures, owners and ACLs.",
         functions={"ledger_fx_shares_settle": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
                    "ledger_fx_shares_settle_pending": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY),

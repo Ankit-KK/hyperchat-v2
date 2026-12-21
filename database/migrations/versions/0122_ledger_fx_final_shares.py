@@ -30,7 +30,8 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   disagrees with itself or with the record, or is gone (ledger_fx_evidence_state), or its booked shares are not the
   approved rule on what is left. Both are read from the evidence and the ledger as they are at that moment, never from a
   marker some job must have written first; the evidence tables join 0097's payout fence. 0090's blanket exclusion of every
-  creator with a foreign donation ends; the line reason fx_unreconciled now means that account hold.
+  creator with a foreign donation ends; the line reason fx_unreconciled now means that account hold. The shadow build
+  (0075) raises its critical alert for PAY-15 holds only, not for a donation that waits for its settlement.
 * The administrators' entry list (0093) accepts the new kind as a filter.
 
 Activation: ledger_fx_shares_switch, 0096's pattern (owner-only writer, append-only, no row = off, no row is inserted).
