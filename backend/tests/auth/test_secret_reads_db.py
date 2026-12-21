@@ -52,8 +52,7 @@ class Recorder:
         return counted
 
 
-@pytest.fixture
-def recorded(app, monkeypatch):
+def record(app, monkeypatch) -> Recorder:
     rec = Recorder()
     real = psycopg.AsyncCursor.execute
 
@@ -66,6 +65,11 @@ def recorded(app, monkeypatch):
     for repo in (state.auth.repo, state.admin.repo, state.applications.repo):
         monkeypatch.setattr(repo, "_auth", rec.counting(repo._auth))
     return rec
+
+
+@pytest.fixture
+def recorded(app, monkeypatch):
+    return record(app, monkeypatch)
 
 
 def measure(rec: Recorder, call) -> tuple[int, int]:
@@ -150,7 +154,7 @@ def test_no_sign_in_secret_on_the_general_role_and_the_auth_connections_per_rout
         "GET /admin/users": (1, 1),
         "POST /admin/creators/{id}/owner": (1, 1),
         "POST /admin/creators/{id}/owner/transfer": (1, 1),
-        "POST /admin/applications/{id}/invite": (0, 0),  # without a passkey grant: hyperchat_lifecycle issues it (0038)
+        "POST /admin/applications/{id}/invite": (0, 0),  # hyperchat_lifecycle (0038); with a grant: stepup/test_mfa_api.py
     }, seen
 
 

@@ -126,6 +126,14 @@ def _hash_and_ledger(uid: str) -> tuple:
                             "u.id) FROM public.users u WHERE id = %s", (uid,)).fetchone()
 
 
+def _wait_until_blocked(owner, conn, run) -> None:
+    deadline = time.monotonic() + 4  # below the 5 s lock timeout of the import and of its rollback
+    pid = conn.info.backend_pid
+    while not owner.execute("SELECT cardinality(pg_blocking_pids(%s)) > 0", (pid,)).fetchone()[0]:
+        assert time.monotonic() < deadline and not run.done(), "it did not wait for the promotion"
+        time.sleep(0.02)
+
+
 def test_an_account_promoted_while_the_import_runs_rolls_the_whole_run_back(app):
     """The promotion holds the row, the import waits for it and then sees an administrator: nothing is written, not
     even for the other, unchanged account of the run."""
@@ -136,29 +144,28 @@ def test_an_account_promoted_while_the_import_runs_rolls_the_whole_run_back(app)
         with owner.transaction():
             owner.execute("UPDATE public.users SET role = 'admin' WHERE id = %s", (promoted,))
             run = pool.submit(imp.apply, conn, p)
-            deadline = time.monotonic() + 4  # below the importer's own 5 s lock timeout
-            while not owner.execute("SELECT cardinality(pg_blocking_pids(%s)) > 0", (conn.info.backend_pid,)
-                                    ).fetchone()[0]:
-                assert time.monotonic() < deadline and not run.done(), "the import did not wait for the promotion"
-                time.sleep(0.02)
+            _wait_until_blocked(owner, conn, run)
         with pytest.raises(imp.Refused, match="target changed since the plan"):
             run.result(timeout=10)
     assert _hash_and_ledger(promoted) == _hash_and_ledger(other) == (None, 0)
 
 
-def test_a_rollback_never_clears_an_administrators_hash(app):
+def test_the_import_rollback_waits_for_a_promotion_and_then_leaves_the_administrator_alone(app):
+    """The refusal is in the UPDATE itself: it waits for the row, then checks the role on the locked version."""
     promoted, p, hashed = _importable("import-undo-admin")
     other, q, _ = _importable("import-undo")
     p.updates += q.updates
     run_id = str(uuid.uuid4())
     with _importer() as conn:
         assert imp.apply(conn, p, run_id=run_id) == 2
-    with fixture_db() as conn:
-        conn.execute("UPDATE public.users SET role = 'admin' WHERE id = %s", (promoted,))
     sql = (Path(imp.__file__).parents[2] / "docs/operations/d1-auth-freeze/rollback_import.sql").read_text("utf-8")
     assert sql.count(":'run_id'") == 1
-    with _importer(autocommit=True) as conn:
-        conn.execute(sql.replace(":'run_id'", f"'{run_id}'"))
+    with _importer(autocommit=True) as conn, fixture_db() as owner, ThreadPoolExecutor(1) as pool:
+        with owner.transaction():
+            owner.execute("UPDATE public.users SET role = 'admin' WHERE id = %s", (promoted,))
+            run = pool.submit(conn.execute, sql.replace(":'run_id'", f"'{run_id}'"))
+            _wait_until_blocked(owner, conn, run)
+        run.result(timeout=10)
     assert _hash_and_ledger(promoted) == (hashed, 1) and _hash_and_ledger(other) == (None, 1)
 
 
