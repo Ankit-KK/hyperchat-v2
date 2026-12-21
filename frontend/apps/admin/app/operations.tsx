@@ -241,7 +241,8 @@ function Jobs({ ctx }: { ctx: Ctx }) {
           options={[
             ["", "Any"],
             ["donation_audio", "Alert audio"],
-            ["voice_transcription", "Transcription"],
+            ["transcription", "Transcription"],
+            ["voice_transcription", "Transcription (before limits)"],
             ["moderator_notify", "Moderator message"],
           ]}
         />

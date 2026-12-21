@@ -25,7 +25,7 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
                "0083", "0084", "0085", "0086", "0087", "0088", "0089", "0090", "0091", "0092", "0093", "0094",
                "0095", "0096", "0097", "0098", "0099", "0100", "0101", "0102",
                "0103", "0104", "0105", "0106", "0107", "0108", "0109", "0110", "0111",
-               "0112", "0113", "0114", "0115", "0117")  # ledger L1, agency rates, F8 monitor, termination, Stripe reversals A,
+               "0112", "0113", "0114", "0115", "0116", "0117")  # ledger L1, agency rates, F8 monitor, termination, Stripe reversals A,
                # ledger L2, commission accrual, invoicing, ledger payout shadow (W5), W1 intents and attempts,
                # invoice scan (D2), agency signups wiring (0078), agency password reset (0079),
                # agency suspension and holds (0080), agency margins (0081), PAN identity matching (0082),
@@ -46,6 +46,7 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
                # administrators' commission releases (0113),
                # the admin account history (0114),
                # a revoked agency session is final (0115),
+               # transcription allowance (0116),
                # recorded administrator = passkey holder (0117)
 # 0018 D6, 0019 D13, 0020-0023 KYC PR1-PR4, 0024 admin auth boundary, 0025-0028 admin step-up (S1-S3, A5),
 # 0029 payment integrity evidence (C1), 0030 donation history guard (D16), 0036 creator pricing limits (PAY-14),

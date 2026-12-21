@@ -109,6 +109,7 @@ EXPECTED_TABLES = {
     "email_deliveries", "email_delivery_state",  # 0112 (stored transactional emails)
     "agency_commission_releases",  # 0113 (administrators' commission releases)
     "admin_account_events",  # 0114 (the admin account history)
+    "transcription_requests", "transcription_calls", "transcription_restarts",  # 0116
     "stepup_actor_records",  # 0117 (recorded administrator = passkey holder)
 }
 
@@ -1016,6 +1017,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0114 (the admin account history): app and readonly SELECT, EXECUTE on the writer and the closed list
                 "admin_account_events", "admin_closed_history(timestamp with time zone,timestamp with time zone)",
                 "admin_account_record(text,uuid,uuid,uuid,uuid,text[],text,text,boolean,boolean,integer)",
+                # 0116: the transcription records and their writers; test_0116 pins the round trip
+                "transcription_requests", "transcription_calls", "transcription_restarts",
+                "transcription_request(uuid)", "transcription_reserve(uuid,bigint)",
+                "transcription_outcome(uuid,bigint,integer,text)", "transcription_save(uuid,bigint,integer,text,text)",
+                "transcription_state()",
                 # 0117: readonly SELECT on the records; the migration's self-check pins it
                 "stepup_actor_records")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
@@ -1023,6 +1029,8 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")} | {
         (role, "terms_acceptances", priv) for role in ("hyperchat_app", "hyperchat_worker")
+        for priv in ("INSERT", "UPDATE", "DELETE")} | {  # 0116: transcripts are written by transcription_save only
+        (role, "donation_transcripts", priv) for role in ("hyperchat_app", "hyperchat_worker")
         for priv in ("INSERT", "UPDATE", "DELETE")}
     kept = lambda privileges: {p for p in privileges if p[1] not in evidence and p not in moved}  # noqa: E731
     with_guards = kept(_api_role_privileges())
@@ -8532,6 +8540,82 @@ def test_0115_round_trip_changes_only_the_session_guard_and_keeps_the_rows(monke
             with _owner() as conn:
                 conn.execute("DELETE FROM public.agency_accounts WHERE agency_id = %s", (agency,))  # and its sessions
                 conn.execute("DELETE FROM public.agencies WHERE id = %s", (agency,))
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_0116_starts_stopped_ends_old_jobs_and_its_downgrade_refuses_while_records_exist(monkeypatch):
+    """Active voice_transcription jobs end as failed and the migration records nothing itself. The downgrade refuses,
+    changing nothing, while a request or call exists; without one it leaves the previous schema, 0054's two functions
+    included, and a later upgrade starts stopped again. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0116").down_revision
+    tables = ("transcription_calls", "transcription_requests", "transcription_restarts")
+
+    def schema() -> tuple:
+        with _owner() as conn:
+            return conn.execute("""
+                SELECT (SELECT array_agg(proname || md5(prosrc) ORDER BY proname) FROM pg_proc
+                        WHERE pronamespace = 'public'::regnamespace
+                          AND (proname LIKE 'transcription%' OR proname IN ('job_enqueue', 'jobs_state_guard'))),
+                       (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'jobs_kind_check'),
+                       (SELECT count(*) FROM information_schema.columns
+                        WHERE table_name = 'jobs' AND column_name = 'claim_no'),
+                       (SELECT array_agg(a::text ORDER BY a::text) FROM pg_class, unnest(relacl) a
+                        WHERE oid = 'public.donation_transcripts'::regclass),
+                       to_regclass('public.transcription_calls')::text""").fetchone()
+
+    def state() -> dict:
+        with _owner() as conn:
+            return conn.execute("SELECT public.transcription_state()").fetchone()[0]
+
+    def empty() -> None:
+        with _owner() as conn:
+            for table in tables:
+                conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+                conn.execute(f"DELETE FROM public.{table}")
+                conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
+
+    at_head = schema()
+    try:
+        empty()
+        command.downgrade(cfg, base)
+        before = schema()
+        assert before[2] == 0 and before[4] is None and "'transcription'" not in before[1]
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.jobs (kind, dedupe_key, max_attempts) VALUES "
+                         "('voice_transcription', 'migtest0116-queued', 3)")
+            conn.execute("INSERT INTO public.jobs (kind, dedupe_key, max_attempts, status, locked_by, locked_until) VALUES "
+                         "('voice_transcription', 'migtest0116-running', 3, 'running', 'w', now() + interval '1 minute')")
+        command.upgrade(cfg, "0116")
+        there = schema()
+        assert there == at_head
+        assert state() == {"stopped": True, "restarted_at": None, "blocked_through": None, "donations_after": 0,
+                           "requests": 0, "calls": 0}
+        with _owner() as conn:
+            assert conn.execute("SELECT DISTINCT status, last_error, claim_no FROM public.jobs WHERE dedupe_key LIKE "
+                                "'migtest0116-%'").fetchall() == [("failed", "superseded", 0)]
+            conn.execute("SELECT public.transcription_restart()")
+            job = conn.execute("INSERT INTO public.transcription_requests (donation_id, request_no, job_id) VALUES "
+                               "(gen_random_uuid(), 1, gen_random_uuid()) RETURNING job_id").fetchone()[0]
+            conn.execute("INSERT INTO public.transcription_calls (donation_id, call_no, job_id, claim_no) "
+                         "VALUES (gen_random_uuid(), 1, %s, 1)", (job,))
+        assert state()["stopped"] is False
+        with pytest.raises(Exception, match="downgrade of 0116 stopped"):
+            command.downgrade(cfg, base)
+        assert schema() == there and _version() == "0116" and state()["calls"] == state()["requests"] == 1
+        empty()
+        command.downgrade(cfg, base)  # without records
+        assert schema() == before
+        command.upgrade(cfg, "0116")
+        assert state()["stopped"] is True
+    finally:
+        command.upgrade(cfg, "0116")
+        empty()
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.jobs WHERE dedupe_key LIKE 'migtest0116-%'")
         command.upgrade(cfg, "head")
     assert _version() == HEAD
 

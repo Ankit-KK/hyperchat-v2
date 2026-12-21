@@ -148,7 +148,12 @@
     "system_alert_claim(integer,double precision)": ["hyperchat_alertdelivery"],
     "system_alert_claim_batch()": ["hyperchat_alertdelivery"],
     "system_alert_delivered(uuid,text,text)": ["hyperchat_alertdelivery"],
-    "system_alert_record(text,text,text,jsonb)": ["hyperchat_app", "hyperchat_worker"]
+    "system_alert_record(text,text,text,jsonb)": ["hyperchat_app", "hyperchat_worker"],
+    "transcription_outcome(uuid,bigint,integer,text)": ["hyperchat_app", "hyperchat_worker"],
+    "transcription_request(uuid)": ["hyperchat_app", "hyperchat_worker"],
+    "transcription_reserve(uuid,bigint)": ["hyperchat_app", "hyperchat_worker"],
+    "transcription_save(uuid,bigint,integer,text,text)": ["hyperchat_app", "hyperchat_worker"],
+    "transcription_state()": ["hyperchat_readonly"]
   },
   "search_path_with_public": [
     "agency_affiliation_activate(uuid,uuid)",
