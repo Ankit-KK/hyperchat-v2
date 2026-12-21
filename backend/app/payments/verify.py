@@ -2809,6 +2809,10 @@ HEAD_DELTAS = {
                              "TRIGGER_REL), hyperchat_auth's grants for the owner transfer, the application invitation "
                              "and the import ledger, two definer functions that purge expired links; "
                              "no payment object, role or grant on one changes"),
+    "0119": no_payment_delta("Partner Program 11.14 (agency profile and contacts): agency_profiles and "
+                            "agency_profile_events (append-only; SELECT for app and readonly, no runtime write), the "
+                            "profile and logo definers for hyperchat_app, and a seeding trigger on agency_applications. "
+                            "Agency records only: no PAY-15 payment object, role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

@@ -64,7 +64,7 @@ OTHER_OWNER = ("public.admin_closed_history(timestamp with time zone,timestamp w
 # never from the database being checked. An object the file does not know, or a set newer than PROTECTED_THROUGH, fails
 # the check (unknown_objects); a listed object absent from an older set is simply not there.
 PROTECTED_OBJECTS = Path(__file__).with_name("protected_objects.json")
-PROTECTED_THROUGH = "0118"
+PROTECTED_THROUGH = "0119"
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
 # Migration 0118 (Q-16): the columns of the sign-in tables each runtime role but hyperchat_auth may use. The file above
 # holds table privileges only, so a restored grant on password_hash alone would pass without this.

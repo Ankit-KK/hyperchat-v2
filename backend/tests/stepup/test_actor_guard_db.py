@@ -69,6 +69,7 @@ COLUMNS = {
     "telegram_callback_mapping.moderator_id": NOT_ADMIN, "discord_callback_mapping.moderator_id": NOT_ADMIN,
     "creator_image_uploads.uploaded_by": NOT_ADMIN, "agency_invitations.created_by": NOT_ADMIN,
     "agency_invoices.submitted_by": NOT_ADMIN, "agency_invoice_events.actor_account_id": NOT_ADMIN,
+    "agency_profile_events.actor_account_id": NOT_ADMIN,  # 0119: the agency owner account changing its own profile
 }
 # Functions that take an administrator or spend a passkey grant -> what their text must contain: the guarded table they
 # record in, the function that does it for them, or the grant they read the administrator from.

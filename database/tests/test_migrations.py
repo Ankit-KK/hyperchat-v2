@@ -111,6 +111,7 @@ EXPECTED_TABLES = {
     "admin_account_events",  # 0114 (the admin account history)
     "transcription_requests", "transcription_calls", "transcription_restarts",  # 0116
     "stepup_actor_records",  # 0117 (recorded administrator = passkey holder)
+    "agency_profiles", "agency_profile_events",  # 0119 (agency profile and contacts)
 }
 
 
@@ -1023,7 +1024,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "transcription_outcome(uuid,bigint,integer,text)", "transcription_save(uuid,bigint,integer,text,text)",
                 "transcription_state()",
                 # 0117: readonly SELECT on the records; the migration's self-check pins it
-                "stepup_actor_records")
+                "stepup_actor_records",
+                # 0119 (agency profile): app and readonly SELECT on both records, app's EXECUTE on the two definers;
+                # the migration's self-check pins them exactly
+                "agency_profiles", "agency_profile_events", "agency_profile_update(uuid,jsonb)",
+                "agency_profile_logo_set(uuid,jsonb)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7828,6 +7833,71 @@ def test_0101_round_trip_and_the_downgrade_refuses_while_a_reserve_row_exists(mo
         assert _reserve_objects() == (0, 0)
     finally:
         _clear_reserve()
+# ── Partner Program 11.14: the agency profile and contacts (migration 0119) ──
+AGENCY_PROFILE = "0119"
+
+
+def _profile_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM pg_class WHERE relname IN ('agency_profiles', "
+                             "'agency_profile_events')").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname = 'agency_profile_seed'").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN "
+                             "('agency_profile_update', 'agency_profile_logo_set', 'agency_profile_seed')"
+                             ).fetchone()[0])
+
+
+def _approved_agency(conn, name: str, email: str) -> str:
+    gid = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES (%s, 'IN') RETURNING id",
+                       (name,)).fetchone()[0]
+    application = _agency_application(conn, email)
+    conn.execute("UPDATE public.agency_applications SET review_status = 'approved', reviewed_at = now(), "
+                 "agency_id = %s WHERE id = %s", (gid, application))
+    return gid
+
+
+def test_agency_profile_round_trip_seeds_agencies_and_refuses_while_a_change_is_recorded(monkeypatch):
+    """Head-agnostic: down to its base and back. The upgrade backfills a profile for an agency approved before it, a
+    later approval seeds one through the trigger, and the downgrade refuses, changing nothing, while a change is
+    recorded."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_PROFILE).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _profile_state() == (0, 0, 0)
+        with _owner() as conn:
+            old = _approved_agency(conn, "Migtest Profile Old", "migtest0119-old@example.invalid")
+        command.upgrade(cfg, AGENCY_PROFILE)
+        assert _profile_state() == (2, 1, 3)
+        with _owner() as conn:
+            assert conn.execute("SELECT contact_name, contact_email, description FROM public.agency_profiles "
+                                "WHERE agency_id = %s", (old,)).fetchone() == ("Rep", "migtest0119-old@example.invalid",
+                                                                              "d")  # backfilled
+            new = _approved_agency(conn, "Migtest Profile New", "migtest0119-new@example.invalid")
+            assert conn.execute("SELECT count(*) FROM public.agency_profiles WHERE agency_id = %s",
+                                (new,)).fetchone()[0] == 1  # seeded by the trigger at approval
+            acct = conn.execute("INSERT INTO public.agency_accounts (agency_id, email, password_hash) VALUES "
+                                "(%s, 'migtest0119@example.invalid', %s) RETURNING id", (new, "x" * 40)).fetchone()[0]
+            conn.execute("INSERT INTO public.agency_profile_events (agency_id, actor_account_id, fields) "
+                         "VALUES (%s, %s, ARRAY['website'])", (new, acct))
+        try:
+            with pytest.raises(Exception, match="downgrade of 0119 stopped"):
+                command.downgrade(cfg, base)
+            assert _profile_state() == (2, 1, 3)
+        finally:
+            with _owner() as conn:
+                conn.execute("ALTER TABLE public.agency_profile_events DISABLE TRIGGER agency_profile_events_append_only")
+                conn.execute("DELETE FROM public.agency_profile_events WHERE agency_id = %s", (new,))
+                conn.execute("ALTER TABLE public.agency_profile_events ENABLE TRIGGER agency_profile_events_append_only")
+        command.downgrade(cfg, base)
+        assert _profile_state() == (0, 0, 0)
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.agency_accounts WHERE id = %s", (acct,))
+            conn.execute("DELETE FROM public.agency_applications WHERE agency_id = ANY(%s)", ([old, new],))
+            conn.execute("DELETE FROM public.agencies WHERE id = ANY(%s)", ([old, new],))
+    finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
 
