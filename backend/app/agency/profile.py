@@ -166,6 +166,16 @@ def slots_for(request: Request) -> asyncio.Semaphore:
     return slots
 
 
+LOCK_SQL = "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))"
+UNLOCK_SQL = "SELECT pg_advisory_unlock(hashtextextended(%s, 0))"
+
+
+def lock_key(agency_id: str) -> str:
+    """The advisory lock of one agency's logo: an upload, from its first write to its last delete, holds it (the keys
+    are content-addressed, so two uploads can name the same object: one's delete would remove the other's live logo)."""
+    return f"hyperchat:agency-logo:{agency_id}:logo"
+
+
 async def upload_logo(request: Request, principal: AgencyPrincipal) -> list[str]:
     """Validate, re-encode, store and switch the logo. Returns the stored object keys (primary first)."""
     store = media_store(request)
@@ -183,36 +193,58 @@ async def upload_logo(request: Request, principal: AgencyPrincipal) -> list[str]
         processed = await asyncio.to_thread(process, "profile", data, content_type, None)
         variants = [{"key": LOGO_KEY.format(agency=principal.agency_id, sha=v.sha256), "width": v.width,
                      "height": v.height, "bytes": len(v.data)} for v in processed.variants]
-        current = await _current_keys(request, principal.agency_id)
-        created: list[str] = []
-        try:
-            for variant, spec in zip(processed.variants, variants):
-                await store.put_object(spec["key"], variant.data, content_type="image/webp",
-                                       cache_control="private, max-age=600")
-                created.append(spec["key"])
-            async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-                await cur.execute("SELECT * FROM public.agency_profile_logo_set(%s, %s)",
-                                  (principal.account_id, Jsonb(variants)))
-                row = await cur.fetchone()
-            if row["o_result"] != "set":
-                raise refusal(row["o_result"])
-        except StorageError:
-            await _discard(store, [k for k in created if k not in current], principal.agency_id)
-            raise ApiError(502, "The logo could not be stored", "logo_store_failed") from None
-        except BaseException:
-            await _discard(store, [k for k in created if k not in current], principal.agency_id)
-            raise
+        lock = lock_key(principal.agency_id)
+        # one connection holds the session lock (autocommit: nothing waits on a transaction) through every write and
+        # every delete; a second upload of this agency is refused meanwhile, never queued
+        async with request.app.state.db.connection() as conn:
+            await conn.set_autocommit(True)
+            try:
+                if not (await (await conn.execute(LOCK_SQL, (lock,))).fetchone())[0]:
+                    raise ApiError(409, "Another logo upload is in progress. Please try again shortly.",
+                                   "logo_upload_in_progress")
+                try:
+                    row = await _store_logo(conn, store, principal, processed, variants)
+                finally:
+                    try:
+                        await conn.execute(UNLOCK_SQL, (lock,))
+                    except BaseException:
+                        await conn.close()  # a lock that cannot be released goes with its connection
+                        raise
+            finally:
+                if not conn.closed:
+                    await conn.set_autocommit(False)
+    security_event("agency_profile_updated", level=logging.INFO, agency_id=principal.agency_id, reason="logo")
+    return [v["key"] for v in variants]
+
+
+async def _store_logo(conn, store: ObjectStore, principal: AgencyPrincipal, processed, variants: list[dict]) -> dict:
+    """The writes and deletes of one upload, under the agency's logo lock."""
+    async with conn.cursor() as cur:
+        await cur.execute("SELECT logo_variants FROM public.agency_profiles WHERE agency_id = %s",
+                          (principal.agency_id,))
+        found = await cur.fetchone()
+    current = {v["key"] for v in (found[0] or [])} if found else set()
+    created: list[str] = []
+    try:
+        for variant, spec in zip(processed.variants, variants):
+            await store.put_object(spec["key"], variant.data, content_type="image/webp",
+                                   cache_control="private, max-age=600")
+            created.append(spec["key"])
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("SELECT * FROM public.agency_profile_logo_set(%s, %s)",
+                              (principal.account_id, Jsonb(variants)))
+            row = await cur.fetchone()
+        if row["o_result"] != "set":
+            raise refusal(row["o_result"])
+    except StorageError:
+        await _discard(store, [k for k in created if k not in current], principal.agency_id)
+        raise ApiError(502, "The logo could not be stored", "logo_store_failed") from None
+    except BaseException:
+        await _discard(store, [k for k in created if k not in current], principal.agency_id)
+        raise
     new_keys = [v["key"] for v in variants]
     await _discard(store, [v["key"] for v in (row["o_previous"] or []) if v["key"] not in new_keys], principal.agency_id)
-    security_event("agency_profile_updated", level=logging.INFO, agency_id=principal.agency_id, reason="logo")
-    return new_keys
-
-
-async def _current_keys(request: Request, agency_id: str) -> set[str]:
-    async with request.app.state.db.connection() as conn, conn.cursor() as cur:
-        await cur.execute("SELECT logo_variants FROM public.agency_profiles WHERE agency_id = %s", (agency_id,))
-        row = await cur.fetchone()
-    return {v["key"] for v in (row[0] or [])} if row else set()
+    return row
 
 
 async def _discard(store: ObjectStore, keys: list[str], agency_id: str) -> None:
