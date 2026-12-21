@@ -137,7 +137,8 @@ These hold only once 0128 is merged and deployed; until then the gap stands on e
   `test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refund`, `test_lost_reversals_db.py`.
 - Not checked against a real provider yet (only fakes): the `Date` header of the answers, what Razorpay's
   `amount_refunded` counts, and a dispute's deduction. The owner deferred the test-mode checks
-  (2026-12-21). An answer that differs from what is assumed is refused, not recorded, where it can be recognised.
+  (2026-12-21). An answer without a usable `Date` or with refunds that do not add up to
+  the total is refused, not recorded.
 - A payment with 100 or more refunds cannot be recorded here (`too_many`); it stays blocked.
 
 ## Provider keys of the processes that read (Q-106, 0128 being built)
