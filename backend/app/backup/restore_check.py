@@ -64,7 +64,7 @@ OTHER_OWNER = ("public.admin_closed_history(timestamp with time zone,timestamp w
 # never from the database being checked. An object the file does not know, or a set newer than PROTECTED_THROUGH, fails
 # the check (unknown_objects); a listed object absent from an older set is simply not there.
 PROTECTED_OBJECTS = Path(__file__).with_name("protected_objects.json")
-PROTECTED_THROUGH = "0115"
+PROTECTED_THROUGH = "0116"
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
 
 
@@ -400,7 +400,8 @@ def main(argv: list[str] | None = None) -> int:
         + ["sessions_revoke_required"]
         + authority_blockers(result.get("invariants", {}).get("stepup_enforcement"), args.expect_stepup,
                              result.get("invariants", {}).get("auto_activation"))
-        + ["external_reconciliation_required", "owner_approval_required"])
+        # 0116: transcription records made after the backup are missing, whatever the set's revision
+        + ["transcription_restart_required", "external_reconciliation_required", "owner_approval_required"])
     text = json.dumps(result, default=str, sort_keys=True)
     if args.output:
         Path(args.output).write_text(text + "\n", encoding="utf-8")
