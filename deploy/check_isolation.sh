@@ -275,7 +275,8 @@ foreign_db_reach() {
     GROUP BY d.datname ORDER BY 1")
 }
 # Strix run 13: the roles are exactly as roles.sql designs them (attributes, connection limits, settings, no
-# membership but hyperchat_owner -> hyperchat_migrator, no password). roles_audit.sh runs roles.sql in a transaction
+# membership but hyperchat_owner -> hyperchat_migrator and, for 0114's history reader, hyperchat_history ->
+# hyperchat_owner, no password). Use the script of the installed release: deploy/README.md has the order. roles_audit.sh runs roles.sql in a transaction
 # that is rolled back and prints what it would change; nothing is changed. Live cluster only.
 roles_drift() {
   bash "$HERE/postgres/roles_audit.sh" | (cd / && sudo -u postgres psql -X -q -At -v ON_ERROR_STOP=1     -h /var/run/postgresql -p "$PGPORT" -d postgres -f -)

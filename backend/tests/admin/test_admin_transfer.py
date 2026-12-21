@@ -13,6 +13,7 @@ from app.cli import connection_factory
 from app.core.config import Settings
 from app.soundboard import terms
 from tests.integration import (
+    acting_admin,
     DOMAIN,
     ORIGIN,
     accept_soundboard_terms,
@@ -297,7 +298,7 @@ def test_two_competing_transfers_have_one_winner(env):
 
     async def race():
         repo = _repo()
-        return await asyncio.gather(*(repo.transfer_owner(sid, t, old_id) for t in targets))
+        return await asyncio.gather(*(repo.transfer_owner(acting_admin(), sid, t, old_id) for t in targets))
     results = [r for r, _, _ in asyncio.run(race())]
     assert sorted(results) == ["ok", "owner_changed", "owner_changed"]
     assert _owner_of(sid) == targets[results.index("ok")]
@@ -319,7 +320,7 @@ def test_a_deactivation_committing_first_refuses_the_transfer(env):
     sid = make_streamer(SLUG, user_id=old_id)
     with db() as conn, conn.transaction():
         conn.execute("UPDATE public.users SET is_active = false WHERE id = %s", (new_id,))  # holds the target row
-        pending = _in_thread(lambda: _repo().transfer_owner(sid, new_id, old_id))
+        pending = _in_thread(lambda: _repo().transfer_owner(acting_admin(), sid, new_id, old_id))
         time.sleep(0.5)
         assert "result" not in pending  # waits for the deactivation
     pending["thread"].join(10)
@@ -334,7 +335,7 @@ def test_a_streamer_link_change_in_flight_neither_deadlocks_nor_survives_the_tra
     sid = make_streamer(SLUG, user_id=old_id)
     with db() as conn, conn.transaction():
         conn.execute("SELECT 1 FROM public.users WHERE id = %s FOR UPDATE", (old_id,))
-        pending = _in_thread(lambda: _repo().transfer_owner(sid, new_id, old_id))
+        pending = _in_thread(lambda: _repo().transfer_owner(acting_admin(), sid, new_id, old_id))
         time.sleep(0.5)  # the transfer now holds the creator and waits for the old owner's row
         conn.execute("SET LOCAL lock_timeout = '5s'")
         conn.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (sid, old_id))  # FK: key share
@@ -352,7 +353,7 @@ def test_transfer_and_deactivation_racing_stay_consistent(env, first):
 
     async def race():
         repo = _repo()
-        jobs = [repo.transfer_owner(sid, new_id, old_id), repo.update_user(new_id, {"is_active": False})]
+        jobs = [repo.transfer_owner(acting_admin(), sid, new_id, old_id), repo.update_user(acting_admin(), new_id, {"is_active": False})]
         return await asyncio.gather(*(jobs if first == "transfer" else reversed(jobs)))
     results = asyncio.run(race())
     transfer = next(r for r in results if isinstance(r[0], str))[0]
