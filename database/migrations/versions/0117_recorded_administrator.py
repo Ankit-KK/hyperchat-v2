@@ -46,9 +46,11 @@ EVERYONE = _ROLES.everyone()
 
 GUARD, RECORDS = "stepup_actor_guard", "stepup_actor_records"
 # (table, column): an insert or a change of the column is checked. Two columns name the administrator who DECIDED on a
-# row someone else created: only their change is checked, so a row created in a passkey transaction is not recorded as
-# decided by that administrator.
-DECIDED_LATER = {("user_signups", "reviewed_by"), ("kyc_payout_holds", "cleared_by")}
+# row someone else created, so a row created without a name in a passkey transaction is not recorded as decided by that
+# administrator. DECISIONS: hyperchat_app writes user_signups itself, so a decision that keeps the name already there,
+# and a row inserted with a name, are checked too. kyc_payout_holds is written only by functions: its change is enough.
+DECISIONS = {("user_signups", "reviewed_by"): "review_status"}
+DECIDED_LATER = {("kyc_payout_holds", "cleared_by")}
 GUARDED = (
     ("user_signups", "reviewed_by"), ("application_events", "actor_user_id"), ("user_invites", "invited_by"),
     ("creator_status_events", "actor_user_id"),
@@ -77,10 +79,13 @@ GUARD_SQL = f"""
         v_actor uuid := (to_jsonb(NEW) ->> TG_ARGV[0])::uuid;
         v_grant uuid; v_user uuid; v_other boolean;
     BEGIN
-        IF TG_OP = 'UPDATE' THEN
-            IF v_actor IS NULL OR v_actor = (to_jsonb(OLD) ->> TG_ARGV[0])::uuid THEN
-                RETURN NULL;  -- no new name (a deleted account empties the column)
+        IF TG_OP = 'UPDATE' THEN  -- TG_ARGV[1]: the column that holds the decision, if any
+            IF (v_actor IS NULL OR v_actor = (to_jsonb(OLD) ->> TG_ARGV[0])::uuid)
+               AND to_jsonb(NEW) -> TG_ARGV[1] IS NOT DISTINCT FROM to_jsonb(OLD) -> TG_ARGV[1] THEN
+                RETURN NULL;  -- no new name and no new decision (a deleted account empties the column)
             END IF;
+        ELSIF TG_ARGV[1] IS NOT NULL AND v_actor IS NULL THEN
+            RETURN NULL;  -- a new row nobody decided on
         END IF;
         SELECT (array_agg(g.id ORDER BY g.id))[1], (array_agg(g.user_id ORDER BY g.id))[1],
                bool_or(g.user_id <> v_actor)
@@ -132,9 +137,12 @@ def upgrade() -> None:
     op.execute(f"GRANT SELECT ON public.{RECORDS} TO hyperchat_readonly")
     op.execute(f"REVOKE ALL ON FUNCTION public.{GUARD}() FROM {EVERYONE}")
     for table, column in GUARDED:
-        events = f"UPDATE OF {column}" if (table, column) in DECIDED_LATER else f"INSERT OR UPDATE OF {column}"
+        decision = [DECISIONS[table, column]] if (table, column) in DECISIONS else []
+        columns = [column, *decision]
+        events = ("" if (table, column) in DECIDED_LATER else "INSERT OR ") + f"UPDATE OF {', '.join(columns)}"
+        args = ", ".join(f"'{c}'" for c in columns)
         op.execute(f"CREATE TRIGGER {GUARD} AFTER {events} ON public.{table} "
-                   f"FOR EACH ROW EXECUTE FUNCTION public.{GUARD}('{column}')")
+                   f"FOR EACH ROW EXECUTE FUNCTION public.{GUARD}({args})")
     op.execute(SELF_CHECK_SQL)
 
 
