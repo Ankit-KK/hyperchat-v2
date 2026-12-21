@@ -1370,6 +1370,52 @@
         "title": "CommissionRateIn",
         "type": "object"
       },
+      "CommissionReleaseIn": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "donations": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Donations",
+            "type": "array"
+          },
+          "net_minor": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9007199254740991.0,
+            "title": "Net Minor",
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "donations",
+          "net_minor",
+          "currency",
+          "digest",
+          "reason"
+        ],
+        "title": "CommissionReleaseIn",
+        "type": "object"
+      },
       "ConfirmRequest": {
         "additionalProperties": false,
         "description": "What Razorpay Checkout hands the page after a payment (its handler response).",
@@ -5920,6 +5966,106 @@
           }
         },
         "summary": "Close Agency",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}/held-commission": {
+      "get": {
+        "description": "The agency's held commission per donation (0113, admin only), oldest first. `refusal` is null when an\nadministrator may release the item, otherwise why not.",
+        "operationId": "held_commission_api_v1_admin_agencies__agency_id__held_commission_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Held Commission Api V1 Admin Agencies  Agency Id  Held Commission Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Held Commission",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}/held-commission/release": {
+      "post": {
+        "description": "Release commission held only because the partnership ended normally (0113; step-up agency.commission.release on\nagency:{id} with {count, currency, digest, net_minor, reason}, always required). All or nothing. It only lifts the\nhold: nothing is invoiced or paid. `digest` is the SHA-256 of the lines \"donation id:net amount\", sorted by id and\njoined by newlines, so the passkey covers exactly the displayed list.",
+        "operationId": "release_commission_api_v1_admin_agencies__agency_id__held_commission_release_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommissionReleaseIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Release Commission Api V1 Admin Agencies  Agency Id  Held Commission Release Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Release Commission",
         "tags": [
           "agency"
         ]

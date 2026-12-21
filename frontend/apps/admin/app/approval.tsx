@@ -93,6 +93,8 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return p.classification === "real"
         ? `Mark ${s("creators")} creator(s) as real: ${who}. The public statistics count a real creator unless it belongs to an agency that is not marked real. Nothing else changes: not its page, donations, fees, commission or payouts.`
         : `Mark ${s("creators")} creator(s) as a test: ${who}. The public statistics leave them and all their donations out. Nothing else changes: not their pages, donations, fees, commission or payouts.`;
+    case "agency.commission.release":
+      return `Release ${s("count")} held commission${p.count === 1 ? "" : "s"} of ${who}, ${major(Number(p.net_minor), s("currency"))} in total. This only lifts the hold: the agency can then count the amount toward an invoice. Nothing is paid, and a release cannot be taken back here. Reason: ${s("reason")}`;
     case "agency.affiliation.clear":
       return `Clear the partnership ${who}: it moves on to the creator's identity check. Nothing becomes active yet, no commission is earned and no money moves.`;
     case "agency.affiliation.refuse":

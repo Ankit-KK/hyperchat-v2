@@ -155,6 +155,18 @@ newest row is the value. `GET /api/v1/admin/creators` shows it and filters by it
     or restricted): a donation checked out while the partnership was active but posted after its termination. That
     basis lifts nothing else, and it needs the same proof.
   - `agency_commission_held(agency)` lists what is still blocked and why.
+- **Administrators' releases** (0113, owner 2026-12-15): `POST /api/v1/admin/agencies/{id}/held-commission/release`,
+  always with a passkey. It lifts a hold and nothing else; invoices, verification and the funds rules still decide later.
+  - Only commission held as `affiliation_not_active`, of a partnership that ended for another reason than `for_cause` or
+    the agency's closure, and that was active at checkout. All or nothing, at most 500 donations in one currency.
+  - Refused, and left to the owner: any for-cause hold, decided or not; a suspended or closed agency's holds; a donation
+    with an open dispute, a pending refund or an accounting hold.
+  - `agency_commission_releases` (append-only) names the administrator and the grant. A hold lift without a row there is
+    the owner's. A wrong release is stopped by the owner's for-cause hold on the partnership.
+  - The release and its operator alert (`agency_commission_released`, docs/alerting.md) are one transaction: both are
+    recorded, or neither. Delivery to Discord comes later and never changes the release.
+  - Active at checkout is read from the activation record (0104). A partnership that was never activated, or only after
+    the checkout, is refused as `not_active_at_checkout`. While 0082 is off nothing activates, so nothing is released.
 - **For the funds work:**
   - `agency_commission_block_reason(donation)`: NULL, or `unknown_accrual` | `for_cause_hold` | `withheld` |
     `agency_suspended` | `agency_closed` | `affiliation_not_active`. The invoice balance counts only NULL.

@@ -2300,3 +2300,21 @@ def test_the_email_delivery_head_moves_no_payment_expectation():
         FIXTURE_EMAIL["behaviour_heads"][EMAIL_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(EMAIL_HEAD) - 1]))
     assert found(at(EMAIL_HEAD), EMAIL_HEAD) == []
+
+
+COMMISSION_RELEASE_HEAD = "0113"  # administrators' commission releases
+FIXTURE_COMMISSION_RELEASE = json.loads((Path(__file__).with_name(
+    f"verify_head_snapshot_{COMMISSION_RELEASE_HEAD}.json")).read_text(encoding="utf-8"))
+
+
+def test_the_commission_release_head_moves_no_payment_expectation():
+    """Head 0113: one release table and two definers. Its expectations are the preceding head's exactly."""
+    head, fixture = COMMISSION_RELEASE_HEAD, FIXTURE_COMMISSION_RELEASE
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(head))
+    assert list(fixture["heads"]) == [head]
+    assert snapshot.digest(snap) == fixture["heads"][head]
+    assert snap == fixture["snapshots"][fixture["heads"][head]]
+    assert snapshot.behaviour(i10_problems, snap, head) == fixture["behaviours"][fixture["behaviour_heads"][head]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(head) - 1]))
+    assert found(at(head), head) == []

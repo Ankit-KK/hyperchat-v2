@@ -805,6 +805,24 @@ export type Agency = {
   owner_last_login_at: string | null;
   owner_invite: string | null; // pending, accepted, revoked, expired
 };
+/** One held commission (0113). `refusal` is null when an administrator may release it. */
+export type HeldCommission = {
+  donation_id: string;
+  affiliation_id: string;
+  creator_name: string;
+  currency: string;
+  net_minor: number;
+  posted_at: string;
+  ended_at: string | null;
+  refusal: string | null;
+};
+export type CommissionRelease = {
+  donations: string[];
+  net_minor: number;
+  currency: string;
+  digest: string;
+  reason: string;
+};
 export type Affiliation = {
   id: string;
   agency_id: string;
@@ -947,6 +965,17 @@ export const partners = {
   ownerInvite: async (id: string, grant: string | null) =>
     cast<{ invite_id: string; expires_at: string; replaced: number; accept_url?: string }>(
       await adminApi.post("/api/v1/admin/agencies/{agency_id}/owner-invite", undefined, {
+        ...agencyId(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  held: async (id: string) =>
+    cast<{ held: HeldCommission[] }>(
+      await adminApi.get("/api/v1/admin/agencies/{agency_id}/held-commission", agencyId(id)),
+    ),
+  release: async (id: string, body: CommissionRelease, grant: string | null) =>
+    cast<{ release_id: string; count: number; net_minor: number; currency: string }>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/held-commission/release", body, {
         ...agencyId(id),
         init: grantHeaders(grant),
       }),

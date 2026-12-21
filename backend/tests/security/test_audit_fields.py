@@ -36,6 +36,7 @@ RECOVERY = {
     "password_reset_completed": {"user_id"},
     "partner_key_revoked": {"partner_slug"},
     "invite_revoked": {"invite_id"},
+    "agency_commission_released": {"agency_id", "count"},
     "agency_affiliation_resolved": {"affiliation_id", "reason"},
     "agency_affiliation_terminated": {"affiliation_id", "reason"},
     "agency_closed": {"agency_id", "reason"},

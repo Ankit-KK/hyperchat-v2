@@ -84,7 +84,9 @@ _ARMS = (
     _arm("agencies", "agency_commission_loss_approvals", action="'commission_loss_approved'", subject="affiliation",
          subject_id="t.affiliation_id", agency="f.agency_id", actor=_OPERATOR, note=_HAS_NOTE, join=_AFFILIATION),
     _arm("agencies", "agency_commission_hold_lifts", action="'commission_hold_lifted'", subject="agency",
-         subject_id="t.agency_id", agency="t.agency_id", actor=_OPERATOR, note=_HAS_NOTE),
+         subject_id="t.agency_id", agency="t.agency_id", actor=_OPERATOR, note=_HAS_NOTE,
+         actor_id="r.actor_user_id",  # an administrator's release (0113); without its row, the owner's
+         join="LEFT JOIN public.agency_commission_releases r ON r.lift_id = t.id"),
     _arm("agencies", "agency_margin_cost_inputs", action="'margin_cost_recorded'", subject="platform",
          subject_id="NULL::uuid", actor=_OPERATOR, note="t.evidence IS NOT NULL"),
     _arm("payments", "payment_accounting_events", action="'accounting_changed'", subject="platform",

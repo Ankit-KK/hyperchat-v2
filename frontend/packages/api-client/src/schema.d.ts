@@ -87,6 +87,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/held-commission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Held Commission
+         * @description The agency's held commission per donation (0113, admin only), oldest first. `refusal` is null when an
+         *     administrator may release the item, otherwise why not.
+         */
+        get: operations["held_commission_api_v1_admin_agencies__agency_id__held_commission_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agencies/{agency_id}/held-commission/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Release Commission
+         * @description Release commission held only because the partnership ended normally (0113; step-up agency.commission.release on
+         *     agency:{id} with {count, currency, digest, net_minor, reason}, always required). All or nothing. It only lifts the
+         *     hold: nothing is invoiced or paid. `digest` is the SHA-256 of the lines "donation id:net amount", sorted by id and
+         *     joined by newlines, so the passkey covers exactly the displayed list.
+         */
+        post: operations["release_commission_api_v1_admin_agencies__agency_id__held_commission_release_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agencies/{agency_id}/invoice-balance": {
         parameters: {
             query?: never;
@@ -4498,6 +4542,19 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** CommissionReleaseIn */
+        CommissionReleaseIn: {
+            /** Currency */
+            currency: string;
+            /** Digest */
+            digest: string;
+            /** Donations */
+            donations: string[];
+            /** Net Minor */
+            net_minor: number;
+            /** Reason */
+            reason: string;
+        };
         /**
          * ConfirmRequest
          * @description What Razorpay Checkout hands the page after a payment (its handler response).
@@ -5940,6 +5997,76 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["AgencyCloseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    held_commission_api_v1_admin_agencies__agency_id__held_commission_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    release_commission_api_v1_admin_agencies__agency_id__held_commission_release_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommissionReleaseIn"];
             };
         };
         responses: {

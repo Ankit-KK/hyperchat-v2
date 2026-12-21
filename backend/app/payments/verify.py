@@ -2704,6 +2704,11 @@ HEAD_DELTAS = {
                              "email_delivery_collect, _claim, _settle and _request_receipt and the owner's "
                              "email_delivery_restart (not pinned); they read creators, accounts and agency "
                              "applications, and no payment, commission, payout or ledger object"),
+    "0113": no_payment_delta("administrators' commission releases (Q-73, owner 2026-12-15): agency_commission_releases "
+                             "(new table, not TRIGGER_RELS) and the app definers agency_commission_releasable and "
+                             "agency_commission_release (not pinned); they read the accruals and the payout block rows "
+                             "and write 0080's lift records, this table and one operator alert per release, no payment, "
+                             "payout or ledger object"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
