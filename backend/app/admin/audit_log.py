@@ -82,7 +82,7 @@ _ARMS = (
          actor="WHEN t.action = 'created' THEN 'automatic'",  # its note is the identity check's verdict: not shown
          note=f"({_HAS_NOTE} AND t.action <> 'created')"),
     # 0120: a decided request (the approval also ends the partnership: agency_affiliation_events says so too)
-    _arm("agencies", "agency_termination_requests", action="'termination_request_' || t.state", subject="affiliation",
+    _arm("agencies", "agency_termination_requests", action="'termination_request_' || t.state", subject="'affiliation'",
          subject_id="t.affiliation_id", at="t.closed_at", actor_id="t.closed_by_user_id", agency="f.agency_id",
          note="t.decision_note IS NOT NULL", join=_AFFILIATION, where="t.state IN ('approved', 'refused')"),
     _arm("agencies", "agency_invoice_events", action="'invoice_' || t.action", subject="'invoice'",
