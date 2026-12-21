@@ -35,9 +35,10 @@ def migration():
 
 @pytest.fixture(scope="module")
 def pg_bin():
-    found = _pg_bin(_server_major())
+    major = _server_major()
+    found = _pg_bin(major)
     if found is None:
-        pytest.skip("no PostgreSQL binaries matching the test server (pg_dump, initdb)")
+        pytest.skip(f"no PostgreSQL {major} binaries matching the test server (pg_dump, initdb)")
     return found
 
 

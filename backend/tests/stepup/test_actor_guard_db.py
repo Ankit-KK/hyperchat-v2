@@ -135,7 +135,7 @@ def test_every_column_that_names_an_account_is_guarded_or_explained():
     with fixture_db() as conn:
         found = {r[0] for r in conn.execute(FIND_COLUMNS)}
         guards = {r[0] for r in conn.execute("""
-            SELECT c.relname || '.' || convert_from(substring(t.tgargs FROM 1 FOR length(t.tgargs) - 1), 'UTF8')
+            SELECT c.relname || '.' || split_part(encode(t.tgargs, 'escape'), '\\000', 1)
             FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
             WHERE t.tgfoid = 'public.stepup_actor_guard()'::regprocedure AND t.tgenabled = 'O'""")}
     assert guards == GUARDED
@@ -336,6 +336,44 @@ def test_the_api_cannot_record_another_administrator_with_a_passkey(api, monkeyp
     assert [who for _, who in events] == [a_id]
     assert records(events[0][0]) == [("application_events", a_id, grant)]
     assert records(application) == [("user_signups", a_id, grant)]
+
+
+def test_a_decision_cannot_keep_or_arrive_with_another_administrators_name(mode):  # noqa: F811
+    """hyperchat_app writes applications itself: with A's passkey, a reopened application that keeps B's name and a new
+    one inserted with B's name are both refused. The trigger without the decision column let both through."""
+    b = other_admin("actor-keep-b")
+    apps = [rejected_application(f"actor-keep-{i}") for i in range(3)]
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.user_signups SET reviewed_by = %s WHERE id = ANY(%s::uuid[])", (b, apps))
+    before = [records(app) for app in apps]
+    assert before == [[("user_signups", b, None)]] * 3
+    reopen = "UPDATE public.user_signups SET review_status = 'submitted', rejection_reason = NULL WHERE id = %s"
+    insert = ("INSERT INTO public.user_signups (name, email, mobile_number, reviewed_by) "
+              "VALUES ('K', %s, '+91 90000 41171', %s) RETURNING id::text")
+    g, spend = approved(mode, "actor-keep-a", "application.reopen", f"application:{apps[0]}", {})
+    a = spend[1]
+    for sql, args in ((reopen, (apps[0],)), (insert, ("actor-keep-new" + DOMAIN, b))):
+        with pytest.raises(REFUSED, match=NOT_THE_PASSKEY), db() as conn, conn.transaction():
+            assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
+            conn.execute(sql, args)
+    with db() as conn, conn.transaction():  # the reopening administrator's own name, or none: A is recorded
+        assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
+        conn.execute(reopen.replace("SET ", "SET reviewed_by = NULL, "), (apps[0],))
+    assert records(apps[0]) == [("user_signups", b, None), ("user_signups", a, g["grant_id"])]
+    with db() as conn:  # no passkey: recorded as not proven, never silently
+        new = conn.execute(insert, ("actor-keep-new" + DOMAIN, b)).fetchone()[0]
+    assert records(new) == [("user_signups", b, None)]
+
+    g, spend = approved(mode, "actor-keep-c", "application.reopen", f"application:{apps[1]}", {})
+    with fixture_db() as conn, conn.transaction(force_rollback=True):  # the gap, with the trigger as it was
+        conn.execute("DROP TRIGGER stepup_actor_guard ON public.user_signups")
+        conn.execute("CREATE TRIGGER stepup_actor_guard AFTER UPDATE OF reviewed_by ON public.user_signups FOR EACH ROW "
+                     "EXECUTE FUNCTION public.stepup_actor_guard('reviewed_by')")
+        assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
+        conn.execute(reopen, (apps[1],))
+        conn.execute(insert, ("actor-keep-gap" + DOMAIN, b))
+        assert conn.execute("SELECT count(*) FROM public.stepup_actor_records WHERE grant_id = %s",
+                            (g["grant_id"],)).fetchone()[0] == 0  # both written, neither noticed
 
 
 def test_a_name_without_a_grant_is_recorded_as_not_proven_and_a_missing_name_is_the_grants(mode):  # noqa: F811

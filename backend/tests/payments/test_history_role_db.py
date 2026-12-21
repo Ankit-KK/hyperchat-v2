@@ -46,8 +46,10 @@ def sup(verify_db):
             conn.rollback()
 
 
-def problems(conn, head: str = "0114") -> list[str]:
-    """The verifier's own catalog statements and its classifier, on this transaction's catalog."""
+def problems(conn, head: str | None = None) -> list[str]:
+    """The verifier's own catalog statements and its classifier, on this transaction's catalog; at the head the database
+    is migrated to unless another is named (a later migration may replace a pinned body, as 0116 does)."""
+    head = head or conn.execute("SELECT version_num FROM public.alembic_version").fetchone()[0]
     union = verify.all_heads()
     names, rels = {"names": sorted(union.functions)}, {"rels": list(union.rights_relations)}
     read = {"rels": list(union.read_relations)}
@@ -68,7 +70,7 @@ def problems(conn, head: str = "0114") -> list[str]:
     return sorted(p for _, _, p, _ in verify.i10_problems(cat, 170000, head=head)[0])
 
 
-def test_the_migrated_database_is_clean_at_0114_and_the_same_membership_is_refused_before_it(sup):
+def test_the_migrated_database_is_clean_at_its_own_head_and_the_same_membership_is_refused_before_it(sup):
     assert problems(sup) == []
     before = problems(sup, "0099")
     assert EDGE in before and f"role_edge_missing:{OWNER}->{HISTORY}" not in before
