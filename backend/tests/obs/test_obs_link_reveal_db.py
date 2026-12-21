@@ -351,7 +351,7 @@ def test_the_links_end_in_the_transfers_own_transaction_with_no_right_on_them(on
     stored values."""
     b, h, sid, uid, base = creator(on, "sametx")
     token_id, token = make_link(b, h, base)
-    new = make_user(f"0121-sametx{DOMAIN}")
+    new = make_user(f"0121-sametx-new{DOMAIN}")
     usable = ("SELECT count(*) FROM public.obs_tokens WHERE streamer_id = %s AND (is_active IS TRUE "
               "OR revoked_at IS NULL OR revoked_at > now())")
     with db("hyperchat_auth") as conn:
