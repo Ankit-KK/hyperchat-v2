@@ -343,3 +343,53 @@ def test_the_database_refuses_a_logo_that_is_not_this_agencys_own_webp(pp):
         assert conn.execute("SELECT o_result FROM public.agency_profile_logo_set(%s, %s)",
                             (acct, Jsonb([good]))).fetchone()[0] == "set"
     assert events_of(agency_id) == [["logo"]]
+
+
+@pytest.mark.parametrize("locked", [True, False])
+def test_two_uploads_at_once_never_delete_the_logo_in_use(pp, monkeypatch, locked):
+    """A replaces K0 with K1; while A discards K0, B sets K0 again. With the agency's lock B is refused and K1 stays;
+    without it (the lock put back to a no-op, the old behaviour) A deletes the live K0 and the logo is gone."""
+    import asyncio
+    import threading
+    from app.agency import profile
+    b, headers, agency_id = owner(pp, "agp-race")
+    first, second = png((900, 900), (10, 20, 30)), png((900, 900), (200, 200, 20))
+    assert put_logo(b, headers, first).status_code == 200
+    k0 = logo_keys(pp.store, agency_id)
+    other = new_browser(pp)
+    login = other.post("/api/v1/agency/auth/login", json={"email": "agp-race" + DOMAIN, "password": PASSWORD},
+                       headers=AGENCY)
+    assert login.status_code == 200, login.text
+    other_headers = {**AGENCY, "x-csrf-token": login.json()["csrf_token"]}
+    seen = {}
+
+    class Racing(InMemoryObjectStore):
+        async def delete_agency_logo(self, key):
+            if key in k0 and "b" not in seen:  # A's discard of the replaced logo has started: B uploads K0 again
+                seen["b"] = None
+
+                def b_uploads():
+                    seen["b"] = put_logo(other, other_headers, first).status_code
+                worker = threading.Thread(target=b_uploads)
+                worker.start()
+                for _ in range(300):  # the loop stays free, so B's request runs beside A's discard
+                    if not worker.is_alive():
+                        break
+                    await asyncio.sleep(0.05)
+            await super().delete_agency_logo(key)
+
+    racing = Racing(public_base=BASE)
+    racing.objects.update(pp.store.objects)
+    pp.store = pp.app_state.uploads.store = racing
+    if not locked:
+        monkeypatch.setattr(profile, "LOCK_SQL", "SELECT true")
+    assert put_logo(b, headers, second).status_code == 200
+    with fixture_db() as conn:
+        live = [v["key"] for v in conn.execute("SELECT logo_variants FROM public.agency_profiles WHERE agency_id = %s",
+                                               (agency_id,)).fetchone()[0]]
+    if locked:
+        assert seen["b"] == 409  # refused, not queued
+        assert live and all(k in racing.objects for k in live) and not set(live) & set(k0)
+    else:
+        assert seen["b"] == 200 and set(live) == set(k0)
+        assert not any(k in racing.objects for k in live)  # the old behaviour: the live logo's object is gone
