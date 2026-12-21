@@ -19,12 +19,13 @@ r2). Provider-reported facts and the bank receipt are **separate records, never 
 | `ledger_settlement_lines` | transaction | **immutable money facts only**: kind, payment id, currency, gross, fee, tax, net (= gross - fee - tax), FX facts. A line that disagrees with the stored one is a conflict and refuses the whole batch. |
 | `ledger_settlement_line_states` | observed line facts | settled, on hold, provider status, available on, settled at; appended, newest governs |
 | `ledger_settlement_matches` | match of a line to the ledger | append-only; the newest row per line governs |
-| `ledger_settlement_receipts` | **bank receipt** | provider, stage, the settlement it claims to cover, bank reference, amount, value date, last four of the account, how it arrived (owner entry now, statement import later). A correction supersedes a row; amount 0 withdraws one. |
+| `ledger_settlement_receipts` | **bank receipt** | provider, stage, the settlement it claims to cover, bank reference, amount, value date, last four of the account, how it arrived (the owner's passkey; `owner_entry` before 0124), who and which grant. A correction supersedes a row; amount 0 withdraws one. |
+| `ledger_settlement_documents` | document of a receipt | kind, SHA-256 and file name, never the content (0124) |
 | `ledger_settlement_reconciliations` | settlement and stage, or receipt | provider-reported net against the receipts of a stage (newest governs) |
 | `ledger_settlement_policy` | the one owner-set row | `receipt_grace_days` (default 3) |
 
 All are owner-owned; all but the policy row are append-only for every role, the owner too (0067's
-`ledger_entries_append_only`). The only runtime access is `hyperchat_readonly` SELECT and, through five definers,
+`ledger_entries_append_only`). The only runtime access is `hyperchat_readonly` SELECT and, through five definers (six since 0124),
 `hyperchat_app`. No new database role in this PR. The REVOKEs and the migration's self-check cover every LOGIN runtime
 role (0088's list, `hyperchat_ledger_poster` included) and PUBLIC. All fourteen functions run with
 `search_path = pg_catalog, pg_temp` and name every object by its schema.
@@ -53,20 +54,29 @@ Until it is posted, a Stripe donation stays in `ledger_fx_unsettled`. The payout
 its shares are final (0122, `docs/payments-api.md`).
 
 ## The bank receipt and the reconciliation
-A receipt is entered **by the owner, with psql**, from the bank statement. There is **no app route and no step-up action** for
-it: `ledger_settlement_receipt_record` is a database-owner function with no `hyperchat_app` EXECUTE (the convention of 0080's
-for-cause decisions); an app route can come later, only once an owner identity exists and the owner approves it. Admins read
-the receipts and reconciliations (`GET .../receipts`, `GET .../reconciliations`, `GET .../batches`).
+A receipt is recorded **by the recorded owner account only, with its passkey** (0124, placeholder 9018, Q-11):
+`POST .../receipts`. Any administrator reads the receipts and reconciliations (`GET .../receipts`, `GET
+.../reconciliations`, `GET .../batches`).
 
-```
-sudo -u postgres psql -X -d <database> -c "SELECT public.ledger_settlement_receipt_record(
-    'razorpay', 'bank_credit', 'setl_XXXX', '<bank reference>', 'INR', <amount in minor units>, DATE '2026-12-09',
-    '<last four of the account>', '<note>', NULL)"
-```
-Arguments: provider, stage, settlement reference, bank reference (unique per provider and stage), currency, amount (minor units),
-value date, last four, note, and the id of the receipt it corrects (NULL for a new one; an amount of 0 withdraws the corrected
-one). The answer is `recorded`, `duplicate_reference`, `already_superseded`, `not_found` or `bad_request`. The row records the
-database login that entered it (`entered_by`).
+- **Who:** the account named by the newest row of `ledger_payout_approval_policy` (0090), which must be an active
+  administrator. Without such a row the answer is `owner_unset`: that is how V2 ships. Another administrator's passkey is
+  refused (`not_owner`) and stays unspent. The same holds for a file import.
+- **What the passkey names:** every value that is stored, and one SHA-256 over the documents (their kinds, hashes and
+  names, in any order). Step-up `ledger.settlement.receipt`, required in `draft` too.
+- **Documents:** `kind` (`bank_receipt`, `fira`, `partner_statement`, `other`), SHA-256 and file name, up to 20. A new
+  amount needs at least one and its bank reference. **The documents themselves are not stored here**, so real use waits
+  for the private evidence storage.
+- **Missing stays missing:** an unknown settlement, note or account number is sent as null, never as zero or a guess.
+- **Corrections:** a new receipt with `supersedes`; amount 0 withdraws the old one. Nothing stored is changed or deleted.
+- **Reference:** unique whatever its case among the receipts that still count, once for the Indian bank side and once for
+  the US partner's bank.
+- **In the database:** a trigger refuses a file batch, a receipt or a document written without the owner's grant of the
+  same transaction, from the database owner too. API sync batches are not affected. Receipts entered before this
+  migration keep `source = 'owner_entry'` and have no passkey.
+- Refusals: `bad_request`, `owner_unset`, `owner_inactive`, `not_owner`, `step_up_required`, `duplicate_reference`,
+  `already_superseded`, `not_found`, `arrangement_not_approved`. None spends a grant.
+
+The record of a transfer from Stripe to India is not part of this: it waits for the approved route (Q-113).
 
 Stages: Razorpay `bank_credit`; Stripe `partner_received` (settlement landing at the **US partner's** bank, a stated fact).
 **A Stripe `hyperchat_control` receipt is refused as `arrangement_not_approved`** (and a CHECK on the table says the same):
@@ -88,8 +98,8 @@ report as the request body (at most 10 MB and 50,000 rows). Admin session, CSRF 
   is refused (`sha256_mismatch`) before anything else.
 - `amount_unit` is never guessed: `minor` = integer subunits, `major` = decimals. It is recorded with the file.
 - `dry_run=true`: parse, validate and classify, **write nothing (no batch row either)**, no grant needed.
-- Without `dry_run`: step-up `ledger.settlement.import` on `settlement-file:{sha256}` with `{provider, rows, sha256}` (all
-  strings), **required even while enforcement is draft**. The actor is the grant's user and must be an active admin. The file
+- Without `dry_run`: step-up `ledger.settlement.import` on `settlement-file:{sha256}` with `{provider, rows, sha256, amount_unit}`
+  (all strings), **required even while enforcement is draft**. Only the recorded owner account (above). The file
   is accepted **whole or not at all**: any bad row, unknown type or category, missing column, duplicate line, two UTRs for one
   settlement, or a line whose immutable facts disagree with the stored line refuses it, writes nothing and spends no grant.
   The same SHA-256 answers `already_imported` without spending a grant. An identical overlap with an earlier file adds no
@@ -132,8 +142,8 @@ A restore drops the batches imported and the receipts entered after its point. T
    not a SHA-256 the custody store holds is not imported at all. Compare `GET .../batches` with the custody listing; any stored
    hash the custody store lacks is a finding.
 2. **Receipts** are the owner's own entries and have **no file**: re-enter each from the bank statement (a receipt's bank
-   reference is unique, so a repeat is refused rather than doubled), with the psql call above. The bank statements are the
-   record (the database login that entered each receipt is in `entered_by`).
+   reference is unique, so a repeat is refused rather than doubled), with the recorded owner's passkey. The bank statements are
+   the record. Record the owner row again first if the restore dropped it (0090).
 3. As the owner run `SELECT public.ledger_settlement_rematch(NULL, NULL);` and
    `SELECT public.ledger_settlement_reconcile('razorpay', NULL);` (and `'stripe'`) to re-evaluate everything.
 4. As the owner run `SELECT public.ledger_fx_settle_pending(1000);`, then

@@ -18,7 +18,8 @@ from app.payments.payouts import walk
 from tests.integration import DOMAIN, fixture_db, make_streamer, make_user, requires_db, db
 from tests.payments.test_accounting_db import _paid
 from tests.payments.test_ledger_db import LEDGER, ROLES, _paid_in, _post, _refund, as_role
-from tests.payments.test_ledger_payout_db import _adjust, _admin, _build, _now, drop_alerts  # noqa: F401
+from tests.payments.test_ledger_payout_db import (  # noqa: F401
+    _adjust, _admin, _build, _now, drop_alerts, forget_owners, record_owner)
 from tests.payments.test_reversals_b_db import _evidence_at, _monitor_ran, _resolve_mismatches
 from tests.stepup.test_mfa_api import ceremony, enroll
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
@@ -95,18 +96,8 @@ def _digest(batch: int) -> str:
 def policy():
     """Record the owner-only approver in force from now, as the schema owner does after deploy (each test inserts its
     own fixture owner: nothing is seeded); removed afterwards."""
-    def insert(owner: str, expiry: str = "3 days"):
-        with fixture_db() as conn:
-            conn.execute("INSERT INTO public.ledger_payout_approval_policy (approver_user_id, batch_expiry, "
-                         "effective_from, reason) VALUES (%s, %s::interval, clock_timestamp(), "
-                         "'test: a payout approval policy')", (owner, expiry))
-    yield insert
-    with fixture_db() as conn, conn.transaction():
-        conn.execute("ALTER TABLE public.ledger_payout_approval_policy DISABLE TRIGGER "
-                     "ledger_payout_approval_policy_append_only")
-        conn.execute("DELETE FROM public.ledger_payout_approval_policy WHERE reason = 'test: a payout approval policy'")
-        conn.execute("ALTER TABLE public.ledger_payout_approval_policy ENABLE TRIGGER "
-                     "ledger_payout_approval_policy_append_only")
+    yield record_owner
+    forget_owners()
 
 
 # ── grants and configuration ────────────────────────────────────────────────────

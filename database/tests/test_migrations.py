@@ -112,6 +112,7 @@ EXPECTED_TABLES = {
     "transcription_requests", "transcription_calls", "transcription_restarts",  # 0116
     "stepup_actor_records",  # 0117 (recorded administrator = passkey holder)
     "ledger_fx_share_settlements", "ledger_fx_settlement_conflicts",  # 0122 (final rate for both shares)
+    "ledger_settlement_documents",  # 9018 (documents of a bank receipt)
 }
 
 
@@ -1026,7 +1027,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0117: readonly SELECT on the records; the migration's self-check pins it
                 "stepup_actor_records",
                 # 0122: readonly SELECT on both; the migration's self-check pins it and test_0122 the round trip
-                "ledger_fx_share_settlements", "ledger_fx_settlement_conflicts")
+                "ledger_fx_share_settlements", "ledger_fx_settlement_conflicts",
+                # 9018: readonly SELECT on the documents, app's EXECUTE on the receipt writer; the self-check pins both
+                "ledger_settlement_documents",
+                "ledger_settlement_receipt_record(text,text,text,text,text,bigint,date,text,text,bigint,jsonb)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -8955,3 +8959,75 @@ def test_0122_round_trip_restores_every_body_and_check_and_refuses_while_a_final
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD and _final_shares_0122() == after
+
+
+# ── 9018: settlement evidence is the recorded owner's ──
+def _owner_records_9018() -> tuple:
+    """(the settlement functions with everything about them, the receipts' columns and CHECKs, the owner guards, the
+    documents table exists, the step-up action list names the receipt)."""
+    with _owner() as conn:
+        functions = {r[0]: r[1:] for r in conn.execute(
+            "SELECT oid::regprocedure::text, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, "
+            "provolatile, pg_get_function_result(oid) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND "
+            "proname LIKE 'ledger\\_settlement\\_%'")}
+        columns = [r[0] for r in conn.execute(
+            "SELECT attname FROM pg_attribute WHERE attrelid = 'public.ledger_settlement_receipts'::regclass AND "
+            "attnum > 0 AND NOT attisdropped ORDER BY attnum")]
+        checks = dict(conn.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = "
+                                   "'public.ledger_settlement_receipts'::regclass").fetchall())
+        guards = conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'ledger\\_settlement\\_%\\_owner\\_guard'"
+                              ).fetchone()[0]
+        documents = conn.execute("SELECT to_regclass('public.ledger_settlement_documents') IS NOT NULL").fetchone()[0]
+        action = conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%ledger.settlement.receipt%' FROM pg_constraint "
+                              "WHERE conname = 'stepup_challenges_action_check'").fetchone()[0]
+    return functions, columns, checks, guards, documents, action
+
+
+def test_9018_round_trip_keeps_old_receipts_and_refuses_while_an_owners_receipt_exists(monkeypatch):
+    """The downgrade restores 0094's functions, columns and CHECKs exactly. A receipt entered before 9018 (without a
+    reference or a passkey) survives the upgrade unchanged; a receipt recorded under it blocks the downgrade."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("9018").down_revision
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, base)
+        before = _owner_records_9018()
+        assert before[3:] == (0, False, False)
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.ledger_settlement_receipts (provider, stage, currency, amount_minor, "
+                         "received_on, source, note) VALUES ('razorpay', 'bank_credit', 'INR', 1, current_date, "
+                         "'owner_entry', 'MIGTEST9018')")
+        command.upgrade(cfg, "9018")
+        after = _owner_records_9018()
+        assert after[3:] == (3, True, True) and set(after[1]) - set(before[1]) == {"actor_user_id", "grant_id"}
+        with _owner() as conn:
+            assert conn.execute("SELECT source, reference, actor_user_id, grant_id FROM public.ledger_settlement_receipts "
+                                "WHERE note = 'MIGTEST9018'").fetchall() == [("owner_entry", None, None, None)]
+            with pytest.raises(psycopg.errors.InsufficientPrivilege, match="passkey of the recorded owner"):
+                conn.execute("INSERT INTO public.ledger_settlement_receipts (provider, stage, currency, amount_minor, "
+                             "received_on, source) VALUES ('razorpay', 'bank_credit', 'INR', 1, current_date, "
+                             "'owner_entry')")
+        with _owner() as conn, conn.transaction():  # one raw owner's receipt (its grant is not under test)
+            conn.execute("ALTER TABLE public.ledger_settlement_receipts DISABLE TRIGGER USER")
+            conn.execute("INSERT INTO public.ledger_settlement_receipts (provider, stage, reference, currency, "
+                         "amount_minor, received_on, source, note, actor_user_id, grant_id) VALUES ('razorpay', "
+                         "'bank_credit', 'MIG9018', 'INR', 1, current_date, 'owner_passkey', 'MIGTEST9018', "
+                         "gen_random_uuid(), gen_random_uuid())")
+            conn.execute("ALTER TABLE public.ledger_settlement_receipts ENABLE TRIGGER USER")
+        with pytest.raises(Exception, match="downgrade of 9018 refused"):
+            command.downgrade(cfg, base)
+        assert _version() == "9018"
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.ledger_settlement_receipts DISABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.ledger_settlement_receipts WHERE source = 'owner_passkey'")
+            conn.execute("ALTER TABLE public.ledger_settlement_receipts ENABLE TRIGGER USER")
+        command.downgrade(cfg, base)
+        assert _owner_records_9018() == before
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.ledger_settlement_receipts DISABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.ledger_settlement_receipts WHERE note = 'MIGTEST9018'")
+            conn.execute("ALTER TABLE public.ledger_settlement_receipts ENABLE TRIGGER USER")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD and _owner_records_9018() == after

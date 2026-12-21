@@ -61,6 +61,7 @@ OLDER = {
     # closed tables: only that it happened
     ("POST", "/payments/refund-queue/{payment_id}/confirm"): "admin_closed_history",
     ("POST", "/ledger/settlements/import"): "admin_closed_history",
+    ("POST", "/ledger/settlements/receipts"): "admin_closed_history",
     ("POST", "/ledger/creators/{streamer_id}/fee-rates"): "admin_closed_history",
     ("POST", "/ledger/settlements/sync"): "admin_closed_history",
     ("POST", "/kyc/identity-matches/{case_id}/resolve"): "admin_closed_history",

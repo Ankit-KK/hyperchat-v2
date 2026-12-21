@@ -2842,6 +2842,41 @@ HEAD_DELTAS = {
                     "ledger_fx_settlement_conflicts": {"hyperchat_readonly": ("SELECT",)}},
         runtime_rights={"ledger_fx_share_settlements": frozenset(), "ledger_fx_settlement_conflicts": frozenset()},
     ),
+    "9018": _delta(  # placeholder for 0124
+        "settlement evidence is the recorded owner's, with a passkey (item 8.5, Q-11, owner 2026-12-16): shadow "
+        "evidence only, no ledger entry, payout figure or payment object changes. ledger_settlement_receipt_record is "
+        "now a hyperchat_app definer with a documents argument; it and the file import take the recorded owner's "
+        "step-up grant through ledger_settlement_owner_grant (owner-only). ledger_settlement_documents is append-only "
+        "and owner-owned (hyperchat_readonly SELECT; the verifier reads none of its rows). "
+        "ledger_settlement_owner_guard refuses a file batch, receipt or document without that grant, the database "
+        "owner's too. ledger_settlement_reconcile, the sync and every FX function are unchanged.",
+        functions={"ledger_settlement_receipt_record": _fn(
+                       "p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, "
+                       "p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint, "
+                       "p_documents jsonb", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_owner_grant": _fn(
+                       "p_action text, p_target text, p_params jsonb, p_anchor text, OUT o_result text, "
+                       "OUT o_grant uuid, OUT o_actor uuid", "record", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_owner_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        pins={"ledger_settlement_import": "ef1e6062260ae200cb9f5e3a478a65f9",  # md5(prosrc)
+              "ledger_settlement_receipt_record": "06eec60f789e36a7cedb4dde82f2a514",
+              "ledger_settlement_receipts_list": "1821b8864e594e8f1fe144777f8d3337",
+              "ledger_settlement_owner_grant": "cacb8873ea9c899cf79b405adaa7f8aa",
+              "ledger_settlement_owner_guard": "dfa6bef6db5f49a69a7c9a7b9231f666"},
+        triggers={("ledger_settlement_documents", "ledger_settlement_documents_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_settlement_documents", "ledger_settlement_documents_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"})),
+                  **{(t, f"{t}_owner_guard"): ("ledger_settlement_owner_guard", "BEFORE", "ROW", frozenset({"INSERT"}))
+                     for t in ("ledger_settlement_batches", "ledger_settlement_receipts",
+                               "ledger_settlement_documents")}},
+        definers=frozenset({"ledger_settlement_receipt_record"}),
+        fn_acls={"ledger_settlement_receipt_record": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_owner_grant": frozenset(), "ledger_settlement_owner_guard": frozenset()},
+        relations={"ledger_settlement_documents": {"data": False}},
+        table_acls={"ledger_settlement_documents": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"ledger_settlement_documents": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

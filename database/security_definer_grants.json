@@ -100,6 +100,7 @@
     "ledger_settlement_discrepancies_list(text)": ["hyperchat_app"],
     "ledger_settlement_import(text,text,text,bigint,text,text,jsonb)": ["hyperchat_app"],
     "ledger_settlement_preview(uuid,text,text,jsonb)": ["hyperchat_app"],
+    "ledger_settlement_receipt_record(text,text,text,text,text,bigint,date,text,text,bigint,jsonb)": ["hyperchat_app"],
     "ledger_settlement_receipts_list()": ["hyperchat_app"],
     "ledger_settlement_reconciliations_list(text,boolean)": ["hyperchat_app"],
     "ledger_settlement_sync_apply(uuid,text,text,text,text,bigint,jsonb)": ["hyperchat_settle"],

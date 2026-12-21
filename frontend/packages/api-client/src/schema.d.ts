@@ -1402,7 +1402,11 @@ export interface paths {
         /** Settlement Receipts */
         get: operations["settlement_receipts_api_v1_admin_ledger_settlements_receipts_get"];
         put?: never;
-        post?: never;
+        /**
+         * Record Receipt
+         * @description Record, correct or withdraw a bank receipt. Nothing stored before changes: a correction is a new receipt.
+         */
+        post: operations["record_receipt_api_v1_admin_ledger_settlements_receipts_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5373,6 +5377,55 @@ export interface components {
             /** Pending Count */
             pending_count: number;
         };
+        /** ReceiptDocument */
+        ReceiptDocument: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "bank_receipt" | "fira" | "partner_statement" | "other";
+            /** Name */
+            name: string;
+            /** Sha256 */
+            sha256: string;
+        };
+        /**
+         * ReceiptIn
+         * @description One bank receipt. A missing value stays missing: null, never zero or a guess.
+         */
+        ReceiptIn: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Bank Last4 */
+            bank_last4?: string | null;
+            /** Currency */
+            currency: string;
+            /** Documents */
+            documents?: components["schemas"]["ReceiptDocument"][];
+            /** Note */
+            note?: string | null;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "razorpay" | "stripe";
+            /**
+             * Received On
+             * Format: date
+             */
+            received_on: string;
+            /** Reference */
+            reference?: string | null;
+            /** Settlement Ref */
+            settlement_ref?: string | null;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "bank_credit" | "partner_received" | "hyperchat_control";
+            /** Supersedes */
+            supersedes?: number | null;
+        };
         /** RefundConfirmation */
         RefundConfirmation: {
             /** Reason */
@@ -8345,6 +8398,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    record_receipt_api_v1_admin_ledger_settlements_receipts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReceiptIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

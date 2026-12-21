@@ -61,6 +61,7 @@ ROUTES = {
     ("POST", "/api/v1/admin/agencies/{agency_id}/held-commission/release"): "agency.commission.release",  # 0113
     ("POST", "/api/v1/admin/kyc/identity-matches/{case_id}/resolve"): "kyc.identity_match.resolve",  # 0082
     ("POST", "/api/v1/admin/ledger/settlements/import"): "ledger.settlement.import",  # 0094
+    ("POST", "/api/v1/admin/ledger/settlements/receipts"): "ledger.settlement.receipt",  # 9018
     ("POST", "/api/v1/admin/ledger/settlements/sync"): "ledger.settlement.sync",  # 0099
     ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates"): "creator.fee_rate.set",  # 0067
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "agency.invoice_threshold.set",  # 0074
