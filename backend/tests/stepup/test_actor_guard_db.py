@@ -35,6 +35,7 @@ GUARDED = {
     "kyc_payout_holds.cleared_by", "agency_application_events.actor_user_id", "agency_owner_invites.invited_by",
     "agency_affiliation_events.actor_user_id", "agency_status_events.actor_user_id", "agency_commission_rates.set_by",
     "agency_invoice_thresholds.set_by", "agency_invoice_events.actor_user_id", "agency_payee_verifications.verified_by",
+    "agency_termination_requests.closed_by_user_id",  # 0120
 }
 # Columns that name an account and have no guard, each with the reason.
 WITH_EVENT = "a definer function writes it together with the guarded event of the same call; no runtime role may"
@@ -83,6 +84,7 @@ FUNCTIONS = {
     "agency_invoice_threshold_set": "agency_invoice_thresholds",
     "agency_verification_record": "agency_payee_verifications",
     "agency_affiliation_activate": "agency_affiliation_events",
+    "agency_termination_request_decide": "agency_termination_requests",  # 0120
     "agency_invoice_payment_write": "agency_invoice_events",
     "agency_invoice_payment_record": "agency_invoice_payment_write",
     "agency_invoice_payment_correct": "agency_invoice_payment_write",
@@ -281,6 +283,17 @@ def test_a_grant_of_one_administrator_never_records_another(portal, store, ident
     check("agency.affiliation.activate", f"agency-affiliation:{joining}", {"action": "activate"},
           "SELECT * FROM public.agency_affiliation_activate(%s, %s)", lambda who: (joining, who),
           "agency_affiliation_events")
+    asker = make_user("actor-asker" + DOMAIN)  # 0120: the creator's request to end the partnership, decided twice
+    with fixture_db() as conn:
+        requests = [conn.execute("INSERT INTO public.agency_termination_requests (affiliation_id, side, creator_user_id, "
+                                 "reason) VALUES (%s, 'creator', %s, 'x') RETURNING id::text", (f, asker)).fetchone()[0]
+                    for f in (aff, joining)]
+    check("agency.termination_request.refuse", f"agency-termination-request:{requests[0]}", {},
+          "SELECT public.agency_termination_request_decide(%s, %s, 'refuse', 'x')", lambda who: (requests[0], who),
+          "agency_termination_requests")
+    check("agency.affiliation.terminate", f"agency-affiliation:{joining}", {"cause": "creator_request"},
+          "SELECT public.agency_termination_request_decide(%s, %s, 'approve', 'x')", lambda who: (requests[1], who),
+          "agency_termination_requests")
     target, paid = f"agency-invoice:{owed}", {"method": "bank_transfer", "reference": "ACTOR-UTR-1"}
     payment = check("agency.invoice.pay", target, paid,
                     "SELECT * FROM public.agency_invoice_payment_record(%s, %s, %s, 'bank_transfer', 'ACTOR-UTR-1', NULL, "

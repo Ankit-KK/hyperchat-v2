@@ -319,6 +319,9 @@ def upgrade() -> None:
                f"FOR EACH ROW EXECUTE FUNCTION public.{GUARD}()")
     op.execute(f"CREATE TRIGGER {REQUESTS}_guard_truncate BEFORE TRUNCATE ON public.{REQUESTS} "
                f"FOR EACH STATEMENT EXECUTE FUNCTION public.{GUARD}()")
+    # 0117's guard: the administrator a decision names is the one who gave the passkey (a decision is an update)
+    op.execute(f"CREATE TRIGGER stepup_actor_guard AFTER UPDATE OF closed_by_user_id ON public.{REQUESTS} "
+               "FOR EACH ROW EXECUTE FUNCTION public.stepup_actor_guard('closed_by_user_id')")
     op.execute(CLOSE_SQL)
     op.execute(f"CREATE TRIGGER {CLOSE_ON_END} AFTER UPDATE OF state ON public.agency_affiliations "
                "FOR EACH ROW WHEN (NEW.state IN ('terminated', 'refused') AND OLD.state IS DISTINCT FROM NEW.state) "
