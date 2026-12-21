@@ -332,9 +332,9 @@ def test_a_commission_entry_with_no_accrual_at_all_fails_the_agency_reconciliati
     with fixture_db() as conn, conn.transaction(force_rollback=True):
         assert reconciles(conn) == "true"
         conn.execute("INSERT INTO public.ledger_entries (donation_id, streamer_id, entry_kind, component, currency, "
-                     "amount_minor, amount_inr_paise, provider, account, provider_payment_id, source_version, fee_bp, "
-                     "tds_bp, agreement_id, rate_bp, rule_digest) VALUES (gen_random_uuid(), gen_random_uuid(), "
+                     "amount_minor, amount_inr_paise, provider, account, provider_payment_id, source_version, "
+                     "agreement_id, rate_bp, rule_digest) VALUES (gen_random_uuid(), gen_random_uuid(), "
                      "'agency_commission_accrued', 'commission', 'INR', 100, 100, 'razorpay', 'primary', "
-                     "'pay_TESTrepf6', 0, 1100, 0, %s, 300, md5('t'))", (aff,))
+                     "'pay_TESTrepf6', 0, %s, 300, md5('t'))", (aff,))
         assert conn.execute(old_rule, (agency_id,)).fetchone()[0] is True  # the old rule never saw this entry
         assert reconciles(conn) == "false"
