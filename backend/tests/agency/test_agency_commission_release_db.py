@@ -1,7 +1,8 @@
 """Administrators release held commission (migration 0113, Q-68/Q-73). Real app, the isolated verifier, scratch
-database. agency_affiliation_was_active answers false until the identity work (PR 285) redraws it, so `proven` redraws
-it TEST-ONLY and puts the original back; accruals are TEST-ONLY rows written as the owner (as in
-test_agency_suspension_holds_db), not through the poster, which cannot accrue for an active partnership yet."""
+database. One test runs the whole path for real: 0104's activation, the ledger poster and 0104's own
+agency_affiliation_was_active. In the others the partnership is never activated, so `proven` redraws that function
+TEST-ONLY and puts the original back, and their accruals are TEST-ONLY rows written as the owner (as in
+test_agency_suspension_holds_db)."""
 
 import asyncio
 import hashlib
@@ -10,20 +11,25 @@ import secrets
 import tempfile
 import threading
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
 
 from app.alerts import DB_ONLY_KINDS, AlertNotifier, Alerts
 from app.jobs.retry import Permanent
+from app.ledger import poster
 from app.routers import agency_portal
+from tests.agency.test_agency_commission_accrual_db import accrual, seed_rate
 from tests.agency.test_agency_invoicing_db import claim, partner, store, submit, threshold, upload  # noqa: F401
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 - fixture
 from tests.agency.test_agency_suspension_holds_db import AFF, AG, _decide, _open_hold, _reason
+from tests.agency.test_agency_verification_db import D, fingerprint, identity, onboarded  # noqa: F401 - fixture
 from tests.alerts.test_alerts_db import CHANNEL, DELIVERY_ROLE, FakeDiscord
 from tests.integration import DOMAIN, db, fixture_db, make_streamer, new_browser, requires_db, signed_in
 from tests.jobs.test_jobs_db import factory
 from tests.payments.test_accounting_db import _evidence, _paid
+from tests.payments.test_ledger_db import POSTER, _paid_in
 from tests.stepup.test_mfa_api import _verifier, ceremony, enroll
 from tests.stepup.test_sec_a_f_db import GRANT
 
@@ -185,6 +191,53 @@ def test_a_normal_termination_is_released_once_names_its_administrator_and_pays_
     assert case.records() == (1, 2, 1) and case.notices() == notice  # a repeat leaves no second notice
 
 
+class Activated(Case):
+    """A partnership activated through 0104's route: the creator onboarded, KYC approved, no identity match."""
+
+    def __init__(self, app, name: str) -> None:
+        self.app, self.name = app, name
+        self.aff, uid, _ = onboarded(app, name)
+        fingerprint(uid, D)
+        with fixture_db() as conn:
+            self.agency, self.streamer = conn.execute(
+                "SELECT f.agency_id::text, u.streamer_id::text FROM public.agency_affiliations f JOIN "
+                "public.user_signups u ON u.id = f.signup_id WHERE f.id = %s", (self.aff,)).fetchone()
+        self.b, self.h, self.auth, self.admin = self.administrator("root")
+        r = self.b.post(f"{AFF}/{self.aff}/activate", headers=self.h)
+        assert r.status_code == 200, r.text
+
+
+@pytest.mark.usefixtures("accounting_active")
+def test_commission_the_ledger_poster_held_is_released_only_if_active_at_checkout(app, identity):  # noqa: F811
+    """The owner's test (Q-73) without `proven` and without a hand-written accrual: activation, checkout, normal end,
+    the ledger poster's own pass, release. 0104's activation record decides which commission may be released."""
+    case = Activated(app, "acrl-real")
+    now = datetime.now(UTC)
+    seed_rate(case.aff, 500, now - timedelta(days=5))
+    during, _ = _paid_in(case.streamer, "200.00", "200.00", "INR", at=now)
+    before, _ = _paid_in(case.streamer, "100.00", "100.00", "INR", at=now - timedelta(days=1))
+    r = case.b.post(f"{AFF}/{case.aff}/terminate", json={"cause": "creator_request", "note": "ended"}, headers=case.h)
+    assert r.status_code == 200, r.text
+    with db(POSTER) as conn:
+        poster.run_pass(conn, batch=1000, max_batches=100)  # recognizes the donations, then holds the commission
+    held = ("on_hold", "affiliation_not_active")
+    posted = accrual(during), accrual(before)
+    assert (posted[0][3], *posted[0][5:7]) == (1000, *held) and (posted[1][3], *posted[1][5:7]) == (500, *held)
+
+    assert case.listed() == {during: None, before: "not_active_at_checkout"}
+    assert case.release({during: 1000, before: 500}).status_code == 409  # all or nothing
+    assert case.records() == (0, 0, 0)
+    rows = _money_rows()
+    r = case.release({during: 1000})
+    assert r.status_code == 200 and (r.json()["count"], r.json()["net_minor"]) == (1, 1000), r.text
+    assert _money_rows() == rows and case.records() == (1, 1, 1) and len(case.notices()) == 1
+    assert (_reason(during), _reason(before)) == (None, "affiliation_not_active")
+    assert case.listed() == {before: "not_active_at_checkout"}
+    with db(POSTER) as conn:  # the next pass posts nothing again and changes no amount
+        assert poster.run_pass(conn, batch=1000, max_batches=100)["agency_commission"]["posted"] == 0
+    assert (accrual(during), accrual(before)) == posted and _money_rows() == rows
+
+
 def test_two_administrators_at_once_release_the_commission_once(app, proven):
     case = Case(app, "acrl-two")
     did, _ = case.held(2000)
@@ -288,7 +341,7 @@ def test_foreign_mixed_and_repeated_donations_and_a_wrong_figure_are_refused(app
 
 
 def test_without_the_proof_of_an_active_partnership_at_checkout_nothing_is_released(app):
-    """Main's answer today (no `proven`): every item is refused."""
+    """A partnership that was never activated (0104's own function, no `proven`): every item is refused."""
     case = Case(app, "acrl-seam")
     did, _ = case.held(1000)
     assert case.listed() == {did: "not_active_at_checkout"}
