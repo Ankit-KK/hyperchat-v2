@@ -1,4 +1,4 @@
-"""Q-16 (migration 0118, PR A): the general runtime role reads no sign-in secret, and the sign-in routes' use of the
+"""Q-16 (migration 0118): the general runtime role reads no sign-in secret, and the sign-in routes' use of the
 hyperchat_auth connections is counted, not estimated (P-12: 401 gives that role 16 connections in all).
 
 Every statement of each request is recorded with the role it ran as. hyperchat_app must not name a password hash,
@@ -12,7 +12,18 @@ import psycopg
 import pytest
 
 from app.auth.google import GoogleIdentity
-from tests.integration import DOMAIN, ORIGIN, PASSWORD, csrf_headers, login, make_user, new_browser, requires_db
+from tests.integration import (
+    DOMAIN,
+    ORIGIN,
+    PASSWORD,
+    csrf_headers,
+    fixture_db,
+    login,
+    make_streamer,
+    make_user,
+    new_browser,
+    requires_db,
+)
 
 pytestmark = requires_db
 SECRET = re.compile(r"password_hash|password_reset_tokens|user_email_tokens|user_identities", re.I)
@@ -41,8 +52,7 @@ class Recorder:
         return counted
 
 
-@pytest.fixture
-def recorded(app, monkeypatch):
+def record(app, monkeypatch) -> Recorder:
     rec = Recorder()
     real = psycopg.AsyncCursor.execute
 
@@ -52,9 +62,14 @@ def recorded(app, monkeypatch):
 
     monkeypatch.setattr(psycopg.AsyncCursor, "execute", execute)
     state = app.app_state
-    for repo in (state.auth.repo, state.admin.repo):
+    for repo in (state.auth.repo, state.admin.repo, state.applications.repo):
         monkeypatch.setattr(repo, "_auth", rec.counting(repo._auth))
     return rec
+
+
+@pytest.fixture
+def recorded(app, monkeypatch):
+    return record(app, monkeypatch)
 
 
 def measure(rec: Recorder, call) -> tuple[int, int]:
@@ -106,8 +121,26 @@ def test_no_sign_in_secret_on_the_general_role_and_the_auth_connections_per_rout
     admin = new_browser(app)
     admin_email = "secret-admin" + DOMAIN
     make_user(admin_email, role="admin")
-    assert login(admin, admin_email).status_code == 200
+    admin_headers = csrf_headers(login(admin, admin_email))
     seen["GET /admin/users"] = measure(recorded, lambda: admin.get("/api/v1/admin/users"))
+
+    # moved to this role by migration 0118
+    first, second = (make_user(f"secret-owner{n}" + DOMAIN) for n in (1, 2))
+    sid, applied = make_streamer("authtest-secret-reads"), make_streamer("authtest-secret-apply")
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.streamers SET user_id = NULL WHERE id IN (%s, %s)", (sid, applied))
+        signup = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
+                              "('S', %s, '+91 90000 00009') RETURNING id::text",
+                              ("secret-applicant" + DOMAIN,)).fetchone()[0]
+        conn.execute("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s",
+                     (applied, signup))
+    seen["POST /admin/creators/{id}/owner"] = measure(recorded, lambda: admin.post(
+        f"/api/v1/admin/creators/{sid}/owner", headers=admin_headers, json={"user_id": first}))
+    seen["POST /admin/creators/{id}/owner/transfer"] = measure(recorded, lambda: admin.post(
+        f"/api/v1/admin/creators/{sid}/owner/transfer", headers=admin_headers,
+        json={"user_id": second, "expected_owner_id": first}))
+    seen["POST /admin/applications/{id}/invite"] = measure(recorded, lambda: admin.post(
+        f"/api/v1/admin/applications/{signup}/invite", headers=admin_headers))
 
     # (connections opened, most held at once). Opened one after another: never more than one per request.
     assert seen == {
@@ -119,6 +152,9 @@ def test_no_sign_in_secret_on_the_general_role_and_the_auth_connections_per_rout
         "GET /auth/google/callback (first, by email)": (3, 1),  # identity, account by email, link + session
         "GET /auth/google/callback (again, by subject)": (2, 1),  # identity, session
         "GET /admin/users": (1, 1),
+        "POST /admin/creators/{id}/owner": (1, 1),
+        "POST /admin/creators/{id}/owner/transfer": (1, 1),
+        "POST /admin/applications/{id}/invite": (0, 0),  # hyperchat_lifecycle (0038); with a grant: stepup/test_mfa_api.py
     }, seen
 
 

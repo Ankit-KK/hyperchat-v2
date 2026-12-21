@@ -908,7 +908,8 @@
   "public.kyc_revoke_grace(uuid,text,uuid)": {
    "from": "0001",
    "roles": [
-    "hyperchat_app"
+    "hyperchat_app",
+    "hyperchat_auth"
    ]
   },
   "public.kyc_sync_payout_hold(uuid,boolean)": {
@@ -1333,6 +1334,12 @@
    "from": "0001",
    "roles": []
   },
+  "public.password_reset_tokens_purge(boolean)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.payment_accounting_ack_guard()": {
    "from": "0001",
    "roles": []
@@ -1754,6 +1761,10 @@
    "from": "0001",
    "roles": []
   },
+  "public.streamers_owner_guard()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.streamers_protect_kyc_columns()": {
    "from": "0001",
    "public": true,
@@ -1899,6 +1910,12 @@
    "from": "0001",
    "roles": [
     "hyperchat_readonly"
+   ]
+  },
+  "public.user_email_tokens_purge(boolean)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
    ]
   },
   "public.user_invites_signup_immutable()": {
@@ -2941,7 +2958,8 @@
    "INSERT": {
     "from": "0001",
     "roles": [
-     "hyperchat_app"
+     "hyperchat_app",
+     "hyperchat_auth"
     ]
    },
    "SELECT": {
@@ -3117,15 +3135,15 @@
     "roles": []
    },
    "INSERT": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app"
+     "hyperchat_auth"
     ]
    },
    "SELECT": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
+     "hyperchat_auth",
      "hyperchat_readonly"
     ]
    },
@@ -5041,27 +5059,19 @@
   },
   "password_reset_tokens": {
    "DELETE": {
-    "from": "0001",
-    "roles": [
-     "hyperchat_app",
-     "hyperchat_worker"
-    ]
+    "from": "0118",
+    "roles": []
    },
    "INSERT": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    },
    "SELECT": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_readonly",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    },
    "TRUNCATE": {
@@ -5069,11 +5079,9 @@
     "roles": []
    },
    "UPDATE": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    }
   },
@@ -5696,27 +5704,21 @@
   },
   "sessions": {
    "DELETE": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_worker"
+     "hyperchat_app"
     ]
    },
    "INSERT": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    },
    "SELECT": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_readonly",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    },
    "TRUNCATE": {
@@ -5724,11 +5726,9 @@
     "roles": []
    },
    "UPDATE": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    }
   },
@@ -6538,27 +6538,19 @@
   },
   "user_email_tokens": {
    "DELETE": {
-    "from": "0001",
-    "roles": [
-     "hyperchat_app",
-     "hyperchat_worker"
-    ]
+    "from": "0118",
+    "roles": []
    },
    "INSERT": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    },
    "SELECT": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_readonly",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    },
    "TRUNCATE": {
@@ -6566,38 +6558,29 @@
     "roles": []
    },
    "UPDATE": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    }
   },
   "user_identities": {
    "DELETE": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    },
    "INSERT": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    },
    "SELECT": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_readonly",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    },
    "TRUNCATE": {
@@ -6605,37 +6588,29 @@
     "roles": []
    },
    "UPDATE": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    }
   },
   "user_invites": {
    "DELETE": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_worker"
+     "hyperchat_app"
     ]
    },
    "INSERT": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    },
    "SELECT": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_readonly",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    },
    "TRUNCATE": {
@@ -6643,11 +6618,9 @@
     "roles": []
    },
    "UPDATE": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    }
   },
@@ -6724,27 +6697,19 @@
   },
   "users": {
    "DELETE": {
-    "from": "0001",
-    "roles": [
-     "hyperchat_app",
-     "hyperchat_worker"
-    ]
+    "from": "0118",
+    "roles": []
    },
    "INSERT": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    },
    "SELECT": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_readonly",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    },
    "TRUNCATE": {
@@ -6752,11 +6717,9 @@
     "roles": []
    },
    "UPDATE": {
-    "from": "0001",
+    "from": "0118",
     "roles": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_worker"
+     "hyperchat_auth"
     ]
    }
   },
@@ -6820,5 +6783,5 @@
    }
   }
  },
- "through": "0117"
+ "through": "0118"
 }

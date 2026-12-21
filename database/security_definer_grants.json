@@ -77,7 +77,7 @@
     "kyc_receive_webhook(text,text,text)": ["hyperchat_app"],
     "kyc_record_grace_expiries()": ["hyperchat_app"],
     "kyc_restrict_creator(uuid,text,text,uuid)": ["hyperchat_app"],
-    "kyc_revoke_grace(uuid,text,uuid)": ["hyperchat_app"],
+    "kyc_revoke_grace(uuid,text,uuid)": ["hyperchat_app", "hyperchat_auth"],
     "ledger_admin_creator_rates(uuid,uuid,integer,integer)": ["hyperchat_app"],
     "ledger_admin_entries(uuid,uuid,text,timestamp with time zone,timestamp with time zone,integer,integer)": ["hyperchat_app"],
     "ledger_admin_fx(uuid,uuid,integer)": ["hyperchat_app"],
@@ -116,6 +116,7 @@
     "onboarding_auto_activate(uuid,text)": ["hyperchat_lifecycle"],
     "onboarding_issue_invite(uuid,text,integer,uuid,boolean)": ["hyperchat_lifecycle"],
     "onboarding_pan_covered(uuid)": ["hyperchat_app"],
+    "password_reset_tokens_purge(boolean)": ["hyperchat_app"],
     "payment_accounting_lock_state()": ["hyperchat_app"],
     "payment_accounting_settle_failed(uuid,text)": ["hyperchat_app"],
     "payment_attempt_mark_final(text,jsonb)": ["hyperchat_app"],
@@ -153,7 +154,8 @@
     "transcription_request(uuid)": ["hyperchat_app", "hyperchat_worker"],
     "transcription_reserve(uuid,bigint)": ["hyperchat_app", "hyperchat_worker"],
     "transcription_save(uuid,bigint,integer,text,text)": ["hyperchat_app", "hyperchat_worker"],
-    "transcription_state()": ["hyperchat_readonly"]
+    "transcription_state()": ["hyperchat_readonly"],
+    "user_email_tokens_purge(boolean)": ["hyperchat_app"]
   },
   "search_path_with_public": [
     "agency_affiliation_activate(uuid,uuid)",

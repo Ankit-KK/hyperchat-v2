@@ -348,7 +348,7 @@ def test_no_private_data_in_any_public_response(strict_scratch_db, app):
                    custom_page_path="/authtest-secret-page",
                    discord_moderation_channel_id="authtest-discord-777", razorpay_key_ref="authtest-rzp-ref",
                    el_voice_id="authtest-voice-id", rejection_reason="authtest-reason")
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (sid, owner))
         conn.execute("INSERT INTO public.obs_tokens (streamer_id, token_hash) VALUES (%s, 'authtest-obs-hash-xyz')",
                      (sid,))

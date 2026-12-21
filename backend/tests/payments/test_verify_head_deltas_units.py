@@ -2492,3 +2492,21 @@ def test_the_actor_guard_head_moves_no_payment_expectation():
         FIXTURE_ACTOR["behaviour_heads"][ACTOR_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(ACTOR_HEAD) - 1]))
     assert found(at(ACTOR_HEAD), ACTOR_HEAD) == []
+
+
+SIGN_IN_HEAD = "0118"  # creator sign-in data only through its own role
+FIXTURE_SIGN_IN = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SIGN_IN_HEAD}.json"))
+                           .read_text(encoding="utf-8"))
+
+
+def test_the_sign_in_data_head_moves_no_payment_expectation():
+    """Head 0118: rights on the sign-in tables and one trigger on streamers; its expectations are the preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(SIGN_IN_HEAD))
+    assert list(FIXTURE_SIGN_IN["heads"]) == [SIGN_IN_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_SIGN_IN["heads"][SIGN_IN_HEAD]
+    assert snap == FIXTURE_SIGN_IN["snapshots"][FIXTURE_SIGN_IN["heads"][SIGN_IN_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, SIGN_IN_HEAD) == FIXTURE_SIGN_IN["behaviours"][
+        FIXTURE_SIGN_IN["behaviour_heads"][SIGN_IN_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(SIGN_IN_HEAD) - 1]))
+    assert found(at(SIGN_IN_HEAD), SIGN_IN_HEAD) == []
