@@ -71,6 +71,10 @@ _ARMS = (
     _arm("agencies", "agency_classification_events", action="'agency_classified'", subject="'agency'",  # 0108
          subject_id="t.agency_id", actor_id="t.actor_user_id", agency="t.agency_id", before="t.previous",
          after="t.classification", note="t.reason IS NOT NULL"),
+    # never the verified details or the evidence (0104)
+    _arm("agencies", "agency_payee_verifications", action="'payee_' || t.action", subject="'agency'",
+         subject_id="t.agency_id", at="t.verified_at", actor_id="t.verified_by", agency="t.agency_id",
+         note="t.reason IS NOT NULL"),
     _arm("agencies", "agency_owner_invites", action="'owner_invited'", subject="'agency'", subject_id="t.agency_id",
          actor_id="t.invited_by", agency="t.agency_id"),  # never the address
     _arm("agencies", "agency_affiliation_events", action="'affiliation_' || t.action", subject="'affiliation'",
