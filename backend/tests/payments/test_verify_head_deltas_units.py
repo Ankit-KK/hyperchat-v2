@@ -2244,3 +2244,19 @@ def test_the_gateway_preference_head_moves_no_payment_expectation():
         FIXTURE_GP07["behaviour_heads"][GP07_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(GP07_HEAD) - 1]))
     assert found(at(GP07_HEAD), GP07_HEAD) == []
+CREATOR_CLASSES_HEAD = "0110"  # Q-65, creator classification
+FIXTURE_CREATOR_CLASSES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{CREATOR_CLASSES_HEAD}.json"))
+                                    .read_text(encoding="utf-8"))
+
+
+def test_the_creator_classification_head_moves_no_payment_expectation():
+    """Head 0110: a history table and one definer. Its expectations are the preceding head's exactly."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(CREATOR_CLASSES_HEAD))
+    assert list(FIXTURE_CREATOR_CLASSES["heads"]) == [CREATOR_CLASSES_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_CREATOR_CLASSES["heads"][CREATOR_CLASSES_HEAD]
+    assert snap == FIXTURE_CREATOR_CLASSES["snapshots"][FIXTURE_CREATOR_CLASSES["heads"][CREATOR_CLASSES_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, CREATOR_CLASSES_HEAD) == FIXTURE_CREATOR_CLASSES["behaviours"][
+        FIXTURE_CREATOR_CLASSES["behaviour_heads"][CREATOR_CLASSES_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(CREATOR_CLASSES_HEAD) - 1]))
+    assert found(at(CREATOR_CLASSES_HEAD), CREATOR_CLASSES_HEAD) == []

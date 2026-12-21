@@ -183,6 +183,9 @@ export type Creator = {
   claimed: boolean; // has an owner (whose id is never returned here)
   created_at: string;
 };
+export type Classification = "real" | "test";
+/** The list's own rows: the mark for the public figures (0110), null when nobody classified the creator yet. */
+export type ListedCreator = Creator & { classification: Classification | null };
 /** creator_donation_block (migration 0023): null when the creator can take new donations. */
 export type DonationBlock = string | null;
 export type Changed = { creator: Creator; donation_block?: DonationBlock };
@@ -236,12 +239,23 @@ export const creators = {
         init: grantHeaders(grant),
       }),
     ),
-  list: async (q: string, status: string, offset: number) =>
-    cast<{ total: number; creators: Creator[] }>(
+  list: async (q: string, status: string, offset: number, classification = "") =>
+    cast<{ total: number; creators: ListedCreator[] }>(
       await adminApi.get(
         "/api/v1/admin/creators",
-        page(offset, { ...(q ? { q } : {}), ...(status ? { status } : {}) }),
+        page(offset, {
+          ...(q ? { q } : {}),
+          ...(status ? { status } : {}),
+          ...(classification ? { classification } : {}),
+        }),
       ),
+    ),
+  classify: async (
+    body: { creator_ids: string[]; classification: Classification; reason: string },
+    grant: string | null,
+  ) =>
+    cast<{ classification: Classification; creator_ids: string[] }>(
+      await adminApi.post("/api/v1/admin/creators/classification", body, { init: grantHeaders(grant) }),
     ),
   create: async (body: NewCreator, grant: string | null) =>
     cast<{ creator: Creator }>(

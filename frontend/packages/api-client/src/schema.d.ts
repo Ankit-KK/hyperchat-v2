@@ -825,12 +825,34 @@ export interface paths {
         };
         /**
          * List Creators
-         * @description Creators by slug; `q` matches the slug or name.
+         * @description Creators by slug; `q` matches the slug or name. `classification` (0110): real, test or null (not classified).
          */
         get: operations["list_creators_api_v1_admin_creators_get"];
         put?: never;
         /** Create Creator */
         post: operations["create_creator_api_v1_admin_creators_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/creators/classification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Classify Creators
+         * @description Mark 1 to 100 named creators real or test, all or none (migration 0110). Public statistics count only creators
+         *     marked real; nothing else reads it. Step-up creator.classify, required even in draft, on creators:{SHA-256 of the
+         *     ids, sorted and joined by ','} with {classification, creators: how many}: another list or value needs another one.
+         */
+        post: operations["classify_creators_api_v1_admin_creators_classification_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4524,6 +4546,18 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** CreatorsClassify */
+        CreatorsClassify: {
+            /**
+             * Classification
+             * @enum {string}
+             */
+            classification: "real" | "test";
+            /** Creator Ids */
+            creator_ids: string[];
+            /** Reason */
+            reason: string;
+        };
         /** DashboardRealtime */
         DashboardRealtime: {
             /** Auth Endpoint */
@@ -7182,6 +7216,7 @@ export interface operations {
             query?: {
                 q?: string | null;
                 status?: ("pending" | "active" | "rejected" | "suspended") | null;
+                classification?: ("real" | "test" | "unclassified") | null;
                 limit?: number;
                 offset?: number;
             };
@@ -7228,6 +7263,41 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    classify_creators_api_v1_admin_creators_classification_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatorsClassify"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

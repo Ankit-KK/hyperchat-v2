@@ -89,6 +89,10 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return p.classification === "real"
         ? `Mark ${who} as a real agency: the public statistics count it and its creators. Nothing else changes: not its partnerships, commission, invoices or holds.`
         : `Mark ${who} as a test agency: the public statistics leave it and its creators out. Nothing else changes: not its partnerships, commission, invoices or holds.`;
+    case "creator.classify":
+      return p.classification === "real"
+        ? `Mark ${s("creators")} creator(s) as real: ${who}. The public statistics count a real creator unless it belongs to an agency that is not marked real. Nothing else changes: not its page, donations, fees, commission or payouts.`
+        : `Mark ${s("creators")} creator(s) as a test: ${who}. The public statistics leave them and all their donations out. Nothing else changes: not their pages, donations, fees, commission or payouts.`;
     case "agency.affiliation.clear":
       return `Clear the partnership ${who}: it moves on to the creator's identity check. Nothing becomes active yet, no commission is earned and no money moves.`;
     case "agency.affiliation.refuse":
