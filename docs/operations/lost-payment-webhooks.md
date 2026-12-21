@@ -136,7 +136,8 @@ These hold only once 0128 is merged and deployed; until then the gap stands on e
   `test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded`,
   `test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refund`, `test_lost_reversals_db.py`.
 - Not checked against a real provider yet (only fakes): the `Date` header of the answers, what Razorpay's
-  `amount_refunded` counts, and a dispute's deduction. The owner runs the read-only test-mode checks before 9023 is used.
+  `amount_refunded` counts, and a dispute's deduction. The owner deferred the test-mode checks
+  (2026-12-21). An answer that differs from what is assumed is refused, not recorded, where it can be recognised.
 - A payment with 100 or more refunds cannot be recorded here (`too_many`); it stays blocked.
 
 ## Provider keys of the processes that read (Q-106, 0128 being built)
