@@ -150,3 +150,25 @@ def test_p2_a_malformed_card_country_is_never_recorded(value):
             raise AssertionError("recorded")
     service = type("S", (), {"stripe_reader": Reader(), "attempts": Store()})()
     assert asyncio.run(attempts.record_card_signal(service, "d1", "pi_TEST1234")) == "card_country_missing"
+
+
+@pytest.mark.parametrize("reader, payment_intent, reason", [
+    (False, "pi_TEST1234", "no_reader"),
+    (True, None, "payment_intent_missing"),
+    (True, "pi_TEST1234/../x", "payment_intent_missing"),
+])
+def test_p2_a_card_country_that_cannot_be_read_is_logged_with_its_reason(monkeypatch, reader, payment_intent, reason):
+    """No key or no usable PaymentIntent: one log line with the reason, no Stripe read, nothing recorded."""
+    events = []
+    monkeypatch.setattr(attempts, "security_event", lambda name, **f: events.append((name, f)))
+
+    class Reader:
+        async def retrieve_raw(self, path):
+            raise AssertionError("read")
+
+    class Store:
+        async def record_card_country(self, donation_id, country):
+            raise AssertionError("recorded")
+    service = type("S", (), {"stripe_reader": Reader() if reader else None, "attempts": Store()})()
+    assert asyncio.run(attempts.record_card_signal(service, "d1", payment_intent)) == reason
+    assert events == [("payment_card_country_unavailable", {"donation_id": "d1", "reason": reason})]

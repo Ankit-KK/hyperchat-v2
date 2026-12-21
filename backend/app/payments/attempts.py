@@ -147,9 +147,9 @@ async def record_card_signal(service, donation_id: str, payment_intent) -> str:
     The outcome (a reason code) is returned for tests and the log."""
     reader = service.stripe_reader
     if reader is None:
-        return "no_reader"
+        return _signal(donation_id, "no_reader")
     if not isinstance(payment_intent, str) or not PAYMENT_INTENT.match(payment_intent):
-        return "payment_intent_missing"
+        return _signal(donation_id, "payment_intent_missing")
     try:
         intent, _ = await reader.retrieve_raw(f"/payment_intents/{payment_intent}")
         charge_id = intent.get("latest_charge")
