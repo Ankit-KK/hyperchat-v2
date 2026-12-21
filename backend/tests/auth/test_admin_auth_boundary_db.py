@@ -1,11 +1,16 @@
 """Migration 0024: the API's general database role (hyperchat_app) cannot create or change an administrator's
 identity, credentials, privileges or sessions; the authentication flows (hyperchat_auth) still work. Every attack
 below runs with the application's own database credentials, then tries the real API. Real PostgreSQL, synthetic
-rows only."""
+rows only.
+
+Since migration 0118 the role holds no such right on ANY account, so the privilege check refuses first and 0024's
+guards are the second layer: test_0024s_guards_still_refuse_if_a_right_ever_came_back reaches them."""
 
 import hashlib
+import os
 import threading
 import time
+from contextlib import contextmanager
 
 import psycopg
 import pytest
@@ -42,6 +47,22 @@ def app_sql(sql: str, args: tuple = ()):
     """hyperchat_app, as the API connects: what a SQL injection or a leaked connection holds."""
     with db() as conn:
         return conn.execute(sql, args)
+
+
+def owner_sql(sql: str, args: tuple = ()):
+    """Fixture: a row an attacker or the operator prepared earlier."""
+    with fixture_db() as conn:
+        return conn.execute(sql, args)
+
+
+@contextmanager
+def rights_before_0118():
+    """hyperchat_app's own identity with the table rights it had before 0118, in a transaction that is rolled back."""
+    with db(os.environ.get("PGUSER", "postgres")) as conn, conn.transaction(force_rollback=True):
+        conn.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.users, public.sessions, public.user_identities, "
+                     "public.password_reset_tokens, public.user_invites TO hyperchat_app")
+        conn.execute("SET LOCAL ROLE hyperchat_app")
+        yield conn
 
 
 def admin_api(client) -> int:
@@ -100,8 +121,10 @@ def test_admin_sessions_cannot_be_forged_altered_revived_or_extended(app):
               "VALUES (%s, %s, 'x', now() + interval '1 day', now() + interval '2 days') RETURNING id::text")
     with pytest.raises(REFUSED):
         app_sql(insert, (aid, sha(token)))
-    own = app_sql(insert, (uid, sha(token))).fetchone()[0]  # an ordinary user's session: still possible ...
-    for sql in ("UPDATE public.sessions SET user_id = %s WHERE id = %s",  # ... but never re-pointed at an admin
+    with pytest.raises(REFUSED):  # 0118: nor an ordinary user's
+        app_sql(insert, (uid, sha(token)))
+    own = owner_sql(insert, (uid, sha(token))).fetchone()[0]
+    for sql in ("UPDATE public.sessions SET user_id = %s WHERE id = %s",  # never re-pointed at an admin
                 "UPDATE public.sessions SET token_hash = %s WHERE id = %s"):
         with pytest.raises(REFUSED):
             app_sql(sql, (aid if "user_id" in sql else sha("other"), own))
@@ -155,8 +178,8 @@ def test_reset_links_and_invites_cannot_take_over_or_create_an_admin(app):
     with pytest.raises(REFUSED):
         app_sql("INSERT INTO public.user_invites (email, role, token_hash, expires_at) "
                 "VALUES (%s, 'admin', %s, now() + interval '1 day')", ("ab-inv" + DOMAIN, sha(invite)))
-    iid = app_sql("INSERT INTO public.user_invites (email, role, token_hash, expires_at) VALUES (%s, 'user', %s, "
-                  "now() + interval '1 day') RETURNING id", ("ab-inv" + DOMAIN, sha(invite))).fetchone()[0]
+    iid = owner_sql("INSERT INTO public.user_invites (email, role, token_hash, expires_at) VALUES (%s, 'user', %s, "
+                    "now() + interval '1 day') RETURNING id", ("ab-inv" + DOMAIN, sha(invite))).fetchone()[0]
     for sql in ("UPDATE public.user_invites SET role = 'admin' WHERE id = %s",
                 "UPDATE public.user_invites SET email = 'x@evil.invalid' WHERE id = %s",
                 "UPDATE public.user_invites SET expires_at = now() + interval '1 year' WHERE id = %s"):
@@ -164,8 +187,8 @@ def test_reset_links_and_invites_cannot_take_over_or_create_an_admin(app):
             app_sql(sql, (iid,))
     # An ordinary invite to the admin's own address cannot upsert onto the admin.
     takeover = new_token(32)
-    app_sql("INSERT INTO public.user_invites (email, role, token_hash, expires_at) VALUES (%s, 'user', %s, "
-            "now() + interval '1 day')", (email, sha(takeover)))
+    owner_sql("INSERT INTO public.user_invites (email, role, token_hash, expires_at) VALUES (%s, 'user', %s, "
+              "now() + interval '1 day')", (email, sha(takeover)))
     r = app.post("/api/v1/auth/invites/accept", json={"token": takeover, "password": EVIL}, headers=ORIGIN)
     assert r.status_code == 409
     b = new_browser(app)
@@ -199,8 +222,8 @@ def test_google_identities_cannot_be_bound_to_an_admin(app):
     with pytest.raises(REFUSED):
         app_sql("INSERT INTO public.user_identities (user_id, provider, provider_subject) "
                 "VALUES (%s, 'google', 'attacker-sub')", (aid,))
-    iid = app_sql("INSERT INTO public.user_identities (user_id, provider, provider_subject) VALUES (%s, 'google', "
-                  "'attacker-sub') RETURNING id", (uid,)).fetchone()[0]
+    iid = owner_sql("INSERT INTO public.user_identities (user_id, provider, provider_subject) VALUES (%s, 'google', "
+                    "'attacker-sub') RETURNING id", (uid,)).fetchone()[0]
     with pytest.raises(REFUSED):
         app_sql("UPDATE public.user_identities SET user_id = %s WHERE id = %s", (aid, iid))
     svc = app.app_state.auth
@@ -212,7 +235,7 @@ def test_google_identities_cannot_be_bound_to_an_admin(app):
     with pytest.raises(AuthError) as refused:
         app.portal.call(svc.google_login, "code", "v", "n", "203.0.113.9", None)
     assert (refused.value.status, refused.value.reason) == (403, "admin_google_not_linked")
-    with db() as conn:
+    with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.user_identities WHERE user_id = %s", (aid,)).fetchone()[0] == 0
         assert conn.execute("SELECT count(*) FROM public.sessions WHERE user_id = %s", (aid,)).fetchone()[0] == 0
 
@@ -247,7 +270,7 @@ def test_google_never_links_a_matching_email_to_an_admin_at_any_layer(app):
     svc.google.identity = GoogleIdentity("other-sub", email, True)  # same email, another Google account
     with pytest.raises(AuthError):
         app.portal.call(svc.google_login, "code", "v", "n", "203.0.113.9", None)
-    with db() as conn:
+    with fixture_db() as conn:
         assert {r[0] for r in conn.execute("SELECT provider_subject FROM public.user_identities WHERE user_id = %s",
                                            (aid,))} == {"linked-sub"}
     with pytest.raises(REFUSED):
@@ -298,10 +321,10 @@ def test_bootstrap_never_promotes_an_existing_account(env):
     from app.core.config import Settings
     no_sign_in_admins()
     uid = make_user("ab-boot" + DOMAIN, password=None, role="user")
-    app_sql("INSERT INTO public.user_identities (user_id, provider, provider_subject) VALUES (%s, 'google', "
-            "'planted-sub')", (uid,))
+    owner_sql("INSERT INTO public.user_identities (user_id, provider, provider_subject) VALUES (%s, 'google', "
+              "'planted-sub')", (uid,))
     assert asyncio.run(bootstrap_admin(Settings(), "ab-boot" + DOMAIN, "Bootstrap-Pass-77")) == 1
-    with db() as conn:
+    with fixture_db() as conn:
         assert conn.execute("SELECT role, password_hash FROM public.users WHERE id = %s", (uid,)).fetchone() == (
             "user", None)
 
@@ -324,11 +347,11 @@ def test_an_ordinary_invite_never_gives_a_password_to_a_password_less_admin(app)
     email = "ab-googleonly" + DOMAIN
     aid = make_user(email, password=None, role="admin")  # signs in with Google only
     token = new_token(32)
-    app_sql("INSERT INTO public.user_invites (email, role, token_hash, expires_at) VALUES (%s, 'user', %s, "
-            "now() + interval '1 day')", (email, sha(token)))
+    owner_sql("INSERT INTO public.user_invites (email, role, token_hash, expires_at) VALUES (%s, 'user', %s, "
+              "now() + interval '1 day')", (email, sha(token)))
     r = app.post("/api/v1/auth/invites/accept", json={"token": token, "password": EVIL}, headers=ORIGIN)
     assert r.status_code == 409
-    with db() as conn:
+    with fixture_db() as conn:
         assert conn.execute("SELECT role, password_hash FROM public.users WHERE id = %s", (aid,)).fetchone() == (
             "admin", None)
         assert conn.execute("SELECT accepted_at FROM public.user_invites WHERE token_hash = %s",
@@ -338,14 +361,16 @@ def test_an_ordinary_invite_never_gives_a_password_to_a_password_less_admin(app)
 # ── 7. concurrency ──────────────────────────────────────────────────────────────
 
 def test_a_session_insert_racing_a_promotion_waits_and_is_refused(app):
+    """The guard's own row lock (0024), reached with the rights the role had before 0118."""
     uid = make_user("ab-race" + DOMAIN, role="user")
     result = {}
 
     def forge():
         try:
-            app_sql("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, "
-                    "absolute_expires_at) VALUES (%s, %s, 'x', now() + interval '1 day', now() + interval '1 day')",
-                    (uid, sha(new_token(16))))
+            with rights_before_0118() as conn:
+                conn.execute("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, "
+                             "absolute_expires_at) VALUES (%s, %s, 'x', now() + interval '1 day', "
+                             "now() + interval '1 day')", (uid, sha(new_token(16))))
             result["r"] = "inserted"
         except REFUSED:
             result["r"] = "refused"
@@ -361,6 +386,39 @@ def test_a_session_insert_racing_a_promotion_waits_and_is_refused(app):
     assert result["r"] == "refused"  # ... and then sees an admin
 
 
+def test_0024s_guards_still_refuse_if_a_right_ever_came_back(app):
+    aid, uid = make_user("ab-layer" + DOMAIN, role="admin"), make_user("ab-layer-user" + DOMAIN, role="user")
+    sid, rid, iid, gid = (owner_sql(sql, args).fetchone()[0] for sql, args in (
+        ("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, absolute_expires_at) "
+         "VALUES (%s, %s, 'x', now() + interval '1 day', now() + interval '2 days') RETURNING id", (uid, sha("ab-l1"))),
+        ("INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at, used_at) "
+         "VALUES (%s, %s, now() + interval '1 hour', now()) RETURNING id", (uid, sha("ab-l2"))),
+        ("INSERT INTO public.user_invites (email, role, token_hash, expires_at) VALUES (%s, 'user', %s, "
+         "now() + interval '1 day') RETURNING id", ("ab-layer-inv" + DOMAIN, sha("ab-l3"))),
+        ("INSERT INTO public.user_identities (user_id, provider, provider_subject) VALUES (%s, 'google', 'ab-l4') "
+         "RETURNING id", (uid,))))
+    attacks = [
+        ("UPDATE public.users SET password_hash = 'x' WHERE id = %s", (aid,)),
+        ("DELETE FROM public.users WHERE id = %s", (aid,)),
+        ("UPDATE public.users SET role = 'admin' WHERE id = %s", (uid,)),
+        ("INSERT INTO public.users (email, role) VALUES (%s, 'admin')", ("ab-layer-new" + DOMAIN,)),
+        ("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, absolute_expires_at) "
+         "VALUES (%s, 'x', 'x', now() + interval '1 day', now() + interval '2 days')", (aid,)),
+        ("UPDATE public.sessions SET user_id = %s WHERE id = %s", (aid, sid)),
+        ("INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at) "
+         "VALUES (%s, 'x', now() + interval '1 hour')", (aid,)),
+        ("UPDATE public.password_reset_tokens SET used_at = NULL WHERE id = %s", (rid,)),
+        ("INSERT INTO public.user_invites (email, role, token_hash, expires_at) "
+         "VALUES (%s, 'admin', 'x', now() + interval '1 day')", ("ab-layer-inv2" + DOMAIN,)),
+        ("UPDATE public.user_invites SET role = 'admin' WHERE id = %s", (iid,)),
+        ("INSERT INTO public.user_identities (user_id, provider, provider_subject) VALUES (%s, 'google', 'x')", (aid,)),
+        ("UPDATE public.user_identities SET user_id = %s WHERE id = %s", (aid, gid)),
+    ]
+    for sql, args in attacks:
+        with rights_before_0118() as conn, pytest.raises(REFUSED, match="administrator"):  # the guard's own message
+            conn.execute(sql, args)
+
+
 # ── 8. privileges ───────────────────────────────────────────────────────────────
 
 def test_role_grants_are_exactly_the_boundary(app):
@@ -374,6 +432,7 @@ def test_role_grants_are_exactly_the_boundary(app):
         guards = conn.execute("SELECT count(*) FROM pg_proc WHERE proname LIKE 'auth_guard_%%' "
                               "AND has_function_privilege('hyperchat_app', oid, 'EXECUTE')").fetchone()[0]
     assert dict(rows) == {"password_reset_tokens": "INSERT,SELECT,UPDATE", "sessions": "INSERT,SELECT,UPDATE",
+                          "application_events": "INSERT",  # 0118: the invitation it issues for an application
                           "streamers": "SELECT", "user_identities": "DELETE,INSERT,SELECT,UPDATE",
                           "user_invites": "INSERT,SELECT,UPDATE", "user_signups": "SELECT",
                           "users": "INSERT,SELECT,UPDATE",

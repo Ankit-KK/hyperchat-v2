@@ -25,7 +25,7 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
                "0083", "0084", "0085", "0086", "0087", "0088", "0089", "0090", "0091", "0092", "0093", "0094",
                "0095", "0096", "0097", "0098", "0099", "0100", "0101", "0102",
                "0103", "0104", "0105", "0106", "0107", "0108", "0109", "0110", "0111",
-               "0112", "0113", "0114", "0115", "0116", "0117")  # ledger L1, agency rates, F8 monitor, termination, Stripe reversals A,
+               "0112", "0113", "0114", "0115", "0116", "0117", "0118")  # ledger L1, agency rates, F8 monitor, termination, Stripe reversals A,
                # ledger L2, commission accrual, invoicing, ledger payout shadow (W5), W1 intents and attempts,
                # invoice scan (D2), agency signups wiring (0078), agency password reset (0079),
                # agency suspension and holds (0080), agency margins (0081), PAN identity matching (0082),
@@ -47,7 +47,7 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
                # the admin account history (0114),
                # a revoked agency session is final (0115),
                # transcription allowance (0116),
-               # recorded administrator = passkey holder (0117)
+               # recorded administrator = passkey holder (0117), creator sign-in data only through its role (0118)
 # 0018 D6, 0019 D13, 0020-0023 KYC PR1-PR4, 0024 admin auth boundary, 0025-0028 admin step-up (S1-S3, A5),
 # 0029 payment integrity evidence (C1), 0030 donation history guard (D16), 0036 creator pricing limits (PAY-14),
 # 0037 SEC-A step-up anchors + NV-3 applicant address, 0038 onboarding invite guard exception (PDP v1.1),
@@ -467,18 +467,10 @@ def reset_login_counters(conn, keys: dict) -> int:
 
 ADMIN_INSERT = ("INSERT INTO public.users (email, password_hash, role, is_active) VALUES (%s, %s, 'admin', true) "
                 "RETURNING id::text")
-# Since migration 0024 the runtime roles may not create, change or delete an administrator: synthetic admins are
-# created and removed through the schema owner (smoke_dev_backend.fixture_db), like the integration tests do.
+# Since migrations 0024 (administrators) and 0118 (every account) the general runtime role writes no account: synthetic
+# ones are created and removed through the schema owner (smoke_dev_backend.fixture_db), like the integration tests do.
 USER_INSERT = ("INSERT INTO public.users (email, password_hash, role, streamer_id, is_active) VALUES (%s, %s, %s, %s, %s) "
                "RETURNING id::text")
-
-
-def owner_creates_user(role: str, streamer_id: str | None) -> bool:
-    """Whether a synthetic account must be written by the schema owner instead of the runtime role: an administrator
-    (migration 0024) or a creator-linked account (0027: an API role creates one only by accepting its invitation,
-    with the token, in the same transaction; the fixture is not that flow, so the owner writes it, as for admins)."""
-    return role == "admin" or streamer_id is not None
-
 
 
 # ── origin tiers (app.core.config: session_tier, admin_tier, donor_tier) ────────────────────────────────────────

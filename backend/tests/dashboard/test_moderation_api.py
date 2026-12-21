@@ -144,7 +144,7 @@ def test_state_machine_through_the_api(app, status, action):
 def test_approve_stamps_the_session_user_and_clears_a_bot_approver(app):
     sid, headers = owned_creator(app, "authtest-approve")
     owner = _user_id("owner" + DOMAIN)
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.users SET username = 'CreatorOne' WHERE id = %s", (owner,))
         mod = conn.execute("INSERT INTO public.streamers_moderators (streamer_id, mod_name, telegram_user_id) "
                            "VALUES (%s, 'Bot mod', '111') RETURNING id", (sid,)).fetchone()[0]

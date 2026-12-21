@@ -61,7 +61,7 @@ async def reset_link(auth, user_id: str) -> str:
 
 def user_state(email: str) -> tuple[str | None, str | None, int]:
     """(user id, password hash, live sessions) for the email; (None, None, 0) when no account exists."""
-    with db() as conn:
+    with fixture_db() as conn:
         row = conn.execute("SELECT id::text, password_hash FROM public.users WHERE email = %s", (email,)).fetchone()
         if row is None:
             return None, None, 0
@@ -71,7 +71,7 @@ def user_state(email: str) -> tuple[str | None, str | None, int]:
 
 
 def consumed(token: str) -> bool:
-    with db() as conn:
+    with fixture_db() as conn:
         return conn.execute("SELECT accepted_at IS NOT NULL FROM public.user_invites WHERE token_hash = %s",
                             (sha256_hex(token),)).fetchone()[0]
 
@@ -91,7 +91,7 @@ def waiting_on_lock(fragment: str, count: int = 1) -> bool:
 
 
 def held(sql_steps: list[tuple[str, tuple]]) -> psycopg.Connection:
-    conn = db()
+    conn = db("hyperchat_auth")
     conn.autocommit = False
     for sql, params in sql_steps:
         conn.execute(sql, params)
@@ -304,7 +304,7 @@ def test_a_failing_session_insert_leaves_no_trace(auth, monkeypatch, existing):
 
 def account_snapshot(user_id: str) -> tuple:
     """(password_hash, is_active, open reset links, live sessions, password_changed_at, email_verified_at)."""
-    with db() as conn:
+    with fixture_db() as conn:
         return conn.execute("""
             SELECT u.password_hash, u.is_active,
                    (SELECT count(*) FROM public.password_reset_tokens t WHERE t.user_id = u.id AND t.used_at IS NULL),

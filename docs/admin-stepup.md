@@ -162,8 +162,9 @@ answer carries the exact `{action, target, params}` to approve.
 ### Transaction boundaries
 - **The consumption is inside the operation's transaction.** Each bound route's repository method calls `public.stepup_consume(grant, admin, session, action, target, params_hash)` **first inside the same transaction as the operation**, on the role that performs it:
   - `hyperchat_lifecycle` for activate and reactivate (with the `kyc_change_creator_status` call)
-  - `hyperchat_auth` for user, email and admin-invite changes
-  - `hyperchat_app` for creators, owners, applications and partner keys
+  - `hyperchat_auth` for user, email and admin-invite changes and, since migration 0118, for creator owners and
+    application invitations
+  - `hyperchat_app` for creators, application decisions and partner keys
 
   All three got EXECUTE in 0025, so S2 needs **no new database privileges**.
 - **A refused grant** (`mismatch`, `consumed`, `expired`, `credential_revoked`, `not_admin`, `session_invalid`, `not_found`) raises and rolls the operation back.

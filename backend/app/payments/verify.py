@@ -2804,6 +2804,10 @@ HEAD_DELTAS = {
                              "(append-only, SELECT for readonly, no runtime write), stepup_actor_guard (definer, no "
                              "EXECUTE) and its triggers on application, invitation, KYC and agency tables; no payment "
                              "object, role or grant on one changes"),
+    "0118": no_payment_delta("creator sign-in data only through hyperchat_auth (row 20.7, Q-16): narrower rights on the "
+                             "six sign-in tables, streamers_owner_guard (invoker, no EXECUTE) on streamers (not a "
+                             "TRIGGER_REL), four grants for hyperchat_auth's owner transfer and application invitation; "
+                             "no payment object, role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

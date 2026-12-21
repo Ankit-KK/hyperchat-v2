@@ -36,7 +36,7 @@ def _admin(app) -> dict:
 
 
 def _row(user_id: str) -> tuple:
-    with db() as conn:
+    with fixture_db() as conn:
         return conn.execute("""
             SELECT u.email::text, u.email_verified_at IS NOT NULL,
                    (SELECT count(*) FROM public.sessions s WHERE s.user_id = u.id AND s.revoked_at IS NULL),
@@ -49,7 +49,7 @@ def _target(app, email: str = OLD, subject: str = "d11-sub-old"):
     """A signed-in user with a verified email, an open reset link and a linked Google identity."""
     browser = new_browser(app)
     signed_in(browser, email)
-    with db() as conn:
+    with fixture_db() as conn:
         user_id = conn.execute("UPDATE public.users SET email_verified_at = now() WHERE email = %s RETURNING id::text",
                                (email,)).fetchone()[0]
         conn.execute("INSERT INTO public.user_identities (user_id, provider, provider_subject, email) "
@@ -92,7 +92,7 @@ def test_admin_corrects_an_email_and_the_old_holder_loses_every_way_in(app):
     relinked = new_browser(app)
     assert "error=" not in _google(app, relinked, GoogleIdentity("d11-sub-new", NEW, True))
     assert relinked.get("/api/v1/auth/session").json()["user"]["id"] == user_id
-    with db() as conn:
+    with fixture_db() as conn:
         assert conn.execute("SELECT provider_subject FROM public.user_identities WHERE user_id = %s",
                             (user_id,)).fetchall() == [("d11-sub-new",)]
 

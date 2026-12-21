@@ -242,7 +242,7 @@ def accept_soundboard_terms(streamer_id: str, user_id: str | None = None, versio
     creator's owner and the current version. Only the CURRENT owner's acceptance counts (D13, migration 0019), so an
     unclaimed creator first gets a new synthetic owner; pass `user_id` to record someone else's acceptance."""
     from app.soundboard import terms
-    with db() as conn:
+    with fixture_db() as conn:
         if user_id is None:
             owner = conn.execute("SELECT user_id::text FROM public.streamers WHERE id = %s", (streamer_id,)).fetchone()[0]
             if owner is None:

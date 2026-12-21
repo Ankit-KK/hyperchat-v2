@@ -149,7 +149,7 @@ def test_records_need_a_session_and_csrf(app):
     for bad in (ORIGIN, {**headers, "x-csrf-token": "wrong"}, {**headers, "origin": "https://evil.invalid"}):
         assert app.post(f"{T}/accept", json=body("creator_terms", docs), headers=bad).status_code == 403
     assert records(email) == []
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.users SET is_active = false WHERE email = %s", (email,))
     assert app.get(T).status_code == 401
 

@@ -474,6 +474,47 @@ def test_every_restore_runbook_runs_the_mandatory_authority_step():
         assert f"| {row} |" in text, row
 
 
+def test_the_sign_in_columns_are_migration_0118s():
+    import importlib.util
+    (path,) = (restore_check.REPO / "database/migrations/versions").glob("0118_*.py")
+    module = importlib.util.module_from_spec(spec := importlib.util.spec_from_file_location("_m0118", path))
+    spec.loader.exec_module(module)
+    assert restore_check.SIGN_IN_TABLES == module.TABLES and restore_check.SIGN_IN_FROM == module.revision
+    ours = {f"{role} {table} {column} {privilege}" for (role, privilege, table), columns
+            in restore_check.SIGN_IN_COLUMNS.items() for column in columns.split()}
+    assert ours == {e for e in module.expected() if " * " not in e}
+
+
+@requires_db
+def test_the_invariants_notice_one_sign_in_column_granted_back(env):
+    """0118: the protected-objects file holds table privileges; a single column would be invisible in it."""
+    from tests.integration import fixture_db
+    with fixture_db() as conn:
+        version = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()[0]
+        kyc_generation = conn.execute("SELECT generation FROM public.kyc_enforcement").fetchone()[0]
+        bset = BackupSet(Path("/nonexistent"), "hc_backuptest_x_20260101T000000Z",
+                         {"alembic_version": version, "kyc_enforcement": {"generation": kyc_generation}})
+        conn.execute("BEGIN")
+        try:
+            assert restore_check.invariants(conn, bset, version)["runtime_role_privilege_leaks"] == []
+            for grant, leak in (
+                    ("SELECT (password_hash) ON public.users TO hyperchat_app", "hyperchat_app SELECT users.password_hash"),
+                    ("UPDATE (password_hash) ON public.users TO hyperchat_worker",
+                     "hyperchat_worker UPDATE users.password_hash"),
+                    ("SELECT (token_hash) ON public.user_invites TO hyperchat_readonly",
+                     "hyperchat_readonly SELECT user_invites.token_hash")):
+                conn.execute("SAVEPOINT s")
+                conn.execute("GRANT " + grant)
+                broken = restore_check.invariants(conn, bset, version)
+                assert broken["ok"] is False and broken["runtime_role_privilege_leaks"] == [leak]
+                conn.execute("ROLLBACK TO SAVEPOINT s")
+            conn.execute("GRANT SELECT (password_hash) ON public.users TO hyperchat_app")
+            conn.execute("UPDATE public.alembic_version SET version_num = '0117'")  # a set from before 0118
+            assert restore_check.invariants(conn, bset, None)["runtime_role_privilege_leaks"] == []
+        finally:
+            conn.execute("ROLLBACK")
+
+
 def test_the_protected_objects_reach_the_newest_migration():
     """The rule for every migration PR: set PROTECTED_THROUGH to the new revision and regenerate the file
     (python -m tests.backup.protected_objects_gen "<dsn>"); restore_check otherwise fails on every set at that head."""

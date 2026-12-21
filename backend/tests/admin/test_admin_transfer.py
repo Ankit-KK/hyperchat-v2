@@ -55,7 +55,7 @@ def _creator_with_history(owner: str) -> str:
     """A creator owned (and linked both ways, as every migrated creator is) by `owner`, with donations, payment
     health, OBS tokens and a custom soundboard slot."""
     sid = make_streamer(SLUG, user_id=owner)
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (sid, owner))
         conn.execute("UPDATE public.streamers SET razorpay_account = 'primary', soundboard_enabled = true, "
                      "tts_enabled = false, brand_color = '#123456' WHERE id = %s", (sid,))
@@ -96,7 +96,7 @@ def _snapshot(sid: str) -> dict:
 
 
 def _account(user_id: str) -> tuple:
-    with db() as conn:
+    with fixture_db() as conn:
         return conn.execute("SELECT email::text, role, is_active, streamer_id::text, password_hash, "
                             "(SELECT count(*) FROM public.user_identities WHERE user_id = u.id), "
                             "(SELECT count(*) FROM public.password_reset_tokens WHERE user_id = u.id AND used_at IS NULL) "
@@ -120,7 +120,7 @@ def test_transfer_moves_the_creator_and_only_the_creator(app):
     other = make_streamer("authtest-d13-other")
     new, _, new_id = _signed_in_user(app, "d13-new", role="user", streamer_id=other)  # linked elsewhere: untouched
     sid = _creator_with_history(old_id)
-    with db() as conn:  # the old owner's reset link and Google link stay theirs
+    with fixture_db() as conn:  # the old owner's reset link and Google link stay theirs
         conn.execute("INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at) "
                      "VALUES (%s, 'd13-reset', now() + interval '30 minutes')", (old_id,))
         conn.execute("INSERT INTO public.user_identities (user_id, provider, provider_subject) "
@@ -157,7 +157,7 @@ def test_an_old_owner_linked_elsewhere_keeps_that_link_but_loses_the_creator(app
     elsewhere = make_streamer("authtest-d13-else", user_id=make_user("d13-else-owner" + DOMAIN))  # claimed
     old, _, old_id = _signed_in_user(app, "d13-old2")
     sid = make_streamer(SLUG, user_id=old_id)
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (elsewhere, old_id))
     new_id = make_user("d13-new2" + DOMAIN)
     r = app.post(_url(sid), json={"user_id": new_id, "expected_owner_id": old_id}, headers=headers)
@@ -318,7 +318,7 @@ def _in_thread(coro_factory) -> dict:
 def test_a_deactivation_committing_first_refuses_the_transfer(env):
     old_id, new_id = make_user("d13-deact-old" + DOMAIN), make_user("d13-deact-new" + DOMAIN)
     sid = make_streamer(SLUG, user_id=old_id)
-    with db() as conn, conn.transaction():
+    with db("hyperchat_auth") as conn, conn.transaction():
         conn.execute("UPDATE public.users SET is_active = false WHERE id = %s", (new_id,))  # holds the target row
         pending = _in_thread(lambda: _repo().transfer_owner(acting_admin(), sid, new_id, old_id))
         time.sleep(0.5)
@@ -333,7 +333,7 @@ def test_a_streamer_link_change_in_flight_neither_deadlocks_nor_survives_the_tra
     UPDATE on the creator would deadlock here)."""
     old_id, new_id = make_user("d13-link-old" + DOMAIN), make_user("d13-link-new" + DOMAIN)
     sid = make_streamer(SLUG, user_id=old_id)
-    with db() as conn, conn.transaction():
+    with db("hyperchat_auth") as conn, conn.transaction():
         conn.execute("SELECT 1 FROM public.users WHERE id = %s FOR UPDATE", (old_id,))
         pending = _in_thread(lambda: _repo().transfer_owner(acting_admin(), sid, new_id, old_id))
         time.sleep(0.5)  # the transfer now holds the creator and waits for the old owner's row

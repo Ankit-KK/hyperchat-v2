@@ -64,8 +64,29 @@ OTHER_OWNER = ("public.admin_closed_history(timestamp with time zone,timestamp w
 # never from the database being checked. An object the file does not know, or a set newer than PROTECTED_THROUGH, fails
 # the check (unknown_objects); a listed object absent from an older set is simply not there.
 PROTECTED_OBJECTS = Path(__file__).with_name("protected_objects.json")
-PROTECTED_THROUGH = "0117"
+PROTECTED_THROUGH = "0118"
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
+# Migration 0118 (Q-16): the columns of the sign-in tables each runtime role but hyperchat_auth may use. The file above
+# holds table privileges only, so a restored grant on password_hash alone would pass without this.
+SIGN_IN_FROM = "0118"
+SIGN_IN_TABLES = ("users", "sessions", "user_identities", "password_reset_tokens", "user_invites", "user_email_tokens")
+_INVITE = "id email role streamer_id invited_by expires_at accepted_at accepted_user_id revoked_at created_at signup_id"
+SIGN_IN_COLUMNS = {
+    ("hyperchat_app", "SELECT", "users"): "id email username role streamer_id is_active email_verified_at "
+                                          "legacy_supabase_user_id",
+    ("hyperchat_app", "SELECT", "sessions"): "id user_id token_hash created_at last_seen_at idle_expires_at "
+                                             "absolute_expires_at revoked_at",
+    ("hyperchat_app", "SELECT", "user_invites"): _INVITE,
+    ("hyperchat_app", "UPDATE", "sessions"): "last_seen_at idle_expires_at revoked_at",
+    ("hyperchat_app", "UPDATE", "user_invites"): "revoked_at",
+    ("hyperchat_readonly", "SELECT", "users"): "id email username role streamer_id is_active failed_login_attempts "
+                                               "locked_until legacy_supabase_user_id email_verified_at "
+                                               "email_verified_via password_changed_at last_login_at created_at "
+                                               "updated_at",
+    ("hyperchat_readonly", "SELECT", "user_invites"): _INVITE,
+    ("hyperchat_stepup", "SELECT", "users"): "id email role is_active",
+    ("hyperchat_stepup", "SELECT", "sessions"): "id user_id revoked_at idle_expires_at absolute_expires_at",
+}
 
 
 def protected_objects() -> dict:
@@ -97,6 +118,21 @@ def privilege_leaks(conn: psycopg.Connection, version: str, roles: set[str]) -> 
     finally:
         conn.execute("RESET search_path")
     return sorted(f"{r} {p} {o}" for r, p, o in held)
+
+
+def sign_in_column_leaks(conn: psycopg.Connection, version: str, roles: set[str]) -> list[str]:
+    """'<role> <PRIVILEGE> <table>.<column>' for every column of a sign-in table a runtime role other than
+    hyperchat_auth may use beyond SIGN_IN_COLUMNS. A whole-table grant is privilege_leaks' finding, not repeated here."""
+    if version < SIGN_IN_FROM:
+        return []
+    return sorted(f"{r} {p} {t}.{c}" for r, p, t, c in conn.execute("""
+        SELECT r.rolname, v.priv, c.relname, a.attname FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+        CROSS JOIN pg_catalog.pg_roles r CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE']) v(priv)
+        WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY(%s) AND r.rolname = ANY(%s)
+          AND has_column_privilege(r.oid, c.oid, a.attnum, v.priv) AND NOT has_table_privilege(r.oid, c.oid, v.priv)""",
+        (list(SIGN_IN_TABLES), sorted(roles - {"hyperchat_auth"})))
+        if c not in SIGN_IN_COLUMNS.get((r, p, t), "").split())
 
 
 def unknown_objects(conn: psycopg.Connection) -> list[str]:
@@ -230,7 +266,7 @@ def invariants(conn: psycopg.Connection, bset: BackupSet, head: str | None) -> d
                              FROM pg_trigger WHERE NOT tgisinternal AND tgname ~ '^aa[abc]_'""").fetchone()
     out["guard_triggers_enabled"], out["guard_triggers_disabled"] = guards
     roles = {r[0] for r in conn.execute("SELECT rolname FROM pg_roles WHERE rolname = ANY(%s)", (list(RUNTIME_ROLES),))}
-    leaks = privilege_leaks(conn, version, roles)
+    leaks = privilege_leaks(conn, version, roles) + sign_in_column_leaks(conn, version, roles)
     out["runtime_role_privilege_leaks"] = leaks
     out["runtime_roles_present"] = sorted(roles)
     out["runtime_roles_missing"] = sorted(set(RUNTIME_ROLES) - roles)  # their privileges could not be checked

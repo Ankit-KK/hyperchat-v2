@@ -72,7 +72,7 @@ from app.auth.tokens import sha256_hex  # noqa: E402
 import smoke_policy  # noqa: E402
 from smoke_policy import (ADMIN_INSERT, FEATURE_HEADS, USER_INSERT, Results, SmokeError, ceremony_refused_safely,  # noqa: E402
                           cleanup, enforcement_draft, head_at_least, head_check, mfa_status_ok, parse_expect_head,
-                          owner_creates_user, rate_limit_keys, refusal, suite_ip)
+                          rate_limit_keys, refusal, suite_ip)
 
 API = os.environ.get("HYPERCHAT_SMOKE_API", "https://api.quicktestspace.site").rstrip("/")
 LOCAL = os.environ.get("HYPERCHAT_SMOKE_LOCAL", "/run/hyperchat-api.sock")
@@ -139,12 +139,9 @@ def password() -> str:
 
 def make_user(name: str, pw: str | None, role: str = "streamer", streamer_id: str | None = None,
               active: bool = True) -> str:
-    if role == "admin":  # since 0024 only the owner may create an administrator (the runtime roles are refused)
-        with fixture_db() as c:
+    with fixture_db() as c:  # since 0118 the general runtime role writes no account at all
+        if role == "admin":
             return c.execute(ADMIN_INSERT, (email(name), hash_password(pw) if pw else None)).fetchone()[0]
-    # since 0027 a creator-linked account comes only from an accepted invitation for the runtime roles: the owner
-    # writes the synthetic one (smoke_policy.owner_creates_user)
-    with (fixture_db() if owner_creates_user(role, streamer_id) else db()) as c:
         return c.execute(USER_INSERT, (email(name), hash_password(pw) if pw else None, role, streamer_id,
                                        active)).fetchone()[0]
 
@@ -287,13 +284,14 @@ try:
     check(S, label, ok, head)
     check(S, "bots disabled (HYPERCHAT_BOTS_ENABLED)", bool(bots_flag) and bots_flag.group(1).strip() == "false",
           bots_flag.group(1) if bots_flag else "missing")
+    importer = "hyperchat_auth" if head_at_least(head, "0118") else "hyperchat_app"
     with db() as c:
         privs = c.execute("SELECT has_table_privilege(r, 'public.d1_hash_import_ledger', p) FROM (VALUES "
-                          "('hyperchat_app','SELECT'),('hyperchat_app','INSERT'),('hyperchat_app','UPDATE'),"
-                          "('hyperchat_app','DELETE'),('hyperchat_app','TRUNCATE'),('hyperchat_worker','SELECT'),"
+                          f"('{importer}','SELECT'),('{importer}','INSERT'),('{importer}','UPDATE'),"
+                          f"('{importer}','DELETE'),('{importer}','TRUNCATE'),('hyperchat_worker','SELECT'),"
                           "('hyperchat_worker','INSERT'),('hyperchat_readonly','SELECT'),"
                           "('hyperchat_readonly','INSERT')) v(r, p)").fetchall()
-    check(S, "0017 ledger privileges: app SELECT+INSERT only, worker none, readonly SELECT only",
+    check(S, "0017 ledger privileges: the importer SELECT+INSERT only, worker none, readonly SELECT only",
           [p[0] for p in privs] == [True, True, False, False, False, False, False, True, False], str(privs))
     with db() as c:
         cols = {r[0] for r in c.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = "
@@ -369,7 +367,7 @@ try:
     # password change: wrong current, success, other sessions revoked, current kept, old password dead (F3/F10)
     ch1, ch2 = Session("change", pw["change"]), Session("change", pw["change"])
     sessions += [ch1, ch2]
-    with db() as c:  # a reset link issued before the change must die with it (F10)
+    with fixture_db() as c:  # a reset link issued before the change must die with it (F10)
         burned = secrets.token_urlsafe(32)
         secrets_seen.append(burned)
         c.execute("INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at) VALUES "
@@ -406,7 +404,7 @@ try:
     sessions.append(rs)
     link, expired = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     secrets_seen += [link, expired]
-    with db() as c:
+    with fixture_db() as c:
         c.execute("INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at) VALUES "
                   "(%s, %s, now() + interval '30 minutes'), (%s, %s, now() - interval '1 minute')",
                   (ids["reset"], sha256_hex(link), ids["reset"], sha256_hex(expired)))
@@ -462,7 +460,7 @@ try:
               r.status_code == 200 and [i.get("status") for i in sent] == ["revoked"], r.text[:300])
         REFUSED_INVITE = sent[0].get("id") if len(sent) == 1 else None
         # the admin list and revoke paths, on a pending invitation issued here as the mailer would (no email involved)
-        with db() as c:
+        with fixture_db() as c:
             c.execute("INSERT INTO public.user_invites (email, role, token_hash, invited_by, expires_at) VALUES "
                       "(%s, 'streamer', %s, %s, now() + interval '1 day')",
                       (email("pending"), sha256_hex(secrets.token_urlsafe(32)), ids["admin"]))
@@ -476,7 +474,7 @@ try:
     # accept flow, the link issued here as the mailer would
     inv, inv_expired = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     secrets_seen += [inv, inv_expired]
-    with db() as c:
+    with fixture_db() as c:
         c.execute("INSERT INTO public.user_invites (email, role, token_hash, invited_by, expires_at) VALUES "
                   "(%s, 'streamer', %s, %s, now() + interval '1 day'), "
                   "(%s, 'streamer', %s, %s, now() - interval '1 minute')",
@@ -1173,7 +1171,7 @@ try:
         make_user("d11taken", None)
         old_reset = secrets.token_urlsafe(32)
         secrets_seen.append(old_reset)
-        with db() as c:  # verified email, an open reset link, a linked Google identity, a pending invite elsewhere
+        with fixture_db() as c:  # verified email, an open reset link, a linked Google identity, a pending invite elsewhere
             c.execute("UPDATE public.users SET email_verified_at = now() WHERE id = %s", (ids["d11"],))
             c.execute("INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at) VALUES "
                       "(%s, %s, now() + interval '30 minutes')", (ids["d11"], sha256_hex(old_reset)))
@@ -1202,7 +1200,7 @@ try:
               body.get("changed") is True and body.get("user", {}).get("email") == email("d11new")
               and (body.get("sessions_revoked"), body.get("reset_tokens_burned"), body.get("identities_removed"))
               == (1, 1, 1), r.text[:300])
-        with db() as c:
+        with fixture_db() as c:
             row = c.execute("SELECT email::text, email_verified_at IS NULL, (SELECT count(*) FROM "
                             "public.user_identities WHERE user_id = %s) FROM public.users WHERE id = %s",
                             (ids["d11"], ids["d11"])).fetchone()
@@ -1240,7 +1238,7 @@ try:
         ids["d13off"] = make_user("d13off", None, active=False)
         ids["d13"] = make_creator("d13", ids["d13old"])
         slug_d13 = TAG + "d13"
-        with db() as c:  # migrated shape: owner linked both ways; eligible and accepted; history and an OBS token
+        with fixture_db() as c:  # migrated shape: owner linked both ways; eligible and accepted; history and an OBS token
             c.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (ids["d13"], ids["d13old"]))
             c.execute("UPDATE public.streamers SET soundboard_enabled = true, razorpay_account = 'primary' "
                       "WHERE id = %s", (ids["d13"],))
