@@ -105,6 +105,10 @@ EXPECTED_TABLES = {
     "agency_invoice_payment_references",  # 0106 (derived: one row per reference ever recorded)
     "alert_delivery_state",  # 0107 (ALERT-1)
     "agency_classification_events",  # 0108 (OBS-2)
+    "creator_classification_events",  # 0110 (Q-65)
+    "email_deliveries", "email_delivery_state",  # 0112 (stored transactional emails)
+    "agency_commission_releases",  # 0113 (administrators' commission releases)
+    "admin_account_events",  # 0114 (the admin account history)
 }
 
 
@@ -160,11 +164,13 @@ def test_0009_actor_user_id_round_trip(monkeypatch):
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
-    assert _actor_user_id() == ("uuid", False, False, "n", True)  # nullable, no default, ON DELETE SET NULL
+    assert _actor_user_id() == ("uuid", False, False, None, None)  # nullable, no default; 0114 drops the foreign key
+    command.downgrade(cfg, ScriptDirectory.from_config(cfg).get_revision("0114").down_revision)
+    assert _actor_user_id() == ("uuid", False, False, "n", True)  # ON DELETE SET NULL
     command.downgrade(cfg, "0008")
     assert _actor_user_id() is None
     command.upgrade(cfg, "head")
-    assert _actor_user_id() == ("uuid", False, False, "n", True)
+    assert _actor_user_id() == ("uuid", False, False, None, None)
 
 
 def _owner():
@@ -993,7 +999,22 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "system_alert_delivery_status(timestamp with time zone,jsonb)", "alert_next_attempt_at()",
                 "system_alert_channel_wait(double precision)",
                 # 0108 (OBS-2): app and readonly SELECT on the history, app's EXECUTE on the one writer
-                "agency_classification_events", "agency_classify(uuid,uuid,text,text)")
+                "agency_classification_events", "agency_classify(uuid,uuid,text,text)",
+                # 0110 (Q-65): the same for creators
+                "creator_classification_events", "creator_classify(uuid[],uuid,text,text)",
+                # 0111 (payable balance read): readonly's EXECUTE on these two; test_0111 pins the round trip
+                "ledger_payout_figures(uuid,timestamp with time zone)", "ledger_rule_tds(bigint,integer)",
+                # 0112 (stored emails): app and readonly SELECT on both tables, app's EXECUTE on its four functions;
+                # test_0112 pins the round trip
+                "email_deliveries", "email_delivery_state", "email_delivery_collect()",
+                "email_delivery_claim(uuid,text)", "email_delivery_settle(uuid,integer,text,text,text)",
+                "email_delivery_request_receipt(text)",
+                # 0113 (commission releases): app and readonly SELECT on the record, app's EXECUTE on its two functions
+                "agency_commission_releases", "agency_commission_releasable(uuid)",
+                "agency_commission_release(uuid,uuid[],bigint,text,text,text)",
+                # 0114 (the admin account history): app and readonly SELECT, EXECUTE on the writer and the closed list
+                "admin_account_events", "admin_closed_history(timestamp with time zone,timestamp with time zone)",
+                "admin_account_record(text,uuid,uuid,uuid,uuid,text[],text,text,boolean,boolean,integer)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -1483,9 +1504,10 @@ def test_0016_banned_donor_unban_round_trip(monkeypatch):
             with pytest.raises(psycopg.errors.CheckViolation):
                 conn.execute("INSERT INTO public.banned_donors (streamer_id, donor_name, unbanned_by_label) "
                              "VALUES (%s, 'E', %s)", (sid, "x" * 101))
-            conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))  # ON DELETE SET NULL keeps the history
+            conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
             assert conn.execute("SELECT unbanned_by_user_id, unbanned_by_label FROM public.banned_donors "
-                                "WHERE id = %s", (ban,)).fetchone() == (None, "L")
+                                "WHERE id = %s", (ban,)).fetchone() == (uid, "L")  # 0114 keeps the id
+            conn.execute("UPDATE public.banned_donors SET unbanned_by_user_id = NULL WHERE id = %s", (ban,))
         command.downgrade(cfg, "0015")
         assert present() == set()
         with _owner() as conn:  # the ban row itself survives the downgrade
@@ -8117,5 +8139,395 @@ def test_0108_classifies_no_agency_by_itself_and_its_downgrade_refuses_while_a_c
                          "agency_classification_events_append_only")
             conn.execute("DELETE FROM public.agencies WHERE id = %s", (gid,))
             conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── GP-07: the creator's preferred gateway (migration 0109) ──
+GP07 = "0109"
+
+
+def _preference_column() -> bool:
+    with _owner() as conn:
+        return conn.execute("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' "
+                            "AND table_name = 'streamers' AND column_name = 'preferred_gateway')").fetchone()[0]
+
+
+def test_gp07_round_trip_checks_the_value_and_refuses_a_downgrade_that_would_drop_a_preference(monkeypatch):
+    """Head-agnostic: down to its base and back. Only razorpay / stripe / NULL fit; a stored preference blocks the
+    downgrade (it would vanish silently)."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(GP07).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert not _preference_column()
+        command.upgrade(cfg, GP07)
+        assert _preference_column()
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) "
+                               "VALUES ('migtest-gp07', 'GP07') RETURNING id").fetchone()[0]
+            with pytest.raises(psycopg.errors.CheckViolation):
+                conn.execute("UPDATE public.streamers SET preferred_gateway = 'paypal' WHERE id = %s", (sid,))
+        with _owner() as conn:
+            conn.execute("UPDATE public.streamers SET preferred_gateway = 'stripe' WHERE id = %s", (sid,))
+        with pytest.raises(Exception, match="downgrade of 0109 stopped"):
+            command.downgrade(cfg, base)
+        assert _preference_column()
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest-gp07'")
+        command.upgrade(cfg, "head")
+def test_0110_classifies_no_creator_by_itself_and_its_downgrade_refuses_while_a_classification_exists(monkeypatch):
+    """No default and no backfill: a creator from before has no row. The downgrade refuses, changing nothing, while an
+    event exists; without one it leaves the previous schema. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0110").down_revision
+
+    def state() -> tuple:
+        with _owner() as conn:
+            return (conn.execute("SELECT to_regclass('public.creator_classification_events')::text, "
+                                 "to_regproc('public.creator_classify')::text").fetchone(),
+                    "creator.classify" in conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE "
+                                                       "conname = 'stepup_challenges_action_check'").fetchone()[0])
+    sid = uid = None
+    try:
+        command.downgrade(cfg, base)
+        assert state() == ((None, None), False)
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest0110', "
+                               "'Migtest 0110') RETURNING id").fetchone()[0]
+            uid = conn.execute("INSERT INTO public.users (email, role) VALUES ('migtest110@example.invalid', 'admin') "
+                               "RETURNING id").fetchone()[0]
+        command.upgrade(cfg, "0110")
+        there = state()
+        assert there == (("creator_classification_events", "creator_classify"), True)
+        with _owner() as conn:
+            assert conn.execute("SELECT count(*) FROM public.creator_classification_events").fetchone()[0] == 0
+            assert conn.execute("SELECT public.creator_classify(ARRAY[%s::uuid], %s, 'test', 'migration test')",
+                                (sid, uid)).fetchone()[0] == "step_up_required"  # draft, and no passkey: refused
+            conn.execute("INSERT INTO public.creator_classification_events (streamer_id, classification, actor_user_id, "
+                         "grant_id, reason) VALUES (%s, 'test', %s, gen_random_uuid(), 'migration test')", (sid, uid))
+        with pytest.raises(Exception, match="downgrade of 0110 stopped"):
+            command.downgrade(cfg, base)
+        assert state() == there
+    finally:
+        command.upgrade(cfg, "0110")
+        with _owner() as conn:
+            conn.execute("ALTER TABLE public.creator_classification_events DISABLE TRIGGER "
+                         "creator_classification_events_append_only")
+            conn.execute("DELETE FROM public.creator_classification_events WHERE streamer_id = %s", (sid,))
+            conn.execute("ALTER TABLE public.creator_classification_events ENABLE TRIGGER "
+                         "creator_classification_events_append_only")
+            conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
+            conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
+        command.upgrade(cfg, "head")
+
+
+# ── 0111: the read-only role may run the payable-balance calculation ──
+def _all_rights() -> tuple[set, set, list]:
+    """Every runtime role's EXECUTE on every function and its rights on every table in public, and every function's
+    body and settings: the whole database, so nothing 0111 was not meant to change can hide."""
+    with _owner() as conn:
+        execute = set(conn.execute(
+            "SELECT r.rolname, p.oid::regprocedure::text FROM pg_proc p CROSS JOIN (SELECT rolname FROM pg_roles WHERE "
+            "rolname LIKE 'hyperchat\\_%' UNION ALL SELECT 'public') r WHERE p.pronamespace = 'public'::regnamespace "
+            "AND has_function_privilege(r.rolname, p.oid, 'EXECUTE')").fetchall())
+        tables = set(conn.execute(
+            "SELECT r.rolname, c.oid::regclass::text, v.priv FROM pg_class c CROSS JOIN (SELECT rolname FROM pg_roles "
+            "WHERE rolname LIKE 'hyperchat\\_%' UNION ALL SELECT 'public') r CROSS JOIN unnest(ARRAY['SELECT', "
+            "'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) v(priv) WHERE c.relnamespace = 'public'::regnamespace "
+            "AND c.relkind IN ('r', 'p', 'v', 'm') AND has_table_privilege(r.rolname, c.oid, v.priv)").fetchall())
+        bodies = conn.execute("SELECT p.oid::regprocedure::text, md5(p.prosrc), p.prosecdef, p.provolatile, p.proconfig "
+                              "FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace ORDER BY 1").fetchall()
+    return execute, tables, bodies
+
+
+def test_0111_gives_the_read_only_role_two_functions_and_nobody_anything_else(monkeypatch):
+    """Compared over every role, function and table: exactly two EXECUTE rights appear, and the downgrade removes
+    exactly them. (What the role can and cannot do with them: backend/tests/payments/test_ledger_payable_read_db.py.)"""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    before_0111 = ScriptDirectory.from_config(cfg).get_revision("0111").down_revision
+    try:
+        command.downgrade(cfg, before_0111)
+        execute, tables, bodies = _all_rights()
+        assert execute and tables and bodies
+        command.upgrade(cfg, "0111")
+        new = _all_rights()
+        assert new[0] - execute == {("hyperchat_readonly", "ledger_payout_figures(uuid,timestamp with time zone)"),
+                                    ("hyperchat_readonly", "ledger_rule_tds(bigint,integer)")}
+        assert execute <= new[0] and new[1:] == (tables, bodies)
+        command.downgrade(cfg, before_0111)
+        assert _all_rights() == (execute, tables, bodies)
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_0112_stores_its_own_start_and_its_downgrade_refuses_while_a_delivery_exists(monkeypatch):
+    """The start is the migration's time, so nothing from before is ever collected. The downgrade refuses, changing
+    nothing, while a delivery exists; without one it leaves no object behind. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0112").down_revision
+
+    def objects() -> int:
+        with _owner() as conn:
+            return conn.execute("SELECT (SELECT count(*) FROM pg_class WHERE relname LIKE 'email\\_deliver%' AND relkind = 'r') "
+                                "+ (SELECT count(*) FROM pg_proc WHERE proname LIKE 'email\\_delivery\\_%')").fetchone()[0]
+    try:
+        command.downgrade(cfg, base)
+        assert objects() == 0
+        with _owner() as conn:
+            before = conn.execute("SELECT clock_timestamp()").fetchone()[0]
+        command.upgrade(cfg, "0112")
+        assert objects() == 10  # two tables, eight functions
+        with _owner() as conn:
+            assert conn.execute("SELECT count(*), bool_and(start_at >= %s) FROM public.email_delivery_state",
+                                (before,)).fetchone() == (1, True)
+            conn.execute("INSERT INTO public.email_deliveries (kind, subject_id, status_shown, as_of) VALUES "
+                         "('application_received', gen_random_uuid(), 'submitted', now())")
+        with pytest.raises(Exception, match="downgrade of 0112 stopped"):
+            command.downgrade(cfg, base)
+        assert objects() == 10 and _version() == "0112"
+    finally:
+        command.upgrade(cfg, "0112")
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.email_deliveries")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_0113_round_trip_and_its_downgrade_refuses_while_a_release_exists(monkeypatch):
+    """Down and back leaves no object and takes the step-up action away and back; the downgrade refuses, changing
+    nothing, while a release is recorded. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0113").down_revision
+
+    def state() -> tuple:
+        with _owner() as conn:
+            return conn.execute(
+                "SELECT to_regclass('public.agency_commission_releases') IS NOT NULL, (SELECT count(*) FROM pg_proc "
+                "WHERE proname IN ('agency_commission_releasable', 'agency_commission_release')), "
+                "(SELECT pg_get_constraintdef(oid) LIKE '%%agency.commission.release%%' FROM pg_constraint "
+                "WHERE conname = 'stepup_challenges_action_check')").fetchone()
+    agency = None
+    try:
+        command.downgrade(cfg, base)
+        assert state() == (False, 0, False)
+        command.upgrade(cfg, "0113")
+        assert state() == (True, 2, True)
+        with _owner() as conn:
+            agency = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Migtest Release', 'IN') "
+                                  "RETURNING id").fetchone()[0]
+            lift = conn.execute("INSERT INTO public.agency_commission_hold_lifts (agency_id, basis, currency, "
+                                "accrual_count, net_minor, note) VALUES (%s, 'active_at_checkout', 'INR', 1, 1, 'm') "
+                                "RETURNING id", (agency,)).fetchone()[0]
+            conn.execute("INSERT INTO public.agency_commission_releases (lift_id, agency_id, actor_user_id, grant_id, "
+                         "digest) VALUES (%s, %s, gen_random_uuid(), gen_random_uuid(), repeat('a', 64))", (lift, agency))
+            with pytest.raises(Exception, match="append-only"), conn.transaction():
+                conn.execute("UPDATE public.agency_commission_releases SET actor_user_id = gen_random_uuid()")
+        with pytest.raises(Exception, match="downgrade of 0113 stopped"):
+            command.downgrade(cfg, base)
+        assert state() == (True, 2, True) and _version() == "0113"
+    finally:
+        command.upgrade(cfg, "0113")
+        if agency:
+            with _owner() as conn:
+                for table in ("agency_commission_releases", "agency_commission_hold_lifts"):
+                    conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+                    conn.execute(f"DELETE FROM public.{table} WHERE agency_id = %s", (agency,))
+                    conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
+                conn.execute("DELETE FROM public.agencies WHERE id = %s", (agency,))
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+@pytest.mark.parametrize("missing", ["REVOKE hyperchat_history FROM hyperchat_owner",
+                                     "GRANT hyperchat_history TO hyperchat_owner WITH SET FALSE"])
+def test_0114_stops_and_changes_nothing_without_its_membership(monkeypatch, missing):
+    """roles.sql runs before the upgrade (Q-87): without the membership it grants, the whole upgrade is rolled back. It
+    fails while the reader holds CREATE on the schema (Q-89), which the rollback takes away with every other right."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0114").down_revision
+    command.downgrade(cfg, base)
+    with psycopg.connect(os.environ["HYPERCHAT_TEST_VERIFY_ADMIN"], autocommit=True) as admin:
+        try:
+            admin.execute(missing)
+            with pytest.raises(Exception, match="permission denied to set role"):
+                command.upgrade(cfg, "0114")
+            assert _version() == base and "admin_account_events" not in _tables()
+            with _owner() as conn:
+                assert conn.execute("SELECT has_schema_privilege('hyperchat_history', 'public', 'CREATE'), count(*) FROM "
+                                    "pg_shdepend WHERE refobjid = 'hyperchat_history'::regrole AND dbid = (SELECT oid FROM "
+                                    "pg_database WHERE datname = current_database())").fetchone() == (False, 0)
+        finally:
+            admin.execute("GRANT hyperchat_history TO hyperchat_owner WITH ADMIN FALSE, INHERIT FALSE, SET TRUE")
+            command.upgrade(cfg, "head")
+
+
+def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_recorded(monkeypatch):
+    """Down and back leaves no object and restores the nine foreign keys; a deleted account stays named; the downgrade
+    refuses, changing nothing, while a change is recorded or a history names a deleted account. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    script = ScriptDirectory.from_config(cfg).get_revision("0114")
+    base, kept = script.down_revision, script.module.KEPT_ACTORS
+
+    def state() -> tuple:
+        with _owner() as conn:
+            keys = conn.execute("SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND confdeltype = 'n' "
+                                "AND confrelid = 'public.users'::regclass AND conname = ANY(%s)",
+                                ([f"{t}_{c}_fkey" for t, c in kept],)).fetchone()[0]
+            return (conn.execute("SELECT to_regclass('public.admin_account_events') IS NOT NULL, (SELECT count(*) FROM "
+                                 "pg_proc WHERE proname IN ('admin_account_record', 'admin_closed_history', 'admin_google_link_record'))").fetchone()
+                    + (keys,))
+    def reader() -> tuple:  # what hyperchat_history (Q-87) owns and is granted in this database
+        with _owner() as conn:
+            return conn.execute(
+                "SELECT count(*) FILTER (WHERE deptype = 'o'), count(*) FILTER (WHERE deptype = 'a'), "
+                "has_schema_privilege('hyperchat_history', 'public', 'CREATE') FROM pg_shdepend WHERE refobjid = "
+                "'hyperchat_history'::regrole AND dbid IN (0, (SELECT oid FROM pg_database WHERE datname = "
+                "current_database()))").fetchone()
+    uid = sid = None
+    grants = 1 + sum(map(len, script.module.CLOSED_COLUMNS.values()))  # USAGE on the schema, and each column
+    try:
+        assert len(kept) == 9 and state() == (True, 3, 0) and reader() == (1, grants, False)
+        command.downgrade(cfg, base)
+        assert state() == (False, 0, 9) and reader() == (0, 0, False)  # the role can then be dropped
+        with _owner() as conn:  # an administrator's Google link from before 0114
+            linked = conn.execute("INSERT INTO public.stepup_events (event, user_id, operator, detail, at) VALUES "
+                                  "('identity_linked', gen_random_uuid(), 'migtest-who', '{\"google_email\": \"g@x.invalid\"}', "
+                                  "'2026-01-02Z') RETURNING user_id, at").fetchone()
+        command.upgrade(cfg, "0114")
+        with _owner() as conn:
+            copied = conn.execute("SELECT proof, actor_user_id, subject_id, created_at FROM public.admin_account_events "
+                                  "WHERE action = 'google_account_linked' AND subject_id = %s", linked[:1]).fetchall()
+            assert copied == [("operator", None, *linked)]
+        command.downgrade(cfg, base)  # a copied row alone does not stop it
+        command.upgrade(cfg, "0114")
+        with _owner() as conn:
+            assert conn.execute("SELECT actor_user_id FROM public.admin_account_events WHERE action = 'recording_started'"
+                                ).fetchall() == [(None,)]
+            uid = conn.execute("INSERT INTO public.users (email) VALUES ('migtest-who@authtest.invalid') "
+                               "RETURNING id").fetchone()[0]
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest-who', 'W') "
+                               "RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO public.creator_status_events (streamer_id, action, from_status, to_status, "
+                         "actor_user_id, reason) VALUES (%s, 'suspend', 'active', 'suspended', %s, 'm')", (sid, uid))
+            conn.execute("INSERT INTO public.user_invites (email, role, streamer_id, token_hash, invited_by, expires_at) "
+                         "VALUES ('migtest-who-invited@authtest.invalid', 'streamer', %s, repeat('e', 64), %s, "
+                         "now() + interval '1 day')", (sid, uid))
+            conn.execute("INSERT INTO public.banned_donors (streamer_id, donor_name, is_active, unbanned_at, "
+                         "unbanned_by_user_id) VALUES (%s, 'D', false, now(), %s)", (sid, uid))
+            conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
+            for table, column in (("creator_status_events", "actor_user_id"), ("user_invites", "invited_by"),
+                                  ("banned_donors", "unbanned_by_user_id")):
+                assert conn.execute(f"SELECT {column} FROM public.{table} WHERE streamer_id = %s",
+                                    (sid,)).fetchone()[0] == uid, table
+        for table in ("creator_status_events", "user_invites", "banned_donors"):  # any one of them stops the downgrade
+            with pytest.raises(Exception, match="downgrade of 0114 stopped"):
+                command.downgrade(cfg, base)
+            with _owner() as conn:
+                conn.execute(f"DELETE FROM public.{table} WHERE streamer_id = %s", (sid,))
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
+            conn.execute("INSERT INTO public.admin_account_events (action, actor_user_id, proof, subject_type, subject_id) "
+                         "VALUES ('sessions_ended', %s, 'session', 'account', %s)", (uid, uid))
+            for change in ("UPDATE public.admin_account_events SET actor_user_id = gen_random_uuid()",
+                           "DELETE FROM public.admin_account_events", "TRUNCATE public.admin_account_events"):
+                with pytest.raises(Exception, match="append-only"), conn.transaction():  # the table's owner too
+                    conn.execute(change)
+            for bad in (("account_renamed", "account", None), ("sessions_ended", "account", ["role"]),
+                        ("account_changed", "account", ["email"]), ("account_changed", "account", None),
+                        ("google_account_linked", "account", None)):  # the operator's, never an account's
+                with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
+                    conn.execute("INSERT INTO public.admin_account_events (action, subject_type, changed_fields, "
+                                 "actor_user_id, proof, subject_id) VALUES (%s, %s, %s, %s, 'session', %s)",
+                                 (*bad, uid, uid))
+        with pytest.raises(Exception, match="downgrade of 0114 stopped"):
+            command.downgrade(cfg, base)
+        assert state() == (True, 3, 0) and _version() == "0114"
+    finally:
+        command.upgrade(cfg, "0114")
+        with _owner() as conn:
+            for table in ("creator_status_events", "user_invites", "banned_donors"):
+                conn.execute(f"DELETE FROM public.{table} WHERE streamer_id = (SELECT id FROM public.streamers "
+                             "WHERE streamer_slug = 'migtest-who')")
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest-who'")
+            conn.execute("DELETE FROM public.users WHERE email = 'migtest-who@authtest.invalid'")
+            conn.execute("ALTER TABLE public.admin_account_events DISABLE TRIGGER admin_account_events_append_only")
+            conn.execute("DELETE FROM public.admin_account_events WHERE action <> 'recording_started'")
+            conn.execute("ALTER TABLE public.stepup_events DISABLE TRIGGER aaa_stepup_guard_events")
+            conn.execute("DELETE FROM public.stepup_events WHERE operator = 'migtest-who'")
+            conn.execute("ALTER TABLE public.stepup_events ENABLE TRIGGER aaa_stepup_guard_events")
+            conn.execute("ALTER TABLE public.admin_account_events ENABLE TRIGGER admin_account_events_append_only")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_0115_round_trip_changes_only_the_session_guard_and_keeps_the_rows(monkeypatch):
+    """A revoked agency session takes no update from 0115 on; down and back restores 0063's body exactly and loses no
+    row, revoked or not. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0115").down_revision
+    slide = "UPDATE public.agency_sessions SET idle_expires_at = now() + interval '2 days' WHERE token_hash = %s"
+    live, revoked = "a" * 64, "b" * 64
+
+    def guard() -> tuple:
+        with _owner() as conn:
+            return conn.execute("SELECT md5(prosrc), prosecdef, proowner::regrole::text, proacl::text FROM pg_proc "
+                                "WHERE oid = 'public.agency_sessions_guard()'::regprocedure").fetchone()
+
+    def slides() -> bool:
+        with _owner() as conn:
+            assert conn.execute(slide, (live,)).rowcount == 1  # a live session always may
+            try:
+                with conn.transaction():
+                    return conn.execute(slide, (revoked,)).rowcount == 1
+            except psycopg.errors.InsufficientPrivilege:
+                return False
+    agency = None
+    try:
+        with _owner() as conn:
+            agency = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Migtest Sessions', 'IN') "
+                                  "RETURNING id").fetchone()[0]
+            account = conn.execute("INSERT INTO public.agency_accounts (agency_id, email, password_hash) VALUES "
+                                   "(%s, 'migtest0115@example.invalid', repeat('h', 40)) RETURNING id",
+                                   (agency,)).fetchone()[0]
+            for token, at in ((live, None), (revoked, "now")):
+                conn.execute("INSERT INTO public.agency_sessions (id, account_id, token_hash, csrf_token_hash, "
+                             "idle_expires_at, absolute_expires_at, revoked_at) VALUES (gen_random_uuid(), %s, %s, "
+                             "repeat('c', 64), now() + interval '1 day', now() + interval '9 days', %s::timestamptz)",
+                             (account, token, at))
+        new = guard()
+        assert not slides()
+        command.downgrade(cfg, base)
+        old = guard()
+        assert slides() and old[0] != new[0] and old[1:] == new[1:]
+        command.upgrade(cfg, "0115")
+        assert guard() == new and not slides()
+        with _owner() as conn:
+            assert conn.execute("SELECT count(*) FILTER (WHERE revoked_at IS NULL), count(*) FROM "
+                                "public.agency_sessions WHERE account_id = %s", (account,)).fetchone() == (1, 2)
+    finally:
+        command.upgrade(cfg, "0115")
+        if agency:
+            with _owner() as conn:
+                conn.execute("DELETE FROM public.agency_accounts WHERE agency_id = %s", (agency,))  # and its sessions
+                conn.execute("DELETE FROM public.agencies WHERE id = %s", (agency,))
         command.upgrade(cfg, "head")
     assert _version() == HEAD

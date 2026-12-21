@@ -26,6 +26,7 @@ REMOVES = {
     ("POST", "/api/v1/admin/agencies/{agency_id}/close"): "Agency closures",
     ("POST", "/api/v1/admin/agencies/{agency_id}/suspend"): "Agency suspensions",  # 0080
     ("POST", "/api/v1/admin/agencies/{agency_id}/classification"): "Agency classifications",  # 0108
+    ("POST", "/api/v1/admin/creators/classification"): "Creator classifications",  # 0110
     # 0074: a restore makes an invalidated invoice approved again and a raised threshold lower again
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "Agency invoice invalidations and threshold raises",
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "Agency invoice invalidations and threshold raises",
@@ -45,6 +46,8 @@ REMOVES = {
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment"): "Agency payment records",
 }
 GRANTS_OR_NEUTRAL = {
+    # 0113: after a restore a lost release means the commission is held again (the safe side): repeat it
+    ("POST", "/api/v1/admin/agencies/{agency_id}/held-commission/release"): "lifts a hold (no money moves)",
     # 0099: records a read-only sync request; a restore loses only the request (the unit syncs again on schedule)
     ("POST", "/api/v1/admin/ledger/settlements/sync"): "requests a read-only settlement sync",
     ("POST", "/api/v1/admin/creators"): "creates a creator",

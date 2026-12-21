@@ -11,7 +11,7 @@ import psycopg
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from app.agency.auth import (
     AgencyPrincipal,
@@ -553,3 +553,74 @@ async def record_agency_verification(agency_id: str, body: VerificationIn, reque
         security_event("agency_verification_verified", level=20, user_id=current.user.id, agency_id=agency_id,
                        client_ip=client_ip(request))
     return await get_agency_verification(agency_id, request, current)
+
+
+class CommissionReleaseIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    donations: list[uuid.UUID] = Field(min_length=1, max_length=500)
+    net_minor: StrictInt = Field(gt=0, le=2**53 - 1)
+    currency: StrictStr = Field(pattern=r"^[A-Z]{3}$")
+    digest: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
+    reason: StrictStr = Field(min_length=1, max_length=500)
+
+
+_RELEASE_REFUSALS = {
+    "bad_request": (400, "The release is not valid"),
+    "not_found": (404, "Agency not found"),
+    "not_authorized": (403, "Only an active administrator can release commission"),
+    "changed": (409, "The held commission changed since this list was read. Reload it and check again."),
+}
+
+
+@admin_agencies_router.get("/{agency_id}/held-commission")
+async def held_commission(agency_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
+    """The agency's held commission per donation (0113, admin only), oldest first. `refusal` is null when an
+    administrator may release the item, otherwise why not."""
+    agency_id = _agency_id(agency_id)
+    if not await _agencies(request, "g.id = %s", (agency_id,)):
+        raise AuthError(404, "Agency not found", "not_found")
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT r.donation_id::text, r.affiliation_id::text, s.name AS creator_name, r.currency, "
+                          "r.net_minor, r.posted_at, r.ended_at, r.refusal FROM public.agency_commission_releasable(%s) r "
+                          "JOIN public.agency_affiliations f ON f.id = r.affiliation_id "
+                          "JOIN public.user_signups s ON s.id = f.signup_id ORDER BY r.posted_at, r.donation_id",
+                          (agency_id,))
+        return {"held": [_iso(r) for r in await cur.fetchall()]}
+
+
+@admin_agencies_router.post("/{agency_id}/held-commission/release")
+async def release_commission(agency_id: str, body: CommissionReleaseIn, request: Request,
+                             current: CurrentUser = Depends(require_admin),
+                             stepup: StepUp = Depends(step_up("agency.commission.release"))) -> dict:
+    """Release commission held only because the partnership ended normally (0113; step-up agency.commission.release on
+    agency:{id} with {count, currency, digest, net_minor, reason}, always required). All or nothing. It only lifts the
+    hold: nothing is invoiced or paid. `digest` is the SHA-256 of the lines "donation id:net amount", sorted by id and
+    joined by newlines, so the passkey covers exactly the displayed list."""
+    agency_id, reason = _agency_id(agency_id), body.reason.strip(" ")  # as the definer's btrim
+    target = f"agency:{uid(agency_id)}"
+    params = {"count": len(body.donations), "currency": body.currency, "digest": body.digest,
+              "net_minor": body.net_minor, "reason": reason}
+    grant = stepup.bind(target, params)
+    if grant is None:  # never the draft legacy path for money
+        raise StepUpRequired(stepup.action, target, params)
+
+    class _Refused(Exception):
+        pass
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            await consume(cur, grant)
+            await cur.execute("SELECT o_result, o_release FROM public.agency_commission_release(%s, %s, %s, %s, %s, %s)",
+                              (agency_id, body.donations, body.net_minor, body.currency, body.digest, reason))
+            result, release = await cur.fetchone()
+            # 'released' wrote the operator alert too (0113): the release and its notice commit together, or neither
+            if result != "released":
+                raise _Refused(result)  # rolls back: the grant stays unspent
+    except _Refused as refused:
+        status, message = _RELEASE_REFUSALS[str(refused)]
+        raise AuthError(status, message, str(refused), code=str(refused)) from None
+    except psycopg.errors.CheckViolation:  # 0080's own checks refused it: nothing written, the grant not spent
+        raise AuthError(*_RELEASE_REFUSALS["changed"], "changed", code="changed") from None
+    security_event("agency_commission_released", level=20, user_id=current.user.id, agency_id=agency_id,
+                   count=len(body.donations), client_ip=client_ip(request))
+    return {"release_id": str(release), "count": len(body.donations), "net_minor": body.net_minor,
+            "currency": body.currency}

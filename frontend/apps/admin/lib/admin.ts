@@ -183,6 +183,9 @@ export type Creator = {
   claimed: boolean; // has an owner (whose id is never returned here)
   created_at: string;
 };
+export type Classification = "real" | "test";
+/** The list's own rows: the mark for the public figures (0110), null when nobody classified the creator yet. */
+export type ListedCreator = Creator & { classification: Classification | null };
 /** creator_donation_block (migration 0023): null when the creator can take new donations. */
 export type DonationBlock = string | null;
 export type Changed = { creator: Creator; donation_block?: DonationBlock };
@@ -236,12 +239,23 @@ export const creators = {
         init: grantHeaders(grant),
       }),
     ),
-  list: async (q: string, status: string, offset: number) =>
-    cast<{ total: number; creators: Creator[] }>(
+  list: async (q: string, status: string, offset: number, classification = "") =>
+    cast<{ total: number; creators: ListedCreator[] }>(
       await adminApi.get(
         "/api/v1/admin/creators",
-        page(offset, { ...(q ? { q } : {}), ...(status ? { status } : {}) }),
+        page(offset, {
+          ...(q ? { q } : {}),
+          ...(status ? { status } : {}),
+          ...(classification ? { classification } : {}),
+        }),
       ),
+    ),
+  classify: async (
+    body: { creator_ids: string[]; classification: Classification; reason: string },
+    grant: string | null,
+  ) =>
+    cast<{ classification: Classification; creator_ids: string[] }>(
+      await adminApi.post("/api/v1/admin/creators/classification", body, { init: grantHeaders(grant) }),
     ),
   create: async (body: NewCreator, grant: string | null) =>
     cast<{ creator: Creator }>(
@@ -591,6 +605,25 @@ export type AlertDelivery = {
   /** Every critical alert nothing will send any more and nobody resolved (also one 0054 gave up on). */
   critical_unsendable: number;
 };
+/** One stored activation or Partner application email (0112): ids, codes and times, never an address. */
+export type EmailDelivery = {
+  id: string;
+  kind: "creator_activated" | "application_received" | "application_decided";
+  subject_id: string;
+  slug: string | null;
+  status_shown: string;
+  state: "waiting" | "sending" | "sent" | "superseded" | "failed" | "expired" | "unknown";
+  tries: number;
+  reason: string | null;
+  as_of: string;
+  next_try_at: string | null;
+  finished_at: string | null;
+};
+export type EmailDeliveries = {
+  total: number;
+  attention: { failed: number; expired: number; unknown: number };
+  deliveries: EmailDelivery[];
+};
 export type Capture = {
   id: string;
   created_at: string;
@@ -630,6 +663,7 @@ export type PaymentHealth = {
   checked_at: string;
 };
 export type AuditEvent = components["schemas"]["AuditEvent"];
+export type AuditPage = { events: AuditEvent[]; total: number; accounts_since: string };
 export type AuditFilters = { area: string; subject: string; from: string; to: string };
 export type Resolution = { reason: "refunded" | "not_charged" | "duplicate"; refund_id?: string };
 
@@ -678,8 +712,14 @@ export const ops = {
       }),
     ),
   alertDelivery: async () => cast<AlertDelivery>(await adminApi.get("/api/v1/admin/alert-delivery")),
+  emails: async (state: string, offset: number) =>
+    cast<EmailDeliveries>(
+      await adminApi.get("/api/v1/admin/email-deliveries", {
+        query: { limit: "50", offset: String(offset), ...(state ? { state } : {}) },
+      }),
+    ),
   audit: async (f: AuditFilters, offset: number) =>
-    cast<{ events: AuditEvent[]; total: number }>(
+    cast<AuditPage>(
       await adminApi.get("/api/v1/admin/audit", {
         query: {
           limit: "50",
@@ -765,6 +805,24 @@ export type Agency = {
   owner_account_id: string | null;
   owner_last_login_at: string | null;
   owner_invite: string | null; // pending, accepted, revoked, expired
+};
+/** One held commission (0113). `refusal` is null when an administrator may release it. */
+export type HeldCommission = {
+  donation_id: string;
+  affiliation_id: string;
+  creator_name: string;
+  currency: string;
+  net_minor: number;
+  posted_at: string;
+  ended_at: string | null;
+  refusal: string | null;
+};
+export type CommissionRelease = {
+  donations: string[];
+  net_minor: number;
+  currency: string;
+  digest: string;
+  reason: string;
 };
 export type Affiliation = {
   id: string;
@@ -908,6 +966,17 @@ export const partners = {
   ownerInvite: async (id: string, grant: string | null) =>
     cast<{ invite_id: string; expires_at: string; replaced: number; accept_url?: string }>(
       await adminApi.post("/api/v1/admin/agencies/{agency_id}/owner-invite", undefined, {
+        ...agencyId(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  held: async (id: string) =>
+    cast<{ held: HeldCommission[] }>(
+      await adminApi.get("/api/v1/admin/agencies/{agency_id}/held-commission", agencyId(id)),
+    ),
+  release: async (id: string, body: CommissionRelease, grant: string | null) =>
+    cast<{ release_id: string; count: number; net_minor: number; currency: string }>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/held-commission/release", body, {
         ...agencyId(id),
         init: grantHeaders(grant),
       }),

@@ -832,7 +832,9 @@
               "kyc",
               "moderation",
               "agencies",
-              "payments"
+              "payments",
+              "accounts",
+              "operations"
             ],
             "title": "Area",
             "type": "string"
@@ -902,6 +904,11 @@
       },
       "AuditPage": {
         "properties": {
+          "accounts_since": {
+            "format": "date-time",
+            "title": "Accounts Since",
+            "type": "string"
+          },
           "date_from": {
             "format": "date-time",
             "title": "Date From",
@@ -938,6 +945,7 @@
           "offset",
           "date_from",
           "date_to",
+          "accounts_since",
           "events"
         ],
         "title": "AuditPage",
@@ -1370,6 +1378,52 @@
         "title": "CommissionRateIn",
         "type": "object"
       },
+      "CommissionReleaseIn": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "donations": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Donations",
+            "type": "array"
+          },
+          "net_minor": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9007199254740991.0,
+            "title": "Net Minor",
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "donations",
+          "net_minor",
+          "currency",
+          "digest",
+          "reason"
+        ],
+        "title": "CommissionReleaseIn",
+        "type": "object"
+      },
       "ConfirmRequest": {
         "additionalProperties": false,
         "description": "What Razorpay Checkout hands the page after a payment (its handler response).",
@@ -1563,6 +1617,42 @@
           "expected_status"
         ],
         "title": "CreatorStatusChange",
+        "type": "object"
+      },
+      "CreatorsClassify": {
+        "additionalProperties": false,
+        "properties": {
+          "classification": {
+            "enum": [
+              "real",
+              "test"
+            ],
+            "title": "Classification",
+            "type": "string"
+          },
+          "creator_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Creator Ids",
+            "type": "array"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "creator_ids",
+          "classification",
+          "reason"
+        ],
+        "title": "CreatorsClassify",
         "type": "object"
       },
       "DashboardRealtime": {
@@ -1774,6 +1864,21 @@
             "title": "Overlay Adjust Mode",
             "type": "boolean"
           },
+          "preferred_gateway": {
+            "anyOf": [
+              {
+                "enum": [
+                  "razorpay",
+                  "stripe"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Gateway"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -1865,7 +1970,8 @@
           "ai_sfx_min_amount",
           "ai_music_min_amount",
           "ai_sfx_seconds",
-          "ai_music_seconds"
+          "ai_music_seconds",
+          "preferred_gateway"
         ],
         "title": "DashboardSettings",
         "type": "object"
@@ -4405,6 +4511,21 @@
             ],
             "title": "Overlay Adjust Mode"
           },
+          "preferred_gateway": {
+            "anyOf": [
+              {
+                "enum": [
+                  "razorpay",
+                  "stripe"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Gateway"
+          },
           "telegram_moderation_enabled": {
             "anyOf": [
               {
@@ -5853,6 +5974,106 @@
           }
         },
         "summary": "Close Agency",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}/held-commission": {
+      "get": {
+        "description": "The agency's held commission per donation (0113, admin only), oldest first. `refusal` is null when an\nadministrator may release the item, otherwise why not.",
+        "operationId": "held_commission_api_v1_admin_agencies__agency_id__held_commission_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Held Commission Api V1 Admin Agencies  Agency Id  Held Commission Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Held Commission",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}/held-commission/release": {
+      "post": {
+        "description": "Release commission held only because the partnership ended normally (0113; step-up agency.commission.release on\nagency:{id} with {count, currency, digest, net_minor, reason}, always required). All or nothing. It only lifts the\nhold: nothing is invoiced or paid. `digest` is the SHA-256 of the lines \"donation id:net amount\", sorted by id and\njoined by newlines, so the passkey covers exactly the displayed list.",
+        "operationId": "release_commission_api_v1_admin_agencies__agency_id__held_commission_release_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommissionReleaseIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Release Commission Api V1 Admin Agencies  Agency Id  Held Commission Release Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Release Commission",
         "tags": [
           "agency"
         ]
@@ -7722,7 +7943,7 @@
     },
     "/api/v1/admin/audit": {
       "get": {
-        "description": "Recorded changes, newest first (docs/admin-audit-log.md): from `date_from` up to, not including, `date_to`\n(naive dates are UTC). Default: the last 30 days; at most a year. `subject_id` is a creator, account, application,\naffiliation, invoice or agency id (an agency: everything recorded under it). No text search, and notes are never\nreturned, only whether one exists.",
+        "description": "Recorded changes, newest first (docs/admin-audit-log.md): from `date_from` up to, not including, `date_to`\n(naive dates are UTC). Default: the last 30 days; at most a year. `subject_id` is a creator, account, application,\naffiliation, invoice or agency id (an agency: everything recorded under it). No text search, and notes are never\nreturned, only whether one exists. `accounts_since`: earlier account changes were not recorded.",
         "operationId": "audit_api_v1_admin_audit_get",
         "parameters": [
           {
@@ -7738,7 +7959,9 @@
                     "kyc",
                     "moderation",
                     "agencies",
-                    "payments"
+                    "payments",
+                    "accounts",
+                    "operations"
                   ],
                   "type": "string"
                 },
@@ -7889,7 +8112,7 @@
     },
     "/api/v1/admin/creators": {
       "get": {
-        "description": "Creators by slug; `q` matches the slug or name.",
+        "description": "Creators by slug; `q` matches the slug or name. `classification` (0110): real, test or null (not classified).",
         "operationId": "list_creators_api_v1_admin_creators_get",
         "parameters": [
           {
@@ -7929,6 +8152,27 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "classification",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "real",
+                    "test",
+                    "unclassified"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Classification"
             }
           },
           {
@@ -8022,6 +8266,50 @@
           }
         },
         "summary": "Create Creator",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/creators/classification": {
+      "post": {
+        "description": "Mark 1 to 100 named creators real or test, all or none (migration 0110). Public statistics count only creators\nmarked real; nothing else reads it. Step-up creator.classify, required even in draft, on creators:{SHA-256 of the\nids, sorted and joined by ','} with {classification, creators: how many}: another list or value needs another one.",
+        "operationId": "classify_creators_api_v1_admin_creators_classification_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatorsClassify"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Classify Creators Api V1 Admin Creators Classification Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Classify Creators",
         "tags": [
           "admin"
         ]
@@ -8570,6 +8858,91 @@
           }
         },
         "summary": "List Donations",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/email-deliveries": {
+      "get": {
+        "description": "The stored activation and Partner application emails (migration 0112), newest first; optionally one state.\n`attention` counts failed (refused), expired (never accepted in 7 days) and unknown (may have arrived). Ids, the\ncreator's slug, codes and times: never an address or a text.",
+        "operationId": "list_email_deliveries_api_v1_admin_email_deliveries_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "waiting",
+                    "sending",
+                    "sent",
+                    "superseded",
+                    "failed",
+                    "expired",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Email Deliveries Api V1 Admin Email Deliveries Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Email Deliveries",
         "tags": [
           "admin"
         ]

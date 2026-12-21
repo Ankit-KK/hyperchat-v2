@@ -26,9 +26,8 @@ Repository-side backup, verification and recovery for HyperChat V2 (A3).
 PostgreSQL 17 is the only application version. PostgreSQL 15 is used only to restore retained historical sets (every set taken
 before 2026-12-07 is a PostgreSQL 15 dump, and `restore_check` refuses any `pg_restore` of another major): CI keeps that path
 tested (`backend/tests/backup/test_pg15_historical_restore.py` restores a real PG15-format set with the PG15 tools and shows the
-17 tools refuse it; the job fails, never skips, when the PG15 tools are missing). That test builds its PG15 set at the current
-migration head; if a migration ever needs PostgreSQL 16 or later, pin the test to the retained sets' revision (0077) instead of
-dropping it.
+17 tools refuse it; the job fails, never skips, when the PG15 tools are missing). That test builds its PG15 set at the
+retained sets' revision (0077), because migration 0114 needs PostgreSQL 16 or later.
 
 | | Production | DEV |
 |---|---|---|
@@ -120,10 +119,11 @@ DEV moved to PostgreSQL 17, so a DEV host keeps the 15 binaries while any 15 set
 - **`restore_valid`:**
   - a complete single-transaction restore into the **same major version**;
   - the Alembic head equals both the manifest and this checkout's newest migration;
-  - every object is owned by `hyperchat_owner`;
+  - every object is owned by `hyperchat_owner`, except `admin_closed_history()` (from 0114 on: exactly `hyperchat_history`).
+    Its column rights and its one membership are not checked here: run the payment verifier after a restore too;
   - no privileges for `PUBLIC`;
   - every guard trigger (`aaa_`/`aab_`/`aac_`) is enabled;
-  - every runtime role (all nine `roles.sql` login roles but the migrator) exists, and none holds a privilege beyond
+  - every runtime role (every role of `roles.sql` but the owner and the migrator) exists, and none holds a privilege beyond
     `backend/app/backup/protected_objects.json` (T26): per function (EXECUTE) and per table and privilege, the roles
     allowed and the revision from which that holds, so an older set's wider grant is not a leak. The file is
     generated from a clean step-by-step migration (`tests/backup/protected_objects_gen.py`) and a database test
@@ -368,6 +368,7 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 | Passwords changed after the set (the old hash is back) | resets: `password_reset_completed`; a successful change logs no event | every admin: `password_hash = NULL` (they reset by email); tell users to change theirs again |
 | Passkey revocations and recoveries | the operator's records | `python -m app.stepup.operator recover` for every admin |
 | OBS-token revocations | none (no event is logged) | revoke every active OBS token; creators issue new overlay URLs |
+| Records of the admin account history (0114; those written after the set are gone) | the security log lists the same actions for that time | keep the gap: never write them back into `admin_account_events`, they would look like original records |
 | Partner-key revocations | `partner_key_revoked` events | revoke every partner key and issue new ones |
 | Invite revocations | `invite_revoked` events | revoke every unaccepted invite (`accepted_at IS NULL`): they can be sent again |
 | Agency affiliation refusals | `agency_affiliation_resolved` events with `reason=refused` (they name the affiliation) | refuse each again: `POST /api/v1/admin/agency-affiliations/{id}/resolve` with `decision: refuse` |
@@ -375,6 +376,8 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 | Agency closures | `agency_closed` events (they name the agency and the cause) | close each again: `POST /api/v1/admin/agencies/{id}/close` with the recorded cause (the event names it; it re-terminates partnerships and re-revokes invitations and sessions) |
 | Agency suspensions (0080; a for-cause suspension or closure also opens a for-cause hold, and the owner's for-cause decisions and hold releases are database records a restore can undo) | `agency_suspended` and `agency_closed` events (they name the agency and the cause) | suspend each again: `POST /api/v1/admin/agencies/{id}/suspend` with the recorded cause; the owner re-records any for-cause decision or hold release made after the backup from the owner's own records |
 | Agency classifications (0108: a restore can make an agency unclassified, or real again, in the public figures) | `agency_classified` events (they name the agency; `reason` is the value) | set each again: `POST /api/v1/admin/agencies/{id}/classification` with the recorded value |
+| Creator classifications (0110: a restore can make a creator unclassified, or real again, in the public figures) | `creator_classified` events (one per creator, by `streamer_id`; `reason` is the value) | set them again in lists of at most 100: `POST /api/v1/admin/creators/classification` with the recorded value |
+| Commission releases (0113; a lost release means the commission is held again, the safe side) | `agency_commission_released` events and alerts (agency, release id and count) | release each again on the agency's page; the list there shows what is held |
 | Agency invoice invalidations and threshold raises (an invalidated invoice is `approved` again, a raised threshold is lower again) | `agency_invoice_decided` events with `action=invalidate` and `agency_invoice_threshold_set` events (they name the invoice or agency) | invalidate each again and re-set each threshold from the owner's records; invoice PDFs live in the private invoice bucket, outside the database backup |
 | Payout batch rejections (shadow, migration 0090: a rejected batch is open again and its voided instructions count as paid again) | `payout_batch_rejected` events (they name the batch) | reject each batch again that is still open: `POST /api/v1/admin/payouts/batches/{id}/reject` with a reason; a batch past its approval window is expired by the next walk anyway. Also re-record the payout approver row if the owner changed it after the backup (schema owner, owner-run SQL in PR #282) |
 | Settlement imports (0094; shadow evidence: a restore drops the batches imported after its point, and their matches and reconciliations with them) | `ledger_settlement_imported` log lines (provider, sha256, rows) and the custody store: the owner's encrypted originals, each named by its SHA-256 (`docs/ledger-settlements.md`) | re-import each lost file from the custody store with `expected_sha256` = its name: a file that does not hash to its name, or whose name is not a SHA-256 the custody store holds, is never imported (`sha256_mismatch`); then, as the owner, `SELECT public.ledger_settlement_rematch(NULL, NULL)` and `SELECT public.ledger_settlement_reconcile('razorpay', NULL)` (and `'stripe'`). Until then those payments read as unsettled and every payout stays blocked (L-FX-1) |
@@ -386,6 +389,7 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 | Agency payment corrections (a correction recorded after the backup is gone: the invoice reads approved again with its reference voided, so it could be PAID TWICE) | `agency_invoice_payment_corrected` events after the backup (they name the invoice) | in the same first-action window and before any agency payment: after the original payment and its void are re-applied, record the correction again: `POST /api/v1/admin/agency-invoices/{id}/payment/correct` with `corrects_payment_id` (the id the re-applied void answered), the reference the correction carried and a reason (from the incident record; say that it was re-applied after a restore). The reference stays bound to its invoice in any restored state, live or voided, so no other invoice can take it meanwhile |
 | Agency payment voids (a voided payment is live again; the invoice reads paid; its reference is live again, so no other invoice can take it) | `agency_invoice_payment_voided` events (they name the invoice) | void each again: `POST /api/v1/admin/agency-invoices/{id}/payment/void` with the recorded reason, before any correction of it |
 | Agency verification revocations (a revoked verification is current again; approvals and payments would pass) | `agency_verification_revoked` events (they name the agency) | revoke each again: `POST /api/v1/admin/agencies/{id}/verification` with `action=revoke` and the recorded reason |
+| Stored emails (migration 0112: the set may say `waiting` for an activation or Partner application email that was sent after it) | nothing to re-apply | **before the worker starts, as the owner:** `SELECT public.email_delivery_restart();` It marks what is open as `unknown` and starts anew, so nobody gets an email twice. Also before going forward again after a rollback to a release without 0112 |
 | Moderator removals | `moderator_removed` events | review each creator's moderators with the creator |
 | Owner transfers | `creator_owner_transferred` events | transfer again from the owner's records |
 | Creator suspensions | `creator_status_changed` events; witness lines once its history started | suspend again |

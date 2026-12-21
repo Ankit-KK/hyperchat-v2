@@ -57,6 +57,8 @@ ROUTES = {
     ("POST", "/api/v1/admin/agencies/{agency_id}/suspend"): "agency.suspend",  # 0080
     ("POST", "/api/v1/admin/agencies/{agency_id}/reinstate"): "agency.reinstate",  # 0080
     ("POST", "/api/v1/admin/agencies/{agency_id}/classification"): "agency.classify",  # 0108
+    ("POST", "/api/v1/admin/creators/classification"): "creator.classify",  # 0110
+    ("POST", "/api/v1/admin/agencies/{agency_id}/held-commission/release"): "agency.commission.release",  # 0113
     ("POST", "/api/v1/admin/kyc/identity-matches/{case_id}/resolve"): "kyc.identity_match.resolve",  # 0082
     ("POST", "/api/v1/admin/ledger/settlements/import"): "ledger.settlement.import",  # 0094
     ("POST", "/api/v1/admin/ledger/settlements/sync"): "ledger.settlement.sync",  # 0099
