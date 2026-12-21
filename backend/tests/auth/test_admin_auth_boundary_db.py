@@ -433,6 +433,7 @@ def test_role_grants_are_exactly_the_boundary(app):
                               "AND has_function_privilege('hyperchat_app', oid, 'EXECUTE')").fetchone()[0]
     assert dict(rows) == {"password_reset_tokens": "INSERT,SELECT,UPDATE", "sessions": "INSERT,SELECT,UPDATE",
                           "application_events": "INSERT",  # 0118: the invitation it issues for an application
+                          "d1_hash_import_ledger": "INSERT,SELECT",  # 0118: the legacy password import runs as it
                           "streamers": "SELECT", "user_identities": "DELETE,INSERT,SELECT,UPDATE",
                           "user_invites": "INSERT,SELECT,UPDATE", "user_signups": "SELECT",
                           "users": "INSERT,SELECT,UPDATE",
