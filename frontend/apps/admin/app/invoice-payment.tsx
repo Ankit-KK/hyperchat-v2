@@ -14,40 +14,35 @@ type Run = ReturnType<typeof useRun>["run"];
  * Agency payment records (backend 0106): what an administrator paid by hand, outside HyperChat. Recording moves no
  * money and calls no payment provider; the API refuses it (with its own sentence, shown in the note above the list)
  * while payments are switched off, and for an unverified, held or closed agency. One full payment per invoice.
- * After a void the next record must be a correction of the voided one. Only the void's answer names it: no read
- * does, so after a reload the API's own correction_required sentence is all this screen can show.
+ * After a void the next record must be a correction of the voided one, which the list names (`voided_payment`): then
+ * only the correction is offered, never the plain record. `run` reads the list again after any refusal, so an
+ * invoice voided or corrected in another tab switches to the right form.
  */
-export function PaymentPanel({
-  invoice: i,
-  who,
-  busy,
-  guard,
-  run,
-  voided,
-  onVoided,
-}: Props & { voided: string | undefined; onVoided: (paymentId: string) => void }) {
+export function PaymentPanel({ invoice: i, who, busy, guard, run }: Props) {
   if (i.state === "approved")
-    return <RecordPayment invoice={i} who={who} busy={busy} guard={guard} run={run} voided={voided} />;
-  if (i.state === "paid")
-    return <PaidInvoice invoice={i} who={who} busy={busy} guard={guard} run={run} onVoided={onVoided} />;
+    return (
+      <RecordPayment
+        key={i.voided_payment?.id ?? "plain"}
+        invoice={i}
+        who={who}
+        busy={busy}
+        guard={guard}
+        run={run}
+      />
+    );
+  if (i.state === "paid") return <PaidInvoice invoice={i} who={who} busy={busy} guard={guard} run={run} />;
   return null;
 }
 
 type Props = { invoice: AgencyInvoice; who: string; busy: boolean; guard: Guard; run: Run };
 
-function RecordPayment({
-  invoice: i,
-  who,
-  busy,
-  guard,
-  run,
-  voided,
-}: Props & { voided: string | undefined }) {
+function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
+  const voided = i.voided_payment ?? null;
   const ids = { date: useId(), method: useId(), reference: useId(), note: useId(), why: useId() };
   const [why, setWhy] = useState("");
   const [paidOn, setPaidOn] = useState("");
-  const [method, setMethod] = useState("bank_transfer");
-  const [reference, setReference] = useState("");
+  const [method, setMethod] = useState(voided?.method ?? "bank_transfer");
+  const [reference, setReference] = useState(voided?.reference ?? "");
   const [note, setNote] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   return (
@@ -74,18 +69,18 @@ function RecordPayment({
               );
             return guard(
               { action: "agency.invoice.payment.correct", target },
-              { method: by, reference: ref, corrects: voided },
+              { method: by, reference: ref, corrects: voided.id },
               (g) =>
                 invoices.correctPayment(
                   i.id,
-                  { ...built.body, corrects_payment_id: voided, correction_reason: why.trim() },
+                  { ...built.body, corrects_payment_id: voided.id, correction_reason: why.trim() },
                   g,
                 ),
               { who },
             );
           },
           () => `Payment recorded: ${i.invoice_number} is now paid. No money moved here.`,
-        ).then((ok) => ok && (setReference(""), setNote("")));
+        ).then((ok) => ok && setNote(""));
       }}
     >
       <div className="flex flex-col gap-1">
@@ -141,14 +136,7 @@ function RecordPayment({
   );
 }
 
-function PaidInvoice({
-  invoice: i,
-  who,
-  busy,
-  guard,
-  run,
-  onVoided,
-}: Props & { onVoided: (paymentId: string) => void }) {
+function PaidInvoice({ invoice: i, who, busy, guard, run }: Props) {
   const rid = useId();
   const [reason, setReason] = useState("");
   const p = i.payment;
@@ -172,11 +160,7 @@ function PaidInvoice({
               guard(
                 { action: "agency.invoice.payment.void", target: `agency-invoice:${i.id}` },
                 { action: "void" },
-                async (g) => {
-                  const r = await invoices.voidPayment(i.id, { reason: why }, g);
-                  if (r.ok) onVoided(r.data.payment_id);
-                  return r;
-                },
+                (g) => invoices.voidPayment(i.id, { reason: why }, g),
                 { who },
               ),
             () => `Payment voided: ${i.invoice_number} is approved again.`,

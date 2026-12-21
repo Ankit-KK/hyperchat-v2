@@ -43,8 +43,6 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
   const { guard, panel, cancel } = useGuard(ctx);
   const [state, setState] = useState("submitted");
   const [offset, setOffset] = useState(0);
-  // invoice id -> the payment voided on this screen: the next record of it must correct that one (0106)
-  const [voided, setVoided] = useState<Record<string, string>>({});
   const list = useList(ctx, () => invoices.list(state, offset), [state], offset);
   const negative = useList(ctx, () => invoices.negative(), []);
   const agencies = useList(ctx, () => partners.allAgencies(), []);
@@ -107,8 +105,6 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
             guard={guard}
             run={run}
             ctx={ctx}
-            voided={voided[i.id]}
-            onVoided={(paymentId) => setVoided((v) => ({ ...v, [i.id]: paymentId }))}
           />
         ))}
       </ul>
@@ -135,11 +131,7 @@ function InvoiceRow({
   guard,
   run,
   ctx,
-  voided,
-  onVoided,
 }: {
-  voided: string | undefined;
-  onVoided: (paymentId: string) => void;
   invoice: AgencyInvoice;
   agency: string;
   busy: boolean;
@@ -247,15 +239,7 @@ function InvoiceRow({
           </>
         )}
       </div>
-      <PaymentPanel
-        invoice={i}
-        who={who}
-        busy={busy}
-        guard={guard}
-        run={run}
-        voided={voided}
-        onVoided={onVoided}
-      />
+      <PaymentPanel invoice={i} who={who} busy={busy} guard={guard} run={run} />
       {i.state === "submitted" && i.document_state !== "clean" && (
         <p className="text-xs text-muted-foreground">
           The review can start once the document has passed its scan.

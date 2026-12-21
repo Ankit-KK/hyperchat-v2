@@ -1016,6 +1016,8 @@ export type AgencyInvoice = {
   scan: { outcome: string; reason: string | null; uri: boolean; attempts: number } | null;
   /** 0106: the live payment of a paid invoice (made by hand, outside HyperChat), else null. */
   payment?: PaymentRecord | null;
+  /** 0106: the newest voided payment not yet corrected, else null. The next record of the invoice must correct it. */
+  voided_payment?: (PaymentRecord & { id: string }) | null;
 };
 export type PaymentRecord = { paid_on: string; method: string; reference: string };
 export type PaymentBody = {

@@ -197,14 +197,16 @@ describe("recording an agency payment", () => {
     expect(await screen.findByText("Payment voided: BT-001 is approved again.")).toBeTruthy();
   });
 
-  it("after a void, records a correction of exactly the voided payment, with a reason", async () => {
+  const voidedPayment = { id: "p1", reference: "R1", method: "wire", paid_on: "2026-12-09" };
+
+  it("after a void, offers only the correction of exactly the voided payment, with its reference", async () => {
     let state: object = {
       state: "paid",
       payment: { paid_on: "2026-12-09", method: "wire", reference: "R1" },
     };
     routes["GET /api/v1/admin/agency-invoices"] = () => answer({ invoices: [invoice(state)], total: 1 });
     routes["POST /api/v1/admin/agency-invoices/inv1/payment/void"] = () => {
-      state = {};
+      state = { voided_payment: voidedPayment };
       return answer({ id: "inv1", state: "approved", payment_id: "p1" });
     };
     routes["POST /api/v1/admin/agency-invoices/inv1/payment/correct"] = () =>
@@ -215,8 +217,10 @@ describe("recording an agency payment", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Void the payment…" })));
     await confirm();
     await opened();
+    expect(screen.queryByRole("button", { name: "Record the payment…" })).toBeNull();
+    expect((screen.getByLabelText("Bank reference") as HTMLInputElement).value).toBe("R1");
+    expect((screen.getByLabelText("Paid by") as HTMLSelectElement).value).toBe("wire");
     type("Paid on", "2026-12-10");
-    type("Bank reference", "R1");
     const send = () =>
       act(async () => fireEvent.click(screen.getByRole("button", { name: "Record the correction…" })));
     await send();
@@ -232,7 +236,7 @@ describe("recording an agency payment", () => {
           step_up: {
             action: "agency.invoice.payment.correct",
             target: "agency-invoice:inv1",
-            params: { method: "bank_transfer", reference: "R1", corrects: "p1" },
+            params: { method: "wire", reference: "R1", corrects: "p1" },
           },
         },
         403,
@@ -251,8 +255,67 @@ describe("recording an agency payment", () => {
     expect(posts()).toHaveLength(2);
     expect(posts()[1]).toMatchObject({
       path: "/api/v1/admin/agency-invoices/inv1/payment/correct",
-      body: { corrects_payment_id: "p1", correction_reason: "Paid on the 10th", reference: "R1" },
+      body: {
+        corrects_payment_id: "p1",
+        correction_reason: "Paid on the 10th",
+        reference: "R1",
+        method: "wire",
+      },
     });
+  });
+
+  it("after a reload, a voided invoice offers the correction and never the plain record", async () => {
+    routes["GET /api/v1/admin/agency-invoices"] = () =>
+      answer({ invoices: [invoice({ voided_payment: voidedPayment })], total: 1 });
+    render(<Invoices ctx={draft} />);
+    await opened();
+    expect(screen.getByRole("button", { name: "Record the correction…" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Record the payment…" })).toBeNull();
+    expect((screen.getByLabelText("Bank reference") as HTMLInputElement).value).toBe("R1");
+  });
+
+  it.each(["reference_voided", "correction_required"])(
+    "a void made in another tab (%s): reads the list again and switches to the correction",
+    async (code) => {
+      let list: object = {};
+      routes["GET /api/v1/admin/agency-invoices"] = () => answer({ invoices: [invoice(list)], total: 1 });
+      routes["POST /api/v1/admin/agency-invoices/inv1/payment"] = () => {
+        list = { voided_payment: voidedPayment }; // what the API now reads
+        return answer({ error: "This invoice has a voided payment", code }, 409);
+      };
+      render(<Invoices ctx={draft} />);
+      await opened();
+      type("Paid on", "2026-12-10");
+      type("Bank reference", "R2");
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Record the payment…" })));
+      await confirm();
+      expect(await screen.findByRole("button", { name: "Record the correction…" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Record the payment…" })).toBeNull();
+      expect((screen.getByLabelText("Bank reference") as HTMLInputElement).value).toBe("R1");
+    },
+  );
+
+  it("after the correction, the voided payment is null: a paid invoice shows no form, an approved one the plain record", async () => {
+    routes["GET /api/v1/admin/agency-invoices"] = () =>
+      answer({
+        invoices: [
+          invoice({
+            state: "paid",
+            payment: { paid_on: "2026-12-10", method: "wire", reference: "R1" },
+            voided_payment: null,
+          }),
+        ],
+        total: 1,
+      });
+    render(<Invoices ctx={draft} />);
+    await screen.findByText(/reference R1/);
+    expect(screen.queryByRole("form", { name: /Record a payment/ })).toBeNull();
+    cleanup();
+    routes["GET /api/v1/admin/agency-invoices"] = () =>
+      answer({ invoices: [invoice({ voided_payment: null })], total: 1 });
+    render(<Invoices ctx={draft} />);
+    await opened();
+    expect(screen.getByRole("button", { name: "Record the payment…" })).toBeTruthy();
   });
 
   it.each(["submitted", "under_review", "rejected", "invalidated"])(
