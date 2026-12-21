@@ -2693,6 +2693,12 @@ HEAD_DELTAS = {
                              "whose newest row marks a creator real or test for the public statistics only, and the app "
                              "definer creator_classify; the step-up action CHECK widened; no existing definer redrawn, "
                              "no checkout, fee, commission, payout, ledger or payment object changed"),
+    "0111": _delta(
+        "payable balance read (gate P-9 item 5, Q-72; reserved by the owner 2026-12-15): hyperchat_readonly gains "
+        "EXECUTE on ledger_payout_figures (0075) and the rounding rule it calls, ledger_rule_tds (0067). Both run with "
+        "the caller's rights and cannot write. No body, owner, setting, table right, role or other function changes.",
+        fn_acls={n: frozenset({"hyperchat_readonly"}) for n in ("ledger_payout_figures", "ledger_rule_tds")},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

@@ -969,7 +969,9 @@
   },
   "public.ledger_payout_figures(uuid,timestamp with time zone)": {
    "from": "0001",
-   "roles": []
+   "roles": [
+    "hyperchat_readonly"
+   ]
   },
   "public.ledger_payout_lock(interval)": {
    "from": "0001",
@@ -1052,7 +1054,9 @@
   },
   "public.ledger_rule_tds(bigint,integer)": {
    "from": "0001",
-   "roles": []
+   "roles": [
+    "hyperchat_readonly"
+   ]
   },
   "public.ledger_set_stripe_posting(boolean,text,text,text)": {
    "from": "0001",
@@ -6503,5 +6507,5 @@
    }
   }
  },
- "through": "0110"
+ "through": "0111"
 }

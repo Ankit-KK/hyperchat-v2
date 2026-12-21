@@ -2260,3 +2260,26 @@ def test_the_creator_classification_head_moves_no_payment_expectation():
         FIXTURE_CREATOR_CLASSES["behaviour_heads"][CREATOR_CLASSES_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(CREATOR_CLASSES_HEAD) - 1]))
     assert found(at(CREATOR_CLASSES_HEAD), CREATOR_CLASSES_HEAD) == []
+
+
+PAYABLE_HEAD = "0111"  # payable balance read
+FIXTURE_PAYABLE = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PAYABLE_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_payable_read_head_gives_the_read_only_role_two_functions_and_changes_nothing_else():
+    """Head 0111: hyperchat_readonly joins the ACL of the figures and of the rounding rule; every other expectation is
+    the preceding head's, and a missing or a further grantee is a finding."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(PAYABLE_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(PAYABLE_HEAD))
+    assert list(FIXTURE_PAYABLE["heads"]) == [PAYABLE_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_PAYABLE["heads"][PAYABLE_HEAD]
+    assert snap == FIXTURE_PAYABLE["snapshots"][FIXTURE_PAYABLE["heads"][PAYABLE_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, PAYABLE_HEAD) == FIXTURE_PAYABLE["behaviours"][
+        FIXTURE_PAYABLE["behaviour_heads"][PAYABLE_HEAD]]
+    changed = {n: snap["fn_acls"][n] for n in snap["fn_acls"] if snap["fn_acls"][n] != before["fn_acls"][n]}
+    assert changed == {"ledger_payout_figures": ["hyperchat_readonly"], "ledger_rule_tds": ["hyperchat_readonly"]}
+    assert all(before["fn_acls"][n] == [] for n in changed)
+    assert {k: v for k, v in snap.items() if k != "fn_acls"} == {k: v for k, v in before.items() if k != "fn_acls"}
+    assert found(at(PAYABLE_HEAD), PAYABLE_HEAD) == []
