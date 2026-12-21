@@ -5,7 +5,9 @@ after the link, the next sign-in proceeds. No Supabase involved: the source side
 
 import hashlib
 import sys
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import bcrypt
@@ -96,6 +98,68 @@ def test_the_import_never_writes_an_administrators_hash(app):
     with fixture_db() as conn:
         assert conn.execute("SELECT password_hash, (SELECT count(*) FROM public.d1_hash_import_ledger WHERE user_id = "
                             "u.id) FROM public.users u WHERE id = %s", (uid,)).fetchone() == (None, 0)
+
+
+def _importable(name: str) -> tuple[str, imp.Plan, str]:
+    """(account, its reviewed plan, the hash) of a synthetic legacy account that may be imported."""
+    email, legacy, hashed = name + DOMAIN, str(uuid.uuid4()), "$2a$04$" + "a" * 53
+    uid = _user(email, password=None)
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.users SET legacy_supabase_user_id = %s WHERE id = %s", (legacy, uid))
+    with _importer() as conn:
+        p = imp.plan([imp.Source(legacy, _digest(email), _digest(email), hashed, True, False, False)],
+                     imp.read_targets(conn))
+        conn.rollback()
+    assert [u.target_id for u in p.updates] == [uid]
+    p.fingerprint = _digest("synthetic source snapshot")
+    return uid, p, hashed
+
+
+def _importer(**kw):
+    name, port = target()
+    return psycopg.connect(f"host={PG_HOST} port={port} dbname={name} user=hyperchat_auth", **kw)
+
+
+def _hash_and_ledger(uid: str) -> tuple:
+    with fixture_db() as conn:
+        return conn.execute("SELECT password_hash, (SELECT count(*) FROM public.d1_hash_import_ledger WHERE user_id = "
+                            "u.id) FROM public.users u WHERE id = %s", (uid,)).fetchone()
+
+
+def test_an_account_promoted_while_the_import_runs_rolls_the_whole_run_back(app):
+    """The promotion holds the row, the import waits for it and then sees an administrator: nothing is written, not
+    even for the other, unchanged account of the run."""
+    promoted, p, _ = _importable("import-race")
+    other, q, _ = _importable("import-race-other")
+    p.updates += q.updates
+    with _importer() as conn, fixture_db() as owner, ThreadPoolExecutor(1) as pool:
+        with owner.transaction():
+            owner.execute("UPDATE public.users SET role = 'admin' WHERE id = %s", (promoted,))
+            run = pool.submit(imp.apply, conn, p)
+            deadline = time.monotonic() + 4  # below the importer's own 5 s lock timeout
+            while not owner.execute("SELECT cardinality(pg_blocking_pids(%s)) > 0", (conn.info.backend_pid,)
+                                    ).fetchone()[0]:
+                assert time.monotonic() < deadline and not run.done(), "the import did not wait for the promotion"
+                time.sleep(0.02)
+        with pytest.raises(imp.Refused, match="target changed since the plan"):
+            run.result(timeout=10)
+    assert _hash_and_ledger(promoted) == _hash_and_ledger(other) == (None, 0)
+
+
+def test_a_rollback_never_clears_an_administrators_hash(app):
+    promoted, p, hashed = _importable("import-undo-admin")
+    other, q, _ = _importable("import-undo")
+    p.updates += q.updates
+    run_id = str(uuid.uuid4())
+    with _importer() as conn:
+        assert imp.apply(conn, p, run_id=run_id) == 2
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.users SET role = 'admin' WHERE id = %s", (promoted,))
+    sql = (Path(imp.__file__).parents[2] / "docs/operations/d1-auth-freeze/rollback_import.sql").read_text("utf-8")
+    assert sql.count(":'run_id'") == 1
+    with _importer(autocommit=True) as conn:
+        conn.execute(sql.replace(":'run_id'", f"'{run_id}'"))
+    assert _hash_and_ledger(promoted) == (hashed, 1) and _hash_and_ledger(other) == (None, 1)
 
 
 def test_an_unexpectedly_expensive_bcrypt_hash_fails_sign_in_without_bcrypt_work(app, monkeypatch):
