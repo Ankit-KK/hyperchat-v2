@@ -15,7 +15,7 @@ const fail = (status: number, error: string): Result => ({
 });
 vi.mock("./creator-api", () => ({
   creatorApi: Object.fromEntries(
-    ["creators", "onboarding", "kyc", "acknowledgePan", "startKyc", "agency"].map((name) => [
+    ["creators", "onboarding", "kyc", "acknowledgePan", "startKyc", "agency", "obsTokens"].map((name) => [
       name,
       async (...args: unknown[]) => {
         calls.push({ name, args });
@@ -35,6 +35,7 @@ vi.mock("./settings", () => ({
   SettingsView: ({ creator }: { creator: { name: string } }) => <p>settings of {creator.name}</p>,
 }));
 const { CreatorHome, KycReturn, PageLink } = await import("./onboarding");
+const { googleConfirmUrl } = await import("./obs-links");
 
 const HOME = "https://quicktestspace.site";
 const wrap = (node: ReactNode, home: string | null = HOME) => (
@@ -366,5 +367,58 @@ describe("identity verification", () => {
     expect(await screen.findByText(/can take a few minutes/)).toBeTruthy();
     expect(names()).toEqual(["kyc"]);
     expect(screen.getByRole("link", { name: "Back to your dashboard" }).getAttribute("href")).toBe("/");
+  });
+});
+
+describe("back from the Google confirmation of an OBS link", () => {
+  const at = (result: string) =>
+    window.history.replaceState(null, "", `/?keep=1&obs_link_confirm=${encodeURIComponent(result)}`);
+  beforeEach(() => {
+    vi.unstubAllGlobals(); // the real address
+    answers.obsTokens = () => ok({ tokens: [] });
+  });
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it.each([
+    ["done", /Confirmed with Google.*within 5 minutes/],
+    ["invalid_state", /expired or was started in another browser/],
+    ["google_cancelled", /was cancelled/],
+    ["auth_time_stale", /more than 5 minutes old. Sign out of Google/],
+    ["auth_time_missing", /did not say when you signed in/],
+    ["auth_time_invalid", /could not be read/],
+    ["auth_time_in_future", /in the future/],
+    ["not_the_owners_google_account", /not the Google account linked/],
+    ["google_email_not_verified", /not verified with Google/],
+    ["google_token_endpoint_unreachable", /Google could not confirm your sign-in/],
+  ])("opens the OBS section and says what %s means, once", async (result, text) => {
+    at(result);
+    render(wrap(<CreatorHome />));
+    await screen.findByText("No OBS link yet.");
+    expect(screen.getByRole("button", { name: "OBS" }).getAttribute("aria-current")).toBe("page");
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(document.body.textContent).not.toContain("obs_link_confirm");
+    const again = screen.queryByRole("link", { name: "Confirm with Google again for Tsukii" });
+    expect(again?.getAttribute("href") ?? null).toBe(
+      result === "auth_time_stale" ? googleConfirmUrl("c1") : null,
+    );
+    expect(window.location.search).toBe("?keep=1"); // a reload does not show it again
+    fireEvent.click(screen.getByRole("button", { name: "Setup" }));
+    expect(screen.queryByText(text)).toBeNull();
+  });
+
+  it.each(["<img src=x onerror=alert(1)>", "constructor", "call this number", ""])(
+    "never shows an unknown value itself (%s)",
+    async (result) => {
+      at(result);
+      render(wrap(<CreatorHome />));
+      expect(await screen.findByText(/Google could not confirm your sign-in/)).toBeTruthy();
+      if (result) expect(document.body.innerHTML).not.toContain(result);
+      expect(document.querySelector("img")).toBeNull();
+    },
+  );
+
+  it("without a result, opens Setup as before", async () => {
+    await home();
+    expect(screen.getByRole("button", { name: "Setup" }).getAttribute("aria-current")).toBe("page");
   });
 });

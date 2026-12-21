@@ -88,7 +88,7 @@ beforeEach(() => {
         previous_owner_id: "u-old",
         sessions_revoked: 2,
         old_owner_unlinked: true,
-        active_obs_tokens: 1,
+        active_obs_tokens: 0,
         donation_block: null,
       }),
     soundboard: () => ok({ creator_id: "c1", soundboard_enabled: true, changed: true }),
@@ -260,7 +260,7 @@ describe("creators", () => {
       "grant-1",
     ]);
     expect(
-      screen.getByText(/2 session\(s\) of the old owner were ended. 1 OBS link\(s\) still work/),
+      screen.getByText(/2 session\(s\) of the old owner were ended. Its OBS links stopped working/),
     ).toBeTruthy();
   });
 

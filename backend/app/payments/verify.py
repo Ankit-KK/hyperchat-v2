@@ -2809,6 +2809,20 @@ HEAD_DELTAS = {
                              "TRIGGER_REL), hyperchat_auth's grants for the owner transfer, the application invitation "
                              "and the import ledger, two definer functions that purge expired links; "
                              "no payment object, role or grant on one changes"),
+    "0119": no_payment_delta("Partner Program 11.14 (agency profile and contacts): agency_profiles and "
+                            "agency_profile_events (append-only; SELECT for app and readonly, no runtime write), the "
+                            "profile and logo definers for hyperchat_app, and a seeding trigger on agency_applications. "
+                            "Agency records only: no PAY-15 payment object, role or grant on one changes"),
+    "0120": no_payment_delta("Partner Program 11.16 (termination requests): agency_termination_requests (SELECT for "
+                            "app and readonly, no runtime write; a guard trigger lets a row move once from open), the "
+                            "create, withdraw and decide definers for hyperchat_app, and a trigger on agency_affiliations "
+                            "that closes an open request when the partnership ends. Approval calls 0070's termination "
+                            "definer. Agency records only: no PAY-15 payment object, role or grant on one changes"),
+    "0121": no_payment_delta("a creator can see their own OBS link again (Q-42): obs_tokens gains a sealed copy and the "
+                             "database it was made in, obs_link_reveals (append-only) records who was shown one, "
+                             "obs_link_restore_checks which database's links were verified, and a trigger on "
+                             "streamers ends every link on an owner change. No PAY-15 payment "
+                             "object, role or grant on one changes"),
     "0122": _delta(
         "final exchange rate for both shares (Q-10, Q-133 to Q-135; reserved by the owner 2026-12-20): three append-only "
         "owner-owned tables (0067's ledger_entries_append_only; hyperchat_readonly SELECT on the two records, nobody on "

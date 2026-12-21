@@ -540,6 +540,27 @@ def test_a_manifested_batch_can_be_rejected_but_an_exported_one_cannot(api, poli
     assert _voided(sid2) == 0  # the exported amount stays deducted: there is no abandon path in this PR
 
 
+@pytest.mark.parametrize("closed_as", ["manifested", "rejected", "expired", "exported"])
+def test_the_list_and_the_detail_answer_one_closed_as_for_a_manifested_batch(api, policy, closed_as):  # noqa: F811
+    """Since 0097 a manifested batch can also be rejected, expired or exported: the terminal event is the answer."""
+    a, ha, auth, _, _, batch = _manifested(api, policy, f"payb-c-{closed_as}")
+    if closed_as == "rejected":
+        reason = "rejected after its manifest"
+        assert _post_with(a, ha, auth, "payout.batch.reject", batch, {"reason": reason}, "reject",
+                          {"reason": reason}).status_code == 200
+    elif closed_as == "expired":
+        _age_event(batch, "manifested", "4 days")
+        assert _prepare(_now())[0] >= 1
+    elif closed_as == "exported":
+        assert _export(a, ha, auth, batch).status_code == 200
+    detail, listed = a.get(f"{B}/{batch}", headers=ha), a.get(B, headers=ha)
+    assert (detail.status_code, listed.status_code) == (200, 200), (detail.text, listed.text)
+    assert [e["event"] for e in detail.json()["events"]] == \
+        ["approved", "manifested"] + ([] if closed_as == "manifested" else [closed_as])
+    row = next(b for b in listed.json()["batches"] if b["id"] == batch)
+    assert row == detail.json()["batch"] and (row["closed_as"], row["approvals"]) == (closed_as, 1)
+
+
 def test_a_manifested_batch_expires_a_window_after_its_manifest_not_after_its_build(api, policy):  # noqa: F811
     a, ha, auth, sid, _, batch = _manifested(api, policy, "payb-x7")
     with fixture_db() as conn, conn.transaction():  # built long ago, manifested just now

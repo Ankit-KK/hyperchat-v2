@@ -133,3 +133,12 @@ class PublicRepository:
                       AND streamer_id IN {_COUNTED}) AS alerts_last_24h
         """)
         return rows[0]
+
+    async def active_agencies(self) -> int:
+        """Owner decision A13 B: approved, active agencies, and only those an administrator marked real (0108: a test
+        or an unclassified agency is not counted, so a forgotten choice makes the figure too low, never too high). A
+        pending or rejected application has no agency row."""
+        rows = await self._all("SELECT count(*) AS n FROM public.agencies g JOIN public.agency_applications a "
+                               "ON a.agency_id = g.id AND a.review_status = 'approved' "
+                               "WHERE g.status = 'active' AND g.classification = 'real'")
+        return rows[0]["n"]

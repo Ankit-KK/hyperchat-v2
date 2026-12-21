@@ -234,14 +234,14 @@ def test_replay_is_scoped_to_the_creator(clean):
 
 def test_token_lifecycle_rotation_grace_and_revoke(clean):
     sid = make_streamer("authtest-p10-tok")
-    repo, store = TokenRepository(factory()), PostgresObsTokenStore(factory())
-    first, row1, rotated = run(repo.create(sid))
+    repo, store = TokenRepository(factory(), factory("hyperchat_auth")), PostgresObsTokenStore(factory())
+    first, row1, rotated = run(repo.create(sid, None))
     assert rotated == 0 and row1["state"] == "active"
     with db() as conn:  # only the hash is stored
         assert conn.execute("SELECT count(*) FROM public.obs_tokens WHERE token_hash = %s", (first,)).fetchone()[0] == 0
         assert conn.execute("SELECT count(*) FROM public.obs_tokens WHERE token_hash = %s",
                             (sha256_hex(first),)).fetchone()[0] == 1
-    second, _, rotated = run(repo.create(sid))
+    second, _, rotated = run(repo.create(sid, None))
     assert rotated == 1
     states = {r["id"]: r["state"] for r in run(repo.list(sid))}
     assert states[row1["id"]] == "revoking"
@@ -250,7 +250,8 @@ def test_token_lifecycle_rotation_grace_and_revoke(clean):
         conn.execute("UPDATE public.obs_tokens SET revoked_at = now() - interval '1 second' WHERE id = %s", (row1["id"],))
     assert run(store.validate(sha256_hex(first))) is None and run(store.validate(sha256_hex(second))) is not None
     listed = run(repo.list(sid))
-    assert all(set(r) == {"id", "state", "created_at", "last_used_at", "usage_count", "expires_at", "revoked_at"}
+    assert all(set(r) == {"id", "state", "created_at", "last_used_at", "usage_count", "expires_at", "revoked_at",
+                           "token_key_id"}
                for r in listed)
     current = next(r for r in listed if r["state"] == "active")
     assert run(repo.revoke(sid, current["id"]))["state"] == "revoked"
@@ -340,7 +341,7 @@ def test_token_endpoints(obs):
     assert body["player_url"].startswith("https://testserver/obs/player#token=obs_")
     assert body["media_source_url"] == f"https://testserver/api/v1/obs/audio/next?token={token}"
     assert set(body["token"]) == {"id", "state", "created_at", "last_used_at", "usage_count", "expires_at",
-                                  "revoked_at"}
+                                  "revoked_at", "can_show"}
     listed = obs.get(base).json()["tokens"]
     assert token not in str(listed) and sha256_hex(token) not in str(listed)
     assert obs.delete(f"{base}/not-a-uuid", headers=h).status_code == 404
