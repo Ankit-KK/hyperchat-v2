@@ -128,6 +128,8 @@
     "payment_payout_clearance_check(uuid,text)": ["hyperchat_ledger", "hyperchat_readonly"],
     "payment_payout_clearance_issue(timestamp with time zone,timestamp with time zone,interval)": ["hyperchat_ledger"],
     "payment_payout_gate()": ["hyperchat_ledger", "hyperchat_paymonitor", "hyperchat_readonly"],
+    "payment_razorpay_coverage()": ["hyperchat_paymonitor", "hyperchat_readonly"],
+    "payment_razorpay_reconciler_record(jsonb,timestamp with time zone,timestamp with time zone,text)": ["hyperchat_paymonitor"],
     "payment_reconciler_record(jsonb)": ["hyperchat_paymonitor"],
     "payment_recover_captured(text,jsonb,text,text,text)": ["hyperchat_payrecovery"],
     "payment_recover_captured_stripe(text,jsonb,text,text,text)": ["hyperchat_payrecovery"],

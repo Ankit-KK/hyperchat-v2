@@ -25,7 +25,6 @@ we complete afterwards. Its next attempt answers `duplicate`; nothing is counted
 1. End the lock or the outage first.
 2. Check that the webhook is still enabled at the provider, and enable it if not (an owner's action).
 3. In the provider's delivery log, list the failed deliveries: event type, payment id, refund or dispute id, time.
-   **For Razorpay refunds and disputes this log is the only place that shows them** (Q92-G4).
 4. Compare with what arrived, as the API's service user with the release venv, read-only:
    `python -B -m app.cli payment-reconcile` (Razorpay payments) and
    `python -B -m app.cli payment-integrity-report` (refunds and disputes of both providers).
@@ -63,9 +62,9 @@ Running it twice, or while the webhook arrives, completes the payment once.
 
 | | Razorpay | Stripe |
 |---|---|---|
-| Found by | **nothing automatic** (Q92-G4). `payment-integrity-report` shows `missing_refund_evidence` only if a later refund or dispute event of the same payment arrives | the Stripe monitor, once its timer is installed: payout block `reconciler_unmatched` at once, alert `stripe_reconciliation_unmatched` at the next run |
+| Found by | the payment monitor (9023): payout block `reconciler_unmatched` at once, alert `stripe_reconciliation_unmatched` (provider `razorpay`) at the next run; a change of an older refund or dispute within a day | the Stripe monitor, once its timer is installed: payout block `reconciler_unmatched` at once, alert `stripe_reconciliation_unmatched` at the next run |
 | Repair | a replay through Razorpay support, within 15 days | resend the event: 15 days (Dashboard), 30 days (CLI) |
-| Meanwhile | **the payout is not blocked**: keep the creator out of any payout by hand | the payout stays blocked |
+| Meanwhile | the payout stays blocked | the payout stays blocked |
 
 1. Send every failed event of that refund or dispute again. Order and repetition do not matter.
 2. Check `payment-integrity-report`: the refund or dispute is listed with its final status.
@@ -107,9 +106,6 @@ These hold only once 0128 is merged and deployed; until then the gap stands on e
 Each was shown by a test on PostgreSQL 17 (2026-12-16). Those tests are marked as expected failures with the same
 number, so **CI is green while these gaps are open.** Remove an entry only together with its fix.
 
-- **Q92-G4: a Razorpay refund or dispute that never arrives is not detected** and does not block the payout. Tests:
-  `test_a_refund_or_dispute_that_is_never_redelivered_is_found`,
-  `test_a_later_signed_event_shows_a_lost_razorpay_refund_in_the_report_only`.
 - **Q92-G5: a refund or dispute that can no longer be resent cannot be recorded,** for either provider. For Stripe the
   owner's release then opens the payout with the ledger still at the full amount. Tests:
   `test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded`,

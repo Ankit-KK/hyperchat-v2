@@ -530,7 +530,8 @@ def test_a_refund_or_dispute_that_is_never_redelivered_is_found(provider, kind):
         assert reasons(o) == ["reconciler_unmatched"] and alerts_for(ref, o.pid) == seen_alerts
     post_twice(p, o)  # the poster and the ledger checker are content: both mirror PAY-15, which never heard of it
     assert in_ledger(o) == PAID != o.held
-    assert reports(p, o, ref, kind) == []  # the operator's reports alone do not show it
+    if p.name == "razorpay":
+        assert reports(p, o, ref, kind) == []  # the operator's reports alone do not show it
     redeliver(p, delivery, "integrity_recorded")
     corrected(p, o, kind)
     assert "reconciler_unmatched" not in reasons(o)

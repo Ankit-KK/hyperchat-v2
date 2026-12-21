@@ -43,6 +43,7 @@ READERS = {
                                         "the signed table"),
     "payment_reconciler_record": ("yes", "a finding ends only when current evidence, owner records included, "
                                          "matches it"),
+    "payment_razorpay_reconciler_record": ("yes", "the same for Razorpay (9023)"),
     # recovery of a lost PAYMENT (not a refund or dispute): any evidence at all refuses it
     "payment_recover_captured": ("yes", "recovery refuses when evidence exists; an owner record is evidence"),
     "payment_recover_captured_stripe": ("yes", "recovery refuses when evidence exists; an owner record is evidence"),

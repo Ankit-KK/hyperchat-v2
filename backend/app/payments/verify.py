@@ -271,12 +271,14 @@ ALERT_GAPS = (
     "'payment_evidence_unattributed' AND a.context ->> 'key' = p.webhook_event_id::text) "
     "ORDER BY 1, 2")
 RECONCILER_FINDINGS = ("SELECT f.kind, f.provider_ref, f.provider_payment_id, f.provider_status, f.amount, f.currency, "
+                       "to_jsonb(f) ->> 'phase' AS phase, "  # 9023; absent (NULL) before it
                        "EXISTS (SELECT 1 FROM "
                        "public.stripe_reconciler_resolutions r WHERE r.finding_id = f.id) AS resolved "
                        "FROM public.stripe_reconciler_findings f ORDER BY f.id")
 # 0128 (Q92-G6): what Stripe showed at its latest listing of each refund and dispute
-RECONCILER_LAST_SEEN = ("SELECT provider_ref, provider_status, amount, currency "
-                        "FROM public.stripe_reconciler_last_seen ORDER BY provider_ref")
+RECONCILER_LAST_SEEN = ("SELECT s.provider_ref, s.provider_status, s.amount, s.currency, "
+                        "to_jsonb(s) ->> 'phase' AS phase, s.seen_at "
+                        "FROM public.stripe_reconciler_last_seen s ORDER BY s.provider_ref")
 ADOPTION_GAPS = ("SELECT p.webhook_event_id::text AS webhook_event_id, p.provider_payment_id, d.id::text AS donation_id "
                  "FROM public.payment_integrity_pending p JOIN public.donations d "
                  "ON d.provider_payment_id = p.provider_payment_id AND d.payment_provider = 'stripe' "
@@ -2830,6 +2832,34 @@ HEAD_DELTAS = {
         triggers={("stripe_reconciler_last_seen", "stripe_reconciler_last_seen_payout_fence"): (
             "payout_source_fence", "AFTER", "STATEMENT", frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))},
     ),
+    "9023": _delta(
+        "Q92-G4 (9023): Razorpay's refunds and disputes are listed and compared as Stripe's are (0088, 0128). The two "
+        "monitor definers payment_razorpay_coverage (also hyperchat_readonly) and payment_razorpay_reconciler_record, and "
+        "razorpay_reconciler_runs (owner-owned, hyperchat_readonly SELECT, 0097's payout fence: the gate reads it). "
+        "payment_payout_block_rows (reconciler_unmatched for Razorpay), payment_payout_gate (its reconciler_gap) and "
+        "payment_reconciler_record (Stripe's own findings, the key's mode) are re-rendered with the same signatures, owner "
+        "and EXECUTE. I20's replica applies the Razorpay rule.",
+        functions={
+            "payment_razorpay_coverage": _fn(
+                "OUT anchor timestamp with time zone, OUT watermark timestamp with time zone, "
+                "OUT again_at timestamp with time zone, OUT gap boolean", "record", "sql", _SPT_ONLY, volatile="s"),
+            "payment_razorpay_reconciler_record": _fn(
+                "p_items jsonb, p_covered_from timestamp with time zone, p_covered_through timestamp with time zone, "
+                "p_error text", "integer", "plpgsql", _SPT_ONLY)},
+        pins={"payment_reconciler_record": "19fc6054fab55cda6f53f9c344ff2ae3",  # md5(prosrc), computed from 9023
+              "payment_payout_block_rows": "1c82578dccee607a8bf1015f7dccf480",
+              "payment_payout_gate": "91229a0eea7510c721508bc721e3adf2",
+              "payment_razorpay_coverage": "73b112e15c7c1106858c6b2d437aa431",
+              "payment_razorpay_reconciler_record": "7280f1a01188726ee1b20f642526fa57"},
+        definers=frozenset({"payment_razorpay_coverage", "payment_razorpay_reconciler_record"}),
+        fn_acls={"payment_razorpay_coverage": frozenset({"hyperchat_paymonitor", "hyperchat_readonly"}),
+                 "payment_razorpay_reconciler_record": frozenset({"hyperchat_paymonitor"})},
+        relations={"razorpay_reconciler_runs": {"data": False}},
+        table_acls={"razorpay_reconciler_runs": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"razorpay_reconciler_runs": frozenset()},
+        triggers={("razorpay_reconciler_runs", "razorpay_reconciler_runs_payout_fence"): (
+            "payout_source_fence", "AFTER", "STATEMENT", frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
@@ -3716,23 +3746,31 @@ class Verifier:
 
         def agrees(f):  # 0128 (_agrees): the current evidence of the id, attributed or not, is exactly the listed state
             events = self.events_by_ref.get(f["provider_ref"], ())
-            if not events or any(e["provider"] != "stripe" for e in self.budget.each(events)):
+            stripe = f["provider_ref"].startswith(("re_", "pyr_", "du_", "dp_"))
+            if not events or stripe and any(e["provider"] != "stripe" for e in self.budget.each(events)):
                 return False
             now = max(self.budget.each(events), key=_rank_key)
             top = _rank_key(now)[:2]
+            clash = _conflicting(e for e in self.budget.each(events) if _rank_key(e)[:2] == top)
+            if not stripe:  # 9023 (_rz_unmatched): exactly the listed state, or an event Razorpay made after the listing
+                seen = last_seen.get(f["provider_ref"])
+                return not clash and (
+                    all(now[k] == f[w] for k, w in (("kind", "kind"), ("status", "provider_status"), ("phase", "phase"),
+                                                    ("amount_paise", "amount"), ("currency", "currency")))
+                    or bool(seen and now["provider_event_at"] and now["provider_event_at"] > seen["seen_at"]))
             listed = ((None, stripe_integrity.REFUND_STATUS.get(f["provider_status"])) if f["kind"] == "refund"
                       else stripe_integrity.DISPUTE_STATUS.get(f["provider_status"], (None, None)))
             return (listed[1] is not None and (now["kind"], now["phase"], now["status"]) == (f["kind"], *listed)
                     and now["currency"] == f["currency"] and now["amount_paise"] is not None
                     and now["amount_paise"] >= f["amount"]
-                    and not _conflicting(e for e in self.budget.each(events) if _rank_key(e)[:2] == top))
+                    and not clash)
 
         def stands(f):
             if last_seen is None:  # before 0128
                 return not f["resolved"] and not covered(f)
             seen = last_seen.get(f["provider_ref"])
             return (not f["resolved"] and not agrees(f)
-                    and (seen is None or all(seen[k] == f[k] for k in ("provider_status", "amount", "currency"))))
+                    and (seen is None or all(seen[k] == f[k] for k in ("provider_status", "phase", "amount", "currency"))))
         for did, d in self.budget.each(self.budget.sort(self.donations.items())):
             if not (d["v2"] and d["payment_status"] == "success") or not self.in_scope_donation(did):
                 continue
@@ -3758,8 +3796,8 @@ class Verifier:
                                if r["kind"] == "refund" and r["status"] in ("processed", "pending"))
                 if any(o["currency"] != d["currency"] or o["snapshot"] > evidence for o in snaps.get(pid, ())):
                     out[(did, "reconciliation_mismatch", captured)] += 1
-                if any(stands(f) for f in findings.get(pid, ())):
-                    out[(did, "reconciler_unmatched", captured)] += 1
+            if any(stands(f) for f in findings.get(pid, ())):  # Stripe's, and from 9023 Razorpay's
+                out[(did, "reconciler_unmatched", captured)] += 1
         return out
 
     def payout_blocks(self):

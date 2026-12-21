@@ -1480,6 +1480,19 @@
     "hyperchat_readonly"
    ]
   },
+  "public.payment_razorpay_coverage()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor",
+    "hyperchat_readonly"
+   ]
+  },
+  "public.payment_razorpay_reconciler_record(jsonb,timestamp with time zone,timestamp with time zone,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor"
+   ]
+  },
   "public.payment_reconciler_record(jsonb)": {
    "from": "0001",
    "roles": [
@@ -5580,6 +5593,30 @@
     ]
    }
   },
+  "razorpay_reconciler_runs": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "realtime_outbox": {
    "DELETE": {
     "from": "0054",
@@ -6807,5 +6844,5 @@
    }
   }
  },
- "through": "0128"
+ "through": "9023"
 }

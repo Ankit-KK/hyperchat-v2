@@ -3546,6 +3546,41 @@ def test_i20_follows_the_listed_state_rule_of_0128_in_both_directions(vdb):
     assert not found(report, "I20"), [f for f in report["findings"] if f["invariant"] == "I20"]
 
 
+def test_i20_follows_the_razorpay_reconciler_rule(vdb):
+    """Q92-G4 (9023): no evidence, another amount, the same state, and an event Razorpay made after the listing."""
+    vdb.go("active", "apply")
+    sid = vdb.creator()
+
+    def list_state(ref, pid, status, amount=2500, phase=None):
+        with vdb.owner() as c:
+            c.execute("SELECT public.payment_razorpay_reconciler_record(%s::jsonb, NULL, NULL, NULL)", (json.dumps([
+                {"kind": "dispute" if ref.startswith("disp_") else "refund", "provider_ref": ref, "payment_id": pid,
+                 "status": status, "phase": phase, "amount": amount, "currency": "INR", "account": "primary",
+                 "mode": "test"}]),))
+    want, earlier = {}, int(time.time()) - 3600 - 1_800_000_000  # Razorpay's time of the event, against this listing
+    for name, evidence, listed, blocks in (("missing", None, ("processed", 2500), True),
+                                           ("amount", "processed", ("processed", 2400), True),
+                                           ("same", "processed", ("processed", 2500), False),
+                                           ("newer", "processed", ("failed", 2500), False)):
+        did, pid = vdb.donation(sid)
+        ref = "rfnd_" + secrets.token_hex(6)
+        if evidence:
+            vdb.evidence(did, pid, "refund", ref, evidence, 2500, at=earlier + (7200 if name == "newer" else 0))
+        list_state(ref, pid, listed[0], listed[1])
+        want[did] = blocks
+    did, pid = vdb.donation(sid)  # a dispute of another phase
+    ref = "disp_" + secrets.token_hex(6)
+    vdb.evidence(did, pid, "dispute", ref, "open", at=earlier)
+    list_state(ref, pid, "open", 10000, "arbitration")
+    want[did] = True
+    with vdb.owner() as c:
+        got = {r[0] for r in c.execute("SELECT donation_id::text FROM public.payment_payout_blocks WHERE donation_id = "
+                                       "ANY (%s::uuid[]) AND reason = 'reconciler_unmatched'", (list(want),)).fetchall()}
+    assert got == {d for d, blocks in want.items() if blocks}
+    report = vdb.verify()
+    assert not found(report, "I20"), [f for f in report["findings"] if f["invariant"] == "I20"]
+
+
 def test_i21_a_stripe_dispute_older_than_an_hour_without_its_alert_is_an_alert_gap(vdb):
     vdb.go("active", "apply")
     sid = vdb.creator()

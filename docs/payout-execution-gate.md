@@ -68,7 +68,7 @@ reconciler findings and ledger rows. So the fence is on the sources.
 
 * **Writers.** Every source table carries the statement trigger `<table>_payout_fence`:
   * The tables are 0097's `FENCED`. They are every base table read by `payment_payout_block_rows`,
-    `payment_payout_gate`, `payout_blocks_in_force`, `payment_stripe_coverage` and `ledger_payout_figures`.
+    `payment_payout_gate`, `payout_blocks_in_force`, `payment_stripe_coverage`, `payment_razorpay_coverage` (9023) and `ledger_payout_figures`.
   * Each statement that writes one takes `pg_advisory_xact_lock_shared(1887003233, 0)` (key 'pyba') until commit,
     whoever writes: a definer, app SQL, the ETL or psql.
   * Shared holders never wait for each other.

@@ -112,6 +112,7 @@ EXPECTED_TABLES = {
     "transcription_requests", "transcription_calls", "transcription_restarts",  # 0116
     "stepup_actor_records",  # 0117 (recorded administrator = passkey holder)
     "stripe_reconciler_last_seen",  # 0128 (Q92-G6)
+    "razorpay_reconciler_runs",  # 9023 (Q92-G4)
 }
 
 
@@ -1026,7 +1027,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0117: readonly SELECT on the records; the migration's self-check pins it
                 "stepup_actor_records",
                 # 0128 (Q92-G6): readonly SELECT on its table, written only by payment_reconciler_record; test_0128
-                "stripe_reconciler_last_seen")
+                "stripe_reconciler_last_seen",
+                # 9023 (Q92-G4): readonly SELECT on the listing runs, the monitor's two definers; test_9023
+                "razorpay_reconciler_runs", "payment_razorpay_coverage()",
+                "payment_razorpay_reconciler_record(jsonb,"
+                "timestamp with time zone,timestamp with time zone,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -8925,6 +8930,7 @@ def test_0128_round_trip_restores_0088_and_the_downgrade_refuses_while_a_listing
     cfg = _cfg()
     command.upgrade(cfg, "head")
     base = ScriptDirectory.from_config(cfg).get_revision("0128").down_revision
+    command.downgrade(cfg, "0128")
     try:
         assert _g6_state() == (True, _G6_PINS_0128)
         with _owner() as conn:
@@ -8939,5 +8945,76 @@ def test_0128_round_trip_restores_0088_and_the_downgrade_refuses_while_a_listing
         assert _g6_state() == (False, _G6_PINS_0088)
     finally:
         _clear_last_seen()
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 9023: Q92-G4, Razorpay's refunds and disputes ──
+_G4_PINS_BEFORE = {**_G6_PINS_0128, "payment_payout_gate": "af11c166bb52a129b42396a87b7064eb"}
+_G4_PINS = {"payment_reconciler_record": "19fc6054fab55cda6f53f9c344ff2ae3",
+            "payment_payout_block_rows": "1c82578dccee607a8bf1015f7dccf480",
+            "payment_payout_gate": "91229a0eea7510c721508bc721e3adf2",
+            "payment_razorpay_coverage": "73b112e15c7c1106858c6b2d437aa431",
+            "payment_razorpay_reconciler_record": "7280f1a01188726ee1b20f642526fa57"}
+
+
+def _g4_state() -> tuple:
+    """The five bodies, and the columns and constraints of the three tables."""
+    with _owner() as conn:
+        pins = dict(conn.execute("SELECT proname, md5(prosrc) FROM pg_proc WHERE pronamespace = 'public'::regnamespace "
+                                 "AND proname = ANY(%s)", (list(_G4_PINS),)).fetchall())
+        shape = conn.execute(
+            "SELECT c.relname, a.attname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND "
+            "NOT a.attisdropped WHERE c.relname ~ '^(stripe|razorpay)_reconciler_' AND c.relkind = 'r' "
+            "UNION ALL SELECT r.relname, k.conname || ' ' || pg_get_constraintdef(k.oid) FROM pg_constraint k "
+            "JOIN pg_class r ON r.oid = k.conrelid WHERE r.relname ~ '^(stripe|razorpay)_reconciler_' "
+            "ORDER BY 1, 2").fetchall()
+    return pins, shape
+
+
+def _clear_g4() -> None:
+    with _owner() as conn:
+        if conn.execute("SELECT to_regclass('public.razorpay_reconciler_runs') IS NOT NULL").fetchone()[0]:
+            conn.execute("DELETE FROM public.razorpay_reconciler_runs")
+            conn.execute("DELETE FROM public.stripe_reconciler_last_seen")
+            conn.execute("ALTER TABLE public.stripe_reconciler_findings DISABLE TRIGGER stripe_reconciler_findings_guard")
+            conn.execute("DELETE FROM public.stripe_reconciler_findings WHERE provider_ref ~ 'MIGTEST'")
+            conn.execute("ALTER TABLE public.stripe_reconciler_findings ENABLE TRIGGER stripe_reconciler_findings_guard")
+
+
+def test_9023_round_trip_restores_0128_and_the_downgrade_refuses_while_a_listing_is_recorded(monkeypatch):
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    _clear_g4()
+    base = ScriptDirectory.from_config(cfg).get_revision("9023").down_revision
+    try:
+        command.downgrade(cfg, "9023")
+        after = _g4_state()
+        assert after[0] == _G4_PINS
+        command.downgrade(cfg, base)
+        before = _g4_state()
+        assert before[0] == _G4_PINS_BEFORE and before[1] != after[1]
+        with _owner() as conn:  # a Stripe finding and listing of 0128 survive the upgrade unchanged
+            conn.execute("INSERT INTO public.stripe_reconciler_findings (kind, provider_ref, provider_payment_id, "
+                         "provider_status, amount, currency) VALUES ('refund', 're_MIGTEST9023', 'pi_MIGTEST9023', "
+                         "'failed', 100, 'INR')")
+        command.upgrade(cfg, "9023")
+        assert _g4_state() == after
+        with _owner() as conn:
+            assert conn.execute("SELECT provider, account, mode, phase FROM public.stripe_reconciler_findings WHERE "
+                                "provider_ref = 're_MIGTEST9023'").fetchone() == ("stripe", "stripe", None, None)
+            conn.execute("SELECT public.payment_razorpay_reconciler_record('[{\"kind\": \"refund\", \"provider_ref\": "
+                         "\"rfnd_MIGTEST9023\", \"payment_id\": \"pay_MIGTEST9023\", \"status\": \"processed\", "
+                         "\"amount\": 100, \"currency\": \"INR\", \"account\": \"primary\", \"mode\": \"test\"}]', "
+                         "NULL, NULL, NULL)")
+        with pytest.raises(Exception, match="downgrade of 9023 stopped"):
+            command.downgrade(cfg, base)
+        assert _version() == "9023" and _g4_state() == after
+        _clear_g4()
+        command.downgrade(cfg, base)
+        assert _g4_state() == before
+    finally:
+        _clear_g4()
         command.upgrade(cfg, "head")
     assert _version() == HEAD
