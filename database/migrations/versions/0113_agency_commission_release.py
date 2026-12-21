@@ -27,7 +27,8 @@ Invoice approval, agency verification, refund evidence and the funds rules still
 
 Digest: SHA-256 over the lines "<donation id>:<net minor>", sorted by id, joined by newlines.
 
-Until PR 285 redraws agency_affiliation_was_active (false for everyone today), every item reads not_active_at_checkout.
+Active at checkout is 0104's activation record (agency_affiliation_was_active): commission of a partnership that was
+never activated, or was activated after the checkout, reads not_active_at_checkout.
 Downgrade refuses (changing nothing) while a release exists.
 """
 
