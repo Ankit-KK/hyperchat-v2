@@ -126,7 +126,7 @@ creator id (`tts-audio/<creator id>/…`, Phase 8 key layout); they are sent on 
 - **`GET`:** id, state (`active | revoking | revoked | expired | inactive`), times, usage count.
 - **`DELETE /{id}`:** revokes immediately.
 
-### Showing a link again (Q-42, migration 9015; off by default)
+### Showing a link again (Q-42, migration 0121; off by default)
 `POST …/obs-tokens/{token_id}/reveal` answers the same two URLs. It replaces nothing.
 - **Who:** the creator's present owner only (`streamers.user_id`), with a session that signed in within the last 15
   minutes. Never a linked account, a moderator or an administrator. Copying without showing counts as showing.

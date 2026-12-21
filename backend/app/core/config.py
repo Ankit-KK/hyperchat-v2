@@ -293,6 +293,12 @@ class Settings(BaseSettings):
     # Owner decision D2 (migration 0077): the invoice PDF scanner (python -m app.agency.invoice_scan, its own unit and
     # role). Off by default: then, or without the store, every invoice document stays quarantined.
     invoice_scan_enabled: bool = False
+    # Partner G2 (migration 0105): the agency commission eligibility writer (python -m app.agency.eligibility, run by
+    # the ledger poster's unit). Off by default; the database also refuses while its 'eligibility' switch record is off.
+    agency_eligibility_enabled: bool = False
+    # Partner item 12 (migration 0106): the admin payment-record routes. Off by default (503); the database also refuses
+    # while its 'payments' switch record is off. A record moves no money.
+    agency_payments_enabled: bool = False
 
     # ── Razorpay (app.payments): one account, 'primary' (D6); test vs live is the environment's job.
     #    Checkout is "on hold" until its key id and key secret are set; webhooks are refused (401) until its
@@ -317,9 +323,10 @@ class Settings(BaseSettings):
     # object {"USD": "25.00", ...}. Empty (the default) = Stripe takes nothing. No minimum is built in: the values wait
     # for the commercial validation (G4, G8). INR is refused here (OD-F1: INR stays on Razorpay until the owner says).
     stripe_currency_minimums: dict[str, Decimal] = Field(default_factory=dict)
-    # OD-S2: a separate read-only restricted key (rk_, Checkout Sessions and PaymentIntents read) used to confirm that
-    # an attempt can no longer be paid before a gateway switch, and for the card-country risk signal (P-2). The checkout
-    # key above should itself be a restricted key with only Checkout Session write. Unset = no switch away from Stripe.
+    # OD-S2: a separate read-only restricted key (rk_, Checkout Sessions, PaymentIntents and Charges read; the card-country
+    # signal (P-2) reads the charge) used to confirm that an attempt can no longer be paid before a gateway switch, and for
+    # the card-country risk signal. The checkout key above should itself be a restricted key with only Checkout Session
+    # write. Unset = no switch away from Stripe, and no card country.
     stripe_readonly_key: SecretStr | None = None
     # A5 / migration 0099 (app.ledger.settlement_sync, its own unit and role hyperchat_settle): settlement credentials,
     # used for reads only. Unset (default) = the sync refuses to run and contacts nobody. The Stripe key must be a

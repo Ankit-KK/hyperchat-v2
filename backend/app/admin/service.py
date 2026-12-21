@@ -5,6 +5,7 @@ import re
 import uuid
 
 from app.admin.repository import AdminRepository, CreatorConflict, LastAdminError, UnknownStreamerError, iso
+from app.auth.dependencies import CurrentUser
 from app.auth.repository import User
 from app.auth.service import AuthError
 from app.security.audit import security_event
@@ -90,16 +91,16 @@ class AdminService:
             log.exception("creator_created alert not recorded", extra={"streamer_id": row["id"]})
 
     # ── creators ───────────────────────────────────────────────────────────
-    async def create_creator(self, admin: User, body: dict, grant: Grant | None = None) -> dict:
+    async def create_creator(self, by: CurrentUser, body: dict, grant: Grant | None = None) -> dict:
         """Onboard a creator (legacy: a manual SQL insert, docs/ADD_NEW_STREAMER.md step 3). The new creator is
         unclaimed: only admins can manage it until an invite with its streamer_id is accepted (step 16). This route
         still requires the Razorpay account by name (D12); only application approval defaults it (Q1, creator_fields)."""
         fields = self.creator_fields(body)
         try:
-            row = await self.repo.create_creator(fields, self.pusher_groups, grant)
+            row = await self.repo.create_creator(by, fields, self.pusher_groups, grant)
         except CreatorConflict as exc:
             raise creator_conflict(exc) from None
-        security_event("creator_created", level=20, user_id=admin.id, streamer_id=row["id"],
+        security_event("creator_created", level=20, user_id=by.user.id, streamer_id=row["id"],
                        streamer_slug=row["slug"], account=row["razorpay_account"])
         await self.creator_created_alert(row, "admin_create")
         return {"creator": {**row, "created_at": iso(row["created_at"])}}
@@ -131,7 +132,7 @@ class AdminService:
             fields["order_prefix"] = body["order_prefix"]
         return fields
 
-    async def assign_creator_owner(self, admin: User, streamer_id: str, user_id: str, grant: Grant | None = None) -> dict:
+    async def assign_creator_owner(self, by: CurrentUser, streamer_id: str, user_id: str, grant: Grant | None = None) -> dict:
         """Hand an unclaimed creator to its owner (legacy step 16 set streamers.user_id by hand). Ownership is never
         transferred here: a claimed creator answers 409 (a transfer is an owner policy decision)."""
         streamer_id = _uuid_or_404(streamer_id, "Creator")
@@ -139,31 +140,30 @@ class AdminService:
             user_id = str(uuid.UUID(user_id))
         except (ValueError, AttributeError, TypeError):
             raise AuthError(400, "Unknown or inactive user", "bad_user") from None
-        result, row = await self.repo.assign_owner(streamer_id, user_id, grant)
+        result, row = await self.repo.assign_owner(by, streamer_id, user_id, grant)
         if result == "not_found":
             raise AuthError(404, "Creator not found", "creator_not_found")
         if result == "claimed":
             raise AuthError(409, "This creator already has an owner", "creator_claimed")
         if result == "bad_user":
             raise AuthError(400, "Unknown or inactive user", "bad_user")
-        security_event("creator_owner_assigned", level=20, user_id=admin.id, target_user_id=user_id,
+        security_event("creator_owner_assigned", level=20, user_id=by.user.id, target_user_id=user_id,
                        streamer_id=streamer_id)
         # A new owner is unverified: the creator stops accepting new donations until their KYC (owner decision).
         return {"creator": {**row, "created_at": iso(row["created_at"])},
                 "donation_block": await self.repo.donation_block(streamer_id)}
 
-    async def transfer_creator_owner(self, admin: User, streamer_id: str, user_id: str, expected_owner_id: str,
+    async def transfer_creator_owner(self, by: CurrentUser, streamer_id: str, user_id: str, expected_owner_id: str,
                                      ip: str | None, grant: Grant | None = None) -> dict:
         """D13: move a claimed creator to another active user (admin correction / recovery, never self-service). The
         caller names the owner they expect, so a stale or mistaken request changes nothing. Every OBS link of the
-        creator ends in the same transaction (migration 9015, Q-126 R2); the new owner makes new ones."""
+        creator ends in the same transaction (migration 0121, Q-126 R2); the new owner makes new ones."""
         streamer_id = _uuid_or_404(streamer_id, "Creator")
         try:
             user_id, expected_owner_id = str(uuid.UUID(user_id)), str(uuid.UUID(expected_owner_id))
         except (ValueError, AttributeError, TypeError):
             raise AuthError(400, "user_id and expected_owner_id must be user ids", "bad_user") from None
-        result, row, counts = await self.repo.transfer_owner(streamer_id, user_id, expected_owner_id, admin.id,
-                                                             grant)
+        result, row, counts = await self.repo.transfer_owner(by, streamer_id, user_id, expected_owner_id, grant)
         if result == "not_found":
             raise AuthError(404, "Creator not found", "creator_not_found")
         if result == "unclaimed":
@@ -177,7 +177,7 @@ class AdminService:
         if changed and self.enforcement is not None:  # the old owner's grace was revoked: witness it
             await self.enforcement.sync_witness(action="owner_changed", streamer_id=streamer_id)
         if changed:  # ids and counts only
-            security_event("creator_owner_transferred", level=20, user_id=admin.id, streamer_id=streamer_id,
+            security_event("creator_owner_transferred", level=20, user_id=by.user.id, streamer_id=streamer_id,
                            previous_user_id=counts["previous_owner_id"], target_user_id=user_id,
                            count=counts["sessions_revoked"], client_ip=ip)
         return {"creator": {**row, "created_at": iso(row["created_at"])}, "changed": changed,
@@ -220,17 +220,17 @@ class AdminService:
         return {"creator": {**row, "created_at": iso(row["created_at"])},
                 "donation_block": await self.repo.donation_block(streamer_id)}
 
-    async def set_soundboard_eligibility(self, admin: User, streamer_id: str, enabled: bool,
+    async def set_soundboard_eligibility(self, by: CurrentUser, streamer_id: str, enabled: bool,
                                          grant: Grant | None = None) -> dict:
         """Grant / revoke Custom Soundboard eligibility (D3). Idempotent. Never accepts terms for the owner and never
         deletes acceptance history: usable access also needs the owner's acceptance of the current version."""
         streamer_id = _uuid_or_404(streamer_id, "Creator")
-        previous = await self.repo.set_soundboard_eligibility(streamer_id, enabled, grant)
+        previous = await self.repo.set_soundboard_eligibility(by, streamer_id, enabled, grant)
         if previous is None:
             raise AuthError(404, "Creator not found", "creator_not_found")
         changed = previous != enabled
         if changed:
-            security_event("soundboard_eligibility_changed", level=20, user_id=admin.id, streamer_id=streamer_id,
+            security_event("soundboard_eligibility_changed", level=20, user_id=by.user.id, streamer_id=streamer_id,
                            reason="granted" if enabled else "revoked")
             if not enabled:  # run-6 5.2: a restore puts the eligibility back; this is the off-host record of it
                 await self._authority_alert("soundboard_revoked", streamer_id=streamer_id)
@@ -244,7 +244,7 @@ class AdminService:
                                                  limit=limit, offset=offset)
         return {"total": total, "limit": limit, "offset": offset, "users": [public_admin_user(r) for r in rows]}
 
-    async def update_user(self, admin: User, user_id: str, changes: dict, grant: Grant | None = None) -> dict:
+    async def update_user(self, by: CurrentUser, user_id: str, changes: dict, grant: Grant | None = None) -> dict:
         user_id = _uuid_or_404(user_id, "User")
         if "role" in changes and changes["role"] not in ROLES:
             raise AuthError(400, "Invalid role", "bad_role")
@@ -260,10 +260,10 @@ class AdminService:
                 changes["streamer_id"] = str(uuid.UUID(changes["streamer_id"]))
             except ValueError:
                 raise AuthError(400, "Unknown streamer", "bad_streamer_id") from None
-        if user_id == admin.id and ("role" in changes or "is_active" in changes):
+        if user_id == by.user.id and ("role" in changes or "is_active" in changes):
             raise AuthError(403, "You cannot change your own role or status", "self_change")
         try:
-            row, changed, revoked = await self.repo.update_user(user_id, changes, grant)
+            row, changed, revoked = await self.repo.update_user(by, user_id, changes, grant)
         except LastAdminError:
             raise AuthError(409, "At least one active admin must remain", "last_admin") from None
         except UnknownStreamerError:
@@ -271,22 +271,22 @@ class AdminService:
         if row is None:
             raise AuthError(404, "User not found", "user_not_found")
         if changed:
-            security_event("user_updated", level=20, user_id=admin.id, target_user_id=user_id,
+            security_event("user_updated", level=20, user_id=by.user.id, target_user_id=user_id,
                            reason=",".join(changed), count=revoked)
             await self._authority_alert("user_updated", target_user_id=user_id, changed="+".join(changed),
                                         **{k: str(row[k]) for k in ("role", "is_active", "streamer_id") if k in changed})
         return {"user": public_admin_user(row), "changed": changed, "sessions_revoked": revoked}
 
-    async def change_email(self, admin: User, user_id: str, email: str, ip: str | None, grant: Grant | None = None) -> dict:
+    async def change_email(self, by: CurrentUser, user_id: str, email: str, ip: str | None, grant: Grant | None = None) -> dict:
         """D11: admin recovery / correction of a user's email (not self-service). Sends no email (D8)."""
         user_id = _uuid_or_404(user_id, "User")
         email = email.strip().lower()
         if len(email) > 254 or not EMAIL.fullmatch(email):
             raise AuthError(400, "A valid email is required", "bad_email")
-        if user_id == admin.id:
+        if user_id == by.user.id:
             raise AuthError(403, "You cannot change your own email", "self_change")
         try:
-            result, row, counts = await self.repo.change_email(user_id, email, grant)
+            result, row, counts = await self.repo.change_email(by, user_id, email, grant)
         except LastAdminError:
             raise AuthError(409, "At least one active admin must remain", "last_admin") from None
         if result == "not_found":
@@ -297,18 +297,18 @@ class AdminService:
             raise AuthError(409, "A pending invite exists for this email", "invite_pending")
         changed = result == "ok"
         if changed:  # ids and counts only, never either address (audit.py)
-            security_event("user_email_changed", level=20, user_id=admin.id, target_user_id=user_id,
+            security_event("user_email_changed", level=20, user_id=by.user.id, target_user_id=user_id,
                            count=counts["sessions_revoked"], client_ip=ip)
             await self._authority_alert("email_recovered", target_user_id=user_id)  # never either address
         return {"user": public_admin_user(row), "changed": changed, "sessions_revoked": 0, "reset_tokens_burned": 0,
                 "identities_removed": 0, **counts}
 
-    async def revoke_sessions(self, admin: User, user_id: str) -> dict:
+    async def revoke_sessions(self, by: CurrentUser, user_id: str) -> dict:
         user_id = _uuid_or_404(user_id, "User")
         if await self.repo.user(user_id) is None:
             raise AuthError(404, "User not found", "user_not_found")
-        revoked = await self.repo.revoke_sessions(user_id)
-        security_event("user_sessions_revoked", level=20, user_id=admin.id, target_user_id=user_id, count=revoked)
+        revoked = await self.repo.revoke_sessions(by, user_id)
+        security_event("user_sessions_revoked", level=20, user_id=by.user.id, target_user_id=user_id, count=revoked)
         return {"sessions_revoked": revoked}
 
     async def list_invites(self, *, status: str, limit: int, offset: int) -> dict:
@@ -317,12 +317,12 @@ class AdminService:
         rows, total = await self.repo.list_invites(status=status, limit=limit, offset=offset)
         return {"total": total, "limit": limit, "offset": offset, "invites": [public_invite(r) for r in rows]}
 
-    async def revoke_invite(self, admin: User, invite_id: str) -> dict:
+    async def revoke_invite(self, by: CurrentUser, invite_id: str) -> dict:
         invite_id = _uuid_or_404(invite_id, "Invite")
-        result = await self.repo.revoke_invite(invite_id)
+        result = await self.repo.revoke_invite(by, invite_id)
         if result == "not_found":
             raise AuthError(404, "Invite not found", "invite_not_found")
         if result != "ok":
             raise AuthError(409, f"Invite is already {result}", f"invite_{result}")
-        security_event("invite_revoked", level=20, user_id=admin.id, invite_id=invite_id)
+        security_event("invite_revoked", level=20, user_id=by.user.id, invite_id=invite_id)
         return {"success": True}

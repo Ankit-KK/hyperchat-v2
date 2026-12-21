@@ -1,4 +1,4 @@
-"""Sealing a creator's OBS token so that its owner can be shown it again (Q-42, migration 9015).
+"""Sealing a creator's OBS token so that its owner can be shown it again (Q-42, migration 0121).
 
 AES-256-GCM with a random 96-bit nonce per value. The token's id, its creator and the key id are authenticated with it,
 so a sealed value moved to another row does not open. The keys are the systemd credential `obs-link-keys`: one

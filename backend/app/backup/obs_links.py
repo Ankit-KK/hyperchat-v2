@@ -4,9 +4,9 @@
 
 A backup holds the links as they were then: one revoked since would work again (owner, 2026-12-16: a restore must NEVER
 reactivate a revoked link). Run it as the schema owner or postgres BEFORE the API starts; creators then make new links.
-From migration 9015 on the API also refuses, by itself, every link made in another database. A set from before it, a
+From migration 0121 on the API also refuses, by itself, every link made in another database. A set from before it, a
 restore into the same database and a copy of the server's disk do not have that mark, so this step is always required.
-When no link is usable it records this database as verified (obs_link_restore_checks, from 9015): until then the API
+When no link is usable it records this database as verified (obs_link_restore_checks, from 0121): until then the API
 shows no link. --check-only changes nothing. Output: one JSON object with counts only. Exit 0: no link is usable; 1:
 some still are
 (the restore is not finished); 2: refused (another database name, or no connection).

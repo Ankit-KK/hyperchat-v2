@@ -1,4 +1,5 @@
-"""OBS token management (P10-D1..D3; runs as hyperchat_app).
+"""OBS token management (P10-D1..D3; runs as hyperchat_app; linked Google identities are read as hyperchat_auth, which
+alone may since migration 0118).
 
   create   mints "obs_" + 64 hex characters (32 bytes from the CSPRNG; legacy format) and stores ONLY its SHA-256
            (obs_tokens.token_hash). Under a per-creator advisory lock, the creator's other usable tokens are
@@ -61,8 +62,9 @@ class RevealRefused(Exception):
 
 
 class TokenRepository:
-    def __init__(self, connection_factory, keys: dict[int, bytes] | None = None) -> None:
+    def __init__(self, connection_factory, auth_factory=None, keys: dict[int, bytes] | None = None) -> None:
         self._conn = connection_factory
+        self._auth = auth_factory or connection_factory  # hyperchat_auth
         self.keys = load_keys() if keys is None else keys
 
     async def create(self, streamer_id: str) -> tuple[str, dict, int]:
@@ -89,12 +91,20 @@ class TokenRepository:
         not spent). The creator's row is locked first, as a transfer does: the owner checked here is the owner when the
         answer is recorded. `confirmation` is a Google confirmation already checked for this user, session, creator
         and freshness (app.obs.confirm.confirmation_problem), or None."""
+        # Q-126: a session's age says nothing about how it was made, so for an account with a linked Google identity
+        # only a fresh Google confirmation counts, for the subject linked to it now (fail closed). Read before the
+        # transaction below, so that no request holds connections of two pools.
+        async with self._auth() as conn, conn.cursor() as cur:
+            await cur.execute("SELECT provider_subject FROM public.user_identities WHERE user_id = %s "
+                              "AND provider = 'google'", (user_id,))
+            subjects = {subject for (subject,) in await cur.fetchall()}
         try:
-            return await self._reveal(streamer_id, token_id, user_id, session_id, confirmation, confirmation_refusal)
+            return await self._reveal(streamer_id, token_id, user_id, session_id, subjects, confirmation,
+                                      confirmation_refusal)
         except pg_errors.UniqueViolation:  # the confirmation's nonce: spent by another reveal (the whole one rolled back)
             raise RevealRefused("confirmation_used") from None
 
-    async def _reveal(self, streamer_id: str, token_id: str, user_id: str, session_id: str,
+    async def _reveal(self, streamer_id: str, token_id: str, user_id: str, session_id: str, subjects: set[str],
                       confirmation: dict | None, confirmation_refusal: str | None) -> str:
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("SELECT user_id::text FROM public.streamers WHERE id = %s FOR SHARE", (streamer_id,))
@@ -109,16 +119,11 @@ class TokenRepository:
             if session is None:
                 raise RevealRefused("not_owner")
             # Q-126 R3: in a restored database nothing is shown until the restore step verified that no link from
-            # before the restore is usable (obs_link_restore_checks, migration 9015)
+            # before the restore is usable (obs_link_restore_checks, migration 0121)
             await cur.execute("SELECT EXISTS (SELECT 1 FROM public.obs_link_restore_checks "
                               "WHERE home = public.obs_link_home()) AS verified")
             if not (await cur.fetchone())["verified"]:
                 raise RevealRefused("restore_unverified")
-            # Q-126: a session's age says nothing about how it was made, so for an account with a linked Google
-            # identity only a fresh Google confirmation counts, for the subject linked to it now (fail closed).
-            await cur.execute("SELECT provider_subject FROM public.user_identities WHERE user_id = %s "
-                              "AND provider = 'google'", (user_id,))
-            subjects = {r["provider_subject"] for r in await cur.fetchall()}
             if subjects:
                 if confirmation is None:
                     raise RevealRefused(confirmation_refusal or "google_confirmation_required")
@@ -149,7 +154,7 @@ class TokenRepository:
     async def google_confirmable(self, streamer_id: str, user_id: str, session_id: str, subject: str) -> bool:
         """The confirmation's bindings at the callback: the Google subject is linked to this user, who owns the
         creator, with this session live and not an administrator's. The reveal checks them again."""
-        async with self._conn() as conn, conn.cursor() as cur:
+        async with self._auth() as conn, conn.cursor() as cur:
             await cur.execute("""
                 SELECT EXISTS (
                     SELECT 1 FROM public.streamers st

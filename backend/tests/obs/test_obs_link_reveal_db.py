@@ -1,4 +1,4 @@
-"""Q-42 on PostgreSQL 17 (migration 9015): a creator sees their own OBS link again.
+"""Q-42 on PostgreSQL 17 (migration 0121): a creator sees their own OBS link again.
 
   * only the present owner, signed in within 15 minutes; never a linked account or an administrator; every showing is
     recorded and limited, and the link is in no log
@@ -72,10 +72,10 @@ def browser(app, email):
 
 
 def creator(app, name):
-    slug = f"authtest-9015-{name}"
-    uid = make_user(f"9015-{name}{DOMAIN}")
+    slug = f"authtest-0121-{name}"
+    uid = make_user(f"0121-{name}{DOMAIN}")
     sid = make_streamer(slug, user_id=uid)
-    b, h = browser(app, f"9015-{name}{DOMAIN}")
+    b, h = browser(app, f"0121-{name}{DOMAIN}")
     return b, h, sid, uid, f"/api/v1/dashboard/streamers/{slug}/obs-tokens"
 
 
@@ -141,7 +141,7 @@ def test_a_google_sign_in_never_counts_as_a_recent_sign_in(on):
     from app.auth.google import GoogleIdentity
     _, _, sid, uid, base = creator(on, "google")  # its password session is an hour old below
     b = new_browser(on)
-    on.app_state.auth.google.identity = GoogleIdentity(subject="9015-google", email=f"9015-google{DOMAIN}",
+    on.app_state.auth.google.identity = GoogleIdentity(subject="0121-google", email=f"0121-google{DOMAIN}",
                                                        email_verified=True)
     age_sessions(uid, 60)
     start = b.get("/api/v1/auth/google/start", params={"redirect": "/dashboard"}, follow_redirects=False)
@@ -153,7 +153,7 @@ def test_a_google_sign_in_never_counts_as_a_recent_sign_in(on):
     h = csrf_headers(me)
     token_id, token = make_link(b, h, base)
     assert refused(reveal(b, h, base, token_id), 403, "obs_link_google_confirmation_required")
-    fresh, fh = browser(on, f"9015-google{DOMAIN}")  # a password sign-in this minute: the account is still Google's
+    fresh, fh = browser(on, f"0121-google{DOMAIN}")  # a password sign-in this minute: the account is still Google's
     assert refused(reveal(fresh, fh, base, token_id), 403, "obs_link_google_confirmation_required")
     assert recorded(sid) == [] and token not in "\n".join(on.app_state.log_capture.records)
 
@@ -161,13 +161,13 @@ def test_a_google_sign_in_never_counts_as_a_recent_sign_in(on):
 def test_nobody_but_the_present_owner_is_shown_a_link(on):
     b, h, sid, _, base = creator(on, "who")
     token_id, _ = make_link(b, h, base)
-    make_user(f"9015-linked{DOMAIN}", streamer_id=sid)
-    make_user(f"9015-admin{DOMAIN}", role="admin")
-    make_user(f"9015-stranger{DOMAIN}")
+    make_user(f"0121-linked{DOMAIN}", streamer_id=sid)
+    make_user(f"0121-admin{DOMAIN}", role="admin")
+    make_user(f"0121-stranger{DOMAIN}")
     for who in ("linked", "admin", "stranger"):
-        other, oh = browser(on, f"9015-{who}{DOMAIN}")
+        other, oh = browser(on, f"0121-{who}{DOMAIN}")
         assert reveal(other, oh, base, token_id).status_code == 403, who
-    linked, _ = browser(on, f"9015-linked{DOMAIN}")
+    linked, _ = browser(on, f"0121-linked{DOMAIN}")
     assert [t["can_show"] for t in linked.get(base).json()["tokens"]] == [False]
     assert b.post(f"{base}/{token_id}/reveal", headers=ORIGIN).status_code == 403  # no CSRF token
     assert b.post(f"{base}/{token_id}/reveal", headers={**h, "origin": "https://evil.example"}).status_code == 403
@@ -179,10 +179,10 @@ def test_nobody_but_the_present_owner_is_shown_a_link(on):
 
 
 def test_an_administrator_who_owns_a_creator_is_refused(on):
-    uid = make_user(f"9015-adminown{DOMAIN}", role="admin")
-    sid = make_streamer("authtest-9015-adminown", user_id=uid)
-    b, h = browser(on, f"9015-adminown{DOMAIN}")
-    base = "/api/v1/dashboard/streamers/authtest-9015-adminown/obs-tokens"
+    uid = make_user(f"0121-adminown{DOMAIN}", role="admin")
+    sid = make_streamer("authtest-0121-adminown", user_id=uid)
+    b, h = browser(on, f"0121-adminown{DOMAIN}")
+    base = "/api/v1/dashboard/streamers/authtest-0121-adminown/obs-tokens"
     token_id, _ = make_link(b, h, base)
     assert refused(reveal(b, h, base, token_id), 403, "obs_link_owner_only") and recorded(sid) == []
 
@@ -192,7 +192,7 @@ def test_the_sign_in_must_be_at_most_15_minutes_old(on):
     token_id, _ = make_link(b, h, base)
     age_sessions(uid, 15.1)
     assert refused(reveal(b, h, base, token_id), 403, "sign_in_again") and recorded(sid) == []
-    b, h = browser(on, f"9015-old{DOMAIN}")  # signing in again is enough
+    b, h = browser(on, f"0121-old{DOMAIN}")  # signing in again is enough
     assert reveal(b, h, base, token_id).status_code == 200
     age_sessions(uid, 14.5)
     assert reveal(b, h, base, token_id).status_code == 200
@@ -205,7 +205,7 @@ def test_ten_an_hour_for_a_creator_and_thirty_a_day_for_an_account(on):
     assert len(recorded(sid)) == 10
     codes = []
     for n in range(3):  # the same account's further creators: 10 + 10, then the account's own limit
-        slug = f"authtest-9015-limit{n}"
+        slug = f"authtest-0121-limit{n}"
         make_streamer(slug, user_id=uid)
         more = f"/api/v1/dashboard/streamers/{slug}/obs-tokens"
         other, _ = make_link(b, h, more)
@@ -227,7 +227,8 @@ def test_a_replaced_link_is_not_shown_even_while_it_still_works(on):
 def test_a_link_made_before_a_page_is_claimed_ends_when_it_is_claimed(on):
     """Q-126 R2, SEC1 2026-12-20: the owner-change trigger also fires on NULL -> user (invite acceptance claims an
     unowned page with auth/repository.py's UPDATE ... AND user_id IS NULL), so a link that existed before the claim
-    stops working at the claim. Run as the runtime role that makes the claim; the trigger's definer covers it."""
+    stops working at the claim. Run as hyperchat_auth, the one runtime role that may claim since 0118; it has no
+    right to change a link, the trigger's definer does."""
     _, _, sid, uid, _ = creator(on, "claim")
     token = secrets.token_urlsafe(32)
     with fixture_db() as conn:
@@ -235,7 +236,7 @@ def test_a_link_made_before_a_page_is_claimed_ends_when_it_is_claimed(on):
         conn.execute("INSERT INTO public.obs_tokens (streamer_id, token_hash, is_active) VALUES (%s, %s, true)",
                      (sid, sha256_hex(token)))
     assert accepted(token)
-    with db() as conn:
+    with db("hyperchat_auth") as conn:
         assert conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s AND user_id IS NULL",
                             (uid, sid)).rowcount == 1
     assert not accepted(token)
@@ -253,7 +254,7 @@ def test_a_revoked_an_expired_and_an_older_link_are_not_shown(on):
     with fixture_db() as conn:
         conn.execute("UPDATE public.obs_tokens SET expires_at = now() - interval '1 second' WHERE id = %s", (expired,))
         older = conn.execute("INSERT INTO public.obs_tokens (streamer_id, token_hash) VALUES (%s, %s) RETURNING id::text",
-                             (sid, secrets.token_hex(32))).fetchone()[0]  # as every link made before 9015
+                             (sid, secrets.token_hex(32))).fetchone()[0]  # as every link made before 0121
     assert refused(reveal(b, h, base, expired), 410, "obs_link_ended")
     assert refused(reveal(b, h, base, older), 409, "obs_link_not_stored")
     assert not any(t["can_show"] for t in b.get(base).json()["tokens"]) and recorded(sid) == []
@@ -314,7 +315,7 @@ def test_the_check_rule_holds_without_the_trigger(on):
                 conn.execute("UPDATE public.obs_tokens SET is_active = false WHERE id = %s", (token_id,))
 
 
-@pytest.mark.parametrize("role", ["hyperchat_app", "hyperchat_auth", "owner"])
+@pytest.mark.parametrize("role", ["hyperchat_auth", "owner"])  # nobody else changes an owner (0118)
 def test_a_new_owner_never_sees_the_previous_owners_link(on, role):
     b, h, sid, _, base = creator(on, f"move{role[-3:]}")
     countdown_id, countdown = make_link(b, h, base)
@@ -324,7 +325,7 @@ def test_a_new_owner_never_sees_the_previous_owners_link(on, role):
                             "ORDER BY created_at", (sid,)).fetchall() == [(countdown_id, False), (token_id, True)]
     assert accepted(token) and accepted(countdown)  # the store the overlay, player and realtime auth all use
     assert on.get("/api/v1/obs/session", headers={"x-obs-token": token}).status_code == 200
-    new = make_user(f"9015-new{DOMAIN}")
+    new = make_user(f"0121-new{DOMAIN}")
     with (fixture_db() if role == "owner" else db(role)) as conn:
         conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s", (new, sid))
     # Q-126 R2: ended at once, in the transfer's own transaction, before the new owner has access
@@ -333,7 +334,7 @@ def test_a_new_owner_never_sees_the_previous_owners_link(on, role):
     with db() as conn:
         assert conn.execute("SELECT count(*) FROM public.obs_tokens WHERE streamer_id = %s AND (is_active "
                             "OR revoked_at IS NULL OR revoked_at > now())", (sid,)).fetchone()[0] == 0
-    n, nh = browser(on, f"9015-new{DOMAIN}")
+    n, nh = browser(on, f"0121-new{DOMAIN}")
     assert refused(reveal(n, nh, base, token_id), 410, "obs_link_ended")
     assert reveal(b, h, base, token_id).status_code == 403
     mine, mine_token = make_link(n, nh, base)
@@ -341,10 +342,33 @@ def test_a_new_owner_never_sees_the_previous_owners_link(on, role):
     assert recorded(sid) == [(mine, new)]
 
 
+def test_the_links_end_in_the_transfers_own_transaction_with_no_right_on_them(on):
+    """0118: the transfer is one transaction of hyperchat_auth. The links end inside it, before it commits; one that
+    fails later leaves the owner and the links as they were. The role itself can neither end a link nor read its
+    stored values."""
+    b, h, sid, uid, base = creator(on, "sametx")
+    token_id, token = make_link(b, h, base)
+    new = make_user(f"0121-sametx{DOMAIN}")
+    usable = ("SELECT count(*) FROM public.obs_tokens WHERE streamer_id = %s AND (is_active IS TRUE "
+              "OR revoked_at IS NULL OR revoked_at > now())")
+    with db("hyperchat_auth") as conn:
+        with conn.transaction(force_rollback=True):
+            conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s", (new, sid))
+            assert conn.execute(usable, (sid,)).fetchone()[0] == 0
+            with db() as other:  # a plain read: accepted() records the use and would wait for this transaction
+                assert other.execute(usable, (sid,)).fetchone()[0] == 1
+        assert conn.execute(usable, (sid,)).fetchone()[0] == 1
+        for denied in ("UPDATE public.obs_tokens SET is_active = false", "SELECT token_hash FROM public.obs_tokens",
+                       "SELECT token_sealed FROM public.obs_tokens", "SELECT 1 FROM public.obs_link_reveals"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                conn.execute(denied)
+    assert accepted(token) and token in reveal(b, h, base, token_id).text and recorded(sid) == [(token_id, uid)]
+
+
 def test_a_transfer_and_a_showing_at_the_same_moment(on):
     b, h, sid, _, base = creator(on, "race")
     token_id, _ = make_link(b, h, base)
-    new = make_user(f"9015-racenew{DOMAIN}")
+    new = make_user(f"0121-racenew{DOMAIN}")
     answers = []
     with fixture_db() as conn:
         with conn.transaction():  # the transfer holds the creator's row, as AdminRepository.transfer_owner does
@@ -444,7 +468,7 @@ def test_a_real_restore_accepts_no_link_of_the_backup_and_the_step_ends_them_all
                            input=dump, check=True, capture_output=True)
             store = PostgresObsTokenStore(Copy())
             assert run(store.validate(sha256_hex(token))) is None and accepted(token)  # the original is untouched
-            fresh, _, _ = run(TokenRepository(Copy(), dict(KEYS)).create(sid))
+            fresh, _, _ = run(TokenRepository(Copy(), keys=dict(KEYS)).create(sid))
             assert run(store.validate(sha256_hex(fresh))) is not None  # a link made after the restore works
             dsn = f"host={PG_HOST} port={port} user={user} dbname={copy}"
 
@@ -571,17 +595,17 @@ def test_only_the_owners_own_google_account_session_and_creator_count(on):
     google_on(on)
     b, h, sid, uid, base = google_creator(on, "gbind")
     token_id, _ = make_link(b, h, base)
-    link_google(make_user(f"9015-gother{DOMAIN}"), "sub-gother")
+    link_google(make_user(f"0121-gother{DOMAIN}"), "sub-gother")
     assert confirm_with_google(on, b, base, "sub-gother", int(time.time())) == "not_the_owners_google_account"
     assert confirm_with_google(on, b, base, "sub-unknown", int(time.time())) == "not_the_owners_google_account"
     assert confirm_with_google(on, b, base, "sub-gbind", int(time.time())) == "done"
     jar = httpx.Cookies(b.cookies)
-    slug2 = "authtest-9015-gbind2"
+    slug2 = "authtest-0121-gbind2"
     make_streamer(slug2, user_id=uid)  # a second creator of the same owner
     base2 = f"/api/v1/dashboard/streamers/{slug2}/obs-tokens"
     token2, _ = make_link(b, h, base2)
     assert refused(reveal(b, h, base2, token2), 403, "obs_link_confirmation_not_yours")
-    other, oh = browser(on, f"9015-gbind{DOMAIN}")  # the same account, another session
+    other, oh = browser(on, f"0121-gbind{DOMAIN}")  # the same account, another session
     for c in jar.jar:  # only the confirmation: its own session cookie stays
         if c.name == "hc_obs_confirm":
             other.cookies.jar.set_cookie(c)
@@ -608,8 +632,8 @@ def test_with_the_switch_off_a_google_account_is_never_shown_a_link(on):
 def test_a_linked_account_or_moderator_cannot_start_a_confirmation(on):
     google_on(on)
     b, h, sid, _, base = google_creator(on, "gwho")
-    make_user(f"9015-gwho-linked{DOMAIN}", streamer_id=sid)
-    other, _ = browser(on, f"9015-gwho-linked{DOMAIN}")
+    make_user(f"0121-gwho-linked{DOMAIN}", streamer_id=sid)
+    other, _ = browser(on, f"0121-gwho-linked{DOMAIN}")
     assert refused(other.get(f"{base}/confirm/google", follow_redirects=False), 403, "obs_link_owner_only")
 
 

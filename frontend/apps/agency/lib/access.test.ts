@@ -4,7 +4,7 @@ import { isRestrictedRefusal, portalView, RESTRICTED_NOTICE, SUSPENDED_NOTICE } 
 describe("portalView (0080)", () => {
   it("an active agency with full access: every section, invitations and invoices, no notice", () => {
     expect(portalView({ status: "active", portal_access: "full" })).toEqual({
-      sections: ["overview", "invitations", "invoices"],
+      sections: ["overview", "creators", "agreements", "invitations", "invoices"],
       canInvite: true,
       canSubmit: true,
       notice: null,
@@ -12,12 +12,12 @@ describe("portalView (0080)", () => {
   });
 
   it("an API before 0080 (no portal_access) is full access", () => {
-    expect(portalView({ status: "active" }).sections).toHaveLength(3);
+    expect(portalView({ status: "active" }).sections).toHaveLength(5);
   });
 
   it("suspended: every section to read, no invitation, no invoice upload or submission, a neutral notice", () => {
     expect(portalView({ status: "suspended", portal_access: "full" })).toEqual({
-      sections: ["overview", "invitations", "invoices"],
+      sections: ["overview", "creators", "agreements", "invitations", "invoices"],
       canInvite: false,
       canSubmit: false,
       notice: SUSPENDED_NOTICE,

@@ -62,6 +62,11 @@ Per PostgreSQL server. `backend/tests/security/test_request_limits.py` computes 
 | **All limits together** | | | **87** |
 | migrations, backup, restore check, owner's sessions (no limit of their own) | | | 10 reserved |
 
+Since migration 0118 the first owner, the owner transfer and the application invitation use the sign-in pool, one
+connection each: the numbers above do not change, but one of them can wait behind two running sign-ins. The legacy
+password import and its report use one `hyperchat_auth` connection of their own: never run them during a deployment,
+when the old and the new processes may need all 16.
+
 PostgreSQL's default of 100 connections keeps 3 for the superuser: 87 + 10 = 97. Before the window, check that the
 server really has at least that:
 

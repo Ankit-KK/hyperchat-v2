@@ -49,7 +49,7 @@ class PostgresObsTokenStore:
                 FROM public.streamers s
                 WHERE t.token_hash = %s AND s.id = t.streamer_id AND t.is_active IS TRUE
                   AND (t.revoked_at IS NULL OR t.revoked_at > now()) AND (t.expires_at IS NULL OR t.expires_at > now())
-                  AND t.home = public.obs_link_home()  -- never a link from a restored backup (migration 9015)
+                  AND t.home = public.obs_link_home()  -- never a link from a restored backup (migration 0121)
                 RETURNING t.streamer_id::text, s.streamer_slug, s.streamer_name
             """, (token_hash,))
             row = await cur.fetchone()

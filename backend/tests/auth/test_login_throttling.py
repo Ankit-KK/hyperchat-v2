@@ -20,6 +20,7 @@ from tests.integration import (
     FakeGoogle,
     LogCapture,
     db,
+    fixture_db,
     make_user,
     requires_db,
 )
@@ -86,7 +87,7 @@ def test_failures_for_one_account_at_one_ip_throttle_only_that_ip(nginx):
         age("acct:%:ip:" + attacker, "auth:login-account", "16 minutes")
         attempt(nginx, "target" + DOMAIN, "guess", attacker)
         assert attempt(nginx, "target" + DOMAIN, PASSWORD, owner)[0] == 200  # the owner always gets in
-    with db() as conn:  # nothing is stored on the account itself
+    with fixture_db() as conn:  # nothing is stored on the account itself
         assert conn.execute("SELECT failed_login_attempts, locked_until FROM public.users WHERE email = %s",
                             ("target" + DOMAIN,)).fetchone() == (0, None)
 
