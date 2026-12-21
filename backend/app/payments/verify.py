@@ -270,9 +270,13 @@ ALERT_GAPS = (
     "AND NOT EXISTS (SELECT 1 FROM public.system_alerts a WHERE a.context ->> 'kind' = "
     "'payment_evidence_unattributed' AND a.context ->> 'key' = p.webhook_event_id::text) "
     "ORDER BY 1, 2")
-RECONCILER_FINDINGS = ("SELECT f.provider_ref, f.provider_payment_id, f.amount, f.currency, EXISTS (SELECT 1 FROM "
+RECONCILER_FINDINGS = ("SELECT f.kind, f.provider_ref, f.provider_payment_id, f.provider_status, f.amount, f.currency, "
+                       "EXISTS (SELECT 1 FROM "
                        "public.stripe_reconciler_resolutions r WHERE r.finding_id = f.id) AS resolved "
                        "FROM public.stripe_reconciler_findings f ORDER BY f.id")
+# 0128 (Q92-G6): what Stripe showed at its latest listing of each refund and dispute
+RECONCILER_LAST_SEEN = ("SELECT provider_ref, provider_status, amount, currency "
+                        "FROM public.stripe_reconciler_last_seen ORDER BY provider_ref")
 ADOPTION_GAPS = ("SELECT p.webhook_event_id::text AS webhook_event_id, p.provider_payment_id, d.id::text AS donation_id "
                  "FROM public.payment_integrity_pending p JOIN public.donations d "
                  "ON d.provider_payment_id = p.provider_payment_id AND d.payment_provider = 'stripe' "
@@ -2817,10 +2821,10 @@ HEAD_DELTAS = {
         "reads it). A finding stands while it has no owner "
         "resolution, the evidence does not agree and Stripe still shows it. payment_reconciler_record and "
         "payment_payout_block_rows are re-rendered from 0088 with only that test changed (same signatures, owner, "
-        "SECURITY DEFINER, search path and EXECUTE).",
+        "SECURITY DEFINER, search path and EXECUTE). I20's replica applies the same rule from this head on.",
         pins={"payment_reconciler_record": "3ce3edc48159aa51e67db37ebf9828d7",  # md5(prosrc), computed from 0128
               "payment_payout_block_rows": "aa83a4bdbe16c10131a5f59b15ccb8fd"},
-        relations={"stripe_reconciler_last_seen": {"data": False}},
+        relations={"stripe_reconciler_last_seen": {"data": True}},
         table_acls={"stripe_reconciler_last_seen": {"hyperchat_readonly": ("SELECT",)}},
         runtime_rights={"stripe_reconciler_last_seen": frozenset()},
         triggers={("stripe_reconciler_last_seen", "stripe_reconciler_last_seen_payout_fence"): (
@@ -3437,6 +3441,8 @@ class Verifier:
         at_0088 = head in HEAD_DELTAS and head >= "0088"
         self.blocks_at = at_0088  # I20 reads the view in its phase, after I10 (a broken definer would abort here)
         self.findings_rows = q(RECONCILER_FINDINGS) if at_0088 else []  # I20's 8th reason (0088)
+        self.last_seen = ({r["provider_ref"]: r for r in each(q(RECONCILER_LAST_SEEN))}  # 0128: that reason's new rule
+                          if head in HEAD_DELTAS and head >= "0128" else None)
         self.alert_gaps = q(ALERT_GAPS) if at_0088 else []  # I21
         self.adoption_gaps = q(ADOPTION_GAPS) if at_0088 else []  # I22
         self.events_by_ref = defaultdict(list)
@@ -3695,6 +3701,7 @@ class Verifier:
         {(donation, reason, amount at risk): count} for every paid V2 donation in scope."""
         out = defaultdict(int)
         snaps, findings, signed = defaultdict(list), defaultdict(list), defaultdict(list)
+        last_seen = getattr(self, "last_seen", None)
         for o in self.budget.each(getattr(self, "stripe_snaps", ())):
             snaps[o["provider_payment_id"]].append(o)
         for f in self.budget.each(getattr(self, "findings_rows", ())):
@@ -3706,6 +3713,26 @@ class Verifier:
         def covered(f):  # 0088 (D1): signed evidence of the same id covering the finding's amount and currency
             return any(e["amount_paise"] is not None and e["amount_paise"] >= f["amount"]
                        and e["currency"] == f["currency"] for e in signed.get(f["provider_ref"], ()))
+
+        def agrees(f):  # 0128 (_agrees): the current evidence of the id, attributed or not, is exactly the listed state
+            events = self.events_by_ref.get(f["provider_ref"], ())
+            if not events or any(e["provider"] != "stripe" for e in self.budget.each(events)):
+                return False
+            now = max(self.budget.each(events), key=_rank_key)
+            top = _rank_key(now)[:2]
+            listed = ((None, stripe_integrity.REFUND_STATUS.get(f["provider_status"])) if f["kind"] == "refund"
+                      else stripe_integrity.DISPUTE_STATUS.get(f["provider_status"], (None, None)))
+            return (listed[1] is not None and (now["kind"], now["phase"], now["status"]) == (f["kind"], *listed)
+                    and now["currency"] == f["currency"] and now["amount_paise"] is not None
+                    and now["amount_paise"] >= f["amount"]
+                    and not _conflicting(e for e in self.budget.each(events) if _rank_key(e)[:2] == top))
+
+        def stands(f):
+            if last_seen is None:  # before 0128
+                return not f["resolved"] and not covered(f)
+            seen = last_seen.get(f["provider_ref"])
+            return (not f["resolved"] and not agrees(f)
+                    and (seen is None or all(seen[k] == f[k] for k in ("provider_status", "amount", "currency"))))
         for did, d in self.budget.each(self.budget.sort(self.donations.items())):
             if not (d["v2"] and d["payment_status"] == "success") or not self.in_scope_donation(did):
                 continue
@@ -3731,7 +3758,7 @@ class Verifier:
                                if r["kind"] == "refund" and r["status"] in ("processed", "pending"))
                 if any(o["currency"] != d["currency"] or o["snapshot"] > evidence for o in snaps.get(pid, ())):
                     out[(did, "reconciliation_mismatch", captured)] += 1
-                if any(not f["resolved"] and not covered(f) for f in findings.get(pid, ())):
+                if any(stands(f) for f in findings.get(pid, ())):
                     out[(did, "reconciler_unmatched", captured)] += 1
         return out
 
@@ -4749,7 +4776,7 @@ def verify(conn: psycopg.Connection, *, creator: str | None = None, donation: st
 # §2.7.2: the approved data statements (exact module constants); each is read through a bounded cursor
 _APPROVED_SQL = frozenset({
     FIRST, DONATIONS, STREAMERS, TOTALS, HISTORY, REVERSALS, CURRENT, EVIDENCE, ALL_EVENTS, EVALUATIONS, STATE, EVENTS,
-    STRIPE_SNAPSHOTS, BLOCKS_VIEW, ALERT_GAPS, ADOPTION_GAPS, RECONCILER_FINDINGS,
+    STRIPE_SNAPSHOTS, BLOCKS_VIEW, ALERT_GAPS, ADOPTION_GAPS, RECONCILER_FINDINGS, RECONCILER_LAST_SEEN,
     RUNS, CUT_ROWS, REF_EVENTS, FP_SETS, EVIDENCE_CUTS, FP_CUT, FP_NOW, CAT_ROLES, CAT_MEMBERS_16, CAT_MEMBERS_15,
     CAT_DATABASE, CAT_RELATIONS, CAT_SCHEMA, CAT_TABLE_RIGHTS, CAT_TABLE_RIGHTS_17, CAT_COLUMN_RIGHTS, CAT_FUNCTION_RIGHTS,
     CAT_SCHEMA_CREATE, CAT_FUNCTION_ACL, CAT_SCHEMA_ACL, CAT_TABLE_ACL, CAT_COLUMN_ACL, CAT_TRIGGERS, CAT_RULES,

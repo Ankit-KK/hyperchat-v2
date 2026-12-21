@@ -37313,10 +37313,10 @@
   }
  },
  "heads": {
-  "0128": "998e29a95946b14ede474b45f771b343e67f8c1f272a49a2c0a623f670f02f1b"
+  "0128": "716d74afd1c4e396dc40aa62b37198711f78b1d57ff35982a632279e5d3721a7"
  },
  "snapshots": {
-  "998e29a95946b14ede474b45f771b343e67f8c1f272a49a2c0a623f670f02f1b": {
+  "716d74afd1c4e396dc40aa62b37198711f78b1d57ff35982a632279e5d3721a7": {
    "column_acl": [
     [
      "donations",
@@ -39688,7 +39688,6 @@
     "payment_reversal_monitor_runs",
     "payment_webhook_secrets",
     "realtime_outbox",
-    "stripe_reconciler_last_seen",
     "stripe_webhook_secrets"
    ],
    "owned_relations": [
