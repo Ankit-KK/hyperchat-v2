@@ -1,6 +1,6 @@
 """Monthly financial reports and agency statements (features 7.9 and 12.6; owner decisions A10, A12, Q-13, 2026-12-16).
 
-Revision ID: 9021  (placeholder, number at merge: MIGRATION-OWNERSHIP-REGISTER row 0127)
+Revision ID: 9021  (placeholder, number at merge: MIGRATION-OWNERSHIP-REGISTER row 0126)
 Revises: 0120  (the placeholder chain: 0119 profile, 0120 termination requests; renumbered at merge)
 
 INFORMATION ONLY. Nothing here moves, approves, exports or pays money, and no report is an invoice.
