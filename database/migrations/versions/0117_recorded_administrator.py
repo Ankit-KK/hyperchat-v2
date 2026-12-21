@@ -1,7 +1,7 @@
 """The administrator a record names is the one who gave the passkey (row 20.5, Q-22, owner 2026-12-16). Draft:
 deployment needs its own go.
 
-Revision ID: 9013  (PLACEHOLDER for 0117: number and parent are set once, at its turn)
+Revision ID: 0117
 Revises: 0101
 
 stepup_consume checks the grant against the administrator and session the API names, and stepup_authorize checks its
@@ -32,13 +32,13 @@ import pathlib
 
 from alembic import op
 
-revision = "9013"
+revision = "0117"
 down_revision = "0101"
 branch_labels = None
 depends_on = None
 
 _PATH = pathlib.Path(__file__).parents[1] / "runtime_roles.py"
-_SPEC = importlib.util.spec_from_file_location("_hyperchat_runtime_roles_9013", _PATH)
+_SPEC = importlib.util.spec_from_file_location("_hyperchat_runtime_roles_0117", _PATH)
 _ROLES = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_ROLES)
 EVERYONE = _ROLES.everyone()

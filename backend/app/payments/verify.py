@@ -2598,7 +2598,7 @@ HEAD_DELTAS = {
         table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _RESERVE_TABLES},
         runtime_rights={t: frozenset() for t in _RESERVE_TABLES},
     ),
-    "9013": no_payment_delta("the recorded administrator is the passkey holder (row 20.5, Q-22): stepup_actor_records "
+    "0117": no_payment_delta("the recorded administrator is the passkey holder (row 20.5, Q-22): stepup_actor_records "
                              "(append-only, SELECT for readonly, no runtime write), stepup_actor_guard (definer, no "
                              "EXECUTE) and its triggers on application, invitation, KYC and agency tables; no payment "
                              "object, role or grant on one changes"),

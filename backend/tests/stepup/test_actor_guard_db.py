@@ -1,4 +1,4 @@
-"""The recorded administrator is the one who gave the passkey (migration 9013, row 20.5, Q-22), against real PostgreSQL
+"""The recorded administrator is the one who gave the passkey (migration 0117, row 20.5, Q-22), against real PostgreSQL
 with the real roles and real passkey ceremonies. The two catalogue tests at the top are the list: a new function or
 column that records an administrator fails them until it is guarded or explained here."""
 

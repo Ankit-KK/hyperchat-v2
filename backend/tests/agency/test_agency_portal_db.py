@@ -337,7 +337,7 @@ def test_cr11_only_the_agency_functions_touch_agency_identities(portal):
         "agency_owner_invite_issue", "agency_owner_invite_accept", "agency_owner_invite_withdraw",
         "agency_password_reset_issue", "agency_password_reset_redeem",
         "agency_for_cause_holds_guard"}  # 0080: an agency-wide hold on a closed agency revokes its own sessions
-    # 9013: the recorded-administrator check on agency_owner_invites.invited_by reads no agency identity
+    # 0117: the recorded-administrator check on agency_owner_invites.invited_by reads no agency identity
     assert triggers == {"agency_sessions_guard", "agency_sessions_agency_open", "stepup_actor_guard"}
 
 

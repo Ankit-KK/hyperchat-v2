@@ -2082,13 +2082,13 @@ def test_the_platform_reserve_head_adds_its_tables_and_owner_only_functions_and_
     assert found(at(RESERVE_HEAD), RESERVE_HEAD) == []
 
 
-ACTOR_HEAD = "9013"  # the recorded administrator is the passkey holder
+ACTOR_HEAD = "0117"  # the recorded administrator is the passkey holder
 FIXTURE_ACTOR = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{ACTOR_HEAD}.json"))
                            .read_text(encoding="utf-8"))
 
 
 def test_the_actor_guard_head_moves_no_payment_expectation():
-    """Head 9013: step-up, application, KYC and agency objects only; its expectations are the preceding head's."""
+    """Head 0117: step-up, application, KYC and agency objects only; its expectations are the preceding head's."""
     heads = list(verify.HEAD_DELTAS)
     snap = snapshot.canonical(after_fields(ACTOR_HEAD))
     assert list(FIXTURE_ACTOR["heads"]) == [ACTOR_HEAD]
