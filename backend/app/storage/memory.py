@@ -21,6 +21,7 @@ from app.storage.r2 import (
     ListedObject,
     ObjectHead,
     StorageError,
+    check_agency_logo_key,
     check_creator_asset_deletable,
     check_creator_asset_key,
     check_listable_prefix,
@@ -177,6 +178,12 @@ class InMemoryObjectStore:
 
     async def delete_creator_asset(self, key: str) -> None:
         check_creator_asset_deletable(key)
+        self._maybe_fail("delete")
+        self.deleted.append(key)
+        self.objects.pop(key, None)
+
+    async def delete_agency_logo(self, key: str) -> None:
+        check_agency_logo_key(key)
         self._maybe_fail("delete")
         self.deleted.append(key)
         self.objects.pop(key, None)
