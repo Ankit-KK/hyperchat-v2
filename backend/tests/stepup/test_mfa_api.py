@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from app.stepup.actions import ROUTES, UNBOUND
 from app.stepup.canonical import ACTIONS
+from tests.auth.test_secret_reads_db import measure, record
 from tests.integration import (
     DOMAIN,
     FRONT,
@@ -419,6 +420,28 @@ def test_with_the_database_enforcing_every_route_works_with_the_grant_it_asks_fo
         assert r.status_code == 201  # an ordinary invitation carries no authority: no step-up
     finally:
         set_enforcement("draft")
+
+
+def test_an_invitation_with_a_passkey_grant_holds_one_sign_in_connection(api, monkeypatch):
+    """Migration 0118 moved it to hyperchat_auth: like the owner routes in auth/test_secret_reads_db.py, one connection
+    of that role's 16 per request, and no sign-in secret read on the general role."""
+    from tests.integration import make_streamer
+    b, headers = admin_browser(api, "mfa-invite-count")
+    auth = enroll(api, b, headers, "mfa-invite-count" + DOMAIN)
+    creator = make_streamer("authtest-mfa-invite-count")
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.streamers SET user_id = NULL WHERE id = %s", (creator,))
+        app = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('A', %s, "
+                           "'+91 90000 00007') RETURNING id::text", ("mfa-invite-count-app" + DOMAIN,)).fetchone()[0]
+        conn.execute("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s",
+                     (creator, app))
+    grant = ceremony(b, headers, auth, "application.invite", f"application:{app}", {})["grant_id"]
+    rec = record(api, monkeypatch)
+    assert measure(rec, lambda: b.post(f"/api/v1/admin/applications/{app}/invite",
+                                       headers={**headers, "x-step-up-grant": grant})) == (1, 1)
+    with fixture_db() as conn:  # and it was the grant's path, not hyperchat_lifecycle's
+        assert conn.execute("SELECT claimed_anchor FROM public.stepup_grants WHERE id = %s",
+                            (grant,)).fetchone()[0] == "user_invites.insert"
 
 
 def test_revoked_passkeys_end_their_grants_and_assurance(api):

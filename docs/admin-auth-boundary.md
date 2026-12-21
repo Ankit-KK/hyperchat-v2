@@ -89,8 +89,8 @@ A sixth path was found during the assessment: **credentials prepared on an ordin
 - **The legacy password import** (`database/etl/auth_hash_import.py`) and its report run as `hyperchat_auth`; the import refuses administrators itself.
 - **0024's guards stay** as the second layer, should a right ever be granted back.
 - **Restore check:** `app.backup.restore_check` compares the column rights too, from 0118 on.
-- **Remaining:** `hyperchat_app` can read session `token_hash` values (SHA-256 of a random token, not usable as a cookie), can end or slide a live session, and can withdraw an invitation. A compromised API process still holds all its roles, as above.
-- **Deployment:** the release and the migration go out together with the services stopped; the older release still writes owners and invitations as `hyperchat_app`. Going back means the downgrade and the older release together.
+- **Remaining:** `hyperchat_app` can read session `token_hash` values (SHA-256 of a random token, not usable as a cookie), because session renewal stays on that role by the approved design. It can also end or slide a live session, and can withdraw an invitation. A compromised API process still holds all its roles, as above.
+- **Deployment:** the release and the migration go out together with the services stopped; on an 0118 database an older release fails **every signed-in request**, not only owner changes and invitations: its user read on each request asks for `failed_login_attempts` and `locked_until` (releases before #413 also `password_hash`), which `hyperchat_app` can no longer read. So `deploy/tools/check-release-head.sh` must refuse that mix before anything starts. Going back means the downgrade and the older release together: `docs/operations/sign-in-release-0118/README.md`.
 
 ## Remaining limitations and the next stage
 **Stage 2, required before production launch: an admin step-up factor verified outside the API process.**

@@ -21,8 +21,10 @@ account, issue a reset link, or simply make itself a creator's owner.
   invitation (app.admin). It never reads an OBS token's hash. The legacy password import (database/etl) also runs as it
   now, so the import ledger (0017) moves from hyperchat_app to it.
 
-hyperchat_stepup's own column grants (0025) are unchanged. The release that contains this migration is needed: the older
-one still writes owners and invitations as hyperchat_app. Downgrade restores the previous grants exactly.
+hyperchat_stepup's own column grants (0025) are unchanged. The release that contains this migration is needed: with an
+older one EVERY signed-in request fails, because its user read on each request names lockout columns that hyperchat_app
+can no longer read (and it writes owners and invitations as that role). deploy/tools/check-release-head.sh refuses that
+mix before a start. Downgrade restores the previous grants exactly.
 """
 
 import importlib.util
