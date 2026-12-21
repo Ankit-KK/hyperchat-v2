@@ -40,7 +40,7 @@ Neither a Didit webhook nor anything else activates a creator automatically. **R
 
 **The boundary is the role.** The application role (`hyperchat_app`) can't execute the function, whatever admin id it names; the actor check inside is for consistency only. A SQL injection in, or a leaked password for, the application's connection therefore can't activate, suspend or reactivate a creator directly.
 
-**Forged web sessions: closed.** The application role can no longer write a session, a password hash or a role, for administrators since migration 0024 and for everybody since 0118; only `hyperchat_auth` can. The API process itself still holds both roles. See `docs/admin-auth-boundary.md`.
+**Forged web sessions: closed.** The application role can no longer create a session or write a password hash or a role, for administrators since migration 0024 and for everybody since 0118; only `hyperchat_auth` can. It can still slide and end a live session. The API process itself still holds both roles. See `docs/admin-auth-boundary.md`.
 
 **Grace grants** (`kyc_grace_grants`):
 - **Finite:** 1 to 90 days, also enforced by a CHECK.

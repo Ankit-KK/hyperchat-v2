@@ -793,8 +793,14 @@ def test_the_runtime_role_cannot_forge_an_approval_or_erase_history(kyc):
             conn.execute("SELECT public.kyc_create_session(%s, gen_random_uuid(), %s, 1, 'sandbox')", (uid, WF))
         with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied for table users"):  # 0118
             conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
-    with fixture_db() as conn, pytest.raises(psycopg.errors.ForeignKeyViolation, match="kyc_"):
-        conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))  # KYC history keeps its user, for the owner too
+    with fixture_db() as conn:  # KYC history keeps its user, for the owner role too (its legal records do as well, so
+        # the refusal alone does not say which table refused)
+        assert {r[0] for r in conn.execute(
+            "SELECT t.relname FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid WHERE c.contype = 'f' AND "
+            "c.confrelid = 'public.users'::regclass AND c.confdeltype = 'r' AND c.conrelid IN "
+            "('public.kyc_sessions'::regclass, 'public.kyc_events'::regclass)")} == {"kyc_sessions", "kyc_events"}
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
     assert not approved(uid) and session_row(sid)[0] == "Not Started"
     # The genuine path still works, and a captured delivery replayed through the function is a duplicate.
     genuine = envelope(session_id=sid, vendor=uid, status="Approved", created_at=t, decision=approved_decision(sid))
