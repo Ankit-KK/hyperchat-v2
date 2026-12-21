@@ -1453,6 +1453,7 @@ _W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustm
 _BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",
                  "ledger_payout_batch_events", "ledger_payout_manifests")  # 0090
 _EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")  # 0097
+_RESERVE_TABLES = ("ledger_platform_reserve_limits", "ledger_platform_reserve_movements")  # 0101
 _PAYOUT_EXPORT_PINS = {  # md5(prosrc), read on PG17 (CI is PG17 only); the replaced 0090 functions (every payout action
     # now takes the payout lock through ledger_payout_lock; the close applies 0084's blocks, LB-0090), the W4 check, the
     # export, and the L2 fence's lock helper and trigger function; reject is owner-only (owner decision 12-13)
@@ -2626,6 +2627,147 @@ HEAD_DELTAS = {
         roles={"hyperchat_settle": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_settle"}),
     ),
+    "0100": no_payment_delta("two of 0093's read-only admin readers re-rendered (same signatures and ACL, EXECUTE "
+                             "hyperchat_app only): ledger_admin_summary names the batch close's own exclusion (0097's "
+                             "text) and 0084's gate per provider, and both readers take 0098's settlement record as the "
+                             "settled marker; no table, grant, trigger or role changes and no write"),
+    "0101": _delta(
+        "platform reserve records (row 7.8, 0101 on 0100; owner decision A8 C 2026-12-13): RECORDS ONLY. Two append-only "
+        "owner-owned tables (0067's ledger_entries_append_only, the owner too; hyperchat_readonly SELECT only; the "
+        "verifier reads none of their rows) and three functions only the owner may execute (set the limits, record a "
+        "movement, read the position; none is SECURITY DEFINER). The limits ship empty, so every movement is refused. "
+        "No payout, creator or agency figure reads them and no existing object is replaced.",
+        functions={"ledger_platform_reserve_limits_set": _fn(
+                       "p_min_balance_inr_paise bigint, p_max_balance_inr_paise bigint, p_max_movement_inr_paise bigint, "
+                       "p_effective_from timestamp with time zone, p_reason text", "bigint", "plpgsql", _SPT_ONLY),
+                   "ledger_platform_reserve_record": _fn(
+                       "p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, "
+                       "p_evidence_sha256 text, p_approval_ref text", "record", "plpgsql", _SPT_ONLY),
+                   "ledger_platform_reserve_position": _fn("p_as_of timestamp with time zone", "record", "plpgsql",
+                                                           _SPT_ONLY, volatile="s")},
+        pins={"ledger_platform_reserve_limits_set": "937ea2679b00142f5c3f81d0cd4fbafe",  # md5(prosrc), PostgreSQL 17
+              "ledger_platform_reserve_record": "5cb2a6c2fd85cb789de50065ea160eee",
+              "ledger_platform_reserve_position": "63ad862d9bdf8e0d19db2308cb55b303"},
+        triggers={(t, f"{t}_append_only{suffix}"): ("ledger_entries_append_only", "BEFORE", level, frozenset(events))
+                  for t in _RESERVE_TABLES
+                  for suffix, level, events in (("", "ROW", ("UPDATE", "DELETE")), ("_truncate", "STATEMENT", ("TRUNCATE",)))},
+        fn_acls={"ledger_platform_reserve_limits_set": frozenset(), "ledger_platform_reserve_record": frozenset(),
+                 "ledger_platform_reserve_position": frozenset()},
+        relations={t: {"data": False} for t in _RESERVE_TABLES},
+        table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _RESERVE_TABLES},
+        runtime_rights={t: frozenset() for t in _RESERVE_TABLES},
+    ),
+    "0102": _delta(
+        "creator fee hardening (row 7.12, 0102 on 0101; assigned by the owner 2026-12-15): ledger_creator_rate_set is "
+        "re-rendered (same signature, definer and hyperchat_app-only ACL) and refuses a change without the acting "
+        "administrator's own step-up grant in draft enforcement too, or with a start more than 366 days ahead; "
+        "ledger_admin_creator_rates is a new read-only definer (an active admin only, EXECUTE hyperchat_app) over one "
+        "creator's rate history. No table, table grant, trigger, role, rate row, ledger entry or rule changes.",
+        functions={"ledger_admin_creator_rates": _fn("p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer",
+                                                     "record", "plpgsql", _SPT_ONLY, volatile="s")},
+        pins={"ledger_creator_rate_set": "4d0503bef56c52b49c6e4bfa7c0ad03a",  # re-pinned; md5(prosrc), PostgreSQL 17
+              "ledger_admin_creator_rates": "b9201d5e36aafb4af0e77935223eb936"},
+        definers=frozenset({"ledger_admin_creator_rates"}),
+        fn_acls={"ledger_admin_creator_rates": frozenset({"hyperchat_app"})},
+    ),
+    "0103": no_payment_delta("Partner Program international agency support (Partner item 14; fail-closed, no country "
+                             "enabled): agency_currency_precision (seeded) and agency_payout_countries (new tables, "
+                             "not TRIGGER_RELS; append-only via 0067's ledger_entries_append_only, unchanged), a "
+                             "known-currency trigger on agency_invoice_thresholds and agency_invoices, and the "
+                             "agency_payout_availability reader. No payment object, role or grant on one changes"),
+    "0104": no_payment_delta("Partner Program G7 (fail-closed): agency_payee_verifications becomes a masked, "
+                             "append-only verify / revoke event log with its definer; agency_affiliations gains "
+                             "'active' (a guard trigger) and its activation definer (0082's case step and verdict); "
+                             "agency_invoice_decide (0080's body), agency_payout_availability and 0080's "
+                             "agency_affiliation_was_active re-created; two step-up actions. No payment object, role or grant on one changes"),
+    "0105": no_payment_delta("Partner Program G2 (fail-closed): agency_finance_switches (owner-only, append-only), a "
+                             "funds-control evidence seam returning NULL, and the agency commission eligibility writer "
+                             "and its pending walker (EXECUTE hyperchat_ledger_poster on the walker only). Reads the ledger and PAY-15; writes only "
+                             "agency_commission_eligibility. No payment object, role or grant on one changes"),
+    "0106": no_payment_delta("Partner Program item 12 (fail-closed, records only): agency_invoices gains 'paid' (0077's "
+                             "guard re-rendered: approved -> paid only with a live payment record, paid -> approved only "
+                             "by a void), agency_invoice_payments and agency_invoice_payment_voids (append-only), a "
+                             "derived reference-claim table with its triggers, the record, correct and void definers "
+                             "for hyperchat_app, agency_invoice_balance re-created from 0080 "
+                             "with paid_minor, and agency_invoices_payable for the poster role. Agency records only: no "
+                             "PAY-15 payment object, role or grant on one changes"),
+    "0107": _delta(
+        "ALERT-1 alert delivery reliability (owner 2026-12-15): the Discord channel carries a delivery fault, never the "
+        "alert. system_alert_delivery_status is the one rule for where an alert stands and alert_next_attempt_at the one "
+        "time of the next try (both also read by the admin list); system_alert_channel_wait keeps Discord's own wait. "
+        "The one-row alert_delivery_state (owner only); system_alert_claim and _delivered replaced (same "
+        "signatures and ACL, the claim now plpgsql); a batch claim and its result for NON-critical summaries and the "
+        "outage notice (EXECUTE hyperchat_alertdelivery); the owner-only channel result and acknowledgement; counts "
+        "for the admin banner (app, readonly). system_alert_rearm and payment_launch_readiness are re-rendered: "
+        "readiness ignores only an acknowledged alert and returns how many there are. No payment, evidence, refund or "
+        "hold object is written.",
+        functions={"system_alert_claim": _fn("p_max integer, p_base_seconds double precision", "jsonb", "plpgsql",
+                                             _SPT_ONLY),
+                   "system_alert_delivery_status": _fn("p_notified_at timestamp with time zone, p_context jsonb", "text",
+                                                       "sql", _SPT_ONLY, volatile="i"),
+                   "alert_next_attempt_at": _fn("", "timestamp with time zone", "sql", _SPT_ONLY, volatile="s"),
+                   "system_alert_channel_wait": _fn("p_seconds double precision", "void", "sql", _SPT_ONLY),
+                   "alert_channel_result": _fn("p_ok boolean, p_reason text", "void", "plpgsql", _SPT_ONLY),
+                   "system_alert_claim_batch": _fn("", "jsonb", "plpgsql", _SPT_ONLY),
+                   "system_alert_batch_delivered": _fn("p_ids uuid[], p_outcome text, p_reason text", "text", "plpgsql",
+                                                       _SPT_ONLY),
+                   "system_alert_acknowledge": _fn("p_alert uuid, p_operator text, p_reason text", "uuid", "plpgsql",
+                                                   _SPT_ONLY),
+                   "alert_delivery_health": _fn("", "jsonb", "sql", _SPT_ONLY, volatile="s")},
+        pins={"alert_channel_result": "eb12e8f4556e97b5c8127f83e0bde4f2",  # md5(prosrc), PostgreSQL 17
+              "alert_delivery_health": "9f1488bb5f0db792c473663364b66178",
+              "alert_next_attempt_at": "62eea038c50cd1b0ff77e3e1b0bd12b3",
+              "payment_launch_readiness": "3a82ba51710a7e3f946229ecaf405cb6",
+              "system_alert_acknowledge": "27c73dc3c9820eb400af99f4a9b5a14c",
+              "system_alert_batch_delivered": "2b736dbc1b1b2afdc222e482da5a2f1e",
+              "system_alert_channel_wait": "01b1972307bf8d317428f0521597b97b",
+              "system_alert_claim": "ce8cc6054b183c7992b48a85bf6f9b55",
+              "system_alert_claim_batch": "444b9e8525332cd4e5773c13fe71ad87",
+              "system_alert_delivered": "3f4ccc40bbc69cbee2b9e26c814f7337",
+              "system_alert_delivery_status": "0dac4ee63f7b221ac607b0f924bdf15f",
+              "system_alert_rearm": "a4d5a79fd83df63e48204ec9c3c1ec03"},
+        definers=frozenset({"system_alert_claim_batch", "system_alert_batch_delivered", "alert_delivery_health",
+                            "alert_next_attempt_at", "system_alert_channel_wait"}),
+        fn_acls={"system_alert_delivery_status": frozenset({"hyperchat_app", "hyperchat_readonly"}),
+                 "alert_next_attempt_at": frozenset({"hyperchat_app", "hyperchat_readonly"}),
+                 "system_alert_channel_wait": frozenset({"hyperchat_alertdelivery"}),
+                 "system_alert_claim": frozenset({"hyperchat_alertdelivery"}),  # as 0054 left them, granted again
+                 "system_alert_delivered": frozenset({"hyperchat_alertdelivery"}),
+                 "alert_channel_result": frozenset(), "system_alert_acknowledge": frozenset(),
+                 "system_alert_claim_batch": frozenset({"hyperchat_alertdelivery"}),
+                 "system_alert_batch_delivered": frozenset({"hyperchat_alertdelivery"}),
+                 "alert_delivery_health": frozenset({"hyperchat_app", "hyperchat_readonly"})},
+        relations={"alert_delivery_state": {"data": False}},
+        table_acls={"alert_delivery_state": OWNER_ONLY},
+        runtime_rights={"alert_delivery_state": frozenset()},
+    ),
+    "0108": no_payment_delta("OBS-2 agency classification (owner 2026-12-15): agencies.classification (unset, real or "
+                             "test; public statistics only), its append-only history (not TRIGGER_RELS) and the app "
+                             "definer agency_classify; the step-up action CHECK widened; no existing definer redrawn, "
+                             "no commission, invoice, hold, payout, ledger or payment object changed"),
+    "0109": no_payment_delta("GP-07 creator gateway preference: a nullable streamers.preferred_gateway column with a "
+                             "CHECK (razorpay | stripe), written by the dashboard settings and read only to rank the "
+                             "payment options. No function, trigger, role or grant changes"),
+    "0110": no_payment_delta("Q-65 creator classification (owner 2026-12-15): the append-only history (not TRIGGER_RELS) "
+                             "whose newest row marks a creator real or test for the public statistics only, and the app "
+                             "definer creator_classify; the step-up action CHECK widened; no existing definer redrawn, "
+                             "no checkout, fee, commission, payout, ledger or payment object changed"),
+    "0111": _delta(
+        "payable balance read (gate P-9 item 5, Q-72; reserved by the owner 2026-12-15): hyperchat_readonly gains "
+        "EXECUTE on ledger_payout_figures (0075) and the rounding rule it calls, ledger_rule_tds (0067). Both run with "
+        "the caller's rights and cannot write. No body, owner, setting, table right, role or other function changes.",
+        fn_acls={n: frozenset({"hyperchat_readonly"}) for n in ("ledger_payout_figures", "ledger_rule_tds")},
+    ),
+    "0112": no_payment_delta("stored transactional emails (Q-74, owner 2026-12-15): email_deliveries and "
+                             "email_delivery_state (new tables, not TRIGGER_RELS), the app definers "
+                             "email_delivery_collect, _claim, _settle and _request_receipt and the owner's "
+                             "email_delivery_restart (not pinned); they read creators, accounts and agency "
+                             "applications, and no payment, commission, payout or ledger object"),
+    "0113": no_payment_delta("administrators' commission releases (Q-73, owner 2026-12-15): agency_commission_releases "
+                             "(new table, not TRIGGER_RELS) and the app definers agency_commission_releasable and "
+                             "agency_commission_release (not pinned); they read the accruals and the payout block rows "
+                             "and write 0080's lift records, this table and one operator alert per release, no payment, "
+                             "payout or ledger object"),
     "0114": _delta(
         "the admin account history (Q-75, Q-80, Q-87, owner 2026-12-15): admin_closed_history reads times, action codes "
         "and administrators of closed payment and ledger tables. It belongs to hyperchat_history (NOLOGIN NOINHERIT), "

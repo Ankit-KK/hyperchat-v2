@@ -27,6 +27,7 @@ SAMPLE = {
     "count": 2, "batch_id": 7, "delivery": 1, "rows": 120, "sha256": SHA, "payment_id": "pay_TEST1", "imported": False,
     "action": "invalidate", "decision": "same_person", "provider": "razorpay", "result": "exported",
     "agency_redemption": "needs_admin_review",
+    "donation_id": UUID, "card_country": "US", "routed_country": "GB",  # P-2 (0109): the card-country review signal
 }
 # What each event named in the re-apply table must carry for the operator to repeat the change.
 RECOVERY = {
@@ -35,18 +36,26 @@ RECOVERY = {
     "password_reset_completed": {"user_id"},
     "partner_key_revoked": {"partner_slug"},
     "invite_revoked": {"invite_id"},
+    "agency_commission_released": {"agency_id", "count"},
     "agency_affiliation_resolved": {"affiliation_id", "reason"},
     "agency_affiliation_terminated": {"affiliation_id", "reason"},
     "agency_closed": {"agency_id", "reason"},
     "agency_suspended": {"agency_id", "reason"},
+    "agency_classified": {"agency_id", "reason"},
     "agency_invoice_decided": {"invoice_id", "action"},
+    "agency_invoice_paid": {"invoice_id"},
+    "agency_invoice_payment_voided": {"invoice_id"},
+    "agency_invoice_payment_corrected": {"invoice_id"},
     "agency_invoice_threshold_set": {"agency_id", "threshold_id"},
+    "agency_verification_revoked": {"agency_id"},
     "payout_batch_rejected": {"batch_id"},
     "ledger_settlement_imported": {"provider", "sha256", "rows", "batch_id"},
+    "ledger_creator_fee_rate_set": {"streamer_id", "user_id"},
     "payout_export_delivered": {"batch_id", "sha256", "result", "delivery"},
     "moderator_removed": {"streamer_id"},
     "creator_owner_transferred": {"streamer_id", "previous_user_id", "target_user_id"},
     "creator_status_changed": {"streamer_id", "reason", "status"},
+    "creator_classified": {"streamer_id", "reason"},
 }
 
 

@@ -3,7 +3,7 @@ with the administrator, "who" outlives a deleted account, and the closed history
 Draft: deployment needs its own go.
 
 Revision ID: 0114
-Revises: 0113  (TEMPORARY down_revision 0099: 0100-0113 are not on main yet; the real parent is set once, at its turn)
+Revises: 0113
 
 * admin_account_events: append-only, one row per account change. Ids, codes, counts and times only; the old and new value
   only of the role and the active status. The actor has no foreign key: the record outlives the account. Its first row,
@@ -36,7 +36,7 @@ import re
 from alembic import op
 
 revision = "0114"
-down_revision = "0099"  # TEMPORARY: 0113 at its turn (see above)
+down_revision = "0113"
 branch_labels = None
 depends_on = None
 

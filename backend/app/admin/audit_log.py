@@ -40,6 +40,9 @@ _ARMS = (
     _arm("creators", "creator_status_events", action="t.action", subject="'creator'", subject_id="t.streamer_id",
          actor_id="t.actor_user_id", actor=f"WHEN {_AUTO_ACTIVATED} THEN 'automatic'", before="t.from_status",
          after="t.to_status", note=f"(t.reason IS NOT NULL AND NOT {_AUTO_ACTIVATED})"),
+    _arm("creators", "creator_classification_events", action="'creator_classified'", subject="'creator'",  # 0110
+         subject_id="t.streamer_id", actor_id="t.actor_user_id", before="t.previous", after="t.classification",
+         note="t.reason IS NOT NULL"),
     _arm("creators", "streamer_name_changes", action="'name_changed'", subject="'creator'", subject_id="t.streamer_id",
          actor_id="t.actor_user_id", where="t.actor_via = 'admin'"),  # never the names
     # 0038 writes the note 'auto' on an automatic invitation; 0078 refuses an agency invitation by itself
@@ -65,6 +68,9 @@ _ARMS = (
     _arm("agencies", "agency_status_events", action="'agency_' || t.action", subject="'agency'",
          subject_id="t.agency_id", actor_id="t.actor_user_id", agency="t.agency_id", before="t.previous_status",
          note=_HAS_NOTE),
+    _arm("agencies", "agency_classification_events", action="'agency_classified'", subject="'agency'",  # 0108
+         subject_id="t.agency_id", actor_id="t.actor_user_id", agency="t.agency_id", before="t.previous",
+         after="t.classification", note="t.reason IS NOT NULL"),
     _arm("agencies", "agency_owner_invites", action="'owner_invited'", subject="'agency'", subject_id="t.agency_id",
          actor_id="t.invited_by", agency="t.agency_id"),  # never the address
     _arm("agencies", "agency_affiliation_events", action="'affiliation_' || t.action", subject="'affiliation'",
@@ -88,7 +94,9 @@ _ARMS = (
     _arm("agencies", "agency_commission_loss_approvals", action="'commission_loss_approved'", subject="'affiliation'",
          subject_id="t.affiliation_id", agency="f.agency_id", actor=_OPERATOR, note=_HAS_NOTE, join=_AFFILIATION),
     _arm("agencies", "agency_commission_hold_lifts", action="'commission_hold_lifted'", subject="'agency'",
-         subject_id="t.agency_id", agency="t.agency_id", actor=_OPERATOR, note=_HAS_NOTE),
+         subject_id="t.agency_id", agency="t.agency_id", actor=_OPERATOR, note=_HAS_NOTE,
+         actor_id="r.actor_user_id",  # an administrator's release (0113); without its row, the owner's
+         join="LEFT JOIN public.agency_commission_releases r ON r.lift_id = t.id"),
     _arm("agencies", "agency_margin_cost_inputs", action="'margin_cost_recorded'", subject="'platform'",
          subject_id="NULL::uuid", actor=_OPERATOR, note="t.evidence IS NOT NULL"),
     _arm("payments", "payment_accounting_events", action="'accounting_changed'", subject="'platform'",

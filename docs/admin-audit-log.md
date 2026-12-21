@@ -18,11 +18,11 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 
 | Area | Tables |
 |---|---|
-| `creators` | `creator_status_events` (`onboarding_activations` only marks the automatic ones); `streamer_name_changes`, only those by an administrator, without the names |
+| `creators` | `creator_status_events` (`onboarding_activations` only marks the automatic ones), `creator_classification_events`; `streamer_name_changes`, only those by an administrator, without the names |
 | `applications` | `application_events` |
 | `kyc` | `kyc_enforcement_events`; `kyc_events`, only administrator refreshes; `kyc_payout_holds`, only those an administrator cleared; `kyc_account_events`, without the provider account |
 | `moderation` | `moderation_actions` |
-| `agencies` | `agency_application_events`, `agency_status_events`, `agency_affiliation_events`, `agency_invoice_events`, `agency_invoice_thresholds`, `agency_commission_rates`, `agency_for_cause_holds`, `agency_for_cause_decisions`, `agency_commission_loss_approvals`, `agency_commission_hold_lifts`, `agency_margin_cost_inputs`, `agency_owner_invites` (who invited, never the address) |
+| `agencies` | `agency_application_events`, `agency_status_events`, `agency_classification_events`, `agency_affiliation_events`, `agency_invoice_events`, `agency_invoice_thresholds`, `agency_commission_rates`, `agency_for_cause_holds`, `agency_for_cause_decisions`, `agency_commission_loss_approvals`, `agency_commission_hold_lifts`, `agency_margin_cost_inputs`, `agency_owner_invites` (who invited, never the address) |
 | `payments` | `payment_accounting_events`; `system_alerts`, only resolved captures |
 | `accounts` | `admin_account_events` (migration 0114); `user_invites`: who sent an invitation and for which role, never the address. An application's invitation is under `applications` |
 | `operations` | closed tables, through `admin_closed_history()`: refund confirmations, settlement imports, receipts and sync requests, payout rules, creator fee changes, payment recovery, payment security, evidence and Stripe findings, identity match decisions, the auto-activation switch, passkey approvals, withdrawals, recoveries and enforcement |
