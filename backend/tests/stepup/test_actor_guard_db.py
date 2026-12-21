@@ -4,13 +4,19 @@ column that records an administrator fails them until it is guarded or explained
 
 import re
 import threading
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from tests.agency.test_agency_commission_rates_db import affiliation, ceiling
+from tests.agency.test_agency_invoicing_db import store  # noqa: F401
+from tests.agency.test_agency_payments_db import _forget_switches, payments_switch  # noqa: F401
+from tests.agency.test_agency_payments_db import approved as approved_invoice
+from tests.agency.test_agency_payout_countries_db import _forget_countries, country, relocate  # noqa: F401
 from tests.agency.test_agency_portal_db import portal  # noqa: F401
+from tests.agency.test_agency_verification_db import EVIDENCE, FIELDS, D, fingerprint, identity, onboarded  # noqa: F401
 from tests.integration import DOMAIN, db, fixture_db, make_streamer, make_user, requires_db, update_streamer
 from tests.stepup.test_mfa_api import ceremony, enroll
 from tests.stepup.test_sec_a_f_db import GRANT, A, api, browser, rejected_application, review_status  # noqa: F401
@@ -28,15 +34,18 @@ GUARDED = {
     "creator_status_events.actor_user_id", "kyc_events.actor_user_id", "kyc_enforcement_events.actor_user_id",
     "kyc_payout_holds.cleared_by", "agency_application_events.actor_user_id", "agency_owner_invites.invited_by",
     "agency_affiliation_events.actor_user_id", "agency_status_events.actor_user_id", "agency_commission_rates.set_by",
-    "agency_invoice_thresholds.set_by", "agency_invoice_events.actor_user_id",
+    "agency_invoice_thresholds.set_by", "agency_invoice_events.actor_user_id", "agency_payee_verifications.verified_by",
 }
 # Columns that name an account and have no guard, each with the reason.
 WITH_EVENT = "a definer function writes it together with the guarded event of the same call; no runtime role may"
 FROM_GRANT = "its only writer takes the administrator from the claimed grant"
+COMPARED = "its only writer compares the administrator with the claimed grant"
 NOT_ADMIN = "a creator, moderator or agency account, not an administrator's passkey action"
 COLUMNS = {
     "agencies.created_by": WITH_EVENT, "agency_applications.reviewed_by": WITH_EVENT,
     "agency_affiliations.decided_by": WITH_EVENT, "agency_affiliations.terminated_by": WITH_EVENT,
+    "agency_affiliations.activated_by": WITH_EVENT, "agency_invoice_payments.recorded_by": WITH_EVENT,
+    "agency_invoice_payment_voids.voided_by": WITH_EVENT,
     "agency_invoices.decided_by": WITH_EVENT, "kyc_grace_grants.revoked_by": WITH_EVENT,
     "kyc_restrictions.created_by": WITH_EVENT, "kyc_restrictions.lifted_by": "nothing writes it yet",
     "kyc_identity_match_resolutions.reviewer_user_id": FROM_GRANT,
@@ -45,9 +54,12 @@ COLUMNS = {
     "ledger_payout_batch_events.actor_user_id": FROM_GRANT, "ledger_payout_manifests.actor_user_id": FROM_GRANT,
     "ledger_payout_exports.actor_user_id": FROM_GRANT, "ledger_payout_export_deliveries.actor_user_id": FROM_GRANT,
     "ledger_settlement_batches.imported_by": FROM_GRANT, "ledger_settlement_sync_requests.requested_by": FROM_GRANT,
-    "ledger_creator_rates.actor_user_id": "0102 compares the administrator with the claimed grant",
+    "agency_commission_releases.actor_user_id": FROM_GRANT,
+    "admin_account_events.actor_user_id": "its writer takes the claimed grant's administrator, or without a grant the "
+                                          "live session's (then marked 'session', not 'passkey')",
+    "ledger_creator_rates.actor_user_id": COMPARED, "agency_classification_events.actor_user_id": COMPARED,
+    "creator_classification_events.actor_user_id": COMPARED,
     "ledger_adjustments.actor_user_id": "owner-run, no runtime role may execute its writer",
-    "agency_payee_verifications.verified_by": "no writer yet, no runtime role may write it",
     "payment_refund_confirmations.actor_user_id": "confirming a refund needs no passkey today (open owner question)",
     "stepup_actor_records.actor_user_id": "the proof itself",
     "streamer_name_changes.actor_user_id": "no passkey action: the creator or an administrator renames",
@@ -68,6 +80,12 @@ FUNCTIONS = {
     "agency_suspend": "agency_status_events", "agency_reinstate": "agency_status_events",
     "agency_commission_rate_set": "agency_commission_rates", "agency_invoice_decide": "agency_invoice_events",
     "agency_invoice_threshold_set": "agency_invoice_thresholds",
+    "agency_verification_record": "agency_payee_verifications",
+    "agency_affiliation_activate": "agency_affiliation_events",
+    "agency_invoice_payment_write": "agency_invoice_events",
+    "agency_invoice_payment_record": "agency_invoice_payment_write",
+    "agency_invoice_payment_correct": "agency_invoice_payment_write",
+    "agency_invoice_payment_void": "agency_invoice_events",
     "kyc_change_creator_status": "creator_status_events", "kyc_clear_payout_hold": "kyc_payout_holds",
     "kyc_record_provider_status": "kyc_events", "kyc_apply_refresh": "kyc_record_provider_status",
     "kyc_enforcement_log": "kyc_enforcement_events", "kyc_restrict_creator": "kyc_enforcement_log",
@@ -75,12 +93,13 @@ FUNCTIONS = {
     "ledger_payout_batch_approve": GRANT_USER, "ledger_payout_batch_reject": GRANT_USER,
     "ledger_payout_manifest_build": GRANT_USER, "ledger_payout_export_batch": GRANT_USER,
     "ledger_settlement_import": GRANT_USER, "ledger_settlement_sync_request": GRANT_USER,
-    "kyc_identity_match_resolve": GRANT_USER,
+    "kyc_identity_match_resolve": GRANT_USER, "agency_classify": GRANT_USER, "creator_classify": GRANT_USER,
+    "agency_commission_release": GRANT_USER,
 }
 UNGUARDED_FUNCTIONS = {
     "agency_owner_invite_withdraw": "records no name: withdraws only the administrator's own invitation",
     "ledger_admin_entries": "reads only", "ledger_admin_fx": "reads only", "ledger_admin_summary": "reads only",
-    "ledger_settlement_preview": "reads only",
+    "ledger_settlement_preview": "reads only", "ledger_admin_creator_rates": "reads only",
     "ledger_creator_rate_set": COLUMNS["ledger_creator_rates.actor_user_id"],
     "ledger_shadow_adjustment_record": COLUMNS["ledger_adjustments.actor_user_id"],
     "payment_refund_confirm": COLUMNS["payment_refund_confirmations.actor_user_id"],
@@ -168,7 +187,7 @@ def test_no_runtime_role_writes_a_record_or_calls_the_guard_and_the_history_is_a
 
 # ── every function, called directly with its own valid grant ─────────────────────
 
-def test_a_grant_of_one_administrator_never_records_another(portal, mode):  # noqa: F811
+def test_a_grant_of_one_administrator_never_records_another(portal, store, identity, mode):  # noqa: F811
     """For each function: A's grant for exactly this operation, B (also an active administrator) as the recorded name.
     Refused, nothing written, A's grant unspent; the same call with A's name then succeeds and is recorded as proven."""
     b = other_admin("actor-b")
@@ -207,6 +226,12 @@ def test_a_grant_of_one_administrator_never_records_another(portal, mode):  # no
     check("agency.invoice_threshold.set", f"agency:{agency}", {"currency": "INR", "minimum_minor": 100},
           "SELECT * FROM public.agency_invoice_threshold_set(%s, %s, 'INR', 100, 'x')", lambda who: (agency, who),
           "agency_invoice_thresholds")
+    relocate(agency, "XY")
+    country("XY", True)
+    verification = "SELECT * FROM public.agency_verification_record(%s, %s, %s, %s, %s, 'x')"
+    for action, fields in (("verify", FIELDS), ("revoke", {})):
+        check("agency.verification.record", f"agency:{agency}", {"action": action}, verification,
+              lambda who, a=action, f=fields: (agency, who, a, Jsonb(f), Jsonb(EVIDENCE)), "agency_payee_verifications")
     check("agency.suspend", f"agency:{agency}", {"cause": "admin_decision"},
           "SELECT public.agency_suspend(%s, %s, 'admin_decision', 'x')", lambda who: (agency, who),
           "agency_status_events")
@@ -221,6 +246,10 @@ def test_a_grant_of_one_administrator_never_records_another(portal, mode):  # no
     set_enforcement("draft")  # the partner fixture's own administrators have no passkey
     aff, _ = affiliation(portal, "actor-aff")
     ceiling(300)
+    joining, creator, _ = onboarded(portal, "actor-act")
+    fingerprint(creator, D)
+    owed = approved_invoice(portal, "actor-pay", "XZ")[3]
+    payments_switch(True)
     set_enforcement(state)
     with fixture_db() as conn:
         partner, account = conn.execute(
@@ -247,6 +276,20 @@ def test_a_grant_of_one_administrator_never_records_another(portal, mode):  # no
     check("agency.affiliation.terminate", f"agency-affiliation:{aff}", {"cause": "admin_decision"},
           "SELECT public.agency_affiliation_terminate(%s, %s, 'admin_decision', 'x')", lambda who: (aff, who),
           "agency_affiliation_events")
+
+    check("agency.affiliation.activate", f"agency-affiliation:{joining}", {"action": "activate"},
+          "SELECT * FROM public.agency_affiliation_activate(%s, %s)", lambda who: (joining, who),
+          "agency_affiliation_events")
+    target, paid = f"agency-invoice:{owed}", {"method": "bank_transfer", "reference": "ACTOR-UTR-1"}
+    payment = check("agency.invoice.pay", target, paid,
+                    "SELECT * FROM public.agency_invoice_payment_record(%s, %s, %s, 'bank_transfer', 'ACTOR-UTR-1', NULL, "
+                    "NULL)", lambda who: (owed, who, date.today()), "agency_invoice_events")[1]
+    check("agency.invoice.payment.void", target, {"action": "void"},
+          "SELECT * FROM public.agency_invoice_payment_void(%s, %s, 'x')", lambda who: (owed, who),
+          "agency_invoice_events")
+    check("agency.invoice.payment.correct", target, {**paid, "corrects": str(payment)},
+          "SELECT * FROM public.agency_invoice_payment_correct(%s, %s, %s, %s, 'bank_transfer', 'ACTOR-UTR-1', 'x', NULL, "
+          "NULL)", lambda who: (owed, who, payment, date.today()), "agency_invoice_events")
 
     user = make_user("actor-hold" + DOMAIN)
     with fixture_db() as conn:

@@ -20,8 +20,9 @@ Only a grant spent by THIS transaction counts: its transaction id and its time (
 database starts with a lower transaction counter, so an old grant's id alone could come round again.
 
 Not guarded here, because they already take or check the administrator of the grant: payout batches, exports and
-manifests (0090, 0097), settlement imports and sync requests (0094, 0099), identity match decisions (0082) and, from
-0102, the creator fee. backend/tests/stepup/test_actor_guard_db.py keeps the whole list: it fails for a new function or
+manifests (0090, 0097), settlement imports and sync requests (0094, 0099), identity match decisions (0082), the creator
+fee (0102), agency and creator classification (0108, 0110), commission releases (0113) and the account history (0114).
+backend/tests/stepup/test_actor_guard_db.py keeps the whole list: it fails for a new function or
 column that records an administrator and is neither guarded nor explained there.
 
 Downgrade refuses (changing nothing) while a proven name is recorded.
@@ -55,7 +56,7 @@ GUARDED = (
     ("agency_application_events", "actor_user_id"), ("agency_owner_invites", "invited_by"),
     ("agency_affiliation_events", "actor_user_id"), ("agency_status_events", "actor_user_id"),
     ("agency_commission_rates", "set_by"), ("agency_invoice_thresholds", "set_by"),
-    ("agency_invoice_events", "actor_user_id"),
+    ("agency_invoice_events", "actor_user_id"), ("agency_payee_verifications", "verified_by"),
 )
 
 TABLE_SQL = f"""

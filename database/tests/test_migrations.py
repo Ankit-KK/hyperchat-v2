@@ -8565,7 +8565,7 @@ def test_0117_round_trip_and_the_downgrade_refuses_while_a_proven_name_is_record
             ids = (uid, app)
             old = conn.execute(event, (app, uid)).fetchone()[0]
         command.upgrade(cfg, "0117")
-        assert _actor_guard() == (True, 14, 1)
+        assert _actor_guard() == (True, 15, 1)
         with _owner() as conn:
             new = conn.execute(event, (app, uid)).fetchone()[0]
             assert conn.execute("SELECT source_id, grant_id FROM public.stepup_actor_records WHERE source_id IN (%s, %s)",
@@ -8574,7 +8574,7 @@ def test_0117_round_trip_and_the_downgrade_refuses_while_a_proven_name_is_record
                          "VALUES ('migtest0117', 'x', %s, gen_random_uuid())", (uid,))
         with pytest.raises(Exception, match="downgrade of 0117 refused"):
             command.downgrade(cfg, base)
-        assert _version() == "0117" and _actor_guard() == (True, 14, 1)
+        assert _version() == "0117" and _actor_guard() == (True, 15, 1)
         with _owner() as conn, conn.transaction():
             conn.execute("ALTER TABLE public.stepup_actor_records DISABLE TRIGGER USER")
             conn.execute("DELETE FROM public.stepup_actor_records WHERE source_table = 'migtest0117'")
