@@ -2510,3 +2510,37 @@ def test_the_sign_in_data_head_moves_no_payment_expectation():
         FIXTURE_SIGN_IN["behaviour_heads"][SIGN_IN_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(SIGN_IN_HEAD) - 1]))
     assert found(at(SIGN_IN_HEAD), SIGN_IN_HEAD) == []
+
+
+FINAL_SHARES_HEAD = "0122"  # Q-10: both shares at the evidenced final rate
+FIXTURE_FINAL_SHARES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{FINAL_SHARES_HEAD}.json"))
+                                  .read_text(encoding="utf-8"))
+FINAL_SHARES_FNS = {"ledger_fx_shares_settle", "ledger_fx_shares_settle_pending"}
+FINAL_SHARES_REPLACED = {"ledger_post_donation", "ledger_post_stripe_donation", "ledger_reversal_state",
+                         "agency_commission_post", "ledger_fx_settle", "ledger_payout_figures",
+                         "ledger_payout_batch_close"}
+
+
+def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_bodies_it_replaces():
+    """Head 0122: two owner-only definers, two append-only fenced tables (readonly SELECT, no runtime right) and seven
+    replaced bodies; every signature, ACL and role is the preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(FINAL_SHARES_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(FINAL_SHARES_HEAD))
+    assert list(FIXTURE_FINAL_SHARES["heads"]) == [FINAL_SHARES_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_FINAL_SHARES["heads"][FINAL_SHARES_HEAD]
+    assert snap == FIXTURE_FINAL_SHARES["snapshots"][FIXTURE_FINAL_SHARES["heads"][FINAL_SHARES_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, FINAL_SHARES_HEAD) == FIXTURE_FINAL_SHARES["behaviours"][
+        FIXTURE_FINAL_SHARES["behaviour_heads"][FINAL_SHARES_HEAD]]
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == (
+        FINAL_SHARES_FNS | FINAL_SHARES_REPLACED)
+    assert set(snap["definers"]) - set(before["definers"]) == FINAL_SHARES_FNS
+    tables = ("ledger_fx_share_settlements", "ledger_fx_settlement_conflicts")
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        f"{t}.{t}_{s}" for t in tables for s in ("append_only", "append_only_truncate", "payout_fence")}
+    assert all(snap["runtime_rights"][t] == [] for t in tables)
+    assert all(snap["fn_acls"][n] == [] for n in FINAL_SHARES_FNS)
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in FINAL_SHARES_FNS} == before[k], k
+    assert snap["roles"] == before["roles"]
+    assert found(at(FINAL_SHARES_HEAD), FINAL_SHARES_HEAD) == []

@@ -49,7 +49,8 @@ settlement line at all, and the donations still in `ledger_fx_unsettled` with no
 
 **Evidence is not an adjustment.** The settlement FX adjustment (`fx_settlement_adjustment`, signed INR) is ledger item 6;
 its `source_version` will be the positive `ledger_settlements.id` (0083's CHECK and 0067's unique key already expect that).
-Until it is posted, a Stripe donation stays in `ledger_fx_unsettled` and its payout stays blocked.
+Until it is posted, a Stripe donation stays in `ledger_fx_unsettled`. The payout of any foreign donation stays blocked until
+its shares are final (0122, `docs/payments-api.md`).
 
 ## The bank receipt and the reconciliation
 A receipt is entered **by the owner, with psql**, from the bank statement. There is **no app route and no step-up action** for
@@ -135,8 +136,10 @@ A restore drops the batches imported and the receipts entered after its point. T
    record (the database login that entered each receipt is in `entered_by`).
 3. As the owner run `SELECT public.ledger_settlement_rematch(NULL, NULL);` and
    `SELECT public.ledger_settlement_reconcile('razorpay', NULL);` (and `'stripe'`) to re-evaluate everything.
+4. As the owner run `SELECT public.ledger_fx_settle_pending(1000);`, then
+   `SELECT public.ledger_fx_shares_settle_pending(1000);`, each until it settles nothing more (0098, 0122).
 
-Until then those payments read as unsettled and every payout stays blocked (L-FX-1): fail closed.
+Until then those payments read as unsettled and those donations are withheld from payouts (L-FX-1): fail closed.
 
 ## Checker
 `python -m app.ledger.check` (version L1.4) adds **L8**: every match that names a ledger entry names the real

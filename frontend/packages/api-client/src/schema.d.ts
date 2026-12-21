@@ -1301,9 +1301,10 @@ export interface paths {
          * Creator Summary
          * @description A creator's shadow ledger balance BEFORE payout blocks and exclusions (as of now), their ledger totals per kind
          *     and component in INR paise, and what would still stop a payout of that balance: the payout blocks in force (scope,
-         *     reason, count; no payment id), the batch exclusion (account_missing, account_unverified, fx_unreconciled,
+         *     reason, count; no payment id), the batch exclusion (account_missing, account_unverified,
          *     payout_gate_closed, payout_block or null; the first that applies) and the payout gate per provider (while none is
-         *     ok, the whole batch is refused).
+         *     ok, the whole batch is refused). held_inr_paise includes foreign donations whose final
+         *     exchange rate is not applied yet (0122), at their provisional rate.
          */
         get: operations["creator_summary_api_v1_admin_ledger_creators__streamer_id__summary_get"];
         put?: never;
@@ -8205,7 +8206,7 @@ export interface operations {
         parameters: {
             query?: {
                 streamer_id?: string | null;
-                kind?: ("gross_recognized" | "platform_allocation" | "creator_entitlement" | "tds_withheld" | "agency_commission_accrued" | "component_reversal" | "fx_settlement_adjustment") | null;
+                kind?: ("gross_recognized" | "platform_allocation" | "creator_entitlement" | "tds_withheld" | "agency_commission_accrued" | "component_reversal" | "fx_settlement_adjustment" | "fx_final_share") | null;
                 date_from?: string | null;
                 date_to?: string | null;
                 limit?: number;

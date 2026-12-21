@@ -111,6 +111,7 @@ EXPECTED_TABLES = {
     "admin_account_events",  # 0114 (the admin account history)
     "transcription_requests", "transcription_calls", "transcription_restarts",  # 0116
     "stepup_actor_records",  # 0117 (recorded administrator = passkey holder)
+    "ledger_fx_share_settlements", "ledger_fx_settlement_conflicts",  # 0122 (final rate for both shares)
 }
 
 
@@ -1023,7 +1024,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "transcription_outcome(uuid,bigint,integer,text)", "transcription_save(uuid,bigint,integer,text,text)",
                 "transcription_state()",
                 # 0117: readonly SELECT on the records; the migration's self-check pins it
-                "stepup_actor_records")
+                "stepup_actor_records",
+                # 0122: readonly SELECT on both; the migration's self-check pins it and test_0122 the round trip
+                "ledger_fx_share_settlements", "ledger_fx_settlement_conflicts")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -8893,3 +8896,62 @@ def test_0118_refuses_to_finish_with_another_right_on_the_sign_in_tables(monkeyp
             conn.execute("REVOKE SELECT (password_hash) ON public.users FROM hyperchat_lifecycle")
         command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+# ── 0122: the final exchange rate for both shares ──
+_REPLACED_0122 = ("ledger_post_donation", "ledger_post_stripe_donation", "ledger_reversal_state",
+                  "agency_commission_post", "agency_commission_margins", "ledger_fx_settle", "ledger_payout_figures",
+                  "ledger_payout_batch_close", "ledger_admin_summary", "ledger_admin_entries")
+
+
+def _final_shares_0122() -> tuple:
+    """({replaced function: (body, everything else about it)}, the entry CHECKs, the new functions and tables)."""
+    with _owner() as conn:
+        functions = {r[0]: r[1:] for r in conn.execute(
+            "SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile, "
+            "pg_get_function_identity_arguments(oid), pg_get_function_result(oid) FROM pg_proc WHERE proname = ANY(%s) "
+            "AND pronamespace = 'public'::regnamespace", (list(_REPLACED_0122),))}
+        checks = dict(conn.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = "
+                                   "'public.ledger_entries'::regclass AND contype = 'c'").fetchall())
+        added = conn.execute("SELECT count(*) FROM pg_proc WHERE proname LIKE 'ledger\\_fx\\_shares\\_%'").fetchone()[0]
+        tables = conn.execute("SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relname IN "
+                              "('ledger_fx_share_settlements', 'ledger_fx_settlement_conflicts')").fetchone()[0]
+    return functions, checks, added, tables
+
+
+def test_0122_round_trip_restores_every_body_and_check_and_refuses_while_a_final_share_exists(monkeypatch):
+    """0122 changes ten bodies (never their signature, owner, ACL or settings) and the entry CHECKs; its downgrade
+    restores them exactly, and refuses while a record exists. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0122").down_revision
+    command.upgrade(cfg, "head")
+    record = ("INSERT INTO public.ledger_fx_share_settlements (donation_id, streamer_id, settlement_id, "
+              "final_gross_inr_paise, reversed_minor, gross_change_paise, creator_change_paise, tds_change_paise, "
+              "platform_change_paise, commission_change_paise) VALUES (gen_random_uuid(), gen_random_uuid(), -122, 1, 0, "
+              "0, 0, 0, 0, 0)")
+    try:
+        command.downgrade(cfg, base)
+        before = _final_shares_0122()
+        assert set(before[0]) == set(_REPLACED_0122) and before[2:] == (0, 0)
+        command.upgrade(cfg, "0122")
+        after = _final_shares_0122()
+        assert after[2:] == (2, 2)
+        assert {n: v[1:] for n, v in after[0].items()} == {n: v[1:] for n, v in before[0].items()}
+        assert all(after[0][n][0] != before[0][n][0] for n in _REPLACED_0122)
+        assert set(after[1]) - set(before[1]) == {"ledger_entries_fx_final_share"}
+        with _owner() as conn, conn.transaction():  # one raw record (its settlement is not under test)
+            conn.execute("ALTER TABLE public.ledger_fx_share_settlements DROP CONSTRAINT "
+                         "ledger_fx_share_settlements_settlement_id_fkey")
+            conn.execute(record)
+        with pytest.raises(Exception, match="downgrade of 0122 refused"):
+            command.downgrade(cfg, base)
+        assert _version() == "0122"
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.ledger_fx_share_settlements DISABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.ledger_fx_share_settlements WHERE settlement_id = -122")
+        command.downgrade(cfg, base)  # drops the altered table; the upgrade below creates it anew
+        assert _final_shares_0122() == before
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD and _final_shares_0122() == after

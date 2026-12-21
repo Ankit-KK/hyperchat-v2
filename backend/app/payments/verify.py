@@ -2809,6 +2809,39 @@ HEAD_DELTAS = {
                              "TRIGGER_REL), hyperchat_auth's grants for the owner transfer, the application invitation "
                              "and the import ledger, two definer functions that purge expired links; "
                              "no payment object, role or grant on one changes"),
+    "0122": _delta(
+        "final exchange rate for both shares (Q-10; reserved by the owner 2026-12-20): two append-only owner-owned "
+        "tables (0067's ledger_entries_append_only and 0097's payout fence; hyperchat_readonly SELECT only; the "
+        "verifier reads none of their rows) and two definers only the owner may execute. They add fx_final_share "
+        "entries that move the creator's, the platform's and an accrued commission's INR to 0098's evidenced rate. "
+        "Both posters reverse later refunds at that rate, the reversal seam and the commission poster read it, "
+        "ledger_fx_settle also records a conflict, the payout figures withhold exactly the foreign donation that is "
+        "not final, and the batch close no longer excludes its creator. Same signatures, owners and ACLs.",
+        functions={"ledger_fx_shares_settle": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
+                   "ledger_fx_shares_settle_pending": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
+        pins={"ledger_fx_shares_settle": "9c7d33b08f714323322614026c7ee805",  # md5(prosrc), PostgreSQL 17
+              "ledger_fx_shares_settle_pending": "9be31751f0c8f01bd53ed047e29b3f4c",
+              "ledger_post_donation": "46e58a110844d70cda54e1fd2bdb282a",  # from here on: replaced bodies
+              "ledger_post_stripe_donation": "46764557ca71d2bc326652aad4ca4b63",
+              "ledger_reversal_state": "e5553f2cdaa62f0d0eba9188670fb91b",
+              "agency_commission_post": "bc7b9c7c9cb90f0f669e9e47ca7a652a",
+              "ledger_fx_settle": "818876a5bba401c9856c0fe86eeb7ce9",
+              "ledger_payout_figures": "98b56b02b291a400fc0b0900f1837856",
+              "ledger_payout_batch_close": "316054a5a80b3df8028bd7259b14de2d"},
+        triggers={(t, f"{t}_{suffix}"): spec
+                  for t in ("ledger_fx_share_settlements", "ledger_fx_settlement_conflicts") for suffix, spec in (
+                      ("append_only", ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"}))),
+                      ("append_only_truncate", ("ledger_entries_append_only", "BEFORE", "STATEMENT",
+                                                frozenset({"TRUNCATE"}))),
+                      ("payout_fence", ("payout_source_fence", "AFTER", "STATEMENT",
+                                        frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))))},
+        definers=frozenset({"ledger_fx_shares_settle", "ledger_fx_shares_settle_pending"}),
+        fn_acls={"ledger_fx_shares_settle": frozenset(), "ledger_fx_shares_settle_pending": frozenset()},
+        relations={"ledger_fx_share_settlements": {"data": False}, "ledger_fx_settlement_conflicts": {"data": False}},
+        table_acls={"ledger_fx_share_settlements": {"hyperchat_readonly": ("SELECT",)},
+                    "ledger_fx_settlement_conflicts": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"ledger_fx_share_settlements": frozenset(), "ledger_fx_settlement_conflicts": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

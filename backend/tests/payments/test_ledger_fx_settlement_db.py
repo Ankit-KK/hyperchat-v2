@@ -4,7 +4,7 @@ A recognized non-INR donation is unsettled (ledger_fx_unsettled, both gateways) 
 exists; the record marks it settled, a zero difference included, and an fx_settlement_adjustment entry is written only
 for a non-zero difference. Razorpay evidence is #345's settled INR payment line (its GROSS: fees and tax never count as
 FX); Stripe waits for M-A4's record. One record per donation: the same values again are a no-op, different values are
-refused and alerted, never overwritten. Nothing moves a creator or platform figure (D1 is not decided).
+refused and alerted, never overwritten. The record alone moves no creator or platform figure: 0122's own step does.
 
 Settlement lines are TEST-ONLY fixtures imported through #345's real step-up path (its `importer` fixture); its own
 cleanup removes them after each test, and this module's removes the FX records first (they reference the lines)."""
@@ -35,6 +35,11 @@ def _clean_fx(_clean):  # noqa: F811 (set up after #345's cleanup, so torn down 
     yield
     with fixture_db() as conn, conn.transaction():
         conn.execute("ALTER TABLE public.ledger_fx_settlements DISABLE TRIGGER ledger_fx_settlements_append_only")
+        conn.execute("ALTER TABLE public.ledger_fx_settlement_conflicts DISABLE TRIGGER "
+                     "ledger_fx_settlement_conflicts_append_only")
+        conn.execute("DELETE FROM public.ledger_fx_settlement_conflicts")  # 0122: references the records
+        conn.execute("ALTER TABLE public.ledger_fx_settlement_conflicts ENABLE TRIGGER "
+                     "ledger_fx_settlement_conflicts_append_only")
         conn.execute("DELETE FROM public.ledger_fx_settlements")
         conn.execute("ALTER TABLE public.ledger_fx_settlements ENABLE TRIGGER ledger_fx_settlements_append_only")
 
@@ -127,9 +132,12 @@ def test_the_record_is_append_only_for_the_owner_too(importer):  # noqa: F811
     _settled_line(importer, pid, 891500)
     assert _settle(did) == "settled"
     for sql in ("UPDATE public.ledger_fx_settlements SET settled_inr_paise = 1", "DELETE FROM public.ledger_fx_settlements",
-                "TRUNCATE public.ledger_fx_settlements"):
+                "TRUNCATE public.ledger_fx_settlements CASCADE"):
         with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
             conn.execute(sql)
+    # 0122's records reference this one, so a plain TRUNCATE is refused even before the trigger
+    with fixture_db() as conn, pytest.raises(psycopg.errors.FeatureNotSupported, match="foreign key"):
+        conn.execute("TRUNCATE public.ledger_fx_settlements")
 
 
 # ── a Razorpay non-INR donation: unsettled, then settled; positive, negative, zero ──
@@ -265,7 +273,7 @@ def test_inr_and_unrecognized_donations_are_not_settled():
             conn.execute(SETTLE, (None,))
 
 
-# ── gross-only creator surfaces are unchanged (D1 not decided) ──────────────────
+# ── the record alone changes no creator surface or share (0122 moves the shares, test_ledger_fx_shares_db) ──────────────────
 
 def test_settlement_moves_no_creator_or_platform_figure_and_no_donation_amount(importer):  # noqa: F811
     sid = _creator()
@@ -290,7 +298,8 @@ def test_settlement_moves_no_creator_or_platform_figure_and_no_donation_amount(i
 # test_ledger_settlement_db's guard lets these two read settlement evidence because they write FX settlement records
 # only. Pinned on the live bodies, so a later edit that reaches a payout fails here.
 _FX_WRITERS = ("ledger_fx_settle(uuid)", "ledger_fx_settle_pending(integer)")
-_FX_WRITES = {"ledger_fx_settlements", "ledger_entries", "system_alerts"}  # the record, its fx entry, its alert
+# the record, its fx entry, its alert and (0122) the marker that its evidence changed, which only withholds
+_FX_WRITES = {"ledger_fx_settlements", "ledger_entries", "system_alerts", "ledger_fx_settlement_conflicts"}
 
 
 def test_the_fx_settlement_writers_touch_no_payout_table_rule_or_function():

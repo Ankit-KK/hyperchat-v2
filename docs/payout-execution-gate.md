@@ -166,6 +166,6 @@ immutable until A3).
    key), so an executor needs a controlled, audited decrypt path of its own.
 4. **The OD-5 clearance check** (`payment_payout_clearance_check`) called by every executor, and the same W4
    block and gate re-check at the moment of execution.
-5. **L-FX-1** per-donation withholding and the Stripe payout-eligibility answers (G1, G2).
+5. **L-FX-1** per-donation withholding (in the figures since 0122) and the Stripe payout-eligibility answers (G1, G2).
 
 Until all of this exists the export is a record of what *would* be sent, nothing more.

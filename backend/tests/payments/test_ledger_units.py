@@ -97,7 +97,8 @@ def row(**over) -> dict:
             "last_source": 7, "target": 2500, "found": True, "d_streamer": "s1", "payment_status": "success",
             "payment_provider": "razorpay", "payment_account": "primary", "d_payment": "pay_A", "d_currency": "INR",
             "imported": False, "d_gross": 10000, "d_gross_inr": 10000, "want_rg_inr": 2500, "pay15_applied": 2500,
-            "pay15_hold": None, "pay15_event": 7}
+            "pay15_hold": None, "pay15_event": 7, "fg_inr": 0, "fp_inr": 0, "fc_inr": 0, "ft_inr": 0, "fk_inr": 0,
+            "final_inr": None, "final_unfounded": False}
     return {**base, **over}
 
 
@@ -175,6 +176,25 @@ def test_l7_no_fx_record_on_razorpay_or_inr_and_none_without_its_recognition():
     assert check.evaluate([row()], 0, ("d9",))["invariants"]["L7"]["donations"] == ["d9"]
 
 
+def final_row(**over) -> dict:
+    """row() once its shares are final at 104.00 INR, settled after the 25.00 refund: 78.00 left, creator 69.42."""
+    return row(**{"currency": "USD", "d_currency": "USD", "final_inr": 10400, "fg_inr": 300, "fc_inr": 267,
+                  "fp_inr": 33, **over})
+
+
+@pytest.mark.parametrize("over, invariant", [
+    ({"fg_inr": 0, "fc_inr": 0, "fp_inr": 0}, "L1"),   # final, but the shares never moved
+    ({"fc_inr": 268, "fp_inr": 32}, "L1"),              # sums, but not the approved rule
+    ({"final_inr": None}, "L1"),                       # moved without a settlement
+    ({"fg_inr": 301}, "L3"),                           # the gross left is not the settled gross less the refund
+    ({"k": 1100, "k_inr": 1100, "rk": 275, "rk_inr": 275, "fk_inr": 34}, "L2"),  # commission above the final platform
+    ({"final_unfounded": True}, "L7"),
+])
+def test_final_shares_are_checked_on_the_settled_gross(over, invariant):
+    assert failing([final_row()]) == {}
+    assert invariant in failing([final_row(**over)])
+
+
 def test_no_module_outside_the_ledger_package_names_a_ledger_object():
     """CR-02 (creators see gross only): the ledger is internal. Its relations and writers are named only by
     app.ledger; no route, repository, dashboard or worker module may read or call them."""
@@ -190,4 +210,4 @@ def test_l8_a_settlement_match_naming_no_real_recognition_is_a_violation():
     assert check.evaluate([row()], 0)["invariants"]["L8"] == {"ok": True, "count": 0, "donations": []}
     broken = check.evaluate([row()], 0, (), ("77", "5"))
     assert broken["invariants"]["L8"] == {"ok": False, "count": 2, "donations": ["5", "77"]} and not broken["ok"]
-    assert check.CHECKER_VERSION == "L1.4"
+    assert check.CHECKER_VERSION == "L1.5"

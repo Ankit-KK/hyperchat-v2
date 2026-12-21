@@ -50,7 +50,9 @@ FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_
              "public.ledger_holdback_apply(uuid, bigint)": set(),
              "public.ledger_carry_forward(uuid, bigint)": set(),
              "public.ledger_adjustment_post(uuid, bigint, text)": set(),
-             "public.ledger_settlement_record(uuid, text)": set()}
+             "public.ledger_settlement_record(uuid, text)": set(),
+             # 0122: the final shares, owner-only until the owner decides who runs them
+             "public.ledger_fx_shares_settle(uuid)": set(), "public.ledger_fx_shares_settle_pending(integer)": set()}
 
 
 # ── fixtures ────────────────────────────────────────────────────────────────────

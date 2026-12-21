@@ -18,7 +18,8 @@ from app.auth.dependencies import CurrentUser, require_admin
 from app.auth.service import AuthError
 
 LedgerKind = Literal["gross_recognized", "platform_allocation", "creator_entitlement", "tds_withheld",
-                     "agency_commission_accrued", "component_reversal", "fx_settlement_adjustment"]
+                     "agency_commission_accrued", "component_reversal", "fx_settlement_adjustment",
+                     "fx_final_share"]
 
 _REFUSALS = {
     "not_authorized": (403, "Only an active administrator can read the ledger"),
@@ -59,9 +60,10 @@ async def _read(request: Request, sql: str, args: tuple) -> dict:
 async def creator_summary(streamer_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
     """A creator's shadow ledger balance BEFORE payout blocks and exclusions (as of now), their ledger totals per kind
     and component in INR paise, and what would still stop a payout of that balance: the payout blocks in force (scope,
-    reason, count; no payment id), the batch exclusion (account_missing, account_unverified, fx_unreconciled,
+    reason, count; no payment id), the batch exclusion (account_missing, account_unverified,
     payout_gate_closed, payout_block or null; the first that applies) and the payout gate per provider (while none is
-    ok, the whole batch is refused)."""
+    ok, the whole batch is refused). held_inr_paise includes foreign donations whose final
+    exchange rate is not applied yet (0122), at their provisional rate."""
     return await _read(request, "SELECT o_result, o_data FROM public.ledger_admin_summary(%s, %s)",
                        (current.user.id, _creator(streamer_id)))
 

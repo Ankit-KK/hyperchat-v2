@@ -253,14 +253,16 @@ def test_the_summary_shows_a_blocked_donation_without_its_ids():
 
 
 @pytest.mark.usefixtures("accounting_active")
-def test_the_summary_shows_the_fx_exclusion_of_a_creator_with_a_non_inr_donation():
+def test_the_summary_withholds_a_non_inr_donation_and_does_not_exclude_its_creator():
     sid, _ = _payout_creator()  # a verified payout account, so the account checks pass
     paid_inr, _ = _paid(sid)
     assert _post(paid_inr) == "recognized"
     assert _summary(sid)["excluded_reason"] is None
     did, _ = _paid_in(sid, "1.00", "89.07", "USD")
     assert _post(did) == "recognized"
-    assert _summary(sid)["excluded_reason"] == "fx_unreconciled"
+    data = _summary(sid)  # 0122: 0090's whole-creator exclusion is gone
+    assert data["excluded_reason"] is None
+    assert (data["eligible_net_inr_paise"], data["held_inr_paise"]) == (8900, 7927)
 
 
 @pytest.mark.usefixtures("accounting_active")
@@ -298,11 +300,11 @@ def test_the_summary_names_the_reason_a_real_close_stores_for_every_creator():
         creator(): None,
         creator(None): "account_missing",
         creator("pending"): "account_unverified",
-        creator(usd=True): "fx_unreconciled",
+        creator(usd=True): None,  # 0122: only the donation is withheld
         creator(gate=True): "payout_gate_closed",
         creator(block=True): "payout_block",
         creator(gate=True, block=True): "payout_gate_closed",  # the order when several apply
-        creator(usd=True, gate=True, block=True): "fx_unreconciled",
+        creator(usd=True, gate=True, block=True): "payout_gate_closed",
         creator("pending", usd=True, gate=True, block=True): "account_unverified",
     }
     root = make_user(f"lr-par-root-{uuid.uuid4().hex[:8]}{DOMAIN}", role="admin")

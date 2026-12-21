@@ -16,6 +16,7 @@ export const KINDS: [LedgerKind | "", string][] = [
   ["agency_commission_accrued", "Agency commission accrued"],
   ["component_reversal", "Reversal (refund or dispute)"],
   ["fx_settlement_adjustment", "Settlement FX adjustment"],
+  ["fx_final_share", "Share at the final exchange rate"],
 ];
 
 /** The summary's balance is the ledger's, before anything below is applied: say so wherever it is shown. */

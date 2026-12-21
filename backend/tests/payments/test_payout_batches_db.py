@@ -237,15 +237,17 @@ def test_prepare_voids_an_unbatched_instruction_of_an_earlier_period():
     assert _build(sid, later)[0] == "instructed"  # owed again in the new period
 
 
-def test_close_excludes_a_creator_with_foreign_currency_earnings_l_fx_1():
-    """L-FX-1: unexplained FX blocks payouts; until FX is reconciled, such a creator is excluded and stays owed."""
+def test_close_pays_a_creator_without_their_foreign_earnings_until_the_final_rate_l_fx_1():
+    """L-FX-1 since 0122: the figures withhold the foreign donation itself; the creator's other money is paid."""
     sid, _ = _creator()
     did, _ = _paid_in(sid, "1.00", "89.07", "USD")
     assert _post(did) == "recognized"
+    assert _build(sid, _now())[0] == "nothing_payable"  # never an unevidenced rupee figure
+    _earn(sid)
     as_of = _now()
     assert _build(sid, as_of)[0] == "instructed"
     _, batch = _close(as_of)
-    assert _lines(batch)[sid][1] == "fx_unreconciled" and _voided(sid) == 1
+    assert _lines(batch)[sid][:2] == (8900, None) and _voided(sid) == 0
 
 
 # ── approval, rejection, manifest (through the API, with real passkey grants) ──
