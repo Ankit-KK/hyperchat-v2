@@ -12,7 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 
-from app import alerts
+from app import alerts, email_delivery
 from app.admin import audit_log
 from app.auth.dependencies import CurrentUser, require_admin
 from app.auth.service import AuthError
@@ -144,6 +144,18 @@ async def alert_delivery_health(request: Request, current: CurrentUser = Depends
     wait, need manual resolution, expired or were acknowledged. Counts and times only."""
     admin_service(request)  # 503 without a database
     return await alerts.Alerts(request.app.state.db.connection).health()
+
+
+@router.get("/email-deliveries")
+async def list_email_deliveries(request: Request, state: Literal["waiting", "sending", "sent", "superseded", "failed",
+                                                                 "expired", "unknown"] | None = None,
+                                limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
+                                current: CurrentUser = Depends(require_admin)) -> dict:
+    """The stored activation and Partner application emails (migration 0112), newest first; optionally one state.
+    `attention` counts failed (refused), expired (never accepted in 7 days) and unknown (may have arrived). Ids, the
+    creator's slug, codes and times: never an address or a text."""
+    admin_service(request)  # 503 without a database
+    return await email_delivery.admin_view(request.app.state.db.connection, state=state, limit=limit, offset=offset)
 
 
 @router.get("/onboarding")

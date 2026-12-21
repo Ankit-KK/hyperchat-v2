@@ -605,6 +605,25 @@ export type AlertDelivery = {
   /** Every critical alert nothing will send any more and nobody resolved (also one 0054 gave up on). */
   critical_unsendable: number;
 };
+/** One stored activation or Partner application email (0112): ids, codes and times, never an address. */
+export type EmailDelivery = {
+  id: string;
+  kind: "creator_activated" | "application_received" | "application_decided";
+  subject_id: string;
+  slug: string | null;
+  status_shown: string;
+  state: "waiting" | "sending" | "sent" | "superseded" | "failed" | "expired" | "unknown";
+  tries: number;
+  reason: string | null;
+  as_of: string;
+  next_try_at: string | null;
+  finished_at: string | null;
+};
+export type EmailDeliveries = {
+  total: number;
+  attention: { failed: number; expired: number; unknown: number };
+  deliveries: EmailDelivery[];
+};
 export type Capture = {
   id: string;
   created_at: string;
@@ -692,6 +711,12 @@ export const ops = {
       }),
     ),
   alertDelivery: async () => cast<AlertDelivery>(await adminApi.get("/api/v1/admin/alert-delivery")),
+  emails: async (state: string, offset: number) =>
+    cast<EmailDeliveries>(
+      await adminApi.get("/api/v1/admin/email-deliveries", {
+        query: { limit: "50", offset: String(offset), ...(state ? { state } : {}) },
+      }),
+    ),
   audit: async (f: AuditFilters, offset: number) =>
     cast<{ events: AuditEvent[]; total: number }>(
       await adminApi.get("/api/v1/admin/audit", {

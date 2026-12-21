@@ -2283,3 +2283,20 @@ def test_the_payable_read_head_gives_the_read_only_role_two_functions_and_change
     assert all(before["fn_acls"][n] == [] for n in changed)
     assert {k: v for k, v in snap.items() if k != "fn_acls"} == {k: v for k, v in before.items() if k != "fn_acls"}
     assert found(at(PAYABLE_HEAD), PAYABLE_HEAD) == []
+
+
+EMAIL_HEAD = "0112"  # stored transactional emails
+FIXTURE_EMAIL = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{EMAIL_HEAD}.json")).read_text(encoding="utf-8"))
+
+
+def test_the_email_delivery_head_moves_no_payment_expectation():
+    """Head 0112: two email tables and their definers. Its expectations are the preceding head's exactly."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(EMAIL_HEAD))
+    assert list(FIXTURE_EMAIL["heads"]) == [EMAIL_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_EMAIL["heads"][EMAIL_HEAD]
+    assert snap == FIXTURE_EMAIL["snapshots"][FIXTURE_EMAIL["heads"][EMAIL_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, EMAIL_HEAD) == FIXTURE_EMAIL["behaviours"][
+        FIXTURE_EMAIL["behaviour_heads"][EMAIL_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(EMAIL_HEAD) - 1]))
+    assert found(at(EMAIL_HEAD), EMAIL_HEAD) == []

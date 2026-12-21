@@ -2699,6 +2699,11 @@ HEAD_DELTAS = {
         "the caller's rights and cannot write. No body, owner, setting, table right, role or other function changes.",
         fn_acls={n: frozenset({"hyperchat_readonly"}) for n in ("ledger_payout_figures", "ledger_rule_tds")},
     ),
+    "0112": no_payment_delta("stored transactional emails (Q-74, owner 2026-12-15): email_deliveries and "
+                             "email_delivery_state (new tables, not TRIGGER_RELS), the app definers "
+                             "email_delivery_collect, _claim, _settle and _request_receipt and the owner's "
+                             "email_delivery_restart (not pinned); they read creators, accounts and agency "
+                             "applications, and no payment, commission, payout or ledger object"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

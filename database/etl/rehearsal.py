@@ -78,7 +78,8 @@ SEEDED_TABLES = ("alembic_version", "kyc_enforcement", "stepup_enforcement", "pa
                  "kyc_identity_matching_policy",  # 0082: the disabled singleton policy row
                  "payment_recovery_policy",  # 0088: the single enhanced-review threshold row the migration seeds
                  "legal_document_kinds",  # 0091: the document kinds (never a document or an acceptance)
-                 "ledger_settlement_policy")  # 0094: the grace-days singleton row
+                 "ledger_settlement_policy",  # 0094: the grace-days singleton row
+                 "email_delivery_state")  # 0112: the start time row (a stored email itself makes a target used)
 # Tables a migration seeds with fixed content: a fresh target holds exactly these rows, and a changed or extra row
 # means the target is in use. (table, compared columns, the seeded rows)
 EXACT_SEEDS = (
