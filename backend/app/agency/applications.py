@@ -54,6 +54,35 @@ _REFUSALS = {
 }
 
 
+def no_control(value: str) -> str:
+    """A single-line text: no control characters."""
+    if _CONTROL.search(value):
+        raise ValueError("must not contain control characters")
+    return value
+
+
+def https_link(value: str | None) -> str | None:
+    """One website: https only, or None. The application and the agency profile (11.14) share this rule."""
+    if value and not _HTTPS.match(value):
+        raise ValueError("must be an https:// link")
+    return value or None
+
+
+def https_links(value: list[str]) -> list[str]:
+    """Social links: blanks dropped, each an https link of at most 300 characters (the count is the field's limit)."""
+    links = [v.strip() for v in value if v.strip()]
+    if any(len(v) > 300 or not _HTTPS.match(v) for v in links):
+        raise ValueError("each link must be an https:// link of at most 300 characters")
+    return links
+
+
+def text_lines(value: str) -> str:
+    """A description: line breaks allowed, no other control characters."""
+    if _CONTROL.search(value.replace("\r\n", "\n").replace("\n", "")):
+        raise ValueError("must not contain control characters")
+    return value
+
+
 class AgencyApplicationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     organization_name: StrictStr = Field(min_length=1, max_length=200)
@@ -71,16 +100,12 @@ class AgencyApplicationRequest(BaseModel):
     @field_validator("organization_name", "representative_name", "terms_version", "terms_sha256")
     @classmethod
     def _no_control_characters(cls, value: str) -> str:
-        if _CONTROL.search(value):
-            raise ValueError("must not contain control characters")
-        return value
+        return no_control(value)
 
     @field_validator("description")
     @classmethod
     def _text_lines(cls, value: str) -> str:
-        if _CONTROL.search(value.replace("\r\n", "\n").replace("\n", "")):  # line breaks only
-            raise ValueError("must not contain control characters")
-        return value
+        return text_lines(value)
 
     @field_validator("contact_email")
     @classmethod
@@ -95,17 +120,12 @@ class AgencyApplicationRequest(BaseModel):
     @field_validator("website")
     @classmethod
     def _https(cls, value: str | None) -> str | None:
-        if value and not _HTTPS.match(value):
-            raise ValueError("must be an https:// link")
-        return value or None
+        return https_link(value)
 
     @field_validator("social_links")
     @classmethod
     def _links(cls, value: list[str]) -> list[str]:
-        links = [v.strip() for v in value if v.strip()]
-        if any(len(v) > 300 or not _HTTPS.match(v) for v in links):
-            raise ValueError("each link must be an https:// link of at most 300 characters")
-        return links
+        return https_links(value)
 
 
 class _Refused(Exception):

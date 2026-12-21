@@ -40,13 +40,7 @@ Neither a Didit webhook nor anything else activates a creator automatically. **R
 
 **The boundary is the role.** The application role (`hyperchat_app`) can't execute the function, whatever admin id it names; the actor check inside is for consistency only. A SQL injection in, or a leaked password for, the application's connection therefore can't activate, suspend or reactivate a creator directly.
 
-**Remaining limit: forged web sessions.** The application role owns the authentication tables (`users`, `sessions`), as it must to sign people in. So someone holding only the application's database credentials can still write an admin session row and then call the admin API over HTTPS. The API then performs the transition legitimately, and the audit names that admin.
-
-Closing this needs authentication itself behind a separate boundary. The smallest secure follow-up is to move admin sign-in to a dedicated database role:
-- admin sessions, admin password hashes and role changes become writable only through SECURITY DEFINER functions owned by a separate `hyperchat_auth` role, used only by the login and session code;
-- `hyperchat_app` keeps read access, but can no longer mint or extend an admin session.
-
-The alternative is to require a step-up second factor for lifecycle actions, verified by a component outside the application's database role. Either is a change to the authentication system, not to KYC, and is outside PR4.
+**Forged web sessions: closed.** The application role can no longer create a session or write a password hash or a role, for administrators since migration 0024 and for everybody since 0118; only `hyperchat_auth` can. It can still slide and end a live session. The API process itself still holds both roles. See `docs/admin-auth-boundary.md`.
 
 **Grace grants** (`kyc_grace_grants`):
 - **Finite:** 1 to 90 days, also enforced by a CHECK.

@@ -126,6 +126,8 @@ answer carries the exact `{action, target, params}` to approve.
 | `POST /api/v1/admin/agencies/{id}/classification` | `agency.classify` | `agency:{id}` | `{classification}` as sent: `real` or `test`. Required in `draft` too (migration 0108) |
 | `POST /api/v1/admin/creators/classification` | `creator.classify` | `creators:{sha256}`: the creator ids, sorted and joined by `,`, so another list needs another approval | `{classification, creators}`: `real` or `test`, and how many creators (1 to 100). Required in `draft` too (migration 0110) |
 | `POST /api/v1/admin/agencies/{id}/held-commission/release` | `agency.commission.release` | `agency:{id}` | `{count, currency, digest, net_minor, reason}` (migration 0113): `digest` is the SHA-256 of the lines `donation id:net amount`, sorted by id and joined by newlines. Always needs a grant, also while enforcement is draft |
+| `POST /api/v1/admin/agency-termination-requests/{id}/approve` | `agency.affiliation.terminate` | `agency-affiliation:{id}` | `{cause}`: `agency_request` or `creator_request`, whichever side the request came from (the one passkey of 0070's termination, called in the same transaction by `agency_termination_request_decide`, migration 0120) |
+| `POST /api/v1/admin/agency-termination-requests/{id}/refuse` | `agency.termination_request.refuse` | `agency-termination-request:{id}` | `{}` (migration 0120 adds the action and anchors `agency_termination_request_decide`) |
 | `POST /api/v1/admin/kyc/identity-matches/{id}/resolve` | `kyc.identity_match.resolve` | `identity-match-case:{id}` | `{decision}`. Required in `draft` too (migration 0082) |
 | `POST /api/v1/admin/agency-affiliations/{id}/commission-rates` | `agency.commission.set` | `agency-affiliation:{id}` | `{rate_bp, effective_from}`: the rate in basis points and its start as epoch seconds, as the database receives them (anchored in `agency_commission_rate_set`) |
 | `POST /api/v1/admin/agency-affiliations/{id}/terminate` | `agency.affiliation.terminate` | `agency-affiliation:{id}` | `{cause}` as sent (migration 0070 adds the action and anchors `agency_affiliation_terminate`) |
@@ -162,8 +164,9 @@ answer carries the exact `{action, target, params}` to approve.
 ### Transaction boundaries
 - **The consumption is inside the operation's transaction.** Each bound route's repository method calls `public.stepup_consume(grant, admin, session, action, target, params_hash)` **first inside the same transaction as the operation**, on the role that performs it:
   - `hyperchat_lifecycle` for activate and reactivate (with the `kyc_change_creator_status` call)
-  - `hyperchat_auth` for user, email and admin-invite changes
-  - `hyperchat_app` for creators, owners, applications and partner keys
+  - `hyperchat_auth` for user, email and admin-invite changes and, since migration 0118, for creator owners and
+    application invitations
+  - `hyperchat_app` for creators, application decisions and partner keys
 
   All three got EXECUTE in 0025, so S2 needs **no new database privileges**.
 - **A refused grant** (`mismatch`, `consumed`, `expired`, `credential_revoked`, `not_admin`, `session_invalid`, `not_found`) raises and rolls the operation back.
@@ -254,15 +257,15 @@ Every write path to the tables below was traced (repositories, services, definer
 |---|---|---|---|
 | `streamers.status` pending → active | `kyc_change_creator_status` (definer, `hyperchat_lifecycle`) | anchor `streamers.status` | `creator.activate`, `creator:<id>`, `{expected_status: OLD.status}`. Exception (0042): no grant for the transition of `onboarding_auto_activate` (EXECUTE `hyperchat_lifecycle` only, the operator switch on): `session_user` `hyperchat_lifecycle`, an `onboarding_activations` row for this creator written in THIS transaction (no runtime role can write one; a setting never opens it), and no grant consumed in the transaction. `kyc_change_creator_status` on the same role still needs the grant |
 | `streamers.status` suspended → active | same | anchor `streamers.status` | `creator.reactivate`, same |
-| `streamers.user_id` NULL → u | `AdminRepository.assign_owner` (`app`) | anchor `streamers.user_id` | `creator.owner.assign`, `creator:<id>`, `{user_id}` |
-| `streamers.user_id` u → v | `AdminRepository.transfer_owner` (`app`) | anchor `streamers.user_id` | `creator.owner.transfer`, `creator:<id>`, `{user_id, expected_owner_id: OLD.user_id}` |
+| `streamers.user_id` NULL → u | `AdminRepository.assign_owner` (`auth` since 0118) | anchor `streamers.user_id` | `creator.owner.assign`, `creator:<id>`, `{user_id}` |
+| `streamers.user_id` u → v | `AdminRepository.transfer_owner` (`auth` since 0118) | anchor `streamers.user_id` | `creator.owner.transfer`, `creator:<id>`, `{user_id, expected_owner_id: OLD.user_id}` |
 | old owner's `users.streamer_id` → NULL | same transaction | effect `old_owner_unlinked` | only the account the claimed transfer names as previous owner |
 | `INSERT streamers` | `AdminRepository.create_creator` (`app`) | anchor `streamers.insert` (checked at commit) | `creator.create`, `creator:new`, `{slug, name, razorpay_account}` |
 | `INSERT streamers` for an approval | `ApplicationRepository.approve` (`app`) | effect `creator_created` (checked at commit) | of the approval that references it |
 | `user_signups.review_status` → approved | same | anchor `user_signups.review_status` | `application.approve`, `application:<id>`, `{slug, name, razorpay_account}` of the referenced creator, which must have been created in this transaction and be unclaimed, plus `email`: lower(user_signups.email) (0037; the creator_created effect hashes the same); an API role may never change `user_signups.email` (0037) |
-| `INSERT user_invites` with `signup_id` | `ApplicationRepository.issue_invite` (`app`) | anchor `user_invites.insert` | `application.invite`, `application:<signup>`, `{}`; the row must carry the approved application's own address and creator, role `streamer`. Exception (0038): no grant for the insert of `onboarding_issue_invite` (EXECUTE `hyperchat_lifecycle` only): `session_user` `hyperchat_lifecycle`, the token hash it announced in this transaction, the application's exact address, and no grant consumed in the transaction |
+| `INSERT user_invites` with `signup_id` | `ApplicationRepository.issue_invite` (`auth` since 0118) | anchor `user_invites.insert` | `application.invite`, `application:<signup>`, `{}`; the row must carry the approved application's own address and creator, role `streamer`. Exception (0038): no grant for the insert of `onboarding_issue_invite` (EXECUTE `hyperchat_lifecycle` only): `session_user` `hyperchat_lifecycle`, the token hash it announced in this transaction, the application's exact address, and no grant consumed in the transaction |
 | `INSERT user_invites` role admin or with `streamer_id` | `AuthRepository.create_invite` (`auth`) | anchor `user_invites.insert` | `admin.invite`, `invite`, `{email (lowercase), role, streamer_id}` |
-| `users.role` / `is_active` / `streamer_id` | `AdminRepository.update_user` (`auth`); `transfer_owner` (`app`) | anchor `users.privileges` | `admin.user.change`, `user:<id>`, the resulting `{role, is_active, streamer_id}` |
+| `users.role` / `is_active` / `streamer_id` | `AdminRepository.update_user` (`auth`); `transfer_owner` (`auth` since 0118) | anchor `users.privileges` | `admin.user.change`, `user:<id>`, the resulting `{role, is_active, streamer_id}` |
 | `users.email` | `AdminRepository.change_email` (`auth`) | anchor `users.email` | `admin.user.email`, `user:<id>`, `{email (lowercase)}` |
 | `INSERT partner_api_keys` | `PartnerRepository.create_key` (`app`) | anchor `partner_api_keys` | `partner_key.create`, `partner_key`, `{partner_slug}` |
 | `streamers.soundboard_enabled` (0037) | `AdminRepository.set_soundboard_eligibility` (`app`) | anchor `streamers.soundboard_enabled` | `creator.soundboard`, `creator:<id>`, `{enabled: NEW}` |

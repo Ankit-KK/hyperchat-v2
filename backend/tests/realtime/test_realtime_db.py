@@ -31,7 +31,7 @@ from app.dashboard.repository import DashboardRepository
 from app.jobs.queue import JobQueue
 from app.maintenance import cleanup
 from app.payments.repository import PaymentRepository
-from tests.integration import webhook_complete
+from tests.integration import fixture_db, webhook_complete
 from app.obs.tokens import TokenRepository
 from app.realtime import outbox
 from app.realtime.channels import dashboard_channel_name, token_tag
@@ -680,7 +680,7 @@ def test_session_needs_csrf_and_origin_and_only_gets_the_dashboard(rt):
 def test_inactive_user_is_refused(rt):
     _, h = session(rt, "authtest-p9-inact", "inact" + DOMAIN)
     channel = dash(rt.cookies, "authtest-p9-inact")
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.users SET is_active = false WHERE email = %s", ("inact" + DOMAIN,))
     assert auth(rt, channel, h).status_code in (401, 403)
 

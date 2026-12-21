@@ -58,6 +58,8 @@ from app.routers import (
     agency_invitations,
     agency_invoices,
     agency_portal,
+    agency_profile,
+    agency_termination,
     agency_agreements,
     agency_roster,
     admin_ledger,
@@ -111,6 +113,8 @@ async def lifespan(app: FastAPI):
     )
     if settings.app_env != "production":
         log.warning("non-production database", extra={"db_label": settings.db_label})
+    if settings.db_enabled and not settings.db_auth_user:  # 0024, Q-16; before the pool opens, or shutdown hangs
+        raise PreconditionError("Refusing to start: HYPERCHAT_DB_AUTH_USER is not set (nobody could sign in)")
     app.state.db = Database(settings, split=True)
     # From here on a failed startup check runs the same cleanup as a shutdown: the pools are closed and the
     # error propagates, so the process exits instead of hanging on the pool's open tasks.
@@ -126,14 +130,10 @@ async def lifespan(app: FastAPI):
         payment_accounts = PaymentAccounts.from_settings(settings)
         if app.state.db.enabled:
             # Sign-in and the agency portal wait for a connection of their own small pools as hyperchat_auth, so neither
-            # can use up the role's connection limit for the other.
-            auth_db = agency_db = None
-            if settings.db_auth_user:
-                auth_db = await app.state.db.role_pool("auth", "auth", settings.db_pool_auth)
-                if settings.agency_tier:
-                    agency_db = await app.state.db.role_pool("agency", "auth", settings.db_pool_agency)
-            if auth_db is None:  # migration 0024: without it the general role cannot write admin credentials/sessions
-                log.error("HYPERCHAT_DB_AUTH_USER is not set: administrators cannot sign in")
+            # can use up the role's connection limit for the other. HYPERCHAT_DB_AUTH_USER is set (checked above).
+            auth_db = await app.state.db.role_pool("auth", "auth", settings.db_pool_auth)
+            agency_db = (await app.state.db.role_pool("agency", "auth", settings.db_pool_agency)
+                         if settings.agency_tier else None)
             app.state.auth = AuthService.from_settings(settings, AuthRepository(
                 app.state.db.connection, auth_db, touch_seconds=settings.session_touch_seconds,
                 refusal_seconds=settings.rate_limit_memory_seconds))
@@ -147,8 +147,9 @@ async def lifespan(app: FastAPI):
             app.state.kyc = KycService.from_settings(KycRepository(app.state.db.connection), settings,
                                                      limiter=app.state.auth.repo,  # 503 until Didit is configured
                                                      alerts=Alerts(app.state.db.connection))
-            app.state.applications = ApplicationService(ApplicationRepository(app.state.db.connection, lifecycle),
-                                                        admin=app.state.admin, auth=app.state.auth)
+            app.state.applications = ApplicationService(
+                ApplicationRepository(app.state.db.connection, lifecycle, auth_db),
+                admin=app.state.admin, auth=app.state.auth)
             conn = app.state.db.connection
             witness = KycWitness(settings.kyc_witness_path)  # KYC PR4: restore detection outside PostgreSQL
             app.state.kyc_enforcement = EnforcementService(EnforcementRepository(conn), witness)
@@ -334,6 +335,11 @@ def create_app() -> FastAPI:
     app.include_router(agency.admin_router)
     app.include_router(agency_portal.portal_router)
     app.include_router(agency_portal.admin_agencies_router)
+    app.include_router(agency_profile.portal_profile_router)
+    app.include_router(agency_profile.admin_profile_router)
+    app.include_router(agency_termination.portal_termination_router)
+    app.include_router(agency_termination.creator_termination_router)
+    app.include_router(agency_termination.admin_termination_router)
     app.include_router(agency_roster.router)
     app.include_router(agency_agreements.router)
     app.include_router(agency_invitations.invitations_router)

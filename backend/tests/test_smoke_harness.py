@@ -276,35 +276,31 @@ def test_since_0024_the_runtime_role_cannot_create_or_delete_the_synthetic_admin
             owner.execute("DELETE FROM public.users WHERE email::text LIKE %s", ("%" + DOMAIN,))
 
 
-@pytest.mark.parametrize("role,streamer_id,owner", [
-    ("admin", None, True), ("streamer", "a-creator-id", True), ("user", "a-creator-id", True),
-    ("streamer", None, False), ("user", None, False)])
-def test_only_admins_and_creator_linked_accounts_are_written_by_the_owner(role, streamer_id, owner):
-    assert sp.owner_creates_user(role, streamer_id) is owner
-
-
-def test_the_suite_creates_every_synthetic_user_through_owner_creates_user():
+def test_the_suite_creates_every_synthetic_user_as_the_schema_owner():
     src = SUITE.read_text(encoding="utf-8")
     body = src[src.index("def make_user("):src.index("def email(")]
-    assert "with (fixture_db() if owner_creates_user(role, streamer_id) else db()) as c:" in body
+    assert "with fixture_db() as c:" in body and "with db()" not in body
     assert body.count("USER_INSERT") == 1 and "INSERT INTO public.users" not in body
 
 
 @requires_db
-def test_since_0027_a_creator_linked_account_is_written_by_the_owner_not_the_runtime_role(strict_scratch_db):
-    """The E1 failure of 2026-10-24: the runtime role inserting a creator-linked account is refused by
-    stepup_guard_users (no invitation accepted in this transaction); the schema owner writes the synthetic one, and the
-    cleanup removes it. An account without a creator is still written by the runtime role."""
+def test_since_0118_every_account_is_written_by_the_owner_not_the_runtime_role(strict_scratch_db):
+    """The E1 failure of 2026-10-24 (0027 refused the runtime role a creator-linked account), and since 0118 any
+    account: the schema owner writes the synthetic ones, and the cleanup removes them."""
     with fixture_db() as owner, db() as app:
         try:
             started = _now(owner)
             creator = owner.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, status, kyc_track) "
                                     "VALUES (%s, 'Smoke', 'active', 'legacy') RETURNING id::text", (TAG + "b",)
                                     ).fetchone()[0]
-            with pytest.raises(psycopg.errors.InsufficientPrivilege, match="created only by an invitation"):
-                app.execute(sp.USER_INSERT, (TAG + "-linked-app" + DOMAIN, None, "streamer", creator, True))
+            for name, linked_to in (("-linked-app", creator), ("-plain-app", None)):
+                with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied for table users"):
+                    app.execute(sp.USER_INSERT, (TAG + name + DOMAIN, None, "streamer", linked_to, True))
+            with db("hyperchat_auth") as auth, pytest.raises(psycopg.errors.InsufficientPrivilege,
+                                                             match="created only by an invitation"):  # 0027's guard
+                auth.execute(sp.USER_INSERT, (TAG + "-linked-auth" + DOMAIN, None, "streamer", creator, True))
             linked = owner.execute(sp.USER_INSERT, (TAG + "-linked" + DOMAIN, None, "streamer", creator, True)).fetchone()[0]
-            plain = app.execute(sp.USER_INSERT, (TAG + "-plain" + DOMAIN, None, "user", None, True)).fetchone()[0]
+            plain = owner.execute(sp.USER_INSERT, (TAG + "-plain" + DOMAIN, None, "user", None, True)).fetchone()[0]
             assert owner.execute("SELECT count(*) FROM public.users WHERE id IN (%s, %s)", (linked, plain)).fetchone()[0] == 2
             left = sp.cleanup(app, owner, DOMAIN, started, tag=TAG)
             assert left["users"] == 0 and left["creators"] == 0, left
@@ -313,10 +309,11 @@ def test_since_0027_a_creator_linked_account_is_written_by_the_owner_not_the_run
 
 
 @requires_db
-def test_the_suites_other_runtime_role_fixture_writes_are_accepted_at_head_while_mfa_is_draft(strict_scratch_db):
-    """The runtime-role fixture writes smoke_dev_backend.py makes besides users (same statements): with MFA
+def test_the_suites_other_fixture_writes_are_accepted_at_head_while_mfa_is_draft(strict_scratch_db):
+    """The fixture writes smoke_dev_backend.py makes besides users (same statements). The runtime role's: with MFA
     enforcement draft, 0027's guards take their legacy path for them. If enforcement were active they would need
-    grants, which the rehearsal never activates (the suite itself requires draft)."""
+    grants, which the rehearsal never activates (the suite itself requires draft). Accounts and invitations: the
+    schema owner (0118)."""
     with fixture_db() as owner, db() as app:
         try:
             assert owner.execute("SELECT state FROM public.stepup_enforcement").fetchone()[0] == "draft"
@@ -324,14 +321,15 @@ def test_the_suites_other_runtime_role_fixture_writes_are_accepted_at_head_while
                                     "VALUES ('authtest-smkfix', 'Smoke', 'active', 'legacy') RETURNING id::text"
                                     ).fetchone()[0]
             admin = owner.execute(sp.ADMIN_INSERT, (TAG + "-fix-admin" + DOMAIN, None)).fetchone()[0]
-            old = app.execute(sp.USER_INSERT, (TAG + "-fix-old" + DOMAIN, None, "streamer", None, True)).fetchone()[0]
-            app.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (creator, old))  # D13 migrated shape
+            old = owner.execute(sp.USER_INSERT, (TAG + "-fix-old" + DOMAIN, None, "streamer", None, True)).fetchone()[0]
+            owner.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (creator, old))  # D13 migrated shape
             app.execute("UPDATE public.streamers SET soundboard_enabled = true WHERE id = %s", (creator,))
-            app.execute("UPDATE public.users SET email_verified_at = now() WHERE id = %s", (old,))  # D11
-            app.execute("INSERT INTO public.user_invites (email, role, token_hash, invited_by, expires_at) VALUES "
-                        "(%s, 'streamer', %s, %s, now() + interval '1 day')", (TAG + "-fix-inv" + DOMAIN, "a" * 64, admin))
-            app.execute("INSERT INTO public.user_invites (email, token_hash, expires_at) VALUES "
-                        "(%s, %s, now() + interval '1 day')", (TAG + "-fix-inv2" + DOMAIN, "b" * 64))
+            owner.execute("UPDATE public.users SET email_verified_at = now() WHERE id = %s", (old,))  # D11
+            owner.execute("INSERT INTO public.user_invites (email, role, token_hash, invited_by, expires_at) VALUES "
+                          "(%s, 'streamer', %s, %s, now() + interval '1 day')",
+                          (TAG + "-fix-inv" + DOMAIN, "a" * 64, admin))
+            owner.execute("INSERT INTO public.user_invites (email, token_hash, expires_at) VALUES "
+                          "(%s, %s, now() + interval '1 day')", (TAG + "-fix-inv2" + DOMAIN, "b" * 64))
             app.execute("INSERT INTO public.partner_api_keys (partner_slug, key_hash, key_prefix) VALUES "
                         "('authtest-smkfix-partner', %s, 'hc_smkfix')", ("c" * 64,))
             app.execute("UPDATE public.partner_api_keys SET revoked = true WHERE key_hash = %s", ("c" * 64,))
@@ -458,8 +456,8 @@ def _seed_other_run(owner, app, audited: bool):
                   "'success', 'pending')", (other, OTHER_ORDER))
     owner.execute("INSERT INTO public.streamers_moderators (streamer_id, mod_name) VALUES (%s, 'Smoke Mod')", (other,))
     owner.execute("INSERT INTO public.obs_tokens (streamer_id, token_hash) VALUES (%s, %s)", (other, "e" * 64))
-    app.execute("INSERT INTO public.user_invites (email, token_hash, expires_at) VALUES "
-                "(%s, %s, now() + interval '1 day')", (OTHER_EMAILS["invitee"], "d" * 64))
+    owner.execute("INSERT INTO public.user_invites (email, token_hash, expires_at) VALUES "
+                  "(%s, %s, now() + interval '1 day')", (OTHER_EMAILS["invitee"], "d" * 64))
     owner.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('Other', %s, '+91 99999 00001')",
                   (OTHER_EMAILS["signup"],))
     app.execute("INSERT INTO public.partner_api_keys (partner_slug, key_hash, key_prefix) VALUES "
@@ -1621,10 +1619,10 @@ def test_the_smoke_auth_run_resolves_and_removes_only_its_own_address(strict_scr
     tag = "devsmoke-" + "0a" * 6
     with fixture_db() as owner, db() as app:
         started = _now(owner)
-        mine = app.execute("INSERT INTO public.users (email, role) VALUES (%s, 'streamer') RETURNING id::text",
-                           (f"{tag}{DOMAIN}",)).fetchone()[0]
-        other = app.execute("INSERT INTO public.users (email, role) VALUES (%s, 'streamer') RETURNING id::text",
-                            (f"{tag}x{DOMAIN}",)).fetchone()[0]  # a look-alike
+        mine = owner.execute("INSERT INTO public.users (email, role) VALUES (%s, 'streamer') RETURNING id::text",
+                             (f"{tag}{DOMAIN}",)).fetchone()[0]
+        other = owner.execute("INSERT INTO public.users (email, role) VALUES (%s, 'streamer') RETURNING id::text",
+                              (f"{tag}x{DOMAIN}",)).fetchone()[0]  # a look-alike
         try:
             r = sp.resolve(owner, tag, started, DOMAIN)
             assert r["users"] == [mine] and r["creators"] == [] and r["problems"] == []
@@ -1853,7 +1851,7 @@ def test_cleanup_never_touches_the_shared_address(run_db, tmp_path):
         app.execute("DELETE FROM public.rate_limits WHERE ip_address = %s", (f"ip:{ADDR}",))
 
 
-# ── the donation delete: one verified transaction; the credit guard is never left disabled ───────────────────────
+# ── the donation delete: one verified transaction; the credit guard is never touched ────────────────────────────────
 
 def _guard_enabled():
     with fixture_db() as other:  # a second connection: what everyone else sees
@@ -1865,10 +1863,22 @@ def _donations_of(owner, ids):
     return owner.execute("SELECT count(*) FROM public.donations WHERE id = ANY(%s::uuid[])", (ids,)).fetchone()[0]
 
 
+class Recording(FailingConn):
+    """The owner connection, recording every statement."""
+
+    def __init__(self, conn):
+        super().__init__(conn, None)
+        self.sql = []
+
+    def execute(self, sql, args=()):
+        self.sql.append(sql)
+        return self.conn.execute(sql, args)
+
+
 @requires_db
 @pytest.mark.parametrize("fail_on", ["DELETE FROM public.donations", "DELETE FROM public.jobs",
                                      "SELECT id::text, order_id"])
-def test_a_failure_after_the_guard_is_lifted_restores_it_and_deletes_nothing(run_db, fail_on):
+def test_a_failure_inside_the_donation_delete_deletes_nothing_and_the_guard_stays_on(run_db, fail_on):
     owner, app = run_db
     started = _now(owner)
     ids = _seed_run(owner, app)
@@ -1877,8 +1887,103 @@ def test_a_failure_after_the_guard_is_lifted_restores_it_and_deletes_nothing(run
     with pytest.raises(psycopg.errors.QueryCanceled):
         sp.delete_donations(FailingConn(owner, fail_on), r, started)
     assert _guard_enabled() == ("O",) and _donations_of(owner, [ids["donation"]]) == 1
-    assert sp.delete_donations(owner, r, started) == 1 and _guard_enabled() == ("O",)
+    rec = Recording(owner)
+    assert sp.delete_donations(rec, r, started) == 1 and _guard_enabled() == ("O",)
     assert _donations_of(owner, [ids["donation"]]) == 0
+    assert not [q for q in rec.sql if re.search(r"ALTER\s+TABLE|TRIGGER|session_replication_role", q, re.I)], rec.sql
+
+
+def _credit(owner, donation):
+    """Approve (credit, through the 0031 writer) as the owner: what a run must never do."""
+    owner.execute("UPDATE public.donations SET moderation_status = 'approved' WHERE id = %s", (donation,))
+    assert owner.execute("SELECT credited_inr FROM public.donations WHERE id = %s", (donation,)).fetchone()[0] > 0
+
+
+def _uncredit(owner, donation):
+    """Test teardown: reject it (the writer debits it), so the guard lets the teardown delete it."""
+    owner.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (donation,))
+
+
+@requires_db
+def test_a_credited_donation_of_the_run_stops_the_delete_loudly_and_the_guard_stays_on(run_db):
+    owner, app = run_db
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+    r = sp.resolve(owner, TAG, started, DOMAIN)
+    _credit(owner, ids["donation"])
+    try:
+        with pytest.raises(sp.CleanupError, match="is credited"):
+            sp.delete_donations(owner, r, started)
+        assert _guard_enabled() == ("O",) and _donations_of(owner, [ids["donation"]]) == 1
+    finally:
+        _uncredit(owner, ids["donation"])
+
+
+@requires_db
+def test_a_run_creator_with_any_credit_history_refuses_the_whole_cleanup(run_db):
+    """Credited then debited (net 0, nothing credited now): its credit events would still be orphaned."""
+    owner, app = run_db
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+    _credit(owner, ids["donation"])
+    _uncredit(owner, ids["donation"])
+    before = _counts(owner)
+    with pytest.raises(sp.CleanupRefused, match="donation_credit_events"):
+        sp.cleanup(app, owner, DOMAIN, started, tag=TAG)
+    assert _counts(owner) == before and _guard_enabled() == ("O",)
+
+
+ORPHANS = ("SELECT count(*) FROM public.donation_credit_events e "
+           "WHERE NOT EXISTS (SELECT 1 FROM public.streamers s WHERE s.id = e.streamer_id)")
+
+
+@requires_db
+def test_a_run_against_the_database_leaves_no_orphaned_credit_history(run_db):
+    """A run's money comes from the permanent fixture; its own donations stay uncredited. After the cleanup no credit
+    event names a creator that no longer exists, and the fixture is untouched."""
+    import smoke_fixture as sf
+    owner, app = run_db
+    slug = "smokefixture-harness"
+    with owner.transaction():
+        sf.create(owner, slug)
+    try:
+        orphans = owner.execute(ORPHANS).fetchone()[0]
+        started = _now(owner)
+        ids = _seed_run(owner, app)
+        run_creators = [ids["a"]]
+        assert sp.cleanup(app, owner, DOMAIN, started, tag=TAG)["creators"] == 0
+        assert owner.execute(ORPHANS).fetchone()[0] == orphans
+        assert owner.execute("SELECT count(*) FROM public.donation_credit_events WHERE streamer_id = ANY(%s::uuid[])",
+                             (run_creators,)).fetchone()[0] == 0
+        assert sf.problems(owner, slug) == [] and _guard_enabled() == ("O",)
+    finally:
+        _drop_fixture(owner, slug)
+
+
+def _drop_fixture(owner, slug):
+    """Test teardown of a scratch fixture: debit through the writer (reject), then delete; the guard stays on."""
+    owner.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE order_id LIKE %s", (slug + "-%",))
+    owner.execute("DELETE FROM public.jobs WHERE dedupe_key IN (SELECT id::text FROM public.donations "
+                  "WHERE order_id LIKE %s)", (slug + "-%",))
+    owner.execute("DELETE FROM public.donations WHERE order_id LIKE %s", (slug + "-%",))
+    owner.execute("DELETE FROM public.streamers WHERE streamer_slug = %s", (slug,))
+
+
+def test_no_smoke_script_ever_disables_a_trigger_or_a_guard():
+    """CI grep guard: nothing under tests/e2e may switch a database guard off (owner decision 2026-12-14)."""
+    root = Path(__file__).resolve().parents[2] / "tests" / "e2e"
+    pattern = re.compile(r"DISABLE\s+(TRIGGER|RULE|ROW\s+LEVEL)|session_replication_role|NO\s+FORCE\s+ROW", re.I)
+    hits = [f"{f.name}:{n}" for f in sorted(root.iterdir()) if f.suffix in (".py", ".sh", ".sql")
+            for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if pattern.search(line)]
+    assert not hits, hits
+    assert len([f for f in root.iterdir() if f.suffix == ".py"]) >= 5  # the guard really scanned the suites
+
+
+def test_the_suite_never_writes_a_credited_donation_of_its_own():
+    src = (Path(__file__).resolve().parents[2] / "tests" / "e2e" / "smoke_dev_backend.py").read_text(encoding="utf-8")
+    calls = re.findall(r"make_donation\(([^)]*)\)", src)
+    assert calls and not [c for c in calls if "approved" in c], calls
+    assert 'if moderation not in ("pending", "rejected")' in src
 
 
 @requires_db

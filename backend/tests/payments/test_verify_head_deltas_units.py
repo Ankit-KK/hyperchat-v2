@@ -2492,3 +2492,59 @@ def test_the_actor_guard_head_moves_no_payment_expectation():
         FIXTURE_ACTOR["behaviour_heads"][ACTOR_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(ACTOR_HEAD) - 1]))
     assert found(at(ACTOR_HEAD), ACTOR_HEAD) == []
+
+
+SIGN_IN_HEAD = "0118"  # creator sign-in data only through its own role
+FIXTURE_SIGN_IN = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SIGN_IN_HEAD}.json"))
+                           .read_text(encoding="utf-8"))
+
+
+def test_the_sign_in_data_head_moves_no_payment_expectation():
+    """Head 0118: rights on the sign-in tables and one trigger on streamers; its expectations are the preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(SIGN_IN_HEAD))
+    assert list(FIXTURE_SIGN_IN["heads"]) == [SIGN_IN_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_SIGN_IN["heads"][SIGN_IN_HEAD]
+    assert snap == FIXTURE_SIGN_IN["snapshots"][FIXTURE_SIGN_IN["heads"][SIGN_IN_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, SIGN_IN_HEAD) == FIXTURE_SIGN_IN["behaviours"][
+        FIXTURE_SIGN_IN["behaviour_heads"][SIGN_IN_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(SIGN_IN_HEAD) - 1]))
+    assert found(at(SIGN_IN_HEAD), SIGN_IN_HEAD) == []
+
+
+PROFILE_HEAD = "0119"  # Partner Program 11.14: the agency profile and contacts
+FIXTURE_PROFILE = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PROFILE_HEAD}.json"))
+                             .read_text(encoding="utf-8"))
+
+
+def test_the_agency_profile_head_moves_no_payment_expectation():
+    """Head 0119 (agency profile and contacts): agency records only, none a PAY-15 payment object; its expectations
+    are the preceding head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(PROFILE_HEAD))
+    assert list(FIXTURE_PROFILE["heads"]) == [PROFILE_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_PROFILE["heads"][PROFILE_HEAD]
+    assert snap == FIXTURE_PROFILE["snapshots"][FIXTURE_PROFILE["heads"][PROFILE_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, PROFILE_HEAD) == FIXTURE_PROFILE["behaviours"][
+        FIXTURE_PROFILE["behaviour_heads"][PROFILE_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(PROFILE_HEAD) - 1]))
+    assert found(at(PROFILE_HEAD), PROFILE_HEAD) == []
+
+
+REQUESTS_HEAD = "0120"  # Partner Program 11.16: termination requests
+FIXTURE_REQUESTS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{REQUESTS_HEAD}.json"))
+                              .read_text(encoding="utf-8"))
+
+
+def test_the_termination_requests_head_moves_no_payment_expectation():
+    """Head 0120 (termination requests): agency records only, none a PAY-15 payment object; its expectations are the
+    preceding head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(REQUESTS_HEAD))
+    assert list(FIXTURE_REQUESTS["heads"]) == [REQUESTS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_REQUESTS["heads"][REQUESTS_HEAD]
+    assert snap == FIXTURE_REQUESTS["snapshots"][FIXTURE_REQUESTS["heads"][REQUESTS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, REQUESTS_HEAD) == FIXTURE_REQUESTS["behaviours"][
+        FIXTURE_REQUESTS["behaviour_heads"][REQUESTS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(REQUESTS_HEAD) - 1]))
+    assert found(at(REQUESTS_HEAD), REQUESTS_HEAD) == []

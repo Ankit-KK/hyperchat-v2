@@ -1,6 +1,6 @@
 """Creator access through the real app against a scratch database (see tests/integration.py)."""
 
-from tests.integration import DOMAIN, db, fixture_db, login, make_streamer, make_user, new_browser, requires_db, signed_in
+from tests.integration import DOMAIN, fixture_db, login, make_streamer, make_user, new_browser, requires_db, signed_in
 
 pytestmark = requires_db
 
@@ -60,7 +60,7 @@ def test_access_is_lost_when_ownership_or_account_changes(app):
     with fixture_db() as conn:  # no API role may remove an owner (migration 0027)
         conn.execute("UPDATE public.streamers SET user_id = NULL WHERE id = %s", (sid,))
     assert _access(app, sid).status_code == 403
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s", (owner, sid))
         conn.execute("UPDATE public.users SET is_active = false WHERE id = %s", (owner,))
     assert _access(app, sid).status_code == 401  # deactivated: the session no longer resolves
