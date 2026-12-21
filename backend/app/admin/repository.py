@@ -131,7 +131,7 @@ class AdminRepository:
 
     async def assign_owner(self, by: CurrentUser, streamer_id: str, user_id: str,
                            grant: Grant | None = None) -> tuple[str, dict | None]:
-        async with self._conn() as conn:
+        async with self._auth() as conn:  # streamers.user_id: hyperchat_auth only (migration 0118)
             async with conn.transaction() as tx, conn.cursor(row_factory=dict_row) as cur:
                 await consume(cur, grant)
                 result = await self._assign_owner(cur, streamer_id, user_id)
@@ -162,7 +162,7 @@ class AdminRepository:
 
     async def transfer_owner(self, by: CurrentUser, streamer_id: str, user_id: str, expected_owner_id: str,
                              grant: Grant | None = None) -> tuple[str, dict | None, dict]:
-        async with self._conn() as conn:
+        async with self._auth() as conn:  # as assign_owner
             async with conn.transaction() as tx, conn.cursor(row_factory=dict_row) as cur:
                 await consume(cur, grant)
                 result = await self._transfer_owner(cur, streamer_id, user_id, expected_owner_id, by.user.id)
@@ -351,7 +351,7 @@ class AdminRepository:
             where.append("is_active = %s")
             params.append(active)
         cond = " AND ".join(where)
-        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+        async with self._auth() as conn, conn.cursor(row_factory=dict_row) as cur:  # has_password reads the hash
             await cur.execute(f"SELECT count(*) AS n FROM public.users WHERE {cond}", params)
             total = (await cur.fetchone())["n"]
             await cur.execute(f"SELECT {_ADMIN_USER_COLS} FROM public.users WHERE {cond} "
@@ -359,7 +359,7 @@ class AdminRepository:
             return await cur.fetchall(), total
 
     async def user(self, user_id: str) -> dict | None:
-        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+        async with self._auth() as conn, conn.cursor(row_factory=dict_row) as cur:  # has_password reads the hash
             await cur.execute(f"SELECT {_ADMIN_USER_COLS} FROM public.users WHERE id = %s", (user_id,))
             return await cur.fetchone()
 

@@ -1,5 +1,6 @@
 -- D1 password-hash import: status of ONE import run on the V2 target (read-only). Run against the V2 database as the
--- operator, with the run id the importer printed (import_run_id):
+-- importer's target role (hyperchat_auth; hyperchat_readonly cannot read a hash), with the run id the importer printed
+-- (import_run_id):
 --   psql -X -v ON_ERROR_STOP=1 -v run_id=<import_run_id> -f import_status.sql
 -- A run is one transaction: its ledger rows exist if and only if its hashes were committed.
 --   imported              rows recorded by the run: 0 = it did NOT commit; the planned count = it committed

@@ -382,6 +382,10 @@ without the header is a local deploy check. No OS user but nginx may be in group
    The check changes nothing, and whatever it cannot check is a FAIL. It helps only when the release steps call it: the
    real barrier is the route, which asks the database the same question before every change and refuses (503,
    `fee_protections_unverified`) without a clear yes.
+   **Required for a release that crosses migration 0118, in either direction:** code and migration are one release, with
+   the services stopped and disabled. Follow `docs/operations/sign-in-release-0118/README.md`. Before anything starts,
+   `bash deploy/tools/check-release-head.sh <dev|prod> <commit>` must pass: no release refuses the wrong side of 0118 by
+   itself.
    Migrations (as root, peer-mapped to hyperchat_migrator):
    `cd .../database && PYTHONDONTWRITEBYTECODE=1 HYPERCHAT_MIGRATION_DSN="postgresql+psycopg://hyperchat_migrator@/<db>?host=/var/run/postgresql&port=<port>" ../venv/bin/alembic upgrade head`
    (no bytecode from root: see "Rules")
@@ -471,7 +475,7 @@ each release step needs the owner's approval.
 
 Set the hold again before any migration, restore or media preload.
 
-Rollback: point `current` back to the previous release (and restore the previous
+Rollback (across migration 0118 only as in `docs/operations/sign-in-release-0118/README.md`): point `current` back to the previous release (and restore the previous
 `/etc/hyperchat/api.env` backup if it changed), then restart `hyperchat-api` (and, from Phase 8 on,
 `hyperchat-worker`; a release before Phase 8 has no `app.worker`: `systemctl stop hyperchat-worker` instead).
 Once the process trees exist, all three roll back together: `release-trees.sh copy dev <previous>` (needed only when

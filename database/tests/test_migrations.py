@@ -1032,10 +1032,23 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
         for priv in ("INSERT", "UPDATE", "DELETE")} | {  # 0116: transcripts are written by transcription_save only
         (role, "donation_transcripts", priv) for role in ("hyperchat_app", "hyperchat_worker")
         for priv in ("INSERT", "UPDATE", "DELETE")}
-    kept = lambda privileges: {p for p in privileges if p[1] not in evidence and p not in moved}  # noqa: E731
+    # 0118: the sign-in tables' table rights of app, worker and readonly (app keeps two deletes, compared here) and the
+    # import ledger's, which its downgrade restores, and what it gives; test_0118 pins both directions.
+    sign_in = ("users", "sessions", "user_identities", "password_reset_tokens", "user_invites", "user_email_tokens")
+    moved |= {(role, t, priv) for role in ("hyperchat_app", "hyperchat_worker") for t in sign_in
+              for priv in ("SELECT", "INSERT", "UPDATE", "DELETE")
+              if not (role == "hyperchat_app" and priv == "DELETE" and t in ("sessions", "user_invites"))}
+    moved |= {("hyperchat_app", "d1_hash_import_ledger", priv) for priv in ("SELECT", "INSERT")}
+    moved |= {("hyperchat_readonly", t, "SELECT") for t in sign_in}
+    given = {("hyperchat_auth", "application_events", "INSERT"),
+             ("hyperchat_auth", "kyc_revoke_grace(uuid,text,uuid)", "EXECUTE"),
+             ("hyperchat_auth", "d1_hash_import_ledger", "SELECT"), ("hyperchat_auth", "d1_hash_import_ledger", "INSERT"),
+             ("hyperchat_app", "password_reset_tokens_purge(boolean)", "EXECUTE"),
+             ("hyperchat_app", "user_email_tokens_purge(boolean)", "EXECUTE")}
+    kept = lambda privileges: {p for p in privileges if p[1] not in evidence and p not in moved | given}  # noqa: E731
     with_guards = kept(_api_role_privileges())
     at_head = _api_role_privileges()  # each exclusion names a real head privilege (not a typo that hides nothing)
-    assert ("hyperchat_app", "donations", "UPDATE") in at_head and not moved & at_head
+    assert ("hyperchat_app", "donations", "UPDATE") in at_head and not moved & at_head and given <= at_head
     assert ("hyperchat_lifecycle", "onboarding_issue_invite(uuid,text,integer,uuid,boolean)", "EXECUTE") in at_head
     assert ("hyperchat_app", "creator_image_uploads", "INSERT") in at_head
     assert ("hyperchat_app", "kyc_assign_account(uuid)", "EXECUTE") in at_head
@@ -1533,7 +1546,7 @@ def test_0016_banned_donor_unban_round_trip(monkeypatch):
 
 
 def test_0017_d1_hash_import_ledger_round_trip_privileges_and_constraints(monkeypatch):
-    """The D1 import ledger: append-only for the API role, nothing for the worker, readable for reporting; one row per
+    """The D1 import ledger: append-only for the import's role, nothing for the worker, readable for reporting; one row per
     (run, user); digests and fingerprints are 64 lowercase hex characters; a deleted user takes its rows with it."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
@@ -1542,8 +1555,10 @@ def test_0017_d1_hash_import_ledger_round_trip_privileges_and_constraints(monkey
     assert "d1_hash_import_ledger" not in _tables() and "banned_donors" in _tables()
     command.upgrade(cfg, "head")
     assert "d1_hash_import_ledger" in _tables()
-    checks = [("hyperchat_app", "SELECT", True), ("hyperchat_app", "INSERT", True), ("hyperchat_app", "UPDATE", False),
-              ("hyperchat_app", "DELETE", False), ("hyperchat_app", "TRUNCATE", False),
+    checks = [("hyperchat_auth", "SELECT", True), ("hyperchat_auth", "INSERT", True),  # 0118: from hyperchat_app
+              ("hyperchat_auth", "UPDATE", False), ("hyperchat_auth", "DELETE", False),
+              ("hyperchat_auth", "TRUNCATE", False), ("hyperchat_app", "SELECT", False),
+              ("hyperchat_app", "INSERT", False), ("hyperchat_app", "UPDATE", False), ("hyperchat_app", "DELETE", False),
               ("hyperchat_worker", "SELECT", False), ("hyperchat_worker", "INSERT", False),
               ("hyperchat_readonly", "SELECT", True), ("hyperchat_readonly", "INSERT", False)]
     ins = "INSERT INTO public.d1_hash_import_ledger (run_id, user_id, hash_sha256, source_fingerprint) VALUES (%s, %s, %s, %s)"
@@ -8675,4 +8690,206 @@ def test_0117_round_trip_and_the_downgrade_refuses_while_a_proven_name_is_record
                 conn.execute("DELETE FROM public.application_events WHERE signup_id = %s", (ids[1],))
                 conn.execute("DELETE FROM public.user_signups WHERE id = %s", (ids[1],))
                 conn.execute("DELETE FROM public.users WHERE id = %s", (ids[0],))
+    assert _version() == HEAD
+
+
+# ── 0118: creator sign-in data only through hyperchat_auth ──
+ACL_118 = ("user_signups", "application_events", "obs_tokens", "d1_hash_import_ledger")  # what it also grants
+SIGN_IN_118 = ("users", "sessions", "user_identities", "password_reset_tokens", "user_invites", "user_email_tokens")
+
+
+def _sign_in_acl() -> tuple:
+    """The whole ACL of the sign-in tables and of what 0118 also grants (table and column entries, as stored)."""
+    with _owner() as conn:
+        tables = conn.execute("""
+            SELECT c.relname::text, a.grantee::regrole::text, a.privilege_type, a.is_grantable
+            FROM pg_class c, aclexplode(c.relacl) a WHERE c.relnamespace = 'public'::regnamespace
+              AND c.relname = ANY(%s) ORDER BY 1, 2, 3""",
+                              ([*SIGN_IN_118, *ACL_118],)).fetchall()
+        columns = conn.execute("""
+            SELECT c.relname::text, t.attname::text, a.grantee::regrole::text, a.privilege_type
+            FROM pg_class c JOIN pg_attribute t ON t.attrelid = c.oid AND NOT t.attisdropped, aclexplode(t.attacl) a
+            WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY(%s) ORDER BY 1, 2, 3, 4""",
+                               ([*SIGN_IN_118, *ACL_118],)).fetchall()
+        rest = conn.execute("SELECT has_function_privilege('hyperchat_auth', 'public.kyc_revoke_grace(uuid,text,uuid)', "
+                            "'EXECUTE'), (SELECT count(*) FROM pg_trigger WHERE tgname = 'aab_streamers_owner_guard'), "
+                            "(SELECT count(*) FROM pg_proc WHERE proname IN ('streamers_owner_guard', "
+                            "'password_reset_tokens_purge', 'user_email_tokens_purge'))").fetchone()
+    return tables, columns, rest
+
+
+def test_0118_round_trip_restores_every_grant_exactly(monkeypatch):
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "0118")
+    base = ScriptDirectory.from_config(cfg).get_revision("0118").down_revision
+    try:
+        command.downgrade(cfg, base)
+        before = _sign_in_acl()
+        assert before[2] == (False, 0, 0)
+        full = {(t, r, p) for t, r, p, _ in before[0]}
+        for t in SIGN_IN_118:  # migration 0007's grants, whole tables
+            assert {(t, r, p) for r in ("hyperchat_app", "hyperchat_worker")
+                    for p in ("SELECT", "INSERT", "UPDATE", "DELETE")} | {(t, "hyperchat_readonly", "SELECT")} <= full
+        command.upgrade(cfg, "0118")
+        after = _sign_in_acl()
+        assert after[2] == (True, 1, 3) and after != before
+        assert not {(t, r, p) for t, r, p, _ in after[0] if t in SIGN_IN_118 and p != "DELETE"
+                    and r in ("hyperchat_app", "hyperchat_worker", "hyperchat_readonly")}
+        command.downgrade(cfg, base)
+        assert _sign_in_acl() == before  # no column grant is left behind
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def _operator_sql(conn, path: str, **values):
+    """One of the operator's own files under docs/operations, run as written."""
+    sql = (DATABASE.parent / "docs" / "operations" / path).read_text(encoding="utf-8")
+    for name, value in values.items():
+        sql = sql.replace(f":'{name}'", f"'{value}'")
+    return conn.execute(sql)
+
+
+def test_0118_release_and_rollback_leave_every_administrator_identical(monkeypatch):
+    """docs/operations/sign-in-release-0118: upgrade, use as hyperchat_auth, undo the password import, downgrade,
+    upgrade again. An administrator with an imported password, one promoted after the import and one never imported
+    stay identical in every column of account, identities and sessions. When the import's rollback or the downgrade
+    fails halfway, nothing at all changes."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0118").down_revision
+    before_sql, compare_sql = (f"sign-in-release-0118/admins_{n}.sql" for n in ("before", "compare"))
+    rollback, run = "d1-auth-freeze/rollback_import.sql", "00000000-0000-0000-0000-000000000118"
+    everyone = ("SELECT sha256(convert_to(string_agg(to_jsonb(u)::text, '|' ORDER BY u.id), 'UTF8')) AS digest "
+                "FROM public.users u WHERE u.email::text LIKE 'migtest0118%'")
+    ledger = ("INSERT INTO public.d1_hash_import_ledger (run_id, user_id, hash_sha256, source_fingerprint) "
+              "SELECT %s, id, encode(sha256(convert_to(password_hash, 'UTF8')), 'hex'), repeat('0', 64) "
+              "FROM public.users WHERE id = %s")
+    session = ("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, absolute_expires_at) "
+               "VALUES (%s, %s, 'x', now() + interval '1 hour', now() + interval '1 hour')")
+
+    def remember_everyone() -> None:  # compared inside the database: no digest ever reaches the test's output
+        watch.execute("DROP TABLE IF EXISTS pg_temp.everyone")
+        watch.execute("CREATE TEMPORARY TABLE everyone AS " + everyone)
+
+    def everyone_unchanged() -> bool:
+        return watch.execute(f"SELECT ({everyone}) = (SELECT digest FROM pg_temp.everyone)").fetchone()[0]
+
+    def unchanged(watch, administrators: int) -> None:
+        found, differences = _operator_sql(watch, compare_sql).fetchone()
+        assert found >= administrators and differences == 0
+
+    watch = psycopg.connect(_libpq(DSN), autocommit=True)  # the operator's open session
+    try:
+        command.downgrade(cfg, base)
+        rights = _sign_in_acl()
+        with _owner() as conn:
+            ids = {name: conn.execute("INSERT INTO public.users (email, role) VALUES (%s, %s) RETURNING id::text",
+                                      (f"migtest0118-{name}@example.invalid", role)).fetchone()[0]
+                   for name, role in (("imported", "admin"), ("never", "admin"), ("later", "streamer"),
+                                      ("first", "streamer"), ("second", "streamer"))}
+            for name in ("imported", "never", "later"):
+                conn.execute("INSERT INTO public.user_identities (user_id, provider, provider_subject) "
+                             "VALUES (%s, 'google', %s)", (ids[name], "migtest0118-" + name))
+                conn.execute(session, (ids[name], "migtest0118-" + name))
+            for name in ("imported", "never"):
+                conn.execute("UPDATE public.users SET password_hash = %s WHERE id = %s",
+                             ("synthetic-" + name, ids[name]))
+            conn.execute(ledger, (run, ids["imported"]))
+
+        _operator_sql(watch, before_sql)
+        command.upgrade(cfg, "0118")
+        unchanged(watch, 2)
+        live = _sign_in_acl()
+
+        with _as("hyperchat_auth") as conn:  # normal use: the password import, a sign-in, a reset link
+            for name in ("later", "first", "second"):
+                assert conn.execute("UPDATE public.users SET password_hash = %s WHERE id = %s",
+                                    ("synthetic-" + name, ids[name])).rowcount == 1
+                conn.execute(ledger, (run, ids[name]))
+            conn.execute(session, (ids["second"], "migtest0118-new"))
+            conn.execute("INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at) VALUES "
+                         "(%s, 'migtest0118-new', now() + interval '1 hour')", (ids["second"],))
+        with _as("hyperchat_app") as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT password_hash FROM public.users")
+        with _owner() as conn:
+            conn.execute("UPDATE public.users SET role = 'admin' WHERE id = %s", (ids["later"],))
+
+        # the import's rollback fails after it changed its rows: nothing changed
+        _operator_sql(watch, before_sql)
+        remember_everyone()
+        with _owner() as conn:
+            conn.execute("CREATE FUNCTION public.migtest0118_stop() RETURNS trigger LANGUAGE plpgsql AS "
+                         "$$ BEGIN RAISE EXCEPTION 'migtest0118 stops here'; END $$")
+            conn.execute("CREATE TRIGGER migtest0118 AFTER UPDATE ON public.users "
+                         "FOR EACH STATEMENT EXECUTE FUNCTION public.migtest0118_stop()")
+        with _as("hyperchat_auth") as conn, pytest.raises(psycopg.Error, match="migtest0118 stops here"):
+            _operator_sql(conn, rollback, run_id=run)
+        assert everyone_unchanged()
+        unchanged(watch, 3)
+        with _owner() as conn:
+            conn.execute("DROP TRIGGER migtest0118 ON public.users")
+        with _as("hyperchat_auth") as conn:  # and now it runs: the two creators only
+            _operator_sql(conn, rollback, run_id=run)
+        with _owner() as conn:
+            assert {r[0] for r in conn.execute("SELECT id::text FROM public.users WHERE email::text LIKE 'migtest0118%' "
+                                               "AND password_hash IS NOT NULL")} == {
+                ids["imported"], ids["never"], ids["later"]}
+        unchanged(watch, 3)
+
+        # the downgrade fails halfway (something depends on the guard's function): nothing changed
+        remember_everyone()
+        with _owner() as conn:
+            conn.execute("CREATE TABLE public.migtest0118 (user_id uuid)")
+            conn.execute("CREATE TRIGGER migtest0118 BEFORE UPDATE ON public.migtest0118 FOR EACH ROW "
+                         "EXECUTE FUNCTION public.streamers_owner_guard()")
+        with pytest.raises(Exception, match="other objects depend on it"):
+            command.downgrade(cfg, base)
+        assert _version() == "0118" and _sign_in_acl() == live and everyone_unchanged()
+        unchanged(watch, 3)
+        with _owner() as conn:
+            conn.execute("DROP TABLE public.migtest0118")
+
+        command.downgrade(cfg, base)  # the rollback: 0117's rights exactly, and no row changed
+        assert _version() == base and _sign_in_acl() == rights and everyone_unchanged()
+        unchanged(watch, 3)
+        with _as("hyperchat_app") as conn:  # the previous release's rights work; open sessions and links are still there
+            assert conn.execute("SELECT count(*) FROM public.sessions s JOIN public.password_reset_tokens t "
+                                "USING (user_id) WHERE s.token_hash = %s AND s.revoked_at IS NULL "
+                                "AND t.used_at IS NULL", ("migtest0118-new",)).fetchone()[0] == 1
+        command.upgrade(cfg, "0118")
+        assert _sign_in_acl() == live
+        unchanged(watch, 3)
+        watch.execute("UPDATE public.users SET is_active = false WHERE id = %s", (ids["never"],))
+        assert _operator_sql(watch, compare_sql).fetchone()[1] == 1  # the comparison does notice a change
+    finally:
+        watch.close()
+        with _owner() as conn:
+            conn.execute("DROP TABLE IF EXISTS public.migtest0118")
+            conn.execute("DROP TRIGGER IF EXISTS migtest0118 ON public.users")
+            conn.execute("DROP FUNCTION IF EXISTS public.migtest0118_stop()")
+            conn.execute("DELETE FROM public.users WHERE email::text LIKE 'migtest0118%'")  # the rest cascades
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_0118_refuses_to_finish_with_another_right_on_the_sign_in_tables(monkeypatch):
+    """Its self-check: a right granted by hand to another runtime role stops the upgrade and changes nothing."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0118").down_revision
+    try:
+        command.downgrade(cfg, base)
+        with _owner() as conn:
+            conn.execute("GRANT SELECT (password_hash) ON public.users TO hyperchat_lifecycle")
+        with pytest.raises(Exception, match="hyperchat_lifecycle users password_hash SELECT"):
+            command.upgrade(cfg, "0118")
+        assert _version() == base
+    finally:
+        with _owner() as conn:
+            conn.execute("REVOKE SELECT (password_hash) ON public.users FROM hyperchat_lifecycle")
+        command.upgrade(cfg, "head")
     assert _version() == HEAD
