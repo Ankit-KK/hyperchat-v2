@@ -1,6 +1,7 @@
 """Security events for refusals that can be triggered without end, bounded in process memory. Only for:
   - anonymous_refusal (Q-63): an origin refusal or a rate limit on the payment, viewer upload, signup and agency
     application routes. The source is the client address;
+    Also a request over the limits of app.security.request_limits (P-12);
   - creator_image_refusal: a refused creator image upload. The source is the creator.
 Never a database call: no other limit covers these refusals, so a write for each would make an attack cheaper.
 

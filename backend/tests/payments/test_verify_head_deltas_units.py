@@ -2107,6 +2107,161 @@ def test_the_fee_hardening_head_re_pins_the_rate_definer_and_adds_one_reader_onl
     assert found(at(FEE_HEAD), FEE_HEAD) == []
 
 
+COUNTRIES_HEAD = "0103"  # Partner Program international agency support
+FIXTURE_COUNTRIES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{COUNTRIES_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_payout_countries_head_moves_no_payment_expectation():
+    """Head 0103 (Partner item 14, fail-closed): new partner tables, triggers and a reader only, none a payment object;
+    its expectations are the preceding head's exactly (head-agnostic)."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(COUNTRIES_HEAD))
+    assert list(FIXTURE_COUNTRIES["heads"]) == [COUNTRIES_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_COUNTRIES["heads"][COUNTRIES_HEAD]
+    assert snap == FIXTURE_COUNTRIES["snapshots"][FIXTURE_COUNTRIES["heads"][COUNTRIES_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, COUNTRIES_HEAD) == FIXTURE_COUNTRIES["behaviours"][
+        FIXTURE_COUNTRIES["behaviour_heads"][COUNTRIES_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(COUNTRIES_HEAD) - 1]))
+    assert found(at(COUNTRIES_HEAD), COUNTRIES_HEAD) == []
+
+
+VERIFICATION_HEAD = "0104"  # Partner Program G7: agency verification and affiliation activation
+FIXTURE_VERIFICATION = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{VERIFICATION_HEAD}.json")
+                                   ).read_text(encoding="utf-8"))
+
+
+def test_the_agency_verification_head_moves_no_payment_expectation():
+    """Head 0104 (G7, fail-closed): partner tables, definers and step-up actions only, none a payment object; its
+    expectations are the preceding head's exactly (head-agnostic)."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(VERIFICATION_HEAD))
+    assert list(FIXTURE_VERIFICATION["heads"]) == [VERIFICATION_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_VERIFICATION["heads"][VERIFICATION_HEAD]
+    assert snap == FIXTURE_VERIFICATION["snapshots"][FIXTURE_VERIFICATION["heads"][VERIFICATION_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, VERIFICATION_HEAD) == FIXTURE_VERIFICATION["behaviours"][
+        FIXTURE_VERIFICATION["behaviour_heads"][VERIFICATION_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(VERIFICATION_HEAD) - 1]))
+    assert found(at(VERIFICATION_HEAD), VERIFICATION_HEAD) == []
+
+
+ELIGIBILITY_HEAD = "0105"  # Partner Program G2: the funds-control eligibility writer
+FIXTURE_ELIGIBILITY = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{ELIGIBILITY_HEAD}.json")
+                                  ).read_text(encoding="utf-8"))
+
+
+def test_the_agency_eligibility_head_moves_no_payment_expectation():
+    """Head 0105 (G2, fail-closed): a partner switch table, a seam and the eligibility writer, none a payment object;
+    its expectations are the agency verification head's exactly."""
+    snap = snapshot.canonical(after_fields(ELIGIBILITY_HEAD))
+    assert list(FIXTURE_ELIGIBILITY["heads"]) == [ELIGIBILITY_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_ELIGIBILITY["heads"][ELIGIBILITY_HEAD]
+    assert snap == FIXTURE_ELIGIBILITY["snapshots"][FIXTURE_ELIGIBILITY["heads"][ELIGIBILITY_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, ELIGIBILITY_HEAD) == FIXTURE_ELIGIBILITY["behaviours"][
+        FIXTURE_ELIGIBILITY["behaviour_heads"][ELIGIBILITY_HEAD]]
+    assert snap == snapshot.canonical(after_fields(VERIFICATION_HEAD))
+    assert found(at(ELIGIBILITY_HEAD), ELIGIBILITY_HEAD) == []
+
+
+PAYMENTS_HEAD = "0106"  # Partner Program item 12: agency payment records
+FIXTURE_PAYMENTS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PAYMENTS_HEAD}.json")
+                               ).read_text(encoding="utf-8"))
+
+
+def test_the_agency_payments_head_moves_no_payment_expectation():
+    """Head 0106 (Partner item 12, fail-closed): agency invoice payment records only, none a PAY-15 payment object;
+    its expectations are the eligibility head's exactly."""
+    snap = snapshot.canonical(after_fields(PAYMENTS_HEAD))
+    assert list(FIXTURE_PAYMENTS["heads"]) == [PAYMENTS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_PAYMENTS["heads"][PAYMENTS_HEAD]
+    assert snap == FIXTURE_PAYMENTS["snapshots"][FIXTURE_PAYMENTS["heads"][PAYMENTS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, PAYMENTS_HEAD) == FIXTURE_PAYMENTS["behaviours"][
+        FIXTURE_PAYMENTS["behaviour_heads"][PAYMENTS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(ELIGIBILITY_HEAD))
+    assert found(at(PAYMENTS_HEAD), PAYMENTS_HEAD) == []
+
+
+ALERT_HEAD = "0107"  # ALERT-1, alert delivery reliability
+FIXTURE_ALERT = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{ALERT_HEAD}.json")).read_text(encoding="utf-8"))
+ALERT_FNS = {"alert_channel_result", "system_alert_claim_batch", "system_alert_batch_delivered",
+             "system_alert_acknowledge", "alert_delivery_health", "system_alert_delivery_status",
+             "alert_next_attempt_at", "system_alert_channel_wait"}
+ALERT_REPLACED = {"system_alert_claim", "system_alert_delivered", "system_alert_rearm", "payment_launch_readiness"}
+
+
+def test_the_alert_delivery_head_adds_its_eight_functions_and_state_row_and_replaces_four_bodies():
+    """Head 0107: every other expectation is the preceding head's (head-agnostic); the state table is the owner's
+    alone, and only the delivery role can claim or confirm."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(ALERT_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(ALERT_HEAD))
+    assert list(FIXTURE_ALERT["heads"]) == [ALERT_HEAD] and snapshot.digest(snap) == FIXTURE_ALERT["heads"][ALERT_HEAD]
+    assert snap == FIXTURE_ALERT["snapshots"][FIXTURE_ALERT["heads"][ALERT_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, ALERT_HEAD) == FIXTURE_ALERT["behaviours"][
+        FIXTURE_ALERT["behaviour_heads"][ALERT_HEAD]]
+    assert set(snap["functions"]) - set(before["functions"]) == ALERT_FNS
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == ALERT_FNS | ALERT_REPLACED
+    assert set(snap["definers"]) - set(before["definers"]) == ALERT_FNS - {"alert_channel_result",
+                                                                          "system_alert_acknowledge",
+                                                                          "system_alert_delivery_status"}
+    assert {n: v for n, v in snap["fn_acls"].items() if n not in ALERT_FNS} == before["fn_acls"]
+    assert snap["fn_acls"]["system_alert_acknowledge"] == snap["fn_acls"]["alert_channel_result"] == []
+    assert snap["runtime_rights"]["alert_delivery_state"] == [] and snap["roles"] == before["roles"]
+    assert snap["triggers"] == before["triggers"] and found(at(ALERT_HEAD), ALERT_HEAD) == []
+
+
+CLASSIFICATION_HEAD = "0108"  # OBS-2, agency classification
+FIXTURE_CLASSIFICATION = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{CLASSIFICATION_HEAD}.json"))
+                                    .read_text(encoding="utf-8"))
+
+
+def test_the_agency_classification_head_moves_no_payment_expectation():
+    """Head 0108: a partner column, its history and one definer. Its expectations are the preceding head's exactly."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(CLASSIFICATION_HEAD))
+    assert list(FIXTURE_CLASSIFICATION["heads"]) == [CLASSIFICATION_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_CLASSIFICATION["heads"][CLASSIFICATION_HEAD]
+    assert snap == FIXTURE_CLASSIFICATION["snapshots"][FIXTURE_CLASSIFICATION["heads"][CLASSIFICATION_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, CLASSIFICATION_HEAD) == FIXTURE_CLASSIFICATION["behaviours"][
+        FIXTURE_CLASSIFICATION["behaviour_heads"][CLASSIFICATION_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(CLASSIFICATION_HEAD) - 1]))
+    assert found(at(CLASSIFICATION_HEAD), CLASSIFICATION_HEAD) == []
+
+
+GP07_HEAD = "0109"  # GP-07 creator gateway preference
+FIXTURE_GP07 = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{GP07_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_gateway_preference_head_moves_no_payment_expectation():
+    """Head 0109: one streamers column only; its expectations are the preceding head's exactly."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(GP07_HEAD))
+    assert list(FIXTURE_GP07["heads"]) == [GP07_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_GP07["heads"][GP07_HEAD]
+    assert snap == FIXTURE_GP07["snapshots"][FIXTURE_GP07["heads"][GP07_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, GP07_HEAD) == FIXTURE_GP07["behaviours"][
+        FIXTURE_GP07["behaviour_heads"][GP07_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(GP07_HEAD) - 1]))
+    assert found(at(GP07_HEAD), GP07_HEAD) == []
+CREATOR_CLASSES_HEAD = "0110"  # Q-65, creator classification
+FIXTURE_CREATOR_CLASSES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{CREATOR_CLASSES_HEAD}.json"))
+                                    .read_text(encoding="utf-8"))
+
+
+def test_the_creator_classification_head_moves_no_payment_expectation():
+    """Head 0110: a history table and one definer. Its expectations are the preceding head's exactly."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(CREATOR_CLASSES_HEAD))
+    assert list(FIXTURE_CREATOR_CLASSES["heads"]) == [CREATOR_CLASSES_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_CREATOR_CLASSES["heads"][CREATOR_CLASSES_HEAD]
+    assert snap == FIXTURE_CREATOR_CLASSES["snapshots"][FIXTURE_CREATOR_CLASSES["heads"][CREATOR_CLASSES_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, CREATOR_CLASSES_HEAD) == FIXTURE_CREATOR_CLASSES["behaviours"][
+        FIXTURE_CREATOR_CLASSES["behaviour_heads"][CREATOR_CLASSES_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(CREATOR_CLASSES_HEAD) - 1]))
+    assert found(at(CREATOR_CLASSES_HEAD), CREATOR_CLASSES_HEAD) == []
+
+
 PAYABLE_HEAD = "0111"  # payable balance read
 FIXTURE_PAYABLE = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PAYABLE_HEAD}.json")).read_text(
     encoding="utf-8"))

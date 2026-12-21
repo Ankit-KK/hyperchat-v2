@@ -1,7 +1,7 @@
 """The read-only role may execute the two payout calculation functions (gate P-9 item 5, Q-72).
 
 Revision ID: 0111 (reserved by the owner 2026-12-15)
-Revises: 0102  (TEMPORARY: 0110 at its turn; 0103-0110 are other drafts)
+Revises: 0110
 
 Two grants and nothing else: EXECUTE for hyperchat_readonly on
 * ledger_payout_figures(uuid, timestamptz)  0075: one creator's payable balance and its parts;
@@ -21,7 +21,7 @@ import pathlib
 from alembic import op
 
 revision = "0111"
-down_revision = "0102"  # TEMPORARY: 0110 at its turn (see above)
+down_revision = "0110"
 branch_labels = None
 depends_on = None
 

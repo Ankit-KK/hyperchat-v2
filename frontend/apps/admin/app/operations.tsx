@@ -11,6 +11,7 @@ import {
   type AuditFilters,
   type Capture,
   type Ctx,
+  type DeliveryStatus,
   type Job,
   type PaymentHealth,
   type Resolution,
@@ -20,16 +21,17 @@ import { plain } from "../lib/text";
 import { Retry, when } from "./applications";
 import { Ledger } from "./ledger";
 import { Pager, useList } from "./paging";
+import { RefundQueue } from "./refund-queue";
 import { useGuard } from "./approval";
 
 /**
  * Operations and payments (phase 5f): donations, jobs, alerts, payment health and integrity are read only. The one
  * change is recording how a captured payment without a donation was settled; it is always asked first and only
  * records (the refund itself is made by hand in the Razorpay dashboard: the API never refunds). Confirming a queued
- * refund is not offered: no route lists the refund queue (B5). Donor names and messages appear on screen only, never
+ * refund is the Refunds view (the queue list, B5/0089). Donor names and messages appear on screen only, never
  * in a URL, a log or browser storage; stored media addresses are private and never loaded.
  */
-type View = "donations" | "jobs" | "alerts" | "payments" | "ledger" | "audit";
+type View = "donations" | "jobs" | "alerts" | "payments" | "refunds" | "ledger" | "audit";
 const money = (paise: number | null, currency: string | null) =>
   paise == null ? "" : `${(paise / 100).toFixed(2)} ${currency ?? ""}`.trim();
 
@@ -47,6 +49,7 @@ export function Operations({ ctx }: { ctx: Ctx }) {
             ["jobs", "Jobs"],
             ["alerts", "Alerts"],
             ["payments", "Payments"],
+            ["refunds", "Refunds"],
             ["ledger", "Ledger (shadow)"],
             ["audit", "Audit log"],
           ] as const
@@ -66,6 +69,7 @@ export function Operations({ ctx }: { ctx: Ctx }) {
       {view === "jobs" && <Jobs ctx={ctx} />}
       {view === "alerts" && <Alerts ctx={ctx} />}
       {view === "payments" && <Payments ctx={ctx} />}
+      {view === "refunds" && <RefundQueue ctx={ctx} />}
       {view === "ledger" && <Ledger ctx={ctx} />}
       {view === "audit" && <Audit ctx={ctx} />}
     </section>
@@ -245,12 +249,26 @@ function Jobs({ ctx }: { ctx: Ctx }) {
   );
 }
 
-const MAX_DELIVERY_ATTEMPTS = 5; // backend app/alerts.py MAX_ATTEMPTS: then it is never sent again by itself
+const ENDED: Record<string, string> = {
+  needs_manual_resolution: "it failed for 7 days",
+  expired: "it failed for 7 days",
+  given_up_before_upgrade: "sending had stopped before the upgrade",
+};
 
-function deliveryText(a: SystemAlert) {
-  if (a.notified_at) return "sent to Discord";
-  if (Number(a.context?.delivery_attempts ?? 0) < MAX_DELIVERY_ATTEMPTS) return "not delivered yet";
-  return `not delivered: Discord sending stopped (${String(a.context?.delivery_error ?? "unknown")})`;
+/** The backend's delivery status in words. About the Discord message only, not the payment or job it reports. */
+function deliveryText(d: DeliveryStatus) {
+  switch (d.status) {
+    case "pending_delivery":
+      return "Discord: waiting to be sent";
+    case "scheduled_retry":
+      return `Discord: not delivered yet (${d.last_error ?? "unknown"}), next try ${when(d.next_attempt_at)}`;
+    case "delivered":
+      return "Discord: delivered";
+    case "manual_resolution_required":
+      return `Discord: not delivered, manual resolution required (${ENDED[d.ended_because ?? ""] ?? "it cannot be sent"})`;
+    case "manually_resolved":
+      return `Discord: not delivered, resolved by ${d.resolved_by} on ${when(d.resolved_at)}: ${d.resolved_reason}`;
+  }
 }
 
 function Alerts({ ctx }: { ctx: Ctx }) {
@@ -297,7 +315,7 @@ function Alerts({ ctx }: { ctx: Ctx }) {
               {contextText(a.context) && (
                 <span className="block text-muted-foreground">{contextText(a.context)}</span>
               )}
-              {` · ${deliveryText(a)}`}
+              <span className="block">{deliveryText(a.delivery)}</span>
             </li>
           ))}
         </ul>
@@ -507,8 +525,8 @@ function Payments({ ctx }: { ctx: Ctx }) {
             </h3>
             <p className="text-muted-foreground">
               Money Razorpay captured for an order HyperChat has no donation for. Refund it by hand in the
-              Razorpay dashboard, then record it here; recording never refunds anything. Confirming a queued
-              refund is not offered here: no route lists the refund queue.
+              Razorpay dashboard, then record it here; recording never refunds anything. Duplicate captures
+              waiting for a refund are in the Refunds view.
             </p>
             <ul className="space-y-3">
               {data.captured_without_donation.map((c) => (
