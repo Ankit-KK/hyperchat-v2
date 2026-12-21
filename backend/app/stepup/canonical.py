@@ -70,6 +70,8 @@ ACTIONS = {
     # Partner Program (migration 0080): an admin suspends or reinstates an agency (OD-P4)
     "agency.suspend": "action",
     "agency.reinstate": "action",
+    # migration 0113: an admin releases commission held because a partnership ended normally (no money moves)
+    "agency.commission.release": "action",
     # migration 0082: the named reviewer resolves a PAN identity match case (owner 2026-12-08)
     "kyc.identity_match.resolve": "action",
     # Payout path (migration 0090): shadow payout batches; the definer takes the actor from the claimed grant
@@ -91,6 +93,8 @@ ACTIONS = {
     "agency.invoice.payment.correct": "action",
     # migration 0108: an admin marks an agency real or test (public statistics only; no money moves)
     "agency.classify": "action",
+    # migration 0110: an admin marks a list of creators real or test (public statistics only; no money moves)
+    "creator.classify": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")

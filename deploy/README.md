@@ -288,6 +288,8 @@ postgres/roles.sql              hyperchat_owner / migrator / app / worker / read
                                 migration 0023)
                                 / auth (migration 0024: authentication flows; the only role that writes admin
                                 credentials or sessions; HYPERCHAT_DB_AUTH_USER; docs/admin-auth-boundary.md)
+                                / history (migration 0114, NOLOGIN: the reader of the administrators' history; its
+                                steps and their order: "Administrators' history reader")
 postgres/pg_hba.conf, pg_ident.conf  Unix-socket peer auth only; PostgreSQL is never exposed. pg_hba.conf lists
                                 EVERY login role (a missing one falls through to the generic peer rule and
                                 cannot connect); sync_pg_hba.sh places the HyperChat rule above every local
@@ -864,6 +866,38 @@ Operator steps (not run; each needs the go above it):
 
 Rollback: disable the timer and stop the service; remove the keys from the env file and revoke them at the provider.
 The synced records are append-only evidence and stay.
+
+## Administrators' history reader (migration 0114; not deployed)
+`admin_closed_history()` belongs to `hyperchat_history`: NOLOGIN, SELECT on the 21 columns it reads, nothing else. To create
+it, a migration must act as that role, so `roles.sql` grants one more membership (owner decision Q-87):
+`hyperchat_history` to `hyperchat_owner`, `INHERIT FALSE, SET TRUE, ADMIN FALSE`. The payment verifier requires it from
+0114 on and refuses it before. No runtime role can become the reader; `hyperchat_migrator` (root only) can, through
+`hyperchat_owner`, as it can do everything the owner may. A membership belongs to the whole cluster, the head to one database, so the order matters.
+No step below has a failure to ignore; if one fails, stop and go to "Undo".
+
+**0114 needs PostgreSQL 16 or later.** Before 16 a membership has no `INHERIT FALSE` of its own, so `roles.sql` does not grant
+it there. On a PostgreSQL 15 server 0114 stops and changes nothing; migrations before it stay applied.
+
+1. With the **current** release, at the current head: `python -B -m app.payments.operator verify` and
+   `bash deploy/check_isolation.sh <dev|prod>` give their usual result. Take the backup.
+   **From here to step 5 run neither:** the current release's checks would report the new membership, and the new
+   verifier refuses it while the database is below 0114.
+2. Run the **new** commit's `deploy/postgres/roles.sql`. It only adds the role and the membership.
+3. `alembic upgrade` to 0114 or later (root, peer-mapped to `hyperchat_migrator`). Without step 2, 0114 itself stops and
+   changes nothing (migrations before it stay applied). If the upgrade stops below 0114 for any reason, use "Undo" from 2.
+4. Switch to the new release.
+5. With the **new** release and the new commit's script: the verifier and `check_isolation.sh` give the result of step 1.
+
+**Undo**, in this order:
+1. If 0114 is applied: `alembic downgrade 0113` with the new release. It refuses, changing nothing, once an account change
+   is recorded. Then go forward, or restore the backup of step 1.
+2. Run the **previous** commit's `roles.sql`. It revokes every membership it does not know, so this one too.
+3. Switch back to the previous release. Its verifier and `check_isolation.sh` give the result of step 1.
+   The role may stay (it holds nothing), or `DROP ROLE hyperchat_history`.
+
+**Other databases of the cluster:** while the membership exists, the verifier reports it for every database below 0114. Migrate
+them too, or do not judge them on this cluster. **Restores:** a set from 0114 on needs the new `roles.sql` first (the
+restore stops at a missing role). After restoring an older set for real, do steps 2 and 3 of "Undo".
 
 ## Running commands against a server
 After the nginx incident of 2026-10-28 ([record](../docs/operations/incident-2026-10-28-nginx-config.md)), every

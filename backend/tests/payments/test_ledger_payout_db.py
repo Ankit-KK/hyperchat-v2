@@ -18,7 +18,7 @@ ADJUST = ("SELECT o_result, o_adjustment_id FROM public.ledger_shadow_adjustment
           "%s)")
 TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
           "ledger_payout_instruction_voids")
-FUNCTIONS = {"public.ledger_payout_figures(uuid, timestamp with time zone)": set(),
+FUNCTIONS = {"public.ledger_payout_figures(uuid, timestamp with time zone)": {"hyperchat_readonly"},  # 0111
              "public.ledger_payout_shadow_build(uuid, timestamp with time zone)": {LEDGER},
              "public.ledger_shadow_adjustment_record(uuid, text, bigint, text, text, text, uuid, text)": set(),
              "public.ledger_adjustments_guard()": set()}
