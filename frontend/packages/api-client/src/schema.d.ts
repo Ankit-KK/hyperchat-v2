@@ -8206,7 +8206,7 @@ export interface operations {
         parameters: {
             query?: {
                 streamer_id?: string | null;
-                kind?: ("gross_recognized" | "platform_allocation" | "creator_entitlement" | "tds_withheld" | "agency_commission_accrued" | "component_reversal" | "fx_settlement_adjustment" | "fx_final_share" | "fx_refund_difference") | null;
+                kind?: ("gross_recognized" | "platform_allocation" | "creator_entitlement" | "tds_withheld" | "agency_commission_accrued" | "component_reversal" | "fx_settlement_adjustment" | "fx_final_share" | "fx_refund_difference" | "held_move") | null;
                 date_from?: string | null;
                 date_to?: string | null;
                 limit?: number;

@@ -76,6 +76,9 @@ Withholding one unsettled foreign donation (0122) opens none of these. Each stil
 | Negative balance above the threshold (`manual_review`) | payout build | same file: `test_the_review_threshold_is_strictly_above_inr_5000_and_never_caps_the_balance` |
 | Not payable, hold-back, reserve | payout figures | same file: `test_rules_are_data_holdback_reserve_and_not_payable` |
 | PAY-15 hold on one donation | payout figures | same file: `test_a_pay15_hold_withholds_only_that_donation_until_it_clears` |
+| **Not approved: pending or rejected** (0123) | payout figures | `test_ledger_held_funds_db.py`: `test_only_an_approved_donation_is_payable`, `test_a_payout_pays_the_eligible_donations_of_a_creator_only`, `test_an_approval_alone_releases_nothing_else` |
+| **Rejected between the build and the export** (`balance_changed`, 0123) | every later stage | same file: `test_a_rejection_before_the_export_counts_as_unpaid_and_after_it_moves_nothing`, `test_no_payout_stage_passes_after_a_rejection` |
+| **Approved again, money still in the held account** (0123) | payout figures | same file: `test_a_rejection_moves_both_shares_and_an_approval_moves_them_back_once_per_change` |
 | **Shares not final: that donation only** (0122) | payout figures | `test_ledger_fx_shares_db.py`: `test_only_the_unsettled_donation_is_withheld_and_a_later_difference_goes_to_the_next_payout`, `test_one_creator_with_settled_unsettled_and_disputed_donations`, `test_an_inr_donation_through_stripe_waits_for_settlement_evidence_as_a_foreign_one_does` |
 | **Evidence disagrees or withdrawn, or the booked split is wrong: whole account** (`fx_unreconciled`, 0122) | blocks: batch close and every later stage | same file: `test_changed_evidence_holds_the_whole_account_at_once_with_no_walker_and_releases_it`, `test_two_settled_lines_that_disagree_before_any_record_hold_the_account`, `test_booked_shares_that_are_not_the_approved_split_hold_the_account`, `test_the_account_hold_stays_while_another_donation_of_the_creator_is_released`, `test_every_payout_stage_refuses_while_a_foreign_donation_is_not_reconciled` |
 | Disputes, refunds in progress, evaluation, mismatches (`inquiry_open`, `chargeback_open`, `chargeback_appeal`, `refund_pending`, `evaluation_pending`, `accounting_hold`, `reconciliation_mismatch`, `reconciler_unmatched`) | blocks | `test_reversals_b_db.py`: `test_blocks_follow_...`, `test_a_dispute_that_goes_to_arbitration_still_blocks_as_an_appeal`; `test_stripe_reversals_db.py`; `test_w8_stripe_monitor_db.py` |
@@ -96,7 +99,7 @@ A block is not written by anyone: it is derived from source facts, such as evide
 reconciler findings and ledger rows. So the fence is on the sources.
 
 * **Writers.** Every source table carries the statement trigger `<table>_payout_fence`:
-  * The tables are 0097's `FENCED` and, since 0122, the settlement lines, matches, records and final shares. They are every base table read by `payment_payout_block_rows`,
+  * The tables are 0097's `FENCED` and, since 0122, the settlement lines, matches, records and final shares, and since 0123 the batch lines and events and what each instruction included. They are every base table read by `payment_payout_block_rows`,
     `payment_payout_gate`, `payout_blocks_in_force`, `payment_stripe_coverage` and `ledger_payout_figures`.
   * Each statement that writes one takes `pg_advisory_xact_lock_shared(1887003233, 0)` (key 'pyba') until commit,
     whoever writes: a definer, app SQL, the ETL or psql.

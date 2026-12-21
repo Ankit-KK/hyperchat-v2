@@ -2872,6 +2872,57 @@ HEAD_DELTAS = {
         runtime_rights={"ledger_fx_share_settlements": frozenset(), "ledger_fx_refund_settlements": frozenset(),
                         "ledger_fx_shares_switch": frozenset()},
     ),
+    "0123": _delta(
+        "held funds of rejected donations (Q-25, Q-132; reserved by the owner 2026-12-20): three append-only owner-owned "
+        "tables (0067's ledger_entries_append_only; hyperchat_readonly SELECT on the moves and on what a payout "
+        "instruction included, nobody on the switch; the verifier reads none of their rows). The payout figures withhold "
+        "every donation that is not approved, by status and without a switch, through two new caller's-rights functions "
+        "hyperchat_readonly may execute with them; the shadow build records what it includes. ledger_held_sync (owner "
+        "only) moves a rejected donation's shares to the held account and back by added held_move entries; the poster's "
+        "gated walker over it is off until the owner's switch. The final-share settlement, the account hold and the "
+        "commission poster are replaced to leave held money and unapproved donations out. No function releases held "
+        "money. 0097's payout fence joins three tables. Same signatures, owners and ACLs of every replaced function.",
+        functions={"ledger_payout_exported": _fn("p_donation uuid, p_as_of timestamp with time zone", "boolean", "sql",
+                                             _SPT_ONLY, volatile="s"),
+                   "ledger_payout_donations": _fn("p_streamer uuid, p_as_of timestamp with time zone", "record", "sql",
+                                                  _SPT_ONLY, volatile="s"),
+                   "ledger_held_sync": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
+                   "ledger_set_held_funds": _fn("p_on boolean, p_operator text, p_approval_reference text, "
+                                                "p_reason text", "boolean", "plpgsql", _SPT_ONLY),
+                   "ledger_held_pending_gated": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
+        pins={"ledger_payout_exported": "6d5c303aa50675fac5561f27907843b7",  # md5(prosrc), PostgreSQL 17
+              "ledger_payout_donations": "4077ff9673f7212daa80074ec74ed129",
+              "ledger_held_sync": "c112e566b7f9c704148ed4b569bc45c0",
+              "ledger_set_held_funds": "f668633f6a13b0028d7f06b35da54cb9",
+              "ledger_held_pending_gated": "eda67229b88d59bf56545e7c4bffe9b4",
+              "ledger_payout_figures": "5b0ab3e6395877a6f1220136d83752ac",  # from here on: replaced bodies
+              "ledger_payout_shadow_build": "f7d335327104159e1311481c9fa125e3",
+              "ledger_fx_shares_settle": "dc0e4bf64ac88bd1cd3eec35897bcecb",
+              "ledger_fx_account_holds": "c6cdf69e911acb5edb139a74baf480d8",
+              "agency_commission_post": "f2aa601bbaf903b362a9cf47f34ca95a"},
+        triggers={**{(t, f"{t}_{suffix}"): spec
+                     for t in ("ledger_held_moves", "ledger_payout_instruction_donations", "ledger_held_funds_switch")
+                     for suffix, spec in (
+                         ("append_only", ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"}))),
+                         ("append_only_truncate", ("ledger_entries_append_only", "BEFORE", "STATEMENT",
+                                                   frozenset({"TRUNCATE"}))))},
+                  **{(t, f"{t}_payout_fence"): ("payout_source_fence", "AFTER", "STATEMENT",
+                                                frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))
+                     for t in ("ledger_payout_instruction_donations", "ledger_payout_batch_lines",
+                               "ledger_payout_batch_events")}},
+        definers=frozenset({"ledger_held_sync", "ledger_set_held_funds", "ledger_held_pending_gated"}),
+        fn_acls={"ledger_payout_exported": frozenset({"hyperchat_readonly"}),
+                 "ledger_payout_donations": frozenset({"hyperchat_readonly"}),
+                 "ledger_held_sync": frozenset(), "ledger_set_held_funds": frozenset(),
+                 "ledger_held_pending_gated": frozenset({"hyperchat_ledger_poster"})},
+        relations={"ledger_held_moves": {"data": False}, "ledger_payout_instruction_donations": {"data": False},
+                   "ledger_held_funds_switch": {"data": False}},
+        table_acls={"ledger_held_moves": {"hyperchat_readonly": ("SELECT",)},
+                    "ledger_payout_instruction_donations": {"hyperchat_readonly": ("SELECT",)},
+                    "ledger_held_funds_switch": OWNER_ONLY},
+        runtime_rights={"ledger_held_moves": frozenset(), "ledger_payout_instruction_donations": frozenset(),
+                        "ledger_held_funds_switch": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

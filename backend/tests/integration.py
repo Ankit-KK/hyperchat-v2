@@ -603,10 +603,14 @@ def cleanup_synthetic_rows() -> None:
                         owner.execute(f"DELETE FROM public.{table} WHERE {where}",
                                       (SLUG_PREFIX + "%",) if "%s" in where else None)
                         owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
-                for table, where in (("ledger_payout_instruction_voids", "instruction_id IN (SELECT id FROM "
-                                      f"public.ledger_payout_instructions WHERE streamer_id IN {creators})"),
+                of_creators = ("instruction_id IN (SELECT id FROM public.ledger_payout_instructions "
+                               f"WHERE streamer_id IN {creators})")
+                for table, where in (("ledger_payout_instruction_donations", of_creators),  # 0123
+                                     ("ledger_payout_instruction_voids", of_creators),
                                      ("ledger_payout_instructions", f"streamer_id IN {creators}"),
                                      ("ledger_adjustments", f"streamer_id IN {creators}")):
+                    if not owner.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{table}",)).fetchone()[0]:
+                        continue
                     owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
                     owner.execute(f"DELETE FROM public.{table} WHERE {where}", (SLUG_PREFIX + "%",))
                     owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")

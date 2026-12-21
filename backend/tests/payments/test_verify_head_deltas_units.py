@@ -2551,3 +2551,41 @@ def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_
         assert {n: v for n, v in snap[k].items() if n not in FINAL_SHARES_FNS} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(FINAL_SHARES_HEAD), FINAL_SHARES_HEAD) == []
+
+
+HELD_FUNDS_HEAD = "0123"  # Q-25, Q-132: only an approved donation is payable; a rejected one's money is held apart
+FIXTURE_HELD_FUNDS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{HELD_FUNDS_HEAD}.json"))
+                                .read_text(encoding="utf-8"))
+HELD_FUNDS_ACLS = {"ledger_payout_exported": ["hyperchat_readonly"], "ledger_payout_donations": ["hyperchat_readonly"],
+                   "ledger_held_sync": [], "ledger_set_held_funds": [],
+                   "ledger_held_pending_gated": ["hyperchat_ledger_poster"]}
+HELD_FUNDS_REPLACED = {"ledger_payout_figures", "ledger_payout_shadow_build", "ledger_fx_shares_settle",
+                       "ledger_fx_account_holds", "agency_commission_post"}
+
+
+def test_the_held_funds_head_adds_its_functions_and_repins_only_the_bodies_it_replaces():
+    """Head 0123: two reader functions behind the payout figures, two owner-only definers and the poster's gated walker,
+    three append-only tables, the payout fence on three relations and five replaced bodies; nothing else changes."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(HELD_FUNDS_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(HELD_FUNDS_HEAD))
+    assert list(FIXTURE_HELD_FUNDS["heads"]) == [HELD_FUNDS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_HELD_FUNDS["heads"][HELD_FUNDS_HEAD]
+    assert snap == FIXTURE_HELD_FUNDS["snapshots"][FIXTURE_HELD_FUNDS["heads"][HELD_FUNDS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, HELD_FUNDS_HEAD) == FIXTURE_HELD_FUNDS["behaviours"][
+        FIXTURE_HELD_FUNDS["behaviour_heads"][HELD_FUNDS_HEAD]]
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == (
+        set(HELD_FUNDS_ACLS) | HELD_FUNDS_REPLACED)
+    assert set(snap["definers"]) - set(before["definers"]) == {
+        "ledger_held_sync", "ledger_set_held_funds", "ledger_held_pending_gated"}
+    tables = ("ledger_held_moves", "ledger_payout_instruction_donations", "ledger_held_funds_switch")
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        f"{t}.{t}_{s}" for t in tables for s in ("append_only", "append_only_truncate")} | {
+        f"{t}.{t}_payout_fence" for t in ("ledger_payout_instruction_donations", "ledger_payout_batch_lines",
+                                          "ledger_payout_batch_events")}
+    assert all(snap["runtime_rights"][t] == [] for t in tables)
+    assert {n: snap["fn_acls"][n] for n in HELD_FUNDS_ACLS} == HELD_FUNDS_ACLS
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in HELD_FUNDS_ACLS} == before[k], k
+    assert snap["roles"] == before["roles"]
+    assert found(at(HELD_FUNDS_HEAD), HELD_FUNDS_HEAD) == []

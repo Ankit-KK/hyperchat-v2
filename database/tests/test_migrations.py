@@ -112,6 +112,7 @@ EXPECTED_TABLES = {
     "transcription_requests", "transcription_calls", "transcription_restarts",  # 0116
     "stepup_actor_records",  # 0117 (recorded administrator = passkey holder)
     "ledger_fx_share_settlements", "ledger_fx_refund_settlements", "ledger_fx_shares_switch",  # 0122 (final rate for both shares)
+    "ledger_held_moves", "ledger_payout_instruction_donations", "ledger_held_funds_switch",  # 0123 (held funds)
 }
 
 
@@ -1028,7 +1029,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0122: readonly SELECT on two, the poster's EXECUTE on the gated walker; its self-check pins them and
                 # test_0122 the round trip
                 "ledger_fx_share_settlements", "ledger_fx_refund_settlements",
-                "ledger_fx_shares_pending_gated(integer)")
+                "ledger_fx_shares_pending_gated(integer)",
+                # 0123: likewise, and readonly's EXECUTE on the two functions behind the payout figures
+                "ledger_held_moves", "ledger_payout_instruction_donations", "ledger_held_pending_gated(integer)",
+                "ledger_payout_exported(uuid,timestamp with time zone)",
+                "ledger_payout_donations(uuid,timestamp with time zone)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -8959,6 +8964,67 @@ def test_0122_round_trip_restores_every_body_and_check_and_refuses_while_a_final
             conn.execute("DELETE FROM public.ledger_fx_share_settlements WHERE settlement_id = -122")
         command.downgrade(cfg, base)  # drops the altered table; the upgrade below creates it anew
         assert _final_shares_0122() == before
+        command.upgrade(cfg, "0122")
+        assert _final_shares_0122() == after
     finally:
         command.upgrade(cfg, "head")
-    assert _version() == HEAD and _final_shares_0122() == after
+    assert _version() == HEAD
+
+
+# ── 0123: held funds of rejected donations ──
+_REPLACED_0123 = ("agency_commission_block_reason", "agency_commission_margins", "agency_commission_post",
+                  "ledger_admin_entries", "ledger_fx_account_holds", "ledger_fx_shares_settle", "ledger_payout_figures",
+                  "ledger_payout_shadow_build")
+
+
+def _held_funds_0123() -> tuple:
+    """({replaced function: (body, everything else about it)}, the entry CHECKs, (new functions, tables, columns, fences))."""
+    with _owner() as conn:
+        functions = {r[0]: r[1:] for r in conn.execute(
+            "SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile, "
+            "pg_get_function_identity_arguments(oid), pg_get_function_result(oid) FROM pg_proc WHERE proname = ANY(%s) "
+            "AND pronamespace = 'public'::regnamespace", (list(_REPLACED_0123),))}
+        checks = dict(conn.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = "
+                                   "'public.ledger_entries'::regclass AND contype = 'c'").fetchall())
+        added = conn.execute(
+            "SELECT (SELECT count(*) FROM pg_proc WHERE proname IN ('ledger_payout_exported', 'ledger_payout_donations', "
+            "'ledger_held_sync', 'ledger_set_held_funds', 'ledger_held_pending_gated')), "
+            "(SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relname IN ('ledger_held_moves', "
+            "'ledger_payout_instruction_donations', 'ledger_held_funds_switch')), "
+            "(SELECT count(*) FROM information_schema.columns WHERE table_name = 'ledger_payout_instructions' "
+            "AND column_name = 'donations_recorded'), "
+            "(SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%_payout_fence')").fetchone()
+    return functions, checks, added
+
+
+def test_0123_round_trip_restores_every_body_and_check_and_refuses_while_held_funds_exist(monkeypatch):
+    """0123 changes eight bodies (never their signature, owner, ACL or settings) and the entry CHECKs; its downgrade
+    restores them exactly, and refuses while a record exists. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0123").down_revision
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, base)
+        before = _held_funds_0123()
+        assert set(before[0]) == set(_REPLACED_0123) and before[2][:3] == (0, 0, 0)
+        command.upgrade(cfg, "0123")
+        after = _held_funds_0123()
+        assert after[2] == (5, 3, 1, before[2][3] + 3)
+        assert {n: v[1:] for n, v in after[0].items()} == {n: v[1:] for n, v in before[0].items()}
+        assert all(after[0][n][0] != before[0][n][0] for n in _REPLACED_0123)
+        assert set(after[1]) - set(before[1]) == {"ledger_entries_held_move"}
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.ledger_held_moves (donation_id, streamer_id, moderation_status, held_minor, "
+                         "held_inr_paise) VALUES (gen_random_uuid(), gen_random_uuid(), 'rejected', 1, 1)")
+        with pytest.raises(Exception, match="downgrade of 0123 refused"):
+            command.downgrade(cfg, base)
+        assert _version() == "0123"
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.ledger_held_moves DISABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.ledger_held_moves")
+        command.downgrade(cfg, base)
+        assert _held_funds_0123() == before
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD

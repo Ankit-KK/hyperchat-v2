@@ -1,0 +1,403 @@
+"""0123 on PostgreSQL (Q-25, Q-132): only an approved donation is payable, and a rejected one's money is held apart."""
+
+import threading
+from datetime import UTC, datetime, timedelta
+
+import psycopg
+import pytest
+
+from tests.agency.test_agency_commission_accrual_db import accrue, seed_rate
+from tests.agency.test_agency_commission_rates_db import affiliation
+from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
+from tests.integration import db, fixture_db, requires_db
+from tests.payments.test_accounting_db import _apply, _paid
+from tests.payments.test_ledger_db import ROLES, _check, _post, _refund, as_role
+from tests.payments.test_ledger_fx_settlement_db import _clean_fx, _rzp_usd, _settled_line  # noqa: F401
+from tests.payments.test_ledger_fx_shares_db import _clean_shares, _final, _payable, _shares  # noqa: F401
+from tests.payments.test_ledger_payout_db import _admin, _build, _now
+from tests.payments.test_ledger_settlement_db import _clean, importer  # noqa: F401 (fixtures)
+from tests.payments.test_payout_batches_db import _close, _creator, _earn, _lines, gate_open, policy  # noqa: F401
+from tests.payments.test_payout_fence_db import _staged
+from tests.stepup.test_sec_a_f_db import api  # noqa: F401 (the fixture)
+from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
+
+pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
+SYNC = "SELECT public.ledger_held_sync(%s)"
+GATED = "SELECT public.ledger_held_pending_gated(%s)"
+SWITCH = "SELECT public.ledger_set_held_funds(%s, 'authtest-operator', 'authtest-reference', 'test only: switch')"
+TABLES = ("ledger_held_moves", "ledger_held_funds_switch")
+
+
+@pytest.fixture(autouse=True)
+def _clean_held(_clean_shares):  # noqa: F811 (after it, so torn down first)
+    yield
+    with fixture_db() as conn, conn.transaction():
+        conn.execute("ALTER TABLE public.ledger_entries DISABLE TRIGGER ledger_entries_append_only")
+        conn.execute("DELETE FROM public.ledger_entries WHERE entry_kind = 'held_move'")
+        conn.execute("ALTER TABLE public.ledger_entries ENABLE TRIGGER ledger_entries_append_only")
+        for t in TABLES:
+            conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER {t}_append_only")
+            conn.execute(f"DELETE FROM public.{t}")
+            conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER {t}_append_only")
+
+
+@pytest.fixture
+def started():
+    """The owner switched the walker on before the donations of the test were booked."""
+    with fixture_db() as conn:
+        conn.execute(SWITCH, (True,))
+
+
+def _moderate(did: str, status: str) -> None:
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.donations SET moderation_status = %s WHERE id = %s", (status, did))
+
+
+def _sync(did: str) -> str:
+    with fixture_db() as conn:
+        return conn.execute(SYNC, (did,)).fetchone()[0]
+
+
+def _booked(did: str) -> dict:
+    """{component: INR paise}, net of refunds and of what moved to or from the held account."""
+    with fixture_db() as conn:
+        return {k: v for k, v in conn.execute(
+            "SELECT component, sum(CASE WHEN entry_kind = 'component_reversal' THEN -amount_inr_paise ELSE "
+            "amount_inr_paise END)::bigint FROM public.ledger_entries WHERE donation_id = %s AND component NOT IN "
+            "('gross', 'fx') GROUP BY component", (did,)).fetchall() if v}
+
+
+def _moves(did: str) -> int:
+    with db("hyperchat_readonly") as conn:
+        return conn.execute("SELECT count(*) FROM public.ledger_held_moves WHERE donation_id = %s", (did,)).fetchone()[0]
+
+
+def _retained(sid: str) -> int:
+    with db("hyperchat_readonly") as conn:
+        return conn.execute("SELECT o_retained_platform FROM public.ledger_payout_figures(%s, now())", (sid,)).fetchone()[0]
+
+
+def _one(sid: str, amount: int = 100, moderation: str = "approved") -> tuple[str, str]:
+    did, pid = _paid(sid, amount, moderation=moderation)
+    assert _post(did) == "recognized"
+    return did, pid
+
+
+def _listed(did: str) -> set:
+    funds = _check()["held_funds"]
+    return {k for k, v in funds.items() if isinstance(v, dict) and did in v["donations"]}
+
+
+def _assert_clean(did: str) -> None:
+    assert {k for k, v in _check()["invariants"].items() if did in v.get("donations", ())} == set()
+
+
+# ── payable needs approval (no switch) ───────────────────────────────────────────
+
+@pytest.mark.parametrize("status, payable", [("approved", 8900), ("auto_approved", 8900), ("pending", 0), ("rejected", 0)])
+def test_only_an_approved_donation_is_payable(status, payable):
+    sid, _ = _creator()
+    did, _ = _one(sid, moderation=status)
+    assert _payable(sid) == (payable, 8900 - payable)
+    assert _retained(sid) == (0 if status == "rejected" else 1100)  # a rejected one is no revenue either
+    assert _booked(did) == {"creator": 8900, "platform": 1100} and _moves(did) == 0  # nothing is posted for it
+
+
+def test_a_payout_pays_the_eligible_donations_of_a_creator_only(importer):  # noqa: F811
+    """Mixed: approved, pending, rejected, unsettled and disputed donations of one creator."""
+    sid, _ = _creator()
+    _one(sid, 100)
+    _one(sid, 200, "pending")
+    _one(sid, 300, "rejected")
+    _rzp_usd(sid)
+    disputed, _ = _one(sid, 400)
+    _apply(disputed, 0, flags=("F-OPEN",))
+    as_of = _now()
+    outcome, iid = _build(sid, as_of)
+    with db("hyperchat_readonly") as conn:
+        row = conn.execute("SELECT amount_inr_paise, donations_recorded, (SELECT count(*) FROM "
+                           "public.ledger_payout_instruction_donations n WHERE n.instruction_id = p.id) FROM "
+                           "public.ledger_payout_instructions p WHERE id = %s", (iid,)).fetchone()
+    assert outcome == "instructed" and row == (8900, True, 1)
+
+
+def test_an_approval_alone_releases_nothing_else(importer):  # noqa: F811
+    sid, _ = _creator()
+    did, pid = _rzp_usd(sid)
+    _moderate(did, "pending")
+    _moderate(did, "approved")
+    assert _payable(sid)[0] == 0  # still waits for its settlement evidence
+    _settled_line(importer, pid, 889900)
+    assert _final(did) == "final" and _payable(sid)[0] == _shares(889900)["creator"]
+
+
+# ── the held account ─────────────────────────────────────────────────────────────
+
+def test_a_rejection_moves_both_shares_and_an_approval_moves_them_back_once_per_change(started):
+    sid, _ = _creator()
+    did, _ = _one(sid)
+    assert _sync(did) == "unchanged"  # approved: nothing to move
+    for n in range(1, 4):  # approve and reject alternate without limit
+        _moderate(did, "rejected")
+        before = _payable(sid)
+        assert _sync(did) == "moved_to_held" and _sync(did) == "unchanged"
+        assert _booked(did) == {"held": 10000} and _moves(did) == 2 * n - 1
+        assert _payable(sid) == before == (0, 8900) and _retained(sid) == 0  # the figures never depended on the walker
+        _assert_clean(did)
+        _moderate(did, "pending")
+        assert _sync(did) == "pending" and _booked(did) == {"held": 10000}
+        _moderate(did, "approved")
+        assert _payable(sid) == (0, 8900)  # approved, but its money is still held: not payable before it is back
+        assert "awaiting_return" in _listed(did)
+        assert _sync(did) == "moved_back" and _sync(did) == "unchanged"
+        assert _booked(did) == {"creator": 8900, "platform": 1100} and _payable(sid) == (8900, 0)
+        _assert_clean(did)
+
+
+def test_refunds_of_a_held_donation_reduce_the_held_money_and_a_later_approval_returns_the_rest(started):
+    sid, _ = _creator()
+    did, pid = _one(sid)
+    _moderate(did, "rejected")
+    assert _sync(did) == "moved_to_held"
+    refs = []
+    _refund(did, pid, 2500, refs)
+    assert _sync(did) == "reversal_pending"  # the ledger has not mirrored the refund: what is left is unknown
+    assert _post(did) == "reversed" and _sync(did) == "adjusted"
+    assert _booked(did) == {"held": 7500}
+    _assert_clean(did)
+    _moderate(did, "approved")
+    assert _sync(did) == "moved_back" and _booked(did) == {"creator": 6675, "platform": 825}
+    _moderate(did, "rejected")
+    assert _sync(did) == "moved_to_held"
+    _refund(did, pid, 10000, refs)
+    assert _post(did) == "reversed" and _sync(did) == "adjusted"
+    assert _booked(did) == {}  # refunded in full: nothing is held
+    _assert_clean(did)
+
+
+@pytest.mark.parametrize("settled", [889900, 900100])
+def test_the_final_rate_of_a_held_foreign_donation_changes_the_held_money(started, importer, settled):  # noqa: F811
+    sid, _ = _creator()
+    did, pid = _rzp_usd(sid)
+    _moderate(did, "rejected")
+    assert _sync(did) == "moved_to_held"
+    _settled_line(importer, pid, settled)
+    assert _final(did) == "final" and _sync(did) == "adjusted"
+    assert _booked(did) == {"held": settled}
+    _assert_clean(did)
+    with fixture_db() as conn:  # and the account hold (Q-135) does not take the move for a wrong split
+        assert conn.execute("SELECT count(*) FROM public.ledger_fx_account_holds(%s)", (sid,)).fetchone()[0] == 0
+    _moderate(did, "approved")
+    want = _shares(settled)
+    assert _sync(did) == "moved_back"
+    assert _booked(did) == {"creator": want["creator"], "platform": want["platform"]}
+    assert _payable(sid) == (want["creator"], 0)
+
+
+def test_the_commission_of_a_rejected_donation_is_reversed_and_none_accrues_meanwhile(started, portal):  # noqa: F811
+    since = datetime.now(UTC) - timedelta(days=2)
+    aff, sid = affiliation(portal, "held-k")
+    seed_rate(aff, 500, since)
+    on_hold, _ = _one(sid)
+    assert accrue(on_hold) == "on_hold"  # the partnership is not active yet
+    actor = _admin()
+    with fixture_db() as conn:  # as agency_affiliation_activate records it
+        conn.execute("UPDATE public.agency_affiliations SET state = 'active', activated_at = %s, activated_by = %s "
+                     "WHERE id = %s", (since, actor, aff))
+    accrued, _ = _one(sid)
+    assert accrue(accrued) == "accrued" and _booked(accrued)["commission"] == 500
+    fresh, _ = _one(sid)
+    _moderate(on_hold, "rejected")
+    _moderate(accrued, "rejected")
+    _moderate(fresh, "rejected")
+    with fixture_db() as conn:
+        assert conn.execute("SELECT public.agency_commission_block_reason(%s)", (accrued,)).fetchone()[0] == (
+            "donation_not_approved")  # by status: no switch, no walk
+        assert conn.execute("SELECT public.agency_commission_block_reason(%s)", (on_hold,)).fetchone()[0] == (
+            "affiliation_not_active")  # 0080's own reasons still come first
+        platform, commission = conn.execute(
+            "SELECT sum(platform_minor)::bigint, sum(commission_minor)::bigint FROM "
+            "public.agency_commission_margins((SELECT agency_id FROM public.agency_affiliations WHERE id = %s))",
+            (aff,)).fetchone()
+    assert (platform, commission) == (0, 0)
+    assert accrue(fresh) == "not_approved"
+    assert _sync(accrued) == "moved_to_held" and _booked(accrued) == {"held": 10000}
+    _assert_clean(accrued)
+    _moderate(accrued, "approved")
+    _moderate(fresh, "approved")
+    assert _sync(accrued) == "moved_back"
+    assert _booked(accrued) == {"creator": 8900, "platform": 1100, "commission": 500}
+    assert accrue(fresh) == "accrued"
+
+
+def test_a_pay15_hold_freezes_the_move(started):
+    sid, _ = _creator()
+    did, _ = _one(sid)
+    _moderate(did, "rejected")
+    assert _apply(did, None, hold="H-CONFLICT") == "hold"
+    assert _sync(did) == "pay15_hold" and _moves(did) == 0
+
+
+def test_parallel_walks_move_the_money_once(started):
+    sid, _ = _creator()
+    did, _ = _one(sid)
+    _moderate(did, "rejected")
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(_sync(did))) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(results) == ["moved_to_held"] + ["unchanged"] * 5
+    assert _booked(did) == {"held": 10000} and _moves(did) == 1
+
+
+# ── already paid out ─────────────────────────────────────────────────────────────
+
+def _export_event(batch: int) -> None:
+    """TEST-ONLY: the export step's own record, without the passkey round trip (the API path is tested below)."""
+    with fixture_db() as conn, conn.transaction():
+        uid, grant = conn.execute("SELECT gen_random_uuid(), gen_random_uuid()").fetchone()
+        conn.execute("ALTER TABLE public.ledger_payout_batch_events DISABLE TRIGGER USER")
+        conn.execute("INSERT INTO public.ledger_payout_batch_events (batch_id, event, actor_user_id, grant_id) "
+                     "VALUES (%s, 'exported', %s, %s)", (batch, uid, grant))
+        conn.execute("ALTER TABLE public.ledger_payout_batch_events ENABLE TRIGGER USER")
+
+
+def _problem(batch: int) -> str | None:
+    with fixture_db() as conn:
+        return conn.execute("SELECT public.ledger_payout_batch_problem(%s, 'approve')", (batch,)).fetchone()[0]
+
+
+def test_a_rejection_before_the_export_counts_as_unpaid_and_after_it_moves_nothing(started, policy):  # noqa: F811
+    policy(_admin())
+    sid, _ = _creator()
+    did, _ = _one(sid)
+    as_of = _now()
+    assert _build(sid, as_of)[0] == "instructed"
+    _, batch = _close(as_of)
+    assert _lines(batch)[sid] == (8900, None, "4321") and _problem(batch) is None
+    _moderate(did, "rejected")
+    with db("hyperchat_readonly") as conn:  # instructed, not exported: the money has not left, so it is withheld
+        assert conn.execute("SELECT o_eligible_net, o_balance FROM public.ledger_payout_figures(%s, now())",
+                            (sid,)).fetchone() == (0, -8900)
+    assert _problem(batch) == "balance_changed"  # and the batch is refused
+    _export_event(batch)
+    with db("hyperchat_readonly") as conn:  # exported: nothing moves by itself, so the next payout is not lowered
+        assert conn.execute("SELECT o_eligible_net, o_balance FROM public.ledger_payout_figures(%s, now())",
+                            (sid,)).fetchone() == (8900, 0)
+    assert _sync(did) == "already_paid" and _moves(did) == 0
+    assert _listed(did) == {"paid_out_before_rejection"}
+
+
+def test_a_donation_rejected_later_that_no_payout_included_is_never_taken_for_paid(started):
+    """Pending while the exported payout was built, rejected afterwards: it must not become payable by that payout."""
+    sid, _ = _creator()
+    _earn(sid)
+    did, _ = _one(sid, 200, "pending")
+    as_of = _now()
+    assert _build(sid, as_of)[0] == "instructed"
+    _, batch = _close(as_of)
+    _export_event(batch)
+    _moderate(did, "rejected")
+    with db("hyperchat_readonly") as conn:
+        assert conn.execute("SELECT o_balance, o_held FROM public.ledger_payout_figures(%s, now())",
+                            (sid,)).fetchone() == (0, 17800)
+    assert _sync(did) == "moved_to_held"
+
+
+def test_an_instruction_without_a_record_counts_when_it_could_have_included_the_donation(started):
+    """Built before 0123: nothing says what it included, so any unvoided one from after the donation counts as paid."""
+    sid, _ = _creator()
+    did, _ = _one(sid)
+    _, iid = _build(sid, _now())
+    with fixture_db() as conn, conn.transaction():  # TEST-ONLY: as 0075 wrote it
+        for t, sql in (("ledger_payout_instruction_donations", "DELETE FROM public.ledger_payout_instruction_donations "
+                        "WHERE instruction_id = %s"),
+                       ("ledger_payout_instructions", "UPDATE public.ledger_payout_instructions SET "
+                        "donations_recorded = false WHERE id = %s")):
+            conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER USER")
+            conn.execute(sql, (iid,))
+            conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER USER")
+    _moderate(did, "rejected")
+    assert _sync(did) == "already_paid" and "paid_out_before_rejection" in _listed(did)
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.ledger_payout_instruction_voids (instruction_id, reason) VALUES "
+                     "(%s, 'test only: voided')", (iid,))
+    assert _sync(did) == "moved_to_held"  # voided: it was never paid
+
+
+@pytest.mark.parametrize("stage", ["approve", "manifest", "export"])
+def test_no_payout_stage_passes_after_a_rejection(api, policy, stage):  # noqa: F811
+    step, sid, batch = _staged(api, policy, stage, f"held-{stage}")
+    with fixture_db() as conn:
+        did = conn.execute("SELECT id::text FROM public.donations WHERE streamer_id = %s", (sid,)).fetchone()[0]
+    _moderate(did, "rejected")
+    refused = step()
+    assert refused.status_code == 409 and refused.json()["code"] == "balance_changed", refused.text
+    _moderate(did, "approved")
+    assert step().status_code == 200
+
+
+# ── switch, start and access ─────────────────────────────────────────────────────
+
+def test_the_walker_is_off_until_the_owner_switches_it_on_and_older_bookings_are_only_listed():
+    sid, _ = _creator()
+    old, _ = _one(sid)
+    _moderate(old, "rejected")
+    with db("hyperchat_ledger_poster") as conn:
+        assert conn.execute(GATED, (100,)).fetchone()[0] == {"disabled": 0}
+    assert _sync(old) == "before_start"
+    with fixture_db() as conn:
+        conn.execute(SWITCH, (True,))
+    new, _ = _one(sid)
+    _moderate(new, "rejected")
+    with db("hyperchat_ledger_poster") as conn:
+        counts = conn.execute(GATED, (1000,)).fetchone()[0]
+    assert counts["moved_to_held"] >= 1 and counts["before_start"] >= 1
+    assert _booked(new) == {"held": 10000} and _booked(old) == {"creator": 8900, "platform": 1100}
+    assert _listed(old) == {"not_moved"} and _listed(new) == {"held"}
+    assert _payable(sid) == (0, 17800)  # neither is payable
+    with fixture_db() as conn:
+        conn.execute(SWITCH, (False,))
+    with db("hyperchat_ledger_poster") as conn:
+        assert conn.execute(GATED, (100,)).fetchone()[0] == {"disabled": 0}
+
+
+def test_nobody_but_the_owner_moves_reads_or_switches_and_the_records_are_append_only(started):
+    did, _ = _one(_creator()[0])
+    _moderate(did, "rejected")
+    assert _sync(did) == "moved_to_held"
+    for role in (r for r in ROLES if r != "public"):
+        for sql, args, allowed in ((SYNC, (did,), ()), (SWITCH, (True,), ()),
+                                   ("SELECT count(*) FROM public.ledger_held_funds_switch", (), ()),
+                                   ("SELECT count(*) FROM public.ledger_held_moves", (), ("hyperchat_readonly",)),
+                                   (GATED, (1,), ("hyperchat_ledger_poster",))):
+            if role in allowed:
+                continue
+            with as_role(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(sql, args)
+    for table in ("ledger_held_moves", "ledger_held_funds_switch"):
+        with fixture_db() as conn, pytest.raises(psycopg.Error):
+            conn.execute(f"DELETE FROM public.{table}")
+
+
+def test_no_function_releases_the_held_money():
+    """Only ledger_held_sync writes the held account, and only back to the shares it came from."""
+    with fixture_db() as conn:
+        writers = {r[0] for r in conn.execute(
+            "SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND prosrc ~ "
+            "'INSERT INTO public.ledger_(entries|held_moves)' AND prosrc ~ '''held_move'', '").fetchall()}
+    assert writers == {"ledger_held_sync"}
+
+
+def test_the_checker_flags_a_move_that_does_not_balance(started):
+    did, _ = _one(_creator()[0])
+    _moderate(did, "rejected")
+    assert _sync(did) == "moved_to_held"
+    with fixture_db() as conn, conn.transaction():  # TEST-ONLY: a tampered entry
+        conn.execute("ALTER TABLE public.ledger_entries DISABLE TRIGGER ledger_entries_append_only")
+        conn.execute("UPDATE public.ledger_entries SET amount_inr_paise = amount_inr_paise + 1 WHERE donation_id = %s "
+                     "AND component = 'held'", (did,))
+        conn.execute("ALTER TABLE public.ledger_entries ENABLE TRIGGER ledger_entries_append_only")
+    assert did in _check()["invariants"]["L9"]["donations"]

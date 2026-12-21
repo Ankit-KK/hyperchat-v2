@@ -170,7 +170,8 @@ newest row is the value. `GET /api/v1/admin/creators` shows it and filters by it
     the checkout, is refused as `not_active_at_checkout`. While 0082 is off nothing activates, so nothing is released.
 - **For the funds work:**
   - `agency_commission_block_reason(donation)`: NULL, or `unknown_accrual` | `for_cause_hold` | `withheld` |
-    `agency_suspended` | `agency_closed` | `affiliation_not_active`. The invoice balance counts only NULL.
+    `agency_suspended` | `agency_closed` | `affiliation_not_active` | `donation_not_approved` (0123: the donation is pending or
+    rejected, or its money is still in the held account). The invoice balance counts only NULL.
   - `agency_funds_hold(agency)`: NULL | `suspended` | `for_cause_hold`.
   - `agency_portal_access(agency)`.
   - None of these replaces eligibility or the G7/G8 checks.

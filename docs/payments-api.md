@@ -759,6 +759,32 @@ Shadow only: nothing here pays or settles (P-8).
   - *Activation:* `hyperchat_ledger_poster` may run `ledger_fx_shares_pending_gated(max)` only: 0098's walker, then this
     one. It answers `{"disabled": 0}` until the owner runs `ledger_set_fx_shares(true, operator, approval reference,
     reason)`. No program calls it yet.
+- **Rejected donations (Q-25, Q-132, migration 0123):**
+  - *Payable needs approval.* `ledger_payout_figures` withholds (`o_held`) every donation that is not `approved` or
+    `auto_approved`, by its status at that moment and without a switch. The retained platform share leaves a rejected
+    donation out. Approval releases nothing else: holds, disputes, settlement and reserves act as before.
+  - *Already paid out.* A donation counts as paid when an unvoided instruction included it and that batch was exported.
+    Rejected after that, nothing moves by itself and the next payout is not lowered; the ledger check lists it under
+    `held_funds.paid_out_before_rejection` for the owner. A rejection between the build and the export refuses the batch
+    (`balance_changed`). The payout build records what each instruction includes
+    (`ledger_payout_instruction_donations`). An instruction built before 0123 has no record: it counts if it could have
+    included the donation.
+  - *Held account.* `ledger_held_sync(donation)` (owner-only definer) moves what is left of a rejected donation out of the
+    creator's and the platform's shares into the component `held`, and reverses its commission, by added `held_move`
+    entries (signed). An approval moves it back. It always posts the difference to the target, so refunds, lost disputes
+    and the final exchange rate change the held money, and each status change moves it once. `pending` moves nothing.
+    Results: `moved_to_held`, `adjusted`, `moved_back`, `unchanged`, `pending`, `already_paid`, `before_start`,
+    `pay15_hold`, `reversal_pending`, `not_recognized`.
+  - *No function releases or uses the held money.* That needs the accountant and the owner's own approval.
+  - *Reports.* The ledger check has the total on its own line (`held_funds.held_inr_paise`) and the invariant L9 (every
+    move balances, nothing negative is held, a rejected donation keeps nothing in its shares after its newest move). The
+    administrators' ledger totals show `held_move` / `held` on their own lines.
+  - *Commission.* None is accrued on a donation that is not approved, and an accrued one is blocked
+    (`donation_not_approved`) until the donation is approved and its money is back.
+  - *Activation:* `hyperchat_ledger_poster` may run `ledger_held_pending_gated(max)` only. It answers `{"disabled": 0}`
+    until the owner runs `ledger_set_held_funds(true, operator, approval reference, reason)`. No program calls it yet.
+    Donations booked before the first switch-on are listed (`held_funds.not_moved`), never moved. The payout figures are
+    the same with the walker off and on.
 - **L-FX-1:** `ledger_fx_unsettled(streamer, as_of)` (owner-only) lists the provisional conversions that no settlement
   record explains yet: since 0098, every recognized non-INR donation on either gateway, and since 0122 every
   Stripe donation, without a record (a bare fx entry explains nothing). They block those donations' payouts: `ledger_payout_figures` does so since 0122, by the final-share

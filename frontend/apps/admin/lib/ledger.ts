@@ -18,6 +18,7 @@ export const KINDS: [LedgerKind | "", string][] = [
   ["fx_settlement_adjustment", "Settlement FX adjustment"],
   ["fx_final_share", "Share at the final exchange rate"],
   ["fx_refund_difference", "HyperChat's exchange difference on a refund"],
+  ["held_move", "Money of a rejected donation, to or from the held account"],
 ];
 
 /** The summary's balance is the ledger's, before anything below is applied: say so wherever it is shown. */
