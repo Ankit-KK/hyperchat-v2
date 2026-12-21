@@ -29,7 +29,8 @@ exists.
   told the status of its newest application, at most 3 times an hour. So a repeat gets the current status by email,
   while the answer on the site stays the same for everyone. An approval or a rejection sends one more. The email never
   gives the rejection reason, the organisation's name or anything another application or agency could be guessed from.
-  All are sent after the response: a failed one is logged (`agency_application_notice_failed`) and not retried.
+  The worker sends them (migration 0112, `docs/email-architecture-proposal.md`, section 7): the form and the decision
+  never wait for an email or fail because of one. A retry does not count as another form.
   **Unconfirmed addresses** (owner decision Q-59, 2026-12-15): the form may email an address nobody has confirmed yet,
   for these transactional application emails only, never marketing, and only with the limits above: the Origin check, 5
   forms per hour per client address and 3 emails per hour per email address.
@@ -85,6 +86,7 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
   resolves nothing.
 - Database: no runtime role inserts an account (only `agency_owner_invite_accept`, EXECUTE `hyperchat_auth`); only
   `hyperchat_auth` can read a password hash or token hash; a session can only slide while live or be revoked once.
+  Once revoked it takes no update at all, from any role (migration 0115); signing in again makes a new session.
 - An inactive account's sessions stop resolving immediately, and so do an agency's when its access becomes `none`.
 - Access (migration 0080) is one database rule, `agency_portal_access(agency)`, used by sign-in, the session insert,
   every request and the password reset:
@@ -107,9 +109,24 @@ append-only and keeps the administrator, the approval and the reason.
 
 - An agency is **not classified** until an administrator marks it: no default, no backfill.
 - The public figures (`/api/v1/metrics/*`) leave out the creators of every agency not marked `real`. A refused
-  partnership excludes nobody; an ended one still does. Creators without an agency are always counted.
+  partnership excludes nobody; an ended one still does.
 - Nothing else reads it: affiliations, commission, accruals, invoices, holds and payouts are the same for all. Only
   administrators see it, never the agency or its creators.
+
+### Creators: real or test (migration 0110; Q-65)
+
+`POST /api/v1/admin/creators/classification` `{creator_ids, classification: real|test, reason}` marks 1 to 100 creators
+named one by one, all or none. The passkey (step-up `creator.classify`) is required in every enforcement state and fits
+exactly that list and that value. `creator_classification_events` is append-only, one row per creator and change; the
+newest row is the value. `GET /api/v1/admin/creators` shows it and filters by it (`classification=unclassified`).
+
+- A creator is **not classified** until an administrator marks it, an automatically activated one too.
+- The public figures count a creator only when it is marked `real` **and** every agency it belongs to is marked `real`.
+  Neither mark sets the other. They use today's marks for all donations, also the old ones.
+- Nothing else reads it: checkout, fees, the ledger, commission, KYC, activation and payouts are the same for all. Only
+  administrators see it, never the creator, its linked accounts, its agency or the public.
+- The mark follows the creator page: it stays when the owner changes.
+- With no creator marked, all five public figures are 0. Not to be used before gate P-8 is passed.
 
 ### Suspension, reinstatement and holds (migration 0080; OD-P4, OD-P5)
 
@@ -139,6 +156,18 @@ append-only and keeps the administrator, the approval and the reason.
     or restricted): a donation checked out while the partnership was active but posted after its termination. That
     basis lifts nothing else, and it needs the same proof.
   - `agency_commission_held(agency)` lists what is still blocked and why.
+- **Administrators' releases** (0113, owner 2026-12-15): `POST /api/v1/admin/agencies/{id}/held-commission/release`,
+  always with a passkey. It lifts a hold and nothing else; invoices, verification and the funds rules still decide later.
+  - Only commission held as `affiliation_not_active`, of a partnership that ended for another reason than `for_cause` or
+    the agency's closure, and that was active at checkout. All or nothing, at most 500 donations in one currency.
+  - Refused, and left to the owner: any for-cause hold, decided or not; a suspended or closed agency's holds; a donation
+    with an open dispute, a pending refund or an accounting hold.
+  - `agency_commission_releases` (append-only) names the administrator and the grant. A hold lift without a row there is
+    the owner's. A wrong release is stopped by the owner's for-cause hold on the partnership.
+  - The release and its operator alert (`agency_commission_released`, docs/alerting.md) are one transaction: both are
+    recorded, or neither. Delivery to Discord comes later and never changes the release.
+  - Active at checkout is read from the activation record (0104). A partnership that was never activated, or only after
+    the checkout, is refused as `not_active_at_checkout`. While 0082 is off nothing activates, so nothing is released.
 - **For the funds work:**
   - `agency_commission_block_reason(donation)`: NULL, or `unknown_accrual` | `for_cause_hold` | `withheld` |
     `agency_suspended` | `agency_closed` | `affiliation_not_active`. The invoice balance counts only NULL.

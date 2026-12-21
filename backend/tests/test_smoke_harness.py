@@ -590,6 +590,9 @@ BLOCKING_KEYS = {
     ("ledger_payout_batch_lines", "streamer_id"): None,
     # 0076: every checkout records a donation intent; deleted after the donations, before the creator
     ("donation_intents", "streamer_id"): "donation_intents",
+    # 0110: permanent history, so it must block (a cascade or SET NULL would erase or change it). Only an administrator's
+    # passkey approval writes a row; the suite never marks a creator (asserted below), so none of its creators has one
+    ("creator_classification_events", "streamer_id"): None,
 }
 
 
@@ -612,6 +615,7 @@ def test_every_key_that_blocks_deleting_a_creator_is_known_and_cleaned_first(str
         assert table not in suite
     assert "/images/" not in suite  # no image upload, so no creator_image_uploads row blocks the creator delete
     assert "/restrict" not in suite and "/grace" not in suite
+    assert "creators/classification" not in suite and "creator_class" not in suite  # 0110
 
 
 

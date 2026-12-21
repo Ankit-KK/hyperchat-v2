@@ -12,7 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 
-from app import alerts
+from app import alerts, email_delivery
 from app.admin import audit_log
 from app.auth.dependencies import CurrentUser, require_admin
 from app.auth.service import AuthError
@@ -45,11 +45,12 @@ class AdminDonationPage(DonationPage):
 @router.get("/creators")
 async def list_creators(request: Request, q: str | None = Query(None, max_length=200),
                         status: Literal["pending", "active", "rejected", "suspended"] | None = None,
+                        classification: Literal["real", "test", "unclassified"] | None = None,
                         limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
                         current: CurrentUser = Depends(require_admin)) -> dict:
-    """Creators by slug; `q` matches the slug or name."""
+    """Creators by slug; `q` matches the slug or name. `classification` (0110): real, test or null (not classified)."""
     rows, total = await admin_service(request).repo.list_creators(
-        query=(q or "").strip() or None, status=status, limit=limit, offset=offset)
+        query=(q or "").strip() or None, status=status, classification=classification, limit=limit, offset=offset)
     return {"total": total, "limit": limit, "offset": offset, "creators": rows}
 
 
@@ -145,6 +146,18 @@ async def alert_delivery_health(request: Request, current: CurrentUser = Depends
     return await alerts.Alerts(request.app.state.db.connection).health()
 
 
+@router.get("/email-deliveries")
+async def list_email_deliveries(request: Request, state: Literal["waiting", "sending", "sent", "superseded", "failed",
+                                                                 "expired", "unknown"] | None = None,
+                                limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
+                                current: CurrentUser = Depends(require_admin)) -> dict:
+    """The stored activation and Partner application emails (migration 0112), newest first; optionally one state.
+    `attention` counts failed (refused), expired (never accepted in 7 days) and unknown (may have arrived). Ids, the
+    creator's slug, codes and times: never an address or a text."""
+    admin_service(request)  # 503 without a database
+    return await email_delivery.admin_view(request.app.state.db.connection, state=state, limit=limit, offset=offset)
+
+
 @router.get("/onboarding")
 async def onboarding_progress(request: Request, status: Literal["pending", "active"] | None = None,
                               blocked_by: str | None = None, limit: int = Query(50, ge=1, le=200),
@@ -194,6 +207,7 @@ class AuditPage(BaseModel):
     offset: int
     date_from: datetime
     date_to: datetime
+    accounts_since: datetime
     events: list[AuditEvent]
 
 
@@ -213,7 +227,7 @@ async def audit(request: Request, area: Literal[audit_log.AREAS] | None = None,
     """Recorded changes, newest first (docs/admin-audit-log.md): from `date_from` up to, not including, `date_to`
     (naive dates are UTC). Default: the last 30 days; at most a year. `subject_id` is a creator, account, application,
     affiliation, invoice or agency id (an agency: everything recorded under it). No text search, and notes are never
-    returned, only whether one exists."""
+    returned, only whether one exists. `accounts_since`: earlier account changes were not recorded."""
     admin_service(request)  # 503 without a database
     until = _utc(date_to) if date_to else datetime.now(UTC)
     try:
@@ -228,4 +242,5 @@ async def audit(request: Request, area: Literal[audit_log.AREAS] | None = None,
         actor=str(actor_id) if actor_id else None, subject=str(subject_id) if subject_id else None,
         limit=limit, offset=offset)
     return AuditPage(total=total, limit=limit, offset=offset, date_from=since, date_to=until,
+                     accounts_since=await audit_log.accounts_since(request.app.state.db.connection),
                      events=[AuditEvent(**r) for r in rows])

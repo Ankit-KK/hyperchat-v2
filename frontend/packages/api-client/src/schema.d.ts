@@ -87,6 +87,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/held-commission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Held Commission
+         * @description The agency's held commission per donation (0113, admin only), oldest first. `refusal` is null when an
+         *     administrator may release the item, otherwise why not.
+         */
+        get: operations["held_commission_api_v1_admin_agencies__agency_id__held_commission_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agencies/{agency_id}/held-commission/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Release Commission
+         * @description Release commission held only because the partnership ended normally (0113; step-up agency.commission.release on
+         *     agency:{id} with {count, currency, digest, net_minor, reason}, always required). All or nothing. It only lifts the
+         *     hold: nothing is invoiced or paid. `digest` is the SHA-256 of the lines "donation id:net amount", sorted by id and
+         *     joined by newlines, so the passkey covers exactly the displayed list.
+         */
+        post: operations["release_commission_api_v1_admin_agencies__agency_id__held_commission_release_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agencies/{agency_id}/invoice-balance": {
         parameters: {
             query?: never;
@@ -805,7 +849,7 @@ export interface paths {
          * @description Recorded changes, newest first (docs/admin-audit-log.md): from `date_from` up to, not including, `date_to`
          *     (naive dates are UTC). Default: the last 30 days; at most a year. `subject_id` is a creator, account, application,
          *     affiliation, invoice or agency id (an agency: everything recorded under it). No text search, and notes are never
-         *     returned, only whether one exists.
+         *     returned, only whether one exists. `accounts_since`: earlier account changes were not recorded.
          */
         get: operations["audit_api_v1_admin_audit_get"];
         put?: never;
@@ -825,12 +869,34 @@ export interface paths {
         };
         /**
          * List Creators
-         * @description Creators by slug; `q` matches the slug or name.
+         * @description Creators by slug; `q` matches the slug or name. `classification` (0110): real, test or null (not classified).
          */
         get: operations["list_creators_api_v1_admin_creators_get"];
         put?: never;
         /** Create Creator */
         post: operations["create_creator_api_v1_admin_creators_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/creators/classification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Classify Creators
+         * @description Mark 1 to 100 named creators real or test, all or none (migration 0110). Public statistics count only creators
+         *     marked real; nothing else reads it. Step-up creator.classify, required even in draft, on creators:{SHA-256 of the
+         *     ids, sorted and joined by ','} with {classification, creators: how many}: another list or value needs another one.
+         */
+        post: operations["classify_creators_api_v1_admin_creators_classification_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1018,6 +1084,28 @@ export interface paths {
          * @description Paid donations of every creator (or one, `streamer` = slug), newest first, keyset paged by `cursor`.
          */
         get: operations["list_donations_api_v1_admin_donations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/email-deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Email Deliveries
+         * @description The stored activation and Partner application emails (migration 0112), newest first; optionally one state.
+         *     `attention` counts failed (refused), expired (never accepted in 7 days) and unknown (may have arrived). Ids, the
+         *     creator's slug, codes and times: never an address or a text.
+         */
+        get: operations["list_email_deliveries_api_v1_admin_email_deliveries_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4288,7 +4376,7 @@ export interface components {
              * Area
              * @enum {string}
              */
-            area: "creators" | "applications" | "kyc" | "moderation" | "agencies" | "payments";
+            area: "creators" | "applications" | "kyc" | "moderation" | "agencies" | "payments" | "accounts" | "operations";
             /**
              * Created At
              * Format: date-time
@@ -4307,6 +4395,11 @@ export interface components {
         };
         /** AuditPage */
         AuditPage: {
+            /**
+             * Accounts Since
+             * Format: date-time
+             */
+            accounts_since: string;
             /**
              * Date From
              * Format: date-time
@@ -4454,6 +4547,19 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** CommissionReleaseIn */
+        CommissionReleaseIn: {
+            /** Currency */
+            currency: string;
+            /** Digest */
+            digest: string;
+            /** Donations */
+            donations: string[];
+            /** Net Minor */
+            net_minor: number;
+            /** Reason */
+            reason: string;
+        };
         /**
          * ConfirmRequest
          * @description What Razorpay Checkout hands the page after a payment (its handler response).
@@ -4524,6 +4630,18 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** CreatorsClassify */
+        CreatorsClassify: {
+            /**
+             * Classification
+             * @enum {string}
+             */
+            classification: "real" | "test";
+            /** Creator Ids */
+            creator_ids: string[];
+            /** Reason */
+            reason: string;
+        };
         /** DashboardRealtime */
         DashboardRealtime: {
             /** Auth Endpoint */
@@ -4591,6 +4709,8 @@ export interface components {
             name: string;
             /** Overlay Adjust Mode */
             overlay_adjust_mode: boolean;
+            /** Preferred Gateway */
+            preferred_gateway: ("razorpay" | "stripe") | null;
             /** Slug */
             slug: string;
             /** Status */
@@ -5339,6 +5459,8 @@ export interface components {
             message_min_amount?: number | null;
             /** Overlay Adjust Mode */
             overlay_adjust_mode?: boolean | null;
+            /** Preferred Gateway */
+            preferred_gateway?: ("razorpay" | "stripe") | null;
             /** Telegram Moderation Enabled */
             telegram_moderation_enabled?: boolean | null;
             /** Text Approval Required */
@@ -5880,6 +6002,76 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["AgencyCloseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    held_commission_api_v1_admin_agencies__agency_id__held_commission_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    release_commission_api_v1_admin_agencies__agency_id__held_commission_release_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommissionReleaseIn"];
             };
         };
         responses: {
@@ -7138,7 +7330,7 @@ export interface operations {
     audit_api_v1_admin_audit_get: {
         parameters: {
             query?: {
-                area?: ("creators" | "applications" | "kyc" | "moderation" | "agencies" | "payments") | null;
+                area?: ("creators" | "applications" | "kyc" | "moderation" | "agencies" | "payments" | "accounts" | "operations") | null;
                 action?: string | null;
                 actor_id?: string | null;
                 subject_id?: string | null;
@@ -7178,6 +7370,7 @@ export interface operations {
             query?: {
                 q?: string | null;
                 status?: ("pending" | "active" | "rejected" | "suspended") | null;
+                classification?: ("real" | "test" | "unclassified") | null;
                 limit?: number;
                 offset?: number;
             };
@@ -7224,6 +7417,41 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    classify_creators_api_v1_admin_creators_classification_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatorsClassify"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7587,6 +7815,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminDonationPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_email_deliveries_api_v1_admin_email_deliveries_get: {
+        parameters: {
+            query?: {
+                state?: ("waiting" | "sending" | "sent" | "superseded" | "failed" | "expired" | "unknown") | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

@@ -51,6 +51,8 @@ const posts = () => requests.filter((r) => r.method === "POST");
 beforeEach(() => {
   requests.length = 0;
   routes = {
+    "GET /api/v1/admin/email-deliveries": () =>
+      answer({ total: 0, attention: { failed: 0, expired: 0, unknown: 0 }, deliveries: [] }),
     "GET /api/v1/admin/payments/refund-queue": list([row()]),
     "POST /api/v1/admin/payments/refund-queue/pay_ABC123/confirm": () =>
       answer({

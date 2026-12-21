@@ -24,7 +24,17 @@ from tests.agency.test_agency_invoicing_db import (
 from tests.agency.test_agency_portal_db import AGENCY, _routes, owner, portal  # noqa: F401 - portal: the fixture
 from tests.agency.test_creator_agency_view_db import creator, url, view
 from tests.alerts.test_alerts_db import run
-from tests.integration import DOMAIN, db, fixture_db, make_donation, make_streamer, new_browser, requires_db, signed_in
+from tests.integration import (
+    DOMAIN,
+    db,
+    fixture_db,
+    make_donation,
+    make_streamer,
+    mark_creators,
+    new_browser,
+    requires_db,
+    signed_in,
+)
 from tests.jobs.test_jobs_db import factory
 from tests.stepup.test_mfa_api import _verifier, ceremony, consumed, enroll
 
@@ -243,6 +253,7 @@ def test_the_public_figures_leave_out_creators_of_any_agency_not_marked_real(por
 
     def add(signup: str | None, slug: str) -> None:
         sid = make_streamer(slug)
+        mark_creators([sid], "real")  # 0110: the creator itself counts, so the agency decides here
         make_donation(sid, 100, payment="success", moderation="approved")
         if signup:
             with fixture_db() as conn:
