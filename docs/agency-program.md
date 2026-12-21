@@ -316,7 +316,7 @@ creator route) returns that creator's own partnership, or `null` when it did not
 It never shows a commission figure, the cause of a refusal or termination, a match result, another creator or anything
 about the agency beyond its name. It is read only; asking to end the partnership is a separate route (below).
 
-## Termination requests (migration 0120, placeholder number; PDP v2.0 section 3.4)
+## Termination requests (migration 0120; PDP v2.0 section 3.4)
 
 "Either agency or creator may request termination; an authorized HyperChat admin decides and records effective time."
 The creator keeps its account, donations and normal operation.
