@@ -32,16 +32,21 @@ DELETE_ORDER = ("ledger_settlement_reconciliations", "ledger_settlement_document
                 "ledger_settlement_matches",
                 "ledger_settlement_line_states", "ledger_settlement_lines", "ledger_settlement_states",
                 "ledger_settlements", "ledger_settlement_batches")
-TABLES = DELETE_ORDER + ("ledger_settlement_policy",)
+TRANSFER_TABLES = ("ledger_settlement_transfers", "ledger_settlement_transfer_payouts",  # 9018, closed (gate P-14)
+                   "ledger_settlement_transfer_deductions", "ledger_settlement_transfer_retentions",
+                   "ledger_settlement_retention_classes", "ledger_settlement_documents")
+TABLES = tuple(dict.fromkeys((*DELETE_ORDER, *TRANSFER_TABLES, "ledger_settlement_policy")))
 APP_FUNCTIONS = {"public.ledger_settlement_import(text, text, text, bigint, text, text, jsonb)",
                  "public.ledger_settlement_preview(uuid, text, text, jsonb)",
                  "public.ledger_settlement_batches_list()",
                  "public.ledger_settlement_receipt_record(text, text, text, text, text, bigint, date, text, text, bigint, "
                  "jsonb)",  # 9018: with the owner's passkey, through the API
                  "public.ledger_settlement_receipts_list()",
+                 "public.ledger_settlement_transfer_preview(uuid, jsonb)",  # 9018: test_settlement_transfers_db
+                 "public.ledger_settlement_transfer_record(jsonb)", "public.ledger_settlement_transfers_list()",
                  "public.ledger_settlement_reconciliations_list(text, boolean)"}
 OWNER_FUNCTIONS = {"public.ledger_settlement_owner_grant(text, text, jsonb, text)",
-                   "public.ledger_settlement_owner_guard()",
+                   "public.ledger_settlement_owner_guard()", "public.ledger_settlement_transfer_check(jsonb)",
                    "public.ledger_settlement_row_ok(jsonb)", "public.ledger_settlement_validate(text, jsonb)",
                    "public.ledger_settlement_diff(text, jsonb)",
                    "public.ledger_settlement_ready(text, boolean, boolean, text)",
@@ -160,7 +165,7 @@ def importer(verifier):  # noqa: F811
         return present(RECEIPT_ACTION, target or own, params,
                        lambda conn: conn.execute(RECORD, _receipt_args(a)).fetchone()[0], who=who)
 
-    go.uid, go.sid, go.auth, go.receipt = uid, sid, auth, receipt
+    go.uid, go.sid, go.auth, go.receipt, go.present = uid, sid, auth, receipt, present
     yield go
     forget_owners()
 
@@ -204,7 +209,7 @@ def test_other_roles_cannot_import_preview_or_record_a_receipt(role):
 
 def test_no_role_in_the_cluster_but_the_intended_ones_holds_a_right_the_ledger_poster_included():
     """0094's role list is 0088's RUNTIME and PUBLIC; this sweep is over the catalog, not a list, so a role the list
-    missed (or one added later) is caught too: EXECUTE on the six app definers is hyperchat_app's alone, nobody
+    missed (or one added later) is caught too: EXECUTE on the nine app definers is hyperchat_app's alone, nobody
     executes the owner-only functions, and readonly's SELECT is the only table right."""
     with fixture_db() as conn:
         roles = [r[0] for r in conn.execute(
@@ -223,7 +228,7 @@ def test_no_role_in_the_cluster_but_the_intended_ones_holds_a_right_the_ledger_p
                 assert holders == ({"hyperchat_readonly"} if priv == "SELECT" else set()), (t, priv, holders)
 
 
-def test_every_settlement_function_has_the_standard_search_path_and_only_the_six_are_definers():
+def test_every_settlement_function_has_the_standard_search_path_and_only_the_nine_are_definers():
     with fixture_db() as conn:
         rows = {r[0]: (r[1], r[2]) for r in conn.execute(
             "SELECT p.oid::regprocedure::text, p.prosecdef, p.proconfig FROM pg_catalog.pg_proc p "
@@ -646,7 +651,7 @@ def test_the_documents_are_stored_by_hash_and_name_and_the_passkey_names_them_in
                             "FROM public.ledger_settlement_receipts r JOIN public.stepup_grants g ON g.id = r.grant_id"
                             ).fetchall() == [(importer.uid, importer.uid, True)]
         for sql in ("UPDATE public.ledger_settlement_documents SET name = 'x'",
-                    "DELETE FROM public.ledger_settlement_documents", "TRUNCATE public.ledger_settlement_documents"):
+                    "DELETE FROM public.ledger_settlement_documents", "TRUNCATE public.ledger_settlement_documents CASCADE"):
             with pytest.raises(psycopg.Error, match="append-only"):
                 conn.execute(sql)
 
@@ -810,7 +815,8 @@ def test_no_function_outside_the_settlement_family_reads_the_settlement_tables()
                                "WHERE p.pronamespace = 'public'::regnamespace "
                                "AND p.proname NOT LIKE 'ledger\\_settlement\\_%%' "
                                "AND p.prosrc ~* 'ledger_settlement_(batches|states|lines|line_states|matches|receipts|"
-                               "reconciliations|policy|sync_requests)\\M'").fetchall()
+                               "reconciliations|policy|sync_requests|documents|transfers|transfer_payouts|"
+                               "transfer_deductions|transfer_retentions|retention_classes)\\M'").fetchall()
         history = conn.execute("SELECT pg_get_function_result(%s::regprocedure), provolatile::text, (SELECT count(*) "
                                "FROM pg_proc WHERE prosrc ~* 'admin_closed_history') FROM pg_proc WHERE oid = "
                                "%s::regprocedure", (f"public.{HISTORY_READER}",) * 2).fetchone()

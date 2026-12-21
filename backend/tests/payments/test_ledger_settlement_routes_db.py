@@ -240,6 +240,28 @@ def test_the_owner_records_corrects_and_withdraws_a_bank_receipt_with_a_passkey(
     assert [x["provider"] for x in lines] == ["razorpay"] * 3
 
 
+def test_every_transfer_is_refused_before_a_passkey_is_asked_for_and_an_unknown_value_must_be_said(api):
+    b, headers, _ = _owner(api, "stl-transfer")
+    assert b.get(f"{BASE}/transfers").json() == {"transfers": []}
+    body = {"source_currency": "USD", "sent_minor": 100, "received_inr_paise": None, "rate": None, "reference": None,
+            "sent_on": None, "received_on": None, "note": None, "supersedes": None, "deductions": [], "retentions": [],
+            "payouts": [{"payout_ref": "po_TESTnone", "covered_minor": 100}], "documents": [_document()]}
+    for url in (f"{BASE}/transfers", f"{BASE}/transfers?dry_run=true"):
+        r = b.post(url, headers=headers, json=body)
+        assert (r.status_code, r.json()["code"]) == (409, "payout_not_final"), r.text
+    for key in body:  # nothing has a default
+        r = b.post(f"{BASE}/transfers", headers=headers, json={k: v for k, v in body.items() if k != key})
+        assert r.status_code == 422, key
+    for bad in ({"rate": 83.12}, {"sent_minor": "100"}, {"actor_user_id": "x"},
+                {"retentions": [{"currency": "USD", "amount_minor": 1, "classification": "fee"}]}):
+        assert b.post(f"{BASE}/transfers", headers=headers, json={**body, **bad}).status_code == 422, bad
+    user = new_browser(api)
+    uh = signed_in(user, "stl-tuser" + DOMAIN, role="user")
+    assert user.get(f"{BASE}/transfers").status_code == 403
+    assert user.post(f"{BASE}/transfers", headers=uh, json=body).status_code == 403
+    assert _count("ledger_settlement_transfers") == 0
+
+
 def test_a_receipt_from_another_administrator_or_for_stripe_control_is_refused_and_spends_nothing(api):
     _owner(api, "stl-rowner")
     b, headers = admin_browser(api, "stl-rother")

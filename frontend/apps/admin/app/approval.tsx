@@ -29,6 +29,12 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       if (amount === 0) return `Withdraw the bank receipt ${s("supersedes")}: ${about}`;
       return `Record a bank receipt of ${major(amount, s("currency"))}${p.supersedes ? `, replacing the receipt ${s("supersedes")}` : ""}: ${about}`;
     }
+    case "ledger.settlement.transfer": {
+      const parts = (key: string) => (Array.isArray(p[key]) ? (p[key] as Record<string, unknown>[]) : []);
+      const list = (key: string, text: (x: Record<string, unknown>) => string) => parts(key).map(text).join("; ") || "none";
+      const known = (key: string) => (p[key] === null || p[key] === undefined ? "unknown" : s(key));
+      return `Record an international transfer of ${major(Number(p.sent_minor), s("source_currency"))}${p.supersedes ? `, replacing the transfer ${s("supersedes")}` : ""}. Payouts covered: ${list("payouts", (x) => `${String(x.payout_ref)} ${major(Number(x.covered_minor), s("source_currency"))}`)}. INR received: ${p.received_inr_paise ? major(Number(p.received_inr_paise), "INR") : "unknown"}, rate ${known("rate")}, bank reference ${known("reference")}, sent on ${known("sent_on")}, received on ${known("received_on")}. Deductions: ${list("deductions", (x) => `${String(x.reason)} ${major(Number(x.amount_minor), String(x.currency))}`)}. Kept by the partner, unclassified: ${list("retentions", (x) => major(Number(x.amount_minor), String(x.currency)))}. Documents SHA-256 ${s("documents_sha256")}. Note: ${s("note") || "none"}. It writes no ledger entry, makes nothing payable and moves no money.`;
+    }
     case "creator.fee_rate.set":
       return `Set the platform fee of ${who} to ${Number(p.fee_bp) / 100}% from ${p.effective_from ? s("effective_from") : "now"}. Only donations created from then on use it: no past donation changes and no money moves. Reason: ${s("reason")}`;
     case "kyc.identity_match.resolve":

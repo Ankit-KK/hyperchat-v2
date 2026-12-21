@@ -55,6 +55,9 @@ COLUMNS = {
     "ledger_payout_exports.actor_user_id": FROM_GRANT, "ledger_payout_export_deliveries.actor_user_id": FROM_GRANT,
     "ledger_settlement_batches.imported_by": FROM_GRANT, "ledger_settlement_sync_requests.requested_by": FROM_GRANT,
     "agency_commission_releases.actor_user_id": FROM_GRANT, "ledger_settlement_receipts.actor_user_id": FROM_GRANT,
+    "ledger_settlement_transfers.actor_user_id": FROM_GRANT,
+    "ledger_settlement_retention_classes.actor_user_id": "nothing writes it: no function, and its insert guard knows no "
+                                                         "passkey action for it (9018, gate P-14)",
     "admin_account_events.actor_user_id": "its writer takes the claimed grant's administrator, or without a grant the "
                                           "live session's (then marked 'session', not 'passkey')",
     "ledger_creator_rates.actor_user_id": COMPARED, "agency_classification_events.actor_user_id": COMPARED,
@@ -92,7 +95,7 @@ FUNCTIONS = {
     "kyc_revoke_grace": "kyc_enforcement_log", "onboarding_issue_invite": "application_events",
     "ledger_payout_batch_approve": GRANT_USER, "ledger_payout_batch_reject": GRANT_USER,
     "ledger_payout_manifest_build": GRANT_USER, "ledger_payout_export_batch": GRANT_USER,
-    "ledger_settlement_owner_grant": GRANT_USER,  # for the file import and the bank receipt (9018)
+    "ledger_settlement_owner_grant": GRANT_USER,  # for the file import, receipt and transfer (9018)
     "ledger_settlement_sync_request": GRANT_USER,
     "kyc_identity_match_resolve": GRANT_USER, "agency_classify": GRANT_USER, "creator_classify": GRANT_USER,
     "agency_commission_release": GRANT_USER,
@@ -100,6 +103,7 @@ FUNCTIONS = {
 UNGUARDED_FUNCTIONS = {
     "agency_owner_invite_withdraw": "records no name: withdraws only the administrator's own invitation",
     "ledger_admin_entries": "reads only", "ledger_admin_fx": "reads only", "ledger_admin_summary": "reads only",
+    "ledger_settlement_transfer_preview": "reads only",
     "ledger_settlement_preview": "reads only", "ledger_admin_creator_rates": "reads only",
     "ledger_creator_rate_set": COLUMNS["ledger_creator_rates.actor_user_id"],
     "ledger_shadow_adjustment_record": COLUMNS["ledger_adjustments.actor_user_id"],

@@ -112,7 +112,8 @@ EXPECTED_TABLES = {
     "transcription_requests", "transcription_calls", "transcription_restarts",  # 0116
     "stepup_actor_records",  # 0117 (recorded administrator = passkey holder)
     "ledger_fx_share_settlements", "ledger_fx_settlement_conflicts",  # 0122 (final rate for both shares)
-    "ledger_settlement_documents",  # 9018 (documents of a bank receipt)
+    "ledger_settlement_transfers", "ledger_settlement_transfer_payouts", "ledger_settlement_transfer_retentions",  # 9018
+    "ledger_settlement_retention_classes", "ledger_settlement_documents", "ledger_settlement_transfer_deductions",
 }
 
 
@@ -1028,8 +1029,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "stepup_actor_records",
                 # 0122: readonly SELECT on both; the migration's self-check pins it and test_0122 the round trip
                 "ledger_fx_share_settlements", "ledger_fx_settlement_conflicts",
-                # 9018: readonly SELECT on the documents, app's EXECUTE on the receipt writer; the self-check pins both
-                "ledger_settlement_documents",
+                # 9018: readonly SELECT on the new tables, app's EXECUTE on four definers; the self-check pins both
+                "ledger_settlement_transfers", "ledger_settlement_transfer_payouts", "ledger_settlement_transfer_retentions",
+                "ledger_settlement_retention_classes", "ledger_settlement_documents",
+                "ledger_settlement_transfer_deductions", "ledger_settlement_transfer_preview(uuid,jsonb)",
+                "ledger_settlement_transfer_record(jsonb)", "ledger_settlement_transfers_list()",
                 "ledger_settlement_receipt_record(text,text,text,text,text,bigint,date,text,text,bigint,jsonb)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
@@ -9000,7 +9004,9 @@ def test_9018_round_trip_keeps_old_receipts_and_refuses_while_an_owners_receipt_
                          "'owner_entry', 'MIGTEST9018')")
         command.upgrade(cfg, "9018")
         after = _owner_records_9018()
-        assert after[3:] == (3, True, True) and set(after[1]) - set(before[1]) == {"actor_user_id", "grant_id"}
+        control = {k: v for k, v in before[2].items() if "hyperchat_control" in v}  # 0094's CHECKs, word for word
+        assert any("stripe" in v for v in control.values()) and control.items() <= after[2].items()
+        assert after[3:] == (8, True, True) and set(after[1]) - set(before[1]) == {"actor_user_id", "grant_id"}
         with _owner() as conn:
             assert conn.execute("SELECT source, reference, actor_user_id, grant_id FROM public.ledger_settlement_receipts "
                                 "WHERE note = 'MIGTEST9018'").fetchall() == [("owner_entry", None, None, None)]

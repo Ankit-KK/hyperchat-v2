@@ -20,12 +20,13 @@ r2). Provider-reported facts and the bank receipt are **separate records, never 
 | `ledger_settlement_line_states` | observed line facts | settled, on hold, provider status, available on, settled at; appended, newest governs |
 | `ledger_settlement_matches` | match of a line to the ledger | append-only; the newest row per line governs |
 | `ledger_settlement_receipts` | **bank receipt** | provider, stage, the settlement it claims to cover, bank reference, amount, value date, last four of the account, how it arrived (the owner's passkey; `owner_entry` before 0124), who and which grant. A correction supersedes a row; amount 0 withdraws one. |
-| `ledger_settlement_documents` | document of a receipt | kind, SHA-256 and file name, never the content (0124) |
+| `ledger_settlement_documents` | document of a receipt or a transfer | kind, SHA-256 and file name, never the content (0124) |
+| `ledger_settlement_transfers` and its parts | international transfer | closed, see below (0124) |
 | `ledger_settlement_reconciliations` | settlement and stage, or receipt | provider-reported net against the receipts of a stage (newest governs) |
 | `ledger_settlement_policy` | the one owner-set row | `receipt_grace_days` (default 3) |
 
 All are owner-owned; all but the policy row are append-only for every role, the owner too (0067's
-`ledger_entries_append_only`). The only runtime access is `hyperchat_readonly` SELECT and, through five definers (six since 0124),
+`ledger_entries_append_only`). The only runtime access is `hyperchat_readonly` SELECT and, through five definers (nine since 0124),
 `hyperchat_app`. No new database role in this PR. The REVOKEs and the migration's self-check cover every LOGIN runtime
 role (0088's list, `hyperchat_ledger_poster` included) and PUBLIC. All fourteen functions run with
 `search_path = pg_catalog, pg_temp` and name every object by its schema.
@@ -76,7 +77,35 @@ A receipt is recorded **by the recorded owner account only, with its passkey** (
 - Refusals: `bad_request`, `owner_unset`, `owner_inactive`, `not_owner`, `step_up_required`, `duplicate_reference`,
   `already_superseded`, `not_found`, `arrangement_not_approved`. None spends a grant.
 
-The record of a transfer from Stripe to India is not part of this: it waits for the approved route (Q-113).
+## The record of an international transfer: closed
+0124 has the tables and functions for a transfer from the US partner to India, and the **database refuses every one** until
+gate P-14 (Q-113, Q-114, Q-116). `ledger_settlement_transfers` has `CHECK (false)`
+(`ledger_settlement_transfers_arrangement_check`), and every part needs a transfer row. It holds for every role, the recorded
+owner with a passkey and the database owner included. There is no switch: only a later migration can open it. 0094's CHECK on
+Stripe `hyperchat_control` receipts is unchanged.
+
+- **Tables:** `transfers` (source currency and amount sent, INR received, rate as typed, bank reference, dates),
+  `transfer_payouts` (how much of each payout is covered: several transfers per payout and several payouts per transfer fit),
+  `transfer_deductions` (each with its own document), `transfer_retentions` (what the partner kept) and
+  `retention_classes`. Kept money is **unclassified, never a cost by default**; nothing can write a classification yet.
+- **Unknown stays empty.** Every value is named in a request, an unknown one is null. No rate, fee, currency or amount is
+  calculated or filled in.
+- **Two sums, never converted into each other.** Source currency: covered = sent + deductions + kept, exactly. INR, only when
+  the rate and the INR received are both known: INR received + INR deductions against sent x rate. The allowed difference is
+  half of the last typed decimal of the rate on the amount sent, plus half a paisa: 5,000.5 paise for USD 10,000.00 at
+  `83.12`, 50.5 at `83.1234`. A larger one is `unexplained_difference`, never booked as FX or a fee.
+- **A payout is final** when the sync read it as `paid` and every line is available. A payout known only from a file has no
+  status, so it is not final. A currency without a known minor unit (`agency_currency_precision`) is refused.
+- **Refusals, in this order:** `bad_request`, `owner_unset`, `owner_inactive`, `bad_currency`, `payout_not_final`,
+  `not_found`, `already_superseded`, `over_allocated`, `unexplained_difference`, `duplicate_reference`,
+  `already_used_for_settlement`, `partial_transfer_rules_not_approved`, `combined_transfer_rules_not_approved`,
+  `deduction_rules_not_approved`, `retention_rules_not_approved`, `arrangement_not_approved`. All come before a passkey is
+  asked for; `?dry_run=true` gives the same answers.
+- **Corrections** are a new linked record. One that replaces a transfer whose payout has a donation with a final settlement
+  record is refused; a reversal mechanism is later work (P-14).
+- **No effect on payouts:** no payout, FX, commission or reconciliation function reads these tables, and recording calls none.
+
+## Stages
 
 Stages: Razorpay `bank_credit`; Stripe `partner_received` (settlement landing at the **US partner's** bank, a stated fact).
 **A Stripe `hyperchat_control` receipt is refused as `arrangement_not_approved`** (and a CHECK on the table says the same):

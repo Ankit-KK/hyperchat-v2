@@ -5446,6 +5446,242 @@
         "title": "ThresholdIn",
         "type": "object"
       },
+      "TransferDeduction": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "maximum": 9999999999999.0,
+            "minimum": 1.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "document_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Document Sha256",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "currency",
+          "amount_minor",
+          "document_sha256"
+        ],
+        "title": "TransferDeduction",
+        "type": "object"
+      },
+      "TransferIn": {
+        "additionalProperties": false,
+        "description": "One international transfer. Every value is required; an unknown one is null, never zero or a guess.",
+        "properties": {
+          "deductions": {
+            "items": {
+              "$ref": "#/components/schemas/TransferDeduction"
+            },
+            "maxItems": 10,
+            "title": "Deductions",
+            "type": "array"
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptDocument"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Documents",
+            "type": "array"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "payouts": {
+            "items": {
+              "$ref": "#/components/schemas/TransferPayout"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Payouts",
+            "type": "array"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "pattern": "^(0|[1-9][0-9]{0,5})([.][0-9]{1,10})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate"
+          },
+          "received_inr_paise": {
+            "anyOf": [
+              {
+                "maximum": 9999999999999.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received Inr Paise"
+          },
+          "received_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received On"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_/.-]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "retentions": {
+            "items": {
+              "$ref": "#/components/schemas/TransferRetention"
+            },
+            "maxItems": 10,
+            "title": "Retentions",
+            "type": "array"
+          },
+          "sent_minor": {
+            "maximum": 9999999999999.0,
+            "minimum": 1.0,
+            "title": "Sent Minor",
+            "type": "integer"
+          },
+          "sent_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent On"
+          },
+          "source_currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Source Currency",
+            "type": "string"
+          },
+          "supersedes": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes"
+          }
+        },
+        "required": [
+          "source_currency",
+          "sent_minor",
+          "received_inr_paise",
+          "rate",
+          "reference",
+          "sent_on",
+          "received_on",
+          "note",
+          "supersedes",
+          "payouts",
+          "deductions",
+          "retentions",
+          "documents"
+        ],
+        "title": "TransferIn",
+        "type": "object"
+      },
+      "TransferPayout": {
+        "additionalProperties": false,
+        "properties": {
+          "covered_minor": {
+            "maximum": 9999999999999.0,
+            "minimum": 1.0,
+            "title": "Covered Minor",
+            "type": "integer"
+          },
+          "payout_ref": {
+            "pattern": "^[A-Za-z0-9_]{1,80}$",
+            "title": "Payout Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payout_ref",
+          "covered_minor"
+        ],
+        "title": "TransferPayout",
+        "type": "object"
+      },
+      "TransferRetention": {
+        "additionalProperties": false,
+        "description": "Money the partner kept: unclassified, never a cost by default.",
+        "properties": {
+          "amount_minor": {
+            "maximum": 9999999999999.0,
+            "minimum": 1.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "amount_minor"
+        ],
+        "title": "TransferRetention",
+        "type": "object"
+      },
       "UnbanResult": {
         "additionalProperties": false,
         "properties": {
@@ -10169,6 +10405,75 @@
           }
         },
         "summary": "Request Sync",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/transfers": {
+      "get": {
+        "operationId": "settlement_transfers_api_v1_admin_ledger_settlements_transfers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Settlement Transfers",
+        "tags": [
+          "ledger"
+        ]
+      },
+      "post": {
+        "description": "Record or correct an international transfer. Closed until gate P-14: the database refuses every one.",
+        "operationId": "record_transfer_api_v1_admin_ledger_settlements_transfers_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "dry_run",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Dry Run",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Transfer",
         "tags": [
           "ledger"
         ]

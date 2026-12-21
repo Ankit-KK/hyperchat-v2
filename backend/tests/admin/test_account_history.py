@@ -68,6 +68,8 @@ OLDER = {
 }
 # Q-44: the payout steps stay out until the owner has a sign-in of their own
 LEFT_OUT = {("POST", f"/payouts/batches/{{batch_id}}/{step}") for step in ("approve", "reject", "manifest", "export")}
+# 9018: closed (gate P-14). The database refuses every transfer, so there is nothing to show; what opens it adds its place
+LEFT_OUT |= {("POST", "/ledger/settlements/transfers")}
 
 
 def test_every_changing_admin_route_has_its_place_in_the_history(admin_routes):  # noqa: F811
