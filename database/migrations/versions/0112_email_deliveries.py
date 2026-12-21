@@ -2,7 +2,7 @@
 (Q-70, Q-74; owner approval 2026-12-15 with additions). Draft: deployment and production email need their own go.
 
 Revision ID: 0112
-Revises: 0111  (TEMPORARY down_revision 0099: 0100-0111 are not on main yet; the real parent is set once, at its turn)
+Revises: 0111
 
 * email_deliveries: one row per email. Ids, codes and times only: no address, name or text. message_hash is a keyed
   hash of the whole message, kept only while the row is unfinished.
@@ -30,7 +30,7 @@ import pathlib
 from alembic import op
 
 revision = "0112"
-down_revision = "0099"  # TEMPORARY: 0111 at its turn (see above)
+down_revision = "0111"
 branch_labels = None
 depends_on = None
 

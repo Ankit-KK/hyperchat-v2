@@ -2,7 +2,8 @@
 python -m app.ledger.shadow --export DIR --owner-inputs FILE
 reads a V1 file export (DIR/<name>.csv, the G5 shape), the owner's inputs (FILE, below) and V2's ledger_entries as
 hyperchat_readonly, prints one canonical JSON report with its sha256 digest, and exits 0 when the run is clean (every
-compared creator-period is an exact match or an explained difference), 1 otherwise, 2 when the input is refused. It
+compared creator-period is an exact match or an explained difference), 1 otherwise, 2 without any report when the input
+is refused or the database cannot be read. It
 never connects to Supabase, writes nothing anywhere and produces no payout figure. docs/operations/ledger-shadow-g5.md
 lists the V1 fields it reads and what is still unverified.
 
@@ -35,12 +36,22 @@ A period is a mismatch if any donation or its total is, else unclassified if any
 donation), else an explained difference if any donation is, else an exact match; a creator the owner excludes (L-FEE-2)
 is "excluded".
 Every mismatch or unclassified creator-period is listed under "blocked" (it blocks that creator's payout for the
-period). "creators" compares what no donation shows, one row per creator: the balance (V2's razorpay creator total,
-summed on its own, against V1's, where a difference no listed donation carries is a mismatch; V2 adjustments are
+period). "creators" compares what no donation shows, one row for EVERY creator of either system that the owner did not
+exclude, also one with no donation or payout: incomplete V2 ledger data (below), the balance (V2's razorpay creator
+total, summed on its own, against V1's, where a difference no listed donation carries is a mismatch; V2 adjustments are
 unclassified, L-ADJ-1), an unvoided V2 payout instruction (unclassified: V1 still pays this creator, so the same money
 would be instructed twice) and the payout restrictions (V2: creator not active or an open KYC payout hold; V1: creator
-status not 'active'; on one side only is a mismatch, on both is unclassified). A creator that is not clean is listed
-under "blocked" too, with the period "creator". Only differences are printed, never a balance or a payout figure.
+status not 'active'; on one side only is a mismatch, on both is unclassified). A creator only one system has is always
+in "one_system": unclassified with the facts when it has a donation (also one the ledger lacks), a payout, a balance, an
+adjustment, an instruction or a restriction, else "one_system_idle", which is reported but does not block. A creator
+that is not clean is listed under "blocked" too, with the period "creator". Only differences are printed, never a
+balance or a payout figure.
+"v2_ledger" separates a genuine zero from missing data: every paid V2 donation, Razorpay or Stripe, whose ledger
+entries are missing, behind PAY-15, held or invalid is listed by creator, provider, state and donation id
+(POSTING_STATES says which states are incomplete). "zero_creators" are only those with nothing missing and no net
+balance of either provider. Stripe amounts are not compared (V1 never took Stripe). ANY incomplete donation, also of a
+creator the owner excluded or V1 does not know, makes the whole run not ok (exit 1), and no period counts toward
+OD-L4.
 OD-L4 (owner 2026-12-05: two clean shadow periods, subject to G5): the V1 payout periods
 (period_start..period_end) are listed in order with their status, a period is clean when every creator in it is clean
 or excluded and at least one is compared, and "od_l4" counts the trailing run of clean periods that follow each other
@@ -76,9 +87,10 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
 
+from app.ledger import check
 from app.ledger.check import ROLE, creator_share, with_digest
 
-COMPARE_VERSION = "S1.2"
+COMPARE_VERSION = "S1.3"
 INPUTS_FORMAT = "hyperchat-shadow-owner-inputs/1"
 # shortcut: provisional V1 column names from G5 (2026-12-03) section F.2, since no V1 payout export or reader exists in
 # the repo; confirm them against the real export when it arrives (G5 3.6 item 1). A missing column refuses the run.
@@ -97,6 +109,7 @@ KEY_ID = re.compile(r"rzp_(live|test)_[A-Za-z0-9]{6,32}")
 FIGURES = ("gross", "gross_inr", "creator", "creator_inr")
 CLASSES = ("exact_match", "explained_difference", "mismatch", "unclassified", "excluded")
 CLEAN = ("exact_match", "explained_difference", "excluded")
+IDLE = "one_system_idle"  # a creator only one system has, with nothing to compare: reported, never blocking
 OD_L4_REQUIRED = 2
 PAYOUT_STATUSES = ("paid", "draft")  # G5 3.6 item 8; any other is unclassified
 
@@ -129,17 +142,57 @@ V2_ROWS = f"""
 
 # per V2 creator: the ledger total on its own (not from V2_ROWS, so a donation lost there shows) and what stops a payout
 V2_CREATORS = f"""
-    SELECT s.streamer_slug AS slug, s.status,
+    SELECT s.id::text AS id, s.streamer_slug AS slug, s.status,
            ARRAY(SELECT h.reason FROM public.kyc_payout_holds h WHERE h.user_id = s.user_id AND h.cleared_at IS NULL
                  ORDER BY 1) AS kyc_holds,
            (SELECT {_net('amount_inr_paise', 'creator')} FROM public.ledger_entries l
             WHERE l.streamer_id = s.id AND l.provider = 'razorpay') AS creator_inr,
+           -- never compared with V1, but a creator who has it is no zero
+           (SELECT {_net('amount_inr_paise', 'creator')} FROM public.ledger_entries l
+            WHERE l.streamer_id = s.id AND l.provider <> 'razorpay') AS other_inr,
            (SELECT count(*) FROM public.ledger_adjustments a WHERE a.streamer_id = s.id) AS adjustments,
            (SELECT count(*) FROM public.ledger_payout_instructions i
             WHERE i.streamer_id = s.id AND i.outcome = 'instructed' AND NOT EXISTS
                   (SELECT 1 FROM public.ledger_payout_instruction_voids v WHERE v.instruction_id = i.id)) AS instructed
     FROM public.streamers s ORDER BY s.streamer_slug
 """
+
+# every paid V2 donation, of any provider, with no recognition in the ledger. behind: app.ledger.check's own rule (its
+# poster has not posted it, or refused it); otherwise no poster takes it (wrong account, no order, payment or intent id)
+V2_NOT_POSTED = f"""
+    SELECT d.id::text AS donation, d.streamer_id::text AS streamer_id, d.payment_provider AS provider,
+           d.id IN (SELECT d.id {check.UNRECOGNIZED_DONATIONS}) AS behind
+    FROM public.donations d
+    WHERE d.payment_status = 'success' AND d.legacy_source_table IS NULL
+      AND NOT EXISTS (SELECT 1 FROM public.ledger_entries l
+                      WHERE l.donation_id = d.id AND l.entry_kind = 'gross_recognized')
+    ORDER BY d.id
+"""
+
+# posting state -> whether the ledger's figures for the donation are complete
+POSTING_STATES = {
+    "not_posted": False,        # paid, but the ledger has no recognition: the poster has not run, or refused it
+    "outside_poster_scope": False,  # paid, but without the account or an id its poster needs: never posted
+    "reversal_behind": False,   # PAY-15 changed the reversal and the ledger has not followed (or refused to)
+    "held_behind": False,       # PAY-15 holds it and the ledger's reversal is not the applied one
+    "invalid": False,           # its entries break a rule of app.ledger.check (L1 to L4, L6, L7)
+    "held": True,               # PAY-15 holds it; the ledger equals what PAY-15 applied (the payout is withheld)
+}
+
+
+def posting_states(not_posted: list[dict], ledger_rows: list[dict], slugs: dict[str, str]) -> list[dict]:
+    """[{creator, provider, donation, state}] of every V2 donation, of any provider, that is incomplete or held in the ledger."""
+    out = [(r["streamer_id"], r["provider"], r["donation"], "not_posted" if r["behind"] else "outside_poster_scope")
+           for r in not_posted]
+    for r in ledger_rows:
+        l3 = check._l3(r)
+        state = ("invalid" if l3 == "violation" or r["imported"]
+                 or not all(rule(r) for rule in (check._l1, check._l2, check._l4, check._l7))
+                 else {"behind": "reversal_behind", "held": "held_behind"}[l3] if l3
+                 else "held" if r["pay15_hold"] is not None else None)
+        if state:
+            out.append((r["streamer_id"], r["provider"], str(r["donation_id"]), state))
+    return [{"creator": slugs.get(s, "?"), "provider": p, "donation": d, "state": state} for s, p, d, state in out]
 
 
 class InputError(Exception):
@@ -336,21 +389,33 @@ def _check_total(bucket: dict, payout: dict, linked: list[dict], deducted: int) 
 
 
 def _compare_creator(slug: str, v1_status: str | None, v1_total: int, explained: int, listed: int,
-                     v2: dict | None) -> dict:
-    """One creator beyond its donations: the balance control, V2 adjustments and instructions, and restrictions."""
+                     v2: dict | None, has_periods: bool, incomplete: Counter) -> dict:
+    """One creator beyond its donations: the balance control, donations the V2 ledger lacks, V2 adjustments and
+    instructions, and restrictions."""
+    differs, reasons, held = [], [], []
+    if v2 is not None:
+        reasons += [f"incomplete V2 ledger data: {n} {provider} donation(s) {state}"
+                    for (provider, state), n in sorted(incomplete.items())]
+        if v2["adjustments"]:
+            reasons.append("V2 ledger adjustments, awaiting L-ADJ-1")
+        if v2["instructed"]:
+            reasons.append("an unvoided V2 payout instruction"
+                           + (" for a creator V1 still pays" if v1_status is not None else ""))
+        held = [f"creator {v2['status']}"] if v2["status"] != "active" else []
+        held += [f"kyc: {reason}" for reason in v2["kyc_holds"]]
     if v1_status is None or v2 is None:
-        missing = "V1" if v1_status is None else "V2"
-        return {"creator": slug, "class": "unclassified", "reasons": [f"not a {missing} creator"]}
-    differs, reasons = [], []
+        if has_periods:
+            reasons.append("donations or payouts")
+        if v2 is not None and v2["creator_inr"]:
+            reasons.append("a V2 ledger balance")
+        if held or v1_status not in (None, "active"):
+            reasons.append("a payout restriction")
+        return {"creator": slug, "class": "unclassified" if reasons else IDLE,
+                "reasons": [f"not a {'V1' if v1_status is None else 'V2'} creator", *reasons],
+                "restrictions": {"v1_status": v1_status, "v2": held}}
     difference, unattributed = v2["creator_inr"] - v1_total, v2["creator_inr"] - listed
     if unattributed:
         differs.append("balance")
-    if v2["adjustments"]:
-        reasons.append("V2 ledger adjustments, awaiting L-ADJ-1")
-    if v2["instructed"]:
-        reasons.append("an unvoided V2 payout instruction for a creator V1 still pays")
-    held = [f"creator {v2['status']}"] if v2["status"] != "active" else []
-    held += [f"kyc: {reason}" for reason in v2["kyc_holds"]]
     if bool(held) != (v1_status != "active"):
         differs.append("restriction")
     elif held:
@@ -364,8 +429,9 @@ def _compare_creator(slug: str, v1_status: str | None, v1_total: int, explained:
                                              "blocked_donations": difference - explained - unattributed}}
 
 
-def _od_l4(periods: list[dict], ok: bool) -> dict:
-    """The V1 payout periods in order, each clean or not, and the trailing run of adjacent clean periods."""
+def _od_l4(periods: list[dict], ok: bool, complete: bool) -> dict:
+    """The V1 payout periods in order, each clean or not, and the trailing run of adjacent clean periods. None is clean
+    while any V2 ledger data is incomplete: a missing donation has no V1 period to block."""
     by_range: dict[tuple, list[dict]] = {}
     for b in periods:
         if b["range"] is not None:
@@ -374,7 +440,7 @@ def _od_l4(periods: list[dict], ok: bool) -> dict:
     for (start, end), buckets in sorted(by_range.items()):
         classes = [b["class"] for b in buckets]
         paid = all(b["status"] == "paid" for b in buckets if b["class"] != "excluded")
-        clean = all(c in CLEAN for c in classes) and any(c != "excluded" for c in classes)
+        clean = complete and all(c in CLEAN for c in classes) and any(c != "excluded" for c in classes)
         adjacent = prev_end is not None and start == prev_end + datetime.timedelta(days=1)
         if paid or not clean:
             run = (run + 1 if adjacent else 1) if clean else 0
@@ -385,15 +451,18 @@ def _od_l4(periods: list[dict], ok: bool) -> dict:
             "met": ok and run >= OD_L4_REQUIRED}
 
 
-def compare(v1: dict[str, list[dict]], v2_rows: list[dict], v2_creators: list[dict], inputs: dict) -> dict:
-    """The report body from the V1 export, V2's donation and creator rows and the parsed owner inputs (pure: unit-tested
-    without a database or files)."""
+def compare(v1: dict[str, list[dict]], v2_rows: list[dict], v2_creators: list[dict], inputs: dict,
+            postings: list[dict]) -> dict:
+    """The report body from the V1 export, V2's donation and creator rows, the parsed owner inputs and V2's posting
+    states (pure: unit-tested without a database or files)."""
     accounts, fees = inputs["accounts"], inputs["fees"]
     unknown = sorted({t["razorpay_account"].strip() for t in v1["transactions"]} - accounts.keys())
     if unknown:
         raise InputError(f"V1 transactions name account(s) that are not live in the owner's list: {', '.join(unknown)} "
                          "(L-ACCT-1)")
     creators = {c["id"]: c["slug"].strip() for c in v1["creators"]}
+    if twice := sorted(s for s, n in Counter(creators.values()).items() if n > 1):
+        raise InputError(f"creators.csv names creator slug(s) more than once: {', '.join(twice)}")
     payouts = {p["id"]: p for p in v1["payouts"]}
     transactions = {t["id"]: t for t in v1["transactions"]}
     payouts_of: dict[str, list[str]] = {}
@@ -503,27 +572,53 @@ def compare(v1: dict[str, list[dict]], v2_rows: list[dict], v2_creators: list[di
     compared = [b for b in out if b["class"] != "excluded"]
     v1_status = {c["slug"].strip(): c["status"].strip().lower() for c in v1["creators"]}
     v2_by_slug = {c["slug"]: c for c in v2_creators}
-    both = [_compare_creator(s, v1_status.get(s), v1_total[s], explained[s], listed[s], v2_by_slug.get(s))
-            for s in sorted({b["creator"] for b in compared})]
+    has_periods = {b["creator"] for b in out}
+    states: dict[tuple[str, str, str], list[str]] = {}
+    for p in postings:
+        states.setdefault((p["creator"], p["provider"], p["state"]), []).append(p["donation"])
+    incomplete: dict[str, Counter] = {}
+    for (slug, provider, state), ids in states.items():
+        if not POSTING_STATES[state]:
+            incomplete.setdefault(slug, Counter())[provider, state] = len(ids)
+    every = [_compare_creator(s, v1_status.get(s), v1_total[s], explained[s], listed[s], v2_by_slug.get(s),
+                              s in has_periods, incomplete.get(s, Counter()))
+             for s in sorted(has_periods | v1_status.keys() | v2_by_slug.keys()) if fees.get(s) != "exclude"]
     blocked = [{k: b[k] for k in ("creator", "period", "payout", "class")} for b in out if b["class"] not in CLEAN]
-    blocked += [{"creator": c["creator"], "period": "creator", "payout": None, "class": c["class"]} for c in both
-                if c["class"] not in CLEAN]
-    ok = bool(compared) and not blocked
-    od_l4 = _od_l4(out, ok)
+    blocked += [{"creator": c["creator"], "period": "creator", "payout": None, "class": c["class"]} for c in every
+                if c["class"] not in (*CLEAN, IDLE)]
+    ok = bool(compared) and not blocked and not incomplete  # incomplete data blocks for an excluded creator too
+    od_l4 = _od_l4(out, ok, not incomplete)
     for b in out:
         del b["range"]
-    return {"compare_version": COMPARE_VERSION, "mode": "shadow, read-only", "periods": out, "creators": both,
+    return {"compare_version": COMPARE_VERSION, "mode": "shadow, read-only", "periods": out, "creators": every,
+            "one_system": [{"creator": c["creator"], "class": c["class"],
+                            "missing_in": "V2" if c["creator"] in v1_status else "V1"}
+                           for c in every if c["creator"] not in v1_status or c["creator"] not in v2_by_slug],
+            "v2_ledger": {
+                "complete": not incomplete,
+                "incomplete_creators": sorted(incomplete),
+                # genuine: nothing is missing, and what is posted nets to nothing
+                "zero_creators": sorted(c["slug"] for c in v2_creators
+                                        if not (c["creator_inr"] or c["other_inr"] or c["adjustments"])
+                                        and c["slug"] not in incomplete),
+                "postings": [{"creator": slug, "provider": provider, "state": state,
+                              "complete": POSTING_STATES[state], "count": len(ids), "donations": sorted(ids)}
+                             for (slug, provider, state), ids in sorted(states.items())]},
             "counts": {k: sum(b["class"] == k for b in out) for k in CLASSES},
             "blocked": blocked, "od_l4": od_l4, "ok": ok}
 
 
 def run(conn: psycopg.Connection, v1: dict, inputs: dict) -> dict:
-    """The V2 reads in one REPEATABLE READ, read-only snapshot, then the comparison."""
+    """Every V2 read in one REPEATABLE READ, read-only snapshot, then the comparison: a donation posted meanwhile is
+    seen by all of the reads or by none."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         rows = cur.execute(V2_ROWS).fetchall()
         creators = cur.execute(V2_CREATORS).fetchall()
-    return with_digest(compare(v1, rows, creators, inputs))
+        not_posted = cur.execute(V2_NOT_POSTED).fetchall()
+        ledger_rows = cur.execute(check.LEDGER_ROWS).fetchall()
+    postings = posting_states(not_posted, ledger_rows, {c["id"]: c["slug"] for c in creators})
+    return with_digest(compare(v1, rows, creators, inputs, postings))
 
 
 def main(argv=None) -> int:
@@ -542,6 +637,10 @@ def main(argv=None) -> int:
             report = run(conn, v1, inputs)
     except InputError as e:
         print(f"refused: {e}", file=sys.stderr)
+        return 2
+    except psycopg.Error as e:  # no partial report; the type and code only (a message may hold connection details)
+        print(f"failed: the V2 database could not be read ({type(e).__name__} {e.sqlstate or '-'}); nothing was compared",
+              file=sys.stderr)
         return 2
     print(json.dumps(report, sort_keys=True, indent=1))
     return 0 if report["ok"] else 1

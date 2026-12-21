@@ -80,6 +80,13 @@ SEEDED_TABLES = ("alembic_version", "kyc_enforcement", "stepup_enforcement", "pa
                  "legal_document_kinds",  # 0091: the document kinds (never a document or an acceptance)
                  "ledger_settlement_policy",  # 0094: the grace-days singleton row
                  "email_delivery_state")  # 0112: the start time row (a stored email itself makes a target used)
+# Tables a migration seeds with fixed content: a fresh target holds exactly these rows, and a changed or extra row
+# means the target is in use. (table, compared columns, the seeded rows)
+EXACT_SEEDS = (
+    # 0103 (international agencies): the two-decimal currencies agency money may use
+    ("agency_currency_precision", ("currency", "minor_digits"),
+     frozenset((c, 2) for c in ("AED", "AUD", "CAD", "EUR", "GBP", "INR", "PHP", "USD"))),
+)
 
 DONATION_COLUMNS = (
     "id", "streamer_id", "order_id", "payment_provider", "provider_order_id", "donor_name", "amount", "currency",
@@ -194,7 +201,15 @@ class Loader:
             cur.execute("SELECT array_agg(state) FROM public.payment_accounting_state")
             if cur.fetchone()[0] != ["off"]:
                 raise SystemExit("refusing to load: PAY-15 accounting is not 'off' (one row); nothing was changed")
-            used = sorted(t for t in tables - set(SEEDED_TABLES) if has_rows(t))
+            exact = {t for t, _, _ in EXACT_SEEDS}
+            used = sorted(t for t in tables - set(SEEDED_TABLES) - exact if has_rows(t))
+            for table, columns, seeded in EXACT_SEEDS:
+                if table not in tables:
+                    continue
+                cur.execute(sql.SQL("SELECT {} FROM {}").format(sql.SQL(", ").join(map(sql.Identifier, columns)),
+                                                                sql.Identifier("public", table)))
+                if frozenset(cur.fetchall()) != seeded:
+                    used.append(table)
             if used:
                 raise SystemExit(f"refusing to load: the target is not fresh ({len(used)} table(s) hold rows, e.g. "
                                  f"public.{used[0]}); load only into a new database at head; nothing was changed")
