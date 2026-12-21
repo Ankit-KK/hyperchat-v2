@@ -471,7 +471,7 @@ def test_a_real_restore_accepts_no_link_of_the_backup_and_the_step_ends_them_all
                            input=dump, check=True, capture_output=True)
             store = PostgresObsTokenStore(Copy())
             assert run(store.validate(sha256_hex(token))) is None and accepted(token)  # the original is untouched
-            fresh, _, _ = run(TokenRepository(Copy(), keys=dict(KEYS)).create(sid))
+            fresh, _, _ = run(TokenRepository(Copy(), Copy(), keys=dict(KEYS)).create(sid))
             assert run(store.validate(sha256_hex(fresh))) is not None  # a link made after the restore works
             dsn = f"host={PG_HOST} port={port} user={user} dbname={copy}"
 

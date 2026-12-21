@@ -62,9 +62,9 @@ class RevealRefused(Exception):
 
 
 class TokenRepository:
-    def __init__(self, connection_factory, auth_factory=None, keys: dict[int, bytes] | None = None) -> None:
+    def __init__(self, connection_factory, auth_factory, keys: dict[int, bytes] | None = None) -> None:
         self._conn = connection_factory
-        self._auth = auth_factory or connection_factory  # hyperchat_auth
+        self._auth = auth_factory  # hyperchat_auth
         self.keys = load_keys() if keys is None else keys
 
     async def create(self, streamer_id: str) -> tuple[str, dict, int]:
@@ -93,7 +93,11 @@ class TokenRepository:
         and freshness (app.obs.confirm.confirmation_problem), or None."""
         # Q-126: a session's age says nothing about how it was made, so for an account with a linked Google identity
         # only a fresh Google confirmation counts, for the subject linked to it now (fail closed). Read before the
-        # transaction below, so that no request holds connections of two pools.
+        # transaction below, so that no request holds connections of two pools. A change in that gap is safe (SEC1,
+        # 2026-12-21) because of two transactions elsewhere: google_sign_in writes an identity together with its
+        # session, so a Google session never gets here before its identity is visible; and change_email, the only code
+        # that removes an identity, revokes the sessions with it, which _reveal checks. Review this again before adding
+        # a way to link Google to an existing session, or to unlink it without revoking the sessions.
         async with self._auth() as conn, conn.cursor() as cur:
             await cur.execute("SELECT provider_subject FROM public.user_identities WHERE user_id = %s "
                               "AND provider = 'google'", (user_id,))
