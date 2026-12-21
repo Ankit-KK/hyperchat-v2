@@ -34,6 +34,7 @@ FENCE = "public.payout_source_fence()"
 ACTIONS = ("ledger_payout_walk_prepare", "ledger_payout_batch_close", "ledger_payout_batch_approve",
            "ledger_payout_batch_reject", "ledger_payout_manifest_build", "ledger_payout_export_batch")
 ROOTS = ("payment_payout_block_rows", "payment_payout_gate", "payout_blocks_in_force", "payment_stripe_coverage",
+         "payment_razorpay_coverage",
          "ledger_payout_figures")
 WAITING = ("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = %s AND objid = 0 "
            "AND objsubid = 2 AND NOT granted")
@@ -348,7 +349,8 @@ def _fenced() -> list[str]:
                                    "payment_evidence_mismatch_resolutions", "payment_integrity_events",
                                    "payment_monitor_runs", "payment_reversal_monitor_runs", "payment_webhook_events",
                                    "stripe_charge_snapshots", "stripe_reconciler_findings",
-                                   "stripe_reconciler_resolutions"])
+                                   "stripe_reconciler_resolutions", "stripe_reconciler_last_seen",
+                                   "razorpay_reconciler_runs"])
 def test_t3_any_write_to_each_source_relation_holds_off_a_payout_action(table):
     """Every source relation's writers take the fence, whatever they write (even a statement touching no row)."""
     assert table in _fenced()

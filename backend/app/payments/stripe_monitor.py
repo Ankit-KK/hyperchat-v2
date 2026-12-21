@@ -61,13 +61,14 @@ def _pi(value):
     return value if isinstance(value, str) and PAYMENT_INTENT.match(value) else None
 
 
-def reconciler_items(refunds: list, disputes: list) -> tuple[list[dict], int]:
+def reconciler_items(refunds: list, disputes: list, mode: str | None = None) -> tuple[list[dict], int]:
     """The listed refunds and disputes as payment_reconciler_record items, and how many name no PaymentIntent (they
-    cannot belong to a Checkout donation). Fail closed: any other malformed object is StripeError("bad_response")."""
+    cannot belong to a Checkout donation). Fail closed: any other malformed object, or one whose livemode is not the
+    key's mode, is StripeError("bad_response")."""
     items, skipped = [], 0
     for kind, objects, pattern in (("refund", refunds, REFUND_ID), ("dispute", disputes, DISPUTE_ID)):
         for o in objects:
-            if not isinstance(o, dict):
+            if not isinstance(o, dict) or (mode is not None and o.get("livemode") not in (None, mode == "live")):
                 raise StripeError("bad_response", 200)
             pi = _pi(o.get("payment_intent"))
             if o.get("payment_intent") is None:
@@ -78,7 +79,7 @@ def reconciler_items(refunds: list, disputes: list) -> tuple[list[dict], int]:
                     or type(amount) is not int or amount < 0 or not isinstance(currency, str)):
                 raise StripeError("bad_response", 200)
             items.append({"kind": kind, "provider_ref": ref, "payment_id": pi, "status": status, "amount": amount,
-                          "currency": currency})
+                          "currency": currency, **({"mode": mode} if mode else {})})
     return items, skipped
 
 
@@ -93,8 +94,8 @@ def coverage_span(now: int, anchor: int | None, watermark: int | None) -> tuple[
 
 
 class StripeMonitor:
-    def __init__(self, connection_factory, client, *, clock=time.time) -> None:
-        self._conn, self.client, self.clock = connection_factory, client, clock
+    def __init__(self, connection_factory, client, *, clock=time.time, mode: str | None = None) -> None:
+        self._conn, self.client, self.clock, self.mode = connection_factory, client, clock, mode
 
     async def _alert(self, cur, session: str, intent: str) -> bool:
         await cur.execute("SELECT public.payment_monitor_alert('stripe', %s, %s, 'stripe')", (session, intent))
@@ -159,7 +160,7 @@ class StripeMonitor:
             listed[kind] = await self.client.list_created(kind, start, through)
             if start - 1 >= now - AGAIN_SECONDS[kind]:  # never the same object twice in one call
                 listed[kind] += await self.client.list_created(kind, now - AGAIN_SECONDS[kind], start - 1)
-        items, summary["skipped"] = reconciler_items(listed["refunds"], listed["disputes"])
+        items, summary["skipped"] = reconciler_items(listed["refunds"], listed["disputes"], self.mode)
         async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
             await cur.execute("SELECT public.payment_reconciler_record(%s)", (Jsonb(items),))
             summary["findings_alerted"] = (await cur.fetchone())[0]

@@ -31,6 +31,7 @@ ORDER_ID = re.compile(r"^order_[A-Za-z0-9]{1,40}\Z")
 PAYMENT_ID = re.compile(r"^pay_[A-Za-z0-9]{1,40}\Z")
 REFUND_ID = re.compile(r"^rfnd_[A-Za-z0-9]{1,40}\Z")
 DISPUTE_ID = re.compile(r"^disp_[A-Za-z0-9]{1,40}\Z")
+STATE = re.compile(r"^[a-z_]{1,40}\Z")  # a refund or dispute status, or a dispute phase
 CURRENCY = re.compile(r"^[A-Z]{3}\Z")
 _HEX_SHA256 = re.compile(r"^[0-9a-fA-F]{64}\Z")
 _SURROGATE = re.compile("[\ud800-\udfff]")  # a JSON \u escape left unpaired
@@ -95,6 +96,23 @@ def parse_payment(data) -> Payment:
             or not isinstance(status, str)):
         raise RazorpayError("bad_response")
     return Payment(pid, order_id, status, amount, currency)
+
+
+def parse_reversal(kind: str, data) -> dict:
+    """One listed refund or dispute as Razorpay states it (Q92-G4): ids, status, phase, amount, currency; no person or
+    payment method. A status or phase we do not know is kept: it can agree with no evidence, so it becomes a finding."""
+    if not isinstance(data, dict):
+        raise RazorpayError("bad_response")
+    ref, pid, amount = data.get("id"), data.get("payment_id"), _int(data.get("amount"))
+    currency, status, phase = data.get("currency"), data.get("status"), data.get("phase") if kind == "disputes" else None
+    if (not isinstance(ref, str) or not (REFUND_ID if kind == "refunds" else DISPUTE_ID).match(ref)
+            or not isinstance(pid, str) or not PAYMENT_ID.match(pid) or amount is None or amount < 0
+            or not isinstance(currency, str) or not CURRENCY.match(currency)
+            or not isinstance(status, str) or not STATE.match(status)
+            or not (phase is None or isinstance(phase, str) and STATE.match(phase))):
+        raise RazorpayError("bad_response")
+    return {"kind": kind[:-1], "provider_ref": ref, "payment_id": pid, "status": status, "phase": phase,
+            "amount": amount, "currency": currency}
 
 
 class RazorpayClient:
@@ -175,6 +193,25 @@ class RazorpayClient:
             captured += [p for p in map(parse_payment, items) if p.status == "captured"]
             if len(items) < page_size:
                 return captured
+        raise RazorpayError("page_cap")
+
+    async def reversals(self, account: RazorpayAccount, kind: str, from_ts: int, to_ts: int, *, page_size: int = 100,
+                        max_pages: int = 20) -> list[dict]:
+        """GET /refunds or /disputes (`kind`) created in [from_ts, to_ts], page by page as captured_payments, each as a
+        payment_razorpay_reconciler_record item (Q92-G4). Read-only. Any object that is not understood is
+        RazorpayError("bad_response"), more than max_pages full pages "page_cap": never silently cut.
+        shortcut: 2,000 objects per listing; raise max_pages when 50 days hold more refunds than that."""
+        found = {}
+        for page in range(max_pages):
+            items = (await self._request(account, "GET", f"/{kind}", params={
+                "from": from_ts, "to": to_ts, "count": page_size, "skip": page * page_size})).get("items")
+            if not isinstance(items, list):
+                raise RazorpayError("bad_response")
+            for item in items:
+                parsed = parse_reversal(kind, item)
+                found[parsed["provider_ref"]] = parsed  # an object listed twice while the pages moved
+            if len(items) < page_size:
+                return list(found.values())
         raise RazorpayError("page_cap")
 
     async def probe(self, account: RazorpayAccount) -> str:

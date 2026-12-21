@@ -16,7 +16,12 @@ hide a payment. Each run:
      unattributed-evidence / refund-evidence / payout-gate alerts for both providers (once per fact) and records its
      own run. A failure of it is recorded by payment_reversal_monitor_failed (the payout gate closes, one critical
      alert per hour), never as a failed capture-monitor run: checkout readiness is unchanged;
-  5. records the run (payment_monitor_heartbeat). A failed run (a Razorpay error, the page cap, a database error) is
+  5. Q92-G4 (migration 9023): lists the refunds and disputes Razorpay created since the last complete listing (at most
+     one day per run), and once a day again those of the last 50 and 180 days, and records them
+     (payment_razorpay_reconciler_record): a state the current signed evidence is not in blocks that donation's payout
+     at once and is alerted at the next run. A failure of it closes the Razorpay payout gate once the listing is 30
+     minutes (the daily one 48 hours) behind; like 4 it never touches checkout readiness;
+  6. records the run (payment_monitor_heartbeat). A failed run (a Razorpay error, the page cap, a database error) is
      recorded as failed and raises one payment_monitor_failed alert per hour and reason; payment_launch_readiness
      refuses checkout while the last run failed or is older than 15 minutes.
 W8 (migration 0088): `--provider stripe` runs app.payments.stripe_monitor instead (its own unit, OS user and
@@ -30,11 +35,16 @@ import asyncio
 import logging
 import sys
 import time
+from datetime import UTC, datetime
+
+from psycopg.types.json import Jsonb
 
 from app.core.config import RAZORPAY_ACCOUNTS, Settings, get_settings
 from app.core.logging import configure_logging
-from app.payments.accounts import PaymentAccounts
+from app.payments.accounts import PaymentAccounts, key_mode
 from app.payments.razorpay import RazorpayError, ReadOnlyRazorpayClient
+from app.payments.stripe import expected_mode
+from app.payments.stripe_monitor import AGAIN_SECONDS, _epoch, coverage_span
 
 log = logging.getLogger("hyperchat.paymonitor")
 ROLE = "hyperchat_paymonitor"
@@ -42,6 +52,7 @@ THRESHOLD_SECONDS = 15 * 60  # SEC-05 provisional; calibrate against measured vo
 LOOKBACK_SECONDS = 3 * 86400
 MAX_PAGES = 20               # x 100 payments per account and run
 MAX_ORDER_LOOKUPS = 50
+AGAIN_EVERY_SECONDS = 86400  # Q92-G4: how often the older refunds and disputes (AGAIN_SECONDS back) are listed again
 LOCAL = ("SELECT provider_order_id, provider_payment_id FROM public.donations "
          "WHERE provider_order_id = ANY(%s) AND payment_status = 'success'")
 PENDING = """SELECT provider_order_id, payment_account FROM public.donations
@@ -55,9 +66,10 @@ PENDING = """SELECT provider_order_id, payment_account FROM public.donations
 
 class Monitor:
     def __init__(self, connection_factory, accounts: PaymentAccounts, client, *, clock=time.time,
-                 refund_alert_inr_paise: int = 500_000) -> None:
+                 refund_alert_inr_paise: int = 500_000, mode: str | None = None) -> None:
         self._conn, self.accounts, self.client, self.clock = connection_factory, accounts, client, clock
         self.refund_alert_inr_paise = refund_alert_inr_paise
+        self.mode = mode  # the key mode this environment requires (None: any well-formed key, tests)
 
     async def _alert(self, cur, order_id: str, payment_id: str, account: str) -> bool:
         await cur.execute("SELECT public.payment_monitor_alert('razorpay', %s, %s, %s)",
@@ -73,12 +85,62 @@ class Monitor:
         except Exception as exc:  # noqa: BLE001 - e.g. the database: recorded below if it can be
             summary["error"] = "monitor_error"
             log.warning("payment monitor run failed", extra={"error": type(exc).__name__})
+        summary["reconciler_error"] = await self._reconcile(summary)
         summary["reversal_error"] = await self._reversals(summary)
         async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
             await cur.execute("SELECT public.payment_monitor_heartbeat('razorpay', %s, %s, %s, %s, NULL, NULL)",
                               (summary["error"] is None, summary["checked"], summary["alerted"], summary["error"]))
         log.info("payment monitor run", extra=summary)
         return summary
+
+    async def _reconcile(self, summary: dict) -> str | None:
+        """Q92-G4: the refunds and disputes Razorpay lists, against the signed evidence. Returns the error."""
+        accounts = [a for a in map(self.accounts.for_payments, RAZORPAY_ACCOUNTS) if a is not None]
+        if not accounts:
+            return None  # nothing to ask; the payout gate closes by itself once a paid donation exists
+        try:
+            now = int(self.clock())
+            async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+                await cur.execute("SELECT anchor, watermark, again_at FROM public.payment_razorpay_coverage()")
+                anchor, watermark, again_at = map(_epoch, await cur.fetchone())
+            start, through = coverage_span(now, anchor, watermark)
+            new = await self._listed(accounts, {"refunds": start, "disputes": start}, through)
+            summary["findings_alerted"] = await self._record(
+                new, datetime.fromtimestamp(start, UTC), datetime.fromtimestamp(through, UTC))
+            summary["listed"] = len(new)
+            if again_at is None or again_at <= now - AGAIN_EVERY_SECONDS:
+                again = await self._listed(accounts, {k: now - s for k, s in AGAIN_SECONDS.items()},
+                                           now - THRESHOLD_SECONDS)
+                await self._record(again)
+                summary["listed_again"] = len(again)
+            return None
+        except RazorpayError as exc:
+            error = f"reconciler_{exc.reason}"
+        except Exception as exc:  # noqa: BLE001 - recorded as the reconciler's own failed run
+            error = "reconciler_error"
+            log.warning("razorpay reconciler failed", extra={"error": type(exc).__name__})
+        try:
+            await self._record(None, error=error)
+        except Exception as exc:  # noqa: BLE001 - the gate closes anyway once the watermark is 30 minutes old
+            log.warning("razorpay reconciler failure not recorded", extra={"error": type(exc).__name__})
+        return error
+
+    async def _listed(self, accounts: list, since: dict, until: int) -> list[dict]:
+        items = []
+        for account in accounts:
+            mode = key_mode(account.key_id)
+            if mode == "unknown" or self.mode not in (None, mode):  # never evidence of another environment
+                raise RazorpayError("key_mode")
+            for kind, start in since.items():
+                items += [{**item, "account": account.name, "mode": mode}
+                          for item in await self.client.reversals(account, kind, start, until)]
+        return items
+
+    async def _record(self, items: list | None, start=None, through=None, error: str | None = None) -> int:
+        async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute("SELECT public.payment_razorpay_reconciler_record(%s, %s, %s, %s)",
+                              (None if items is None else Jsonb(items), start, through, error))
+            return (await cur.fetchone())[0]
 
     async def _reversals(self, summary: dict) -> str | None:
         """W4 B: the reversal alerts, independent of Razorpay (they run even when step 1 failed). Returns the error."""
@@ -136,7 +198,7 @@ class Monitor:
 async def run_stripe(settings: Settings, *, key: str | None = None, client=None) -> int:
     """W8: the Stripe monitor and reconciler with its own read-only restricted key (OD-S2; never an sk_ key)."""
     from app.cli import connection_factory
-    from app.payments.stripe import ReadOnlyStripeClient, credential, expected_mode, restricted_key
+    from app.payments.stripe import ReadOnlyStripeClient, credential, restricted_key
     from app.payments.stripe_monitor import StripeMonitor
     if client is None:
         mode = expected_mode(settings.app_env)
@@ -146,7 +208,8 @@ async def run_stripe(settings: Settings, *, key: str | None = None, client=None)
                   "stripe-monitor-key)", file=sys.stderr)
             return 2
         client = ReadOnlyStripeClient(key)
-    summary = await StripeMonitor(connection_factory(settings), client).run_once()
+    summary = await StripeMonitor(connection_factory(settings), client,
+                                  mode=expected_mode(settings.app_env)).run_once()
     print(f"stripe monitor: checked {summary['checked']}, alerted {summary['alerted']}, looked up "
           f"{summary['looked_up']}, expiry alerted {summary['expiry_alerted']}, findings alerted "
           f"{summary['findings_alerted']}, error {summary['error'] or 'none'}")
@@ -162,11 +225,12 @@ async def run(settings: Settings, provider: str = "razorpay") -> int:
     from app.cli import connection_factory  # the CLI's one-connection factory
     summary = await Monitor(connection_factory(settings), PaymentAccounts.from_settings(settings),
                             ReadOnlyRazorpayClient(),
-                            refund_alert_inr_paise=settings.payment_refund_alert_inr_paise).run_once()
+                            refund_alert_inr_paise=settings.payment_refund_alert_inr_paise,
+                            mode=expected_mode(settings.app_env)).run_once()
     print(f"payment monitor: checked {summary['checked']}, alerted {summary['alerted']}, looked up "
           f"{summary['looked_up']}, no order {summary['no_order']}, error {summary['error'] or 'none'}, reversals "
-          f"{summary['reversal_error'] or 'ok'}")
-    return 0 if summary["error"] is None and summary["reversal_error"] is None else 1
+          f"{summary['reversal_error'] or 'ok'}, refunds and disputes {summary['reconciler_error'] or 'ok'}")
+    return 0 if not (summary["error"] or summary["reversal_error"] or summary["reconciler_error"]) else 1
 
 
 def main(argv: list[str] | None = None) -> int:

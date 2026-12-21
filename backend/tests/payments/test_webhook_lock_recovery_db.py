@@ -4,7 +4,7 @@ real webhook routes, receive definers, PAY-15, the monitors, the recovery tools 
 no provider is ever called. A "redelivery" is the same event id and body (Stripe signs each attempt with a new time).
 
 A known gap is an imperative xfail at the END of its test: everything before it must pass, and once something flags the
-lost event the test passes by itself. Each carries its number (Q92-G4 and Q92-G5), which must stand under "Open gaps" in
+lost event the test passes by itself. Each carries its number (Q92-G5), which must stand under "Open gaps" in
 docs/operations/lost-payment-webhooks.md: a green run with expected failures does NOT mean that the gaps are closed. The
 measure is always the same: what the provider holds for the donation equals
 what the ledger holds, or a payout block or an alert says why not."""
@@ -87,13 +87,19 @@ class Razorpay:
 
     def refund(self, o, ref: str, amount: int = REFUND, status: str = "processed", total: int | None = None):
         return self._event(integrity_body({"pending": "refund.created"}.get(status, f"refund.{status}"), ref=ref,
-                                          payment_id=o.pid, order_id=o.session, amount=amount,
+                                          payment_id=o.pid, order_id=o.session, amount=amount, created_at=self.at(),
                                           payment={"amount": PAID, "amount_refunded": total or amount}))
 
     def dispute(self, o, ref: str, status: str = "lost"):
         return self._event(integrity_body({"open": "payment.dispute.created"}.get(status, f"payment.dispute.{status}"),
                                           ref=ref, payment_id=o.pid, order_id=o.session, amount=PAID,
+                                          created_at=self.at(),
                                           amount_deducted=PAID if status == "lost" else 0))
+
+    @staticmethod
+    def at() -> int:
+        """When Razorpay made the event: a real time (Q92-G4 compares it with the time of the listing)."""
+        return int(time.time()) - 600
 
     def ref(self, kind: str) -> str:
         return {"refund": "rfnd_TEST", "dispute": "disp_TEST"}[kind] + secrets.token_hex(5)
@@ -104,9 +110,17 @@ class Razorpay:
             "x-razorpay-signature": sign(rz.secret(self.client, "PRIMARY_WEBHOOK_SECRET"), body),
             "x-razorpay-event-id": event_id, "content-type": "application/json"})
 
-    def monitor(self, *orders, **_) -> dict:
-        """The scheduled monitor, with Razorpay listing the payments (a partly refunded payment stays 'captured')."""
-        return asyncio.run(monitors.monitor(monitors.FakeRazorpay([o.payment for o in orders])).run_once())
+    def monitor(self, *orders, refunds=(), disputes=(), created: int = 1800, fail=None, amount=REFUND) -> dict:
+        """The scheduled monitor: Razorpay lists the payments (a partly refunded payment stays 'captured') and the
+        (order, ref, status) refunds and disputes, all created `created` seconds ago."""
+        api, at = monitors.FakeRazorpay([o.payment for o in orders]), int(time.time()) - created
+        api.refunds = [(at, {"kind": "refund", "provider_ref": r, "payment_id": o.pid, "phase": None, "amount": amount,
+                             "status": {"succeeded": "processed"}.get(s, s), "currency": "INR"}) for o, r, s in refunds]
+        api.disputes = [(at, {"kind": "dispute", "provider_ref": r, "payment_id": o.pid, "phase": "chargeback",
+                              "amount": PAID, "status": s, "currency": "INR"}) for o, r, s in disputes]
+        api.reversal_error = fail
+        self.calls = api.calls
+        return asyncio.run(monitors.monitor(api).run_once())
 
     def recover(self, o) -> tuple:
         code, printed = rz_recovery.recover_cli(self.client, o.order_id, [o.order_id])
@@ -503,28 +517,25 @@ def test_a_capture_that_is_never_redelivered_is_alerted_once_recovered_and_a_lat
 
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
 def test_a_refund_or_dispute_that_is_never_redelivered_is_found(provider, kind):
-    """Stripe: the reconciler lists it, blocks the payout at once and alerts at its next run. Razorpay: every check that
-    exists is run, and the test reports whether any of them saw it. Either way only the event itself corrects the
-    ledger, so the test ends with the operator's resend."""
+    """The reconciler lists it, blocks the payout at once and alerts at its next run (Q92-G4, closed for Razorpay by
+    9023). Only the event itself corrects the ledger, so the test ends with the operator's resend."""
     p = provider
     o, ref = paid(p), p.ref(kind)
     delivery = lost_event(p, o, kind, ref)
     lose(p, delivery)
-    listed = {} if p.name == "razorpay" else {
-        kind + "s": [(o, ref, "succeeded" if kind == "refund" else "lost")]}
-    for _ in range(2):
+    listed = {kind + "s": [(o, ref, "succeeded" if kind == "refund" else "lost")]}
+    for seen_alerts in ([], ["stripe_reconciliation_unmatched"]):
         summary = p.monitor(o, **listed)
-        assert summary["error"] is None and not summary.get("reversal_error")
+        assert not (summary["error"] or summary.get("reversal_error") or summary.get("reconciler_error"))
+        assert reasons(o) == ["reconciler_unmatched"] and alerts_for(ref, o.pid) == seen_alerts
     post_twice(p, o)  # the poster and the ledger checker are content: both mirror PAY-15, which never heard of it
     assert in_ledger(o) == PAID != o.held
-    seen = {"alerts": alerts_for(ref, o.pid), "blocks": reasons(o), "reports": reports(p, o, ref, kind)}
-    if p.name == "stripe":
-        assert seen["alerts"] == ["stripe_reconciliation_unmatched"] and seen["blocks"] == ["reconciler_unmatched"]
+    assert reports(p, o, ref, kind) == []  # the operator's reports alone do not show it
     redeliver(p, delivery, "integrity_recorded")
     corrected(p, o, kind)
     assert "reconciler_unmatched" not in reasons(o)
-    if not any(seen.values()):
-        gap("Q92-G4", f"a lost {p.name} {kind} is seen by no monitor, alert, report or payout block")
+    assert not p.monitor(o, **listed)["error"] and "reconciler_unmatched" not in reasons(o)
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
 
 
 def reports(p, o, ref: str, kind: str) -> list[str]:
@@ -552,9 +563,9 @@ def reports(p, o, ref: str, kind: str) -> list[str]:
     return shown
 
 
-def test_a_later_signed_event_shows_a_lost_razorpay_refund_in_the_report_only(razorpay_only):
+def test_a_lost_razorpay_refund_is_blocked_and_alerted_when_a_later_refund_arrived(razorpay_only):
     """Razorpay's payment entity carries the total refunded, so the next refund of the same payment reveals the lost
-    one, in the report an operator has to run (payment-integrity-report)."""
+    one in the report an operator has to run (payment-integrity-report); the monitor blocks and alerts it (Q92-G4)."""
     p = razorpay_only
     o, first, second = paid(p), p.ref("refund"), p.ref("refund")
     delivery = p.refund(o, first)
@@ -565,12 +576,116 @@ def test_a_later_signed_event_shows_a_lost_razorpay_refund_in_the_report_only(ra
     assert in_ledger(o) == PAID - 1000 != o.held
     assert reports(p, o, first, "refund") == ["refund_snapshots"]
     for _ in range(2):
-        assert p.monitor(o)["error"] is None
-    flagged = reasons(o) + [a for a in alerts_for(first, o.pid) if a != "payment_refund_succeeded"]
+        assert p.monitor(o, refunds=[(o, first, "processed")])["reconciler_error"] is None
+    assert reasons(o) == ["reconciler_unmatched"] and "stripe_reconciliation_unmatched" in alerts_for(first)
     redeliver(p, delivery, "integrity_recorded")
     corrected(p, o, "refund")
-    if not flagged:
-        gap("Q92-G4", "the report knows the missing Razorpay refund, but nothing alerts or blocks the payout")
+    assert reasons(o) == []
+
+
+def test_a_razorpay_refund_that_changes_weeks_later_is_found_by_the_daily_listing(razorpay_only):
+    """The lists select by creation time: a refund made 20 days ago that fails today is in no "new" listing. The daily
+    listing of the last 50 days has it. A complete one is not repeated within the day; a failed one is retried."""
+    p = razorpay_only
+    o, ref = paid(p), p.ref("refund")
+    redeliver(p, p.refund(o, ref), "integrity_recorded")
+    lose(p, p.refund(o, ref, status="failed"))
+    post_twice(p, o)
+    listed = {"refunds": [(o, ref, "failed")], "created": 20 * 86400}
+    assert p.monitor(o, **listed)["reconciler_error"] is None
+    assert reasons(o) == ["reconciler_unmatched"] and [c[0] for c in p.calls if c[0] != "order"] == [
+        "list", "refunds", "disputes", "refunds", "disputes"]
+    assert p.monitor(o, **listed)["reconciler_error"] is None  # the next run: new ones only, and the alert
+    assert [c[0] for c in p.calls if c[0] != "order"] == ["list", "refunds", "disputes"]
+    assert reasons(o) == ["reconciler_unmatched"]
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
+
+
+def test_a_signed_event_newer_than_the_daily_listing_ends_a_finding_and_a_late_older_one_does_not(razorpay_only):
+    p = razorpay_only
+    o, ref = paid(p), p.ref("refund")
+    redeliver(p, p.refund(o, ref, status="pending"), "integrity_recorded")
+    delivery = p.refund(o, ref)  # made before the listing, delivered after it
+    assert p.monitor(o, refunds=[(o, ref, "failed")])["reconciler_error"] is None
+    assert "reconciler_unmatched" in reasons(o)
+    redeliver(p, delivery, "integrity_recorded")
+    assert "reconciler_unmatched" in reasons(o)  # an older event says nothing about what Razorpay showed later
+    p.at = lambda: int(time.time()) + 60
+    redeliver(p, p.refund(o, ref, status="failed"), "integrity_recorded")
+    redeliver(p, p.refund(o, ref), "integrity_recorded")  # processed again, after the listing
+    assert "reconciler_unmatched" not in reasons(o)
+
+
+@pytest.mark.parametrize("changed", [{"amount": REFUND + 1}, {"amount": REFUND - 1}, {"status": "a_new_word"}])
+def test_a_razorpay_refund_agrees_only_with_the_same_amount_and_a_known_status(razorpay_only, changed):
+    p = razorpay_only
+    o, ref = paid(p), p.ref("refund")
+    redeliver(p, p.refund(o, ref), "integrity_recorded")
+    post_twice(p, o)
+    assert p.monitor(o, refunds=[(o, ref, "processed")])["reconciler_error"] is None and reasons(o) == []
+    p.monitor(o, refunds=[(o, ref, changed.get("status", "processed"))], amount=changed.get("amount", REFUND))
+    assert reasons(o) == ["reconciler_unmatched"]
+    p.monitor(o, refunds=[(o, ref, "processed")])  # Razorpay and the evidence agree again
+    assert reasons(o) == []
+
+
+def test_a_refund_of_a_payment_hyperchat_does_not_know_is_stored_without_an_alert_or_a_block(razorpay_only):
+    """Another product may use the same Razorpay account."""
+    p = razorpay_only
+    o, ref = paid(p), p.ref("refund")
+    stranger = SimpleNamespace(pid="pay_STRANGER" + secrets.token_hex(3))
+    for _ in range(3):
+        assert p.monitor(o, refunds=[(stranger, ref, "processed")])["reconciler_error"] is None
+    assert alerts_for(ref, stranger.pid) == [] and reasons(o) == []
+    with fixture_db() as conn:
+        assert conn.execute("SELECT provider, account, mode, phase FROM public.stripe_reconciler_findings WHERE "
+                            "provider_ref = %s", (ref,)).fetchall() == [("razorpay", "primary", "test", None)]
+
+
+@pytest.mark.parametrize("kind", ["refunds", "disputes"])
+def test_a_failed_razorpay_listing_closes_the_payout_gate_but_never_checkout(razorpay_only, kind):
+    p = razorpay_only
+    o = paid(p)
+
+    def gate() -> list:
+        with db("hyperchat_readonly") as conn:
+            return conn.execute("SELECT reasons FROM public.payment_payout_gate() WHERE provider = 'razorpay'"
+                                ).fetchone()[0]
+
+    def checkout_problems() -> list:
+        with fixture_db() as conn:
+            return conn.execute("SELECT public.payment_launch_readiness() -> 'problems'").fetchone()[0]
+    assert p.monitor(o)["reconciler_error"] is None and "reconciler_gap" not in gate()
+    before = checkout_problems()
+    for column, age in (("NOT again", "31 minutes"), ("again", "49 hours")):
+        with fixture_db() as conn, conn.transaction():  # time passes: the donation and the last complete listing age
+            conn.execute("UPDATE public.donations SET created_at = now() - interval '3 days' WHERE id = %s", (o.did,))
+            conn.execute("UPDATE public.razorpay_reconciler_runs SET watermark = watermark - %s::interval, "
+                         "covered_from = covered_from - %s::interval, covered_through = covered_through - %s::interval, "
+                         f"finished_at = finished_at - %s::interval WHERE ok AND {column}", (age,) * 4)
+        summary = p.monitor(o, fail=kind)
+        assert summary["error"] is None and summary["reconciler_error"] == "reconciler_page_cap"
+        assert "reconciler_gap" in gate() and checkout_problems() == before
+        assert p.monitor(o)["reconciler_error"] is None and "reconciler_gap" not in gate()
+    with fixture_db() as conn:  # one alert per hour and reason, whatever the number of failed runs
+        assert conn.execute("SELECT count(*) FROM public.system_alerts WHERE message = 'reconciler_page_cap' AND "
+                            "created_at > now() - interval '1 hour'").fetchone()[0] == 1
+        conn.execute("UPDATE public.donations SET created_at = now() WHERE id = %s", (o.did,))
+
+
+def test_the_monitors_role_records_listings_only_through_its_function(razorpay_only):
+    with monitors.as_role("hyperchat_paymonitor") as conn:
+        for sql in ("SELECT * FROM public.razorpay_reconciler_runs",
+                    "INSERT INTO public.razorpay_reconciler_runs (ok, error, listed) VALUES (false, 'x', 0)",
+                    "DELETE FROM public.stripe_reconciler_findings"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(sql)
+        for items in ('{}', '[{"kind": "refund"}]', '[{"kind": "refund", "provider_ref": "re_X", "payment_id": "pay_X", '
+                      '"status": "processed", "amount": 1, "currency": "INR", "account": "primary", "mode": "test"}]'):
+            with pytest.raises(psycopg.errors.InvalidParameterValue):
+                conn.execute("SELECT public.payment_razorpay_reconciler_record(%s, NULL, NULL, NULL)", (items,))
+        with pytest.raises(psycopg.errors.InvalidParameterValue):  # a new listing that covers nothing
+            conn.execute("SELECT public.payment_razorpay_reconciler_record('[]', now(), now(), NULL)")
 
 
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
@@ -583,17 +698,15 @@ def test_a_final_status_that_never_arrives_keeps_the_payout_blocked(provider, ki
     redeliver(p, opening, "integrity_recorded")
     delivery = lost_event(p, o, kind, ref)
     lose(p, delivery)
-    listed = {} if p.name == "razorpay" else {
-        kind + "s": [(o, ref, "succeeded" if kind == "refund" else "lost")]}
+    listed = {kind + "s": [(o, ref, "succeeded" if kind == "refund" else "lost")]}
     for _ in range(2):
-        assert p.monitor(o, **listed)["error"] is None
+        summary = p.monitor(o, **listed)
+        assert not (summary["error"] or summary.get("reconciler_error"))
     post_twice(p, o)
     opening_block = {"refund": "refund_pending", "dispute": "chargeback_open"}[kind]
-    if p.name == "razorpay":
-        assert in_ledger(o) == PAID and reasons(o) == [opening_block]
-    else:  # Q92-G6: Stripe lists a final state the evidence has not reached: a finding, blocked and alerted
-        assert in_ledger(o) == PAID and sorted(reasons(o)) == sorted([opening_block, "reconciler_unmatched"])
-        assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
+    # Q92-G6, G4: the provider lists a final state the evidence has not reached: a finding, blocked and alerted
+    assert in_ledger(o) == PAID and sorted(reasons(o)) == sorted([opening_block, "reconciler_unmatched"])
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
     redeliver(p, delivery, "integrity_recorded")
     corrected(p, o, kind)
     assert "reconciler_unmatched" not in reasons(o)  # the signed final state reached the listed one

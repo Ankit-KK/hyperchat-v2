@@ -55,6 +55,53 @@ def test_captured_payments_refuses_a_malformed_page():
         asyncio.run(c.captured_payments(ACCOUNT, 1, 2))
 
 
+REFUND = {"id": "rfnd_U1", "payment_id": "pay_U1", "status": "processed", "amount": 100, "currency": "INR",
+          "notes": {"email": "never kept"}}
+DISPUTE = {"id": "disp_U1", "payment_id": "pay_U1", "status": "lost", "phase": "chargeback", "amount": 100,
+           "currency": "INR"}
+
+
+def answering(items):
+    return RazorpayClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"items": items})))
+
+
+def test_reversals_page_keep_only_ids_and_state_and_fail_closed_at_the_page_cap():
+    pages = [[REFUND | {"id": f"rfnd_U{p}{i}"} for i in range(2)] for p in range(2)] + [[REFUND | {"id": "rfnd_U00"}]]
+    c, seen = client(pages)
+    got = asyncio.run(c.reversals(ACCOUNT, "refunds", 1, 2, page_size=2))
+    assert [g["provider_ref"] for g in got] == ["rfnd_U00", "rfnd_U01", "rfnd_U10", "rfnd_U11"]  # listed twice: once
+    assert got[0] == {"kind": "refund", "provider_ref": "rfnd_U00", "payment_id": "pay_U1", "status": "processed",
+                      "phase": None, "amount": 100, "currency": "INR"}
+    assert [s["skip"] for s in seen] == ["0", "2", "4"]
+    c, seen = client([[REFUND | {"id": f"rfnd_V{p}{i}"} for i in range(2)] for p in range(5)])
+    with pytest.raises(RazorpayError, match="page_cap"):
+        asyncio.run(c.reversals(ACCOUNT, "refunds", 1, 2, page_size=2, max_pages=3))
+    assert len(seen) == 3
+    ((dispute),) = asyncio.run(answering([DISPUTE | {"status": "a_new_word"}]).reversals(ACCOUNT, "disputes", 1, 2))
+    assert (dispute["status"], dispute["phase"]) == ("a_new_word", "chargeback")  # kept: it becomes a finding
+
+
+@pytest.mark.parametrize("kind, bad", [
+    ("refunds", {"id": "disp_U1"}), ("refunds", {"payment_id": None}), ("refunds", {"amount": 1.5}),
+    ("refunds", {"amount": -1}), ("refunds", {"currency": None}), ("refunds", {"status": None}),
+    ("refunds", {"status": "Processed!"}), ("disputes", {"id": "rfnd_U1"}), ("disputes", {"phase": 7})])
+def test_reversals_refuse_a_malformed_object(kind, bad):
+    good = REFUND if kind == "refunds" else DISPUTE
+    with pytest.raises(RazorpayError, match="bad_response"):
+        asyncio.run(answering([good | bad]).reversals(ACCOUNT, kind, 1, 2))
+
+
+@pytest.mark.parametrize("key, mode", [("rzp_live_U54", "test"), ("rzp_test_U54", "live"), ("rzp_other", None)])
+def test_the_reconciler_lists_nothing_with_a_key_of_another_mode(key, mode):
+    class Client:
+        async def reversals(self, *a):
+            raise AssertionError("asked with the wrong key")
+    account = RazorpayAccount("primary", key, SecretStr("TEST-ONLY-secret"), None)
+    monitor = paymonitor.Monitor(None, PaymentAccounts({"primary": account}), Client(), mode=mode)
+    with pytest.raises(RazorpayError, match="key_mode"):
+        asyncio.run(monitor._listed([account], {"refunds": 1}, 2))
+
+
 class Cur:
     def __init__(self, log):
         self.log, self.last = log, None
@@ -91,6 +138,9 @@ def recording_factory(log):
 
 class Failing:
     async def captured_payments(self, *a, **k):
+        raise RazorpayError("network")
+
+    async def reversals(self, *a, **k):
         raise RazorpayError("network")
 
     async def order_payments(self, *a, **k):

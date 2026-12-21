@@ -36,6 +36,8 @@ def _object(name: str, **over) -> dict:
 def _wipe() -> None:
     with fixture_db() as conn, conn.transaction():
         conn.execute("DELETE FROM public.payment_monitor_runs WHERE provider = 'stripe'")
+        conn.execute("DELETE FROM public.razorpay_reconciler_runs")  # Q92-G4: every test starts with no listing
+        conn.execute("DELETE FROM public.stripe_reconciler_last_seen")
         conn.execute("DELETE FROM public.system_alerts WHERE context ->> 'kind' = ANY (%s) OR (context ->> 'kind' = "
                      "'payment_capture_unfinalized' AND context ->> 'provider' = 'stripe')", (list(NEW_KINDS),))
         for table in ("stripe_reconciler_resolutions", "stripe_reconciler_findings"):

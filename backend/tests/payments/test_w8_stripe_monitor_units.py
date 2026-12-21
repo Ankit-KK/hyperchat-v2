@@ -87,3 +87,14 @@ def test_reconciler_items_keep_ids_amounts_and_currency_and_refuse_a_malformed_o
                 {"id": "du_A", "payment_intent": "pi_A", "status": "lost", "amount": 1, "currency": "usd"}):
         with pytest.raises(StripeError):
             reconciler_items([bad], [])
+
+
+def test_reconciler_items_carry_the_keys_mode_and_refuse_an_object_of_the_other_mode():
+    refund = {"id": "re_A", "payment_intent": "pi_A", "status": "succeeded", "amount": 500, "currency": "usd"}
+    for said in ({}, {"livemode": False}):
+        ((item,), _) = reconciler_items([refund | said], [], "test")
+        assert item["mode"] == "test"
+    with pytest.raises(StripeError):
+        reconciler_items([refund | {"livemode": True}], [], "test")
+    with pytest.raises(StripeError):
+        reconciler_items([refund | {"livemode": False}], [], "live")
