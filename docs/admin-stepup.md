@@ -123,6 +123,9 @@ answer carries the exact `{action, target, params}` to approve.
 | `POST /api/v1/admin/agency-affiliations/{id}/resolve`, decision `clear` only | `agency.affiliation.clear` | `agency-affiliation:{id}` | `{}` (migration 0064) |
 | `POST /api/v1/admin/agencies/{id}/suspend` | `agency.suspend` | `agency:{id}` | `{cause}` as sent (migration 0080) |
 | `POST /api/v1/admin/agencies/{id}/reinstate` | `agency.reinstate` | `agency:{id}` | `{}` (migration 0080) |
+| `POST /api/v1/admin/agencies/{id}/classification` | `agency.classify` | `agency:{id}` | `{classification}` as sent: `real` or `test`. Required in `draft` too (migration 0108) |
+| `POST /api/v1/admin/creators/classification` | `creator.classify` | `creators:{sha256}`: the creator ids, sorted and joined by `,`, so another list needs another approval | `{classification, creators}`: `real` or `test`, and how many creators (1 to 100). Required in `draft` too (migration 0110) |
+| `POST /api/v1/admin/agencies/{id}/held-commission/release` | `agency.commission.release` | `agency:{id}` | `{count, currency, digest, net_minor, reason}` (migration 0113): `digest` is the SHA-256 of the lines `donation id:net amount`, sorted by id and joined by newlines. Always needs a grant, also while enforcement is draft |
 | `POST /api/v1/admin/kyc/identity-matches/{id}/resolve` | `kyc.identity_match.resolve` | `identity-match-case:{id}` | `{decision}`. Required in `draft` too (migration 0082) |
 | `POST /api/v1/admin/agency-affiliations/{id}/commission-rates` | `agency.commission.set` | `agency-affiliation:{id}` | `{rate_bp, effective_from}`: the rate in basis points and its start as epoch seconds, as the database receives them (anchored in `agency_commission_rate_set`) |
 | `POST /api/v1/admin/agency-affiliations/{id}/terminate` | `agency.affiliation.terminate` | `agency-affiliation:{id}` | `{cause}` as sent (migration 0070 adds the action and anchors `agency_affiliation_terminate`) |
@@ -159,8 +162,9 @@ answer carries the exact `{action, target, params}` to approve.
 ### Transaction boundaries
 - **The consumption is inside the operation's transaction.** Each bound route's repository method calls `public.stepup_consume(grant, admin, session, action, target, params_hash)` **first inside the same transaction as the operation**, on the role that performs it:
   - `hyperchat_lifecycle` for activate and reactivate (with the `kyc_change_creator_status` call)
-  - `hyperchat_auth` for user, email and admin-invite changes
-  - `hyperchat_app` for creators, owners, applications and partner keys
+  - `hyperchat_auth` for user, email and admin-invite changes and, since migration 0118, for creator owners and
+    application invitations
+  - `hyperchat_app` for creators, application decisions and partner keys
 
   All three got EXECUTE in 0025, so S2 needs **no new database privileges**.
 - **A refused grant** (`mismatch`, `consumed`, `expired`, `credential_revoked`, `not_admin`, `session_invalid`, `not_found`) raises and rolls the operation back.
@@ -366,6 +370,14 @@ the verifier, the passkeys and the rehearsals are not. Before activation is even
    deployed; without it soundboard eligibility and application reopen are refused once `active`.
 9. A missing `stepup_enforcement` row (SEC-F) is treated as enforced by the database and answers
    `503 stepup_unavailable` on every admin route in the API: restore the row, never delete it.
+
+### The recorded administrator (migration 0117)
+A grant proves who approved; a record names who did it. `stepup_actor_guard` ties the two: in a transaction that spent
+a grant, a guarded column (`reviewed_by`, `invited_by`, `actor_user_id`, ...) takes only the grant's administrator,
+whoever writes it. `stepup_actor_records` (append-only, readable by `hyperchat_readonly`) keeps one row per recorded
+name: `grant_id` set = proven by a passkey, NULL = not proven (no passkey needed, or step-up in draft), no row =
+recorded before the migration. Every column and function, with the reason for each one without a guard, is listed in
+`backend/tests/stepup/test_actor_guard_db.py`; a new one fails there until it is classified.
 
 ## Post-S3 closure: admin assurance everywhere, admin session limits, audited rollback (migration 0028)
 

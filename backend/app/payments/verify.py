@@ -35,7 +35,8 @@ from app.public.pricing import EXCHANGE_RATES_TO_INR
 
 # 6a-3.0: the current-state replica ranks Stripe evidence by Stripe's lattice (Stripe reversals stage A)
 # 6a-2.16: each finding carries its severity and rank; REF_FORMAT ends at \Z
-VERIFIER_VERSION = "6a-3.0"
+# 6a-3.1: one more designed membership from 0114 on, and everything its role holds (owner decision Q-87)
+VERIFIER_VERSION = "6a-3.1"
 EXPECTED_HEAD = "0034"  # the base the I10 pins below describe; EXPECTED_HEADS is derived from HEAD_DELTAS
 MIN_SERVER = 150000
 READONLY_ROLE = "hyperchat_readonly"
@@ -547,6 +548,38 @@ CAT_FUNCTIONS = """SELECT n.nspname::text AS schema, p.proname::text AS name,
     JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_catalog.pg_language l ON l.oid = p.prolang
     WHERE n.nspname = 'public' AND p.proname = ANY(%(names)s)"""
+
+# Q-87: everything a role is granted or owns in this database, whatever the schema (explicit entries, so PUBLIC's
+# rights do not show). 'other' is any dependency the first branches do not name: a type, a sequence of another kind,
+# default privileges, a large object, the database itself.
+CAT_HOLDINGS = """WITH g AS (SELECT r.oid, r.rolname::text AS role FROM pg_catalog.pg_roles r
+        WHERE r.rolname = ANY(%(roles)s))
+    SELECT g.role, 'relation' AS kind, n.nspname || '.' || c.relname AS object, '' AS col,
+        x.privilege_type::text AS privilege, x.is_grantable AS grantable
+    FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL aclexplode(c.relacl) x JOIN g ON g.oid = x.grantee
+    UNION ALL SELECT g.role, 'column', n.nspname || '.' || c.relname, a.attname::text, x.privilege_type::text,
+        x.is_grantable
+    FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL aclexplode(a.attacl) x JOIN g ON g.oid = x.grantee
+    UNION ALL SELECT g.role, 'function', n.nspname || '.' || p.proname || '('
+        || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')', '', x.privilege_type::text, x.is_grantable
+    FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    CROSS JOIN LATERAL aclexplode(p.proacl) x JOIN g ON g.oid = x.grantee
+    UNION ALL SELECT g.role, 'schema', n.nspname::text, '', x.privilege_type::text, x.is_grantable
+    FROM pg_catalog.pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) x JOIN g ON g.oid = x.grantee
+    UNION ALL SELECT g.role, 'function', n.nspname || '.' || p.proname || '('
+        || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')', '', 'OWNER', false
+    FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace JOIN g ON g.oid = p.proowner
+    UNION ALL SELECT g.role, 'other', coalesce(i.type || ' ' || i.identity, 'unknown'), '', d.deptype::text, false
+    FROM pg_catalog.pg_shdepend d JOIN g ON g.oid = d.refobjid
+    JOIN pg_catalog.pg_class r ON r.oid = d.refclassid AND r.relname = 'pg_authid'
+    JOIN pg_catalog.pg_class k ON k.oid = d.classid
+    CROSS JOIN LATERAL pg_catalog.pg_identify_object(d.classid, d.objid, d.objsubid) i
+    WHERE d.dbid IN (0, (SELECT b.oid FROM pg_catalog.pg_database b WHERE b.datname = current_database()))
+      AND NOT (d.deptype = 'a' AND k.relname IN ('pg_class', 'pg_proc', 'pg_namespace'))
+      AND NOT (d.deptype = 'o' AND k.relname = 'pg_proc')"""
 
 
 def _select(cur, sql: str, params=None) -> list[dict]:
@@ -1346,6 +1379,12 @@ FN_ACL_BASELINE = {
 #                   nothing below its head), and only its absence from this head on is flagged.
 #   column_acls     {rel: frozenset((column, grantee, privilege))}: the exact column-level ACL entries of a scoped
 #                   relation (I6, N12); replaces that relation's entries (0034: none, COLUMN_ACL_BASELINE)
+#   memberships     frozenset((member, role)): one more designed membership edge from this head on, required and only with
+#                   INHERIT FALSE, SET TRUE, ADMIN FALSE. Only APPROVED_MEMBERSHIPS may be registered (Q-87); below its
+#                   head, and on a server before 16 (no such options), the edge is refused like any other.
+#   holdings        {role: frozenset((kind, object, column, privilege))}: exactly what the role owns and is granted in
+#                   the whole database from this head on (below it: nothing)
+#   owners          {function: role}: an expected function that does not belong to hyperchat_owner
 # Catalog queries read the union over all heads (the newest head's expectations); rows of a relation or an adopted
 # function not yet in the database head's scope are ignored, so a later head's object is "expected absent".
 _SCOPE_ARGS = "p_scope jsonb, p_created timestamp with time zone, p_command text, p_donation uuid"
@@ -1355,14 +1394,15 @@ RUNTIME_RIGHTS = {t: frozenset({("hyperchat_app", "INSERT")}) for t in APPEND_ON
 # login as roles.sql creates it; inherit None = not compared (roles.sql makes only the migrator NOINHERIT)
 ROLE_EXPECT = {n: {"login": n != OWNER, "inherit": False if n == MIGRATOR else None} for n in APP_ROLES}
 DELTA_KEYS = ("functions", "pins", "triggers", "configs", "definers", "fn_acls", "relations", "adopted", "table_acls",
-              "runtime_rights", "roles", "schema_usage", "column_acls",
+              "runtime_rights", "roles", "schema_usage", "column_acls", "memberships", "holdings", "owners",
               "data_reads")  # 0088: an earlier catalog-only relation the verifier reads from this head on
 
 
 def _delta(why: str, **keys) -> dict:
     """A head's registry entry: every key, empty unless given."""
     assert set(keys) <= set(DELTA_KEYS), keys
-    return {**{k: frozenset() if k in ("definers", "schema_usage", "data_reads") else {} for k in DELTA_KEYS},
+    return {**{k: frozenset() if k in ("definers", "schema_usage", "data_reads", "memberships") else {}
+               for k in DELTA_KEYS},
             **keys, "why": why}
 
 
@@ -1370,6 +1410,25 @@ def no_payment_delta(why: str) -> dict:
     """A registered head that adds or replaces nothing I10 verifies (why: the migration and why it is out of scope)."""
     return _delta("no payment-object delta: " + why)
 
+
+# Owner decision Q-87 (2026-12-15): the one membership besides owner -> migrator; another needs its own decision
+APPROVED_MEMBERSHIPS = frozenset({(OWNER, "hyperchat_history")})
+# 0114: the columns hyperchat_history may read (never an amount, a currency or a reference), by relation
+_HISTORY_PAYMENT = {
+    "payment_refund_confirmations": ("actor_user_id", "created_at"),
+    "ledger_settlement_batches": ("imported_at", "imported_by"),
+    "ledger_settlement_receipts": ("entered_at",),
+    "ledger_settlement_sync_requests": ("requested_at", "requested_by"),
+    "ledger_payout_rules": ("recorded_at",),
+    "ledger_creator_rates": ("actor_user_id", "recorded_at", "streamer_id"),
+    "payment_recovery_events": ("created_at",),
+    "payment_security_events": ("created_at",),
+    "payment_evidence_mismatch_resolutions": ("resolved_at",),
+    "stripe_reconciler_resolutions": ("resolved_at",),
+}
+HISTORY_COLUMNS = {**_HISTORY_PAYMENT, "kyc_identity_match_resolutions": ("created_at", "reviewer_user_id"),
+                   "onboarding_settings_events": ("auto_activation", "created_at"), "stepup_events": ("at", "event")}
+_HISTORY_ARGS = "p_since timestamp with time zone, p_until timestamp with time zone"
 
 # 0054 (P5): the state columns the runtime roles may UPDATE, the monitor's donations columns, the new definers
 _P5_RUNTIME = ("hyperchat_app", "hyperchat_worker")
@@ -2093,7 +2152,7 @@ HEAD_DELTAS = {
                    "payout_blocks_in_force": _fn("p_streamer uuid, p_as_of timestamp with time zone", "record",
                                                  "plpgsql", _SPT_ONLY, volatile="s")},
         pins={"payment_payout_block_rows": "7854f12f2ab207cfc243783977bd247e", "payment_payout_gate": "3b58c0ae822bd5ee1c1c4e8645c46e82",  # md5(prosrc), read on PG17
-              "payment_payout_clearance_issue": "6d3115561ce49e5ec303d7c84b48e893", "payment_payout_clearance_check": "993b4790227897b5ea68cc9ff709c2a7",
+              "payment_payout_clearance_issue": "6d3115561ce49e5ec303d7c84b48e893", "payment_payout_clearance_check": "993b4701287897b5ea68cc9ff709c2a7",
               "payment_reversal_monitor_failed": "e529c363916b870356a36b5ff3b7fb1d", "payout_blocks_in_force": "61d732279cea40da692158df23e1bc2f",
               "payment_accounting_settle_failed": "f890f38f126c895a3ad371367797cdcd", "payment_reversal_monitor": "5eae5a7cb899b94eaada461503710db3"},
         triggers={("payment_payout_clearances", "payment_payout_clearances_guard"):
@@ -2598,8 +2657,160 @@ HEAD_DELTAS = {
         table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _RESERVE_TABLES},
         runtime_rights={t: frozenset() for t in _RESERVE_TABLES},
     ),
-    "9022": _delta(
-        "Q92-G6 (0128, placeholder 9022 on 0101): the Stripe reconciler compares the listed STATE of a refund or "
+    "0102": _delta(
+        "creator fee hardening (row 7.12, 0102 on 0101; assigned by the owner 2026-12-15): ledger_creator_rate_set is "
+        "re-rendered (same signature, definer and hyperchat_app-only ACL) and refuses a change without the acting "
+        "administrator's own step-up grant in draft enforcement too, or with a start more than 366 days ahead; "
+        "ledger_admin_creator_rates is a new read-only definer (an active admin only, EXECUTE hyperchat_app) over one "
+        "creator's rate history. No table, table grant, trigger, role, rate row, ledger entry or rule changes.",
+        functions={"ledger_admin_creator_rates": _fn("p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer",
+                                                     "record", "plpgsql", _SPT_ONLY, volatile="s")},
+        pins={"ledger_creator_rate_set": "4d0503bef56c52b49c6e4bfa7c0ad03a",  # re-pinned; md5(prosrc), PostgreSQL 17
+              "ledger_admin_creator_rates": "b9201d5e36aafb4af0e77935223eb936"},
+        definers=frozenset({"ledger_admin_creator_rates"}),
+        fn_acls={"ledger_admin_creator_rates": frozenset({"hyperchat_app"})},
+    ),
+    "0103": no_payment_delta("Partner Program international agency support (Partner item 14; fail-closed, no country "
+                             "enabled): agency_currency_precision (seeded) and agency_payout_countries (new tables, "
+                             "not TRIGGER_RELS; append-only via 0067's ledger_entries_append_only, unchanged), a "
+                             "known-currency trigger on agency_invoice_thresholds and agency_invoices, and the "
+                             "agency_payout_availability reader. No payment object, role or grant on one changes"),
+    "0104": no_payment_delta("Partner Program G7 (fail-closed): agency_payee_verifications becomes a masked, "
+                             "append-only verify / revoke event log with its definer; agency_affiliations gains "
+                             "'active' (a guard trigger) and its activation definer (0082's case step and verdict); "
+                             "agency_invoice_decide (0080's body), agency_payout_availability and 0080's "
+                             "agency_affiliation_was_active re-created; two step-up actions. No payment object, role or grant on one changes"),
+    "0105": no_payment_delta("Partner Program G2 (fail-closed): agency_finance_switches (owner-only, append-only), a "
+                             "funds-control evidence seam returning NULL, and the agency commission eligibility writer "
+                             "and its pending walker (EXECUTE hyperchat_ledger_poster on the walker only). Reads the ledger and PAY-15; writes only "
+                             "agency_commission_eligibility. No payment object, role or grant on one changes"),
+    "0106": no_payment_delta("Partner Program item 12 (fail-closed, records only): agency_invoices gains 'paid' (0077's "
+                             "guard re-rendered: approved -> paid only with a live payment record, paid -> approved only "
+                             "by a void), agency_invoice_payments and agency_invoice_payment_voids (append-only), a "
+                             "derived reference-claim table with its triggers, the record, correct and void definers "
+                             "for hyperchat_app, agency_invoice_balance re-created from 0080 "
+                             "with paid_minor, and agency_invoices_payable for the poster role. Agency records only: no "
+                             "PAY-15 payment object, role or grant on one changes"),
+    "0107": _delta(
+        "ALERT-1 alert delivery reliability (owner 2026-12-15): the Discord channel carries a delivery fault, never the "
+        "alert. system_alert_delivery_status is the one rule for where an alert stands and alert_next_attempt_at the one "
+        "time of the next try (both also read by the admin list); system_alert_channel_wait keeps Discord's own wait. "
+        "The one-row alert_delivery_state (owner only); system_alert_claim and _delivered replaced (same "
+        "signatures and ACL, the claim now plpgsql); a batch claim and its result for NON-critical summaries and the "
+        "outage notice (EXECUTE hyperchat_alertdelivery); the owner-only channel result and acknowledgement; counts "
+        "for the admin banner (app, readonly). system_alert_rearm and payment_launch_readiness are re-rendered: "
+        "readiness ignores only an acknowledged alert and returns how many there are. No payment, evidence, refund or "
+        "hold object is written.",
+        functions={"system_alert_claim": _fn("p_max integer, p_base_seconds double precision", "jsonb", "plpgsql",
+                                             _SPT_ONLY),
+                   "system_alert_delivery_status": _fn("p_notified_at timestamp with time zone, p_context jsonb", "text",
+                                                       "sql", _SPT_ONLY, volatile="i"),
+                   "alert_next_attempt_at": _fn("", "timestamp with time zone", "sql", _SPT_ONLY, volatile="s"),
+                   "system_alert_channel_wait": _fn("p_seconds double precision", "void", "sql", _SPT_ONLY),
+                   "alert_channel_result": _fn("p_ok boolean, p_reason text", "void", "plpgsql", _SPT_ONLY),
+                   "system_alert_claim_batch": _fn("", "jsonb", "plpgsql", _SPT_ONLY),
+                   "system_alert_batch_delivered": _fn("p_ids uuid[], p_outcome text, p_reason text", "text", "plpgsql",
+                                                       _SPT_ONLY),
+                   "system_alert_acknowledge": _fn("p_alert uuid, p_operator text, p_reason text", "uuid", "plpgsql",
+                                                   _SPT_ONLY),
+                   "alert_delivery_health": _fn("", "jsonb", "sql", _SPT_ONLY, volatile="s")},
+        pins={"alert_channel_result": "eb12e8f4556e97b5c8127f83e0bde4f2",  # md5(prosrc), PostgreSQL 17
+              "alert_delivery_health": "9f1488bb5f0db792c473663364b66178",
+              "alert_next_attempt_at": "62eea038c50cd1b0ff77e3e1b0bd12b3",
+              "payment_launch_readiness": "3a82ba51710a7e3f946229ecaf405cb6",
+              "system_alert_acknowledge": "27c73dc3c9820eb400af99f4a9b5a14c",
+              "system_alert_batch_delivered": "2b736dbc1b1b2afdc222e482da5a2f1e",
+              "system_alert_channel_wait": "01b1972307bf8d317428f0521597b97b",
+              "system_alert_claim": "ce8cc6054b183c7992b48a85bf6f9b55",
+              "system_alert_claim_batch": "444b9e8525332cd4e5773c13fe71ad87",
+              "system_alert_delivered": "3f4ccc40bbc69cbee2b9e26c814f7337",
+              "system_alert_delivery_status": "0dac4ee63f7b221ac607b0f924bdf15f",
+              "system_alert_rearm": "a4d5a79fd83df63e48204ec9c3c1ec03"},
+        definers=frozenset({"system_alert_claim_batch", "system_alert_batch_delivered", "alert_delivery_health",
+                            "alert_next_attempt_at", "system_alert_channel_wait"}),
+        fn_acls={"system_alert_delivery_status": frozenset({"hyperchat_app", "hyperchat_readonly"}),
+                 "alert_next_attempt_at": frozenset({"hyperchat_app", "hyperchat_readonly"}),
+                 "system_alert_channel_wait": frozenset({"hyperchat_alertdelivery"}),
+                 "system_alert_claim": frozenset({"hyperchat_alertdelivery"}),  # as 0054 left them, granted again
+                 "system_alert_delivered": frozenset({"hyperchat_alertdelivery"}),
+                 "alert_channel_result": frozenset(), "system_alert_acknowledge": frozenset(),
+                 "system_alert_claim_batch": frozenset({"hyperchat_alertdelivery"}),
+                 "system_alert_batch_delivered": frozenset({"hyperchat_alertdelivery"}),
+                 "alert_delivery_health": frozenset({"hyperchat_app", "hyperchat_readonly"})},
+        relations={"alert_delivery_state": {"data": False}},
+        table_acls={"alert_delivery_state": OWNER_ONLY},
+        runtime_rights={"alert_delivery_state": frozenset()},
+    ),
+    "0108": no_payment_delta("OBS-2 agency classification (owner 2026-12-15): agencies.classification (unset, real or "
+                             "test; public statistics only), its append-only history (not TRIGGER_RELS) and the app "
+                             "definer agency_classify; the step-up action CHECK widened; no existing definer redrawn, "
+                             "no commission, invoice, hold, payout, ledger or payment object changed"),
+    "0109": no_payment_delta("GP-07 creator gateway preference: a nullable streamers.preferred_gateway column with a "
+                             "CHECK (razorpay | stripe), written by the dashboard settings and read only to rank the "
+                             "payment options. No function, trigger, role or grant changes"),
+    "0110": no_payment_delta("Q-65 creator classification (owner 2026-12-15): the append-only history (not TRIGGER_RELS) "
+                             "whose newest row marks a creator real or test for the public statistics only, and the app "
+                             "definer creator_classify; the step-up action CHECK widened; no existing definer redrawn, "
+                             "no checkout, fee, commission, payout, ledger or payment object changed"),
+    "0111": _delta(
+        "payable balance read (gate P-9 item 5, Q-72; reserved by the owner 2026-12-15): hyperchat_readonly gains "
+        "EXECUTE on ledger_payout_figures (0075) and the rounding rule it calls, ledger_rule_tds (0067). Both run with "
+        "the caller's rights and cannot write. No body, owner, setting, table right, role or other function changes.",
+        fn_acls={n: frozenset({"hyperchat_readonly"}) for n in ("ledger_payout_figures", "ledger_rule_tds")},
+    ),
+    "0112": no_payment_delta("stored transactional emails (Q-74, owner 2026-12-15): email_deliveries and "
+                             "email_delivery_state (new tables, not TRIGGER_RELS), the app definers "
+                             "email_delivery_collect, _claim, _settle and _request_receipt and the owner's "
+                             "email_delivery_restart (not pinned); they read creators, accounts and agency "
+                             "applications, and no payment, commission, payout or ledger object"),
+    "0113": no_payment_delta("administrators' commission releases (Q-73, owner 2026-12-15): agency_commission_releases "
+                             "(new table, not TRIGGER_RELS) and the app definers agency_commission_releasable and "
+                             "agency_commission_release (not pinned); they read the accruals and the payout block rows "
+                             "and write 0080's lift records, this table and one operator alert per release, no payment, "
+                             "payout or ledger object"),
+    "0114": _delta(
+        "the admin account history (Q-75, Q-80, Q-87, owner 2026-12-15): admin_closed_history reads times, action codes "
+        "and administrators of closed payment and ledger tables. It belongs to hyperchat_history (NOLOGIN NOINHERIT), "
+        "whose only member is hyperchat_owner (SET only), with SELECT on exactly those columns and no write; "
+        "hyperchat_app may execute it. Table grants do not change. Out of scope: admin_account_events, its writer "
+        "admin_account_record, and nine actor columns that lose a foreign key to users.",
+        functions={"admin_closed_history": _fn(_HISTORY_ARGS, "record", "sql", _SPT_ONLY, volatile="s")},
+        pins={"admin_closed_history": "4c1da4039dc2ab5e04a047c320b5ac7c"},  # md5(prosrc)
+        definers=frozenset({"admin_closed_history"}),
+        fn_acls={"admin_closed_history": frozenset({"hyperchat_app"})},
+        table_acls={rel: {"hyperchat_readonly": ("SELECT",)} for rel in _HISTORY_PAYMENT},  # unchanged
+        column_acls={rel: frozenset((c, "hyperchat_history", "SELECT") for c in cols)
+                     for rel, cols in _HISTORY_PAYMENT.items()},
+        roles={"hyperchat_history": {"login": False, "inherit": False}},
+        schema_usage=frozenset({"hyperchat_history"}),
+        memberships=APPROVED_MEMBERSHIPS,
+        owners={"admin_closed_history": "hyperchat_history"},
+        holdings={"hyperchat_history": frozenset({
+            ("function", f"public.admin_closed_history({_HISTORY_ARGS})", "", "OWNER"), ("schema", "public", "", "USAGE"),
+            *(("column", f"public.{rel}", c, "SELECT") for rel, cols in HISTORY_COLUMNS.items() for c in cols)})},
+    ),
+    "0115": no_payment_delta("a revoked agency session is final (Q-82, owner 2026-12-16): only the body of 0063's "
+                             "agency_sessions_guard changes (not pinned, not TRIGGER_RELS); no table, grant or role"),
+    "0116": _delta(
+        "transcription allowance (owner 2026-12-15, option B and Q-88): append-only request, call and restart records "
+        "with their definers (not payment objects). Two bodies of 0054 are replaced, same signatures, ACLs and "
+        "triggers: jobs_state_guard also numbers every claim of a job (jobs.claim_no), and job_enqueue creates no "
+        "voice_transcription job any more. Every other branch is 0054's; no payment, evidence, refund, hold, ledger or "
+        "payout object changes.",
+        pins={"jobs_state_guard": "2fc62407682d3038b54f4a9129bad6ca",  # md5(prosrc)
+              "job_enqueue": "f8e6f89cfef7e70818d9eccc3af874a2"},
+    ),
+    "0117": no_payment_delta("the recorded administrator is the passkey holder (row 20.5, Q-22): stepup_actor_records "
+                             "(append-only, SELECT for readonly, no runtime write), stepup_actor_guard (definer, no "
+                             "EXECUTE) and its triggers on application, invitation, KYC and agency tables; no payment "
+                             "object, role or grant on one changes"),
+    "0118": no_payment_delta("creator sign-in data only through hyperchat_auth (row 20.7, Q-16): narrower rights on the "
+                             "six sign-in tables, streamers_owner_guard (invoker, no EXECUTE) on streamers (not a "
+                             "TRIGGER_REL), hyperchat_auth's grants for the owner transfer, the application invitation "
+                             "and the import ledger, two definer functions that purge expired links; "
+                             "no payment object, role or grant on one changes"),
+    "0128": _delta(
+        "Q92-G6 (0128): the Stripe reconciler compares the listed STATE of a refund or "
         "dispute with the current signed evidence of its id (exact match; a status 0071 does not know is always a "
         "finding) and keeps Stripe's latest listed state per id in stripe_reconciler_last_seen (owner-owned, written "
         "only by payment_reconciler_record, hyperchat_readonly SELECT; 0097's payout fence trigger, since the block "
@@ -2607,7 +2818,7 @@ HEAD_DELTAS = {
         "resolution, the evidence does not agree and Stripe still shows it. payment_reconciler_record and "
         "payment_payout_block_rows are re-rendered from 0088 with only that test changed (same signatures, owner, "
         "SECURITY DEFINER, search path and EXECUTE).",
-        pins={"payment_reconciler_record": "3ce3edc48159aa51e67db37ebf9828d7",  # md5(prosrc), computed from 9022
+        pins={"payment_reconciler_record": "3ce3edc48159aa51e67db37ebf9828d7",  # md5(prosrc), computed from 0128
               "payment_payout_block_rows": "aa83a4bdbe16c10131a5f59b15ccb8fd"},
         relations={"stripe_reconciler_last_seen": {"data": False}},
         table_acls={"stripe_reconciler_last_seen": {"hyperchat_readonly": ("SELECT",)}},
@@ -2651,6 +2862,9 @@ def _check_registry(deltas: dict) -> None:
             assert all(isinstance(x, bool) for x in a.values()), (h, name)
         roles |= set(d["roles"])
         assert isinstance(d["schema_usage"], frozenset) and d["schema_usage"] <= roles - {OWNER, MIGRATOR}, h
+        assert isinstance(d["memberships"], frozenset) and d["memberships"] <= APPROVED_MEMBERSHIPS and {
+            n for e in d["memberships"] for n in e} <= roles, (h, d["memberships"])
+        assert set(d["owners"]) <= fns and set(d["owners"].values()) | set(d["holdings"]) <= roles - {OWNER, MIGRATOR}, h
         for rel, entries in d["column_acls"].items():  # N12: (column, grantee, privilege), never the owner
             assert rel in rights and isinstance(entries, frozenset) and all(
                 isinstance(e, tuple) and len(e) == 3 and all(isinstance(x, str) and x for x in e)
@@ -2679,6 +2893,9 @@ class Expectations:
     adopted: frozenset
     schema_usage: frozenset = frozenset(RUNTIME_ROLES)  # I2: the roles holding USAGE on public (0007: the runtime roles)
     column_acl: frozenset = frozenset()  # I6 (N12): {(rel, column, grantee, privilege)}; 0034: COLUMN_ACL_BASELINE
+    memberships: frozenset = frozenset()  # Q-87: {(member, role)} required beside owner -> migrator
+    holdings: dict = field(default_factory=dict)  # role -> {(kind, object, column, privilege)}: exactly these
+    owners: dict = field(default_factory=dict)  # function -> its owner, where that is not hyperchat_owner
 
     @property
     def owned_relations(self) -> tuple:
@@ -2705,6 +2922,7 @@ def head_expectations(head: str) -> Expectations:
     no_data, runtime, adopted = set(), dict(RUNTIME_RIGHTS), set()
     roles = {n: dict(a) for n, a in ROLE_EXPECT.items()}
     usage = frozenset(RUNTIME_ROLES)
+    members, holdings, owners = frozenset(), {}, {}
     columns = {}  # rel -> {(column, grantee, privilege)}: COLUMN_ACL_BASELINE (empty at 0034) folded per relation
     for rel, col, g, p in COLUMN_ACL_BASELINE:
         columns.setdefault(rel, set()).add((col, g, p))
@@ -2731,10 +2949,14 @@ def head_expectations(head: str) -> Expectations:
         roles |= {n: dict(a) for n, a in d["roles"].items()}
         usage |= d["schema_usage"]
         columns |= {rel: set(entries) for rel, entries in d["column_acls"].items()}
+        members |= d["memberships"]
+        holdings |= d["holdings"]
+        owners |= d["owners"]
         if h == head:
             return Expectations(h, fns, pins, triggers, definers, fn_acls, grants, tuple(read), tuple(rights),
                                 tuple(trig), frozenset(no_data), runtime, roles, frozenset(adopted), usage,
-                                frozenset((rel, *e) for rel, es in columns.items() for e in es))
+                                frozenset((rel, *e) for rel, es in columns.items() for e in es), members, holdings,
+                                owners)
     raise KeyError(head)
 
 
@@ -2881,7 +3103,13 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
             continue
         if (member in predefined and role in predefined) or member in trusted:
             continue
+        # Q-87: the designed edge with exactly its options; PG15 has none (and the owner inherits), so never there
+        if (member, role) in hx.memberships and version >= 160000 and (
+                m["admin_option"], m["inherit_option"], m["set_option"]) == (False, False, True):
+            continue
         flag("role", member, f"role_edge:{member}->{role}")
+    for member, role in sorted(hx.memberships - {(a, b) for a, b, _ in each(edges)}):
+        flag("role", member, f"role_edge_missing:{member}->{role}")
 
     out_edges = defaultdict(list)  # member -> its edges, built once (same edges, same order as before)
     for member, role, m in each(edges):
@@ -3076,6 +3304,19 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
             if rel in hx.rights_relations:
                 compare("table", rel, "column_acl", f"{rel}.{col}", got.get((rel, col), set()), base[(rel, col)])
 
+    # Q-87: a role with registered holdings owns and is granted exactly these in the whole database, nothing earlier
+    held = defaultdict(set)
+    for row in each(cat["holdings"]):
+        held[row["role"]].add((row["kind"], row["object"], row["col"], row["privilege"]))
+        if row["grantable"]:
+            flag("role", row["role"], f"grant_option:{row['kind']}:{row['object']}:{row['role']}")
+    for name in sorted(union.holdings):
+        want = hx.holdings.get(name, frozenset())
+        for entry in each(sort(held[name] - want)):
+            flag("role", name, "role_holding:" + ":".join((name, *entry)))
+        for entry in sorted(want - held[name]):
+            flag("role", name, "role_holding_missing:" + ":".join((name, *entry)))
+
     # §5.5 triggers: exact binding; any other trigger on these relations is unexpected
     live = {(t["rel"], t["name"]): t for t in each(cat["triggers"])}
     for key, (fn, timing, level, events) in sorted(trigger_pins.items()):
@@ -3121,7 +3362,7 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
                 flag("function", name, f"function_attr:{col}")
         if bool(f["prosecdef"]) != (name in definers):
             flag("function", name, "security")
-        if f["owner"] != OWNER:
+        if f["owner"] != hx.owners.get(name, OWNER):
             flag("function", name, f"ownership:{name}")
         src = fn_pins.get(name, UNVERIFIED)
         if name in PIN_ROWS and PIN_ROWS[name] not in active:
@@ -3232,7 +3473,7 @@ class Verifier:
             "table_acl": q(CAT_TABLE_ACL, rels), "column_acl": q(CAT_COLUMN_ACL, rels),
             "triggers": q(CAT_TRIGGERS, {"rels": list(union.trigger_relations)}),
             "rules": q(CAT_RULES, {"rels": list(union.read_relations)}),
-            "functions": q(CAT_FUNCTIONS, names),
+            "functions": q(CAT_FUNCTIONS, names), "holdings": q(CAT_HOLDINGS, {"roles": sorted(union.holdings)}),
         }
 
     def in_scope_donation(self, did: str, streamer_id: str | None = None) -> bool:
@@ -4512,7 +4753,7 @@ _APPROVED_SQL = frozenset({
     RUNS, CUT_ROWS, REF_EVENTS, FP_SETS, EVIDENCE_CUTS, FP_CUT, FP_NOW, CAT_ROLES, CAT_MEMBERS_16, CAT_MEMBERS_15,
     CAT_DATABASE, CAT_RELATIONS, CAT_SCHEMA, CAT_TABLE_RIGHTS, CAT_TABLE_RIGHTS_17, CAT_COLUMN_RIGHTS, CAT_FUNCTION_RIGHTS,
     CAT_SCHEMA_CREATE, CAT_FUNCTION_ACL, CAT_SCHEMA_ACL, CAT_TABLE_ACL, CAT_COLUMN_ACL, CAT_TRIGGERS, CAT_RULES,
-    CAT_FUNCTIONS,
+    CAT_FUNCTIONS, CAT_HOLDINGS,
 })
 
 

@@ -23,6 +23,7 @@ from app.auth.repository import (
 from app.auth.tokens import csrf_token_for, email_throttle_key, new_hex_token, new_token, sha256_hex
 from app.core.config import Settings
 from app.security.audit import security_event
+from app.security.request_limits import session_accepted, session_refused
 from app.stepup.grants import Grant
 
 # Security audit F2: every failed sign-in, including a throttled one, gets this one answer (status 401), so a response
@@ -161,15 +162,18 @@ class AuthService:
     async def resolve(self, token: str | None) -> tuple[Session, User] | None:
         if not token:
             return None
-        s = self.settings
-        session = await self.repo.active_session(sha256_hex(token), s.session_idle_days, s.admin_session_idle_hours,
+        s, digest = self.settings, sha256_hex(token)
+        session = await self.repo.active_session(digest, s.session_idle_days, s.admin_session_idle_hours,
                                                  s.admin_session_absolute_hours)
         if session is None:
+            session_refused(digest)
             return None
         user = await self.repo.user_by_id(session.user_id)
         if user is None or not user.is_active:
+            session_refused(digest)
             await self.repo.revoke_session(session.id)
             return None
+        session_accepted(digest, f"user:{user.id}")
         return session, user
 
     # ── login ──────────────────────────────────────────────────────────────
@@ -341,11 +345,12 @@ class AuthService:
         if not await self.repo.hit_rate_limit(f"user:{user.id}", "auth:password-change", *PASSWORD_CHANGE_LIMIT):
             security_event("password_change_rate_limited", reason="user_limit", user_id=user.id, client_ip=ip)
             raise AuthError(429, TOO_MANY, "password_change_rate_limited")
-        if not await _verify(current or "", user.password_hash):
+        stored = await self.repo.password_hash(user.id)  # the session's user carries no hash (Q-16)
+        if not await _verify(current or "", stored):
             security_event("password_change_rejected", reason="bad_current_password", user_id=user.id, client_ip=ip)
             raise AuthError(400, "Current password is incorrect", "bad_current_password")
         new_hash = await _hash(new_password)  # before any row lock
-        revoked = await self.repo.change_password(user.id, user.password_hash, new_hash, keep_session_id=session.id)
+        revoked = await self.repo.change_password(user.id, stored, new_hash, keep_session_id=session.id)
         if revoked is None:  # (other sessions are revoked in the same transaction as the password change)
             # The password changed since it was verified (a reset or another change finished first): that one wins.
             security_event("password_change_rejected", reason="password_changed_meanwhile", user_id=user.id,

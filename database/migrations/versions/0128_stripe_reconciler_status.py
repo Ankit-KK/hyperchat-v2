@@ -1,8 +1,8 @@
 """Q92-G6 (Q-106 build, migration 0128): the Stripe reconciler compares a refund's or dispute's STATUS with the current
 signed evidence of the same id, not only its id and amount, and judges a finding by what Stripe shows now.
 
-Revision ID: 9022 (placeholder: the number and parent are set when this PR's turn comes)
-Revises: 0101  (temporary: the head of this branch; 0128 follows 0127 on main)
+Revision ID: 0128
+Revises: 0118  (temporary: 0127 is the real parent, set when 0119 to 0127 are in)
 
 Before: a finding (stripe_reconciler_findings, 0088) stood while no signed event of the same id had an amount at least
 the listed one in the same currency, whatever its status. A refund that failed after it succeeded, with the failure's
@@ -30,15 +30,15 @@ import types
 
 from alembic import op
 
-revision = "9022"
-down_revision = "0101"
+revision = "0128"
+down_revision = "0118"
 branch_labels = None
 depends_on = None
 
 
 def _sibling(name: str) -> types.ModuleType:
     (path,) = pathlib.Path(__file__).parent.glob(f"{name}_*.py")
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name}_for_9022", path)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name}_for_0128", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -123,7 +123,7 @@ LAST_SEEN_SQL = f"""
     )
 """
 _ROLES_SPEC = importlib.util.spec_from_file_location(
-    "_hyperchat_runtime_roles_for_9022", pathlib.Path(__file__).parent.parent / "runtime_roles.py")
+    "_hyperchat_runtime_roles_for_0128", pathlib.Path(__file__).parent.parent / "runtime_roles.py")
 _ROLES = importlib.util.module_from_spec(_ROLES_SPEC)
 _ROLES_SPEC.loader.exec_module(_ROLES)
 EVERYONE = _ROLES.everyone()  # every runtime role of today, as 0101: 0007's default privileges cover them all
@@ -159,7 +159,7 @@ def _definers_intact(label: str) -> None:
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
-    _pins_are(PINS_BEFORE, "9022 stopped")
+    _pins_are(PINS_BEFORE, "0128 stopped")
     op.execute(LAST_SEEN_SQL)
     op.execute(f"REVOKE ALL ON public.stripe_reconciler_last_seen FROM {EVERYONE}")
     op.execute("GRANT SELECT ON public.stripe_reconciler_last_seen TO hyperchat_readonly")
@@ -168,7 +168,7 @@ def upgrade() -> None:
                f"TRUNCATE ON public.stripe_reconciler_last_seen FOR EACH STATEMENT EXECUTE FUNCTION {_M97.FENCE_FN}")
     op.execute(RECORD_NEW)
     op.execute(BLOCK_ROWS_NEW)
-    _definers_intact("9022 stopped")
+    _definers_intact("0128 stopped")
 
 
 def downgrade() -> None:
@@ -176,12 +176,12 @@ def downgrade() -> None:
     op.execute("""
         DO $$ BEGIN
             IF EXISTS (SELECT 1 FROM public.stripe_reconciler_last_seen) THEN
-                RAISE EXCEPTION 'downgrade of 9022 stopped: Stripe listings are recorded (nothing was changed)';
+                RAISE EXCEPTION 'downgrade of 0128 stopped: Stripe listings are recorded (nothing was changed)';
             END IF;
         END $$
     """)
     op.execute(RECORD_BEFORE)
     op.execute(BLOCK_ROWS_BEFORE)
     op.execute("DROP TABLE public.stripe_reconciler_last_seen")
-    _pins_are(PINS_BEFORE, "downgrade of 9022 stopped")
-    _definers_intact("downgrade of 9022 stopped")
+    _pins_are(PINS_BEFORE, "downgrade of 0128 stopped")
+    _definers_intact("downgrade of 0128 stopped")

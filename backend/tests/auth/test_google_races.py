@@ -18,7 +18,7 @@ import pytest
 
 from app.auth.google import GoogleIdentity
 from app.auth.tokens import new_hex_token, sha256_hex
-from tests.integration import DOMAIN, FakeGoogle, db, make_user, requires_db
+from tests.integration import DOMAIN, FakeGoogle, acting_admin, db, fixture_db, make_user, requires_db
 
 pytestmark = requires_db
 IP = "203.0.113.130"
@@ -55,7 +55,7 @@ async def reset_link(auth, user_id: str) -> str:
 
 def state(user_id: str) -> tuple[int, int, object]:
     """(live sessions, Google identities, last_login_at) of the user."""
-    with db() as conn:
+    with fixture_db() as conn:
         live = conn.execute("SELECT count(*) FROM public.sessions WHERE user_id = %s AND revoked_at IS NULL",
                             (user_id,)).fetchone()[0]
         links = conn.execute("SELECT count(*) FROM public.user_identities WHERE user_id = %s", (user_id,)).fetchone()[0]
@@ -94,7 +94,7 @@ def waiting_on_lock(fragment: str) -> bool:
 
 
 def held(sql_steps: list[tuple[str, tuple]]) -> psycopg.Connection:
-    conn = db()
+    conn = db("hyperchat_auth")
     conn.autocommit = False
     for sql, params in sql_steps:
         conn.execute(sql, params)
@@ -223,7 +223,7 @@ def test_a_deactivation_completing_during_a_google_sign_in_leaves_nothing_behind
         paused, go = pause_after_lookup(auth)
         google = asyncio.create_task(sign_in(auth))
         await asyncio.wait_for(paused.wait(), WAIT)  # found the account while it was still active
-        await admin_repo.update_user(user_id, {"is_active": False})  # commits before the sign-in continues
+        await admin_repo.update_user(acting_admin(), user_id, {"is_active": False})  # commits before the sign-in continues
         go.set()  # the early check sees the account as fetched (active); the locked check must catch it
         with pytest.raises(AuthError) as refused:
             await google
@@ -274,7 +274,7 @@ def d11(user_id: str, new_email: str) -> None:
     from app.core.config import Settings
 
     repo = AdminRepository(connection_factory(Settings()), auth_factory=connection_factory(Settings(), "auth"))
-    return repo.change_email(user_id, new_email)
+    return repo.change_email(acting_admin(), user_id, new_email)
 
 
 @pytest.mark.parametrize("lookup", ["user_by_email", "user_by_identity"])
@@ -303,7 +303,7 @@ def test_a_d11_correction_during_a_google_sign_in_relinks_nothing_and_issues_no_
     assert (refused.status, refused.reason) == (403, "no_account")
     live, links, _ = state(user_id)
     assert (live, links) == (0, 0)
-    with db() as conn:  # and the old subject is linked to no account at all
+    with fixture_db() as conn:  # and the old subject is linked to no account at all
         assert conn.execute("SELECT count(*) FROM public.user_identities WHERE provider = 'google' "
                             "AND provider_subject = %s", (subject,)).fetchone()[0] == 0
 

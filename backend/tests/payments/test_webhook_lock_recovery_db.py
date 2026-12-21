@@ -4,7 +4,7 @@ real webhook routes, receive definers, PAY-15, the monitors, the recovery tools 
 no provider is ever called. A "redelivery" is the same event id and body (Stripe signs each attempt with a new time).
 
 A known gap is an imperative xfail at the END of its test: everything before it must pass, and once something flags the
-lost event the test passes by itself. Each carries its number (Q92-G3 to Q92-G6), which must stand under "Open gaps" in
+lost event the test passes by itself. Each carries its number (Q92-G4 and Q92-G5), which must stand under "Open gaps" in
 docs/operations/lost-payment-webhooks.md: a green run with expected failures does NOT mean that the gaps are closed. The
 measure is always the same: what the provider holds for the donation equals
 what the ledger holds, or a payout block or an alert says why not."""
@@ -610,7 +610,7 @@ def test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event
         assert p.monitor(o, refunds=[(o, ref, "failed")])["error"] is None
     post_twice(p, o)
     assert in_ledger(o) == PAID - REFUND != o.held
-    # Q92-G6 (closed by 9022): the listed status is compared with the current evidence, not only the id and amount
+    # Q92-G6 (closed by 0128): the listed status is compared with the current evidence, not only the id and amount
     assert reasons(o) == ["reconciler_unmatched"]
     assert [a for a in alerts_for(ref, o.pid) if a != "payment_refund_succeeded"] == ["stripe_reconciliation_unmatched"]
     redeliver(p, delivery, "integrity_recorded")
@@ -741,15 +741,12 @@ def test_recovery_of_a_payment_whose_partial_refund_was_lost_too(provider):
     p.refunded_at_the_provider(o)
     outcome = p.recover(o)
     post_twice(p, o)
-    credited_in_full = bool(_entries(o.did)) and in_ledger(o) == PAID and not reasons(o)
-    if outcome[0] != 0:
-        assert outcome in ((1, "refused", "charge_refunded_or_disputed"), (2, "stopped", "payment_refunded"))
-        assert _entries(o.did) == []
-        redeliver(p, capture, "completed")
+    # Q92-G3 (closed by PR 406): it never credits the full amount of a payment that was partly refunded
+    assert outcome in ((1, "refused", "charge_refunded_or_disputed"), (2, "stopped", "payment_refunded"))
+    assert _entries(o.did) == []
+    redeliver(p, capture, "completed")
     redeliver(p, refund, "integrity_recorded")
     corrected(p, o, "refund")
-    if credited_in_full:
-        gap("Q92-G3", "the Razorpay recovery does not read amount_refunded and credits the full amount")
 
 
 # ── 6. the provider's books against the ledger ─────────────────────────────────────────────────────────────────────

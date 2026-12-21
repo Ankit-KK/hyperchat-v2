@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Result = { ok: true; status: number; data: unknown } | { ok: false; error: unknown };
@@ -17,7 +18,10 @@ const NAMES = [
   "reject",
   "agencies",
   "ownerInvite",
+  "held",
+  "release",
   "close",
+  "classify",
   "affiliations",
   "affiliation",
   "resolve",
@@ -52,7 +56,7 @@ vi.mock("../lib/stepup", () => ({
   },
   grantHeaders: () => ({}),
 }));
-const { Partners } = await import("./partners");
+const { Partners, releaseDigest } = await import("./partners");
 
 const application = {
   id: "a1",
@@ -79,6 +83,7 @@ const agency = {
   owner_account_id: null,
   owner_last_login_at: null,
   owner_invite: null,
+  classification: null,
 };
 const affiliation = {
   id: "f1",
@@ -104,6 +109,7 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   answers = {
+    held: () => ok({ held: [] }),
     keys: () =>
       ok({
         keys: [
@@ -129,6 +135,7 @@ beforeEach(() => {
     agencies: () => ok({ agencies: [agency] }),
     ownerInvite: () => ok({ invite_id: "i1", expires_at: "2026-12-15T10:00:00Z", replaced: 0 }),
     close: () => ok({ agency: { ...agency, status: "closed" } }),
+    classify: () => ok({ agency: { ...agency, classification: "test" } }),
     affiliations: () => ok({ affiliations: [affiliation] }),
     affiliation: () => ok({ affiliation, events: [] }),
     resolve: () => ok({ affiliation: { ...affiliation, state: "pending_identity" }, events: [] }),
@@ -208,6 +215,77 @@ describe("partners and agencies", () => {
       { cause: "agency_request", note: "asked by email" },
       null,
     ]);
+  });
+
+  it("shows an unmarked agency as such and marks it only with a passkey, also in draft, after saying what changes", async () => {
+    await open(draft, "Agencies");
+    expect(await screen.findByText(/IN · active · Not classified/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Manage Bright Talent" }));
+    const panel = within(screen.getByRole("region", { name: "Bright Talent" }));
+    const mark = panel.getByRole("button", { name: "Mark as a test agency…" }) as HTMLButtonElement;
+    expect(mark.disabled).toBe(true); // a reason first
+    fireEvent.change(panel.getByLabelText(/Why it is real or a test/), { target: { value: " our demo " } });
+    await act(async () => {
+      fireEvent.click(mark);
+    });
+    expect(
+      confirmPanel().getByText(/public statistics leave it and its creators out. Nothing else changes/),
+    ).toBeTruthy();
+    expect(stepUps[0]!.expect).toEqual({ action: "agency.classify", target: "agency:g1" });
+    expect(names()).not.toContain("classify");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+    });
+    expect(calls.find((c) => c.name === "classify")!.args).toEqual([
+      "g1",
+      { classification: "test", reason: "our demo" },
+      "grant-1",
+    ]);
+  });
+
+  it("releases exactly the items shown as releasable, with a passkey also in draft", async () => {
+    const item = (donation_id: string, net_minor: number, refusal: string | null = null) => ({
+      donation_id,
+      affiliation_id: "f1",
+      creator_name: "Tsukii",
+      currency: "INR",
+      net_minor,
+      posted_at: "2026-12-10T10:00:00Z",
+      ended_at: "2026-12-09T10:00:00Z",
+      refusal,
+    });
+    const shown = [item("d2", 300), item("d1", 150), item("d3", 900, "payment_blocked")];
+    answers.held = () => ok({ held: shown });
+    answers.release = () => ok({ release_id: "r1", count: 2, net_minor: 450, currency: "INR" });
+    await open(draft, "Agencies");
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Bright Talent" }));
+    const held = within(await screen.findByRole("region", { name: "Held commission" }));
+    expect(
+      await held.findByText(/900.*|9\.00 INR.*a dispute or refund of the donation is still open/),
+    ).toBeTruthy();
+    const button = held.getByRole("button", { name: "Release 2 for Tsukii, 4.50 INR…" });
+    expect(button.matches(":disabled")).toBe(true); // no reason yet
+    fireEvent.change(held.getByLabelText("Reason for a release (required)"), {
+      target: { value: " ended well " },
+    });
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    await screen.findByRole("region", { name: /Approve with your passkey/ });
+    expect(stepUps[0]!.expect).toEqual({ action: "agency.commission.release", target: "agency:g1" });
+    expect(names()).not.toContain("release");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Approve with|passkey/ }));
+    });
+    // sha256("d1:150\nd2:300"), as 0113 builds it
+    const digest = createHash("sha256").update("d1:150\nd2:300").digest("hex");
+    expect(await releaseDigest(shown.slice(0, 2) as never)).toBe(digest);
+    expect(calls.find((c) => c.name === "release")!.args).toEqual([
+      "g1",
+      { donations: ["d2", "d1"], net_minor: 450, currency: "INR", digest, reason: "ended well" },
+      "grant-1",
+    ]);
+    expect(await screen.findByText("Released 4.50 INR. Nothing was paid.")).toBeTruthy();
   });
 
   it("emails the owner invitation only after saying to whom", async () => {

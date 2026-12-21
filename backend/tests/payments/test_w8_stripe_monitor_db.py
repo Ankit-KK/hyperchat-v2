@@ -250,7 +250,7 @@ def test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_covering_ev
     assert sorted(a[1]["provider_ref"] for a in _alerts("stripe_reconciliation_unmatched")) == sorted([r1, r2])
     send(sapp, "refund.updated", refund(pi, r1, "succeeded", amount=2000))  # same id, but covers less: no release
     assert "reconciler_unmatched" in _blocks(did)
-    # Q92-G6 (9022): r1's signed events now disagree on the amount, so 0071's view marks its evidence conflicting
+    # Q92-G6 (0128): r1's signed events now disagree on the amount, so 0071's view marks its evidence conflicting
     # (H-CONFLICT). Conflicting evidence never agrees with a listing: r1 stays a finding for the owner.
     send(sapp, "refund.updated", refund(pi, r1, "succeeded"))
     assert "reconciler_unmatched" in _blocks(did)

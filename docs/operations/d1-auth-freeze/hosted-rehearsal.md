@@ -287,7 +287,7 @@ FROM unnest(ARRAY['d1_rehearsal_reader', 'd1_rehearsal_noperm']) r;
    - `source_freeze       active`;
    - a `source_fingerprint`. Record it.
 2. **Apply.** `python -B -E -s -m etl.auth_hash_import --apply --expected-fingerprint <recorded>`:
-   - **Prompts:** target role `hyperchat_app`, database `hyperchat_rehearsal`, the typed phrase.
+   - **Prompts:** target role `hyperchat_auth`, database `hyperchat_rehearsal`, the typed phrase.
    - **Source role:** the one H10 settled on. For `postgres`, add `--accept-writable-source-role`.
    - **Expected:** `import_run_id …`, then `APPLIED (one transaction, committed)` with `updated 3`, exit 0.
 3. **Verify.** `psql … -v run_id=<id> -f code/docs/operations/d1-auth-freeze/import_status.sql` on the **local**

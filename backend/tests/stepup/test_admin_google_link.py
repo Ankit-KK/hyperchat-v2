@@ -114,7 +114,7 @@ def preexisting_link(email: str, subject: str):
 
 
 def identities(user_id: str) -> set[str]:
-    with db() as conn:
+    with fixture_db() as conn:
         return {r[0] for r in conn.execute("SELECT provider_subject FROM public.user_identities WHERE user_id = %s",
                                            (user_id,))}
 

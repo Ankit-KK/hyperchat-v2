@@ -37,8 +37,9 @@ we complete afterwards. Its next attempt answers `duplicate`; nothing is counted
 | First choice | wait for the automatic retry, or ask support for a replay | resend the event |
 | Otherwise | the recovery command | the recovery command |
 
-1. **Before recovering a Razorpay payment, open it in the Razorpay Dashboard. If anything was refunded or it is
-   disputed, do not run the command** (Q92-G3): get the events replayed instead. For Stripe the command checks this.
+1. **Before recovering a Razorpay payment, open it in the Razorpay Dashboard. If it is disputed, do not run the
+   command:** Razorpay's payment does not say so. Get the events replayed instead. The command itself refuses a payment
+   with any refund (both providers), and for Stripe a disputed one.
 2. Run it as **root** with the release venv; it asks for the order id to be typed out:
    ```
    python -B -m app.payments.recover --env-file /etc/hyperchat/api.env --order <our order id> \
@@ -50,6 +51,7 @@ we complete afterwards. Its next attempt answers `duplicate`; nothing is counted
 3. Read the answer:
    - exit 0, `recovered` or `already_paid` (the webhook was faster): done;
    - exit 2, `payment_status_success`: it was already paid when you started; nothing was written;
+   - exit 2, `payment_refunded` (Razorpay): something was refunded. Only the replayed events complete this payment;
    - exit 1, `evidence_present` or `charge_refunded_or_disputed`: a refund or dispute exists. Only the replayed
      capture event completes this payment;
    - anything else: nothing was written; `docs/payments-api.md` §6a.
@@ -76,7 +78,7 @@ Running it twice, or while the webhook arrives, completes the payment once.
 it, once per finding. It removes the payout block and the ledger keeps the full amount (Q92-G5). It is for a finding
 that the owner has checked to be harmless.
 
-## Fixed in the 0128 draft (migration 9022; not merged, not deployed)
+## Fixed in the 0128 draft (migration 0128; not merged, not deployed)
 These hold only once 0128 is merged and deployed; until then the gap stands on every environment.
 
 - **Q92-G6: a Stripe refund that first succeeds and then fails.** If the second event was lost, the monitor did not
@@ -105,9 +107,6 @@ These hold only once 0128 is merged and deployed; until then the gap stands on e
 Each was shown by a test on PostgreSQL 17 (2026-12-16). Those tests are marked as expected failures with the same
 number, so **CI is green while these gaps are open.** Remove an entry only together with its fix.
 
-- **Q92-G3: Razorpay recovery credits too much.** If the payment and its partial refund were both lost, the recovery
-  command credits the full amount; it does not read `amount_refunded`. (A fully refunded payment is no longer
-  `captured` and is refused.) Fix proposed in PR 406. Test: `test_recovery_of_a_payment_whose_partial_refund_was_lost_too`.
 - **Q92-G4: a Razorpay refund or dispute that never arrives is not detected** and does not block the payout. Tests:
   `test_a_refund_or_dispute_that_is_never_redelivered_is_found`,
   `test_a_later_signed_event_shows_a_lost_razorpay_refund_in_the_report_only`.

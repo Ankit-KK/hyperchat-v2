@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "9022": "bed19ce12339b96114515784f28609ec3482739903727de899525854248d517e"
+  "0104": "5edc55fda4e5b62e92b91c63472291c37b90c9afa6556e5f41592bfd01be1b3e"
  },
  "behaviours": {
-  "bed19ce12339b96114515784f28609ec3482739903727de899525854248d517e": {
+  "5edc55fda4e5b62e92b91c63472291c37b90c9afa6556e5f41592bfd01be1b3e": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -3000,56 +3000,6 @@
       "table|stripe_reconciler_findings|column_update_granted:c:hyperchat_stepup",
       "table|stripe_reconciler_findings|column_update_granted:c:hyperchat_worker"
      ],
-     "cols:stripe_reconciler_last_seen": [
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:PUBLIC",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_app",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_worker",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:PUBLIC",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_app",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_worker",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:PUBLIC",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_app",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_worker"
-     ],
      "cols:stripe_reconciler_resolutions": [
       "table|stripe_reconciler_resolutions|column_insert_granted:c:PUBLIC",
       "table|stripe_reconciler_resolutions|column_insert_granted:c:hyperchat_alertdelivery",
@@ -3668,6 +3618,23 @@
       "function|ledger_adjustments_guard|function_acl:ledger_adjustments_guard():hyperchat_settle:EXECUTE",
       "function|ledger_adjustments_guard|function_acl:ledger_adjustments_guard():hyperchat_stepup:EXECUTE",
       "function|ledger_adjustments_guard|function_acl:ledger_adjustments_guard():hyperchat_worker:EXECUTE"
+     ],
+     "exec:ledger_admin_creator_rates": [
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):PUBLIC:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_auth:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_ledger:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_migrator:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_rates:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_readonly:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_settle:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_stepup:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_worker:EXECUTE"
      ],
      "exec:ledger_carry_forward": [
       "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):PUBLIC:EXECUTE",
@@ -5869,9 +5836,6 @@
      "owner:stripe_reconciler_findings": [
       "relation|stripe_reconciler_findings|ownership:stripe_reconciler_findings"
      ],
-     "owner:stripe_reconciler_last_seen": [
-      "relation|stripe_reconciler_last_seen|ownership:stripe_reconciler_last_seen"
-     ],
      "owner:stripe_reconciler_resolutions": [
       "relation|stripe_reconciler_resolutions|ownership:stripe_reconciler_resolutions"
      ],
@@ -5953,6 +5917,9 @@
      ],
      "proisstrict:ledger_adjustments_guard": [
       "function|ledger_adjustments_guard|function_attr:proisstrict"
+     ],
+     "proisstrict:ledger_admin_creator_rates": [
+      "function|ledger_admin_creator_rates|function_attr:proisstrict"
      ],
      "proisstrict:ledger_carry_forward": [
       "function|ledger_carry_forward|function_attr:proisstrict"
@@ -6358,6 +6325,9 @@
      ],
      "prosecdef:ledger_adjustments_guard": [
       "function|ledger_adjustments_guard|security"
+     ],
+     "prosecdef:ledger_admin_creator_rates": [
+      "function|ledger_admin_creator_rates|security"
      ],
      "prosecdef:ledger_carry_forward": [
       "function|ledger_carry_forward|security"
@@ -12565,104 +12535,6 @@
       "table|stripe_reconciler_findings|table_update_granted:hyperchat_stepup",
       "table|stripe_reconciler_findings|table_update_granted:hyperchat_worker"
      ],
-     "rights:stripe_reconciler_last_seen": [
-      "table|stripe_reconciler_last_seen|table_delete_granted:PUBLIC",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_app",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_worker",
-      "table|stripe_reconciler_last_seen|table_insert_granted:PUBLIC",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_app",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_worker",
-      "table|stripe_reconciler_last_seen|table_references_granted:PUBLIC",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_app",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_worker",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:PUBLIC",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_app",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_worker",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:PUBLIC",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_app",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_worker",
-      "table|stripe_reconciler_last_seen|table_update_granted:PUBLIC",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_app",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_worker"
-     ],
      "rights:stripe_reconciler_resolutions": [
       "table|stripe_reconciler_resolutions|table_delete_granted:PUBLIC",
       "table|stripe_reconciler_resolutions|table_delete_granted:hyperchat_alertdelivery",
@@ -16580,67 +16452,6 @@
       "table|stripe_reconciler_findings|table_acl:stripe_reconciler_findings:hyperchat_worker:INSERT",
       "table|stripe_reconciler_findings|table_acl:stripe_reconciler_findings:hyperchat_worker:SELECT",
       "table|stripe_reconciler_findings|table_acl:stripe_reconciler_findings:hyperchat_worker:UPDATE"
-     ],
-     "tacl:stripe_reconciler_last_seen": [
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_alertdelivery:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_alertdelivery:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_alertdelivery:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_alertdelivery:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_app:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_app:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_app:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_app:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_auth:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_auth:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_auth:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_auth:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_invoice_scan:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_invoice_scan:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_invoice_scan:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_invoice_scan:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger_poster:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger_poster:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger_poster:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger_poster:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_lifecycle:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_lifecycle:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_lifecycle:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_lifecycle:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_migrator:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_migrator:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_migrator:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_migrator:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_paymonitor:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_paymonitor:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_paymonitor:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_paymonitor:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_payrecovery:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_payrecovery:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_payrecovery:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_payrecovery:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_rates:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_rates:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_rates:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_rates:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_readonly:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_readonly:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_readonly:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_settle:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_settle:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_settle:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_settle:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_stepup:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_stepup:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_stepup:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_stepup:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_worker:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_worker:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_worker:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_worker:UPDATE"
      ],
      "tacl:stripe_reconciler_resolutions": [
       "table|stripe_reconciler_resolutions|table_acl:stripe_reconciler_resolutions:hyperchat_alertdelivery:DELETE",
@@ -19832,56 +19643,6 @@
       "table|stripe_reconciler_findings|column_update_granted:c:hyperchat_stepup",
       "table|stripe_reconciler_findings|column_update_granted:c:hyperchat_worker"
      ],
-     "cols:stripe_reconciler_last_seen": [
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:PUBLIC",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_app",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|column_insert_granted:c:hyperchat_worker",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:PUBLIC",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_app",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|column_references_granted:c:hyperchat_worker",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:PUBLIC",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_app",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|column_update_granted:c:hyperchat_worker"
-     ],
      "cols:stripe_reconciler_resolutions": [
       "table|stripe_reconciler_resolutions|column_insert_granted:c:PUBLIC",
       "table|stripe_reconciler_resolutions|column_insert_granted:c:hyperchat_alertdelivery",
@@ -20500,6 +20261,23 @@
       "function|ledger_adjustments_guard|function_acl:ledger_adjustments_guard():hyperchat_settle:EXECUTE",
       "function|ledger_adjustments_guard|function_acl:ledger_adjustments_guard():hyperchat_stepup:EXECUTE",
       "function|ledger_adjustments_guard|function_acl:ledger_adjustments_guard():hyperchat_worker:EXECUTE"
+     ],
+     "exec:ledger_admin_creator_rates": [
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):PUBLIC:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_auth:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_ledger:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_migrator:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_rates:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_readonly:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_settle:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_stepup:EXECUTE",
+      "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_worker:EXECUTE"
      ],
      "exec:ledger_carry_forward": [
       "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):PUBLIC:EXECUTE",
@@ -22701,9 +22479,6 @@
      "owner:stripe_reconciler_findings": [
       "relation|stripe_reconciler_findings|ownership:stripe_reconciler_findings"
      ],
-     "owner:stripe_reconciler_last_seen": [
-      "relation|stripe_reconciler_last_seen|ownership:stripe_reconciler_last_seen"
-     ],
      "owner:stripe_reconciler_resolutions": [
       "relation|stripe_reconciler_resolutions|ownership:stripe_reconciler_resolutions"
      ],
@@ -22785,6 +22560,9 @@
      ],
      "proisstrict:ledger_adjustments_guard": [
       "function|ledger_adjustments_guard|function_attr:proisstrict"
+     ],
+     "proisstrict:ledger_admin_creator_rates": [
+      "function|ledger_admin_creator_rates|function_attr:proisstrict"
      ],
      "proisstrict:ledger_carry_forward": [
       "function|ledger_carry_forward|function_attr:proisstrict"
@@ -23190,6 +22968,9 @@
      ],
      "prosecdef:ledger_adjustments_guard": [
       "function|ledger_adjustments_guard|security"
+     ],
+     "prosecdef:ledger_admin_creator_rates": [
+      "function|ledger_admin_creator_rates|security"
      ],
      "prosecdef:ledger_carry_forward": [
       "function|ledger_carry_forward|security"
@@ -29397,104 +29178,6 @@
       "table|stripe_reconciler_findings|table_update_granted:hyperchat_stepup",
       "table|stripe_reconciler_findings|table_update_granted:hyperchat_worker"
      ],
-     "rights:stripe_reconciler_last_seen": [
-      "table|stripe_reconciler_last_seen|table_delete_granted:PUBLIC",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_app",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|table_delete_granted:hyperchat_worker",
-      "table|stripe_reconciler_last_seen|table_insert_granted:PUBLIC",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_app",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|table_insert_granted:hyperchat_worker",
-      "table|stripe_reconciler_last_seen|table_references_granted:PUBLIC",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_app",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|table_references_granted:hyperchat_worker",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:PUBLIC",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_app",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|table_trigger_granted:hyperchat_worker",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:PUBLIC",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_app",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|table_truncate_granted:hyperchat_worker",
-      "table|stripe_reconciler_last_seen|table_update_granted:PUBLIC",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_alertdelivery",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_app",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_auth",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_invoice_scan",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_ledger",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_ledger_poster",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_lifecycle",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_migrator",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_paymonitor",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_payrecovery",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_rates",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_readonly",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_settle",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_stepup",
-      "table|stripe_reconciler_last_seen|table_update_granted:hyperchat_worker"
-     ],
      "rights:stripe_reconciler_resolutions": [
       "table|stripe_reconciler_resolutions|table_delete_granted:PUBLIC",
       "table|stripe_reconciler_resolutions|table_delete_granted:hyperchat_alertdelivery",
@@ -33413,67 +33096,6 @@
       "table|stripe_reconciler_findings|table_acl:stripe_reconciler_findings:hyperchat_worker:SELECT",
       "table|stripe_reconciler_findings|table_acl:stripe_reconciler_findings:hyperchat_worker:UPDATE"
      ],
-     "tacl:stripe_reconciler_last_seen": [
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_alertdelivery:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_alertdelivery:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_alertdelivery:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_alertdelivery:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_app:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_app:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_app:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_app:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_auth:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_auth:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_auth:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_auth:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_invoice_scan:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_invoice_scan:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_invoice_scan:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_invoice_scan:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger_poster:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger_poster:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger_poster:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_ledger_poster:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_lifecycle:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_lifecycle:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_lifecycle:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_lifecycle:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_migrator:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_migrator:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_migrator:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_migrator:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_paymonitor:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_paymonitor:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_paymonitor:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_paymonitor:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_payrecovery:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_payrecovery:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_payrecovery:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_payrecovery:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_rates:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_rates:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_rates:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_rates:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_readonly:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_readonly:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_readonly:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_settle:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_settle:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_settle:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_settle:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_stepup:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_stepup:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_stepup:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_stepup:UPDATE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_worker:DELETE",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_worker:INSERT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_worker:SELECT",
-      "table|stripe_reconciler_last_seen|table_acl:stripe_reconciler_last_seen:hyperchat_worker:UPDATE"
-     ],
      "tacl:stripe_reconciler_resolutions": [
       "table|stripe_reconciler_resolutions|table_acl:stripe_reconciler_resolutions:hyperchat_alertdelivery:DELETE",
       "table|stripe_reconciler_resolutions|table_acl:stripe_reconciler_resolutions:hyperchat_alertdelivery:INSERT",
@@ -33671,10 +33293,10 @@
   }
  },
  "heads": {
-  "9022": "f0c5329519ad80f09879c2803cce9dc5ddef801bbe72c443489edc569afaa6d0"
+  "0104": "f9dae3931b1d3b7f031136b69d99cbe444225d326b49aff1e7d34dd965066896"
  },
  "snapshots": {
-  "f0c5329519ad80f09879c2803cce9dc5ddef801bbe72c443489edc569afaa6d0": {
+  "f9dae3931b1d3b7f031136b69d99cbe444225d326b49aff1e7d34dd965066896": {
    "column_acl": [
     [
      "donations",
@@ -33921,6 +33543,7 @@
     "donations_credit_writer",
     "job_enqueue",
     "jobs_purge",
+    "ledger_admin_creator_rates",
     "ledger_creator_rate_set",
     "ledger_fx_settle",
     "ledger_fx_settle_pending",
@@ -34035,6 +33658,9 @@
     "kyc_hmac_sha256": [],
     "ledger_adjustment_post": [],
     "ledger_adjustments_guard": [],
+    "ledger_admin_creator_rates": [
+     "hyperchat_app"
+    ],
     "ledger_carry_forward": [],
     "ledger_creator_rate_set": [
      "hyperchat_app"
@@ -34509,6 +34135,16 @@
      ],
      "provolatile": "v",
      "returns": "trigger",
+     "strict": false
+    },
+    "ledger_admin_creator_rates": {
+     "args": "p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "s",
+     "returns": "record",
      "strict": false
     },
     "ledger_carry_forward": {
@@ -35667,7 +35303,6 @@
     "payment_reversal_monitor_runs",
     "payment_webhook_secrets",
     "realtime_outbox",
-    "stripe_reconciler_last_seen",
     "stripe_webhook_secrets"
    ],
    "owned_relations": [
@@ -35733,7 +35368,6 @@
     "streamers",
     "stripe_charge_snapshots",
     "stripe_reconciler_findings",
-    "stripe_reconciler_last_seen",
     "stripe_reconciler_resolutions",
     "stripe_webhook_secrets",
     "system_alerts"
@@ -35763,8 +35397,9 @@
     "kyc_hmac_sha256": "be6c39a3c9dd01b6c8f9102b080820e5",
     "ledger_adjustment_post": "ea7b8b5ee30e534778e0bbb64736aa3a",
     "ledger_adjustments_guard": "6e22257b5a6001d911f0d80dcba5db0b",
+    "ledger_admin_creator_rates": "b9201d5e36aafb4af0e77935223eb936",
     "ledger_carry_forward": "f0660f00735cbe371e692b8f8f05ca1d",
-    "ledger_creator_rate_set": "576aca92204b880a68fdd8b735b09220",
+    "ledger_creator_rate_set": "4d0503bef56c52b49c6e4bfa7c0ad03a",
     "ledger_creator_rates_guard": "68e43dcb41c021cd96135e58a13d28b6",
     "ledger_entries_append_only": "505d4775cc4212b3465dada2ac70fd95",
     "ledger_fx_settle": "5a5811daf146783f7966761ba5752b87",
@@ -35844,11 +35479,11 @@
     "payment_monitor_alert": "4e4ea2facf1c1a55198b17d14a92f079",
     "payment_monitor_expiry_alerts": "fce2bf28e7d28f35e9ac9a1218bf7b8b",
     "payment_monitor_heartbeat": "4f91e7f72902171dec0f9bf477932dfa",
-    "payment_payout_block_rows": "aa83a4bdbe16c10131a5f59b15ccb8fd",
+    "payment_payout_block_rows": "4f371dd7fe8a03f61d1cf232468d4202",
     "payment_payout_clearance_check": "993b4790227897b5ea68cc9ff709c2a7",
     "payment_payout_clearance_issue": "6d3115561ce49e5ec303d7c84b48e893",
     "payment_payout_gate": "af11c166bb52a129b42396a87b7064eb",
-    "payment_reconciler_record": "3ce3edc48159aa51e67db37ebf9828d7",
+    "payment_reconciler_record": "2627169aad48fd26c7841c19c3072f5c",
     "payment_recover_captured": "c0e60ef5751916406bacd8a85ca7af2c",
     "payment_recover_captured_stripe": "6c23230629dc7977ee627643a40851f4",
     "payment_refund_confirm": "12ab903027c8a366496db66ddc255017",
@@ -35939,7 +35574,6 @@
     "streamers",
     "stripe_charge_snapshots",
     "stripe_reconciler_findings",
-    "stripe_reconciler_last_seen",
     "stripe_reconciler_resolutions",
     "stripe_webhook_secrets",
     "system_alerts"
@@ -36005,7 +35639,6 @@
     "streamer_donator_totals",
     "stripe_charge_snapshots",
     "stripe_reconciler_findings",
-    "stripe_reconciler_last_seen",
     "stripe_reconciler_resolutions",
     "stripe_webhook_secrets",
     "system_alerts"
@@ -36184,7 +35817,6 @@
     "streamer_donator_totals": [],
     "stripe_charge_snapshots": [],
     "stripe_reconciler_findings": [],
-    "stripe_reconciler_last_seen": [],
     "stripe_reconciler_resolutions": [],
     "stripe_webhook_secrets": [],
     "system_alerts": []
@@ -38784,46 +38416,6 @@
      ],
      [
       "stripe_reconciler_findings",
-      "hyperchat_readonly",
-      "SELECT"
-     ],
-     [
-      "stripe_reconciler_last_seen",
-      "hyperchat_owner",
-      "DELETE"
-     ],
-     [
-      "stripe_reconciler_last_seen",
-      "hyperchat_owner",
-      "INSERT"
-     ],
-     [
-      "stripe_reconciler_last_seen",
-      "hyperchat_owner",
-      "REFERENCES"
-     ],
-     [
-      "stripe_reconciler_last_seen",
-      "hyperchat_owner",
-      "SELECT"
-     ],
-     [
-      "stripe_reconciler_last_seen",
-      "hyperchat_owner",
-      "TRIGGER"
-     ],
-     [
-      "stripe_reconciler_last_seen",
-      "hyperchat_owner",
-      "TRUNCATE"
-     ],
-     [
-      "stripe_reconciler_last_seen",
-      "hyperchat_owner",
-      "UPDATE"
-     ],
-     [
-      "stripe_reconciler_last_seen",
       "hyperchat_readonly",
       "SELECT"
      ],
@@ -41835,51 +41427,6 @@
       "SELECT"
      ],
      [
-      "stripe_reconciler_last_seen",
-      "hyperchat_owner",
-      "DELETE"
-     ],
-     [
-      "stripe_reconciler_last_seen",
-      "hyperchat_owner",
-      "INSERT"
-     ],
-     [
-      "stripe_reconciler_last_seen",
-      "hyperchat_owner",
-      "MAINTAIN"
-     ],
-     [
-      "stripe_reconciler_last_seen",
-      "hyperchat_owner",
-      "REFERENCES"
-     ],
-     [
-      "stripe_reconciler_last_seen",
-      "hyperchat_owner",
-      "SELECT"
-     ],
-     [
-      "stripe_reconciler_last_seen",
-      "hyperchat_owner",
-      "TRIGGER"
-     ],
-     [
-      "stripe_reconciler_last_seen",
-      "hyperchat_owner",
-      "TRUNCATE"
-     ],
-     [
-      "stripe_reconciler_last_seen",
-      "hyperchat_owner",
-      "UPDATE"
-     ],
-     [
-      "stripe_reconciler_last_seen",
-      "hyperchat_readonly",
-      "SELECT"
-     ],
-     [
       "stripe_reconciler_resolutions",
       "hyperchat_owner",
       "DELETE"
@@ -42082,7 +41629,6 @@
     "streamer_donator_totals",
     "stripe_charge_snapshots",
     "stripe_reconciler_findings",
-    "stripe_reconciler_last_seen",
     "stripe_reconciler_resolutions",
     "stripe_webhook_secrets",
     "system_alerts"
@@ -43246,17 +42792,6 @@
      ]
     ],
     "stripe_reconciler_findings.stripe_reconciler_findings_payout_fence": [
-     "payout_source_fence",
-     "AFTER",
-     "STATEMENT",
-     [
-      "DELETE",
-      "INSERT",
-      "TRUNCATE",
-      "UPDATE"
-     ]
-    ],
-    "stripe_reconciler_last_seen.stripe_reconciler_last_seen_payout_fence": [
      "payout_source_fence",
      "AFTER",
      "STATEMENT",
