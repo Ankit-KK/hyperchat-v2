@@ -670,6 +670,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agency-termination-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin List Termination Requests
+         * @description Termination requests, newest first; state: open (default), withdrawn, approved, refused, closed or all.
+         */
+        get: operations["admin_list_termination_requests_api_v1_admin_agency_termination_requests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-termination-requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin Get Termination Request */
+        get: operations["admin_get_termination_request_api_v1_admin_agency_termination_requests__request_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-termination-requests/{request_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Admin Approve Termination Request
+         * @description Approve: the partnership ends now (0070's termination, cause agency_request or creator_request, in this same
+         *     transaction). One passkey: step-up agency.affiliation.terminate on the partnership with that cause. Commission
+         *     earned before stays (OD-P5); the creator keeps its account and donations.
+         */
+        post: operations["admin_approve_termination_request_api_v1_admin_agency_termination_requests__request_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-termination-requests/{request_id}/refuse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Admin Refuse Termination Request
+         * @description Refuse: the partnership continues unchanged. Step-up agency.termination_request.refuse on the request.
+         */
+        post: operations["admin_refuse_termination_request_api_v1_admin_agency_termination_requests__request_id__refuse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/alert-delivery": {
         parameters: {
             query?: never;
@@ -2155,6 +2234,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agency/invitations/{invitation_id}/termination-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agency Request Termination
+         * @description Ask HyperChat to end the partnership this invitation created. Nothing changes until an administrator approves;
+         *     the creator is not told. One open request per partnership.
+         */
+        post: operations["agency_request_termination_api_v1_agency_invitations__invitation_id__termination_request_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agency/invoices": {
         parameters: {
             query?: never;
@@ -2278,6 +2378,43 @@ export interface paths {
          */
         put: operations["put_logo_api_v1_agency_profile_logo_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/termination-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agency List Termination Requests
+         * @description This agency's own requests (never a creator's), newest first: the state, its own reason and the dates.
+         */
+        get: operations["agency_list_termination_requests_api_v1_agency_termination_requests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/termination-requests/{request_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Agency Withdraw Termination Request */
+        post: operations["agency_withdraw_termination_request_api_v1_agency_termination_requests__request_id__withdraw_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2628,6 +2765,51 @@ export interface paths {
         get: operations["creator_agency_api_v1_dashboard_streamers__streamer__agency_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dashboard/streamers/{streamer}/agency/termination-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Creator Get Termination Request
+         * @description The creator's own latest request about its partnership, or null.
+         */
+        get: operations["creator_get_termination_request_api_v1_dashboard_streamers__streamer__agency_termination_request_get"];
+        put?: never;
+        /**
+         * Creator Request Termination
+         * @description Ask HyperChat to end the creator's partnership with its agency. The creator keeps its account, donations and
+         *     normal operation; the agency is not told; nothing changes until an administrator approves.
+         */
+        post: operations["creator_request_termination_api_v1_dashboard_streamers__streamer__agency_termination_request_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dashboard/streamers/{streamer}/agency/termination-request/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Creator Withdraw Termination Request
+         * @description Withdraw the creator's open request.
+         */
+        post: operations["creator_withdraw_termination_request_api_v1_dashboard_streamers__streamer__agency_termination_request_withdraw_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4810,16 +4992,6 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
-        /** DecisionIn */
-        DecisionIn: {
-            /**
-             * Action
-             * @enum {string}
-             */
-            action: "review" | "approve" | "reject" | "invalidate";
-            /** Reason */
-            reason?: string | null;
-        };
         /** DisplayNameResult */
         DisplayNameResult: {
             /** Changes Remaining */
@@ -5475,6 +5647,14 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /**
+         * RequestIn
+         * @description The optional reason the requester gives (kept for administrators; never shown to the other side).
+         */
+        RequestIn: {
+            /** Reason */
+            reason?: string | null;
+        };
         /** ResetIn */
         ResetIn: {
             /** New Password */
@@ -5942,6 +6122,14 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /**
+         * DecisionIn
+         * @description An administrator's note, required for an approval and a refusal alike.
+         */
+        app__agency__termination__DecisionIn: {
+            /** Note */
+            note: string;
+        };
         /** TermsStatus */
         app__dashboard__models__TermsStatus: {
             /** Complete */
@@ -5950,6 +6138,16 @@ export interface components {
             documents: components["schemas"]["LegalDocument"][];
             /** Is Admin */
             is_admin: boolean;
+        };
+        /** DecisionIn */
+        app__routers__agency_invoices__DecisionIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "review" | "approve" | "reject" | "invalidate";
+            /** Reason */
+            reason?: string | null;
         };
         /** TermsStatus */
         app__soundboard__models__TermsStatus: {
@@ -6972,7 +7170,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DecisionIn"];
+                "application/json": components["schemas"]["app__routers__agency_invoices__DecisionIn"];
             };
         };
         responses: {
@@ -7117,6 +7315,148 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["VoidIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_list_termination_requests_api_v1_admin_agency_termination_requests_get: {
+        parameters: {
+            query?: {
+                state?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_get_termination_request_api_v1_admin_agency_termination_requests__request_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_approve_termination_request_api_v1_admin_agency_termination_requests__request_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["app__agency__termination__DecisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_refuse_termination_request_api_v1_admin_agency_termination_requests__request_id__refuse_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["app__agency__termination__DecisionIn"];
             };
         };
         responses: {
@@ -9747,6 +10087,43 @@ export interface operations {
             };
         };
     };
+    agency_request_termination_api_v1_agency_invitations__invitation_id__termination_request_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     agency_invoices_api_v1_agency_invoices_get: {
         parameters: {
             query?: never;
@@ -9965,6 +10342,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    agency_list_termination_requests_api_v1_agency_termination_requests_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    agency_withdraw_termination_request_api_v1_agency_termination_requests__request_id__withdraw_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -10575,6 +11007,109 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreatorAgency"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    creator_get_termination_request_api_v1_dashboard_streamers__streamer__agency_termination_request_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    creator_request_termination_api_v1_dashboard_streamers__streamer__agency_termination_request_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    creator_withdraw_termination_request_api_v1_dashboard_streamers__streamer__agency_termination_request_withdraw_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

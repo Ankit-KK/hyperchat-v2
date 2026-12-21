@@ -2529,3 +2529,22 @@ def test_the_agency_profile_head_moves_no_payment_expectation():
         FIXTURE_PROFILE["behaviour_heads"][PROFILE_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(PROFILE_HEAD) - 1]))
     assert found(at(PROFILE_HEAD), PROFILE_HEAD) == []
+
+
+REQUESTS_HEAD = "0120"  # Partner Program 11.16: termination requests
+FIXTURE_REQUESTS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{REQUESTS_HEAD}.json"))
+                              .read_text(encoding="utf-8"))
+
+
+def test_the_termination_requests_head_moves_no_payment_expectation():
+    """Head 0120 (termination requests): agency records only, none a PAY-15 payment object; its expectations are the
+    preceding head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(REQUESTS_HEAD))
+    assert list(FIXTURE_REQUESTS["heads"]) == [REQUESTS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_REQUESTS["heads"][REQUESTS_HEAD]
+    assert snap == FIXTURE_REQUESTS["snapshots"][FIXTURE_REQUESTS["heads"][REQUESTS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, REQUESTS_HEAD) == FIXTURE_REQUESTS["behaviours"][
+        FIXTURE_REQUESTS["behaviour_heads"][REQUESTS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(REQUESTS_HEAD) - 1]))
+    assert found(at(REQUESTS_HEAD), REQUESTS_HEAD) == []

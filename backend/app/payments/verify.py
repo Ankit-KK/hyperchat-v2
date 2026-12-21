@@ -2813,6 +2813,11 @@ HEAD_DELTAS = {
                             "agency_profile_events (append-only; SELECT for app and readonly, no runtime write), the "
                             "profile and logo definers for hyperchat_app, and a seeding trigger on agency_applications. "
                             "Agency records only: no PAY-15 payment object, role or grant on one changes"),
+    "0120": no_payment_delta("Partner Program 11.16 (termination requests): agency_termination_requests (SELECT for "
+                            "app and readonly, no runtime write; a guard trigger lets a row move once from open), the "
+                            "create, withdraw and decide definers for hyperchat_app, and a trigger on agency_affiliations "
+                            "that closes an open request when the partnership ends. Approval calls 0070's termination "
+                            "definer. Agency records only: no PAY-15 payment object, role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
