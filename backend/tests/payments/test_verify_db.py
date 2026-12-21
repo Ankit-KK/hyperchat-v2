@@ -3331,6 +3331,49 @@ def _stripe_evidence(vdb, did, pi, kind, ref, raw_status, amount=2500, *, deduct
             (wid, did, kind, event_type, ref, pi, phase, status, amount, currency, deducted, at, raw_status, *bt))
 
 
+def _owner_record(vdb, did, pid, ref, status, at, amount=1000) -> None:
+    """An owner's record as payment_owner_reversal_record writes it (9023; fixture as the owner), shown at second `at`."""
+    with vdb.owner() as c:
+        c.execute("WITH f AS (INSERT INTO public.stripe_reconciler_findings (provider, account, mode, kind, provider_ref, "
+                  "provider_payment_id, provider_status, amount, currency) VALUES ('razorpay', 'primary', 'test', 'refund', "
+                  "%(ref)s, %(pid)s, %(status)s, %(amount)s, 'INR') RETURNING id) "
+                  "INSERT INTO public.payment_owner_reversal_records (donation_id, finding_id, provider, account, mode, "
+                  "kind, provider_ref, provider_payment_id, provider_status, status, amount_paise, currency, shown_at, "
+                  "evidence_sha256, actor_user_id, grant_id, reason) SELECT %(did)s, f.id, 'razorpay', 'primary', 'test', "
+                  "'refund', %(ref)s, %(pid)s, %(status)s, %(status)s, %(amount)s, 'INR', to_timestamp(1800000000 + %(at)s), "
+                  "repeat('0', 64), gen_random_uuid(), gen_random_uuid(), 'test: an owner record of a lost refund' FROM f",
+                  {"did": did, "pid": pid, "ref": ref, "status": status, "at": at, "amount": amount})
+
+
+def test_9023_the_verifier_replays_which_owner_records_and_signed_events_count(vdb):
+    """payment_evidence_rows, the verifier's SQL replica of it and its Python rule agree, reference by reference."""
+    vdb.go("active", "apply")
+    sid = vdb.creator()
+    did, pid = vdb.donation(sid)
+    older, newer, tied, alone = ("rfnd_TESTvrf" + secrets.token_hex(4) for _ in range(4))
+    vdb.evidence(did, pid, "refund", older, "pending", 1000, at=0)
+    for ref in (older, newer, tied, alone):
+        _owner_record(vdb, did, pid, ref, "processed", 5)
+    vdb.evidence(did, pid, "refund", newer, "pending", 1000, at=9)
+    vdb.evidence(did, pid, "refund", tied, "pending", 1000, at=5)
+    with vdb.conn("hyperchat_readonly") as c, c.cursor(row_factory=dict_row) as cur:
+        now = verify._select(cur, verify.WITH_OWNER[verify.CUT_ROWS], {"d": did, "cut": "infinity"})
+        view = verify._select(cur, verify.CURRENT + " AND donation_id = %(d)s::uuid", {"d": did})
+        events = verify._select(cur, verify.WITH_OWNER[verify.REF_EVENTS], {"d": did})
+    assert [dict(x) for x in now] == [dict(x) for x in view]
+    assert {r["provider_ref"]: (r["status"], r["conflicting"]) for r in view} == {
+        older: ("processed", False), newer: ("pending", False), tied: ("processed", True), alone: ("processed", False)}
+    for r in view:
+        rows, held = verify.counted([e for e in events if e["provider_ref"] == r["provider_ref"]])
+        assert ({e["status"] for e in rows}, held) == ({r["status"]}, r["conflicting"])
+    vdb.settle(did)
+    assert vdb.one("SELECT hold FROM public.donation_reversals WHERE donation_id = %s", (did,)) == "H-CONFLICT"
+    clean, cpid = vdb.donation(sid, name="Clean")  # and a full report over a settled owner record finds nothing
+    _owner_record(vdb, clean, cpid, "rfnd_TESTvrf" + secrets.token_hex(4), "processed", 5, 2500)
+    assert vdb.settle(clean) == "evaluation"
+    assert pre_a5c(vdb.verify(donation=clean))["findings"] == []
+
+
 def test_stripe_the_cut_replica_equals_the_view_under_stripes_lattice(vdb):
     """A Stripe refund that fails after succeeding: the later-created 'succeeded' snapshot does NOT win (the lattice,
     not the event time, decides); the verifier's SQL replica and its Python ranking agree with the view."""

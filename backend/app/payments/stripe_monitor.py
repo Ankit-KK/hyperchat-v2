@@ -29,6 +29,7 @@ from datetime import UTC, datetime
 
 from psycopg.types.json import Jsonb
 
+from app.payments import stripe_integrity
 from app.payments.stripe import DISPUTE_ID, PAYMENT_INTENT, REFUND_ID, SESSION_ID, StripeError
 
 log = logging.getLogger("hyperchat.paymonitor")
@@ -79,7 +80,8 @@ def reconciler_items(refunds: list, disputes: list, mode: str | None = None) -> 
                     or type(amount) is not int or amount < 0 or not isinstance(currency, str)):
                 raise StripeError("bad_response", 200)
             items.append({"kind": kind, "provider_ref": ref, "payment_id": pi, "status": status, "amount": amount,
-                          "currency": currency, **({"mode": mode} if mode else {})})
+                          "currency": currency, **({"mode": mode} if mode else {}),
+                          **({"deducted": stripe_integrity.deducted(o)} if kind == "dispute" else {})})
     return items, skipped
 
 

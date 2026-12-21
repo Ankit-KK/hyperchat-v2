@@ -124,6 +124,7 @@
     "payment_monitor_alert(text,text,text,text)": ["hyperchat_paymonitor"],
     "payment_monitor_expiry_alerts()": ["hyperchat_paymonitor"],
     "payment_monitor_heartbeat(text,boolean,integer,integer,text,timestamp with time zone,timestamp with time zone)": ["hyperchat_paymonitor"],
+    "payment_owner_reversal_record(uuid,jsonb,timestamp with time zone,text,text)": ["hyperchat_app"],
     "payment_payout_block_rows()": ["hyperchat_app", "hyperchat_ledger", "hyperchat_readonly"],
     "payment_payout_clearance_check(uuid,text)": ["hyperchat_ledger", "hyperchat_readonly"],
     "payment_payout_clearance_issue(timestamp with time zone,timestamp with time zone,interval)": ["hyperchat_ledger"],

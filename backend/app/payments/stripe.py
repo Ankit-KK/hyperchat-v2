@@ -170,12 +170,12 @@ class StripeClient:
 
     async def retrieve_raw(self, path: str) -> tuple[dict, str]:
         """W8 recovery: GET one object; (its JSON object, the SHA-256 hex of the raw body). The body is never kept."""
-        data, raw = await self._call(path=path, method="GET", raw=True)
-        return data, hashlib.sha256(raw).hexdigest()
+        data, response = await self._call(path=path, method="GET", raw=True)
+        return data, hashlib.sha256(response.content).hexdigest()
 
     async def _call(self, method: str, path: str, form: dict | None = None, headers: dict | None = None, *,
                     raw: bool = False):
-        """One request, never retried; the JSON object answered (with raw: and its raw body), or StripeError (the
+        """One request, never retried; the JSON object answered (with raw: and the response), or StripeError (the
         reasons in the module doc)."""
         try:
             async with httpx.AsyncClient(base_url=self._base_url, transport=self._transport, timeout=self._timeout,
@@ -199,7 +199,7 @@ class StripeClient:
             raise StripeError("bad_response", status) from None
         if not isinstance(data, dict):
             raise StripeError("bad_response", status)
-        return (data, response.content) if raw else data
+        return (data, response) if raw else data
 
     # ── W1 / migration 0076: the provider-level finality check (P-1 amended), with the read-only key (OD-S2) ──
     async def session_state(self, session_id: str) -> SessionState:

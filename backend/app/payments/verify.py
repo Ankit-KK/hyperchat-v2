@@ -401,6 +401,27 @@ def _rank_key(e) -> tuple:
             e["recorded_at"], e["id"])
 
 
+_STATED = ("provider_payment_id", "kind", "phase", "status", "provider_status", "amount_paise", "currency",
+           "amount_deducted_paise")
+
+
+def counted(events, each=iter) -> tuple[list, bool]:
+    """9023 (payment_evidence_rows, replayed from its rule, not read): (the rows of one reference that take part in its
+    current state, whether the reference is held). `events`: in the statements' order, the owner's records first; with
+    none, every signed event counts, as before 9023. With one, the signed events the provider made after the latest
+    record count; with none of those, that record alone. A signed event without a time, or in the record's own second,
+    that says something else holds the reference: its order cannot be proven."""
+    if not events or not events[0].get("owner_record"):
+        return events, False
+    last = max((e for e in each(events) if e.get("owner_record")),
+               key=lambda e: (e["provider_event_at"], e["recorded_at"], e["id"]))
+    signed = [e for e in each(events) if not e.get("owner_record")]
+    after = [e for e in signed if e["provider_event_at"] and e["provider_event_at"] > last["provider_event_at"]]
+    held = any(any(e.get(k) != last.get(k) for k in _STATED) for e in signed if e["provider_event_at"] is None
+               or e["provider_event_at"] == last["provider_event_at"] and not after)
+    return after or [last], held
+
+
 def _conflicting(group) -> bool:
     """The view's `conflicting` over one reference's top-ranked events (0029: two statuses; a Stripe reference also
     an unknown status or a disagreement on amount, currency or deduction)."""
@@ -424,12 +445,13 @@ def ref_states(events, did, each=iter, limit: int | None = None) -> list | None:
     out = {None: None}
     for k in range(1, len(events) + 1):
         for subset in each(itertools.combinations(events, k)):
+            subset, held = counted(subset, each)
             w = max(each(subset), key=_rank_key)
             if w["donation_id"] != did:  # the view shows only this donation's rows
                 continue
             top = _rank_key(w)[:2]
             group = [e for e in each(subset) if _rank_key(e)[:2] == top]
-            row = {**{f: w[f] for f in ROW_FIELDS}, "conflicting": _conflicting(group)}
+            row = {**{f: w[f] for f in ROW_FIELDS}, "conflicting": held or _conflicting(group)}
             out.setdefault(tuple(sorted(row.items(), key=lambda kv: kv[0])), row)
             if limit is not None and len(out) > limit:
                 return [r for r in each(out.values())]  # provably over the bound: the rest is not needed
@@ -452,6 +474,70 @@ FP_NOW = """SELECT d.id::text AS id, md5(ROW((SELECT x.provider_payment_id FROM 
                            ',' ORDER BY c.provider_ref)
            FROM public.payment_integrity_current c WHERE c.donation_id = d.id))::text) AS fp
     FROM public.donations d WHERE d.id = ANY(%(ids)s::uuid[])"""
+
+# 9023 (Q92-G5): the same statements with the owner's records beside the signed events (payment_evidence_rows is not read:
+# its counting rule is replayed, here in SQL at a cut and in counted() above). An owner's record is evidence the provider
+# showed at shown_at, recorded then; it carries Stripe's raw status for Stripe only, as a signed event does.
+_BOTH = """SELECT s0.id, s0.donation_id, s0.match_type, s0.account, s0.kind, s0.provider_ref, s0.provider_payment_id,
+            s0.provider, s0.provider_status, s0.phase, s0.status, s0.amount_paise, s0.currency, s0.amount_deducted_paise,
+            s0.payment_amount_refunded_paise, s0.provider_event_at, s0.received_at, s0.recorded_at, false AS owner_record
+        FROM public.payment_integrity_events s0
+        UNION ALL SELECT o0.id, o0.donation_id, 'payment', o0.account, o0.kind, o0.provider_ref, o0.provider_payment_id,
+            o0.provider, CASE WHEN o0.provider = 'stripe' THEN o0.provider_status END, o0.phase, o0.status,
+            o0.amount_paise, o0.currency, o0.amount_deducted_paise, NULL, o0.shown_at, o0.recorded_at, o0.recorded_at, true
+        FROM public.payment_owner_reversal_records o0"""
+
+
+def _with_owner(sql: str, count: int) -> str:
+    """`sql` reading both sources; `count`: how many times it names the signed table (a changed statement fails here)."""
+    out, n = re.subn(r"public\.payment_integrity_events( (?:e|x|w)\b)?", lambda m: f"({_BOTH})" + (m.group(1) or " e"), sql)
+    assert n == count, n
+    return out.replace("ORDER BY e.provider_ref, e.id", "ORDER BY e.provider_ref, e.owner_record DESC, e.id").replace(
+        "e.provider_event_at, e.received_at, e.recorded_at ", "e.provider_event_at, e.received_at, e.recorded_at, "
+        "e.owner_record ")
+
+
+_SAID = "ROW({0}.provider_payment_id, {0}.kind, {0}.phase, {0}.status, {0}.provider_status, {0}.amount_paise, " \
+        "{0}.currency, {0}.amount_deducted_paise)"
+_COUNTED = """WITH at_cut AS (
+        SELECT e.* FROM (""" + _BOTH + """) e WHERE e.recorded_at <= %(cut)s
+          AND e.provider_ref IN (SELECT x.provider_ref FROM (""" + _BOTH + """) x WHERE x.donation_id = %(d)s::uuid)
+    ), owner_last AS (
+        SELECT DISTINCT ON (a.provider_ref) a.* FROM at_cut a WHERE a.owner_record
+        ORDER BY a.provider_ref, a.provider_event_at DESC, a.recorded_at DESC, a.id DESC
+    ), judged AS (
+        SELECT a.*, l.id AS last_id, NOT a.owner_record AND l.id IS NOT NULL
+                   AND coalesce(a.provider_event_at > l.provider_event_at, false) AS is_after,
+               NOT a.owner_record AND l.id IS NOT NULL AND """ + _SAID.format("a") + " IS DISTINCT FROM " + \
+    _SAID.format("l") + """ AS differs, a.provider_event_at = l.provider_event_at AS same_second
+        FROM at_cut a LEFT JOIN owner_last l ON l.provider_ref = a.provider_ref
+    ), ordering AS (
+        SELECT j.*, bool_or(is_after) OVER (PARTITION BY provider_ref) AS superseded FROM judged j
+    ), settled AS (
+        SELECT g.*, bool_or(differs AND (provider_event_at IS NULL OR (same_second AND NOT superseded)))
+                        OVER (PARTITION BY provider_ref) AS held,
+               last_id IS NULL OR is_after OR (id = last_id AND NOT superseded) AS counts
+        FROM ordering g
+    ), ranked AS ("""
+
+
+def _ranked_with_owner(sql: str) -> str:
+    """A _RANKED statement over the rows that count, `conflicting` also for a held reference."""
+    head, rest = sql.split("        FROM public.payment_integrity_events e\n", 1)
+    lateral, tail = rest.split("        WHERE e.recorded_at <= %(cut)s\n", 1)
+    tail = tail.split("%(d)s::uuid)\n", 1)[1]
+    rule = "(min(status) OVER same_rank <> max(status) OVER same_rank"
+    assert head.startswith("WITH ranked AS (") and tail.count(rule) == 1
+    return (_COUNTED + head[len("WITH ranked AS ("):] + "        FROM settled e\n" + lateral
+            + "        WHERE e.counts\n" + tail.replace(rule, "(coalesce(held, false) OR " + rule[1:]))
+
+
+WITH_OWNER = {  # the statement before 9023 -> from 9023
+    EVIDENCE: _with_owner(EVIDENCE, 1), ALL_EVENTS: _with_owner(ALL_EVENTS, 1), REF_EVENTS: _with_owner(REF_EVENTS, 2),
+    EVIDENCE_CUTS: _with_owner(EVIDENCE_CUTS, 2), CUT_ROWS: _ranked_with_owner(CUT_ROWS),
+    FP_CUT: _ranked_with_owner(FP_CUT),
+    # pending evidence is adopted into the signed table only: that arm keeps it
+    ALERT_GAPS: ALERT_GAPS.replace("public.payment_integrity_events w ", f"({_BOTH}) w ")}
 
 # I10 (revision 7 §5): names and logical identities only, never OIDs in the output
 CAT_ROLES = """SELECT r.oid::bigint AS oid, r.rolname::text AS name, r.rolsuper AS super, r.rolinherit AS inherit,
@@ -1266,7 +1352,8 @@ OWNED_RELATIONS = tuple(r for r in READ_RELATIONS if r != "alembic_version")  # 
 # 6a-2.12 (run-7): the pg_class.relkind a watched relation must have; every other one is a plain table ("r"). A
 # same-named view (or matview, partitioned or foreign table) owned by the owner passes ownership and the rules check
 # (a view's own "_RETURN" is allowed). 0029 creates payment_integrity_current as a view.
-RELATION_KINDS = {"payment_integrity_current": "v", "payment_payout_blocks": "v",  # 0029's and 0084's views
+RELATION_KINDS = {"payment_evidence_rows": "v",  # 9023's view
+                  "payment_integrity_current": "v", "payment_payout_blocks": "v",  # 0029's and 0084's views
                   "payment_refund_queue": "v"}  # 0076's view, watched from 0089
 SCHEMA_OWNER_CANDIDATES = frozenset({"pg_database_owner", OWNER})  # the exact one is derived in Phase 2B
 TRIGGER_RELS = (*PROTECTED_TABLES, *APPEND_ONLY_EVIDENCE, "donations")
@@ -2838,27 +2925,52 @@ HEAD_DELTAS = {
         "razorpay_reconciler_runs (owner-owned, hyperchat_readonly SELECT, 0097's payout fence: the gate reads it). "
         "payment_payout_block_rows (reconciler_unmatched for Razorpay), payment_payout_gate (its reconciler_gap) and "
         "payment_reconciler_record (Stripe's own findings, the key's mode) are re-rendered with the same signatures, owner "
-        "and EXECUTE. I20's replica applies the Razorpay rule.",
+        "and EXECUTE. I20's replica applies the Razorpay rule. "
+        "Q92-G5: payment_owner_reversal_records (owner-owned, append-only, app and hyperchat_readonly SELECT, 0097's "
+        "payout fence), written only by the definer payment_owner_reversal_record (app); payment_evidence_rows (a view, "
+        "no grant) is what payment_integrity_current, payment_reversal_monitor and evaluation_pending read, so an "
+        "owner's record is current evidence. From this head the replicas (the cut, attribution, snapshots, I20) replay "
+        "that rule over both tables, and an owner's release ends a finding only when no listing shows its id. "
+        "payment_full_check_marks (owner-only, append-only, fenced): both coverage functions ignore every run before the "
+        "newest mark, set after a restore.",
         functions={
             "payment_razorpay_coverage": _fn(
                 "OUT anchor timestamp with time zone, OUT watermark timestamp with time zone, "
                 "OUT again_at timestamp with time zone, OUT gap boolean", "record", "sql", _SPT_ONLY, volatile="s"),
             "payment_razorpay_reconciler_record": _fn(
                 "p_items jsonb, p_covered_from timestamp with time zone, p_covered_through timestamp with time zone, "
-                "p_error text", "integer", "plpgsql", _SPT_ONLY)},
-        pins={"payment_reconciler_record": "19fc6054fab55cda6f53f9c344ff2ae3",  # md5(prosrc), computed from 9023
-              "payment_payout_block_rows": "1c82578dccee607a8bf1015f7dccf480",
+                "p_error text", "integer", "plpgsql", _SPT_ONLY),
+            "payment_owner_reversal_record": _fn(
+                "p_donation uuid, p_evidence jsonb, p_shown_at timestamp with time zone, p_digest text, p_reason text, "
+                "OUT o_result text, OUT o_recorded integer", "record", "plpgsql", _SPT_ONLY)},
+        pins={"payment_reconciler_record": "263f3aaa971ec35f77b5b9d02db8c3a8",  # md5(prosrc), computed from 9023
+              "payment_payout_block_rows": "970b36a821f88fbb8c02b265b1954969",
+              "payment_reversal_monitor": "cf33cf6827e6212a1737edc9cac7646f",
+              "payment_stripe_coverage": "fd80512d5daab8ac7b8c974477448b36",
+              "payment_owner_reversal_record": "da07143eb145681e2f6d30b517b22564",
               "payment_payout_gate": "91229a0eea7510c721508bc721e3adf2",
-              "payment_razorpay_coverage": "73b112e15c7c1106858c6b2d437aa431",
-              "payment_razorpay_reconciler_record": "7280f1a01188726ee1b20f642526fa57"},
-        definers=frozenset({"payment_razorpay_coverage", "payment_razorpay_reconciler_record"}),
+              "payment_razorpay_coverage": "f95ce4312cde8022b323129754fc6383",
+              "payment_razorpay_reconciler_record": "db5de0fb235c7bcf520d3e25237bcd10"},
+        definers=frozenset({"payment_razorpay_coverage", "payment_razorpay_reconciler_record",
+                            "payment_owner_reversal_record"}),
         fn_acls={"payment_razorpay_coverage": frozenset({"hyperchat_paymonitor", "hyperchat_readonly"}),
-                 "payment_razorpay_reconciler_record": frozenset({"hyperchat_paymonitor"})},
-        relations={"razorpay_reconciler_runs": {"data": False}},
-        table_acls={"razorpay_reconciler_runs": {"hyperchat_readonly": ("SELECT",)}},
-        runtime_rights={"razorpay_reconciler_runs": frozenset()},
-        triggers={("razorpay_reconciler_runs", "razorpay_reconciler_runs_payout_fence"): (
-            "payout_source_fence", "AFTER", "STATEMENT", frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))},
+                 "payment_razorpay_reconciler_record": frozenset({"hyperchat_paymonitor"}),
+                 "payment_owner_reversal_record": frozenset({"hyperchat_app"})},
+        relations={"razorpay_reconciler_runs": {"data": False}, "payment_owner_reversal_records": {"data": True},
+                   "payment_evidence_rows": {"data": False}, "payment_full_check_marks": {"data": False}},
+        table_acls={"razorpay_reconciler_runs": {"hyperchat_readonly": ("SELECT",)},
+                    "payment_owner_reversal_records": {"hyperchat_app": ("SELECT",), "hyperchat_readonly": ("SELECT",)},
+                    "stripe_reconciler_last_seen": {"hyperchat_app": ("SELECT",), "hyperchat_readonly": ("SELECT",)},
+                    "payment_evidence_rows": OWNER_ONLY, "payment_full_check_marks": OWNER_ONLY},
+        runtime_rights={t: frozenset() for t in ("razorpay_reconciler_runs", "payment_owner_reversal_records",
+                                                 "payment_evidence_rows", "payment_full_check_marks")},
+        triggers={**{(t, f"{t}_payout_fence"): ("payout_source_fence", "AFTER", "STATEMENT",
+                                                frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))
+                     for t in ("razorpay_reconciler_runs", "payment_owner_reversal_records", "payment_full_check_marks")},
+                  **{(t, f"{t}_guard"): ("payment_evidence_guard", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"}))
+                     for t in ("payment_owner_reversal_records", "payment_full_check_marks")},
+                  **{(t, f"{t}_guard_truncate"): ("payment_evidence_guard", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))
+                     for t in ("payment_owner_reversal_records", "payment_full_check_marks")}},
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
@@ -3462,18 +3574,19 @@ class Verifier:
             tick()
             self.current[r["donation_id"]].append(r)
         self.evidence = defaultdict(list)
-        for r in q(EVIDENCE):
+        self.owner_rows = head in HEAD_DELTAS and head >= "9023"  # Q92-G5: the owner's records are evidence too
+        for r in q(self.stmt(EVIDENCE)):
             tick()
             self.evidence[r["donation_id"]].append(r)
         self.evals = {r["donation_id"]: r for r in each(q(EVALUATIONS))}
-        self.all_events = q(ALL_EVENTS)
+        self.all_events = q(self.stmt(ALL_EVENTS))
         self.stripe_snaps = q(STRIPE_SNAPSHOTS) if head in HEAD_DELTAS and head >= "0085" else []
         at_0088 = head in HEAD_DELTAS and head >= "0088"
         self.blocks_at = at_0088  # I20 reads the view in its phase, after I10 (a broken definer would abort here)
         self.findings_rows = q(RECONCILER_FINDINGS) if at_0088 else []  # I20's 8th reason (0088)
         self.last_seen = ({r["provider_ref"]: r for r in each(q(RECONCILER_LAST_SEEN))}  # 0128: that reason's new rule
                           if head in HEAD_DELTAS and head >= "0128" else None)
-        self.alert_gaps = q(ALERT_GAPS) if at_0088 else []  # I21
+        self.alert_gaps = q(self.stmt(ALERT_GAPS)) if at_0088 else []  # I21
         self.adoption_gaps = q(ADOPTION_GAPS) if at_0088 else []  # I22
         self.events_by_ref = defaultdict(list)
         for e in self.all_events:
@@ -3523,21 +3636,25 @@ class Verifier:
     def in_scope_bucket(self, streamer_id: str) -> bool:
         return self.scope_kind == "full" or (self.scope_kind == "creator" and streamer_id == self.scope_id)
 
+    def stmt(self, sql: str) -> str:
+        """The form of an evidence statement at this head (WITH_OWNER from 9023)."""
+        return WITH_OWNER[sql] if getattr(self, "owner_rows", False) else sql
+
     def cut_rows(self, did: str, cut) -> list[dict]:
-        return _select(self.cur, CUT_ROWS, {"d": did, "cut": cut})
+        return _select(self.cur, self.stmt(CUT_ROWS), {"d": did, "cut": cut})
 
     def fp_at(self, did: str, cut, mode: str) -> str:
-        return _select(self.cur, FP_CUT, {"d": did, "cut": cut, "mode": mode})[0]["fp"]
+        return _select(self.cur, self.stmt(FP_CUT), {"d": did, "cut": cut, "mode": mode})[0]["fp"]
 
     def evidence_cuts(self, did: str) -> list:
         """Decision 4: every evidence state the donation's refs ever had, from empty to the latest."""
-        return ["-infinity", *(r["recorded_at"] for r in self.budget.each(_select(self.cur, EVIDENCE_CUTS,
-                                                                                    {"d": did}))), "infinity"]
+        return ["-infinity", *(r["recorded_at"] for r in self.budget.each(_select(
+            self.cur, self.stmt(EVIDENCE_CUTS), {"d": did}))), "infinity"]
 
     def ref_events(self, did: str) -> dict:
         """Every append-only event of the donation's refs, by ref."""
         out = defaultdict(list)
-        for e in self.budget.each(_select(self.cur, REF_EVENTS, {"d": did})):
+        for e in self.budget.each(_select(self.cur, self.stmt(REF_EVENTS), {"d": did})):
             out[e["provider_ref"]].append(e)
         return out
 
@@ -3677,7 +3794,7 @@ class Verifier:
         refs = self.budget.sort(self.events_by_ref.items())
         each = self.budget.each
         for ref, evs in each(refs):
-            w = max(each(evs), key=_rank_key)  # §2.7.3: checkpointed inside one hot ref's scan
+            w = max(each(counted(evs, each)[0]), key=_rank_key)  # §2.7.3: checkpointed inside one hot ref's scan
             a = owners.get(w["provider_payment_id"])
             base = {"ref": ref, "payment": w["provider_payment_id"], "account": w["account"],
                     "source_ids": [w["id"]], "kind": w["kind"], "status": w["status"],
@@ -3714,7 +3831,7 @@ class Verifier:
         for o in each(getattr(self, "stripe_snaps", ())):  # 0085: Stripe's cumulative charge snapshots
             snaps[(o["account"], o["provider_payment_id"])].append(o)
         for ref, evs in each(self.events_by_ref.items()):
-            w = max(each(evs), key=_rank_key)
+            w = max(each(counted(evs, each)[0]), key=_rank_key)
             if w["kind"] == "refund" and w["status"] in ("processed", "pending"):
                 refunds[(w["account"], w["provider_payment_id"])].append(w)
         owners = self.budget.sort(self.owners().items())
@@ -3749,9 +3866,10 @@ class Verifier:
             stripe = f["provider_ref"].startswith(("re_", "pyr_", "du_", "dp_"))
             if not events or stripe and any(e["provider"] != "stripe" for e in self.budget.each(events)):
                 return False
+            events, held = counted(events, self.budget.each)
             now = max(self.budget.each(events), key=_rank_key)
             top = _rank_key(now)[:2]
-            clash = _conflicting(e for e in self.budget.each(events) if _rank_key(e)[:2] == top)
+            clash = held or _conflicting(e for e in self.budget.each(events) if _rank_key(e)[:2] == top)
             if not stripe:  # 9023 (_rz_unmatched): exactly the listed state, or an event Razorpay made after the listing
                 seen = last_seen.get(f["provider_ref"])
                 return not clash and (
@@ -3769,7 +3887,9 @@ class Verifier:
             if last_seen is None:  # before 0128
                 return not f["resolved"] and not covered(f)
             seen = last_seen.get(f["provider_ref"])
-            return (not f["resolved"] and not agrees(f)
+            # 9023 (_released): an owner's release counts only while the provider's latest listing says nothing of the id
+            released = f["resolved"] and (seen is None or not getattr(self, "owner_rows", False))
+            return (not released and not agrees(f)
                     and (seen is None or all(seen[k] == f[k] for k in ("provider_status", "phase", "amount", "currency"))))
         for did, d in self.budget.each(self.budget.sort(self.donations.items())):
             if not (d["v2"] and d["payment_status"] == "success") or not self.in_scope_donation(did):
@@ -4818,7 +4938,7 @@ _APPROVED_SQL = frozenset({
     RUNS, CUT_ROWS, REF_EVENTS, FP_SETS, EVIDENCE_CUTS, FP_CUT, FP_NOW, CAT_ROLES, CAT_MEMBERS_16, CAT_MEMBERS_15,
     CAT_DATABASE, CAT_RELATIONS, CAT_SCHEMA, CAT_TABLE_RIGHTS, CAT_TABLE_RIGHTS_17, CAT_COLUMN_RIGHTS, CAT_FUNCTION_RIGHTS,
     CAT_SCHEMA_CREATE, CAT_FUNCTION_ACL, CAT_SCHEMA_ACL, CAT_TABLE_ACL, CAT_COLUMN_ACL, CAT_TRIGGERS, CAT_RULES,
-    CAT_FUNCTIONS, CAT_HOLDINGS,
+    CAT_FUNCTIONS, CAT_HOLDINGS, *WITH_OWNER.values(),
 })
 
 

@@ -1618,6 +1618,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/payments/lost-reversals/{donation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Review Lost Reversal
+         * @description What the provider shows now for this payment, and what a record of it would change. Writes nothing.
+         */
+        get: operations["review_lost_reversal_api_v1_admin_payments_lost_reversals__donation_id__get"];
+        put?: never;
+        /**
+         * Record Lost Reversal
+         * @description Step-up payment.reversal.record on donation:{id} with {evidence, payment, reason, references}: the reviewed
+         *     evidence hash. Owner account only, a passkey in draft enforcement too. Every refusal leaves the grant unspent.
+         */
+        post: operations["record_lost_reversal_api_v1_admin_payments_lost_reversals__donation_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/payments/refund-queue": {
         parameters: {
             query?: never;
@@ -5372,6 +5397,13 @@ export interface components {
             /** Pending Count */
             pending_count: number;
         };
+        /** RecordIn */
+        RecordIn: {
+            /** Digest */
+            digest: string;
+            /** Reason */
+            reason: string;
+        };
         /** RefundConfirmation */
         RefundConfirmation: {
             /** Reason */
@@ -8693,6 +8725,76 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_lost_reversal_api_v1_admin_payments_lost_reversals__donation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                donation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_lost_reversal_api_v1_admin_payments_lost_reversals__donation_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                donation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

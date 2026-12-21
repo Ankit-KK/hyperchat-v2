@@ -1,6 +1,6 @@
 # Lost payment webhooks: what the operator does
 
-**Proposed procedure (Q-92, 2026-12-16); the gaps below are open and need the owner's decision.** For payment, refund
+**Proposed procedure (Q-92, 2026-12-16).** For payment, refund
 and dispute webhooks that never reached the database, for example while `payment_webhook_events` was locked. Tests:
 `backend/tests/payments/test_webhook_lock_recovery_db.py`.
 
@@ -58,7 +58,8 @@ we complete afterwards. Its next attempt answers `duplicate`; nothing is counted
 Running it twice, or while the webhook arrives, completes the payment once.
 
 ## 3. A lost refund or dispute
-**There is no recovery command for these.** Nothing but the provider's signed event corrects the ledger.
+The provider's signed event corrects the ledger. Only when it cannot be sent again may the owner record what the
+provider shows (below; migration 9023, not merged or deployed yet).
 
 | | Razorpay | Stripe |
 |---|---|---|
@@ -73,9 +74,32 @@ Running it twice, or while the webhook arrives, completes the payment once.
 4. A lost Stripe dispute (the bank decided for the donor) is held for the owner, not deducted: `docs/payments-api.md`
    §7, dispute mode `hold`.
 
-**Do not use `stripe_reconciler_resolutions` to finish a real refund or dispute.** Only the database owner can write
-it, once per finding. It removes the payout block and the ledger keeps the full amount (Q92-G5). It is for a finding
-that the owner has checked to be harmless.
+### When the event cannot be sent again (Q92-G5, 9023)
+Only the recorded owner account (`ledger_payout_approval_policy`), signed in as an administrator with a passkey. There is
+no admin page yet: the two requests are made from the owner's signed-in browser session.
+
+1. Try the resend or the replay first, and wait for the payment monitor to list the refund or dispute (the finding).
+2. `GET /api/v1/admin/payments/lost-reversals/<donation id>` reads the payment, all its refunds and its disputes from the
+   provider with a client that can only read, and shows them, what each would do (`recorded`, `to_record` or `waiting`),
+   the ledger before and after, and `digest`. It writes nothing.
+3. `POST` on the same path with that `digest` and a reason (20 to 500 characters), and the passkey approval
+   `payment.reversal.record` (`docs/admin-stepup.md`). The provider is read again; a different answer is refused
+   (`evidence_changed`) and must be reviewed again. A refusal records nothing and leaves the approval unused.
+4. All open refunds and disputes of the payment are recorded together or not at all. The state is copied from the
+   monitor's own finding and must equal the server's reading: `finding_missing` or `finding_differs` means: wait for the
+   monitor's next run. A status this platform does not know (`not_understood`), or refunds that do not add up to the
+   provider's total (`refund_total`), stay blocked.
+5. Then steps 3 and 4 above: the ledger poster, `app.ledger.check`, and a Stripe dispute that is held.
+
+If the event arrives after all, the newer of the two rules: an event the provider made after the owner's reading replaces
+the record, an older one changes nothing. If both are from the same second, or the event has no time, and they disagree,
+the donation is held (`H-CONFLICT`) until a newer event or record.
+
+**`stripe_reconciler_resolutions` finishes no refund or dispute the provider still shows.** Only the database owner can
+write it, once per finding. While the provider's latest listing shows the id, it has no effect on the payout block.
+
+**After a restore** the database owner sets a mark, so that no payout opens before everything was listed again:
+`docs/backup-recovery.md`, "After every whole-database restore".
 
 ## Fixed in the 0128 draft (migration 0128; not merged, not deployed)
 These hold only once 0128 is merged and deployed; until then the gap stands on every environment.
@@ -87,9 +111,9 @@ These hold only once 0128 is merged and deployed; until then the gap stands on e
   * a listed refund or dispute is known only when the current signed evidence of its id is in exactly that state
     (same currency, at least that amount). Any other state, an older one too, is a finding: the donation's payout is
     blocked at once and alerted at the next run. Evidence whose signed events disagree (0071's `conflicting`, for
-    example two amounts for one refund) never agrees: only the owner's resolution ends that finding;
+    example two amounts for one refund) never agrees: only newer evidence or the owner's record (9023) ends that finding;
   * Stripe's latest listed state of each id is kept (`stripe_reconciler_last_seen`). A finding ends when Stripe and
-    the evidence agree again, or when the owner resolves it, and comes back if Stripe shows that state again. The
+    the evidence agree again, and comes back if Stripe shows that state again. The
     payout block reads this table, so it carries 0097's payout fence: every write of it takes the payout lock shared;
   An object older than its window is not listed again; a change after that is not seen. Only the latest listing is
   kept, so a listing fetched out of order could overwrite a newer state. The recording function takes an advisory
@@ -99,17 +123,21 @@ These hold only once 0128 is merged and deployed; until then the gap stands on e
   `test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event_is_lost`,
   `test_a_final_status_that_never_arrives_keeps_the_payout_blocked`,
   `test_w8_an_older_refund_that_failed_after_it_succeeded_is_listed_again_and_found`,
-  `test_w8_a_changed_listing_hands_the_block_from_finding_to_finding_and_a_resolution_stays`,
-  `test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_covering_evidence_or_the_owner_releases`.
+  `test_w8_a_changed_listing_hands_the_block_from_finding_to_finding_and_a_resolution_ends_none`,
+  `test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_agreeing_evidence_releases`.
 
-## Open gaps
-Each was shown by a test on PostgreSQL 17 (2026-12-16). Those tests are marked as expected failures with the same
-number, so **CI is green while these gaps are open.** Remove an entry only together with its fix.
+## Fixed in the 9023 draft (migration 9023, a placeholder number; not merged, not deployed)
+**Both gaps stand on every environment until 9023 is merged and deployed.**
 
-- **Q92-G5: a refund or dispute that can no longer be resent cannot be recorded,** for either provider. For Stripe the
-  owner's release then opens the payout with the ledger still at the full amount. Tests:
+- **Q92-G4: a lost Razorpay refund or dispute was seen by nothing.** Now the monitor finds, blocks and alerts it. Tests:
+  `test_a_refund_or_dispute_that_is_never_redelivered_is_found` and the Razorpay tests after it.
+- **Q92-G5: a refund or dispute that can no longer be resent could not be recorded,** for either provider, and the owner's
+  release of a Stripe finding opened the payout with the ledger still at the full amount. Now section 3. Tests:
   `test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded`,
-  `test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refund`.
+  `test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refund`, `test_lost_reversals_db.py`.
+- Not checked against a real provider yet (only fakes): the `Date` header of the answers, what Razorpay's
+  `amount_refunded` counts, and a dispute's deduction. The owner runs the read-only test-mode checks before 9023 is used.
+- A payment with 100 or more refunds cannot be recorded here (`too_many`); it stays blocked.
 
 ## Provider keys of the processes that read (Q-106, 0128 being built)
 No process here may change anything at a provider. Each reads through a client that sends nothing but a GET of a
@@ -118,7 +146,7 @@ listed path and refuses everything else before it is sent (`ReadOnlyRazorpayClie
 | Process | Stripe key | Razorpay key |
 |---|---|---|
 | Payment monitor and reconciler (`app.paymonitor`, OS user and database role `hyperchat_paymonitor`) | restricted `rk_` key with read rights only, credential `stripe-monitor-key` | the account's key |
-| Owner's record of a lost refund or dispute (API, owner account and passkey; being built) | restricted `rk_` key with read rights only, credential `stripe-evidence-key` (may be the same Dashboard key) | the account's key |
+| Owner's record of a lost refund or dispute (API, owner account and passkey) | restricted `rk_` key with read rights only, credential `stripe-evidence-key` (may be the same Dashboard key) | the account's key |
 
 - **Stripe:** the `rk_` prefix proves the key is restricted, not that it can only read. The read rights are set in the
   Dashboard when the key is created; the client's own GET-only rule is the second guard.

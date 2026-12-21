@@ -2544,11 +2544,12 @@ def test_the_reconciler_state_head_repins_two_definers_and_adds_one_readonly_tab
 
 G4_HEAD = "9023"  # Q92-G4: Razorpay's refunds and disputes
 FIXTURE_G4 = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{G4_HEAD}.json")).read_text(encoding="utf-8"))
-G4_REPLACED = {"payment_reconciler_record", "payment_payout_block_rows", "payment_payout_gate"}
-G4_NEW = {"payment_razorpay_coverage", "payment_razorpay_reconciler_record"}
+G4_REPLACED = {"payment_reconciler_record", "payment_payout_block_rows", "payment_payout_gate", "payment_reversal_monitor",
+               "payment_stripe_coverage"}  # the last two: Q92-G5
+G4_NEW = {"payment_razorpay_coverage", "payment_razorpay_reconciler_record", "payment_owner_reversal_record"}
 
 
-def test_the_razorpay_reconciler_head_adds_two_monitor_definers_and_one_readonly_table_and_changes_nothing_else():
+def test_the_lost_reversal_head_adds_its_three_definers_and_three_tables_and_changes_nothing_else():
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(G4_HEAD) - 1]))
     snap = snapshot.canonical(after_fields(G4_HEAD))
@@ -2563,6 +2564,11 @@ def test_the_razorpay_reconciler_head_adds_two_monitor_definers_and_one_readonly
     assert snap["fn_acls"]["payment_razorpay_reconciler_record"] == ["hyperchat_paymonitor"]
     assert snap["fn_acls"]["payment_razorpay_coverage"] == ["hyperchat_paymonitor", "hyperchat_readonly"]
     assert snap["roles"] == before["roles"] and snap["runtime_rights"]["razorpay_reconciler_runs"] == []
-    fence = "razorpay_reconciler_runs.razorpay_reconciler_runs_payout_fence"  # 0097 L2: the gate reads it
-    assert set(snap["triggers"]) - set(before["triggers"]) == {fence}
+    assert snap["fn_acls"]["payment_owner_reversal_record"] == ["hyperchat_app"]
+    records, marks = "payment_owner_reversal_records", "payment_full_check_marks"
+    assert snap["runtime_rights"][records] == [] == snap["runtime_rights"][marks]
+    # 0097 L2: the payout block or gate reads all three; the owner's two are append-only
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        f"{t}.{t}_payout_fence" for t in ("razorpay_reconciler_runs", records, marks)} | {
+        f"{t}.{t}_{guard}" for t in (records, marks) for guard in ("guard", "guard_truncate")}
     assert found(at(G4_HEAD), G4_HEAD) == []

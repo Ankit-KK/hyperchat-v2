@@ -19,15 +19,15 @@ import pytest
 
 from tests.integration import fixture_db, requires_db
 
-EVIDENCE = re.compile(r"payment_integrity_(events|current)")
+EVIDENCE = re.compile(r"payment_integrity_(events|current)|payment_evidence_rows")
 
 # Functions by name (all overloads), views by name: the 12 database readers at head (CI, 2026-12-19). Reasons in plain
 # words; "yes" ones are changed by 0128. Readers reached only through these (the accounting, the 0085 missing-refund
 # check, the payout_blocks view) need no entry of their own: they see what these see.
 READERS = {
     # the current state itself
-    "payment_integrity_current": ("yes", "the current state per id: an owner record newer than the signed evidence "
-                                         "is the current state (design section 3)"),
+    "payment_evidence_rows": ("yes", "both sources and the one rule for which rows count (9023, design section 3)"),
+    "payment_integrity_current": ("yes", "the current state per id, over the rows of payment_evidence_rows that count"),
     # the signed path: writes or guards signed evidence only
     "razorpay_webhook_receive": ("no", "files signed evidence; a late event is stored and the view ranks it"),
     "stripe_webhook_receive": ("no", "files signed evidence; a late event is stored and the view ranks it"),
@@ -36,24 +36,25 @@ READERS = {
     "payment_refund_queue": ("view", "the refund queue reads the current state"),
     "payment_accounting_resolve_both": ("view", "the H-BOTH release re-derives the reversal from the current state"),
     # direct readers that must count owner records
-    "payment_evidence_fp": ("yes", "the evidence fingerprint must change when an owner record is added, or the "
-                                   "accounting is never re-evaluated"),
+    "payment_evidence_fp": ("view", "the fingerprint is over the current state, which an owner record changes"),
+    "payment_owner_reversal_record": ("yes", "a finding ends only when the current state, this record included, matches"),
     "payment_payout_block_rows": ("yes", "evaluation_pending takes the newest evidence time from the signed table"),
     "payment_reversal_monitor": ("yes", "provider, withdrawn funds and refund-failed-after-processed are read from "
                                         "the signed table"),
     "payment_reconciler_record": ("yes", "a finding ends only when current evidence, owner records included, "
                                          "matches it"),
     "payment_razorpay_reconciler_record": ("yes", "the same for Razorpay (9023)"),
-    # recovery of a lost PAYMENT (not a refund or dispute): any evidence at all refuses it
-    "payment_recover_captured": ("yes", "recovery refuses when evidence exists; an owner record is evidence"),
-    "payment_recover_captured_stripe": ("yes", "recovery refuses when evidence exists; an owner record is evidence"),
+    # recovery of a lost PAYMENT (not a refund or dispute): any signed evidence at all refuses it
+    "payment_recover_captured": ("no", "an owner record needs a completed payment, which recovery refuses first"),
+    "payment_recover_captured_stripe": ("no", "an owner record needs a completed payment, which recovery refuses first"),
 }
 
 # SQL the application sends itself (path relative to backend/app). Files that only name the evidence in prose are "no".
 PYTHON_READERS = {
     "payments/repository.py": ("view", "integrity views and the refund snapshot report; the snapshot query on the "
                                        "signed table is a report of signed snapshots only"),
-    "payments/verify.py": ("no", "the verifier checks the signed table's structure and rights, not the state"),
+    "payments/verify.py": ("yes", "the verifier replays the counting rule over both tables (WITH_OWNER, counted)"),
+    "payments/lost_reversals.py": ("view", "the owner's review compares the provider with the current state"),
     "payments/accounting_ops.py": ("view", "the accounting plan reads the current state"),
     "payments/figures.py": ("view", "dispute_open reads the current state"),
     "payments/accounting.py": ("no", "prose only"),
@@ -79,11 +80,11 @@ def test_every_database_reader_of_the_evidence_is_classified():
     with fixture_db() as conn:
         rows = conn.execute("""
             SELECT p.proname FROM pg_catalog.pg_proc p
-            WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'payment_integrity_(events|current)'
+            WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'payment_integrity_(events|current)|payment_evidence_rows'
             UNION
             SELECT c.relname FROM pg_catalog.pg_class c
             WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('v', 'm')
-              AND pg_catalog.pg_get_viewdef(c.oid) ~ 'payment_integrity_(events|current)'""").fetchall()
+              AND pg_catalog.pg_get_viewdef(c.oid) ~ 'payment_integrity_(events|current)|payment_evidence_rows'""").fetchall()
     found = {name for (name,) in rows} | {"payment_integrity_current"}  # the view itself reads the table
     missing, stale = sorted(found - set(READERS)), sorted(set(READERS) - found)
     assert not missing and not stale, f"unclassified readers {missing}; classified but not readers {stale}"

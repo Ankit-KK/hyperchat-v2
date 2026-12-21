@@ -113,6 +113,7 @@ EXPECTED_TABLES = {
     "stepup_actor_records",  # 0117 (recorded administrator = passkey holder)
     "stripe_reconciler_last_seen",  # 0128 (Q92-G6)
     "razorpay_reconciler_runs",  # 9023 (Q92-G4)
+    "payment_owner_reversal_records", "payment_full_check_marks",  # 9023 (Q92-G5)
 }
 
 
@@ -1031,7 +1032,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 9023 (Q92-G4): readonly SELECT on the listing runs, the monitor's two definers; test_9023
                 "razorpay_reconciler_runs", "payment_razorpay_coverage()",
                 "payment_razorpay_reconciler_record(jsonb,"
-                "timestamp with time zone,timestamp with time zone,text)")
+                "timestamp with time zone,timestamp with time zone,text)",
+                # 9023 (Q92-G5): the owner's records, the view both sources are read through and the restore mark
+                "payment_owner_reversal_records", "payment_evidence_rows", "payment_full_check_marks",
+                "payment_owner_reversal_record(uuid,jsonb,timestamp with time zone,text,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -8950,16 +8954,21 @@ def test_0128_round_trip_restores_0088_and_the_downgrade_refuses_while_a_listing
 
 
 # ── 9023: Q92-G4, Razorpay's refunds and disputes ──
-_G4_PINS_BEFORE = {**_G6_PINS_0128, "payment_payout_gate": "af11c166bb52a129b42396a87b7064eb"}
-_G4_PINS = {"payment_reconciler_record": "19fc6054fab55cda6f53f9c344ff2ae3",
-            "payment_payout_block_rows": "1c82578dccee607a8bf1015f7dccf480",
+_G4_PINS_BEFORE = {**_G6_PINS_0128, "payment_payout_gate": "af11c166bb52a129b42396a87b7064eb",
+                   "payment_reversal_monitor": "9d9e84d6585e248f7da05dd7f3bf9cdd",
+                   "payment_stripe_coverage": "57840401b6da46409aaa81b7f96f7da7"}
+_G4_PINS = {"payment_reconciler_record": "263f3aaa971ec35f77b5b9d02db8c3a8",
+            "payment_payout_block_rows": "970b36a821f88fbb8c02b265b1954969",
             "payment_payout_gate": "91229a0eea7510c721508bc721e3adf2",
-            "payment_razorpay_coverage": "73b112e15c7c1106858c6b2d437aa431",
-            "payment_razorpay_reconciler_record": "7280f1a01188726ee1b20f642526fa57"}
+            "payment_reversal_monitor": "cf33cf6827e6212a1737edc9cac7646f",
+            "payment_stripe_coverage": "fd80512d5daab8ac7b8c974477448b36",
+            "payment_owner_reversal_record": "da07143eb145681e2f6d30b517b22564",
+            "payment_razorpay_coverage": "f95ce4312cde8022b323129754fc6383",
+            "payment_razorpay_reconciler_record": "db5de0fb235c7bcf520d3e25237bcd10"}
 
 
 def _g4_state() -> tuple:
-    """The five bodies, and the columns and constraints of the three tables."""
+    """The bodies, the evidence view and the step-up actions, and the columns and constraints of the three tables."""
     with _owner() as conn:
         pins = dict(conn.execute("SELECT proname, md5(prosrc) FROM pg_proc WHERE pronamespace = 'public'::regnamespace "
                                  "AND proname = ANY(%s)", (list(_G4_PINS),)).fetchall())
@@ -8969,6 +8978,11 @@ def _g4_state() -> tuple:
             "UNION ALL SELECT r.relname, k.conname || ' ' || pg_get_constraintdef(k.oid) FROM pg_constraint k "
             "JOIN pg_class r ON r.oid = k.conrelid WHERE r.relname ~ '^(stripe|razorpay)_reconciler_' "
             "ORDER BY 1, 2").fetchall()
+        shape += conn.execute("SELECT 'view', pg_get_viewdef('public.payment_integrity_current'::regclass) UNION ALL "
+                              "SELECT 'app', has_table_privilege('hyperchat_app', 'public.stripe_reconciler_last_seen', "
+                              "'SELECT')::text UNION ALL SELECT 'actions', md5(regexp_replace(pg_get_constraintdef(oid), "
+                              "' NOT VALID$', '')) FROM pg_constraint WHERE conname = 'stepup_challenges_action_check'"
+                              ).fetchall()
     return pins, shape
 
 
@@ -8977,6 +8991,9 @@ def _clear_g4() -> None:
         if conn.execute("SELECT to_regclass('public.razorpay_reconciler_runs') IS NOT NULL").fetchone()[0]:
             conn.execute("DELETE FROM public.razorpay_reconciler_runs")
             conn.execute("DELETE FROM public.stripe_reconciler_last_seen")
+            conn.execute("ALTER TABLE public.payment_full_check_marks DISABLE TRIGGER payment_full_check_marks_guard")
+            conn.execute("DELETE FROM public.payment_full_check_marks")
+            conn.execute("ALTER TABLE public.payment_full_check_marks ENABLE TRIGGER payment_full_check_marks_guard")
             conn.execute("ALTER TABLE public.stripe_reconciler_findings DISABLE TRIGGER stripe_reconciler_findings_guard")
             conn.execute("DELETE FROM public.stripe_reconciler_findings WHERE provider_ref ~ 'MIGTEST'")
             conn.execute("ALTER TABLE public.stripe_reconciler_findings ENABLE TRIGGER stripe_reconciler_findings_guard")
@@ -9011,6 +9028,13 @@ def test_9023_round_trip_restores_0128_and_the_downgrade_refuses_while_a_listing
         with pytest.raises(Exception, match="downgrade of 9023 stopped"):
             command.downgrade(cfg, base)
         assert _version() == "9023" and _g4_state() == after
+        _clear_g4()
+        with _owner() as conn:  # Q92-G5: a full check marked after a restore must not be forgotten
+            conn.execute("INSERT INTO public.payment_full_check_marks (reason) VALUES ('test: a restore was marked')")
+            with pytest.raises(Exception, match="append-only|cannot be"):
+                conn.execute("DELETE FROM public.payment_full_check_marks")
+        with pytest.raises(Exception, match="a full check was marked"):
+            command.downgrade(cfg, base)
         _clear_g4()
         command.downgrade(cfg, base)
         assert _g4_state() == before

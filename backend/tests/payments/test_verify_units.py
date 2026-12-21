@@ -313,7 +313,9 @@ def test_every_module_sql_statement_is_a_select():
             assert value.lstrip().split(None, 1)[0].upper() in ("SELECT", "WITH"), name
     banned = re.compile(r"\b(INSERT|UPDATE|DELETE|TRUNCATE|CREATE|ALTER|DROP|GRANT|REVOKE|COPY|LOCK|"
                         r"pg_advisory\w*|TEMP(ORARY)?|set_config|nextval|setval)\b", re.I)
-    sql = "\n".join(v for n, v in vars(verify).items() if n.isupper() and isinstance(v, str))
+    late = list(verify.WITH_OWNER.values())  # the same statements from 9023, built at import
+    assert all(v.lstrip().split(None, 1)[0].upper() in ("SELECT", "WITH") for v in late)
+    sql = "\n".join([v for n, v in vars(verify).items() if n.isupper() and isinstance(v, str)] + late)
     sql = re.sub(r"'[^']*'", "''", sql)  # privilege names inside string literals are data, not statements
     assert not banned.search(sql), banned.search(sql)
 

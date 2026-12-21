@@ -95,6 +95,8 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
         : `Mark ${s("creators")} creator(s) as a test: ${who}. The public statistics leave them and all their donations out. Nothing else changes: not their pages, donations, fees, commission or payouts.`;
     case "agency.commission.release":
       return `Release ${s("count")} held commission${p.count === 1 ? "" : "s"} of ${who}, ${major(Number(p.net_minor), s("currency"))} in total. This only lifts the hold: the agency can then count the amount toward an invoice. Nothing is paid, and a release cannot be taken back here. Reason: ${s("reason")}`;
+    case "payment.reversal.record":
+      return `Record the refunds and disputes the payment provider shows for payment ${s("payment")} of ${who} (${s("references")} in total). The ledger is corrected at once: the creator's share of money that went back is deducted. It cannot be deleted; only newer evidence replaces it. No money is sent or refunded. Reason: ${s("reason")}`;
     case "agency.affiliation.clear":
       return `Clear the partnership ${who}: it moves on to the creator's identity check. Nothing becomes active yet, no commission is earned and no money moves.`;
     case "agency.affiliation.refuse":

@@ -40,11 +40,15 @@ def _wipe() -> None:
         conn.execute("DELETE FROM public.stripe_reconciler_last_seen")
         conn.execute("DELETE FROM public.system_alerts WHERE context ->> 'kind' = ANY (%s) OR (context ->> 'kind' = "
                      "'payment_capture_unfinalized' AND context ->> 'provider' = 'stripe')", (list(NEW_KINDS),))
-        for table in ("stripe_reconciler_resolutions", "stripe_reconciler_findings"):
+        guarded = ("payment_owner_reversal_records", "payment_full_check_marks", "stripe_reconciler_resolutions",
+                   "stripe_reconciler_findings")  # the owner's records name findings: first
+        for table in guarded:
             conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_guard")
+        conn.execute("DELETE FROM public.payment_owner_reversal_records")
+        conn.execute("DELETE FROM public.payment_full_check_marks")
         conn.execute("DELETE FROM public.stripe_reconciler_resolutions")
         conn.execute("DELETE FROM public.stripe_reconciler_findings")
-        for table in ("stripe_reconciler_resolutions", "stripe_reconciler_findings"):
+        for table in guarded:
             conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_guard")
 
 
@@ -86,7 +90,7 @@ class FakeStripe:
 
 
 def _monitor(client, clock=time.time) -> StripeMonitor:
-    return StripeMonitor(factory("hyperchat_paymonitor"), client, clock=clock)
+    return StripeMonitor(factory("hyperchat_paymonitor"), client, clock=clock, mode="test")
 
 
 def _run(client, clock=time.time) -> dict:
@@ -240,7 +244,7 @@ def test_w8_coverage_span_is_bounded_and_never_past_the_threshold():
 
 # ── findings (D1) ──────────────────────────────────────────────────────────────────────────────────────────────
 
-def test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_covering_evidence_or_the_owner_releases(sapp):
+def test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_agreeing_evidence_releases(sapp):
     did, pi, _ = paid(sapp, "authtest-w8-find")
     now = int(time.time())
     api = FakeStripe()
@@ -263,6 +267,10 @@ def test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_covering_ev
         assert "reconciler_unmatched" in _blocks(did)  # r1 still stands
         conn.execute("INSERT INTO public.stripe_reconciler_resolutions (finding_id, reason) VALUES (%s, "
                      "'test: the owner checked the refund at Stripe: one refund of the full amount')", (fid,))
+        # Q92-G5 (9023): the resolution ends nothing while Stripe's latest listing still shows this state; before, it
+        # opened the payout with the ledger uncorrected. It ends a finding whose id Stripe has not listed since 0128.
+        assert "reconciler_unmatched" in _blocks(did)
+        conn.execute("DELETE FROM public.stripe_reconciler_last_seen WHERE provider_ref = %s", (r1,))
     assert "reconciler_unmatched" not in _blocks(did)
     for role in ("hyperchat_paymonitor", "hyperchat_app"):
         with pytest.raises(psycopg.errors.InsufficientPrivilege), db(role) as conn:
@@ -293,10 +301,11 @@ def test_w8_an_older_refund_that_failed_after_it_succeeded_is_listed_again_and_f
     assert not any(k == "refunds" and gte <= now - 70 * 86400 <= lte for k, gte, lte in api.listed)
 
 
-def test_w8_a_changed_listing_hands_the_block_from_finding_to_finding_and_a_resolution_stays(sapp):
+def test_w8_a_changed_listing_hands_the_block_from_finding_to_finding_and_a_resolution_ends_none(sapp):
     """Q92-G6, S2 review 2026-12-21: when Stripe's listing of one refund moves between states the evidence is not in,
     the old finding stops and the new one blocks in the same run (the payout is never open in between); a finding
-    comes back when Stripe shows its state again, and one the owner resolved stays resolved."""
+    comes back when Stripe shows its state again. Q92-G5 (9023): the owner's resolution ends none of them while Stripe
+    lists the refund; before, a resolved finding opened the payout over a state no evidence had."""
     did, pi, _ = paid(sapp, "authtest-w8-moves")
     now = int(time.time())
     api, rid = FakeStripe(), ref()
@@ -318,9 +327,9 @@ def test_w8_a_changed_listing_hands_the_block_from_finding_to_finding_and_a_reso
     with fixture_db() as conn:
         conn.execute("INSERT INTO public.stripe_reconciler_resolutions (finding_id, reason) VALUES (%s, "
                      "'test: checked at Stripe')", (finding("pending"),))
-    assert "reconciler_unmatched" not in _blocks(did)  # so B's finding no longer stood: only C's did
-    assert listed("failed") == ["reconciler_unmatched"]  # B shown again: its unresolved finding comes back
-    assert listed("pending") == []  # C shown again: resolved, stays resolved (B ended with the listing)
+    assert "reconciler_unmatched" in _blocks(did)
+    assert listed("failed") == ["reconciler_unmatched"]  # B shown again: its finding comes back
+    assert listed("pending") == ["reconciler_unmatched"]  # C shown again, resolved or not
     assert listed("succeeded") == []  # back in agreement with the evidence
 
 

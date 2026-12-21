@@ -105,6 +105,7 @@ def parse_reversal(kind: str, data) -> dict:
         raise RazorpayError("bad_response")
     ref, pid, amount = data.get("id"), data.get("payment_id"), _int(data.get("amount"))
     currency, status, phase = data.get("currency"), data.get("status"), data.get("phase") if kind == "disputes" else None
+    deducted = _int(data.get("amount_deducted"))  # a dispute's; None when Razorpay does not say
     if (not isinstance(ref, str) or not (REFUND_ID if kind == "refunds" else DISPUTE_ID).match(ref)
             or not isinstance(pid, str) or not PAYMENT_ID.match(pid) or amount is None or amount < 0
             or not isinstance(currency, str) or not CURRENCY.match(currency)
@@ -112,7 +113,8 @@ def parse_reversal(kind: str, data) -> dict:
             or not (phase is None or isinstance(phase, str) and STATE.match(phase))):
         raise RazorpayError("bad_response")
     return {"kind": kind[:-1], "provider_ref": ref, "payment_id": pid, "status": status, "phase": phase,
-            "amount": amount, "currency": currency}
+            "amount": amount, "currency": currency,
+            **({"deducted": deducted if deducted is not None and deducted >= 0 else None} if kind == "disputes" else {})}
 
 
 class RazorpayClient:

@@ -172,6 +172,7 @@ def test_the_protected_objects_reach_0059_with_their_from_revisions():
                                                         # 9023 (Q92-G4): the same for Razorpay
                                                         "public.payment_razorpay_coverage",
                                                         "public.payment_razorpay_reconciler_record",
+                                                        "public.payment_owner_reversal_record",  # Q92-G5
                                                         "public.payment_recover_captured_stripe"} for sig in allowed), allowed
         assert any(sig.startswith(prefix) for sig in allowed)
 

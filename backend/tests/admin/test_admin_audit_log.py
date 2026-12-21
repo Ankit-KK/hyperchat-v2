@@ -177,6 +177,11 @@ ROWS = [
     ("payment_accounting_events", dict(id=1, from_state="a", to_state="b", from_mode="hold", to_mode="hold",
                                        operator=PII, reason=PII, ref=PII, db_user=PII, txid=1, from_stripe_mode="hold",
                                        to_stripe_mode="hold"), ("accounting_changed", "operator", True)),
+    ("payment_owner_reversal_records", dict(
+        donation_id=X, finding_id=X, provider="razorpay", account="primary", mode="test", kind="refund",
+        provider_ref="rfnd_A", provider_payment_id="pay_A", provider_status="processed", status="processed",
+        amount_paise=1, currency="INR", shown_at=NOW, evidence_sha256="0" * 64, actor_user_id=ACTOR, grant_id=X,
+        reason=PII), ("reversal_recorded", "account", True)),
     ("system_alerts", dict(source="payments", severity="info", message=PII, context=(
         f'{{"kind": "{RESOLVED}", "payment_id": "pay_{X}", "refund_id": "{PII}", "actor_user_id": "{ACTOR}"}}')),
      ("capture_resolved", "account", False)),
@@ -212,7 +217,8 @@ def every_table(monkeypatch):
                     await conn.execute(f"INSERT INTO audit_fixture.{table} (id, agency_id) VALUES (%s, %s)",
                                        (key, AGENCY))
                 for n, (table, cols, _) in enumerate(ROWS):
-                    at = "verified_at" if table == "agency_payee_verifications" else "created_at"
+                    at = {"agency_payee_verifications": "verified_at",
+                          "payment_owner_reversal_records": "recorded_at"}.get(table, "created_at")
                     cols = {**cols, at: NOW + timedelta(minutes=n)} if table != "kyc_payout_holds" else cols
                     await conn.execute(f"INSERT INTO audit_fixture.{table} ({', '.join(cols)}) "
                                        f"VALUES ({', '.join(['%s'] * len(cols))})", list(cols.values()))

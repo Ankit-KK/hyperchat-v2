@@ -3,11 +3,8 @@ retries or by the reconciliation paths, with no missing and no duplicate ledger 
 real webhook routes, receive definers, PAY-15, the monitors, the recovery tools and the ledger poster. Synthetic data;
 no provider is ever called. A "redelivery" is the same event id and body (Stripe signs each attempt with a new time).
 
-A known gap is an imperative xfail at the END of its test: everything before it must pass, and once something flags the
-lost event the test passes by itself. Each carries its number (Q92-G5), which must stand under "Open gaps" in
-docs/operations/lost-payment-webhooks.md: a green run with expected failures does NOT mean that the gaps are closed. The
-measure is always the same: what the provider holds for the donation equals
-what the ledger holds, or a payout block or an alert says why not."""
+The measure is always the same: what the provider holds for the donation equals what the ledger holds, or a payout block
+or an alert says why not. The owner's record (Q92-G5) has its own tests too: test_lost_reversals_db.py."""
 
 import asyncio
 import secrets
@@ -15,7 +12,6 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
-from pathlib import Path
 from types import SimpleNamespace
 
 import psycopg
@@ -34,31 +30,26 @@ from tests.payments import test_stripe_db as st
 from tests.payments import test_stripe_reversals_db as st_reversals
 from tests.payments import test_w8_stripe_monitor_db as w8
 from tests.payments.fakes import integrity_body, sign, webhook_body
+from tests.payments.lost_reversals_tools import Owner, razorpay_objects, stripe_objects
 from tests.payments.stripe_integrity_corpus import event as stripe_event
 from tests.payments.stripe_integrity_corpus import raw as stripe_raw
 from tests.payments.test_ledger_db import _assert_mirrors_pay15, _check, _entries, _sums
 from tests.payments.test_ledger_stripe_switch_db import _pass, switched_on
 from tests.payments.test_payments_db import client, rz_env  # noqa: F401 (fixtures)
+from tests.payments.test_payout_batches_db import _admin_session, policy  # noqa: F401 (policy: fixture)
 from tests.payments.test_reversals_b_db import _blocks
 from tests.payments.test_stripe_db import stripe  # noqa: F401 (the fixture sapp needs)
 from tests.payments.test_stripe_reversals_db import sapp  # noqa: F401 (fixture)
 from tests.payments.test_w8_stripe_monitor_db import w8_clean  # noqa: F401 (fixture)
+from tests.stepup.test_sec_a_f_db import api  # noqa: F401 (fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("accounting_active", "w8_clean")]
 EVENTS = "payment_webhook_events"
 PAID, REFUND = 10000, 2500
-PROCEDURE = Path(__file__).resolve().parents[3] / "docs/operations/lost-payment-webhooks.md"
 FOUR = {"gross_recognized": 1, "platform_allocation": 1, "creator_entitlement": 1, "tds_withheld": 1}
 WATCHED = (EVENTS, "payment_integrity_events", "payment_integrity_pending", "stripe_charge_snapshots",
            "payment_recovery_events", "donation_reversals", "donation_credit_events", "streamer_donator_totals", "jobs",
            "realtime_outbox", "ledger_entries", "agency_commission_accruals")
-
-
-def gap(number: str, what: str) -> None:
-    """The expected failure of an open gap; a real failure when the operator's document does not list it as open."""
-    open_gaps = PROCEDURE.read_text(encoding="utf-8").split("## Open gaps")[1]
-    assert f"**{number}" in open_gaps, f"{number} is not listed as open in {PROCEDURE.name}"
-    pytest.xfail(f"OPEN GAP {number}: {what}")
 
 
 # ── the two providers behind one interface ─────────────────────────────────────────────────────────────────────────
@@ -117,10 +108,17 @@ class Razorpay:
         api.refunds = [(at, {"kind": "refund", "provider_ref": r, "payment_id": o.pid, "phase": None, "amount": amount,
                              "status": {"succeeded": "processed"}.get(s, s), "currency": "INR"}) for o, r, s in refunds]
         api.disputes = [(at, {"kind": "dispute", "provider_ref": r, "payment_id": o.pid, "phase": "chargeback",
-                              "amount": PAID, "status": s, "currency": "INR"}) for o, r, s in disputes]
+                              "amount": PAID, "status": s, "currency": "INR", "deducted": PAID if s == "lost" else 0})
+                        for o, r, s in disputes]
         api.reversal_error = fail
         self.calls = api.calls
         return asyncio.run(monitors.monitor(api).run_once())
+
+    def objects(self, o, refunds=(), disputes=(), *, amount=REFUND, **over) -> dict:
+        """What GET answers about o's payment (Q92-G5), for the same (order, ref, status) lists as monitor()."""
+        return razorpay_objects(o.pid, o.session, [(r, {"succeeded": "processed"}.get(s, s), amount) for _, r, s in
+                                                   refunds],
+                                [(r, s, PAID, PAID if s == "lost" else 0) for _, r, s in disputes], **over)
 
     def recover(self, o) -> tuple:
         code, printed = rz_recovery.recover_cli(self.client, o.order_id, [o.order_id])
@@ -186,6 +184,10 @@ class Stripe:
                                    created=at, amount=PAID, currency="inr", status=s) for o, r, s in disputes]
         return w8._run(api)
 
+    def objects(self, o, refunds=(), disputes=(), *, amount=REFUND, **over) -> dict:
+        return stripe_objects(o.pid, o.session, [(r, s, amount) for _, r, s in refunds],
+                              [(r, s, PAID, True) for _, r, s in disputes], **over)
+
     def recover(self, o) -> tuple:
         code, result = w8._recover(o.api, o.order_id)
         return code, result["result"], result.get("refusal") or result.get("reason")
@@ -214,6 +216,17 @@ def razorpay_only(request, monkeypatch):
 @pytest.fixture
 def stripe_only(request, monkeypatch):
     return ready(Stripe(request), monkeypatch)
+
+
+@pytest.fixture
+def owner(request, policy, monkeypatch):  # noqa: F811
+    """owner(p): the recorded owner account at an application with the step-up verifier, made after p's settings."""
+    def make(p) -> Owner:
+        api_ = request.getfixturevalue("api")
+        session = _admin_session(api_, "authtest-lost-reversal")
+        policy(session[3])
+        return Owner(api_, session, monkeypatch)
+    return make
 
 
 def ready(p, monkeypatch):
@@ -742,7 +755,8 @@ def test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event
 
 
 def test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refund(stripe_only):
-    """stripe_reconciler_resolutions is the only other way to end a finding's payout block."""
+    """stripe_reconciler_resolutions ends no finding that Stripe's latest listing still shows (Q92-G5, 9023): the money
+    has moved, and only evidence may say so."""
     p = stripe_only
     o, ref = paid(p), p.ref("refund")
     lose(p, lost_event(p, o, "refund", ref))
@@ -757,23 +771,32 @@ def test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refu
                          "the same release again' FROM public.stripe_reconciler_findings WHERE provider_ref = %s",
                          (ref,))
     post_twice(p, o)
-    if in_ledger(o) != o.held and not reasons(o):
-        gap("Q92-G5", "the owner's release opens the payout with the ledger still at the full amount")
+    assert in_ledger(o) == PAID != o.held and reasons(o) == ["reconciler_unmatched"]
 
 
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
-def test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded(provider, kind):
-    """Every command that changes payment state is run; none of them knows the lost event."""
+def test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded(provider, kind, owner):
+    """Q92-G5 (9023): the owner reviews what the provider shows, approves exactly that with a passkey, and the ledger
+    follows as if the event had come. The event, delivered after all, changes nothing."""
     p = provider
-    o = paid(p)
-    lose(p, lost_event(p, o, kind, p.ref(kind)))
+    o, ref = paid(p), p.ref(kind)
+    delivery = lost_event(p, o, kind, ref)
+    lose(p, delivery)
     assert p.recover(o) == (2, "stopped", "payment_status_success")
-    repo = PaymentRepository(factory())
-    repo.accounting = True
-    asyncio.run(repo.sweep_accounting())  # app.cli payment-accounting-sweep
-    post_twice(p, o)
-    if in_ledger(o) != o.held and "accounting_hold" not in reasons(o):
-        gap("Q92-G5", f"no command records a verified {p.name} {kind}; the ledger keeps the full amount")
+    listed = {kind + "s": [(o, ref, "succeeded" if kind == "refund" else "lost")]}
+    p.monitor(o, **listed)
+    assert reasons(o) == ["reconciler_unmatched"]
+    me = owner(p)
+    me.provider.objects = p.objects(o, **listed)
+    r = me.record(o.did)
+    assert (r.status_code, r.json()["recorded"]) == (200, 1), r.text
+    corrected(p, o, kind)
+    assert "reconciler_unmatched" not in reasons(o)
+    entries = _entries(o.did)
+    redeliver(p, delivery, "integrity_recorded")
+    corrected(p, o, kind)
+    assert not p.monitor(o, **listed)["error"] and "reconciler_unmatched" not in reasons(o)
+    assert _entries(o.did) == entries
 
 
 # ── the operator procedure (docs/operations/lost-payment-webhooks.md) ─────────────────────────────────────────────
