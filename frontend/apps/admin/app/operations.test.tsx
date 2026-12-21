@@ -5,18 +5,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Result = { ok: true; status: number; data: unknown } | { ok: false; error: unknown };
 const ok = (data: unknown): Result => ({ ok: true, status: 200, data });
+const NOT_TRIED = {
+  status: "pending_delivery",
+  attempts: 0,
+  next_attempt_at: null,
+  last_error: null,
+  ended_because: null,
+  resolved_at: null,
+  resolved_by: null,
+  resolved_reason: null,
+};
 const calls: { name: string; args: unknown[] }[] = [];
 let answers: Record<string, (...args: unknown[]) => Result>;
 vi.mock("../lib/admin", async (original) => ({
   ...(await original<typeof import("../lib/admin")>()),
   ops: Object.fromEntries(
-    ["donations", "jobs", "alerts", "health", "integrity", "captures", "resolve", "audit"].map((name) => [
-      name,
-      async (...args: unknown[]) => {
-        calls.push({ name, args });
-        return answers[name]!(...args);
-      },
-    ]),
+    ["donations", "jobs", "alerts", "emails", "health", "integrity", "captures", "resolve", "audit"].map(
+      (name) => [
+        name,
+        async (...args: unknown[]) => {
+          calls.push({ name, args });
+          return answers[name]!(...args);
+        },
+      ],
+    ),
   ),
 }));
 const { Operations } = await import("./operations");
@@ -33,6 +45,26 @@ const capture = (over: object = {}) => ({
   imported_donation_id: null,
   ...over,
 });
+const emails = (attention = { failed: 0, expired: 0, unknown: 0 }, total = 1) =>
+  ok({
+    total,
+    attention,
+    deliveries: [
+      {
+        id: "e1",
+        kind: "creator_activated",
+        subject_id: "c1",
+        slug: "tsukii",
+        status_shown: "active",
+        state: "failed",
+        tries: 1,
+        reason: "http_422",
+        as_of: "2026-12-15T10:00:00Z",
+        next_try_at: null,
+        finished_at: "2026-12-15T10:01:00Z",
+      },
+    ],
+  });
 const integrity = (captures = [capture(), capture({ id: "a2", payment_id: "pi_STRIPE1" })]) =>
   ok({
     total: 1,
@@ -122,9 +154,11 @@ beforeEach(() => {
             kind: "job_failed",
             created_at: "2026-12-01T10:00:00Z",
             notified_at: null,
+            delivery: NOT_TRIED,
           },
         ],
       }),
+    emails: () => emails(),
     health: () =>
       ok({
         account: "primary",
@@ -172,6 +206,34 @@ describe("operations", () => {
     expect(calls.find((c) => c.name === "jobs")!.args).toEqual(["failed", "", 0]);
   });
 
+  it("says how many emails did not arrive, and lists them by state without a way to send again", async () => {
+    answers.emails = () => emails({ failed: 1, expired: 2, unknown: 3 }, 51);
+    render(<Operations ctx={ctx} />);
+    expect(await screen.findByText(/1 not accepted, 2 expired, 3 maybe delivered/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Emails" }));
+    const list = within(await screen.findByRole("region", { name: "Emails" }));
+    expect(await list.findByText(/tsukii · Not accepted · 1 try · http 422/)).toBeTruthy();
+    expect(list.getAllByRole("button").map((b) => b.textContent)).toEqual(["Previous", "Next"]);
+    await act(async () => {
+      fireEvent.click(list.getByRole("button", { name: "Next" }));
+    });
+    await act(async () => {
+      fireEvent.change(list.getByLabelText("State"), { target: { value: "unknown" } });
+    });
+    expect(calls.filter((c) => c.name === "emails").map((c) => c.args)).toEqual([
+      ["", 0],
+      ["failed", 0],
+      ["failed", 50],
+      ["unknown", 0],
+    ]);
+  });
+
+  it("says nothing about emails while none needs a look", async () => {
+    render(<Operations ctx={ctx} />);
+    await screen.findByText("Asha");
+    expect(screen.queryByText(/Emails that need a look/)).toBeNull();
+  });
+
   it("pages jobs and alerts past 50, asking for the second page with offset 50", async () => {
     const job = (n: number) => ({
       id: `j${n}`,
@@ -191,6 +253,7 @@ describe("operations", () => {
       kind: "job_failed",
       created_at: "2026-12-01T10:00:00Z",
       notified_at: null,
+      delivery: NOT_TRIED,
     });
     const pages =
       <T,>(make: (n: number) => T) =>
@@ -344,6 +407,7 @@ describe("operations review fixes", () => {
             },
             created_at: "2026-12-01T10:00:00Z",
             notified_at: null,
+            delivery: NOT_TRIED,
           },
         ],
       });
@@ -351,10 +415,39 @@ describe("operations review fixes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
     expect(await screen.findByText("streamer id: c1 · donation id: d1")).toBeTruthy();
     expect(screen.queryByText(/delivery/)).toBeNull();
-    expect(screen.getByText(/not delivered yet/)).toBeTruthy(); // 2 of 5 attempts: still retried
   });
 
-  it("says when delivery of an alert was given up, instead of 'not delivered yet'", async () => {
+  it.each([
+    [{ status: "pending_delivery" }, /^Discord: waiting to be sent$/],
+    [
+      // past the old limit of 5 tries: still a retry, never "stopped"
+      {
+        status: "scheduled_retry",
+        attempts: 9,
+        last_error: "discord_not_found",
+        next_attempt_at: "2026-12-03T10:15:00Z",
+      },
+      /^Discord: not delivered yet \(discord_not_found\), next try .*2026/,
+    ],
+    [{ status: "delivered", attempts: 1 }, /^Discord: delivered$/],
+    [
+      { status: "manual_resolution_required", ended_because: "needs_manual_resolution" },
+      /manual resolution required \(it failed for 7 days\)$/,
+    ],
+    [
+      { status: "manual_resolution_required", attempts: 5, ended_because: "given_up_before_upgrade" },
+      /manual resolution required \(sending had stopped before the upgrade\)$/,
+    ],
+    [
+      {
+        status: "manually_resolved",
+        resolved_by: "ops.owner",
+        resolved_at: "2026-12-12T10:00:00Z",
+        resolved_reason: "refund made by hand, case 12",
+      },
+      /resolved by ops\.owner on .*2026.*: refund made by hand, case 12$/,
+    ],
+  ])("shows the backend's delivery status %o", async (d, text) => {
     answers.alerts = () =>
       ok({
         alerts: [
@@ -364,18 +457,17 @@ describe("operations review fixes", () => {
             severity: "critical",
             code: "refund_required",
             kind: "captured_without_donation",
-            context: { payment_id: "pay_1", delivery_attempts: 5, delivery_error: "discord_not_found" },
+            context: { payment_id: "pay_1", delivery_attempts: 5 },
             created_at: "2026-12-03T10:00:00Z",
             notified_at: null,
+            delivery: { ...NOT_TRIED, ...d },
           },
         ],
       });
     render(<Operations ctx={ctx} />);
     fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
-    expect(
-      await screen.findByText(/not delivered: Discord sending stopped \(discord_not_found\)/),
-    ).toBeTruthy();
-    expect(screen.queryByText(/not delivered yet/)).toBeNull();
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.queryByText(/stopped \(|not delivered yet/) !== null).toBe(d.status === "scheduled_retry");
   });
 
   it("records a duplicate only as a duplicate with no refund id, leaving the list", async () => {
@@ -415,12 +507,13 @@ describe("operations review fixes", () => {
       actor_id: null,
       has_note: false,
     };
-    answers.audit = () => ok({ events: [event, unknown], total: 51 });
+    answers.audit = () => ok({ events: [event, unknown], total: 51, accounts_since: "2026-12-15T10:00:00Z" });
     render(<Operations ctx={ctx} />);
     fireEvent.click(screen.getByRole("button", { name: "Audit log" }));
     expect(await screen.findByText("creator c1 · by account admin-1 · has a note")).toBeTruthy();
     expect(screen.getAllByText(/active → suspended/)).toHaveLength(2);
     expect(screen.getByText("creator c1 · by not recorded")).toBeTruthy();
+    expect(screen.getByText(/Account changes are recorded since .*2026/)).toBeTruthy();
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
     expect(violations).toEqual([]);
     await act(async () => {

@@ -24,8 +24,8 @@ CORS and rate limiting restrict browsers and volume; they are not authentication
 | E4 | `GET …/{slug}/soundboard` | 60 s | `sounds[{id, display_name, audio_url, thumb_url}]` |
 | E5 | ~~`GET …/{slug}/leaderboard`~~ | – | **removed (2026-10-15)**: OBS-token data, `GET /api/v1/obs/leaderboard` (the token's creator) |
 | E6 | `GET …/{slug}/goal` | 10 s | `active, name, target_amount_inr, progress_inr, brand_color, goal_overlay_id`; every field except `active` is `null` while no goal is active (no stale goal) |
-| E7 | `GET /api/v1/metrics/platform` | 300 s (+ in-process cache) | `total_interactions, total_alerts, active_streams` |
-| E8 | `GET /api/v1/metrics/showcase` | 60 s (+ in-process cache) | `streamers_live, alerts_last_24h, last_sync` |
+| E7 | `GET /api/v1/metrics/platform` | 300 s (+ in-process cache) | `total_interactions, total_alerts, active_streams`, of the creators marked real (agency-program.md) |
+| E8 | `GET /api/v1/metrics/showcase` | 60 s (+ in-process cache) | `streamers_live, alerts_last_24h, last_sync`, of the creators marked real (agency-program.md) |
 | E9 | `GET /api/v1/public/config` (D5) | 300 s | `contact {name, email, phones[], discord_url}` |
 | E10 | `GET /api/v1/public/streamers?limit=50&cursor=&q=` (G5) | 60 s | `creators[{slug, name, brand_logo_url, background_url, brand_color}], next_cursor, has_more`: **active** creators only (see [Creator list](#creator-list-e10-review-gap-g5)) |
 
