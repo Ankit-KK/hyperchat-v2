@@ -34,6 +34,8 @@ REMOVES = {
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/reject"): "Payout batch rejections",
     # 0094: settlement evidence is added, not removed; a restore loses the imports after its point (re-import the files)
     ("POST", "/api/v1/admin/ledger/settlements/import"): "Settlement imports",
+    # 0124: a restore loses a bank receipt or a correction, so a superseded amount would count again
+    ("POST", "/api/v1/admin/ledger/settlements/receipts"): "Settlement receipts",
     # 0097: a restore forgets an export, which would let the same batch be exported (and paid from) twice
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/export"): "Payout exports",
     # 0067: a restore loses a fee change, and later donations would be posted at the earlier fee

@@ -2862,7 +2862,7 @@ HEAD_DELTAS = {
               "ledger_settlement_receipt_record": "06eec60f789e36a7cedb4dde82f2a514",
               "ledger_settlement_receipts_list": "1821b8864e594e8f1fe144777f8d3337",
               "ledger_settlement_owner_grant": "cacb8873ea9c899cf79b405adaa7f8aa",
-              "ledger_settlement_owner_guard": "dfa6bef6db5f49a69a7c9a7b9231f666"},
+              "ledger_settlement_owner_guard": "0e46022f405b6b365092a42cad08d5ed"},
         triggers={("ledger_settlement_documents", "ledger_settlement_documents_append_only"):
                   ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
                   ("ledger_settlement_documents", "ledger_settlement_documents_append_only_truncate"):
@@ -2872,6 +2872,7 @@ HEAD_DELTAS = {
                                "ledger_settlement_documents")}},
         definers=frozenset({"ledger_settlement_receipt_record"}),
         fn_acls={"ledger_settlement_receipt_record": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_receipts_list": frozenset({"hyperchat_app"}),  # recreated, same grant
                  "ledger_settlement_owner_grant": frozenset(), "ledger_settlement_owner_guard": frozenset()},
         relations={"ledger_settlement_documents": {"data": False}},
         table_acls={"ledger_settlement_documents": {"hyperchat_readonly": ("SELECT",)}},

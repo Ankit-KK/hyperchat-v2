@@ -247,18 +247,26 @@ RECEIPTS_LIST_SQL = f"""
 
 GUARD_SQL = f"""
     CREATE FUNCTION public.ledger_settlement_owner_guard() RETURNS trigger LANGUAGE plpgsql {SEC} AS $$
-    DECLARE v_row jsonb := to_jsonb(NEW); v_grant uuid; v_actor uuid;
+    DECLARE v_row jsonb := to_jsonb(NEW); v_action text := '{ACTION}'; v_grant uuid; v_actor uuid;
     BEGIN
-        IF TG_TABLE_NAME = 'ledger_settlement_documents' THEN
+        -- decided here, not by a WHEN or trigger arguments: the verifier pins this body and refuses both on a trigger
+        IF TG_TABLE_NAME = 'ledger_settlement_batches' THEN
+            IF v_row ->> 'source' <> 'file' THEN
+                RETURN NEW;
+            END IF;
+            v_action := '{_RECORDS.ACTION}';
+            v_grant := (v_row ->> 'grant_id')::uuid;
+            v_actor := (v_row ->> 'imported_by')::uuid;
+        ELSIF TG_TABLE_NAME = 'ledger_settlement_documents' THEN
             SELECT r.grant_id, r.actor_user_id INTO v_grant, v_actor FROM {RECEIPTS} r
             WHERE r.id = (v_row ->> 'receipt_id')::bigint;
         ELSE
             v_grant := (v_row ->> 'grant_id')::uuid;
-            v_actor := (v_row ->> TG_ARGV[1])::uuid;
+            v_actor := (v_row ->> 'actor_user_id')::uuid;
         END IF;
         -- id and time of the transaction both: a restored database reuses transaction ids (0117)
         IF NOT EXISTS (SELECT 1 FROM public.stepup_grants g
-                       WHERE g.id = v_grant AND g.action = TG_ARGV[0] AND g.user_id = v_actor
+                       WHERE g.id = v_grant AND g.action = v_action AND g.user_id = v_actor
                          AND g.user_id = ({_BATCHES.POLICY_NOW}) AND g.claimed_at IS NOT NULL
                          AND g.consumed_txid = pg_current_xact_id_if_assigned() AND g.consumed_at = now()) THEN
             RAISE EXCEPTION 'settlement evidence needs the passkey of the recorded owner (%)', TG_TABLE_NAME
@@ -267,10 +275,7 @@ GUARD_SQL = f"""
         RETURN NEW;
     END $$
 """
-# (table, trigger condition, action, the column that names the administrator)
-GUARDED = (("ledger_settlement_batches", "WHEN (NEW.source = 'file') ", _RECORDS.ACTION, "imported_by"),
-           ("ledger_settlement_receipts", "", ACTION, "actor_user_id"),
-           ("ledger_settlement_documents", "", ACTION, ""))
+GUARDED = ("ledger_settlement_batches", "ledger_settlement_receipts", "ledger_settlement_documents")
 
 _TABLES = ("ledger_settlement_receipts", "ledger_settlement_documents")
 _CLOSED, _OPEN = (OWNER_GRANT, GUARD), (_RECORDS.IMPORT, RECEIPT, _RECORDS.RECEIPTS_LIST)
@@ -321,9 +326,9 @@ def upgrade() -> None:
         op.execute(sql)
     op.execute(f"REVOKE ALL ON FUNCTION {OWNER_GRANT}, {GUARD}, {RECEIPT}, {_RECORDS.RECEIPTS_LIST} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {RECEIPT}, {_RECORDS.RECEIPTS_LIST} TO hyperchat_app")
-    for table, when, action, column in GUARDED:
-        op.execute(f"CREATE TRIGGER {table}_owner_guard BEFORE INSERT ON public.{table} FOR EACH ROW {when}"
-                   f"EXECUTE FUNCTION public.ledger_settlement_owner_guard('{action}', '{column}')")
+    for table in GUARDED:
+        op.execute(f"CREATE TRIGGER {table}_owner_guard BEFORE INSERT ON public.{table} FOR EACH ROW "
+                   f"EXECUTE FUNCTION {GUARD}")
     op.execute(SELF_CHECK_SQL)
 
 
@@ -337,7 +342,7 @@ def downgrade() -> None:
             END IF;
         END $$
     """)
-    for table, *_ in GUARDED:
+    for table in GUARDED:
         op.execute(f"DROP TRIGGER {table}_owner_guard ON public.{table}")
     op.execute(f"DROP FUNCTION {GUARD}, {RECEIPT}, {_RECORDS.RECEIPTS_LIST}")
     op.execute(f"DROP TABLE {DOCUMENTS}")
