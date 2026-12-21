@@ -35,7 +35,7 @@ LATER = "now() + interval '1 day'"
 
 
 @pytest.fixture
-def victim() -> dict:
+def victim(env) -> dict:  # env removes every synthetic row before and after the test
     """An ordinary creator with one row in every sign-in table, and another account."""
     uid = make_user("signin-victim" + DOMAIN)
     ids = {"user": uid, "other": make_user("signin-other" + DOMAIN), "creator": make_streamer("authtest-signin", uid)}
