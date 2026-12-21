@@ -1851,6 +1851,56 @@
     "hyperchat_worker"
    ]
   },
+  "public.transcription_block(timestamp with time zone)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.transcription_calls_guard()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.transcription_database()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.transcription_outcome(uuid,bigint,integer,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_worker"
+   ]
+  },
+  "public.transcription_request(uuid)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_worker"
+   ]
+  },
+  "public.transcription_reserve(uuid,bigint)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_worker"
+   ]
+  },
+  "public.transcription_restart()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.transcription_save(uuid,bigint,integer,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_worker"
+   ]
+  },
+  "public.transcription_state()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_readonly"
+   ]
+  },
   "public.user_invites_signup_immutable()": {
    "from": "0001",
    "public": true,
@@ -3230,18 +3280,12 @@
   },
   "donation_transcripts": {
    "DELETE": {
-    "from": "0001",
-    "roles": [
-     "hyperchat_app",
-     "hyperchat_worker"
-    ]
+    "from": "0116",
+    "roles": []
    },
    "INSERT": {
-    "from": "0001",
-    "roles": [
-     "hyperchat_app",
-     "hyperchat_worker"
-    ]
+    "from": "0116",
+    "roles": []
    },
    "SELECT": {
     "from": "0001",
@@ -3256,11 +3300,8 @@
     "roles": []
    },
    "UPDATE": {
-    "from": "0001",
-    "roles": [
-     "hyperchat_app",
-     "hyperchat_worker"
-    ]
+    "from": "0116",
+    "roles": []
    }
   },
   "donations": {
@@ -6385,6 +6426,78 @@
    },
    "UPDATE": {
     "from": "0091",
+    "roles": []
+   }
+  },
+  "transcription_calls": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "transcription_requests": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "transcription_restarts": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
     "roles": []
    }
   },

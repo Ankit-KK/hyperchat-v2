@@ -2791,6 +2791,15 @@ HEAD_DELTAS = {
     ),
     "0115": no_payment_delta("a revoked agency session is final (Q-82, owner 2026-12-16): only the body of 0063's "
                              "agency_sessions_guard changes (not pinned, not TRIGGER_RELS); no table, grant or role"),
+    "0116": _delta(
+        "transcription allowance (owner 2026-12-15, option B and Q-88): append-only request, call and restart records "
+        "with their definers (not payment objects). Two bodies of 0054 are replaced, same signatures, ACLs and "
+        "triggers: jobs_state_guard also numbers every claim of a job (jobs.claim_no), and job_enqueue creates no "
+        "voice_transcription job any more. Every other branch is 0054's; no payment, evidence, refund, hold, ledger or "
+        "payout object changes.",
+        pins={"jobs_state_guard": "2fc62407682d3038b54f4a9129bad6ca",  # md5(prosrc)
+              "job_enqueue": "f8e6f89cfef7e70818d9eccc3af874a2"},
+    ),
     "0117": no_payment_delta("the recorded administrator is the passkey holder (row 20.5, Q-22): stepup_actor_records "
                              "(append-only, SELECT for readonly, no runtime write), stepup_actor_guard (definer, no "
                              "EXECUTE) and its triggers on application, invitation, KYC and agency tables; no payment "

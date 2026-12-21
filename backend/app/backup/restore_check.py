@@ -400,7 +400,8 @@ def main(argv: list[str] | None = None) -> int:
         + ["sessions_revoke_required"]
         + authority_blockers(result.get("invariants", {}).get("stepup_enforcement"), args.expect_stepup,
                              result.get("invariants", {}).get("auto_activation"))
-        + ["external_reconciliation_required", "owner_approval_required"])
+        # 0116: transcription records made after the backup are missing, whatever the set's revision
+        + ["transcription_restart_required", "external_reconciliation_required", "owner_approval_required"])
     text = json.dumps(result, default=str, sort_keys=True)
     if args.output:
         Path(args.output).write_text(text + "\n", encoding="utf-8")

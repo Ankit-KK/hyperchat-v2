@@ -140,6 +140,13 @@ def wipe_alerts() -> None:
         conn.execute("DELETE FROM public.alert_delivery_state")  # as after the migration: created on first use
 
 
+def open_transcription() -> None:
+    """Transcription is not stopped, and no synthetic donation is too old (migration 0116)."""
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.transcription_restarts (database_identity, blocked_through) "
+                     "VALUES (public.transcription_database(), '2000-01-01')")
+
+
 def moderate(did: str, status: str, role: str = "hyperchat_app") -> None:
     """Fixture: change a donation's moderation_status as `role`, writing the moderation_actions audit row the 0055
     guard now requires of a runtime role (as dashboard.moderate() does, in one transaction). role=None runs as the
@@ -538,7 +545,13 @@ def cleanup_synthetic_rows() -> None:
                      "OR supporter_identity_hash LIKE %s", (SLUG_PREFIX + "%", SLUG_PREFIX + "%"))
         # Jobs reference donations by id only (no FK): the synthetic donations' jobs go first (the owner: migration
         # 0054 leaves the runtime roles no DELETE on jobs)
-        with fixture_db() as owner:
+        with fixture_db() as owner, owner.transaction():
+            if owner.execute("SELECT to_regclass('public.transcription_calls')").fetchone()[0] is not None:  # 0116
+                for table in ("transcription_calls", "transcription_requests"):
+                    owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+                    owner.execute(f"DELETE FROM public.{table} WHERE donation_id IN {SYNTHETIC_DONATIONS}",
+                                  {"slug": SLUG_PREFIX + "%"})
+                    owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
             owner.execute("DELETE FROM public.jobs WHERE dedupe_key IN (SELECT d.id::text FROM public.donations d "
                           "JOIN public.streamers s ON s.id = d.streamer_id WHERE s.streamer_slug LIKE %s) "
                           "OR dedupe_key LIKE %s", (SLUG_PREFIX + "%", SLUG_PREFIX + "%"))

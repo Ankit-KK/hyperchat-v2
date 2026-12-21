@@ -2456,6 +2456,26 @@ def test_the_agency_session_head_moves_no_payment_expectation():
     assert found(at(head), head) == []
 
 
+TRANSCRIPTION_HEAD = "0116"  # transcription allowance
+FIXTURE_TRANSCRIPTION = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{TRANSCRIPTION_HEAD}.json"))
+                                   .read_text(encoding="utf-8"))
+
+
+def test_the_transcription_head_repins_only_0054s_claim_guard_and_job_enqueue():
+    """Head 0116: two replaced bodies. Every other expectation is the preceding head's exactly (head-agnostic)."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(TRANSCRIPTION_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(TRANSCRIPTION_HEAD))
+    assert list(FIXTURE_TRANSCRIPTION["heads"]) == [TRANSCRIPTION_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_TRANSCRIPTION["heads"][TRANSCRIPTION_HEAD]
+    assert snap == FIXTURE_TRANSCRIPTION["snapshots"][FIXTURE_TRANSCRIPTION["heads"][TRANSCRIPTION_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, TRANSCRIPTION_HEAD) == FIXTURE_TRANSCRIPTION["behaviours"][
+        FIXTURE_TRANSCRIPTION["behaviour_heads"][TRANSCRIPTION_HEAD]]
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == {"jobs_state_guard", "job_enqueue"}
+    assert {k: v for k, v in snap.items() if k != "pins"} == {k: v for k, v in before.items() if k != "pins"}
+    assert found(at(TRANSCRIPTION_HEAD), TRANSCRIPTION_HEAD) == []
+
+
 ACTOR_HEAD = "0117"  # the recorded administrator is the passkey holder
 FIXTURE_ACTOR = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{ACTOR_HEAD}.json"))
                            .read_text(encoding="utf-8"))
