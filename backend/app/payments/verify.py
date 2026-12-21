@@ -2840,6 +2840,7 @@ HEAD_DELTAS = {
               "ledger_reversal_state": "e5553f2cdaa62f0d0eba9188670fb91b",
               "agency_commission_post": "6a43b3ee5bb6c6ec47a3a1b0316c02d8",
               "ledger_payout_figures": "3abca3e824a15ba6b56c96557765fcc8",
+              "ledger_payout_shadow_build": "c7db2286529273283f3546c158e7d406",
               "payout_blocks_in_force": "bc2f19fef1a4bc62510320f33201ccc5",
               "ledger_payout_batch_close": "bc9be829744512186617b8b609d164f2"},
         triggers={**{(t, f"{t}_{suffix}"): spec

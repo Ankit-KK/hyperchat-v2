@@ -742,7 +742,8 @@ Shadow only: nothing here pays or settles (P-8).
     settled line for every processed refund it answers `missing_evidence` and records nothing; the ledger check names
     such donations under `refund_cost_missing`. Missing is never zero.
   - *Commission (owner Q-134):* the donation's recorded rate on the final gross, both ways, never above the platform share
-    or `agency_commission_policy.ceiling_bp`. Without a recorded ceiling nothing becomes final (`no_ceiling`).
+    or `agency_commission_policy.ceiling_bp`. Without a recorded ceiling a donation with a commission does not become final (`no_ceiling`), and no
+    commission is accrued on one that already is.
     `agency_commission_accruals` keeps the figure it was accrued at; the ledger holds the net.
   - *Payouts (owner Q-135):* `ledger_payout_figures` withholds a foreign donation (`o_held`, at its provisional rate)
     until its shares are final; the creator's other money stays payable. The **whole account** is held

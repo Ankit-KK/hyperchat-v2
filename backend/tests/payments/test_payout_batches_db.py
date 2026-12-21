@@ -633,6 +633,19 @@ def test_the_batch_check_has_one_overload_and_answers_per_purpose(policy):
         assert ask(-1, "approve") == "not_found"
 
 
+def test_a_batch_whose_every_line_is_excluded_has_nothing_to_pay(policy):
+    sid, _ = _creator(None)  # no payout account
+    _earn(sid)
+    as_of = _now()
+    assert _build(sid, as_of)[0] == "instructed"
+    _, batch = _close(as_of)
+    policy(_admin())
+    assert _lines(batch)[sid][1] == "account_missing"
+    with fixture_db() as conn:
+        assert conn.execute("SELECT public.ledger_payout_batch_problem(%s, 'approve')",
+                            (batch,)).fetchone()[0] == "nothing_to_pay"
+
+
 def test_nothing_in_the_payout_path_can_pay_or_execute():
     """EXPORT ONLY: no paid, executed or settled state, name, route or outbound client exists."""
     import re

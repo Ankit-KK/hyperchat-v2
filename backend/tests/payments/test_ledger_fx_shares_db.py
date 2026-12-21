@@ -21,7 +21,7 @@ from tests.payments.test_accounting_db import _creator, _evidence, _paid
 from tests.payments.test_ledger_db import ROLES, _check, _post, _refund, _set_rate
 from tests.payments.test_ledger_fx_settlement_db import (PROVISIONAL, _alerts, _clean_fx, _record,  # noqa: F401
                                                          _rematch, _rzp_usd, _settle, _settled_line)
-from tests.payments.test_ledger_payout_db import _build, _now
+from tests.payments.test_ledger_payout_db import _alerts as _payout_alerts, _build, _now
 from tests.payments.test_ledger_settlement_db import _clean, _line, _ref, importer  # noqa: F401 (fixtures)
 from tests.payments.test_ledger_shadow_db import _run, _v1
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
@@ -326,6 +326,10 @@ def test_commission_is_capped_by_the_recorded_ceiling_and_keeps_the_donations_ow
         assert _final(did) == "final" and accrue(late) == "on_hold"
         for d in (did, late):
             assert _net(d)["commission"] == check.tds_share(891500, expected_bp)
+            with fixture_db() as conn:  # the adjustment makes nothing payable: funds control (0105) decides that
+                assert conn.execute("SELECT public.agency_commission_eligibility_post(%s)", (d,)).fetchone()[0] == "disabled"
+                assert not conn.execute("SELECT 1 FROM public.agency_commission_eligibility WHERE donation_id = %s",
+                                        (d,)).fetchall()
         with fixture_db() as conn:  # a later policy change does not reach a donation already final
             conn.execute("UPDATE public.agency_commission_policy SET ceiling_bp = 1100")
         refs: list = []
@@ -359,6 +363,7 @@ def test_only_the_unsettled_donation_is_withheld_and_a_later_difference_goes_to_
     assert _build(sid, as_of)[0] == "instructed"
     _, batch = _close(as_of)
     assert _lines(batch)[sid] == (8900, None, "4321")  # paid for the INR donation, not excluded for the foreign one
+    assert _payout_alerts(sid) == []  # waiting for a settlement is routine: 0075's critical alert is for PAY-15 holds
     _settled_line(importer, pid, 889900)
     assert _final(did) == "final"
     later = _now()
@@ -473,6 +478,27 @@ def test_one_creator_with_settled_unsettled_and_disputed_donations(importer):  #
     _build(sid, as_of)
     _, batch = _close(as_of)
     assert _lines(batch).get(sid, (None, "payout_block"))[1] == "payout_block"
+
+
+def test_the_account_hold_stays_while_another_donation_of_the_creator_is_released(importer):  # noqa: F811
+    """Q-135: one donation in conflict holds the account; a second one becoming final leaves the withheld amount and
+    releases nothing else, at the block, at the close and in the summary of what is withheld."""
+    sid, _ = _payout_creator()
+    _earn(sid, 100)
+    (bad, p1), (good, p2) = _rzp_usd(sid), _rzp_usd(sid)
+    _settled_line(importer, p1, 891500)
+    _settled_line(importer, p1, 891000)
+    held = [("creator", bad, "fx_unreconciled", "settlement evidence conflict")]
+    one = _shares(PROVISIONAL)["creator"]
+    assert _payable(sid) == (8900, 2 * one) and _blocks(sid) == held
+    _settled_line(importer, p2, 889900)
+    assert _final(good) == "final"
+    assert _payable(sid) == (8900 + _shares(889900)["creator"], one)  # that one amount is released ...
+    assert _blocks(sid) == held  # ... and the account is not
+    as_of = _now()
+    assert _build(sid, as_of)[0] == "instructed"
+    _, batch = _close(as_of)
+    assert _lines(batch)[sid][1] == "fx_unreconciled" and _voided(sid) == 1  # nothing of it is paid
 
 
 def test_the_same_settlement_event_repeated_and_in_parallel_moves_the_shares_once(importer):  # noqa: F811

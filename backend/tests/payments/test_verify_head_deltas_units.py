@@ -2520,12 +2520,12 @@ FINAL_SHARES_FNS = {"ledger_fx_shares_settle", "ledger_fx_shares_settle_pending"
                     "ledger_fx_shares_pending_gated"}
 FINAL_SHARES_REPLACED = {"ledger_post_donation", "ledger_post_stripe_donation", "ledger_reversal_state",
                          "agency_commission_post", "payout_blocks_in_force", "ledger_payout_figures",
-                         "ledger_payout_batch_close"}
+                         "ledger_payout_shadow_build", "ledger_payout_batch_close"}
 
 
 def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_bodies_it_replaces():
     """Head 0122: six owner-only definers and the poster's gated walker, three append-only tables, 0097's fence on four
-    more relations and seven replaced bodies; every signature, ACL and role is the preceding head's."""
+    more relations and eight replaced bodies; every signature, ACL and role is the preceding head's."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(FINAL_SHARES_HEAD) - 1]))
     snap = snapshot.canonical(after_fields(FINAL_SHARES_HEAD))

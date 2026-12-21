@@ -285,6 +285,13 @@ AND (pr.hold IS NOT NULL OR 'F-OPEN' = ANY (pr.flags)))
                                                  AND fs.settled_at <= p_as_of)) AS held,
 """)
 
+# a foreign donation waiting for its settlement is routine: 0075's critical alert stays for PAY-15's own holds
+BUILD_SQL = _once(_replace_fn(_FIGURES.BUILD_SQL), "        IF v_block IS NULL AND v_held > 0 THEN\n", """\
+        IF v_block IS NULL AND v_held > 0 AND EXISTS (
+                SELECT 1 FROM public.donations x JOIN public.donation_reversals pr ON pr.donation_id = x.id
+                WHERE x.streamer_id = p_streamer AND (pr.hold IS NOT NULL OR 'F-OPEN' = ANY (pr.flags))) THEN
+""")
+
 # the account-level hold: every foreign donation of the creator whose figures cannot be trusted
 HOLDS_SQL = f"""
     CREATE FUNCTION public.ledger_fx_account_holds(p_streamer uuid)
@@ -659,7 +666,7 @@ def upgrade() -> None:
             op.execute(f"ALTER TABLE public.ledger_entries DROP CONSTRAINT {name}")
         op.execute(f"ALTER TABLE public.ledger_entries ADD CONSTRAINT {name} CHECK ({after})")
     _accrual_check(_APPLIED.format("<=") + " AND applied_bp > 0")
-    for sql in (POST_SQL, POST_STRIPE_SQL, STATE_SQL, COMMISSION_SQL, MARGIN_SQL, EVIDENCE_SQL, FIGURES_SQL, HOLDS_SQL,
+    for sql in (POST_SQL, POST_STRIPE_SQL, STATE_SQL, COMMISSION_SQL, MARGIN_SQL, EVIDENCE_SQL, FIGURES_SQL, BUILD_SQL, HOLDS_SQL,
                 BLOCKS_SQL, CLOSE_SQL, SUMMARY_SQL, ENTRIES_SQL, APPLY_SQL, REFUND_SQL, PENDING_SQL, SETTER_SQL,
                 GATED_SQL):  # a replaced function keeps its owner and grants
         op.execute(sql)
@@ -681,7 +688,7 @@ def downgrade() -> None:
     """)
     op.execute(f"DROP FUNCTION {GATED}, {SETTER}, {PENDING}, {REFUND}, {APPLY}")
     for sql in (_LEDGER.POST_SQL, _STRIPE.POST_SQL, _SEAMS.STATE_SQL, _COMMISSION.POST_SQL, _MARGINS.MARGIN_VIEW_SQL,
-                _FIGURES.FIGURES_SQL, _BLOCKS.IN_FORCE_SQL, _EXPORT.CLOSE_SQL,
+                _FIGURES.FIGURES_SQL, _FIGURES.BUILD_SQL, _BLOCKS.IN_FORCE_SQL, _EXPORT.CLOSE_SQL,
                 _SUMMARY.SUMMARY_SQL, _READS.ENTRIES_SQL):
         op.execute(_replace_fn(sql))
     op.execute(f"DROP FUNCTION {HOLDS}, {EVIDENCE}")

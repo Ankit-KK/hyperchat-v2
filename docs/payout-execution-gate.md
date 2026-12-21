@@ -65,20 +65,30 @@ open | approved | manifested --window (3 days max)--> expired
 
 Withholding one unsettled foreign donation (0122) opens none of these. Each still refuses on its own.
 
-| Gate | Where | Test (`backend/tests/payments/`) |
+| Gate (codes) | Where | Test |
 |---|---|---|
-| Accounting not active, creator not active, KYC hold, ledger behind, fee above the ceiling, evaluation error | `ledger_payout_shadow_build` | `test_ledger_payout_db.py`: `test_a_block_keeps_its_evidence_...` (accounting), `test_a_suspended_creator_blocks`, `test_a_kyc_hold_blocks_until_it_is_cleared`, `test_an_unmirrored_reversal_blocks`, `test_a_fee_above_the_ceiling_blocks`, `test_an_evaluation_error_commits_...` |
-| Pay-15 hold on one donation | `ledger_payout_figures` | `test_ledger_payout_db.py`: `test_a_pay15_hold_withholds_only_that_donation_until_it_clears` |
-| Hold-back, reserve, not-payable rules | `ledger_payout_figures` | `test_ledger_payout_db.py`: `test_rules_are_data_holdback_reserve_and_not_payable` |
-| Shares not final: that donation only | `ledger_payout_figures` | `test_ledger_fx_shares_db.py`: `test_only_the_unsettled_donation_is_withheld_...`, `test_one_creator_with_settled_unsettled_and_disputed_donations` |
-| Evidence disagrees or was withdrawn, or the booked split is wrong: whole account | `payout_blocks_in_force` | `test_ledger_fx_shares_db.py`: `test_changed_evidence_holds_the_whole_account_...`, `test_two_settled_lines_that_disagree_...`, `test_booked_shares_that_are_not_the_approved_split_...` |
-| The same hold at approval, manifest, export and re-delivery | `ledger_payout_batch_payment_block` | `test_ledger_fx_shares_db.py`: `test_every_payout_stage_refuses_while_a_foreign_donation_is_not_reconciled` |
-| Provider gate closed; disputes and other blocks | batch build and every later stage | `test_payout_batches_db.py`: `test_a_closed_gate_or_a_w4_block_refuses_every_step_...`; `test_payout_fence_db.py`: C1, C2 |
-| Payout account missing, unverified or changed | batch build, approval | `test_payout_batches_db.py`: `test_close_excludes_a_creator_without_a_verified_account_...`, `test_rejection_voids_the_batch_and_a_changed_account_...` |
-| A refund after the build | approval | `test_payout_batches_db.py`: `test_a_refund_after_the_build_refuses_approval` |
-| Recorded owner and a fresh step-up | approval, reject, export | `test_payout_batches_db.py`: `test_only_the_recorded_owner_approves_...`, `test_the_definers_refuse_without_a_grant_...` |
-| No change during a payout decision | the fence | `test_payout_fence_db.py`: T1 to T9 |
-| Nothing can pay | the whole payout path | `test_payout_batches_db.py`: `test_nothing_in_the_payout_path_can_pay_or_execute` |
+| Accounting not active (`accounting_not_active`) | payout build | `test_ledger_payout_db.py`: `test_a_block_keeps_its_evidence_and_alerts_critically_once_a_day` |
+| Creator not active (`creator_not_active`) | payout build | same file: `test_a_suspended_creator_blocks` |
+| KYC hold (`kyc_payout_hold`) | payout build | same file: `test_a_kyc_hold_blocks_until_it_is_cleared` |
+| A reversal the ledger has not posted (`ledger_behind`) | payout build | same file: `test_an_unmirrored_reversal_blocks` |
+| Fee above 11 % (`fee_above_ceiling`) | payout build | same file: `test_a_fee_above_the_ceiling_blocks` |
+| Evaluation error (`evaluation_failed`) | payout build | same file: `test_an_evaluation_error_commits_the_blocked_evidence_and_the_alert` |
+| Negative balance above the threshold (`manual_review`) | payout build | same file: `test_the_review_threshold_is_strictly_above_inr_5000_and_never_caps_the_balance` |
+| Not payable, hold-back, reserve | payout figures | same file: `test_rules_are_data_holdback_reserve_and_not_payable` |
+| PAY-15 hold on one donation | payout figures | same file: `test_a_pay15_hold_withholds_only_that_donation_until_it_clears` |
+| **Shares not final: that donation only** (0122) | payout figures | `test_ledger_fx_shares_db.py`: `test_only_the_unsettled_donation_is_withheld_and_a_later_difference_goes_to_the_next_payout`, `test_one_creator_with_settled_unsettled_and_disputed_donations` |
+| **Evidence disagrees or withdrawn, or the booked split is wrong: whole account** (`fx_unreconciled`, 0122) | blocks: batch close and every later stage | same file: `test_changed_evidence_holds_the_whole_account_at_once_with_no_walker_and_releases_it`, `test_two_settled_lines_that_disagree_before_any_record_hold_the_account`, `test_booked_shares_that_are_not_the_approved_split_hold_the_account`, `test_the_account_hold_stays_while_another_donation_of_the_creator_is_released`, `test_every_payout_stage_refuses_while_a_foreign_donation_is_not_reconciled` |
+| Disputes, refunds in progress, evaluation, mismatches (`inquiry_open`, `chargeback_open`, `chargeback_appeal`, `refund_pending`, `evaluation_pending`, `accounting_hold`, `reconciliation_mismatch`, `reconciler_unmatched`) | blocks | `test_reversals_b_db.py`: `test_blocks_follow_...`, `test_a_dispute_that_goes_to_arbitration_still_blocks_as_an_appeal`; `test_stripe_reversals_db.py`; `test_w8_stripe_monitor_db.py` |
+| Provider gate closed (`accounting_not_active`, `account_mismatch`, `evaluation_backlog`, `evaluation_pending`, `integrity_mismatch`, `monitor_stale`, `reconciler_gap`) | blocks, walk, close | `test_reversals_b_db.py`, `test_w8_stripe_monitor_db.py`; `test_payout_fence_db.py`: C1, C2 |
+| A block or closed gate at approval, manifest, export and re-delivery (`payout_block`, `payout_gate_closed`, `blocks_present`) | every later stage | `test_payout_batches_db.py`: `test_a_closed_gate_or_a_w4_block_refuses_every_step_and_writes_nothing`, `test_a_w4_block_refuses_approval_manifest_and_first_export` |
+| Payout account (`account_missing`, `account_unverified`, `account_changed`) | close, later stages | same file: `test_close_excludes_a_creator_without_a_verified_account_and_keeps_the_amount_owed`, `test_rejection_voids_the_batch_and_a_changed_account_refuses_approval` |
+| The creator is owed less than the batch pays (`balance_changed`) | later stages | same file: `test_a_refund_after_the_build_refuses_approval` |
+| Nothing payable in the batch (`nothing_to_pay`) | approval | same file: `test_a_batch_whose_every_line_is_excluded_has_nothing_to_pay` |
+| Order and window (`not_open`, `not_approved`, `not_manifested`, `expired`, `not_after_latest`) | every stage | same file: `test_the_export_needs_a_manifest_and_the_recorded_owner`, `test_an_open_batch_older_than_its_window_expires_and_voids_its_instructions`, `test_close_excludes_...` |
+| Recorded owner, step-up, exact batch (`owner_unset`, `owner_inactive`, `not_owner`, `step_up_required`, `digest_mismatch`) | approval, reject, manifest, export | same file: `test_only_the_recorded_owner_approves_and_the_manifest_is_recorded`, `test_an_inactive_owner_account_approves_nothing`, `test_the_definers_refuse_without_a_grant_whatever_the_caller` |
+| Stored export bytes changed (`data_corrupted`) | re-delivery | no test: the table's own hash CHECK refuses such a row first, so the second check cannot be reached |
+| Nothing changes during a payout decision | the fence | `test_payout_fence_db.py`: T1 to T9 |
+| Nothing can pay | the whole path | `test_payout_batches_db.py`: `test_nothing_in_the_payout_path_can_pay_or_execute` |
 
 ## Concurrency: the payout fence (L2, owner 12-13)
 

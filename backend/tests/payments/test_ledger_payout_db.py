@@ -291,6 +291,10 @@ def test_a_kyc_hold_blocks_until_it_is_cleared(drop_alerts):
         conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s", (user, sid))
         conn.execute("INSERT INTO public.kyc_payout_holds (user_id, reason) VALUES (%s, 'non_pan_kyc')", (user,))
     assert _row(_build(sid)[1])["block_reason"] == "kyc_payout_hold"
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.kyc_payout_holds SET cleared_at = now(), cleared_reason = 'pan_verified' "
+                     "WHERE user_id = %s", (user,))
+    assert _build(sid)[0] == "instructed"
 
 
 def test_a_fee_above_the_ceiling_blocks(drop_alerts):

@@ -38592,10 +38592,10 @@
   }
  },
  "heads": {
-  "0122": "cad0a5d5d229a09aa8da9629740ae45c42f5ee7ab0a91ef3925375b2d2eb3cf5"
+  "0122": "b7c5dcf865d88504a544768632747010f1489ceee575f55e84da71c0ea4c2631"
  },
  "snapshots": {
-  "cad0a5d5d229a09aa8da9629740ae45c42f5ee7ab0a91ef3925375b2d2eb3cf5": {
+  "b7c5dcf865d88504a544768632747010f1489ceee575f55e84da71c0ea4c2631": {
    "column_acl": [
     [
      "donations",
@@ -41187,7 +41187,7 @@
     "ledger_payout_figures": "3abca3e824a15ba6b56c96557765fcc8",
     "ledger_payout_lock": "fe80fc79d14d4870ad78b721c542ff18",
     "ledger_payout_manifest_build": "ca9131bfb76983790105b40f447054e3",
-    "ledger_payout_shadow_build": "6bbbdb9fa15aa02e9ccb3e0765a804d8",
+    "ledger_payout_shadow_build": "c7db2286529273283f3546c158e7d406",
     "ledger_payout_walk_candidates": "8ddefa171000df48d60a4a8a2cc415f5",
     "ledger_payout_walk_prepare": "4a4ffe9282e8faf7ec9d1936969ad14a",
     "ledger_platform_reserve_limits_set": "937ea2679b00142f5c3f81d0cd4fbafe",
