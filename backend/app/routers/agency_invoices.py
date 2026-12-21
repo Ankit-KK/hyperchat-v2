@@ -44,6 +44,12 @@ _INVOICE_COLUMNS = ("id::text, currency, amount_minor, invoice_number, invoice_d
 _PAYMENT = ("(SELECT jsonb_build_object('paid_on', p.paid_on, 'method', p.method, 'reference', p.reference) "
             "FROM public.agency_invoice_payments p WHERE p.invoice_id = i.id AND NOT EXISTS "
             "(SELECT 1 FROM public.agency_invoice_payment_voids v WHERE v.payment_id = p.id)) AS payment")
+# 0106, admin list only: the newest voided payment no later record corrected, or null: the id a correction must name
+_VOIDED_PAYMENT = (
+    "(SELECT jsonb_build_object('id', p.id, 'reference', p.reference, 'method', p.method, 'paid_on', p.paid_on) "
+    "FROM public.agency_invoice_payments p JOIN public.agency_invoice_payment_voids v ON v.payment_id = p.id "
+    "WHERE p.invoice_id = i.id AND NOT EXISTS (SELECT 1 FROM public.agency_invoice_payments r "
+    "WHERE r.corrects_payment_id = p.id) ORDER BY p.recorded_at DESC, p.id DESC LIMIT 1) AS voided_payment")
 
 # The newest D2 scan attempt of an invoice's document (0077) for the admin list, or null: outcome pending | pass | reject
 # | retry, its reason code, whether the PDF links out (/URI: flagged for the reviewer, never a reject) and the attempts.
@@ -332,8 +338,8 @@ async def admin_list_invoices(request: Request, current: CurrentUser = Depends(r
         await cur.execute("SELECT count(*) AS n FROM public.agency_invoices WHERE %s = 'all' OR state = %s",
                           (state, state))
         total = (await cur.fetchone())["n"]
-        await cur.execute(f"SELECT {_INVOICE_COLUMNS}, {_PAYMENT}, agency_id::text, legal_name, tax_id, billing_address, "
-                          f"{_LATEST_SCAN} AS scan FROM public.agency_invoices i WHERE %s = 'all' OR state = %s "
+        await cur.execute(f"SELECT {_INVOICE_COLUMNS}, {_PAYMENT}, {_VOIDED_PAYMENT}, agency_id::text, legal_name, "
+                          f"tax_id, billing_address, {_LATEST_SCAN} AS scan FROM public.agency_invoices i WHERE %s = 'all' OR state = %s "
                           "ORDER BY created_at DESC, i.id LIMIT %s OFFSET %s", (state, state, limit, offset))
         return {"total": total, "limit": limit, "offset": offset, "invoices": [_iso(r) for r in await cur.fetchall()]}
 

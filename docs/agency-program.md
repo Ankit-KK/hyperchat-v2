@@ -556,6 +556,8 @@ path here sends money. Paying any agency still needs the owner's separate approv
     is linked to the voided one and carries a reason. That also covers a transfer the bank returned and a second real
     one (the reason says so).
   - A void is re-applied after a whole-database restore (docs/backup-recovery.md).
+- The admin invoice list gives each invoice `voided_payment` (`id`, `reference`, `method`, `paid_on`) or null: the
+  voided payment no later record corrected, whose `id` a correction names. The agency list does not have it.
 - `POST .../payment/correct` `{corrects_payment_id, correction_reason, paid_on, method, reference, note?}` (201; step-up
   `agency.invoice.payment.correct` on `agency-invoice:{id}` with `{method, reference, corrects}`, so a plain payment
   grant cannot be used) records a NEW payment that replaces the newest voided payment of the same invoice. It carries
