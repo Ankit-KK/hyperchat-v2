@@ -67,14 +67,20 @@ OLDER = {
     ("POST", "/ledger/settlements/sync"): "admin_closed_history",
     ("POST", "/kyc/identity-matches/{case_id}/resolve"): "admin_closed_history",
 }
+# 9021: reports are stored in report_versions with who asked, who corrected and why; the admin list reads only what
+# hyperchat_app may select, and that table is closed to it. The reports list (report_admin_list) is their history.
+UNLISTED = {
+    ("POST", "/reports"): "report_versions records the administrator and the time; read through report_admin_list",
+    ("POST", "/reports/{report_id}/correct"): "a corrected version records the owner, grant and reason; same list",
+}
 # Q-44: the payout steps stay out until the owner has a sign-in of their own
 LEFT_OUT = {("POST", f"/payouts/batches/{{batch_id}}/{step}") for step in ("approve", "reject", "manifest", "export")}
 
 
 def test_every_changing_admin_route_has_its_place_in_the_history(admin_routes):  # noqa: F811
-    placed = RECORDED.keys() | OLDER.keys() | LEFT_OUT
+    placed = RECORDED.keys() | OLDER.keys() | LEFT_OUT | UNLISTED.keys()
     assert admin_routes == {(method, ROUTE + path) for method, path in placed}
-    assert len(placed) == len(RECORDED) + len(OLDER) + len(LEFT_OUT)
+    assert len(placed) == len(RECORDED) + len(OLDER) + len(LEFT_OUT) + len(UNLISTED)
     for table in set(OLDER.values()):
         assert f"FROM public.{table}" in audit_log._EVENTS, table
 

@@ -264,6 +264,22 @@ def test_a_group_that_first_appears_in_a_later_month_does_not_break_the_chain(po
         data = json.loads(conn.execute("SELECT data_json FROM public.report_versions WHERE report_id = %s",
                                        (report_id,)).fetchone()[0])
     assert any("/USD/" in key for key in data["closing"])
+    # the old rule, put back here: an opening with EVERY group posted before the period's end, new ones as 0/0
+    with fixture_db() as conn:
+        first, second = [json.loads(r[0]) for r in conn.execute(
+            "SELECT data_json FROM public.report_versions WHERE kind = 'platform' ORDER BY from_date").fetchall()]
+        start, end = conn.execute("SELECT period_start, period_end FROM public.report_versions WHERE report_id = %s",
+                                  (report_id,)).fetchone()
+        old_opening = conn.execute(
+            "SELECT jsonb_object_agg(g.k, jsonb_build_object('minor', g.o_minor::text, 'inr', g.o_inr::text)) FROM ("
+            "SELECT l.provider || '/' || l.currency::text || '/' || l.entry_kind || '/' || l.component AS k, "
+            "COALESCE(sum(l.amount_minor) FILTER (WHERE l.posted_at < %s), 0) AS o_minor, "
+            "COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.posted_at < %s), 0) AS o_inr "
+            "FROM public.ledger_entries l WHERE l.posted_at < %s GROUP BY 1) g", (start, start, end)).fetchone()[0]
+    assert not any("/USD/" in key for key in first["closing"])
+    assert any("/USD/" in key for key in old_opening)  # the old rule names the new group...
+    assert old_opening != first["closing"]  # ...so it would not equal month 1's stored closing: a refusal for good
+    assert second["opening"] == first["closing"]  # the fix: only groups with an earlier entry
 
 
 def test_an_entry_dated_into_a_stored_month_still_stops_the_next_month(portal):  # noqa: F811
@@ -285,6 +301,11 @@ def test_a_released_hold_is_not_shown_as_on_hold(portal):  # noqa: F811
                              (agency_id,)).fetchone()[0]
         return {x["key"]: x["amount_minor"] for x in lines if x["section"] == "commission_position"}
 
+    def old_position(conn) -> dict:  # the old rule, put back here: the accrual's own state, which never changes
+        return dict(conn.execute("SELECT 'on_hold_' || a.hold_reason, sum(public.agency_commission_net_minor(a.donation_id))"
+                                 "::text FROM public.agency_commission_accruals a WHERE a.donation_id = %s "
+                                 "AND a.state = 'on_hold' GROUP BY 1", (held,)).fetchall())
+
     with fixture_db() as conn, conn.transaction(force_rollback=True):
         assert position(conn) == {"on_hold_affiliation_not_active": "200"}
         # lifts are refused until G7, so the seam is redrawn TEST-ONLY inside one owner transaction, rolled back
@@ -294,3 +315,4 @@ def test_a_released_hold_is_not_shown_as_on_hold(portal):  # noqa: F811
         conn.execute("SELECT public.agency_commission_hold_lift(%s, 'active_at_checkout', NULL, NULL, %s::uuid[], 1, "
                      "200, 'TEST-ONLY lift')", (agency_id, [held]))
         assert position(conn) == {"released_from_hold": "200"}
+        assert old_position(conn) == {"on_hold_affiliation_not_active": "200"}  # the old rule still said on hold
