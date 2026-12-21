@@ -832,7 +832,9 @@
               "kyc",
               "moderation",
               "agencies",
-              "payments"
+              "payments",
+              "accounts",
+              "operations"
             ],
             "title": "Area",
             "type": "string"
@@ -902,6 +904,11 @@
       },
       "AuditPage": {
         "properties": {
+          "accounts_since": {
+            "format": "date-time",
+            "title": "Accounts Since",
+            "type": "string"
+          },
           "date_from": {
             "format": "date-time",
             "title": "Date From",
@@ -938,6 +945,7 @@
           "offset",
           "date_from",
           "date_to",
+          "accounts_since",
           "events"
         ],
         "title": "AuditPage",
@@ -7935,7 +7943,7 @@
     },
     "/api/v1/admin/audit": {
       "get": {
-        "description": "Recorded changes, newest first (docs/admin-audit-log.md): from `date_from` up to, not including, `date_to`\n(naive dates are UTC). Default: the last 30 days; at most a year. `subject_id` is a creator, account, application,\naffiliation, invoice or agency id (an agency: everything recorded under it). No text search, and notes are never\nreturned, only whether one exists.",
+        "description": "Recorded changes, newest first (docs/admin-audit-log.md): from `date_from` up to, not including, `date_to`\n(naive dates are UTC). Default: the last 30 days; at most a year. `subject_id` is a creator, account, application,\naffiliation, invoice or agency id (an agency: everything recorded under it). No text search, and notes are never\nreturned, only whether one exists. `accounts_since`: earlier account changes were not recorded.",
         "operationId": "audit_api_v1_admin_audit_get",
         "parameters": [
           {
@@ -7951,7 +7959,9 @@
                     "kyc",
                     "moderation",
                     "agencies",
-                    "payments"
+                    "payments",
+                    "accounts",
+                    "operations"
                   ],
                   "type": "string"
                 },

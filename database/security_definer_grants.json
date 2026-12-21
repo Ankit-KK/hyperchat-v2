@@ -1,5 +1,7 @@
 {
   "execute": {
+    "admin_account_record(text,uuid,uuid,uuid,uuid,text[],text,text,boolean,boolean,integer)": ["hyperchat_app", "hyperchat_auth"],
+    "admin_closed_history(timestamp with time zone,timestamp with time zone)": ["hyperchat_app"],
     "agency_affiliation_activate(uuid,uuid)": ["hyperchat_app"],
     "agency_affiliation_resolve(uuid,uuid,text,text)": ["hyperchat_app"],
     "agency_affiliation_terminate(uuid,uuid,text,text)": ["hyperchat_app"],

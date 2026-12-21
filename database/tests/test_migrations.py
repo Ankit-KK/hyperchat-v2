@@ -108,6 +108,7 @@ EXPECTED_TABLES = {
     "creator_classification_events",  # 0110 (Q-65)
     "email_deliveries", "email_delivery_state",  # 0112 (stored transactional emails)
     "agency_commission_releases",  # 0113 (administrators' commission releases)
+    "admin_account_events",  # 0114 (the admin account history)
 }
 
 
@@ -163,11 +164,13 @@ def test_0009_actor_user_id_round_trip(monkeypatch):
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
-    assert _actor_user_id() == ("uuid", False, False, "n", True)  # nullable, no default, ON DELETE SET NULL
+    assert _actor_user_id() == ("uuid", False, False, None, None)  # nullable, no default; 0114 drops the foreign key
+    command.downgrade(cfg, ScriptDirectory.from_config(cfg).get_revision("0114").down_revision)
+    assert _actor_user_id() == ("uuid", False, False, "n", True)  # ON DELETE SET NULL
     command.downgrade(cfg, "0008")
     assert _actor_user_id() is None
     command.upgrade(cfg, "head")
-    assert _actor_user_id() == ("uuid", False, False, "n", True)
+    assert _actor_user_id() == ("uuid", False, False, None, None)
 
 
 def _owner():
@@ -1008,7 +1011,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "email_delivery_request_receipt(text)",
                 # 0113 (commission releases): app and readonly SELECT on the record, app's EXECUTE on its two functions
                 "agency_commission_releases", "agency_commission_releasable(uuid)",
-                "agency_commission_release(uuid,uuid[],bigint,text,text,text)")
+                "agency_commission_release(uuid,uuid[],bigint,text,text,text)",
+                # 0114 (the admin account history): app and readonly SELECT, EXECUTE on the writer and the closed list
+                "admin_account_events", "admin_closed_history(timestamp with time zone,timestamp with time zone)",
+                "admin_account_record(text,uuid,uuid,uuid,uuid,text[],text,text,boolean,boolean,integer)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -1498,9 +1504,10 @@ def test_0016_banned_donor_unban_round_trip(monkeypatch):
             with pytest.raises(psycopg.errors.CheckViolation):
                 conn.execute("INSERT INTO public.banned_donors (streamer_id, donor_name, unbanned_by_label) "
                              "VALUES (%s, 'E', %s)", (sid, "x" * 101))
-            conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))  # ON DELETE SET NULL keeps the history
+            conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
             assert conn.execute("SELECT unbanned_by_user_id, unbanned_by_label FROM public.banned_donors "
-                                "WHERE id = %s", (ban,)).fetchone() == (None, "L")
+                                "WHERE id = %s", (ban,)).fetchone() == (uid, "L")  # 0114 keeps the id
+            conn.execute("UPDATE public.banned_donors SET unbanned_by_user_id = NULL WHERE id = %s", (ban,))
         command.downgrade(cfg, "0015")
         assert present() == set()
         with _owner() as conn:  # the ban row itself survives the downgrade
@@ -8340,5 +8347,131 @@ def test_0113_round_trip_and_its_downgrade_refuses_while_a_release_exists(monkey
                     conn.execute(f"DELETE FROM public.{table} WHERE agency_id = %s", (agency,))
                     conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
                 conn.execute("DELETE FROM public.agencies WHERE id = %s", (agency,))
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+@pytest.mark.parametrize("missing", ["REVOKE hyperchat_history FROM hyperchat_owner",
+                                     "GRANT hyperchat_history TO hyperchat_owner WITH SET FALSE"])
+def test_0114_stops_and_changes_nothing_without_its_membership(monkeypatch, missing):
+    """roles.sql runs before the upgrade (Q-87): without the membership it grants, the whole upgrade is rolled back. It
+    fails while the reader holds CREATE on the schema (Q-89), which the rollback takes away with every other right."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0114").down_revision
+    command.downgrade(cfg, base)
+    with psycopg.connect(os.environ["HYPERCHAT_TEST_VERIFY_ADMIN"], autocommit=True) as admin:
+        try:
+            admin.execute(missing)
+            with pytest.raises(Exception, match="permission denied to set role"):
+                command.upgrade(cfg, "0114")
+            assert _version() == base and "admin_account_events" not in _tables()
+            with _owner() as conn:
+                assert conn.execute("SELECT has_schema_privilege('hyperchat_history', 'public', 'CREATE'), count(*) FROM "
+                                    "pg_shdepend WHERE refobjid = 'hyperchat_history'::regrole AND dbid = (SELECT oid FROM "
+                                    "pg_database WHERE datname = current_database())").fetchone() == (False, 0)
+        finally:
+            admin.execute("GRANT hyperchat_history TO hyperchat_owner WITH ADMIN FALSE, INHERIT FALSE, SET TRUE")
+            command.upgrade(cfg, "head")
+
+
+def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_recorded(monkeypatch):
+    """Down and back leaves no object and restores the nine foreign keys; a deleted account stays named; the downgrade
+    refuses, changing nothing, while a change is recorded or a history names a deleted account. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    script = ScriptDirectory.from_config(cfg).get_revision("0114")
+    base, kept = script.down_revision, script.module.KEPT_ACTORS
+
+    def state() -> tuple:
+        with _owner() as conn:
+            keys = conn.execute("SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND confdeltype = 'n' "
+                                "AND confrelid = 'public.users'::regclass AND conname = ANY(%s)",
+                                ([f"{t}_{c}_fkey" for t, c in kept],)).fetchone()[0]
+            return (conn.execute("SELECT to_regclass('public.admin_account_events') IS NOT NULL, (SELECT count(*) FROM "
+                                 "pg_proc WHERE proname IN ('admin_account_record', 'admin_closed_history', 'admin_google_link_record'))").fetchone()
+                    + (keys,))
+    def reader() -> tuple:  # what hyperchat_history (Q-87) owns and is granted in this database
+        with _owner() as conn:
+            return conn.execute(
+                "SELECT count(*) FILTER (WHERE deptype = 'o'), count(*) FILTER (WHERE deptype = 'a'), "
+                "has_schema_privilege('hyperchat_history', 'public', 'CREATE') FROM pg_shdepend WHERE refobjid = "
+                "'hyperchat_history'::regrole AND dbid IN (0, (SELECT oid FROM pg_database WHERE datname = "
+                "current_database()))").fetchone()
+    uid = sid = None
+    grants = 1 + sum(map(len, script.module.CLOSED_COLUMNS.values()))  # USAGE on the schema, and each column
+    try:
+        assert len(kept) == 9 and state() == (True, 3, 0) and reader() == (1, grants, False)
+        command.downgrade(cfg, base)
+        assert state() == (False, 0, 9) and reader() == (0, 0, False)  # the role can then be dropped
+        with _owner() as conn:  # an administrator's Google link from before 0114
+            linked = conn.execute("INSERT INTO public.stepup_events (event, user_id, operator, detail, at) VALUES "
+                                  "('identity_linked', gen_random_uuid(), 'migtest-who', '{\"google_email\": \"g@x.invalid\"}', "
+                                  "'2026-01-02Z') RETURNING user_id, at").fetchone()
+        command.upgrade(cfg, "0114")
+        with _owner() as conn:
+            copied = conn.execute("SELECT proof, actor_user_id, subject_id, created_at FROM public.admin_account_events "
+                                  "WHERE action = 'google_account_linked' AND subject_id = %s", linked[:1]).fetchall()
+            assert copied == [("operator", None, *linked)]
+        command.downgrade(cfg, base)  # a copied row alone does not stop it
+        command.upgrade(cfg, "0114")
+        with _owner() as conn:
+            assert conn.execute("SELECT actor_user_id FROM public.admin_account_events WHERE action = 'recording_started'"
+                                ).fetchall() == [(None,)]
+            uid = conn.execute("INSERT INTO public.users (email) VALUES ('migtest-who@authtest.invalid') "
+                               "RETURNING id").fetchone()[0]
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest-who', 'W') "
+                               "RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO public.creator_status_events (streamer_id, action, from_status, to_status, "
+                         "actor_user_id, reason) VALUES (%s, 'suspend', 'active', 'suspended', %s, 'm')", (sid, uid))
+            conn.execute("INSERT INTO public.user_invites (email, role, streamer_id, token_hash, invited_by, expires_at) "
+                         "VALUES ('migtest-who-invited@authtest.invalid', 'streamer', %s, repeat('e', 64), %s, "
+                         "now() + interval '1 day')", (sid, uid))
+            conn.execute("INSERT INTO public.banned_donors (streamer_id, donor_name, is_active, unbanned_at, "
+                         "unbanned_by_user_id) VALUES (%s, 'D', false, now(), %s)", (sid, uid))
+            conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
+            for table, column in (("creator_status_events", "actor_user_id"), ("user_invites", "invited_by"),
+                                  ("banned_donors", "unbanned_by_user_id")):
+                assert conn.execute(f"SELECT {column} FROM public.{table} WHERE streamer_id = %s",
+                                    (sid,)).fetchone()[0] == uid, table
+        for table in ("creator_status_events", "user_invites", "banned_donors"):  # any one of them stops the downgrade
+            with pytest.raises(Exception, match="downgrade of 0114 stopped"):
+                command.downgrade(cfg, base)
+            with _owner() as conn:
+                conn.execute(f"DELETE FROM public.{table} WHERE streamer_id = %s", (sid,))
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
+            conn.execute("INSERT INTO public.admin_account_events (action, actor_user_id, proof, subject_type, subject_id) "
+                         "VALUES ('sessions_ended', %s, 'session', 'account', %s)", (uid, uid))
+            for change in ("UPDATE public.admin_account_events SET actor_user_id = gen_random_uuid()",
+                           "DELETE FROM public.admin_account_events", "TRUNCATE public.admin_account_events"):
+                with pytest.raises(Exception, match="append-only"), conn.transaction():  # the table's owner too
+                    conn.execute(change)
+            for bad in (("account_renamed", "account", None), ("sessions_ended", "account", ["role"]),
+                        ("account_changed", "account", ["email"]), ("account_changed", "account", None),
+                        ("google_account_linked", "account", None)):  # the operator's, never an account's
+                with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
+                    conn.execute("INSERT INTO public.admin_account_events (action, subject_type, changed_fields, "
+                                 "actor_user_id, proof, subject_id) VALUES (%s, %s, %s, %s, 'session', %s)",
+                                 (*bad, uid, uid))
+        with pytest.raises(Exception, match="downgrade of 0114 stopped"):
+            command.downgrade(cfg, base)
+        assert state() == (True, 3, 0) and _version() == "0114"
+    finally:
+        command.upgrade(cfg, "0114")
+        with _owner() as conn:
+            for table in ("creator_status_events", "user_invites", "banned_donors"):
+                conn.execute(f"DELETE FROM public.{table} WHERE streamer_id = (SELECT id FROM public.streamers "
+                             "WHERE streamer_slug = 'migtest-who')")
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest-who'")
+            conn.execute("DELETE FROM public.users WHERE email = 'migtest-who@authtest.invalid'")
+            conn.execute("ALTER TABLE public.admin_account_events DISABLE TRIGGER admin_account_events_append_only")
+            conn.execute("DELETE FROM public.admin_account_events WHERE action <> 'recording_started'")
+            conn.execute("ALTER TABLE public.stepup_events DISABLE TRIGGER aaa_stepup_guard_events")
+            conn.execute("DELETE FROM public.stepup_events WHERE operator = 'migtest-who'")
+            conn.execute("ALTER TABLE public.stepup_events ENABLE TRIGGER aaa_stepup_guard_events")
+            conn.execute("ALTER TABLE public.admin_account_events ENABLE TRIGGER admin_account_events_append_only")
         command.upgrade(cfg, "head")
     assert _version() == HEAD

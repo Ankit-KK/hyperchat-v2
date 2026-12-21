@@ -19,6 +19,7 @@ import hashlib
 import logging
 import os
 import secrets
+import uuid
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
 
@@ -698,6 +699,19 @@ def signed_in(client, email: str, **user_kwargs) -> dict:
     resp = login(client, email)
     assert resp.status_code == 200, resp.text
     return csrf_headers(resp)
+
+
+def acting_admin():
+    """An administrator with a live session, as a repository call names them (app.admin.account_history). Without a
+    password, so it never counts as an administrator who can sign in."""
+    from types import SimpleNamespace
+    admin = make_user(f"acting-{uuid.uuid4().hex[:12]}" + DOMAIN, role="admin", password=None)
+    with fixture_db() as conn:
+        session = conn.execute(
+            "INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, absolute_expires_at) "
+            "VALUES (%s, %s, %s, now() + interval '1 hour', now() + interval '1 hour') RETURNING id::text",
+            (admin, uuid.uuid4().hex * 2, uuid.uuid4().hex * 2)).fetchone()[0]
+    return SimpleNamespace(user=SimpleNamespace(id=admin), session=SimpleNamespace(id=session))
 
 
 class CaptureSender:

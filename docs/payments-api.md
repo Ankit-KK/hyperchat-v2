@@ -502,7 +502,8 @@ malformed id, or a missing, non-finite or non-positive budget, is refused (exit 
   accounting state event chain (structural; a defect suspends mode-dependent I12-H conclusions).
 - **I10, the PostgreSQL security baseline (rev. 7 §5), classified in Python over captured catalog rows
   (`verify.i10_problems`):** application-role attributes; other superusers (`unexpected_superuser`) unless on the
-  administrator allow-list; **default-deny** role membership (only `hyperchat_migrator → hyperchat_owner`, stock
+  administrator allow-list; **default-deny** role membership (only `hyperchat_migrator → hyperchat_owner`, from head 0114 on also and necessarily
+  `hyperchat_owner → hyperchat_history` with `INHERIT FALSE, SET TRUE, ADMIN FALSE` (owner decision Q-87), stock
   predefined edges and administrators' own memberships), with direct and transitive `admin_path`, `owner_path` and
   `predefined_role_path` evaluated per version (PG16+ set / inherit options; PG15 `rolinherit`); the database owner
   (`hyperchat_owner`); relation, function and schema ownership; effective table / column rights on the accounting

@@ -128,7 +128,7 @@ async def update_user(user_id: str, body: UserPatch, request: Request,
         after = {k: before.get(k) for k in ("role", "is_active", "streamer_id")}
         after.update({k: uid(v) if k == "streamer_id" else v for k, v in changes.items()})
         grant = stepup.bind(f"user:{key or user_id}", after)
-    return await svc.update_user(current.user, user_id, changes, grant)
+    return await svc.update_user(current, user_id, changes, grant)
 
 
 @router.put("/users/{user_id}/email")
@@ -137,12 +137,12 @@ async def change_user_email(user_id: str, body: EmailChange, request: Request,
                             stepup: StepUp = Depends(step_up("admin.user.email"))) -> dict:
     """D11: correct a user's email (admin recovery). Revokes sessions, burns reset links, removes Google links."""
     grant = stepup.bind(f"user:{uid(user_id) or user_id}", {"email": body.email.strip().lower()})  # as stored
-    return await admin_service(request).change_email(current.user, user_id, body.email, client_ip(request), grant)
+    return await admin_service(request).change_email(current, user_id, body.email, client_ip(request), grant)
 
 
 @router.post("/users/{user_id}/sessions/revoke")
 async def revoke_user_sessions(user_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
-    return await admin_service(request).revoke_sessions(current.user, user_id)
+    return await admin_service(request).revoke_sessions(current, user_id)
 
 
 class CaptureResolution(BaseModel):
@@ -207,7 +207,7 @@ async def create_creator(body: CreatorCreate, request: Request, current: Current
                          stepup: StepUp = Depends(step_up("creator.create"))) -> dict:
     svc = admin_service(request)
     grant = stepup.bind("creator:new", _creator_params(svc, body))
-    return await svc.create_creator(current.user, body.model_dump(), grant)
+    return await svc.create_creator(current, body.model_dump(), grant)
 
 
 @router.post("/creators/{streamer_id}/owner")
@@ -215,7 +215,7 @@ async def assign_creator_owner(streamer_id: str, body: OwnerAssign, request: Req
                                current: CurrentUser = Depends(require_admin),
                                stepup: StepUp = Depends(step_up("creator.owner.assign"))) -> dict:
     grant = stepup.bind(f"creator:{uid(streamer_id) or streamer_id}", {"user_id": uid(body.user_id)})
-    return await admin_service(request).assign_creator_owner(current.user, streamer_id, body.user_id, grant)
+    return await admin_service(request).assign_creator_owner(current, streamer_id, body.user_id, grant)
 
 
 @router.post("/creators/{streamer_id}/owner/transfer")
@@ -225,7 +225,7 @@ async def transfer_creator_owner(streamer_id: str, body: OwnerTransfer, request:
     """D13: move a claimed creator to another active user; the previous owner is unlinked and signed out."""
     grant = stepup.bind(f"creator:{uid(streamer_id) or streamer_id}",
                         {"user_id": uid(body.user_id), "expected_owner_id": uid(body.expected_owner_id)})
-    return await admin_service(request).transfer_creator_owner(current.user, streamer_id, body.user_id,
+    return await admin_service(request).transfer_creator_owner(current, streamer_id, body.user_id,
                                                                body.expected_owner_id, client_ip(request), grant)
 
 
@@ -336,7 +336,7 @@ async def set_creator_soundboard(streamer_id: str, body: SoundboardEligibility, 
                                  stepup: StepUp = Depends(step_up("creator.soundboard"))) -> dict:
     """Custom Soundboard eligibility only (D3); the owner must still accept the current terms."""
     grant = stepup.bind(f"creator:{uid(streamer_id) or streamer_id}", {"enabled": body.enabled})
-    return await admin_service(request).set_soundboard_eligibility(current.user, streamer_id, body.enabled, grant)
+    return await admin_service(request).set_soundboard_eligibility(current, streamer_id, body.enabled, grant)
 
 
 _CLASSIFY_REFUSALS = {
@@ -394,4 +394,4 @@ async def list_invites(request: Request, status: str = "pending", limit: int = Q
 
 @router.post("/invites/{invite_id}/revoke")
 async def revoke_invite(invite_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
-    return await admin_service(request).revoke_invite(current.user, invite_id)
+    return await admin_service(request).revoke_invite(current, invite_id)

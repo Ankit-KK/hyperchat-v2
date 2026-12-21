@@ -507,12 +507,13 @@ describe("operations review fixes", () => {
       actor_id: null,
       has_note: false,
     };
-    answers.audit = () => ok({ events: [event, unknown], total: 51 });
+    answers.audit = () => ok({ events: [event, unknown], total: 51, accounts_since: "2026-12-15T10:00:00Z" });
     render(<Operations ctx={ctx} />);
     fireEvent.click(screen.getByRole("button", { name: "Audit log" }));
     expect(await screen.findByText("creator c1 · by account admin-1 · has a note")).toBeTruthy();
     expect(screen.getAllByText(/active → suspended/)).toHaveLength(2);
     expect(screen.getByText("creator c1 · by not recorded")).toBeTruthy();
+    expect(screen.getByText(/Account changes are recorded since .*2026/)).toBeTruthy();
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
     expect(violations).toEqual([]);
     await act(async () => {
