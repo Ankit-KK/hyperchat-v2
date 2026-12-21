@@ -152,7 +152,7 @@ def test_deactivated_owner_is_signed_out(app):
     sid = make_streamer("authtest-inactive", user_id=owner)
     ids = _fixtures(sid)
     browser, headers = _signed_in_browser(app, "owner" + DOMAIN)
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.users SET is_active = false WHERE id = %s", (owner,))
     before = state(sid)
     for method, path, body in ENDPOINTS:
@@ -195,7 +195,7 @@ def test_no_private_data_in_any_read(app):
     update_streamer(sid, custom_page_path="/authtest-secret-page",
                     discord_moderation_channel_id="authtest-discord-777", razorpay_key_ref="authtest-rzp-ref",
                     razorpay_secret_ref="authtest-rzp-secret", rejection_reason="authtest-reason", pusher_group=7)
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (sid, owner))
         conn.execute("INSERT INTO public.obs_tokens (streamer_id, token_hash) VALUES (%s, 'authtest-obs-hash')",
                      (sid,))

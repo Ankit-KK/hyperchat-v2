@@ -276,35 +276,31 @@ def test_since_0024_the_runtime_role_cannot_create_or_delete_the_synthetic_admin
             owner.execute("DELETE FROM public.users WHERE email::text LIKE %s", ("%" + DOMAIN,))
 
 
-@pytest.mark.parametrize("role,streamer_id,owner", [
-    ("admin", None, True), ("streamer", "a-creator-id", True), ("user", "a-creator-id", True),
-    ("streamer", None, False), ("user", None, False)])
-def test_only_admins_and_creator_linked_accounts_are_written_by_the_owner(role, streamer_id, owner):
-    assert sp.owner_creates_user(role, streamer_id) is owner
-
-
-def test_the_suite_creates_every_synthetic_user_through_owner_creates_user():
+def test_the_suite_creates_every_synthetic_user_as_the_schema_owner():
     src = SUITE.read_text(encoding="utf-8")
     body = src[src.index("def make_user("):src.index("def email(")]
-    assert "with (fixture_db() if owner_creates_user(role, streamer_id) else db()) as c:" in body
+    assert "with fixture_db() as c:" in body and "with db()" not in body
     assert body.count("USER_INSERT") == 1 and "INSERT INTO public.users" not in body
 
 
 @requires_db
-def test_since_0027_a_creator_linked_account_is_written_by_the_owner_not_the_runtime_role(strict_scratch_db):
-    """The E1 failure of 2026-10-24: the runtime role inserting a creator-linked account is refused by
-    stepup_guard_users (no invitation accepted in this transaction); the schema owner writes the synthetic one, and the
-    cleanup removes it. An account without a creator is still written by the runtime role."""
+def test_since_0118_every_account_is_written_by_the_owner_not_the_runtime_role(strict_scratch_db):
+    """The E1 failure of 2026-10-24 (0027 refused the runtime role a creator-linked account), and since 0118 any
+    account: the schema owner writes the synthetic ones, and the cleanup removes them."""
     with fixture_db() as owner, db() as app:
         try:
             started = _now(owner)
             creator = owner.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, status, kyc_track) "
                                     "VALUES (%s, 'Smoke', 'active', 'legacy') RETURNING id::text", (TAG + "b",)
                                     ).fetchone()[0]
-            with pytest.raises(psycopg.errors.InsufficientPrivilege, match="created only by an invitation"):
-                app.execute(sp.USER_INSERT, (TAG + "-linked-app" + DOMAIN, None, "streamer", creator, True))
+            for name, linked_to in (("-linked-app", creator), ("-plain-app", None)):
+                with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied for table users"):
+                    app.execute(sp.USER_INSERT, (TAG + name + DOMAIN, None, "streamer", linked_to, True))
+            with db("hyperchat_auth") as auth, pytest.raises(psycopg.errors.InsufficientPrivilege,
+                                                             match="created only by an invitation"):  # 0027's guard
+                auth.execute(sp.USER_INSERT, (TAG + "-linked-auth" + DOMAIN, None, "streamer", creator, True))
             linked = owner.execute(sp.USER_INSERT, (TAG + "-linked" + DOMAIN, None, "streamer", creator, True)).fetchone()[0]
-            plain = app.execute(sp.USER_INSERT, (TAG + "-plain" + DOMAIN, None, "user", None, True)).fetchone()[0]
+            plain = owner.execute(sp.USER_INSERT, (TAG + "-plain" + DOMAIN, None, "user", None, True)).fetchone()[0]
             assert owner.execute("SELECT count(*) FROM public.users WHERE id IN (%s, %s)", (linked, plain)).fetchone()[0] == 2
             left = sp.cleanup(app, owner, DOMAIN, started, tag=TAG)
             assert left["users"] == 0 and left["creators"] == 0, left
@@ -313,10 +309,11 @@ def test_since_0027_a_creator_linked_account_is_written_by_the_owner_not_the_run
 
 
 @requires_db
-def test_the_suites_other_runtime_role_fixture_writes_are_accepted_at_head_while_mfa_is_draft(strict_scratch_db):
-    """The runtime-role fixture writes smoke_dev_backend.py makes besides users (same statements): with MFA
+def test_the_suites_other_fixture_writes_are_accepted_at_head_while_mfa_is_draft(strict_scratch_db):
+    """The fixture writes smoke_dev_backend.py makes besides users (same statements). The runtime role's: with MFA
     enforcement draft, 0027's guards take their legacy path for them. If enforcement were active they would need
-    grants, which the rehearsal never activates (the suite itself requires draft)."""
+    grants, which the rehearsal never activates (the suite itself requires draft). Accounts and invitations: the
+    schema owner (0118)."""
     with fixture_db() as owner, db() as app:
         try:
             assert owner.execute("SELECT state FROM public.stepup_enforcement").fetchone()[0] == "draft"
@@ -324,14 +321,15 @@ def test_the_suites_other_runtime_role_fixture_writes_are_accepted_at_head_while
                                     "VALUES ('authtest-smkfix', 'Smoke', 'active', 'legacy') RETURNING id::text"
                                     ).fetchone()[0]
             admin = owner.execute(sp.ADMIN_INSERT, (TAG + "-fix-admin" + DOMAIN, None)).fetchone()[0]
-            old = app.execute(sp.USER_INSERT, (TAG + "-fix-old" + DOMAIN, None, "streamer", None, True)).fetchone()[0]
-            app.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (creator, old))  # D13 migrated shape
+            old = owner.execute(sp.USER_INSERT, (TAG + "-fix-old" + DOMAIN, None, "streamer", None, True)).fetchone()[0]
+            owner.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (creator, old))  # D13 migrated shape
             app.execute("UPDATE public.streamers SET soundboard_enabled = true WHERE id = %s", (creator,))
-            app.execute("UPDATE public.users SET email_verified_at = now() WHERE id = %s", (old,))  # D11
-            app.execute("INSERT INTO public.user_invites (email, role, token_hash, invited_by, expires_at) VALUES "
-                        "(%s, 'streamer', %s, %s, now() + interval '1 day')", (TAG + "-fix-inv" + DOMAIN, "a" * 64, admin))
-            app.execute("INSERT INTO public.user_invites (email, token_hash, expires_at) VALUES "
-                        "(%s, %s, now() + interval '1 day')", (TAG + "-fix-inv2" + DOMAIN, "b" * 64))
+            owner.execute("UPDATE public.users SET email_verified_at = now() WHERE id = %s", (old,))  # D11
+            owner.execute("INSERT INTO public.user_invites (email, role, token_hash, invited_by, expires_at) VALUES "
+                          "(%s, 'streamer', %s, %s, now() + interval '1 day')",
+                          (TAG + "-fix-inv" + DOMAIN, "a" * 64, admin))
+            owner.execute("INSERT INTO public.user_invites (email, token_hash, expires_at) VALUES "
+                          "(%s, %s, now() + interval '1 day')", (TAG + "-fix-inv2" + DOMAIN, "b" * 64))
             app.execute("INSERT INTO public.partner_api_keys (partner_slug, key_hash, key_prefix) VALUES "
                         "('authtest-smkfix-partner', %s, 'hc_smkfix')", ("c" * 64,))
             app.execute("UPDATE public.partner_api_keys SET revoked = true WHERE key_hash = %s", ("c" * 64,))
@@ -458,8 +456,8 @@ def _seed_other_run(owner, app, audited: bool):
                   "'success', 'pending')", (other, OTHER_ORDER))
     owner.execute("INSERT INTO public.streamers_moderators (streamer_id, mod_name) VALUES (%s, 'Smoke Mod')", (other,))
     owner.execute("INSERT INTO public.obs_tokens (streamer_id, token_hash) VALUES (%s, %s)", (other, "e" * 64))
-    app.execute("INSERT INTO public.user_invites (email, token_hash, expires_at) VALUES "
-                "(%s, %s, now() + interval '1 day')", (OTHER_EMAILS["invitee"], "d" * 64))
+    owner.execute("INSERT INTO public.user_invites (email, token_hash, expires_at) VALUES "
+                  "(%s, %s, now() + interval '1 day')", (OTHER_EMAILS["invitee"], "d" * 64))
     owner.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('Other', %s, '+91 99999 00001')",
                   (OTHER_EMAILS["signup"],))
     app.execute("INSERT INTO public.partner_api_keys (partner_slug, key_hash, key_prefix) VALUES "
@@ -1621,10 +1619,10 @@ def test_the_smoke_auth_run_resolves_and_removes_only_its_own_address(strict_scr
     tag = "devsmoke-" + "0a" * 6
     with fixture_db() as owner, db() as app:
         started = _now(owner)
-        mine = app.execute("INSERT INTO public.users (email, role) VALUES (%s, 'streamer') RETURNING id::text",
-                           (f"{tag}{DOMAIN}",)).fetchone()[0]
-        other = app.execute("INSERT INTO public.users (email, role) VALUES (%s, 'streamer') RETURNING id::text",
-                            (f"{tag}x{DOMAIN}",)).fetchone()[0]  # a look-alike
+        mine = owner.execute("INSERT INTO public.users (email, role) VALUES (%s, 'streamer') RETURNING id::text",
+                             (f"{tag}{DOMAIN}",)).fetchone()[0]
+        other = owner.execute("INSERT INTO public.users (email, role) VALUES (%s, 'streamer') RETURNING id::text",
+                              (f"{tag}x{DOMAIN}",)).fetchone()[0]  # a look-alike
         try:
             r = sp.resolve(owner, tag, started, DOMAIN)
             assert r["users"] == [mine] and r["creators"] == [] and r["problems"] == []
