@@ -733,7 +733,16 @@ Shadow only: nothing here pays or settles (P-8).
   tds, platform and an accrued commission) that bring each share to the OD-L1 rule on what is left of the settled gross,
   at the fee stored with the donation. `ledger_fx_share_settlements` is the only marker of it: with an equal rate or after
   a full refund there are no entries. The entries split 0098's `fx_settlement_adjustment` memo; never add the two.
-  Results: `final`, `already_final`, `held`, `reversal_pending`, `evidence_withdrawn`, `no_ceiling`, `refused_rule_bounds`, or `ledger_fx_settle`'s refusal.
+  Results: `final`, `already_final`, `held`, `reversal_pending`, `evidence_withdrawn`, `awaiting_limit`, `refused_rate_limit`,
+  `no_ceiling`, `refused_rule_bounds`, or `ledger_fx_settle`'s refusal.
+  - *Which evidence counts (owner Q-115):* a line that is settled and not on hold, in a settlement the provider's sync has
+    confirmed (`docs/ledger-settlements.md`), with a bank receipt of exactly the settlement's net recorded by the owner. It
+    is asked at every read, before 0098's permanent record is written. An imported file alone settles nothing. Evidence that
+    stops counting after a donation became final holds the account at once; nothing is undone, and the walker alerts it
+    once a day (`evidence_withdrawn`) while its switch is on.
+  - *The limit:* the settled INR may differ from the donation's provisional INR by at most the owner's recorded limit
+    (`max_rate_change_bp`), and so may what a refund cost from its share of it. Without a recorded limit nothing settles
+    (`awaiting_limit`). Beyond it: `refused_rate_limit`, no record, and an alert once a day.
   - *Refunds:* what was refunded before is settled on what is left. A later refund reverses the final shares pro rata
     (both posters), so a full refund ends at zero.
   - *What a refund really cost (owner Q-133):* `ledger_fx_refund_settle(donation)` compares the reversed share of the
@@ -757,8 +766,9 @@ Shadow only: nothing here pays or settles (P-8).
     migration that brings it. The donation itself, and so the dashboard and history, keeps what the donor paid.
     Settlement evidence never releases a payout by itself.
   - *Activation:* `hyperchat_ledger_poster` may run `ledger_fx_shares_pending_gated(max)` only: 0098's walker, then this
-    one. It answers `{"disabled": 0}` until the owner runs `ledger_set_fx_shares(true, operator, approval reference,
-    reason)`. No program calls it yet.
+    one. It answers `{"disabled": 0}` until the owner runs `ledger_set_fx_shares(true, limit in basis points, operator,
+    approval reference, reason)`; it cannot be switched on without a limit, and switching off keeps the last one. No program
+    calls it yet.
 - **Rejected donations (Q-25, Q-132, migration 0123):**
   - *Payable needs approval.* `ledger_payout_figures` withholds (`o_held`) every donation that is not `approved` or
     `auto_approved`, by its status at that moment and without a switch. The retained platform share leaves a rejected

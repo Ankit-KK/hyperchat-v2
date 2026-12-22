@@ -22,7 +22,7 @@ from tests.payments.test_ledger_db import ROLES, _check, _post, _refund, _set_ra
 from tests.payments.test_ledger_fx_settlement_db import (PROVISIONAL, _alerts, _clean_fx, _record,  # noqa: F401
                                                          _rematch, _rzp_usd, _settle, _settled_line)
 from tests.payments.test_ledger_payout_db import _alerts as _payout_alerts, _build, _now
-from tests.payments.test_ledger_settlement_db import _clean, _line, _ref, importer  # noqa: F401 (fixtures)
+from tests.payments.test_ledger_settlement_db import _clean, _line, _ref, _synced, importer  # noqa: F401 (fixtures)
 from tests.payments.test_ledger_shadow_db import _run, _v1
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
 from tests.payments.test_payout_batches_db import _close, _earn, _lines, gate_open  # noqa: F401 (autouse fixture)
@@ -38,7 +38,7 @@ WALK = "SELECT public.ledger_fx_shares_settle_pending(%s)"
 TABLES = ("ledger_fx_refund_settlements", "ledger_fx_shares_switch", "ledger_fx_share_settlements")
 REFUND = "SELECT public.ledger_fx_refund_settle(%s)"
 GATED = "SELECT public.ledger_fx_shares_pending_gated(%s)"
-SWITCH = "SELECT public.ledger_set_fx_shares(%s, 'authtest-operator', 'authtest-reference', 'test only: switch')"
+SWITCH = "SELECT public.ledger_set_fx_shares(%s, %s, 'authtest-operator', 'authtest-reference', 'test only: switch')"
 GROSS = 10000  # 100.00 USD
 
 
@@ -536,8 +536,11 @@ def test_every_payout_stage_refuses_while_a_foreign_donation_is_not_reconciled(i
 # ── what a refund really cost (Q-133) ───────────────────────────────────────────
 
 def _refund_line(importer, ref: str, pid: str, inr: int, *, settled=True) -> None:  # noqa: F811
-    result, _ = importer([_line(ref, pid, -inr, kind="refund", settlement=_ref("setl_TEST"), settled=settled)])
-    assert result["result"] == "imported", result
+    """In a settlement that still pays out: a payment of somebody else covers it, so there is a bank receipt."""
+    setl = _ref("setl_TEST")
+    result = _synced([_line(ref, pid, -inr, kind="refund", settlement=setl, settled=settled, on_hold=False),
+                      _line(_ref("pay_"), "pay_TESTledg" + secrets.token_hex(5), 5000000, settlement=setl, on_hold=False)])
+    assert result["result"] == "applied", result
 
 
 def _refunded(did: str) -> str:
@@ -642,17 +645,18 @@ def test_the_poster_role_moves_nothing_until_the_owner_switches_it_on(importer):
             return conn.execute(GATED, (1000,)).fetchone()[0]
 
     assert run() == {"disabled": 0} and _record(did) is None and _marker(did) is None
-    for args in ((None, "a", "b", "c" * 10), (True, " ", "b", "c" * 10), (True, "a", "", "c" * 10), (True, "a", "b", "x")):
+    for args in ((None, 500, "a", "b", "c" * 10), (True, None, "a", "b", "c" * 10), (True, 0, "a", "b", "c" * 10),
+                 (True, 500, " ", "b", "c" * 10), (True, 500, "a", "", "c" * 10), (True, 500, "a", "b", "x")):
         with fixture_db() as conn, pytest.raises(psycopg.errors.DataError if args[0] is None
                                                  else psycopg.errors.CheckViolation):
-            conn.execute("SELECT public.ledger_set_fx_shares(%s, %s, %s, %s)", args)
+            conn.execute("SELECT public.ledger_set_fx_shares(%s, %s, %s, %s, %s)", args)
     with fixture_db() as conn:
-        assert conn.execute(SWITCH, (True,)).fetchone()[0] is True
+        assert conn.execute(SWITCH, (True, 500)).fetchone()[0] is True
     out = run()
     assert out["rates"]["settled"] >= 1 and out["shares"]["final"] >= 1 and out["shares"]["refund_recorded"] >= 1
     assert _net(did) == _shares(_left(891500, 5000)) and len(_refund_rows(did)[0]) == 1
     with fixture_db() as conn:
-        conn.execute(SWITCH, (False,))
+        conn.execute(SWITCH, (False, None))
     assert run() == {"disabled": 0}
 
 
@@ -771,7 +775,7 @@ def test_no_runtime_role_settles_shares_or_writes_and_only_readonly_reads(role):
                             "'EXECUTE')", (role,)).fetchone()[0] == (role == "hyperchat_ledger_poster")
         for f in ("ledger_fx_shares_settle(uuid)", "ledger_fx_shares_settle_pending(integer)",
                   "ledger_fx_refund_settle(uuid)", "ledger_fx_account_holds(uuid)", "ledger_fx_evidence_state(uuid)",
-                  "ledger_set_fx_shares(boolean, text, text, text)"):
+                  "ledger_set_fx_shares(boolean, integer, text, text, text)"):
             assert not conn.execute("SELECT has_function_privilege(%s, %s, 'EXECUTE')", (role, f)).fetchone()[0]
         for t in TABLES:
             assert conn.execute("SELECT has_table_privilege(%s, %s, 'SELECT'), has_table_privilege(%s, %s, "
@@ -790,7 +794,7 @@ def test_the_records_are_append_only_for_the_owner_too(importer, table):  # noqa
     _refund_line(importer, refs[0][0], pid, 445000)
     assert _refunded(did) == "refund_recorded"
     with fixture_db() as conn:
-        conn.execute(SWITCH, (False,))  # one row in each table
+        conn.execute(SWITCH, (False, None))  # one row in each table
     column = {"ledger_fx_shares_switch": "enabled"}.get(table, "donation_id")
     cascade = " CASCADE" if table == "ledger_fx_share_settlements" else ""
     for sql in (f"UPDATE public.{table} SET {column} = {column}", f"DELETE FROM public.{table}",

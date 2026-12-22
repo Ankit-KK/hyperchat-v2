@@ -2,7 +2,11 @@
 administrator. Real app, scratch database, synthetic rows only. Partnerships are `pending_identity` here (the state a
 redemption leaves; #285 adds `active`): termination works from every state but refused and terminated."""
 
+import importlib.util
+import pathlib
+import re
 import threading
+import time
 from types import SimpleNamespace
 
 import psycopg
@@ -11,7 +15,8 @@ import pytest
 from tests.agency.test_agency_commission_rates_db import _mobile, admin, admin_id
 from tests.agency.test_agency_invitations_db import application, invite, redeem
 from tests.agency.test_agency_portal_db import AGENCY, PASSWORD, owner, portal  # noqa: F401 (portal: the fixture)
-from tests.integration import DOMAIN, db, fixture_db, make_streamer, new_browser, requires_db, signed_in, update_streamer
+from tests.integration import (DOMAIN, FIXTURE_ROLE, db, fixture_db, make_streamer, new_browser, requires_db,
+                               signed_in, update_streamer)
 
 pytestmark = requires_db
 AFF = "/api/v1/admin/agency-affiliations"
@@ -81,6 +86,21 @@ def footprint(p) -> tuple:
                              "(SELECT count(*) FROM public.agency_commission_accruals WHERE agency_id = %s), "
                              "(SELECT status FROM public.agencies WHERE id = %s)",
                              (p.agency,) * 4).fetchone())
+
+
+def _thread(fn, results: dict) -> threading.Thread:
+    """A thread whose exception is kept in `results`, to be raised after the join (a deadlock says DeadlockDetected)."""
+    def target():
+        try:
+            fn()
+        except BaseException as exc:
+            results[f"error in {fn.__name__}"] = exc
+    return threading.Thread(target=target)
+
+
+def _raise_thread_errors(results: dict) -> None:
+    errors = {k: v for k, v in results.items() if k.startswith("error in ")}
+    assert not errors, f"a thread failed: {errors}"
 
 
 # ── asking, seeing, withdrawing ─────────────────────────────────────────────────────────────────────────────────
@@ -341,12 +361,13 @@ def test_a_decision_racing_another_termination_ends_the_partnership_once_and_nev
                 results["terminate"] = conn.execute("SELECT public.agency_affiliation_terminate(%s, %s, "
                                                     "'admin_decision', NULL)", (p.aff, admin_user)).fetchone()[0]
 
-        threads = [threading.Thread(target=decide), threading.Thread(target=terminate)]
+        threads = [_thread(decide, results), _thread(terminate, results)]
         for t in threads:
             t.start()
         for t in threads:
             t.join(30)
         assert not any(t.is_alive() for t in threads), "a deadlock"
+        _raise_thread_errors(results)
         outcomes = (results["decide"], results["terminate"])
         assert outcomes in (("approved", "not_terminable"), ("not_open", "terminated")), outcomes
         state, ended, cause, _ = aff_row(p.aff)
@@ -376,12 +397,13 @@ def test_a_new_request_racing_a_termination_never_leaves_an_open_request(portal)
                 results["terminate"] = conn.execute("SELECT public.agency_affiliation_terminate(%s, %s, "
                                                     "'admin_decision', NULL)", (p.aff, admin_user)).fetchone()[0]
 
-        threads = [threading.Thread(target=request), threading.Thread(target=terminate)]
+        threads = [_thread(request, results), _thread(terminate, results)]
         for t in threads:
             t.start()
         for t in threads:
             t.join(30)
         assert not any(t.is_alive() for t in threads), "a deadlock"
+        _raise_thread_errors(results)
         assert results["terminate"] == "terminated" and results["ask"] in ("requested", "not_requestable")
         with fixture_db() as conn:
             assert conn.execute("SELECT count(*) FROM public.agency_termination_requests WHERE affiliation_id = %s "
@@ -410,12 +432,13 @@ def test_an_approval_racing_a_withdrawal_or_an_agency_closure_terminates_at_most
                 results["withdraw"] = conn.execute("SELECT public.agency_termination_request_withdraw(%s, %s, NULL)",
                                                    (rid, acct)).fetchone()[0]
 
-        threads = [threading.Thread(target=decide), threading.Thread(target=withdraw)]
+        threads = [_thread(decide, results), _thread(withdraw, results)]
         for t in threads:
             t.start()
         for t in threads:
             t.join(30)
         assert not any(t.is_alive() for t in threads), "a deadlock"
+        _raise_thread_errors(results)
         outcomes = (results["decide"], results["withdraw"])
         assert outcomes in (("approved", "not_open"), ("not_open", "withdrawn")), outcomes
         if outcomes[0] == "approved":  # the approval won: the partnership ended with the requester's cause
@@ -440,12 +463,13 @@ def test_an_approval_racing_a_withdrawal_or_an_agency_closure_terminates_at_most
                 results["close"] = conn.execute("SELECT public.agency_close(%s, %s, 'agency_request', 'race')",
                                                 (q.agency, admin_user)).fetchone()[0]
 
-        threads = [threading.Thread(target=decide_q), threading.Thread(target=close_q)]
+        threads = [_thread(decide_q, results), _thread(close_q, results)]
         for t in threads:
             t.start()
         for t in threads:
             t.join(30)
         assert not any(t.is_alive() for t in threads), "a deadlock"
+        _raise_thread_errors(results)
         assert results["close"] == "closed" and results["decide"] in ("approved", "not_open"), results
         state, ended, cause, _ = aff_row(q.aff)
         assert (state, ended) == ("terminated", True)
@@ -520,3 +544,127 @@ def test_the_database_alone_decides_who_may_ask_and_a_record_is_never_rewritten(
                     "UPDATE public.agency_termination_requests SET closed_at = now() WHERE id = %s"):
             with pytest.raises(REFUSED):  # once closed, never again
                 conn.execute(sql, (rid,))
+
+
+# ── the lock order, held still at each step (no barrier, no luck) ──────────────────────────────────────────────
+
+MIGRATION = pathlib.Path(__file__).parents[3] / "database/migrations/versions/0120_agency_termination_requests.py"
+
+
+def _migration():
+    spec = importlib.util.spec_from_file_location("_hyperchat_0120_lock_test", MIGRATION)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _decide_without_the_advisory_lock() -> str:
+    """The function as it was before the correction: the same text with the per-agency advisory lock taken out."""
+    sql = _migration().DECIDE_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
+    old, count = re.subn(r"        PERFORM pg_advisory_xact_lock\(.*?::text\)\);\n", "", sql, flags=re.S)
+    assert count == 1
+    return old
+
+
+def _in_thread(fn) -> tuple:
+    box = {}
+
+    def target():
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # a failure must say what it was (a deadlock), not fail later as a KeyError
+            box["error"] = exc
+    worker = threading.Thread(target=target)
+    worker.start()
+    return worker, box
+
+
+def _wait_until_blocked(fragment: str) -> None:
+    """The session running a statement that contains `fragment` waits for a lock."""
+    deadline = time.monotonic() + 15
+    with db(FIXTURE_ROLE) as monitor:
+        while time.monotonic() < deadline:
+            if monitor.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND "
+                               "wait_event_type = 'Lock' AND query LIKE %s", (f"%{fragment}%",)).fetchone()[0]:
+                return
+            time.sleep(0.05)
+    raise AssertionError(f"nothing ran {fragment} and waited for a lock")
+
+
+@pytest.mark.parametrize("fixed", [True, False], ids=["with the lock", "control: without it"])
+@pytest.mark.parametrize("order", ["termination_holds_the_lock_first", "decision_holds_the_partnership_first"])
+def test_a_decision_and_a_direct_termination_wait_in_one_order_and_never_deadlock(portal, order, fixed):  # noqa: F811
+    """0080 takes the agency row, then 0074's per-agency advisory lock, then the partnership row. The decision calls the
+    termination, so it must take the same lock BEFORE the partnership row: otherwise each holds what the other needs.
+    Each order is held still at the critical point. The control puts the old function back and must deadlock."""
+    admin(portal, "tr-lock-root")
+    admin_user = admin_id("tr-lock-root")
+    p = partnership(portal, f"tr-lk-{order[:3]}{int(fixed)}")
+    rid = ask(p).json()["request"]["id"]
+    with fixture_db() as conn:
+        agency = str(conn.execute("SELECT agency_id FROM public.agency_affiliations WHERE id = %s", (p.aff,)).fetchone()[0])
+        space = _migration().INVOICING_LOCK_SPACE
+        if not fixed:
+            conn.execute(_decide_without_the_advisory_lock())
+    results = {}
+
+    def decide():
+        with fixture_db() as conn:
+            return conn.execute("SELECT public.agency_termination_request_decide(%s, %s, 'approve', 'lock')",
+                                (rid, admin_user)).fetchone()[0]
+
+    def terminate(conn):
+        return conn.execute("SELECT public.agency_affiliation_terminate(%s, %s, 'admin_decision', NULL)",
+                            (p.aff, admin_user)).fetchone()[0]
+
+    try:
+        if order == "termination_holds_the_lock_first":
+            # a termination that holds the agency row (shared) and the advisory lock. The connections here are
+            # autocommit, so the locks live only inside this explicit transaction.
+            with fixture_db() as held, held.transaction():
+                held.execute("SELECT 1 FROM public.agencies WHERE id = %s FOR SHARE", (agency,))
+                held.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (space, agency))
+                worker, box = _in_thread(decide)
+                _wait_until_blocked("agency_termination_request_decide")
+                if fixed:  # the decision waits for the lock holding NOTHING of the partnership
+                    with fixture_db() as probe:
+                        probe.execute("SELECT 1 FROM public.agency_affiliations WHERE id = %s FOR UPDATE NOWAIT",
+                                      (p.aff,))
+                try:
+                    results["terminate"] = terminate(held)
+                except psycopg.errors.DeadlockDetected as exc:
+                    results["terminate"] = exc
+                    raise psycopg.Rollback() from None  # the transaction is aborted: end it, releasing its locks
+            worker.join(30)
+            results["decide"] = box.get("error") or box.get("value")
+        else:
+            # holds the request row (in a transaction, as above): the decision stops right after the partnership
+            with fixture_db() as request_lock, request_lock.transaction():
+                request_lock.execute("SELECT 1 FROM public.agency_termination_requests WHERE id = %s FOR UPDATE",
+                                     (rid,))
+                first, first_box = _in_thread(decide)
+                _wait_until_blocked("agency_termination_request_decide")
+
+                def direct():
+                    with fixture_db() as conn:
+                        return terminate(conn)
+                second, second_box = _in_thread(direct)
+                _wait_until_blocked("agency_affiliation_terminate")
+            first.join(30)
+            second.join(30)
+            results["decide"] = first_box.get("error") or first_box.get("value")
+            results["terminate"] = second_box.get("error") or second_box.get("value")
+        assert not any(isinstance(v, BaseException) and not isinstance(v, psycopg.errors.DeadlockDetected)
+                       for v in results.values()), results
+        deadlocked = [k for k, v in results.items() if isinstance(v, psycopg.errors.DeadlockDetected)]
+        if fixed:
+            assert not deadlocked, f"deadlock detected: {results}"
+            assert results == ({"terminate": "terminated", "decide": "not_open"}
+                               if order == "termination_holds_the_lock_first"
+                               else {"decide": "approved", "terminate": "not_terminable"}), results
+            assert aff_row(p.aff)[:2] == ("terminated", True)
+        else:
+            assert deadlocked, f"the old function must deadlock in this order: {results}"
+    finally:
+        with fixture_db() as conn:  # the corrected function back, whatever happened
+            conn.execute(_migration().DECIDE_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION"))

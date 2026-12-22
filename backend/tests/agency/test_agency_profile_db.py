@@ -14,6 +14,7 @@ from tests.agency.test_agency_applications_db import apply
 from tests.agency.test_agency_commission_rates_db import admin
 from tests.agency.test_agency_portal_db import AGENCY, PASSWORD, owner, portal  # noqa: F401 (portal: the fixture)
 from tests.integration import DOMAIN, db, fixture_db, new_browser, requires_db, signed_in
+from tests.onboarding.tiff import TIFF
 
 pytestmark = requires_db
 BASE = "https://media.example.test"
@@ -296,6 +297,7 @@ def test_replacing_a_logo_deletes_the_old_objects_and_the_same_image_keeps_its_o
     (b"GIF89a....", "image/gif", {415}), (b"<html></html>", "text/html", {415}), (b"x", "application/json", {415}),
     (b"not an image at all", "image/png", {415, 422}), (png()[:200], "image/png", {422}),
     (b"", "image/png", {400}),
+    (TIFF, "image/tiff", {415}), (TIFF, "image/png", {415}), (TIFF, "image/jpeg", {415}), (TIFF, "image/webp", {415}),
 ])
 def test_a_bad_logo_is_refused_before_anything_is_stored(pp, data, ctype, statuses):
     b, headers, agency_id = owner(pp, "agp-badlogo")

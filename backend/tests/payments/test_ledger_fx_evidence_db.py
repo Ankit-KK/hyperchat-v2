@@ -1,0 +1,267 @@
+"""0122 on PostgreSQL, Q-115: "If settlement evidence is missing, incomplete or inconsistent, the affected donation
+remains unsettled." Each case gives one Razorpay donation of 100 USD evidence that must not count, or takes its evidence
+away again (SEC1's A3-1 to A3-5, and a settlement total that is not the sum of its lines).
+
+The settlements are written by the settlement sync's own function; the bank receipts are the owner's."""
+
+import secrets
+
+import pytest
+
+from tests.integration import db, fixture_db, requires_db
+from tests.payments.test_accounting_db import _creator
+from tests.payments.test_ledger_db import _post, _refund
+from tests.payments.test_ledger_fx_settlement_db import _alerts, _clean_fx, _limit, _record, _rzp_usd  # noqa: F401
+from tests.payments.test_ledger_fx_shares_db import (GATED, SWITCH, _blocks, _clean_shares, _final, _marker, _net,  # noqa: F401
+                                                     _payable, _refund_rows, _refunded, _shares)
+from tests.payments.test_ledger_settlement_db import (_clean, _line, _matches, _preview, _receipt_call, _ref,  # noqa: F401
+                                                      _synced, importer)
+from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
+from tests.payments.test_payout_batches_db import gate_open  # noqa: F401 (autouse fixture)
+from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
+
+pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
+WHEN = "2026-12-20T10:00:00+00:00"  # fixed: a line read twice has the same facts
+INR = 891500
+
+
+def _row(ref: str, pid: str, gross: int = INR, **kw) -> dict:
+    return _line(pid, pid, gross, settlement=ref, fee=2000, tax=360, **{"when": WHEN, "on_hold": False, **kw})
+
+
+def _donation() -> tuple[str, str, str, str]:
+    sid = _creator()
+    return sid, *_rzp_usd(sid), _ref("setl_TEST")
+
+
+def _settled() -> tuple[str, str, str, str]:
+    """A donation that is final on good evidence."""
+    sid, did, pid, ref = _donation()
+    _synced([_row(ref, pid)])
+    assert _final(did) == "final" and _payable(sid)[0] == _shares(INR)["creator"] and _blocks(sid) == []
+    return sid, did, pid, ref
+
+
+def _walk(n: int = 1000) -> dict:
+    with fixture_db() as conn:
+        conn.execute(SWITCH, (True, 500))
+    with db("hyperchat_ledger_poster") as conn:
+        return conn.execute(GATED, (n,)).fetchone()[0]
+
+
+def _unsettled(sid: str, did: str, before: dict, answer: str = "awaiting_evidence") -> None:
+    """Nothing is recorded, nothing moves, nothing is payable. A record would be permanent (0098)."""
+    assert _final(did) == answer
+    assert _record(did) is None and _marker(did) is None and _net(did) == before and _payable(sid)[0] == 0
+
+
+def _withdrawn(sid: str, did: str) -> None:
+    """The account is held at once, nothing is undone, and the walker says so once a day."""
+    assert _blocks(sid) == [("creator", did, "fx_unreconciled", "settlement evidence withdrawn")]
+    marker, net = _marker(did), _net(did)
+    _walk(), _walk()
+    assert _alerts(did) == ["evidence_withdrawn"] and _final(did) == "evidence_withdrawn"
+    assert (_marker(did), _net(did)) == (marker, net) and marker is not None
+
+
+# ── missing or incomplete ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("status, hold", [("failed", False), ("created", False), (None, False), ("processed", None)],
+                         ids=["failed", "not_sent", "no_status", "unknown_hold"])
+def test_a_settlement_that_is_not_sent_or_whose_hold_is_unknown_does_not_count(status, hold):
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    assert _synced([_row(ref, pid, on_hold=hold)], status=status)["result"] == "applied"
+    _unsettled(sid, did, before)
+    assert _matches(pid)[-1][0] == "pending"
+
+
+@pytest.mark.parametrize("change", ["failed", "on_hold", "unknown_hold"])
+def test_evidence_withdrawn_after_the_final_rate_holds_the_account_and_is_reported(change):
+    sid, did, pid, ref = _settled()
+    hold = {"failed": False, "on_hold": True, "unknown_hold": None}[change]
+    _synced([_row(ref, pid, on_hold=hold)], status="failed" if change == "failed" else "processed", receipt=False)
+    assert _matches(pid)[-1][0] == "pending"
+    _withdrawn(sid, did)
+
+
+@pytest.mark.parametrize("arrived", [None, INR - 2361, INR])
+def test_the_bank_receipt_of_the_whole_settlement_comes_first(arrived):
+    """None: no receipt. The two others are not the settlement's net (one paisa short; the gross)."""
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    _synced([_row(ref, pid)], receipt=False)
+    wrong = arrived and _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=arrived)["receipt_id"]
+    _unsettled(sid, did, before)
+    good = _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=INR - 2360, supersedes=wrong)["receipt_id"]
+    assert _final(did) == "final"
+    _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=0, supersedes=good)  # the owner withdraws it
+    _withdrawn(sid, did)
+
+
+def test_an_imported_file_alone_settles_nothing_and_the_preview_says_so(importer):  # noqa: F811
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    rows = [_row(ref, pid)]
+    assert _preview(importer.uid, rows)["classes"] == {"pending": 1}
+    assert importer(rows)[0]["classes"] == {"pending": 1}
+    importer.receipt(settlement_ref=ref, reference=_ref("BANK"), amount=INR - 2360)
+    _unsettled(sid, did, before)
+    _synced(rows, receipt=False)  # the provider confirms the same line and says the settlement was sent
+    assert _matches(pid)[-1][0] == "fx_difference" and _final(did) == "final"
+    assert _preview(importer.uid, rows)["classes"] == importer(rows)[0]["classes"] == {"fx_difference": 1}
+
+
+def test_a_file_line_the_provider_never_reported_stops_its_settlement_from_counting(importer):  # noqa: F811
+    sid, did, pid, ref = _settled()
+    rows = [_row(ref, "pay_TESTledg" + secrets.token_hex(5), 100000), _row(ref, pid)]
+    assert _preview(importer.uid, rows)["classes"] == {"unmatched": 1, "pending": 1}
+    assert importer(rows)[0]["classes"] == {"unmatched": 1, "pending": 1}
+    _withdrawn(sid, did)
+    # known limit, closed: the provider now reports that line too, but a read that changes nothing is not stored
+    assert _synced(rows, receipt=False)["result"] == "already_applied"
+    assert _blocks(sid)[0][3] == "settlement evidence withdrawn"
+
+
+# ── inconsistent ────────────────────────────────────────────────────────────────
+
+def test_a_settlement_whose_total_is_not_the_sum_of_its_lines_does_not_count():
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    assert _synced([_row(ref, pid)], reported=500000)["discrepancies_new"] == 1
+    _unsettled(sid, did, before)
+    # the rest of the lines arrive and the provider's total is their sum
+    rest = _row(ref, "pay_TESTledg" + secrets.token_hex(5), 102360)
+    _synced([_row(ref, pid), rest], receipt=False)
+    _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=100000)
+    assert _final(did) == "final"
+
+
+def test_a_total_that_stops_agreeing_after_the_final_rate_withdraws_the_evidence():
+    """The lines did not change, so nothing is rematched: the rule reads the report itself. Once reported it stays: the
+    provider's agreement is stored nowhere, so the same total never clears it (closed, never open)."""
+    sid, did, pid, ref = _settled()
+    out = _synced([_row(ref, pid)], reported=500000, receipt=False)
+    assert (out["result"], out["discrepancies_new"]) == ("already_applied", 1)
+    _withdrawn(sid, did)
+    assert _synced([_row(ref, pid)], receipt=False)["discrepancies_new"] == 0
+    assert _blocks(sid)[0][3] == "settlement evidence withdrawn"
+
+
+def test_a_line_the_provider_now_reports_differently_withdraws_its_settlement():
+    sid, did, pid, ref = _settled()
+    assert _synced([_row(ref, pid, INR + 100)], receipt=False)["result"] == "conflict"
+    _withdrawn(sid, did)
+
+
+# ── the limit ───────────────────────────────────────────────────────────────────
+
+def test_without_a_recorded_limit_nothing_becomes_final():
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    _synced([_row(ref, pid)])
+    _limit(None)
+    _unsettled(sid, did, before, "awaiting_limit")
+    _limit(500)
+    assert _final(did) == "final"
+
+
+def test_a_hundredfold_amount_is_refused_reported_and_never_recorded():
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    _synced([_row(ref, pid, INR * 100)])
+    for _ in range(2):
+        _unsettled(sid, did, before, "refused_rate_limit")
+    assert _alerts(did) == ["refused_rate_limit"]
+    _synced([_row(ref, pid, INR * 100)], status="failed", receipt=False)  # it never arrived; the real one does
+    _synced([_row(_ref("setl_TEST"), pid)])
+    assert _final(did) == "final" and _payable(sid)[0] == _shares(INR)["creator"]
+
+
+@pytest.mark.parametrize("gross, answer", [(935277, "final"), (935278, "refused_rate_limit"),
+                                           (846203, "final"), (846202, "refused_rate_limit")])
+def test_the_limit_is_five_percent_of_the_recorded_rate_both_ways(gross, answer):
+    _, did, pid, ref = _donation()  # 890740 +/- 44537
+    _synced([_row(ref, pid, gross)])
+    assert _final(did) == answer
+
+
+def test_a_record_from_before_the_limit_does_not_pass_it():
+    sid, did, pid, ref = _donation()
+    _synced([_row(ref, pid)])
+    with fixture_db() as conn:
+        assert conn.execute("SELECT public.ledger_fx_settle(%s)", (did,)).fetchone()[0] == "settled"
+    _limit(1)  # 0.01 %: the recorded difference is 0.085 %
+    assert _final(did) == "refused_rate_limit" and _marker(did) is None and _payable(sid)[0] == 0
+    assert _alerts(did) == ["refused_rate_limit"]
+
+
+def test_refused_donations_never_hold_back_the_ones_behind_them():
+    cases = {"rate": {"gross": INR * 100}, "total": {"reported": 1}, "receipt": {"receipt": False}}
+    refused = {}
+    for name, kw in cases.items():
+        _, did, pid, ref = _donation()
+        _synced([_row(ref, pid, kw.pop("gross", INR))], **kw)
+        refused[name] = did
+    _, good, pid, ref = _donation()
+    _synced([_row(ref, pid)])
+    _walk(1)
+    assert _marker(good) is not None and all(_record(d) is None for d in refused.values())
+    assert _alerts(refused["rate"]) == ["refused_rate_limit"]
+
+
+# ── refunds ─────────────────────────────────────────────────────────────────────
+
+def _refund_settlement(ref: str, refund: str, pid: str, cost: int, **kw) -> dict:
+    """The refund inside a settlement that still pays out: a payment of somebody else covers it."""
+    other = _row(ref, "pay_TESTledg" + ref[-8:], 5000000)
+    return _synced([_line(refund, pid, -cost, kind="refund", settlement=ref, on_hold=False, when=WHEN), other], **kw)
+
+
+def _refund_of_half() -> tuple[str, str, str]:
+    _, did, pid, _ = _settled()
+    refs: list = []
+    _refund(did, pid, 5000, refs, "USD")
+    assert _post(did) == "reversed"
+    return did, pid, refs[0][0]
+
+
+@pytest.mark.parametrize("kw", [{"status": "failed"}, {"reported": 1}, {"receipt": False}],
+                         ids=["failed", "total", "no_receipt"])
+def test_what_a_refund_cost_needs_the_same_evidence(kw):
+    did, pid, refund = _refund_of_half()
+    _refund_settlement(_ref("setl_TEST"), refund, pid, 445000, **kw)
+    assert _refunded(did) == "missing_evidence" and _refund_rows(did) == ([], [])
+
+
+def test_a_refund_cost_outside_the_limit_is_refused_and_reported():
+    did, pid, refund = _refund_of_half()
+    _refund_settlement(_ref("setl_TEST"), refund, pid, 4450000)
+    assert _refunded(did) == _refunded(did) == "refused_rate_limit"
+    assert _refund_rows(did) == ([], []) and _alerts(did) == ["refused_rate_limit"]
+
+
+def test_a_refund_cost_whose_evidence_is_withdrawn_is_reported():
+    did, pid, refund = _refund_of_half()
+    ref = _ref("setl_TEST")
+    _refund_settlement(ref, refund, pid, 445000)
+    assert _refunded(did) == "refund_recorded"
+    rows = _refund_rows(did)
+    _refund_settlement(ref, refund, pid, 445000, status="failed", receipt=False)
+    _walk(), _walk()
+    assert _refund_rows(did) == rows and _alerts(did) == ["refused_refund_evidence"]
+
+
+# ── Stripe: the same rule for its status names ──────────────────────────────────
+
+@pytest.mark.parametrize("status", ["paid", "failed", "canceled", "pending", "in_transit"])
+def test_a_stripe_line_counts_only_in_a_paid_payout(status):
+    did = _stripe_paid(_creator(), "100", "INR")
+    assert _spost(did) == "recognized"
+    with fixture_db() as conn:
+        pi = conn.execute("SELECT provider_payment_id FROM public.ledger_entries WHERE donation_id = %s LIMIT 1",
+                          (did,)).fetchone()[0]
+    line = _ref("txn_TEST")
+    _synced([_line(line, pi, 10000, settlement=_ref("po_TEST"), utr=None, settled=None, status="available", when=WHEN)],
+            provider="stripe", status=status)
+    assert _matches(line)[-1][0] == ("exact" if status == "paid" else "pending")

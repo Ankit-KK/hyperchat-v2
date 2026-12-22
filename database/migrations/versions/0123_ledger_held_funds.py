@@ -325,7 +325,18 @@ SYNC_SQL = f"""
     END $$
 """
 
-SETTER_SQL = _once(_once(_FX.SETTER_SQL, "ledger_set_fx_shares", "ledger_set_held_funds"), _FX.SWITCH, SWITCH)
+SETTER_SQL = f"""
+    CREATE FUNCTION public.ledger_set_held_funds(p_on boolean, p_operator text, p_approval_reference text, p_reason text)
+    RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    BEGIN
+        IF p_on IS NULL THEN
+            RAISE EXCEPTION 'on or off must be given' USING ERRCODE = 'invalid_parameter_value';
+        END IF;
+        INSERT INTO {SWITCH} (enabled, operator, approval_reference, reason)  -- its CHECKs refuse a blank value
+        VALUES (p_on, p_operator, p_approval_reference, p_reason);
+        RETURN p_on;
+    END $$
+"""
 
 GATED_SQL = f"""
     CREATE FUNCTION public.ledger_held_pending_gated(p_max integer)

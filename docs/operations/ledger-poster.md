@@ -75,8 +75,10 @@ SELECT enabled, changed_at, operator, approval_reference FROM public.ledger_stri
 ## Final exchange-rate shares: a switch, and no caller yet (migration 0122)
 
 The poster's role may run `ledger_fx_shares_pending_gated(max)`. It answers `{"disabled": 0}` until the owner runs
-`ledger_set_fx_shares(true, operator, approval_reference, reason)`; the newest row of the append-only
-`ledger_fx_shares_switch` is the state and no row means off. The poster program does not call it yet: that is a separate
+`ledger_set_fx_shares(true, max_rate_change_bp, operator, approval_reference, reason)`; the newest row of the append-only
+`ledger_fx_shares_switch` is the state and no row means off. `max_rate_change_bp` (1 to 10000 basis points) is how far a
+final rate may be from the recorded one: required to switch on, the newest one given stays in force, and without one
+nothing settles. `ledger_set_fx_shares(false, <limit>, ...)` records a limit without switching anything on. The poster program does not call it yet: that is a separate
 change. Until then the owner runs the two steps by hand (`docs/ledger-settlements.md`).
 
 ## Held funds of rejected donations: a switch, and no caller yet (migration 0123)
