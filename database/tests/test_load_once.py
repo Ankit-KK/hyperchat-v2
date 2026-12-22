@@ -20,10 +20,22 @@ from alembic.script import ScriptDirectory
 DATABASE = Path(__file__).resolve().parents[1]
 MIGRATIONS = DATABASE / "migrations"
 FILES = {p.name for p in (MIGRATIONS / "versions").glob("*.py")} | {"runtime_roles.py"}
-# A later migration replaces `op` on its own copy of these and calls upgrade() to collect their SQL: each such copy is one
-# more execution of that single file. A migration that starts doing this to another file is listed here on purpose.
-COLLECTED = {"0022", "0023", "0027", "0029", "0032", "0034", "0040", "0042", "0050", "0051"}
-MOST_COPIES = 5
+# The only files one command may execute more than once: a later migration replaces `op` on its OWN copy and calls
+# upgrade() to collect the old SQL, which it re-renders or restores. The number is the most copies one command (the whole
+# chain up, or down) takes today: more of them, or a copy of another file, fails until it is added here on purpose.
+PRIVATE_COPIES = {
+    "0022": 4,  # 0040 and 0041: the KYC core functions they re-render, and restore on the way down
+    "0023": 2,  # 0045: the enforcement functions it changes
+    "0027": 4,  # 0037, 0038 and 0042: the step-up guard's text
+    "0029": 1,  # 0071: the payment integrity functions it extends to Stripe
+    "0032": 1,  # 0034's downgrade: the reversal functions as they were
+    "0034": 4,  # 0035, and 0071 and 0085 through 0035: the accounting functions
+    "0040": 2,  # 0045: the provider-account functions it changes
+    "0042": 1,  # 0091: the activation block it extends
+    "0050": 3,  # 0052: the exchange-rate writer with its finite-rate check
+    "0051": 1,  # 0052's downgrade: the unconfirmed-signup guard as it was
+}
+UNSHARED = importlib.util.spec_from_file_location  # Python's own, taken before conftest.py's fixture replaces it
 # Python's own report of every module body it executes, whoever loads it and however (it does not know load_once).
 COUNT = """
 import collections, json, pathlib, sys
@@ -58,12 +70,11 @@ def module_of(name: str) -> types.ModuleType:
 
 @pytest.mark.parametrize("command", [("upgrade", "base:head"), ("downgrade", "head:base")], ids=lambda c: c[0])
 def test_one_command_executes_each_file_once(command):
-    """The guard against the slowdown of 2026-12 (18,000 executions for 121 files). Without load_once every number here
-    is far above its limit; a file executed twice for any reason but COLLECTED fails."""
+    """The guard against the slowdown of 2026-12 (18,000 executions for 121 files)."""
     ran = executions(*command)
     assert set(ran) == FILES
-    assert {name[:4] for name, n in ran.items() if n > 1} <= COLLECTED, ran.most_common(12)
-    assert max(ran.values()) <= 1 + MOST_COPIES, ran.most_common(12)
+    too_often = {name: n for name, n in ran.items() if n > 1 + PRIVATE_COPIES.get(name[:4], 0)}
+    assert not too_often, f"executed more often than once plus PRIVATE_COPIES: {too_often}"
 
 
 def _state(value, seen: set) -> object:
@@ -76,24 +87,54 @@ def _state(value, seen: set) -> object:
     return repr(value)
 
 
-def test_running_every_migration_changes_no_shared_module(shared_migration_files):
-    """Sharing is right only while the migrations treat what they load as constants (or set `op` on their own copy)."""
+def revisions_and_sql() -> tuple[list, dict]:
+    """Load the chain now, and render each revision's upgrade (in order) and downgrade (in reverse) as offline SQL."""
     cfg = Config(str(DATABASE / "alembic.ini"))
     cfg.set_main_option("script_location", str(MIGRATIONS))
     revisions = list(ScriptDirectory.from_config(cfg).walk_revisions())  # newest first
-    shared = shared_migration_files
-    assert {path.name for path in shared} == FILES
-    before = {path: _state(module, set()) for path, module in shared.items()}
-    sql = io.StringIO()
-    context = MigrationContext.configure(dialect_name="postgresql", opts={"as_sql": True, "output_buffer": sql})
-    with Operations.context(context):
-        for revision in reversed(revisions):
-            revision.module.upgrade()
-        for revision in revisions:
-            revision.module.downgrade()
-    assert len(sql.getvalue()) > 1_000_000  # it really rendered them all
-    for path, module in shared.items():
-        assert _state(module, set()) == before[path], f"{path.name} was changed after it was loaded"
+    sql = {}
+    for way, chain in (("upgrade", revisions[::-1]), ("downgrade", revisions)):
+        for revision in chain:
+            out = io.StringIO()
+            context = MigrationContext.configure(dialect_name="postgresql", opts={"as_sql": True, "output_buffer": out})
+            with Operations.context(context):
+                getattr(revision.module, way)()
+            sql[revision.revision, way] = out.getvalue()
+    return revisions, sql
+
+
+def test_every_revision_renders_the_same_sql_as_without_sharing(monkeypatch):
+    """Up and down, byte for byte, against a load in which every caller executes its own copies, as before load_once.
+    This one unshared load per run is what every single command used to cost, and it grows with each long chain."""
+    revisions, shared = revisions_and_sql()
+    monkeypatch.setattr(importlib.util, "spec_from_file_location", UNSHARED)
+    _, unshared = revisions_and_sql()
+    assert len(shared) == 2 * len(revisions) == 2 * (len(FILES) - 1) and any(shared.values())
+    assert [key for key in unshared if shared[key] != unshared[key]] == []
+
+
+def test_running_every_migration_changes_no_shared_module(shared_migration_files):
+    """Sharing is right only while the migrations treat what they load as constants (or set `op` on their own copy)."""
+    states = []
+
+    def note(shared: dict) -> None:
+        states.append({path: _state(module, set()) for path, module in shared.items()})
+
+    walk = ScriptDirectory.walk_revisions
+
+    def walk_then_note(self, *args, **kwargs):
+        found = list(walk(self, *args, **kwargs))
+        note(shared_migration_files)  # loaded, and nothing has run yet
+        return iter(found)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ScriptDirectory, "walk_revisions", walk_then_note)
+        revisions_and_sql()
+    note(shared_migration_files)
+    before, after = states
+    assert {path.name for path in before} == FILES
+    assert [path.name for path in before if before[path] != after[path]] == []
+    for path, module in shared_migration_files.items():
         assert getattr(module, "op", alembic.op) is alembic.op, path.name  # what Alembic runs still reaches the database
 
 
