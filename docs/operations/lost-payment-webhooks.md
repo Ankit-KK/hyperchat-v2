@@ -59,11 +59,11 @@ Running it twice, or while the webhook arrives, completes the payment once.
 
 ## 3. A lost refund or dispute
 The provider's signed event corrects the ledger. Only when it cannot be sent again may the owner record what the
-provider shows (below; migration 9023, not merged or deployed yet).
+provider shows (below; migration 0132, not merged or deployed yet).
 
 | | Razorpay | Stripe |
 |---|---|---|
-| Found by | the payment monitor (9023): payout block `reconciler_unmatched` at once, alert `stripe_reconciliation_unmatched` (provider `razorpay`) at the next run; a change of an older refund or dispute within a day | the Stripe monitor, once its timer is installed: payout block `reconciler_unmatched` at once, alert `stripe_reconciliation_unmatched` at the next run |
+| Found by | the payment monitor (0132): payout block `reconciler_unmatched` at once, alert `stripe_reconciliation_unmatched` (provider `razorpay`) at the next run; a change of an older refund or dispute within a day | the Stripe monitor, once its timer is installed: payout block `reconciler_unmatched` at once, alert `stripe_reconciliation_unmatched` at the next run |
 | Repair | a replay through Razorpay support, within 15 days | resend the event: 15 days (Dashboard), 30 days (CLI) |
 | Meanwhile | the payout stays blocked | the payout stays blocked |
 
@@ -74,7 +74,7 @@ provider shows (below; migration 9023, not merged or deployed yet).
 4. A lost Stripe dispute (the bank decided for the donor) is held for the owner, not deducted: `docs/payments-api.md`
    §7, dispute mode `hold`.
 
-### When the event cannot be sent again (Q92-G5, 9023)
+### When the event cannot be sent again (Q92-G5, 0132)
 Only the recorded owner account (`ledger_payout_approval_policy`), signed in as an administrator with a passkey. There is
 no admin page yet: the two requests are made from the owner's signed-in browser session.
 
@@ -124,7 +124,7 @@ These hold only once 0128 is merged and deployed; until then the gap stands on e
   * a listed refund or dispute is known only when the current signed evidence of its id is in exactly that state
     (same currency, at least that amount). Any other state, an older one too, is a finding: the donation's payout is
     blocked at once and alerted at the next run. Evidence whose signed events disagree (0071's `conflicting`, for
-    example two amounts for one refund) never agrees: only newer evidence or the owner's record (9023) ends that finding;
+    example two amounts for one refund) never agrees: only newer evidence or the owner's record (0132) ends that finding;
   * Stripe's latest listed state of each id is kept (`stripe_reconciler_last_seen`). A finding ends when Stripe and
     the evidence agree again, and comes back if Stripe shows that state again. The
     payout block reads this table, so it carries 0097's payout fence: every write of it takes the payout lock shared;
@@ -139,14 +139,14 @@ These hold only once 0128 is merged and deployed; until then the gap stands on e
   `test_w8_a_changed_listing_hands_the_block_from_finding_to_finding_and_a_resolution_ends_none`,
   `test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_agreeing_evidence_releases`.
 
-## Fixed in the 9023 draft (migration 9023, a placeholder number; not merged, not deployed)
-**Both gaps stand on every environment until 9023 is merged and deployed.**
+## Fixed in the 0132 draft (migration 0132; not merged, not deployed)
+**Both gaps stand on every environment until 0132 is merged and deployed.**
 
 - **Q92-G4: a lost Razorpay refund or dispute was seen by nothing.** Now the monitor finds, blocks and alerts it. Tests:
   `test_a_refund_or_dispute_that_is_never_redelivered_is_found` and the Razorpay tests after it.
   A dispute's deduction is compared too, for both providers: a signed loss with another deduction than the provider
   shows now, or with none, is a finding, and the owner can record the provider's. A Stripe dispute last listed before
-  9023 has no stored deduction and is not compared on it. Test:
+  0132 has no stored deduction and is not compared on it. Test:
   `test_a_lost_dispute_whose_signed_deduction_is_not_the_providers_blocks_and_can_be_recorded`.
 - **Q92-G5: a refund or dispute that can no longer be resent could not be recorded,** for either provider, and the owner's
   release of a Stripe finding opened the payout with the ledger still at the full amount. Now section 3. Tests:

@@ -271,7 +271,7 @@ ALERT_GAPS = (
     "'payment_evidence_unattributed' AND a.context ->> 'key' = p.webhook_event_id::text) "
     "ORDER BY 1, 2")
 RECONCILER_FINDINGS = ("SELECT f.kind, f.provider_ref, f.provider_payment_id, f.provider_status, f.amount, f.currency, "
-                       "to_jsonb(f) ->> 'phase' AS phase, "  # 9023; absent (NULL) before it
+                       "to_jsonb(f) ->> 'phase' AS phase, "  # 0132; absent (NULL) before it
                        "EXISTS (SELECT 1 FROM "
                        "public.stripe_reconciler_resolutions r WHERE r.finding_id = f.id) AS resolved "
                        "FROM public.stripe_reconciler_findings f ORDER BY f.id")
@@ -406,9 +406,9 @@ _STATED = ("provider_payment_id", "kind", "phase", "status", "provider_status", 
 
 
 def counted(events, each=iter) -> tuple[list, bool]:
-    """9023 (payment_evidence_rows, replayed from its rule, not read): (the rows of one reference that take part in its
+    """0132 (payment_evidence_rows, replayed from its rule, not read): (the rows of one reference that take part in its
     current state, whether the reference is held). `events`: in the statements' order, the owner's records first; with
-    none, every signed event counts, as before 9023. With one, the signed events the provider made after the latest
+    none, every signed event counts, as before 0132. With one, the signed events the provider made after the latest
     record count; with none of those, that record alone. A signed event without a time, or in the record's own second,
     that says something else holds the reference: its order cannot be proven."""
     if not events or not events[0].get("owner_record"):
@@ -475,7 +475,7 @@ FP_NOW = """SELECT d.id::text AS id, md5(ROW((SELECT x.provider_payment_id FROM 
            FROM public.payment_integrity_current c WHERE c.donation_id = d.id))::text) AS fp
     FROM public.donations d WHERE d.id = ANY(%(ids)s::uuid[])"""
 
-# 9023 (Q92-G5): the same statements with the owner's records beside the signed events (payment_evidence_rows is not read:
+# 0132 (Q92-G5): the same statements with the owner's records beside the signed events (payment_evidence_rows is not read:
 # its counting rule is replayed, here in SQL at a cut and in counted() above). An owner's record is evidence the provider
 # showed at shown_at, recorded then; it carries Stripe's raw status for Stripe only, as a signed event does.
 _BOTH = """SELECT s0.id, s0.donation_id, s0.match_type, s0.account, s0.kind, s0.provider_ref, s0.provider_payment_id,
@@ -532,7 +532,7 @@ def _ranked_with_owner(sql: str) -> str:
             + "        WHERE e.counts\n" + tail.replace(rule, "(coalesce(held, false) OR " + rule[1:]))
 
 
-WITH_OWNER = {  # the statement before 9023 -> from 9023
+WITH_OWNER = {  # the statement before 0132 -> from 0132
     EVIDENCE: _with_owner(EVIDENCE, 1), ALL_EVENTS: _with_owner(ALL_EVENTS, 1), REF_EVENTS: _with_owner(REF_EVENTS, 2),
     EVIDENCE_CUTS: _with_owner(EVIDENCE_CUTS, 2), CUT_ROWS: _ranked_with_owner(CUT_ROWS),
     FP_CUT: _ranked_with_owner(FP_CUT),
@@ -1352,7 +1352,7 @@ OWNED_RELATIONS = tuple(r for r in READ_RELATIONS if r != "alembic_version")  # 
 # 6a-2.12 (run-7): the pg_class.relkind a watched relation must have; every other one is a plain table ("r"). A
 # same-named view (or matview, partitioned or foreign table) owned by the owner passes ownership and the rules check
 # (a view's own "_RETURN" is allowed). 0029 creates payment_integrity_current as a view.
-RELATION_KINDS = {"payment_evidence_rows": "v",  # 9023's view
+RELATION_KINDS = {"payment_evidence_rows": "v",  # 0132's view
                   "payment_integrity_current": "v", "payment_payout_blocks": "v",  # 0029's and 0084's views
                   "payment_refund_queue": "v"}  # 0076's view, watched from 0089
 SCHEMA_OWNER_CANDIDATES = frozenset({"pg_database_owner", OWNER})  # the exact one is derived in Phase 2B
@@ -2919,8 +2919,8 @@ HEAD_DELTAS = {
         triggers={("stripe_reconciler_last_seen", "stripe_reconciler_last_seen_payout_fence"): (
             "payout_source_fence", "AFTER", "STATEMENT", frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))},
     ),
-    "9023": _delta(
-        "Q92-G4 (9023): Razorpay's refunds and disputes are listed and compared as Stripe's are (0088, 0128). The two "
+    "0132": _delta(
+        "Q92-G4 (0132): Razorpay's refunds and disputes are listed and compared as Stripe's are (0088, 0128). The two "
         "monitor definers payment_razorpay_coverage (also hyperchat_readonly) and payment_razorpay_reconciler_record, and "
         "razorpay_reconciler_runs (owner-owned, hyperchat_readonly SELECT, 0097's payout fence: the gate reads it). "
         "payment_payout_block_rows (reconciler_unmatched for Razorpay), payment_payout_gate (its reconciler_gap) and "
@@ -2943,7 +2943,7 @@ HEAD_DELTAS = {
             "payment_owner_reversal_record": _fn(
                 "p_donation uuid, p_evidence jsonb, p_shown_at timestamp with time zone, p_digest text, p_reason text, "
                 "OUT o_result text, OUT o_recorded integer", "record", "plpgsql", _SPT_ONLY)},
-        pins={"payment_reconciler_record": "a32f6046b25a2d5d578ad705f90b49b9",  # md5(prosrc), computed from 9023
+        pins={"payment_reconciler_record": "a32f6046b25a2d5d578ad705f90b49b9",  # md5(prosrc), computed from 0132
               "payment_payout_block_rows": "61a05ad6e49d129c86160d05cbac641c",
               "payment_reversal_monitor": "cf33cf6827e6212a1737edc9cac7646f",
               "payment_stripe_coverage": "fd80512d5daab8ac7b8c974477448b36",
@@ -3574,7 +3574,7 @@ class Verifier:
             tick()
             self.current[r["donation_id"]].append(r)
         self.evidence = defaultdict(list)
-        self.owner_rows = head in HEAD_DELTAS and head >= "9023"  # Q92-G5: the owner's records are evidence too
+        self.owner_rows = head in HEAD_DELTAS and head >= "0132"  # Q92-G5: the owner's records are evidence too
         for r in q(self.stmt(EVIDENCE)):
             tick()
             self.evidence[r["donation_id"]].append(r)
@@ -3637,7 +3637,7 @@ class Verifier:
         return self.scope_kind == "full" or (self.scope_kind == "creator" and streamer_id == self.scope_id)
 
     def stmt(self, sql: str) -> str:
-        """The form of an evidence statement at this head (WITH_OWNER from 9023)."""
+        """The form of an evidence statement at this head (WITH_OWNER from 0132)."""
         return WITH_OWNER[sql] if getattr(self, "owner_rows", False) else sql
 
     def cut_rows(self, did: str, cut) -> list[dict]:
@@ -3871,8 +3871,8 @@ class Verifier:
             top = _rank_key(now)[:2]
             clash = held or _conflicting(e for e in self.budget.each(events) if _rank_key(e)[:2] == top)
             seen = last_seen.get(f["provider_ref"])
-            listed_deduction = seen["deducted"] if seen else None  # 9023's column; NULL before it
-            if not stripe:  # 9023 (_rz_unmatched): exactly the listed state, or an event Razorpay made after the listing
+            listed_deduction = seen["deducted"] if seen else None  # 0132's column; NULL before it
+            if not stripe:  # 0132 (_rz_unmatched): exactly the listed state, or an event Razorpay made after the listing
                 return not clash and (
                     now["amount_deducted_paise"] == listed_deduction and all(now[k] == f[w] for k, w in (("kind", "kind"), ("status", "provider_status"), ("phase", "phase"),
                                                     ("amount_paise", "amount"), ("currency", "currency")))
@@ -3882,7 +3882,7 @@ class Verifier:
             return (listed[1] is not None and (now["kind"], now["phase"], now["status"]) == (f["kind"], *listed)
                     and now["currency"] == f["currency"] and now["amount_paise"] is not None
                     and now["amount_paise"] >= f["amount"]
-                    # 9023 (_same_deduction): none listed says nothing; Stripe's is all or 0, and 0 or none is held
+                    # 0132 (_same_deduction): none listed says nothing; Stripe's is all or 0, and 0 or none is held
                     and listed_deduction in (None, now["amount_deducted_paise"])
                     and not clash)
 
@@ -3890,7 +3890,7 @@ class Verifier:
             if last_seen is None:  # before 0128
                 return not f["resolved"] and not covered(f)
             seen = last_seen.get(f["provider_ref"])
-            # 9023 (_released): an owner's release counts only while the provider's latest listing says nothing of the id
+            # 0132 (_released): an owner's release counts only while the provider's latest listing says nothing of the id
             released = f["resolved"] and (seen is None or not getattr(self, "owner_rows", False))
             return (not released and not agrees(f)
                     and (seen is None or all(seen[k] == f[k] for k in ("provider_status", "phase", "amount", "currency"))))
@@ -3919,7 +3919,7 @@ class Verifier:
                                if r["kind"] == "refund" and r["status"] in ("processed", "pending"))
                 if any(o["currency"] != d["currency"] or o["snapshot"] > evidence for o in snaps.get(pid, ())):
                     out[(did, "reconciliation_mismatch", captured)] += 1
-            if any(stands(f) for f in findings.get(pid, ())):  # Stripe's, and from 9023 Razorpay's
+            if any(stands(f) for f in findings.get(pid, ())):  # Stripe's, and from 0132 Razorpay's
                 out[(did, "reconciler_unmatched", captured)] += 1
         return out
 

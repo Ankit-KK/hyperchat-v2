@@ -537,7 +537,7 @@ def test_a_capture_that_is_never_redelivered_is_alerted_once_recovered_and_a_lat
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
 def test_a_refund_or_dispute_that_is_never_redelivered_is_found(provider, kind):
     """The reconciler lists it, blocks the payout at once and alerts at its next run (Q92-G4, closed for Razorpay by
-    9023). Only the event itself corrects the ledger, so the test ends with the operator's resend."""
+    0132). Only the event itself corrects the ledger, so the test ends with the operator's resend."""
     p = provider
     o, ref = paid(p), p.ref(kind)
     delivery = lost_event(p, o, kind, ref)
@@ -809,7 +809,7 @@ def test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event
 
 
 def test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refund(stripe_only):
-    """stripe_reconciler_resolutions ends no finding that Stripe's latest listing still shows (Q92-G5, 9023): the money
+    """stripe_reconciler_resolutions ends no finding that Stripe's latest listing still shows (Q92-G5, 0132): the money
     has moved, and only evidence may say so."""
     p = stripe_only
     o, ref = paid(p), p.ref("refund")
@@ -830,7 +830,7 @@ def test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refu
 
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
 def test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded(provider, kind, owner):
-    """Q92-G5 (9023): the owner reviews what the provider shows, approves exactly that with a passkey, and the ledger
+    """Q92-G5 (0132): the owner reviews what the provider shows, approves exactly that with a passkey, and the ledger
     follows as if the event had come. The event, delivered after all, changes nothing."""
     p = provider
     o, ref = paid(p), p.ref(kind)
@@ -895,7 +895,7 @@ def test_a_stripe_dispute_whose_signed_withdrawal_is_missing_is_found_and_an_unk
     p.monitor(o, disputes=[(o, ref, "lost")])  # Stripe: withdrawn
     assert "reconciler_unmatched" in reasons(o)
     assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
-    with fixture_db() as conn:  # as last listed before 9023, whose rows have no deduction
+    with fixture_db() as conn:  # as last listed before 0132, whose rows have no deduction
         conn.execute("UPDATE public.stripe_reconciler_last_seen SET deducted = NULL WHERE provider_ref = %s", (ref,))
     assert "reconciler_unmatched" not in reasons(o) and "accounting_hold" in reasons(o)
     # S2: the same finding standing again only because of the deduction is not alerted twice, so it must show where

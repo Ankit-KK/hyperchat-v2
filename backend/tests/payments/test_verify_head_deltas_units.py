@@ -2542,7 +2542,7 @@ def test_the_reconciler_state_head_repins_two_definers_and_adds_one_readonly_tab
     assert found(at(G6_HEAD), G6_HEAD) == []
 
 
-G4_HEAD = "9023"  # Q92-G4: Razorpay's refunds and disputes
+G4_HEAD = "0132"  # Q92-G4: Razorpay's refunds and disputes
 FIXTURE_G4 = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{G4_HEAD}.json")).read_text(encoding="utf-8"))
 G4_REPLACED = {"payment_reconciler_record", "payment_payout_block_rows", "payment_payout_gate", "payment_reversal_monitor",
                "payment_stripe_coverage"}  # the last two: Q92-G5

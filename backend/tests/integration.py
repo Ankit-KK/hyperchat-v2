@@ -404,7 +404,7 @@ def drop_synthetic_payment_evidence() -> None:
         resolved = owner.execute("SELECT to_regclass('public.payment_evidence_mismatch_resolutions')").fetchone()[0]
         # 0085 (W4 C): Stripe charge snapshots (append-only, RESTRICT on the webhook events and donations)
         snaps = owner.execute("SELECT to_regclass('public.stripe_charge_snapshots')").fetchone()[0]
-        # 9023 (Q92-G5): the owner's records (append-only, RESTRICT on donations)
+        # 0132 (Q92-G5): the owner's records (append-only, RESTRICT on donations)
         owner_records = owner.execute("SELECT to_regclass('public.payment_owner_reversal_records')").fetchone()[0]
         guards = EVIDENCE_GUARDS + ((("payment_integrity_pending", "payment_integrity_pending_guard"),)
                                     if pending else ()) + (((

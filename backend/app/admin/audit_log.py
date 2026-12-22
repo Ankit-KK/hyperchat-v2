@@ -110,7 +110,7 @@ _ARMS = (
     # the payment id stays out. CASE: an actor filter may be evaluated before WHERE, on other kinds' contexts
     _arm("payments", "system_alerts", action="'capture_resolved'", subject="'payment'", subject_id="NULL::uuid",
          actor_id=f"(CASE WHEN {_RESOLVED} THEN t.context->>'actor_user_id' END)::uuid", where=_RESOLVED),
-    _arm("payments", "payment_owner_reversal_records", action="'reversal_recorded'", subject="'donation'",  # 9023
+    _arm("payments", "payment_owner_reversal_records", action="'reversal_recorded'", subject="'donation'",  # 0132
          subject_id="t.donation_id", at="t.recorded_at", actor_id="t.actor_user_id", note="true"),
     # 0114. `agency` is the second id the subject filter also matches: the linked creator, the new or the previous owner
     _arm("accounts", "admin_account_events", action="t.action", subject="COALESCE(t.subject_type, 'platform')",

@@ -26,7 +26,7 @@ EVIDENCE = re.compile(r"payment_integrity_(events|current)|payment_evidence_rows
 # check, the payout_blocks view) need no entry of their own: they see what these see.
 READERS = {
     # the current state itself
-    "payment_evidence_rows": ("yes", "both sources and the one rule for which rows count (9023, design section 3)"),
+    "payment_evidence_rows": ("yes", "both sources and the one rule for which rows count (0132, design section 3)"),
     "payment_integrity_current": ("yes", "the current state per id, over the rows of payment_evidence_rows that count"),
     # the signed path: writes or guards signed evidence only
     "razorpay_webhook_receive": ("no", "files signed evidence; a late event is stored and the view ranks it"),
@@ -43,7 +43,7 @@ READERS = {
                                         "the signed table"),
     "payment_reconciler_record": ("yes", "a finding ends only when current evidence, owner records included, "
                                          "matches it"),
-    "payment_razorpay_reconciler_record": ("yes", "the same for Razorpay (9023)"),
+    "payment_razorpay_reconciler_record": ("yes", "the same for Razorpay (0132)"),
     # recovery of a lost PAYMENT (not a refund or dispute): any signed evidence at all refuses it
     "payment_recover_captured": ("no", "an owner record needs a completed payment, which recovery refuses first"),
     "payment_recover_captured_stripe": ("no", "an owner record needs a completed payment, which recovery refuses first"),

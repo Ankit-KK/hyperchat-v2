@@ -111,7 +111,7 @@ def evaluate(donation: Mapping, evidence: Iterable[Mapping]) -> Evaluation:
             holds.add("H-CONFLICT")  # unknown kind, or a missing / empty / wrong-kind reference
             continue
         if row.get("conflicting"):  # the database's core refuses a clear result over any such row too
-            holds.add("H-CONFLICT")  # versions that disagree, an unknown Stripe status, or a held reference (9023)
+            holds.add("H-CONFLICT")  # versions that disagree, an unknown Stripe status, or a held reference (0132)
         key, seen = (kind, ref), by_ref.get((kind, ref))
         if seen is not None and tuple(sorted(seen.items())) != tuple(sorted(row.items())):
             holds.add("H-CONFLICT")  # two different "current" states for one dispute / refund

@@ -1,7 +1,8 @@
-"""Q92-G4 and Q92-G5 (Q-106 build, placeholder 9023): a Razorpay refund or dispute whose webhook never arrives is
-found, blocks its donation's payout and is alerted; one whose event cannot be resent can be recorded by the owner.
+"""Q92-G4 and Q92-G5 (Q-106 build, migration 0132, allocated 2026-12-22): a Razorpay refund or dispute whose webhook
+never arrives is found, blocks its donation's payout and is alerted; one whose event cannot be resent can be recorded
+by the owner.
 
-Revision ID: 9023
+Revision ID: 0132
 Revises: 0128
 
 Before: only Stripe had a reconciler (0088, 0128). A Razorpay refund or dispute whose event was lost was seen by no
@@ -56,7 +57,7 @@ import types
 
 from alembic import op
 
-revision = "9023"
+revision = "0132"
 down_revision = "0128"
 branch_labels = None
 depends_on = None
@@ -64,7 +65,7 @@ depends_on = None
 
 def _sibling(name: str) -> types.ModuleType:
     (path,) = pathlib.Path(__file__).parent.glob(f"{name}_*.py")
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name}_for_9023", path)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name}_for_0132", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -630,7 +631,7 @@ def _definers_intact(label: str, functions: tuple) -> None:
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
-    _M128._pins_are(PINS_BEFORE, "9023 stopped")
+    _M128._pins_are(PINS_BEFORE, "0132 stopped")
     op.execute(f"ALTER TABLE public.{FINDINGS} "
                "ADD COLUMN provider text NOT NULL DEFAULT 'stripe' CHECK (provider IN ('razorpay', 'stripe')), "
                "ADD COLUMN phase text CHECK (phase ~ '^[a-z_]{1,40}$'), "
@@ -677,7 +678,7 @@ def upgrade() -> None:
     op.execute(OWNER_RECORD_SQL)
     op.execute(f"REVOKE ALL ON FUNCTION {OWNER_RECORD} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {OWNER_RECORD} TO hyperchat_app")
-    _definers_intact("9023 stopped", (RECORD, BLOCK_ROWS, GATE, RZ_COVERAGE, RZ_RECORD, MONITOR, OWNER_RECORD, COVERAGE))
+    _definers_intact("0132 stopped", (RECORD, BLOCK_ROWS, GATE, RZ_COVERAGE, RZ_RECORD, MONITOR, OWNER_RECORD, COVERAGE))
 
 
 def downgrade() -> None:
@@ -685,15 +686,15 @@ def downgrade() -> None:
     op.execute(f"""
         DO $$ BEGIN
             IF EXISTS (SELECT 1 FROM public.{RECORDS}) THEN
-                RAISE EXCEPTION 'downgrade of 9023 stopped: owner records exist (nothing was changed)';
+                RAISE EXCEPTION 'downgrade of 0132 stopped: owner records exist (nothing was changed)';
             END IF;
             IF EXISTS (SELECT 1 FROM public.{MARKS}) THEN
-                RAISE EXCEPTION 'downgrade of 9023 stopped: a full check was marked (nothing was changed)';
+                RAISE EXCEPTION 'downgrade of 0132 stopped: a full check was marked (nothing was changed)';
             END IF;
             IF EXISTS (SELECT 1 FROM public.{RUNS})
                OR EXISTS (SELECT 1 FROM public.{FINDINGS} WHERE provider = 'razorpay' OR mode IS NOT NULL)
                OR EXISTS (SELECT 1 FROM public.{LAST_SEEN} WHERE provider_payment_id ~ '^pay_') THEN
-                RAISE EXCEPTION 'downgrade of 9023 stopped: Razorpay listings are recorded (nothing was changed)';
+                RAISE EXCEPTION 'downgrade of 0132 stopped: Razorpay listings are recorded (nothing was changed)';
             END IF;
         END $$
     """)
@@ -716,5 +717,5 @@ def downgrade() -> None:
     op.execute(f"ALTER TABLE public.{FINDINGS} DROP CONSTRAINT {FINDINGS}_fact, "
                f"DROP CONSTRAINT {FINDINGS}_provider_ids, DROP COLUMN provider, DROP COLUMN phase, DROP COLUMN account, "
                f"DROP COLUMN mode, ADD CONSTRAINT {FINDINGS}_fact UNIQUE (provider_ref, provider_status, amount, currency)")
-    _M128._pins_are(PINS_BEFORE, "downgrade of 9023 stopped")
-    _definers_intact("downgrade of 9023 stopped", (RECORD, BLOCK_ROWS, GATE, MONITOR, COVERAGE))
+    _M128._pins_are(PINS_BEFORE, "downgrade of 0132 stopped")
+    _definers_intact("downgrade of 0132 stopped", (RECORD, BLOCK_ROWS, GATE, MONITOR, COVERAGE))

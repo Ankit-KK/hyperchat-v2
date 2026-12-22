@@ -1,4 +1,4 @@
-"""Q92-G5 (9023) on PostgreSQL: who may record a lost refund or dispute, what refuses it, how the record and signed
+"""Q92-G5 (0132) on PostgreSQL: who may record a lost refund or dispute, what refuses it, how the record and signed
 events order, and the mark that keeps payouts closed after a restore. Real routes, passkey grants, clients (over a fake
 transport) and definers; synthetic data. The full recovery of both providers and both kinds: test_webhook_lock_recovery_db."""
 

@@ -112,8 +112,8 @@ EXPECTED_TABLES = {
     "transcription_requests", "transcription_calls", "transcription_restarts",  # 0116
     "stepup_actor_records",  # 0117 (recorded administrator = passkey holder)
     "stripe_reconciler_last_seen",  # 0128 (Q92-G6)
-    "razorpay_reconciler_runs",  # 9023 (Q92-G4)
-    "payment_owner_reversal_records", "payment_full_check_marks",  # 9023 (Q92-G5)
+    "razorpay_reconciler_runs",  # 0132 (Q92-G4)
+    "payment_owner_reversal_records", "payment_full_check_marks",  # 0132 (Q92-G5)
 }
 
 
@@ -1029,11 +1029,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "stepup_actor_records",
                 # 0128 (Q92-G6): readonly SELECT on its table, written only by payment_reconciler_record; test_0128
                 "stripe_reconciler_last_seen",
-                # 9023 (Q92-G4): readonly SELECT on the listing runs, the monitor's two definers; test_9023
+                # 0132 (Q92-G4): readonly SELECT on the listing runs, the monitor's two definers; test_0132
                 "razorpay_reconciler_runs", "payment_razorpay_coverage()",
                 "payment_razorpay_reconciler_record(jsonb,"
                 "timestamp with time zone,timestamp with time zone,text)",
-                # 9023 (Q92-G5): the owner's records, the view both sources are read through and the restore mark
+                # 0132 (Q92-G5): the owner's records, the view both sources are read through and the restore mark
                 "payment_owner_reversal_records", "payment_evidence_rows", "payment_full_check_marks",
                 "payment_owner_reversal_record(uuid,jsonb,timestamp with time zone,text,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
@@ -8953,7 +8953,7 @@ def test_0128_round_trip_restores_0088_and_the_downgrade_refuses_while_a_listing
     assert _version() == HEAD
 
 
-# ── 9023: Q92-G4, Razorpay's refunds and disputes ──
+# ── 0132: Q92-G4, Razorpay's refunds and disputes ──
 _G4_PINS_BEFORE = {**_G6_PINS_0128, "payment_payout_gate": "af11c166bb52a129b42396a87b7064eb",
                    "payment_reversal_monitor": "9d9e84d6585e248f7da05dd7f3bf9cdd",
                    "payment_stripe_coverage": "57840401b6da46409aaa81b7f96f7da7"}
@@ -8999,14 +8999,14 @@ def _clear_g4() -> None:
             conn.execute("ALTER TABLE public.stripe_reconciler_findings ENABLE TRIGGER stripe_reconciler_findings_guard")
 
 
-def test_9023_round_trip_restores_0128_and_the_downgrade_refuses_while_a_listing_is_recorded(monkeypatch):
+def test_0132_round_trip_restores_0128_and_the_downgrade_refuses_while_a_listing_is_recorded(monkeypatch):
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
     _clear_g4()
-    base = ScriptDirectory.from_config(cfg).get_revision("9023").down_revision
+    base = ScriptDirectory.from_config(cfg).get_revision("0132").down_revision
     try:
-        command.downgrade(cfg, "9023")
+        command.downgrade(cfg, "0132")
         after = _g4_state()
         assert after[0] == _G4_PINS
         command.downgrade(cfg, base)
@@ -9014,20 +9014,20 @@ def test_9023_round_trip_restores_0128_and_the_downgrade_refuses_while_a_listing
         assert before[0] == _G4_PINS_BEFORE and before[1] != after[1]
         with _owner() as conn:  # a Stripe finding and listing of 0128 survive the upgrade unchanged
             conn.execute("INSERT INTO public.stripe_reconciler_findings (kind, provider_ref, provider_payment_id, "
-                         "provider_status, amount, currency) VALUES ('refund', 're_MIGTEST9023', 'pi_MIGTEST9023', "
+                         "provider_status, amount, currency) VALUES ('refund', 're_MIGTEST0132', 'pi_MIGTEST0132', "
                          "'failed', 100, 'INR')")
-        command.upgrade(cfg, "9023")
+        command.upgrade(cfg, "0132")
         assert _g4_state() == after
         with _owner() as conn:
             assert conn.execute("SELECT provider, account, mode, phase FROM public.stripe_reconciler_findings WHERE "
-                                "provider_ref = 're_MIGTEST9023'").fetchone() == ("stripe", "stripe", None, None)
+                                "provider_ref = 're_MIGTEST0132'").fetchone() == ("stripe", "stripe", None, None)
             conn.execute("SELECT public.payment_razorpay_reconciler_record('[{\"kind\": \"refund\", \"provider_ref\": "
-                         "\"rfnd_MIGTEST9023\", \"payment_id\": \"pay_MIGTEST9023\", \"status\": \"processed\", "
+                         "\"rfnd_MIGTEST0132\", \"payment_id\": \"pay_MIGTEST0132\", \"status\": \"processed\", "
                          "\"amount\": 100, \"currency\": \"INR\", \"account\": \"primary\", \"mode\": \"test\"}]', "
                          "NULL, NULL, NULL)")
-        with pytest.raises(Exception, match="downgrade of 9023 stopped"):
+        with pytest.raises(Exception, match="downgrade of 0132 stopped"):
             command.downgrade(cfg, base)
-        assert _version() == "9023" and _g4_state() == after
+        assert _version() == "0132" and _g4_state() == after
         _clear_g4()
         with _owner() as conn:  # Q92-G5: a full check marked after a restore must not be forgotten
             conn.execute("INSERT INTO public.payment_full_check_marks (reason) VALUES ('test: a restore was marked')")

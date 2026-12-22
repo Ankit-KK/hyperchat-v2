@@ -267,7 +267,7 @@ def test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_agreeing_ev
         assert "reconciler_unmatched" in _blocks(did)  # r1 still stands
         conn.execute("INSERT INTO public.stripe_reconciler_resolutions (finding_id, reason) VALUES (%s, "
                      "'test: the owner checked the refund at Stripe: one refund of the full amount')", (fid,))
-        # Q92-G5 (9023): the resolution ends nothing while Stripe's latest listing still shows this state; before, it
+        # Q92-G5 (0132): the resolution ends nothing while Stripe's latest listing still shows this state; before, it
         # opened the payout with the ledger uncorrected. It ends a finding whose id Stripe has not listed since 0128.
         assert "reconciler_unmatched" in _blocks(did)
         conn.execute("DELETE FROM public.stripe_reconciler_last_seen WHERE provider_ref = %s", (r1,))
@@ -304,7 +304,7 @@ def test_w8_an_older_refund_that_failed_after_it_succeeded_is_listed_again_and_f
 def test_w8_a_changed_listing_hands_the_block_from_finding_to_finding_and_a_resolution_ends_none(sapp):
     """Q92-G6, S2 review 2026-12-21: when Stripe's listing of one refund moves between states the evidence is not in,
     the old finding stops and the new one blocks in the same run (the payout is never open in between); a finding
-    comes back when Stripe shows its state again. Q92-G5 (9023): the owner's resolution ends none of them while Stripe
+    comes back when Stripe shows its state again. Q92-G5 (0132): the owner's resolution ends none of them while Stripe
     lists the refund; before, a resolved finding opened the payout over a state no evidence had."""
     did, pi, _ = paid(sapp, "authtest-w8-moves")
     now = int(time.time())

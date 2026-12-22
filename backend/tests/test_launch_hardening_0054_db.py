@@ -468,7 +468,7 @@ def test_44_the_monitor_can_alert_but_never_finalize_credit_or_record_evidence(q
             WHERE n.nspname = 'public' AND has_function_privilege('hyperchat_paymonitor', p.oid, 'EXECUTE')
               AND p.prosecdef ORDER BY 1""").fetchall()
     # 0084 (W4 B): the payout gate (read) and the reversal monitor's alerts and run record; 0088 (W8): the Stripe
-    # monitor's expiry alerts, the reconciler's findings and the coverage (read); 9023 (Q92-G4): the same for Razorpay
+    # monitor's expiry alerts, the reconciler's findings and the coverage (read); 0132 (Q92-G4): the same for Razorpay
     assert [r[0] for r in rights] == ["payment_monitor_alert", "payment_monitor_expiry_alerts",
                                       "payment_monitor_heartbeat", "payment_payout_gate",
                                       "payment_razorpay_coverage", "payment_razorpay_reconciler_record",

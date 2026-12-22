@@ -1,4 +1,4 @@
-"""Q92-G5: the owner records a refund or dispute whose signed event can no longer be delivered (migration 9023).
+"""Q92-G5: the owner records a refund or dispute whose signed event can no longer be delivered (migration 0132).
 
 The server reads the payment, every refund and its disputes from the provider with a read-only client, the owner reviews
 them (GET), and approves the hash of exactly that evidence with a passkey (POST). The POST reads everything again; a

@@ -3332,7 +3332,7 @@ def _stripe_evidence(vdb, did, pi, kind, ref, raw_status, amount=2500, *, deduct
 
 
 def _owner_record(vdb, did, pid, ref, status, at, amount=1000) -> None:
-    """An owner's record as payment_owner_reversal_record writes it (9023; fixture as the owner), shown at second `at`."""
+    """An owner's record as payment_owner_reversal_record writes it (0132; fixture as the owner), shown at second `at`."""
     with vdb.owner() as c:
         c.execute("WITH f AS (INSERT INTO public.stripe_reconciler_findings (provider, account, mode, kind, provider_ref, "
                   "provider_payment_id, provider_status, amount, currency) VALUES ('razorpay', 'primary', 'test', 'refund', "
@@ -3345,7 +3345,7 @@ def _owner_record(vdb, did, pid, ref, status, at, amount=1000) -> None:
                   {"did": did, "pid": pid, "ref": ref, "status": status, "at": at, "amount": amount})
 
 
-def test_9023_the_verifier_replays_which_owner_records_and_signed_events_count(vdb):
+def test_0132_the_verifier_replays_which_owner_records_and_signed_events_count(vdb):
     """payment_evidence_rows, the verifier's SQL replica of it and its Python rule agree, reference by reference."""
     vdb.go("active", "apply")
     sid = vdb.creator()
@@ -3595,7 +3595,7 @@ def test_i20_follows_the_listed_state_rule_of_0128_in_both_directions(vdb):
 
 
 def test_i20_follows_the_razorpay_reconciler_rule(vdb):
-    """Q92-G4 (9023): no evidence, another amount, the same state, and an event Razorpay made after the listing."""
+    """Q92-G4 (0132): no evidence, another amount, the same state, and an event Razorpay made after the listing."""
     vdb.go("active", "apply")
     sid = vdb.creator()
 

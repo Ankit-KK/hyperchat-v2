@@ -232,7 +232,7 @@ OWNER = said(1, "processed", 0, owner=True)
 
 @pytest.mark.parametrize("events, ids, held", [
     ([], [], False),
-    ([said(2, "pending", -9), said(3, "processed", 5)], [2, 3], False),  # no owner record: as before 9023
+    ([said(2, "pending", -9), said(3, "processed", 5)], [2, 3], False),  # no owner record: as before 0132
     ([OWNER], [1], False),
     ([OWNER, said(2, "pending", -1)], [1], False),  # an older event says nothing about a later reading
     ([OWNER, said(2, "failed", 1)], [2], False),  # a newer one replaces it
