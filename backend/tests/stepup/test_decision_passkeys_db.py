@@ -113,6 +113,11 @@ def test_a_rejection_passes_once_for_exactly_what_was_approved(mode):  # noqa: F
         assert conn.execute(*allowed).fetchone()[0] == "consumed"  # a replay
 
 
+def test_an_application_is_not_created_already_rejected(mode):  # noqa: F811
+    refused([("INSERT INTO public.user_signups (name, email, mobile_number, review_status, rejection_reason) "
+              "VALUES ('S', %s, '+91 90000 00009', 'rejected', 'spam')", ("dp-born" + DOMAIN,))], "starts unreviewed")
+
+
 def test_an_approval_from_before_a_decision_does_not_reject_again_after_it(mode):  # noqa: F811
     a, app = admin("dp-stale-a")[0], signup("dp-stale")
     first, unused = may_reject(a, app, "spam"), may_reject(a, app, "spam")

@@ -12,6 +12,7 @@ Revises: 9025 (0135)
   reviewed_at_us: when the application was last decided (microseconds since 1970, or null), so an approval given before
   a reopening does not reject it again after. An agency application is decided once and never reopened; its state is its
   version. old_name is the creator's version: a rename in between makes the approval stale.
+* An application cannot be created already rejected either (0027 refused only 'approved').
 * 0078's own rejection (an agency invitation refused by an existing creator) names nobody and stays without one: only a
   trigger's statement can be that deep, and the API's roles can create none.
 * A creator's name changes only with its record: at commit, every change by the API's roles has a row in
@@ -75,6 +76,12 @@ REJECT_TRIGGER = f"zz_{REJECT_GUARD}"  # last: it sees the row as it is stored, 
 REJECT_GUARD_SQL = f"""
     CREATE FUNCTION public.{REJECT_GUARD}() RETURNS trigger LANGUAGE plpgsql {SEC} AS $$
     BEGIN
+        IF TG_OP = 'INSERT' THEN  -- 0027 refuses only 'approved'
+            IF session_user IN {API_ROLES} AND NEW.review_status = 'rejected' THEN
+                RAISE EXCEPTION 'an application starts unreviewed' {REFUSE};
+            END IF;
+            RETURN NEW;
+        END IF;
         IF session_user IN {API_ROLES} AND NEW.review_status = 'rejected' AND OLD.review_status IS DISTINCT FROM 'rejected'
            AND NOT (NEW.reviewed_by IS NULL AND pg_trigger_depth() > 1) THEN  -- 0078's own statement
                 {_needs("application.reject", "'application:' || NEW.id",
@@ -163,7 +170,7 @@ def upgrade() -> None:
     op.execute(f"GRANT EXECUTE ON FUNCTION {PROOF} TO hyperchat_app")
     for sql in (PROVES_SQL, RENAME_GUARD_SQL, AGENCY_REJECT_SQL):
         op.execute(sql)
-    op.execute(f"CREATE TRIGGER {REJECT_TRIGGER} BEFORE UPDATE OF review_status ON public.user_signups "
+    op.execute(f"CREATE TRIGGER {REJECT_TRIGGER} BEFORE INSERT OR UPDATE OF review_status ON public.user_signups "
                f"FOR EACH ROW EXECUTE FUNCTION public.{REJECT_GUARD}()")
     op.execute(f"CREATE CONSTRAINT TRIGGER {RECORDED} AFTER UPDATE OF streamer_name ON public.streamers "
                f"DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (session_user IN {API_ROLES} "
