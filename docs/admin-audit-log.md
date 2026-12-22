@@ -62,6 +62,7 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 | `streamer_name_changes` | The same transaction gave the creator this name. The named person is the creator's owner, or an administrator who is signed in. From 0136 on, the old name is the one it had, and every change of a name has its record |
 | `user_signups` (who reviewed, when) | Written only together with the decision, dated now, and never changed afterwards |
 | `creator_status_events` | No runtime role writes it. Two trusted functions do |
+| A rejection and its reason (0136) | Only with a passkey for exactly this application and reason. The reason never changes afterwards, and no application is created already rejected |
 | `kyc_restrict_creator`, `kyc_revoke_grace` | The name is an active administrator |
 
 **Passkeys and sessions are not the same proof.**
@@ -76,14 +77,19 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 
 **Trusted functions.** They run as the schema owner, with a fixed search path, so the checks above do not look inside
 them. `backend/tests/stepup/test_audit_record_rights_db.py` fails when one is added, or when who may run one changes.
-All four: owner `hyperchat_owner`, `SECURITY DEFINER`, no execute right for `PUBLIC`, `pg_temp` last in the search path.
+The first three and the last are the ones the test finds. All: owner `hyperchat_owner`, `SECURITY DEFINER`, no execute right for `PUBLIC`, `pg_temp` last in the search path.
 
 | Function | Who may run it | Inputs | Why it is needed, and what it checks |
 |---|---|---|---|
 | `kyc_change_creator_status` | `hyperchat_lifecycle` | creator, change, expected status, administrator, reason, expected payment account | Changes a creator's status, which no API role may do. The name is an active administrator; activating and reactivating need the passkey once enforcement is active |
 | `onboarding_auto_activate` | `hyperchat_lifecycle` | creator, expected payment account | The automatic activation. It takes no name and records nobody |
 | `onboarding_issue_invite` | `hyperchat_lifecycle` | application, hash of the link, days valid, administrator, automatic or not | An approved application's invitation without a passkey (migration 0038). The name is an active administrator, or nobody when automatic |
+| `agency_application_reject`, `agency_application_approve` | `hyperchat_app` | application, administrator (and the reason) | The only writers of an agency application's decision. Both need the administrator's passkey, a rejection in draft too (0136) |
 | `agency_affiliation_refused_rejects_application` | nobody (a trigger) | none: the refused partnership's row | Rejects the application of an existing creator who used an agency invitation. It records nobody |
+
+0136 adds three functions with the same owner and search path. Two are triggers nobody may run:
+`stepup_guard_application_reject` and `streamer_rename_recorded`. `admin_record_proof` (table, record id) may be run by
+`hyperchat_app`; it only reads, and answers `passkey`, `session` or nothing.
 
 No runtime role owns a table, may become another role, or may switch a trigger off. The API's Linux account may log in as
 `hyperchat_app`, `hyperchat_worker`, `hyperchat_lifecycle` and `hyperchat_auth` (`deploy/postgres/pg_ident*.conf`), so a

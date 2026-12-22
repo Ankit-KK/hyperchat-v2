@@ -156,6 +156,7 @@ answer carries the exact `{action, target, params}` to approve.
 - **Rejections and administrators' renames (0136):** the database reads the parameters from the row it writes, so the
   approval fits only that application or creator in the state the administrator saw. `reviewed_at_us` and `old_name` are
   that state: after a reopening or another rename an older approval is refused. An agency application is decided once.
+  The stored reason never changes after the approval, and no application can be created already rejected.
   A creator's name changes only together with its record (checked at commit), so no rename can leave the record out.
   **Remaining risk:** the API says whether the owner or an administrator renamed. A taken-over API could rename a
   creator in its owner's name, as it can do everything else an owner does without a passkey.

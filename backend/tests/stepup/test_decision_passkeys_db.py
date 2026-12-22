@@ -24,6 +24,7 @@ from tests.stepup.test_sec_a_f_db import GRANT, api, review_status  # noqa: F401
 from tests.stepup.test_stepup_db import (  # noqa: F401
     CONSUME,
     admin,
+    admin_session,
     as_statement,
     guards_off,
     may_reject,
@@ -112,6 +113,16 @@ def test_a_rejection_passes_once_for_exactly_what_was_approved(mode):  # noqa: F
     refused([("UPDATE public.user_signups SET rejection_reason = 'other' WHERE id = %s", (app,))], "approved with it")
     with db() as conn:
         assert conn.execute(*allowed).fetchone()[0] == "consumed"  # a replay
+
+
+def test_an_approval_is_not_for_the_same_administrators_other_session(mode):  # noqa: F811
+    a, app = admin("dp-ses-a")[0], signup("dp-ses")
+    sql, (grant_id, uid, _, *rest) = may_reject(a, app, "spam")
+    elsewhere = (sql, (grant_id, uid, admin_session(a), *rest))
+    with db() as conn:
+        assert conn.execute(*elsewhere).fetchone()[0] == "mismatch"
+    refused([elsewhere, (REJECT, ("spam", a, app))], STEP_UP)
+    assert review_status(app) == "submitted" and grant_row(grant_id) == UNSPENT
 
 
 def test_an_application_is_not_created_already_rejected(mode):  # noqa: F811
@@ -297,6 +308,10 @@ def test_the_three_routes_name_exactly_what_to_approve_and_take_nothing_else(api
         # another administrator with the first one's approval
         r = second.request(method, url, json=body, headers={**h2, GRANT: grant})
         assert (r.status_code, r.json()["reason"]) == (403, "step_up_refused"), r.text
+        third = new_browser(api)  # the same administrator signed in once more
+        r = login(third, "dp-http" + DOMAIN)
+        r = third.request(method, url, json=body, headers={**csrf_headers(r), GRANT: grant})
+        assert (r.status_code, r.json()["reason"], r.json()["detail"]) == (403, "step_up_refused", "mismatch"), r.text
         r = b.request(method, url, json=body, headers={**h, GRANT: grant})
         assert r.status_code == 200, r.text
         r = b.request(method, url, json=body, headers={**h, GRANT: grant})  # decided, or already that name: no second effect

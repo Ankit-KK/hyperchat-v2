@@ -34,6 +34,7 @@ PRIVATE_COPIES = {
     "0042": 1,  # 0091: the activation block it extends
     "0050": 3,  # 0052: the exchange-rate writer with its finite-rate check
     "0051": 1,  # 0052's downgrade: the unconfirmed-signup guard as it was
+    "0062": 1,  # 9026: the agency rejection it gives a passkey
 }
 UNSHARED = importlib.util.spec_from_file_location  # Python's own, taken before conftest.py's fixture replaces it
 # Python's own report of every module body it executes, whoever loads it and however (it does not know load_once).
