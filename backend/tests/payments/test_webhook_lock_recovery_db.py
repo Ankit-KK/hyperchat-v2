@@ -683,13 +683,13 @@ def test_catching_up_days_of_listings_with_v1_and_unknown_refunds_alerts_nothing
             return conn.execute("SELECT reasons FROM public.payment_payout_gate() WHERE provider = 'razorpay'"
                                 ).fetchone()[0]
     try:
-        runs = 0
-        while "reconciler_gap" in gate():
-            assert runs < 6, "the watermark did not catch up a day per run"
+        assert "reconciler_gap" in gate()
+        for _ in range(3 + 2):  # three days behind, a day per run, and two to spare: never waits for the CI timeout
             for created in (2 * 86400 + 600, 86400 + 600, 600):  # the same refunds, created on each of those days
                 assert p.monitor(o, refunds=refunds, created=created)["reconciler_error"] is None
-            runs += 1
-        assert runs >= 1
+            if "reconciler_gap" not in gate():
+                break
+        assert "reconciler_gap" not in gate(), "the watermark did not catch up a day per run"
         refs = [r for _, r, _ in refunds]
         assert alerts_for(*refs, *(x.pid for x in v1 + strangers)) == [] and reasons(o) == []
         with fixture_db() as conn:
