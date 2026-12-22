@@ -237,8 +237,8 @@ async def test_one_link_used_without_end_takes_nothing_from_the_others():
     leaked, good = new(), new()
     store = Store(leaked, good)
     app = process(store)
-    got = await statuses(app, [leaked] * 500, ip=lambda n: f"10.0.0.{n % 250 + 1}")
-    assert 100 <= got.count(200) <= 200 and got.count(200) + got.count(429) == 500
+    got = await statuses(app, [leaked] * 800, ip=lambda n: f"10.0.0.{n % 250 + 1}")
+    assert g.AT_ONCE <= got.count(200) <= g.AT_ONCE + 200 and got.count(200) + got.count(429) == 800
     assert store.lookups == got.count(200)  # a refused one asked nothing
     assert int((await call(app, leaked)).headers.get("retry-after", 1)) == 1
     assert (await call(app, good)).status_code == 200
@@ -249,6 +249,7 @@ def test_the_limit_of_one_link_is_above_everything_its_sources_may_do_today():
     from app.realtime import auth
     each = (service.RATE_CLAIM, service.RATE_SESSION, service.RATE_OVERLAY, service.RATE_PICTURE, auth.RATE_CREDENTIAL)
     assert sum(limit / window for _, limit, window in each) <= g.PER_SECOND / 2
+    assert sum(limit for _, limit, _ in each) <= g.AT_ONCE  # each window may be used up at once
 
 
 async def test_after_a_restart_one_query_serves_every_source():

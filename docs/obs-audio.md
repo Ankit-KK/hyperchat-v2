@@ -182,7 +182,7 @@ Always on; there is no setting.
 |---|---|---|
 | 401 | no token, not 16 to 200 letters, digits, `_` or `-` (what the player accepts), or not found by a query that began after the request came | stops for good |
 | 429, `Retry-After: 5` | 20 wrong tokens from this address (then one every 10 s; IPv6 per /64), or 1,000 requests already waiting | tries again |
-| 429 | more than 10 requests a second (100 at once) with one usable link, whatever the address | tries again |
+| 429 | more than 10 requests a second (300 at once) with one usable link, whatever the address | tries again |
 | 503, `Retry-After: 5` | the links could not be read within 5 s | tries again |
 
 - A usable link never counts as a failure and is never refused because of its address or of other links. Only a link this process does not

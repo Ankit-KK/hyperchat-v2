@@ -28,7 +28,8 @@ log = logging.getLogger("hyperchat.obs")
 TOKEN = re.compile(r"[A-Za-z0-9_-]{16,200}\Z")
 MAX_KNOWN = 100_000  # links; about 12 MB (32-byte hashes in a set). A creator normally has one usable link
 FAILURES_PER_SECOND, FAILURES_AT_ONCE = 0.1, 20  # wrong tokens per address (IPv6 per /64)
-PER_SECOND, AT_ONCE = 10, 100  # requests with one usable link; all its limits in PostgreSQL together allow about 5/s
+PER_SECOND, AT_ONCE = 10, 300  # requests with one usable link: above all its limits in PostgreSQL together (270 at
+#                                once, 4.5/s), so those decide first and a normal source never meets this one
 PAUSE_SECONDS, MAX_PAUSE_SECONDS = 1.0, 2.0  # between two queries: 20 times the last one's duration, within these
 MAX_WAITING, WAIT_SECONDS, RETRY_SECONDS = 1000, 5.0, 5.0  # the wait is longer than the longest pause
 
