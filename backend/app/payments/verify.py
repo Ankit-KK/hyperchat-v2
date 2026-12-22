@@ -2932,7 +2932,7 @@ HEAD_DELTAS = {
               "ledger_held_pending_gated": "eda67229b88d59bf56545e7c4bffe9b4",
               "ledger_payout_figures": "5b0ab3e6395877a6f1220136d83752ac",  # from here on: replaced bodies
               "ledger_payout_shadow_build": "f7d335327104159e1311481c9fa125e3",
-              "ledger_fx_shares_settle": "dc0e4bf64ac88bd1cd3eec35897bcecb",
+              "ledger_fx_shares_settle": "ba9f0d98edd55734d3e00ead7700e2d9",
               "ledger_fx_account_holds": "c6cdf69e911acb5edb139a74baf480d8",
               "agency_commission_post": "f2aa601bbaf903b362a9cf47f34ca95a"},
         triggers={**{(t, f"{t}_{suffix}"): spec
