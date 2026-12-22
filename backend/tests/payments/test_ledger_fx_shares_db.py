@@ -618,6 +618,36 @@ def test_a_refund_settled_twice_is_refused_and_alerted_once(importer):  # noqa: 
     assert _refund_rows(did) == ([], []) and _alerts(did) == ["refused_refund_evidence"]
 
 
+@pytest.mark.parametrize("shown", ["processed", "failed"])
+def test_a_refund_with_contradictory_evidence_records_nothing(importer, shown):  # noqa: F811
+    """A stand-in for 0132's held reference, always rolled back: today a processed Razorpay refund contradicts nothing.
+    Whatever status the view shows for it, what was refunded is unknown."""
+    did, pid = _rzp_usd(_creator())
+    _settled_line(importer, pid, 891500)
+    assert _final(did) == "final"
+    refs: list = []
+    for total in (3000, 5000):
+        _refund(did, pid, total, refs, "USD")
+        assert _post(did) == "reversed"
+    for (ref, _), cost in zip(refs, (267000, 178000), strict=True):
+        _refund_line(importer, ref, pid, cost)
+    with fixture_db() as conn:
+        old = conn.execute("SELECT pg_get_viewdef('public.payment_integrity_current'::regclass)").fetchone()[0].rstrip(" ;")
+        columns = [c for c, in conn.execute("SELECT attname FROM pg_attribute WHERE attnum > 0 AND attrelid = "
+                                            "'public.payment_integrity_current'::regclass ORDER BY attnum")]
+        this = f"q.provider_ref = '{refs[0][0]}'"
+        new = {"conflicting": f"(q.conflicting OR {this})", "status": f"CASE WHEN {this} THEN '{shown}' ELSE q.status END"}
+        with conn.transaction():
+            conn.execute("CREATE OR REPLACE VIEW public.payment_integrity_current AS SELECT "
+                         + ", ".join(f"{new.get(c, 'q.' + c)} AS {c}" for c in columns) + f" FROM ({old}) q")
+            out = conn.execute(REFUND, (did,)).fetchone()[0]
+            count = conn.execute("SELECT count(*) FROM public.ledger_fx_refund_settlements WHERE donation_id = %s",
+                                 (did,)).fetchone()[0]
+            raise psycopg.Rollback
+    assert (out, count) == ("missing_evidence", 0)
+    assert _refunded(did) == "refund_recorded"  # the same evidence without the contradiction
+
+
 def test_the_checker_names_a_refund_whose_real_cost_is_missing(importer):  # noqa: F811
     did, pid = _rzp_usd(_creator())
     _settled_line(importer, pid, 891500)

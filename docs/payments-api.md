@@ -755,7 +755,8 @@ Shadow only: nothing here pays or settles (P-8).
   - *What a refund really cost (owner Q-133):* `ledger_fx_refund_settle(donation)` compares the reversed share of the
     final gross with the settled INR lines of the donation's refunds (matched by refund id) and books the difference as
     HyperChat's own `fx_refund_difference` (component `fx`; negative: the refund cost more). It is in no share. Without a
-    settled line for every processed refund it answers `missing_evidence` and records nothing; the ledger check names
+    settled line for every processed refund, or while the evidence of one is contradictory (`conflicting`), it answers
+    `missing_evidence` and records nothing; the ledger check names
     such donations under `refund_cost_missing`. Missing is never zero.
   - *Commission (owner Q-134):* the donation's recorded rate on the final gross, both ways, never above the platform share
     or `agency_commission_policy.ceiling_bp`. Without a recorded ceiling a donation with a commission does not become final (`no_ceiling`), and no
