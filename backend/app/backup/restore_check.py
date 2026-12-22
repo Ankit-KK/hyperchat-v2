@@ -64,7 +64,7 @@ OTHER_OWNER = ("public.admin_closed_history(timestamp with time zone,timestamp w
 # never from the database being checked. An object the file does not know, or a set newer than PROTECTED_THROUGH, fails
 # the check (unknown_objects); a listed object absent from an older set is simply not there.
 PROTECTED_OBJECTS = Path(__file__).with_name("protected_objects.json")
-PROTECTED_THROUGH = "0120"
+PROTECTED_THROUGH = "0121"
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
 # Migration 0118 (Q-16): the columns of the sign-in tables each runtime role but hyperchat_auth may use. The file above
 # holds table privileges only, so a restored grant on password_hash alone would pass without this.
@@ -438,7 +438,7 @@ def main(argv: list[str] | None = None) -> int:
     result["live_operation_blockers"] = (
         ([] if structural else ["not_structurally_valid"])
         + ([] if verdict in ("consistent", "not_applicable") else [f"kyc_witness_{verdict}"])
-        + ["sessions_revoke_required"]
+        + ["sessions_revoke_required", "obs_links_revoke_required"]  # python -m app.backup.obs_links
         + authority_blockers(result.get("invariants", {}).get("stepup_enforcement"), args.expect_stepup,
                              result.get("invariants", {}).get("auto_activation"))
         # 0116: transcription records made after the backup are missing, whatever the set's revision

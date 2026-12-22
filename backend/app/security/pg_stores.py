@@ -49,6 +49,7 @@ class PostgresObsTokenStore:
                 FROM public.streamers s
                 WHERE t.token_hash = %s AND s.id = t.streamer_id AND t.is_active IS TRUE
                   AND (t.revoked_at IS NULL OR t.revoked_at > now()) AND (t.expires_at IS NULL OR t.expires_at > now())
+                  AND t.home = public.obs_link_home()  -- never a link from a restored backup (migration 0121)
                 RETURNING t.streamer_id::text, s.streamer_slug, s.streamer_name
             """, (token_hash,))
             row = await cur.fetchone()
@@ -57,7 +58,8 @@ class PostgresObsTokenStore:
     async def channel_scope(self, token_hash: str, streamer_id: str) -> list[str] | None:
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("SELECT pusher_channel_scope FROM public.obs_tokens WHERE token_hash = %s "
-                              "AND streamer_id = %s AND is_active IS TRUE AND (revoked_at IS NULL OR revoked_at > now())",
+                              "AND streamer_id = %s AND is_active IS TRUE AND (revoked_at IS NULL OR revoked_at > now()) "
+                              "AND home = public.obs_link_home()",
                               (token_hash, streamer_id))
             row = await cur.fetchone()
         scope = row["pusher_channel_scope"] if row else None

@@ -80,7 +80,8 @@ SEEDED_TABLES = ("alembic_version", "kyc_enforcement", "stepup_enforcement", "pa
                  "legal_document_kinds",  # 0091: the document kinds (never a document or an acceptance)
                  "ledger_settlement_policy",  # 0094: the grace-days singleton row
                  "email_delivery_state",  # 0112: the start time row (a stored email itself makes a target used)
-                 "admin_account_events")  # 0114: its start row (and what the admins of a fresh target did)
+                 "admin_account_events",  # 0114: its start row (and what the admins of a fresh target did)
+                 "obs_link_restore_checks")  # 0121: the verified row of the database the upgrade ran in
 # Tables a migration seeds with fixed content: a fresh target holds exactly these rows, and a changed or extra row
 # means the target is in use. (table, compared columns, the seeded rows)
 EXACT_SEEDS = (
