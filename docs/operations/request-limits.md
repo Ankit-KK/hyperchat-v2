@@ -34,6 +34,28 @@ always on (`docs/obs-audio.md`, "Invalid tokens").
 sign-out, a deactivation or a revocation counts everywhere with the next request. Because the last use is written at
 most every 5 minutes, an idle session can end up to 5 minutes early (administrators: 1 minute), never late.
 
+### OBS links and wrong OBS tokens
+
+`app/obs/gate.py` counts in each API process, always on. The units run 2 processes; a deployment runs the old and the new
+ones side by side for a moment (4). What all of them allow **together**:
+
+| Limit | 1 process | 2 processes (normal) | 4 processes (during a deployment) |
+|---|---|---|---|
+| one usable link, at once | 300 | 600 | 1200 |
+| one usable link, a second | 10 | 20 | 40 |
+| wrong tokens of one address, at once | 20 | 40 | 80 |
+| wrong tokens of one address, a minute | 6 | 12 | 24 |
+
+- **The limits per link in PostgreSQL are shared by all processes and come first for a normal source:** 120 claims, 60
+  overlay reads, 30 sessions, 30 channel sign-ins and 30 pictures a minute, 270 at once. The gate's limit only stops a
+  link that is used far beyond them.
+- Wrong tokens that arrive together and wait for the same query all get their 401, also beyond the 20: at most 1,000 per
+  process.
+- The list of links is read at most once a second per process, only while unknown tokens come.
+- A revoked link is refused by every process at its next request: PostgreSQL checks each one.
+- Values approved by the owner on 2026-12-22 (10 a second, 300 at once, per process). A change of the number of processes
+  changes the totals: `backend/tests/security/test_obs_gate_limits.py` compares this table with the code and the units.
+
 ### Known limit: a creator the process does not know yet
 
 A process counts a real creator as a stranger after its own start, after a new sign-in, and after 10 minutes without a

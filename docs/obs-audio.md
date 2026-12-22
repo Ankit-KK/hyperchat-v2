@@ -187,9 +187,24 @@ Always on; there is no setting.
 
 - A usable link never counts as a failure and is never refused because of its address or of other links. Only a link this process does not
   know yet can get a 429 during an attack; its next try passes.
+- These limits count per API process. Two processes together: 600 at once and 20 a second for one link, 40 wrong tokens
+  per address (`docs/operations/request-limits.md`, "OBS links and wrong OBS tokens"). The limits per link in PostgreSQL
+  are shared by all processes and decide first for a normal source.
+- **A usable link never gets a 401 from the gate.** The 429s it can get, and when it recovers by itself:
+
+  | When | How long |
+  |---|---|
+  | more requests than its limits in PostgreSQL allow (as before) | the next minute; the player claims again after 30 s |
+  | a link this process does not know yet, behind an address that used up its wrong tokens | the list is read within about 2 s, so the next try passes |
+  | more than 1,000 requests waiting at once, at most for a moment after a restart | the same |
+
+  The next try: the player and the overlays read their session again after 30 s. An overlay's channel sign-in is tried
+  again after 5, 10, 30, then every 60 s. The player does not repeat a refused sign-in until Pusher's connection drops;
+  until then it claims every 30 s, so alerts play up to 30 s late. An overlay's settings are read again at its next
+  subscription; a refused picture leaves that alert with its text.
 - Refusals are the security event `obs_request_refused` with the reason, limited as in `app/security/refusals.py`, and
   write no access line. The other refusals of these routes (`request_rejected`) are limited too.
-- Tests: `backend/tests/security/test_obs_gate.py`, `test_obs_gate_db.py`. nginx has no limit for these paths yet.
+- Tests: `backend/tests/security/test_obs_gate.py`, `test_obs_gate_limits.py`, `test_obs_gate_db.py`. nginx has no limit for these paths yet.
 
 ## Player
 
