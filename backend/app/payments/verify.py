@@ -2873,7 +2873,7 @@ HEAD_DELTAS = {
                        "o_supersedes_id bigint, o_current boolean, o_recorded_at timestamp with time zone, "
                        "o_payouts jsonb, o_deductions jsonb, o_retentions jsonb, o_documents jsonb)",
                        "sql", _SPT_ONLY, "s")},
-        pins={"ledger_settlement_import": "ef1e6062260ae200cb9f5e3a478a65f9",  # md5(prosrc)
+        pins={"ledger_settlement_import": "9846dbdc0510595e3031ec66d5dc3dd1",  # md5(prosrc)
               "ledger_settlement_receipt_record": "249d87480aa343dc177355abe7cfb294",
               "ledger_settlement_receipts_list": "1821b8864e594e8f1fe144777f8d3337",
               "ledger_settlement_owner_grant": "cacb8873ea9c899cf79b405adaa7f8aa",

@@ -7,7 +7,9 @@ Revises: 0122
 SHADOW EVIDENCE ONLY, as 0094: nothing here moves money, posts to the ledger or changes a payout figure.
 
 * ledger_settlement_import (0094): the passkey must be the recorded owner's (0090's approver; until now any
-  administrator's), and it now also names the amount unit: 100 rupees and 100 paise are the same file.
+  administrator's), and it now also names the amount unit: 100 rupees and 100 paise are the same file. A file never
+  replaces a line state the provider's API reported (SR-A3-6: an older file could lift a hold): it does not say when it
+  was exported, so it counts as older.
 * ledger_settlement_receipt_record: until now a psql entry without a passkey. The same checks, now a definer for the API
   that takes the documents' SHA-256s and needs the owner's passkey on every value it stores. A new amount needs its bank
   reference and at least one document. A reference is unique whatever its case: once over bank_credit and
@@ -181,9 +183,20 @@ OWNER_GRANT_SQL = f"""
 """
 
 
+# SR-A3-6: a file does not say when it was exported, so it counts as older than anything the provider's API reported
+FILE_IS_OLDER = """
+          AND NOT EXISTS (SELECT 1 FROM public.ledger_settlement_line_states t
+                          JOIN public.ledger_settlement_batches b ON b.id = t.batch_id
+                          WHERE t.line_id = l.id AND b.source <> 'file')"""
+
+
 def _import_sql() -> str:
-    """0094's body with the owner's grant in place of any administrator's; nothing else changes."""
+    """0094's body with two changes: the owner's grant in place of any administrator's, and a line state the API
+    reported is never replaced from a file."""
     sql = _RECORDS.IMPORT_SQL
+    state = "\n          AND NOT EXISTS (SELECT 1 FROM (SELECT t.settled, t.on_hold,"
+    assert sql.count(state) == 1
+    sql = sql.replace(state, FILE_IS_OLDER + state)
     start, end = "        -- a grant is required whatever", "        SELECT min((x.e ->> 'occurred_at')"
     assert sql.count(start) == sql.count(end) == 1 and sql.count("CREATE FUNCTION ") == 1
     block = f"""        SELECT a.o_result, a.o_grant, a.o_actor INTO v_check, v_grant, v_actor

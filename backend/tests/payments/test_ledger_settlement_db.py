@@ -61,7 +61,7 @@ REFUSED = psycopg.errors.InsufficientPrivilege
 def _clean():
     yield
     with fixture_db() as conn, conn.transaction():  # TEST-ONLY evidence goes after each test
-        for t in DELETE_ORDER:
+        for t in ("ledger_settlement_discrepancies", "ledger_settlement_sync_runs", *DELETE_ORDER):
             conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER {t}_append_only")
             conn.execute(f"DELETE FROM public.{t}")
             conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER {t}_append_only")
@@ -495,6 +495,62 @@ def test_the_passkey_names_the_amount_unit_of_the_file(importer):
     with pytest.raises(REFUSED):
         importer([_line(_ref("pay_"), pid, 10000)], unit="major", signed_unit="minor")
     assert _counts() == (0, 0, 0, 0)
+
+
+def _sync(row: dict) -> str:
+    """The provider's API reports this one line now (0099's functions, as the sync's own role)."""
+    with db("hyperchat_settle") as conn:
+        with fixture_db() as owner, owner.transaction():  # the next pass is due at once
+            owner.execute("ALTER TABLE public.ledger_settlement_sync_runs DISABLE TRIGGER USER")
+            owner.execute("DELETE FROM public.ledger_settlement_sync_runs")
+            owner.execute("ALTER TABLE public.ledger_settlement_sync_runs ENABLE TRIGGER USER")
+        run = conn.execute("SELECT public.ledger_settlement_sync_start('razorpay', 1, 7, 3)").fetchone()[0]["run_id"]
+        return conn.execute("SELECT public.ledger_settlement_sync_apply(%s, %s, 'processed', %s, 'INR', %s, %s)",
+                            (run, row["settlement_ref"], row["utr"], row["net_minor"], Jsonb([row]))
+                            ).fetchone()[0]["result"]
+
+
+def _state(line: str) -> tuple:
+    """The line's newest state: (settled, on hold, the source that reported it)."""
+    with fixture_db() as conn:
+        return conn.execute("SELECT t.settled, t.on_hold, b.source FROM public.ledger_settlement_line_states t "
+                            "JOIN public.ledger_settlement_lines l ON l.id = t.line_id "
+                            "JOIN public.ledger_settlement_batches b ON b.id = t.batch_id "
+                            "WHERE l.line_ref = %s ORDER BY t.id DESC LIMIT 1", (line,)).fetchone()
+
+
+@pytest.mark.parametrize("protected", [False, True])
+def test_a_file_never_lifts_a_hold_the_providers_api_reported(importer, protected):
+    """SR-A3-6. `protected=False` is the control: the import without 9018's condition does lift the hold."""
+    _, pid = _inr_donation(_creator())
+    ref = _ref("pay_")
+    held = _line(ref, pid, 10000, on_hold=True)
+    assert _sync(held) == "applied" and _state(ref) == (True, True, "razorpay_api")
+    signature = "public.ledger_settlement_import(text, text, text, bigint, text, text, jsonb)"
+    with fixture_db() as conn:
+        shipped = conn.execute("SELECT pg_get_functiondef(%s::regprocedure)", (signature,)).fetchone()[0]
+        assert shipped.count("b.source <> 'file'") == 1
+        if not protected:
+            conn.execute(shipped.replace("b.source <> 'file'", "false"))
+    try:
+        assert importer([{**held, "on_hold": False}])[0]["result"] == "imported"  # exported before the hold was set
+    finally:
+        with fixture_db() as conn:
+            conn.execute(shipped)
+    if not protected:
+        assert _state(ref) == (True, False, "file")  # the defect
+        return
+    assert _state(ref) == (True, True, "razorpay_api") and _matches(ref)[-1][0] == "pending"
+    assert _sync({**held, "on_hold": False}) == "applied"  # only the provider lifts it
+    assert _state(ref) == (True, False, "razorpay_api")
+
+
+def test_a_file_still_updates_a_line_only_files_have_reported(importer):
+    _, pid = _inr_donation(_creator())
+    ref = _ref("pay_")
+    held = _line(ref, pid, 10000, on_hold=True)
+    assert importer([held])[0]["result"] == importer([{**held, "on_hold": False}])[0]["result"] == "imported"
+    assert _state(ref) == (True, False, "file")
 
 
 # ── dry run, batch list ────────────────────────────────────────────────────────────────────────────────────────────

@@ -132,7 +132,9 @@ report as the request body (at most 10 MB and 50,000 rows). Admin session, CSRF 
   is accepted **whole or not at all**: any bad row, unknown type or category, missing column, duplicate line, two UTRs for one
   settlement, or a line whose immutable facts disagree with the stored line refuses it, writes nothing and spends no grant.
   The same SHA-256 answers `already_imported` without spending a grant. An identical overlap with an earlier file adds no
-  second line; a changed settled/available state is **appended**, never a conflict.
+  second line; a changed settled/available state is **appended**, never a conflict. **Exception (0124, SR-A3-6):** once the
+  provider's API has reported a line's state, no file changes it. A file does not say when it was exported, so it counts as
+  older; in particular it never lifts a hold. Only a later API read does.
 - Errors name a row number and a column, never a cell value (the reports can hold donor-identifying fields).
 - `GET .../batches` lists the stored SHA-256s (newest 1000) for the custody comparison below.
 
