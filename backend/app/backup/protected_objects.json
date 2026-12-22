@@ -1034,6 +1034,14 @@
    "from": "0001",
    "roles": []
   },
+  "public.ledger_fx_line_usable(bigint)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_fx_rate_state(bigint,bigint)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.ledger_fx_refund_settle(uuid)": {
    "from": "0001",
    "roles": []
@@ -1043,6 +1051,10 @@
    "roles": []
   },
   "public.ledger_fx_settle_pending(integer)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_fx_settlement_usable(bigint)": {
    "from": "0001",
    "roles": []
   },
@@ -1203,7 +1215,7 @@
     "hyperchat_readonly"
    ]
   },
-  "public.ledger_set_fx_shares(boolean,text,text,text)": {
+  "public.ledger_set_fx_shares(boolean,integer,text,text,text)": {
    "from": "0001",
    "roles": []
   },
@@ -1218,6 +1230,10 @@
    ]
   },
   "public.ledger_settlement_classify(text,text,text,text,bigint,boolean)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_settlement_confirmed(bigint)": {
    "from": "0001",
    "roles": []
   },
