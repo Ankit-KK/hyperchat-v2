@@ -5,6 +5,7 @@ with real grants, as an API that lies would; the last ones go through the route.
 
 import hashlib
 import json
+import threading
 
 import psycopg
 import pytest
@@ -41,8 +42,12 @@ def approval(fields: dict, code: str, evidence: dict = EVIDENCE, reason: str | N
     return verification_params(VerificationIn(action="verify", fields=fields, evidence=evidence, reason=reason), code)
 
 
-def revocation(evidence: dict = EVIDENCE, reason: str = REASON) -> dict:
-    return verification_params(VerificationIn(action="revoke", evidence=evidence, reason=reason), None)
+def revocation(agency: str, evidence: dict = EVIDENCE, reason: str = REASON) -> dict:
+    """The approval of a revocation of the agency's newest verification, as an administrator sees it now."""
+    with fixture_db() as conn:
+        current = conn.execute("SELECT id::text FROM public.agency_payee_verifications WHERE agency_id = %s "
+                               "ORDER BY verified_at DESC, id DESC LIMIT 1", (agency,)).fetchone()[0]
+    return verification_params(VerificationIn(action="revoke", evidence=evidence, reason=reason), None, current)
 
 
 @pytest.fixture
@@ -155,7 +160,7 @@ def test_a_revocation_is_approved_for_exactly_its_reason_and_evidence_once(mode,
     agency, other = agencies
     _verified(mode, agency, "payee-rev-v1")
     _verified(mode, other, "payee-rev-v2")
-    g, spend = approved(mode, "payee-rev", ACTION, f"agency:{agency}", revocation())
+    g, spend = approved(mode, "payee-rev", ACTION, f"agency:{agency}", revocation(agency))
     actor, someone = spend[1], make_user("payee-rev-someone" + DOMAIN, role="admin")
     verified = rows(agency)
     for change in (dict(reason="another reason"), dict(evidence={**EVIDENCE, "documents": ["other.pdf"]}),
@@ -171,6 +176,57 @@ def test_a_revocation_is_approved_for_exactly_its_reason_and_evidence_once(mode,
     assert rows(agency) == [*verified, ("revoked", actor)] and spent(g)
     with db() as conn:
         assert conn.execute(CONSUME, spend).fetchone()[0] == "consumed"  # a replay
+
+
+def test_a_revocation_never_ends_a_verification_recorded_after_its_approval(mode, agencies):  # noqa: F811
+    agency = agencies[0]
+    _verified(mode, agency, "payee-seen")
+    g, spend = approved(mode, "payee-seen-r", ACTION, f"agency:{agency}", revocation(agency))
+    _verified(mode, agency, "payee-unseen")  # another administrator recorded a new one
+    with pytest.raises(REFUSED, match="step-up"):
+        call(spend, agency, spend[1], action="revoke", fields={})
+    assert [a for a, _ in rows(agency)] == ["verified", "verified"] and not spent(g)
+    _, spend = approved(mode, "payee-seen-r2", ACTION, f"agency:{agency}", revocation(agency))
+    assert call(spend, agency, spend[1], action="revoke", fields={}) == "revoked"
+    _verified(mode, agency, "payee-again")  # nor does the old approval end a later one
+    with pytest.raises(REFUSED, match="step-up"):
+        call((g["grant_id"], *approved_as(g)), agency, approved_as(g)[0], action="revoke", fields={})
+    assert [a for a, _ in rows(agency)] == ["verified", "verified", "revoked", "verified"]
+
+
+def approved_as(g: dict) -> tuple:
+    """The stepup_consume arguments of a grant that is still unspent."""
+    with fixture_db() as conn:
+        return conn.execute("SELECT user_id::text, session_id::text, action, target, params_hash FROM "
+                            "public.stepup_grants WHERE id = %s", (g["grant_id"],)).fetchone()
+
+
+def test_a_revocation_waiting_for_a_new_verification_is_refused(verifier, agencies):  # noqa: F811
+    """The race: the new verification is being recorded, and holds the agency's locks, when the revocation starts."""
+    set_enforcement("draft")
+    agency, result = agencies[0], {}
+    _verified(verifier, agency, "payee-race-v1")
+    g, spend = approved(verifier, "payee-race-r", ACTION, f"agency:{agency}", revocation(agency))
+    _, new = approved(verifier, "payee-race-v2", ACTION, f"agency:{agency}", approval(FIELDS, "XP"))
+    done = threading.Event()
+
+    def revoke():
+        try:
+            result["value"] = call(spend, agency, spend[1], action="revoke", fields={})
+        except REFUSED as exc:
+            result["refused"] = str(exc)
+        done.set()
+
+    worker = threading.Thread(target=revoke)
+    with db() as conn, conn.transaction():
+        assert conn.execute(CONSUME, new).fetchone()[0] == "ok"
+        assert conn.execute(RECORD, (agency, new[1], "verify", Jsonb(FIELDS), Jsonb(EVIDENCE), REASON)
+                            ).fetchone()[0] == "verified"
+        worker.start()
+        assert not done.wait(1.5), "the revocation did not wait"
+    worker.join(10)
+    assert "step-up" in result.get("refused", ""), result
+    assert [a for a, _ in rows(agency)] == ["verified", "verified"] and not spent(g)
 
 
 UNUSUAL = [
@@ -220,7 +276,7 @@ def test_without_a_passkey_draft_records_nothing_even_when_the_caller_commits(ve
     assert call(spend, agency, spend[1]) == "verified"
     assert call(None, agency, actor, action="revoke", fields={}) == "step_up_required"
     assert rows(agency) == [("verified", spend[1])]
-    _, spend = approved(verifier, "payee-draft-rev", ACTION, f"agency:{agency}", revocation())
+    _, spend = approved(verifier, "payee-draft-rev", ACTION, f"agency:{agency}", revocation(agency))
     assert call(spend, agency, spend[1], action="revoke", fields={}) == "revoked"
     assert [a for a, _ in rows(agency)] == ["verified", "revoked"]
 
@@ -277,7 +333,7 @@ def _payee_a_then_b(a, h, agency: str, uid: str, approve) -> None:
     r = a.post(url, headers=h, json={**end, "reason": "  "})
     assert (r.status_code, r.json()["code"]) == (400, "reason_required"), r.text
     r = a.post(url, headers=h, json=end)
-    assert r.status_code == 403 and r.json()["step_up"]["params"] == revocation(reason="account closed"), r.text
+    assert r.status_code == 403 and r.json()["step_up"]["params"] == revocation(agency, reason="account closed"), r.text
     g = approve(r.json()["step_up"])
     assert send({**end, "reason": "something else"}).status_code == 403 and not spent(g)
     r = send(end)

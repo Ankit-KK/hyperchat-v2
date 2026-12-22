@@ -30,18 +30,25 @@ export function AgencyVerification({ agency, ctx, guard }: { agency: Agency; ctx
   const [problem, setProblem] = useState<string | null>(null);
   const read = data.data;
 
+  const newest = read?.events[0];
+
   function submit(action: "verify" | "revoke") {
     const built = verificationBody({ action, fields, evidence, reason });
     setProblem(built.ok ? null : built.text);
     if (!built.ok) return;
     void run(
       async () => {
-        const params = await verificationApproval(built.body);
+        const params = await verificationApproval(built.body, newest?.id ?? null);
         return guard(
           { action: "agency.verification.record", target: `agency:${agency.id}`, params },
           params,
           (g) => partners.recordVerification(agency.id, built.body, g),
-          { who: `the agency "${agency.name}"`, always: true },
+          {
+            who:
+              `the agency "${agency.name}"` +
+              (action === "revoke" && newest ? ` recorded as: ${eventLine(newest)}` : ""),
+            always: true,
+          },
         );
       },
       () => (action === "verify" ? "Verification recorded." : "Verification revoked."),

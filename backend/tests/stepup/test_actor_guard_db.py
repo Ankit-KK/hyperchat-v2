@@ -235,7 +235,7 @@ def test_a_grant_of_one_administrator_never_records_another(portal, store, ident
     verification = "SELECT * FROM public.agency_verification_record(%s, %s, %s, %s, %s, 'x')"
     for action, fields in (("verify", FIELDS), ("revoke", {})):
         check("agency.verification.record", f"agency:{agency}",
-              approval(FIELDS, "XY", EVIDENCE, "x") if action == "verify" else revocation(EVIDENCE, "x"), verification,
+              approval(FIELDS, "XY", EVIDENCE, "x") if action == "verify" else revocation(agency, EVIDENCE, "x"), verification,
               lambda who, a=action, f=fields: (agency, who, a, Jsonb(f), Jsonb(EVIDENCE)), "agency_payee_verifications")
     check("agency.suspend", f"agency:{agency}", {"cause": "admin_decision"},
           "SELECT public.agency_suspend(%s, %s, 'admin_decision', 'x')", lambda who: (agency, who),

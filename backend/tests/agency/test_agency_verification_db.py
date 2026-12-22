@@ -191,7 +191,7 @@ APPROVE = "SELECT o_result FROM public.agency_invoice_decide(%s, %s, 'approve', 
 def _passkey(agency_id: str, actor: str):
     from tests.agency.test_payee_approval_binding_db import revocation
     return lambda conn: present(conn, actor, "agency.verification.record", f"agency:{agency_id}",
-                                revocation({"case": "race"}, "race test"))
+                                revocation(agency_id, {"case": "race"}, "race test"))
 
 
 def test_a_revocation_and_an_approval_never_interleave(portal, store):  # noqa: F811

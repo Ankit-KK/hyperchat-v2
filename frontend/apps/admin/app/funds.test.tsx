@@ -489,11 +489,14 @@ describe("agency verification", () => {
     routes["POST /api/v1/admin/agencies/g1/verification"] = wants({
       action: "revoke",
       reason: "Account closed",
+      verification_id: "e1",
       evidence_sha256: "985a0e7d0e1e62408f82e80ae57e853809eb0e2f020dc40321624935b06b60d6",
     });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Revoke the verification…" })));
     expect(
-      await screen.findByText(/invoices stops at once. Reason: Account closed. The approval covers exactly/),
+      await screen.findByText(
+        /account ending 6789.*invoices stops at once. Reason: Account closed. The approval covers exactly this verification \(e1\)/,
+      ),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeTruthy(); // in draft too
     expect(posts()[0]).toMatchObject({
@@ -501,9 +504,24 @@ describe("agency verification", () => {
     });
   });
 
-  it("never offers the passkey for a revocation with another reason", async () => {
-    routes["GET /api/v1/admin/agencies/g1/verification"] = () => answer(verification({ verified: true }));
-    routes["POST /api/v1/admin/agencies/g1/verification"] = wants({ action: "revoke", reason: "Other" });
+  it.each([
+    ["with another reason", { reason: "Other" }],
+    ["of a verification this page does not show", { verification_id: "e2" }],
+  ])("never offers the passkey for a revocation %s", async (_, change) => {
+    routes["GET /api/v1/admin/agencies/g1/verification"] = () =>
+      answer(
+        verification({
+          verified: true,
+          events: [{ id: "e1", action: "verified", verified_at: "2026-12-05T10:00:00Z" }],
+        }),
+      );
+    routes["POST /api/v1/admin/agencies/g1/verification"] = wants({
+      action: "revoke",
+      reason: "Account closed",
+      verification_id: "e1",
+      evidence_sha256: "985a0e7d0e1e62408f82e80ae57e853809eb0e2f020dc40321624935b06b60d6",
+      ...change,
+    });
     await open();
     await screen.findByRole("button", { name: "Revoke the verification…" });
     type("Reason (required to revoke)", "Account closed");

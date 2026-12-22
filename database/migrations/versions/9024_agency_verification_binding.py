@@ -12,7 +12,8 @@ let another be recorded; and while step-up is in draft no approval was needed at
      the agency's country, the ten payee fields and the reason as stored (NULL where absent), and evidence_sha256, the
      SHA-256 of the evidence's canonical JSON (stepup_params_hash). Any other value, agency or administrator is refused.
      The evidence itself is not a parameter: the signed text is kept in stepup_challenges, and the API may not read
-     evidence (0104). 'revoke' is approved the same way for {action, reason, evidence_sha256}.
+     evidence (0104). 'revoke' is approved the same way for {action, reason, evidence_sha256} and verification_id: the
+     verification it ends, read under the locks. If another one was recorded since, the approval no longer matches.
   2. Both need a grant in every enforcement state: without one the answer is 'step_up_required' and nothing is left
      written, even if the caller commits. Earlier refusals keep their order and need no grant.
   0117's guard on verified_by refuses a recorded administrator who is not the one who gave the passkey, and
@@ -51,13 +52,17 @@ _REVOKE = f"""            PERFORM public.stepup_authorize('{_M.VERIFY_ACTION}', 
 _PARAMS = ",\n                   ".join(f"'{f}', r.{f}" for f in ("country_code", *_M.FIELDS, "reason"))
 
 OLD_RECORD_SQL = _once(_M.RECORD_SQL, "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
-RECORD_SQL = _once(OLD_RECORD_SQL, "new_id uuid;", "r public.agency_payee_verifications%ROWTYPE;")
-RECORD_SQL = _once(RECORD_SQL, _REVOKE, f"""            BEGIN
+RECORD_SQL = _once(OLD_RECORD_SQL, "new_id uuid;",
+                   "r public.agency_payee_verifications%ROWTYPE; current_id uuid;")
+RECORD_SQL = _once(RECORD_SQL, _REVOKE, f"""            -- agency_verified's own choice: the newest event, which the check above found to be a verification
+            SELECT x.id INTO current_id FROM public.agency_payee_verifications x
+            WHERE x.agency_id = g.id ORDER BY x.verified_at DESC, x.id DESC LIMIT 1;
+            BEGIN
                 INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by, action, reason)
                 VALUES (g.id, p_evidence, p_actor, 'revoked', reason) RETURNING * INTO r;
                 IF public.stepup_authorize('{_M.VERIFY_ACTION}', 'agency:' || g.id, jsonb_build_object('action', p_action,
-                       'reason', r.reason, 'evidence_sha256', public.stepup_params_hash(r.evidence)),
-                       'agency_payee_verifications.record') IS NULL THEN
+                       'reason', r.reason, 'evidence_sha256', public.stepup_params_hash(r.evidence),
+                       'verification_id', current_id), 'agency_payee_verifications.record') IS NULL THEN
                     RAISE EXCEPTION 'a revocation needs its own passkey approval' USING ERRCODE = '{NO_GRANT}';
                 END IF;
             EXCEPTION WHEN SQLSTATE '{NO_GRANT}' THEN

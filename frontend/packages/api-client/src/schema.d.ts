@@ -293,7 +293,7 @@ export interface paths {
          * Record Agency Verification
          * @description verify | revoke (step-up agency.verification.record on agency:{id}, required even while enforcement is draft).
          *     A verification is approved for exactly its payee fields, country, reason and evidence (9024), a revocation for its
-         *     reason and evidence. The newest event decides: a revocation immediately blocks invoice approval and payment.
+         *     reason, evidence and the verification it ends. The newest event decides: a revocation immediately blocks invoice approval and payment.
          */
         post: operations["record_agency_verification_api_v1_admin_agencies__agency_id__verification_post"];
         delete?: never;

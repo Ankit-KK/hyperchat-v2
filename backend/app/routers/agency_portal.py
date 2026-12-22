@@ -493,14 +493,15 @@ PAYEE_FIELDS = ("legal_name", "organization_type", "registration_id", "tax_id_ty
 _EXACT_FIELDS = {"tax_id_type", "payout_method", "account_last4", "bank_code"}
 
 
-def verification_params(body: VerificationIn, country_code: str | None) -> dict:
+def verification_params(body: VerificationIn, country_code: str | None, current_id: str | None = None) -> dict:
     """What the passkey approves, as agency_verification_record reads it back from the row it stores (9024): every
-    payee field, the country, the reason and the evidence's SHA-256. A revocation stores only the last two."""
+    payee field, the country, the reason and the evidence's SHA-256. A revocation stores only the last two
+    and also names the verification it ends (`current_id`: the agency's newest event)."""
     stored = {"action": body.action, "reason": (body.reason or "").strip(" ") or None,
               "evidence_sha256": sha256_hex(canonical_json(body.evidence, max_string=4096))}
     if body.action == "revoke":
         canonical_json(stored)
-        return stored
+        return {**stored, "verification_id": current_id}
     if set(body.fields) - set(PAYEE_FIELDS):
         raise CanonicalError("unknown field")
     fields = {k: v if v is None or k in _EXACT_FIELDS else v.strip(" ")
@@ -552,10 +553,12 @@ async def record_agency_verification(agency_id: str, body: VerificationIn, reque
                                      stepup: StepUp = Depends(step_up("agency.verification.record"))) -> dict:
     """verify | revoke (step-up agency.verification.record on agency:{id}, required even while enforcement is draft).
     A verification is approved for exactly its payee fields, country, reason and evidence (9024), a revocation for its
-    reason and evidence. The newest event decides: a revocation immediately blocks invoice approval and payment."""
+    reason, evidence and the verification it ends. The newest event decides: a revocation immediately blocks invoice approval and payment."""
     agency_id = _agency_id(agency_id)
     async with request.app.state.db.connection() as conn, conn.cursor() as cur:
-        await cur.execute("SELECT country_code FROM public.agencies WHERE id = %s", (agency_id,))
+        await cur.execute("SELECT g.country_code, (SELECT v.id::text FROM public.agency_payee_verifications v WHERE "
+                          "v.agency_id = g.id ORDER BY v.verified_at DESC, v.id DESC LIMIT 1) "
+                          "FROM public.agencies g WHERE g.id = %s", (agency_id,))
         agency = await cur.fetchone()
     if agency is None:
         raise AuthError(404, "Agency not found", "not_found", "not_found")
@@ -564,7 +567,7 @@ async def record_agency_verification(agency_id: str, body: VerificationIn, reque
         status, message = _VERIFICATION_REFUSALS["reason_required"]
         raise AuthError(status, message, "reason_required", "reason_required")
     try:
-        params = verification_params(body, agency[0])
+        params = verification_params(body, *agency)
     except CanonicalError:
         status, message = _VERIFICATION_REFUSALS["bad_request"]
         raise AuthError(status, message, "bad_request", "bad_request") from None

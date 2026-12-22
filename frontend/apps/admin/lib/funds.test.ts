@@ -90,7 +90,7 @@ describe("what the passkey of a verification covers", () => {
       reason: "",
     });
     if (!built.ok) throw new Error(built.text);
-    expect((await verificationApproval(built.body)).evidence_sha256).toBe(
+    expect((await verificationApproval(built.body, null)).evidence_sha256).toBe(
       "a3fcb9a3b1348b09f7437ab46a7bf04258b22330eb6680d7a1a9a6ea228c899a",
     );
   });
