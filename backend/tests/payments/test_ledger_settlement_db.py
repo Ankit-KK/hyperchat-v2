@@ -26,6 +26,7 @@ CORE = ("ledger_settlement_matches", "ledger_settlement_lines", "ledger_settleme
 DELETE_ORDER = ("ledger_settlement_reconciliations", "ledger_settlement_receipts", "ledger_settlement_matches",
                 "ledger_settlement_line_states", "ledger_settlement_lines", "ledger_settlement_states",
                 "ledger_settlements", "ledger_settlement_batches")
+SYNCED = ("ledger_settlement_discrepancies", "ledger_settlement_sync_runs")
 TABLES = DELETE_ORDER + ("ledger_settlement_policy",)
 APP_FUNCTIONS = {"public.ledger_settlement_import(text, text, text, bigint, text, text, jsonb)",
                  "public.ledger_settlement_preview(uuid, text, text, jsonb)",
@@ -47,7 +48,7 @@ REFUSED = psycopg.errors.InsufficientPrivilege
 def _clean():
     yield
     with fixture_db() as conn, conn.transaction():  # TEST-ONLY evidence goes after each test
-        for t in DELETE_ORDER:
+        for t in SYNCED + DELETE_ORDER:
             conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER {t}_append_only")
             conn.execute(f"DELETE FROM public.{t}")
             conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER {t}_append_only")
@@ -72,6 +73,23 @@ def _line(ref: str, pid: str | None, gross: int, *, kind: str = "payment", settl
             "net_minor": gross - fee - tax, "customer_facing_minor": None, "customer_facing_currency": None,
             "exchange_rate": None, "occurred_at": when, "settled": settled, "on_hold": on_hold,
             "provider_status": status, "available_on": None, "settled_at": when if settled else None, **extra}
+
+
+def _synced(rows: list[dict], *, provider="razorpay", status: str | None = "processed", reported: int | None = None,
+            receipt=True) -> dict:
+    """One settlement as the settlement sync stores it (0099, its own run), and, unless receipt=False, the owner's bank
+    receipt of its net."""
+    ref, net = rows[0]["settlement_ref"], sum(r["net_minor"] for r in rows)
+    with fixture_db() as conn:
+        run = conn.execute("INSERT INTO public.ledger_settlement_sync_runs (run_id, provider, event, trigger, "
+                           "interval_hours, fetch_from) VALUES (gen_random_uuid(), %s, 'started', 'schedule', 1, now()) "
+                           "RETURNING run_id", (provider,)).fetchone()[0]
+        out = conn.execute("SELECT public.ledger_settlement_sync_apply(%s, %s, %s, %s, %s, %s, %s)",
+                           (run, ref, status, rows[0]["utr"], rows[0]["currency"], net if reported is None else reported,
+                            Jsonb(rows))).fetchone()[0]
+    if receipt and provider == "razorpay" and net > 0:
+        assert _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=net)["result"] == "recorded"
+    return out
 
 
 def _pay_id(did: str) -> str:

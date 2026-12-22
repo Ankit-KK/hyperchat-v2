@@ -18,7 +18,8 @@ import pytest
 from tests.integration import db, fixture_db, make_donation, requires_db
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import ROLES, _post
-from tests.payments.test_ledger_settlement_db import _clean, _line, _ref, importer  # noqa: F401 (fixtures)
+from tests.payments.test_ledger_settlement_db import (_clean, _line, _matches, _ref, _synced,  # noqa: F401 (fixtures)
+                                                     importer)
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
@@ -32,11 +33,24 @@ PROVISIONAL = 890740  # 100.00 USD at 89.074
 
 @pytest.fixture(autouse=True)
 def _clean_fx(_clean):  # noqa: F811 (set up after #345's cleanup, so torn down before it)
+    _limit(500)
     yield
+    _limit(None)
     with fixture_db() as conn, conn.transaction():
         conn.execute("ALTER TABLE public.ledger_fx_settlements DISABLE TRIGGER ledger_fx_settlements_append_only")
         conn.execute("DELETE FROM public.ledger_fx_settlements")
         conn.execute("ALTER TABLE public.ledger_fx_settlements ENABLE TRIGGER ledger_fx_settlements_append_only")
+
+
+def _limit(bp: int | None) -> None:
+    """The owner's recorded limit (basis points around the recorded rate), the switch staying off; None: none recorded."""
+    with fixture_db() as conn, conn.transaction():
+        conn.execute("ALTER TABLE public.ledger_fx_shares_switch DISABLE TRIGGER ledger_fx_shares_switch_append_only")
+        conn.execute("DELETE FROM public.ledger_fx_shares_switch")
+        conn.execute("ALTER TABLE public.ledger_fx_shares_switch ENABLE TRIGGER ledger_fx_shares_switch_append_only")
+        if bp is not None:
+            conn.execute("SELECT public.ledger_set_fx_shares(false, %s, 'authtest-operator', 'authtest-reference', "
+                         "'test only: limit')", (bp,))
 
 
 def _rzp_usd(sid: str, amount: str = "100", rate: str = "89.074") -> tuple[str, str]:
@@ -93,10 +107,10 @@ def _figures(sid: str) -> tuple:
 
 
 def _settled_line(importer, pid: str, gross: int, *, fee: int = 2000, tax: int = 360, settled=True):  # noqa: F811
-    setl = _ref("setl_TEST")
-    result, _ = importer([_line(_ref("pay_"), pid, gross, fee=fee, tax=tax, settlement=setl, settled=settled)])
-    assert result["result"] == "imported", result
-    return setl, result["classes"]
+    setl, line = _ref("setl_TEST"), _ref("pay_")
+    result = _synced([_line(line, pid, gross, fee=fee, tax=tax, settlement=setl, settled=settled, on_hold=False)])
+    assert result["result"] == "applied", result
+    return setl, {_matches(line)[-1][0]: 1}
 
 
 # ── least privilege ─────────────────────────────────────────────────────────────

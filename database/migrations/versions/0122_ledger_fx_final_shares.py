@@ -37,6 +37,17 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   ledger_fx_settle answers awaiting_settlement_record. No evidence of a Stripe settlement exists yet, foreign or INR
   (0098's own CHECKs refuse the record), so none of them can become final before the migration that brings it.
 * The administrators' entry list (0093) accepts the new kind as a filter.
+* Which evidence counts (Q-115: "If settlement evidence is missing, incomplete or inconsistent, the affected donation
+  remains unsettled."). ledger_settlement_confirmed(settlement): the provider's newest status says it was sent (processed
+  / paid), the sync's own newest read covers every stored line (an imported file alone settles nothing), and no report of
+  it contradicts its lines (total_mismatch at the current sum, currency_mismatch, line_conflict). Once reported, such a
+  contradiction stays until the lines change: the provider's later agreement is stored nowhere, so it stays closed.
+  0094's rematch and import preview class every other line `pending`, for both providers; 0094's ready answers false for
+  an unknown hold. ledger_fx_settlement_usable adds the owner's bank receipt of exactly the settlement's net, and the
+  recorded limit (max_rate_change_bp of the switch row, newest one given) bounds the final rate and the cost of a refund
+  around the donation's recorded rate; without a recorded limit nothing is settled (awaiting_limit). The FX readers ask at
+  every read, before 0098's permanent record is written; evidence that stops counting later holds the account at once, and
+  the walker alerts it daily (evidence_withdrawn) and undoes nothing.
 
 Activation: ledger_fx_shares_switch, 0096's pattern (owner-only writer, append-only, no row = off, no row is inserted).
 hyperchat_ledger_poster may execute the gated walker only, which returns {"disabled": 0} while the switch is off; while on
@@ -84,6 +95,7 @@ _STRIPE = _load(_HERE / "0083_ledger_stripe_postings.py")
 _EXPORT = _load(_HERE / "0097_ledger_payout_export.py")
 _BLOCKS = _load(_HERE / "0084_reversal_alerts_payout_blocks.py")
 _SETTLE = _load(_HERE / "0098_ledger_fx_settlements.py")
+_RECORDS = _load(_HERE / "0094_ledger_settlement_records.py")
 _SWITCH = _load(_HERE / "0096_ledger_stripe_posting_switch.py")
 _SUMMARY = _load(_HERE / "0100_ledger_payout_block_reasons.py")
 _ROLES = _load(_HERE.parent / "runtime_roles.py")
@@ -96,13 +108,20 @@ REFUND_KIND, REFUNDS = "fx_refund_difference", "public.ledger_fx_refund_settleme
 SWITCH = "public.ledger_fx_shares_switch"
 TABLES = (SHARES, REFUNDS, SWITCH)
 # what the payout figures and blocks read from here on (0097's fence)
-FENCED = (SHARES, "public.ledger_fx_settlements", "public.ledger_settlement_lines", "public.ledger_settlement_matches")
+FENCED = (SHARES, "public.ledger_fx_settlements", "public.ledger_settlement_lines", "public.ledger_settlement_matches",
+          "public.ledger_settlement_batches", "public.ledger_settlements", "public.ledger_settlement_states",
+          "public.ledger_settlement_discrepancies", "public.ledger_settlement_reconciliations")
 APPLY = "public.ledger_fx_shares_settle(uuid)"
 PENDING = "public.ledger_fx_shares_settle_pending(integer)"
 REFUND = "public.ledger_fx_refund_settle(uuid)"
 HOLDS = "public.ledger_fx_account_holds(uuid)"
 EVIDENCE = "public.ledger_fx_evidence_state(uuid)"
-SETTER = "public.ledger_set_fx_shares(boolean, text, text, text)"
+SETTER = "public.ledger_set_fx_shares(boolean, integer, text, text, text)"
+CONFIRMED = "public.ledger_settlement_confirmed(bigint)"
+USABLE = "public.ledger_fx_settlement_usable(bigint)"
+LINE_USABLE = "public.ledger_fx_line_usable(bigint)"
+RATE_STATE = "public.ledger_fx_rate_state(bigint, bigint)"
+RULES = (CONFIRMED, USABLE, LINE_USABLE, RATE_STATE)
 GATED = "public.ledger_fx_shares_pending_gated(integer)"
 # the donations whose INR is final only with settlement evidence: every foreign one, and every one through Stripe (Q-115)
 CONVERTED = "({0}.currency <> 'INR' OR {0}.provider = 'stripe')"
@@ -138,7 +157,12 @@ TABLE_SQL = (f"""
         UNIQUE (donation_id, refunded_minor),
         CHECK (difference_paise = reversed_inr_paise - refund_inr_paise)
     )
-""", _once(_SWITCH.TABLE_SQL, _SWITCH.TABLE, SWITCH))
+""", _once(_once(_SWITCH.TABLE_SQL, _SWITCH.TABLE, SWITCH), "        enabled boolean NOT NULL,\n", """\
+        enabled boolean NOT NULL,
+        -- the furthest a final rate may be from the donation's recorded rate; NULL keeps the newest one given
+        max_rate_change_bp integer CHECK (max_rate_change_bp BETWEEN 1 AND 10000),
+        CHECK (NOT enabled OR max_rate_change_bp IS NOT NULL),
+"""))
 
 # (constraint, definition after): the definition before is 0083's, cut from its own list
 _BEFORE = {name: after for name, _, after in _STRIPE.CHECKS}
@@ -258,6 +282,130 @@ MARGIN_SQL = _once(MARGIN_SQL, """\
                                         AND l.component = 'commission'), 0)::bigint AS kri
 """)
 
+# ── which settlement evidence counts (Q-115) ─────────────────────────────────────
+# shortcut: each call adds up the settlement's lines and looks through its batches; index the batch label if they grow
+CONFIRMED_SQL = """
+    CREATE FUNCTION public.ledger_settlement_confirmed(p_settlement bigint) RETURNS boolean
+    LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+        SELECT COALESCE((
+            SELECT (SELECT t.status = CASE s.provider WHEN 'razorpay' THEN 'processed' WHEN 'stripe' THEN 'paid' END
+                    FROM public.ledger_settlement_states t WHERE t.settlement_id = s.id AND t.status IS NOT NULL
+                    ORDER BY t.id DESC LIMIT 1)
+               -- the sync stores a settlement whole, so equal counts are the same lines: none came from a file alone
+               AND n.lines = (SELECT b.row_count FROM public.ledger_settlement_batches b
+                              WHERE b.source = s.provider || '_api' AND b.label = 'api:' || s.provider_ref
+                              ORDER BY b.id DESC LIMIT 1)
+               AND NOT EXISTS (SELECT 1 FROM public.ledger_settlement_discrepancies q
+                               WHERE q.provider = s.provider AND q.settlement_ref = s.provider_ref
+                                 AND (q.code IN ('currency_mismatch', 'line_conflict')
+                                      OR (q.code = 'total_mismatch' AND q.computed_minor = n.net)))
+            FROM public.ledger_settlements s
+            CROSS JOIN LATERAL (SELECT count(*) AS lines, sum(l.net_minor) AS net FROM public.ledger_settlement_lines l
+                                WHERE l.settlement_id = s.id) n
+            WHERE s.id = p_settlement), false)
+    $$
+"""
+
+# confirmed, and the owner recorded a bank receipt of exactly its net (0094's reconciliation; no runtime role writes one)
+USABLE_SQL = f"""
+    CREATE FUNCTION public.ledger_fx_settlement_usable(p_settlement bigint) RETURNS boolean
+    LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+        SELECT {CONFIRMED.replace("(bigint)", "(p_settlement)")} AND COALESCE((
+            SELECT q.class = 'matched' FROM public.ledger_settlement_reconciliations q
+            JOIN public.ledger_settlements s ON s.provider = q.provider AND s.provider_ref = q.settlement_ref
+            WHERE s.id = p_settlement AND q.stage = 'bank_credit' AND q.receipt_id IS NULL
+            ORDER BY q.id DESC LIMIT 1), false)
+    $$
+"""
+
+LINE_USABLE_SQL = """
+    CREATE FUNCTION public.ledger_fx_line_usable(p_line bigint) RETURNS boolean
+    LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+        SELECT COALESCE((
+            SELECT public.ledger_settlement_ready(s.provider, st.settled, st.on_hold, st.provider_status)
+                   AND public.ledger_fx_settlement_usable(s.id)
+            FROM public.ledger_settlement_lines l JOIN public.ledger_settlements s ON s.id = l.settlement_id
+            JOIN LATERAL (SELECT t.settled, t.on_hold, t.provider_status FROM public.ledger_settlement_line_states t
+                          WHERE t.line_id = l.id ORDER BY t.id DESC LIMIT 1) st ON true
+            WHERE l.id = p_line), false)
+    $$
+"""
+
+RATE_STATE_SQL = f"""
+    CREATE FUNCTION public.ledger_fx_rate_state(p_expected bigint, p_actual bigint) RETURNS text
+    LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+        -- NULL: inside the owner's recorded limit
+        SELECT CASE WHEN p.bp IS NULL THEN 'awaiting_limit'
+                    WHEN (abs(p_actual::numeric - p_expected) * 10000 <= p_expected::numeric * p.bp) IS NOT TRUE
+                        THEN 'refused_rate_limit' END
+        FROM (SELECT (SELECT w.max_rate_change_bp FROM {SWITCH} w WHERE w.max_rate_change_bp IS NOT NULL
+                      ORDER BY w.id DESC LIMIT 1) AS bp) p
+    $$
+"""
+
+# 0094: unknown is not ready, for the hold too; a line of a settlement that is not confirmed is `pending`
+READY_SQL = _once(_replace_fn(_RECORDS.READY_SQL), "NOT COALESCE(p_on_hold, false)", "NOT COALESCE(p_on_hold, true)")
+REMATCH_SQL = _once(_replace_fn(_RECORDS.REMATCH_SQL), """\
+        WITH cur AS (""", f"""\
+        WITH ok AS MATERIALIZED (  -- once per settlement, not once per line
+            SELECT s.id FROM public.ledger_settlements s
+            WHERE (p_batch IS NULL AND p_settlements IS NULL OR s.id = ANY(p_settlements)
+                   OR s.id IN (SELECT x.settlement_id FROM public.ledger_settlement_lines x WHERE x.batch_id = p_batch))
+              AND {CONFIRMED.replace("(bigint)", "(s.id)")}),
+        cur AS (""")
+REMATCH_SQL = _once(REMATCH_SQL, "public.ledger_settlement_ready(s.provider, st.settled, st.on_hold, st.provider_status)) c",
+                    "public.ledger_settlement_ready(s.provider, st.settled, st.on_hold, st.provider_status)\n"
+                    "                AND s.id IN (SELECT ok.id FROM ok)) c")
+# the preview: as the import will class it, so a line this file would add to a confirmed settlement undoes it here too
+PREVIEW_SQL = _once(_replace_fn(_RECORDS.PREVIEW_SQL), """\
+                                 FROM (SELECT c.o_class AS c, count(*) AS n
+                                       FROM jsonb_array_elements(p_rows) x (e)
+""", f"""\
+                                 FROM (WITH ok AS MATERIALIZED (
+                                           SELECT s.provider_ref FROM public.ledger_settlements s
+                                           WHERE s.provider = p_provider
+                                             AND s.provider_ref IN (SELECT y.e ->> 'settlement_ref'
+                                                                    FROM jsonb_array_elements(p_rows) y (e))
+                                             AND NOT EXISTS (
+                                                 SELECT 1 FROM jsonb_array_elements(p_rows) y (e)
+                                                 LEFT JOIN public.ledger_settlement_lines l
+                                                   ON l.settlement_id = s.id AND l.line_ref = y.e ->> 'line_ref'
+                                                 WHERE y.e ->> 'settlement_ref' = s.provider_ref AND l.id IS NULL)
+                                             AND {CONFIRMED.replace("(bigint)", "(s.id)")})
+                                       SELECT c.o_class AS c, count(*) AS n
+                                       FROM jsonb_array_elements(p_rows) x (e)
+""")
+PREVIEW_SQL = _once(PREVIEW_SQL, "x.e ->> 'provider_status')) c\n",
+                    "x.e ->> 'provider_status')\n"
+                    "                                           AND x.e ->> 'settlement_ref' IN (SELECT ok.provider_ref FROM ok)) c\n")
+
+
+def _alert(message: str, indent: int) -> str:
+    """0098's alert: once per donation and reason per day."""
+    pad = " " * indent
+    return f"""\
+{pad}IF NOT EXISTS (SELECT 1 FROM public.system_alerts a WHERE a.context ->> 'kind' = '{_SETTLE.ALERT_KIND}'
+{pad}               AND a.context ->> 'donation_id' = p_donation::text AND a.message = '{message}'
+{pad}               AND a.created_at > now() - interval '1 day') THEN
+{pad}    INSERT INTO public.system_alerts (source, severity, message, context)
+{pad}        VALUES ('ledger', 'critical', '{message}',
+{pad}                jsonb_build_object('kind', '{_SETTLE.ALERT_KIND}', 'donation_id', p_donation::text));
+{pad}END IF;
+"""
+
+
+def _limited(expected: str, actual: str) -> str:
+    return f"""\
+        v_limit := public.ledger_fx_rate_state({expected}, {actual});
+        IF v_limit = 'refused_rate_limit' THEN
+{_alert('refused_rate_limit', 12)}\
+        END IF;
+        IF v_limit IS NOT NULL THEN
+            RETURN v_limit;
+        END IF;
+"""
+
+
 # ── the settlement evidence of a foreign donation as it is now (0098's own reading of it, compared with its record) ──
 EVIDENCE_SQL = """
     CREATE FUNCTION public.ledger_fx_evidence_state(p_donation uuid) RETURNS text
@@ -267,14 +415,14 @@ EVIDENCE_SQL = """
                     WHEN f.id IS NOT NULL THEN 'withdrawn'
                     ELSE 'none' END
         FROM (SELECT count(DISTINCT x.gross_minor) AS n_values, min(x.gross_minor) AS gross FROM (
-                  SELECT DISTINCT ON (m.line_id) m.donation_id, m.class, m.ledger_entry_id, sl.gross_minor, sl.currency,
-                         sl.kind
+                  SELECT DISTINCT ON (m.line_id) m.line_id, m.donation_id, m.class, m.ledger_entry_id, sl.gross_minor,
+                         sl.currency, sl.kind
                   FROM public.ledger_settlement_matches m JOIN public.ledger_settlement_lines sl ON sl.id = m.line_id
                   WHERE m.line_id IN (SELECT o.line_id FROM public.ledger_settlement_matches o
                                       WHERE o.donation_id = p_donation)
                   ORDER BY m.line_id, m.id DESC) x
               WHERE x.donation_id = p_donation AND x.kind = 'payment' AND x.currency = 'INR'
-                AND x.class IN ('exact', 'fx_difference')
+                AND x.class IN ('exact', 'fx_difference') AND public.ledger_fx_line_usable(x.line_id)
                 AND x.ledger_entry_id = (SELECT l.id FROM public.ledger_entries l WHERE l.donation_id = p_donation
                                          AND l.entry_kind = 'gross_recognized')) e
         LEFT JOIN public.ledger_fx_settlements f ON f.donation_id = p_donation
@@ -302,6 +450,33 @@ BUILD_SQL = _once(_replace_fn(_FIGURES.BUILD_SQL), "        IF v_block IS NULL A
 # 0098: an INR donation through Stripe is not out of scope, it waits for its record; and it is listed as unsettled
 RATE_SQL = _once(_replace_fn(_SETTLE.SETTLE_SQL), "        ELSIF g.currency = 'INR' THEN\n",
                  "        ELSIF g.currency = 'INR' AND g.provider <> 'stripe' THEN  -- Q-115\n")
+RATE_SQL = _once(RATE_SQL, "AND x.class IN ('exact', 'fx_difference') AND x.ledger_entry_id = g.id;",
+                 "AND x.class IN ('exact', 'fx_difference') AND x.ledger_entry_id = g.id\n"
+                 "          AND public.ledger_fx_line_usable(x.line_id);")
+RATE_SQL = _once(RATE_SQL, "        v_match bigint;\n", "        v_match bigint;\n        v_limit text;\n")
+RATE_SQL = _once(RATE_SQL, "        v_diff := e.gross_minor - g.amount_inr_paise;",
+                 _limited("g.amount_inr_paise", "e.gross_minor")
+                 + "        v_diff := e.gross_minor - g.amount_inr_paise;")
+# its walker picks what settle will accept, so a refused donation never holds back the ones behind it
+RATES_SQL = _once(_replace_fn(_SETTLE.PENDING_SQL), "            WITH cur AS (", """\
+            WITH ok AS MATERIALIZED (
+                SELECT s.id FROM public.ledger_settlements s
+                WHERE s.provider = 'razorpay' AND public.ledger_fx_settlement_usable(s.id)),
+            cur AS (""")
+RATES_SQL = _once(RATES_SQL, "sl.gross_minor, sl.currency, sl.kind\n",
+                  "sl.gross_minor, sl.currency, sl.kind,\n                       sl.settlement_id\n")
+RATES_SQL = _once(RATES_SQL, "AND c.class IN ('exact', 'fx_difference')\n",
+                  "AND c.class IN ('exact', 'fx_difference')\n"
+                  "                  AND c.settlement_id IN (SELECT ok.id FROM ok)\n")
+RATES_SQL = _once(RATES_SQL, "f.settled_inr_paise AS recorded\n", """\
+f.settled_inr_paise AS recorded,
+                       public.ledger_fx_rate_state(g.amount_inr_paise, ev.gross) = 'refused_rate_limit' AS outside
+""")
+RATES_SQL = _once(RATES_SQL, "WHERE c.record_id IS NULL AND c.n_values = 1 ORDER BY",
+                  "WHERE c.record_id IS NULL AND c.n_values = 1 AND c.outside IS NOT TRUE\n"
+                  "             ORDER BY")
+RATES_SQL = _once(RATES_SQL, "(c.n_values > 1 OR (c.record_id",
+                  "(c.n_values > 1 OR (c.record_id IS NULL AND c.outside) OR (c.record_id")
 UNSETTLED_SQL = _once(_once(_SETTLE.UNSETTLED_SQL, "g.currency <> 'INR'", CONVERTED.format("g")),
                       "every recognized non-INR donation, Razorpay and Stripe,",
                       "every recognized non-INR donation and every Stripe one (Q-115),")
@@ -383,6 +558,7 @@ APPLY_SQL = f"""
         v_t bigint;
         v_k bigint := 0;
         v_bp integer;
+        v_limit text;
     BEGIN
         IF p_donation IS NULL THEN
             RAISE EXCEPTION 'a donation is required' USING ERRCODE = 'invalid_parameter_value';
@@ -393,11 +569,15 @@ APPLY_SQL = f"""
         IF v_out NOT IN ('settled', 'settled_zero', 'already_settled') THEN
             RETURN v_out;
         ELSIF public.ledger_fx_evidence_state(p_donation) <> 'agrees' THEN
+{_alert('evidence_withdrawn', 12)}\
             RETURN 'evidence_withdrawn';  -- 0098 leaves such a record alone; no share moves on evidence that is gone
         ELSIF EXISTS (SELECT 1 FROM {SHARES} x WHERE x.donation_id = p_donation) THEN
             RETURN 'already_final';
         END IF;
-        SELECT x.id, x.settled_inr_paise INTO STRICT f FROM public.ledger_fx_settlements x WHERE x.donation_id = p_donation;
+        SELECT x.id, x.settled_inr_paise, x.provisional_inr_paise INTO STRICT f
+            FROM public.ledger_fx_settlements x WHERE x.donation_id = p_donation;
+        -- a record written before the limit was, or under a wider one
+{_limited('f.provisional_inr_paise', 'f.settled_inr_paise')}\
         SELECT l.streamer_id, l.currency, l.amount_minor, l.provider, l.account, l.provider_payment_id,
                l.exchange_rate_id, l.exchange_rate_inr, l.fee_bp, l.tds_bp, l.rule_digest INTO STRICT g
             FROM public.ledger_entries l WHERE l.donation_id = p_donation AND l.entry_kind = 'gross_recognized';
@@ -474,6 +654,7 @@ REFUND_SQL = f"""
         v_reversed bigint;
         v_change bigint;
         v_id bigint;
+        v_limit text;
     BEGIN
         IF p_donation IS NULL THEN
             RAISE EXCEPTION 'a donation is required' USING ERRCODE = 'invalid_parameter_value';
@@ -483,8 +664,8 @@ REFUND_SQL = f"""
         IF NOT FOUND THEN
             RETURN 'not_final';  -- the shares first: the final gross is what a refund is measured against
         END IF;
-        SELECT l.streamer_id, l.currency, l.amount_minor, l.provider, l.account, l.provider_payment_id,
-               l.exchange_rate_id, l.exchange_rate_inr, l.rule_digest INTO STRICT g
+        SELECT l.streamer_id, l.currency, l.amount_minor, l.amount_inr_paise, l.provider, l.account,
+               l.provider_payment_id, l.exchange_rate_id, l.exchange_rate_inr, l.rule_digest INTO STRICT g
             FROM public.ledger_entries l WHERE l.donation_id = p_donation AND l.entry_kind = 'gross_recognized';
         SELECT pr.hold, (SELECT ce.reversed_after_paise FROM public.donation_credit_events ce
                          WHERE ce.donation_id = x.id AND ce.reversed_after_paise IS NOT NULL
@@ -507,12 +688,9 @@ REFUND_SQL = f"""
             CROSS JOIN LATERAL (
                 SELECT count(*) AS n, min(sl.id) AS line_id, -sum(sl.gross_minor) AS taken
                 FROM public.ledger_settlement_lines sl JOIN public.ledger_settlements s ON s.id = sl.settlement_id
-                LEFT JOIN LATERAL (SELECT t.settled, t.on_hold, t.provider_status
-                                   FROM public.ledger_settlement_line_states t WHERE t.line_id = sl.id
-                                   ORDER BY t.id DESC LIMIT 1) st ON true
                 WHERE s.provider = g.provider AND sl.kind = 'refund' AND sl.line_ref = r.provider_ref
                   AND sl.provider_payment_id = g.provider_payment_id AND sl.currency = 'INR'
-                  AND public.ledger_settlement_ready(s.provider, st.settled, st.on_hold, st.provider_status)) x
+                  AND public.ledger_fx_line_usable(sl.id)) x
             WHERE r.donation_id = p_donation AND r.provider_payment_id = g.provider_payment_id
               AND r.kind = 'refund' AND r.status = 'processed';
         IF e.refunds = 0 THEN
@@ -525,19 +703,14 @@ REFUND_SQL = f"""
         IF e.doubled > 0 OR e.minor > d.mirrored
            OR (p.refunded_minor IS NOT NULL AND (e.minor < p.refunded_minor
                                                  OR NOT p.evidence_line_ids <@ COALESCE(e.lines, ARRAY[]::bigint[]))) THEN
-            IF NOT EXISTS (SELECT 1 FROM public.system_alerts a WHERE a.context ->> 'kind' = '{_SETTLE.ALERT_KIND}'
-                           AND a.context ->> 'donation_id' = p_donation::text AND a.message = 'refused_refund_evidence'
-                           AND a.created_at > now() - interval '1 day') THEN  -- once per donation per day, as 0098
-                INSERT INTO public.system_alerts (source, severity, message, context)
-                    VALUES ('ledger', 'critical', 'refused_refund_evidence',
-                            jsonb_build_object('kind', '{_SETTLE.ALERT_KIND}', 'donation_id', p_donation::text));
-            END IF;
+{_alert('refused_refund_evidence', 12)}\
             RETURN 'refused_refund_evidence';
         ELSIF e.evidenced < e.refunds OR e.minor IS NULL THEN
             RETURN 'missing_evidence';  -- missing, never zero; nothing is recorded
         ELSIF p.refunded_minor = e.minor THEN
             RETURN 'already_recorded';
         END IF;
+{_limited('div(g.amount_inr_paise::numeric * e.minor, g.amount_minor)::bigint', 'e.taken')}\
         v_reversed := div(v_final::numeric * e.minor, g.amount_minor)::bigint;
         v_change := v_reversed - e.taken - COALESCE(p.difference_paise, 0);
         INSERT INTO {REFUNDS} (donation_id, refunded_minor, reversed_inr_paise, refund_inr_paise, difference_paise,
@@ -576,6 +749,14 @@ PENDING_SQL = f"""
             v_final := v_final + (v_out = 'final')::integer;
             EXIT WHEN v_final >= p_max;
         END LOOP;
+        -- a final donation whose evidence no longer counts, or says something else: settle alerts it (once a day), moves
+        -- nothing. shortcut: every final donation is read each pass; keep a cursor if they grow into the many thousands
+        FOR r IN SELECT s.donation_id FROM {SHARES} s
+                 WHERE public.ledger_fx_evidence_state(s.donation_id) <> 'agrees' ORDER BY s.donation_id
+        LOOP
+            v_out := public.ledger_fx_shares_settle(r.donation_id);
+            v_counts := jsonb_set(v_counts, ARRAY[v_out], to_jsonb(COALESCE((v_counts ->> v_out)::integer, 0) + 1));
+        END LOOP;
         v_final := 0;
         -- the refunds of final donations whose rate difference is not recorded (a missing one is counted every pass)
         FOR r IN SELECT s.donation_id FROM {SHARES} s
@@ -584,6 +765,9 @@ PENDING_SQL = f"""
                  GROUP BY s.donation_id, s.settled_at
                  HAVING sum(c.amount_paise) IS DISTINCT FROM (SELECT max(q.refunded_minor) FROM {REFUNDS} q
                                                               WHERE q.donation_id = s.donation_id)
+                     -- or whose recorded cost rests on a line that no longer counts
+                     OR EXISTS (SELECT 1 FROM {REFUNDS} q CROSS JOIN LATERAL unnest(q.evidence_line_ids) y (line_id)
+                                WHERE q.donation_id = s.donation_id AND NOT public.ledger_fx_line_usable(y.line_id))
                  ORDER BY s.settled_at, s.donation_id
         LOOP
             v_out := public.ledger_fx_refund_settle(r.donation_id);
@@ -596,14 +780,16 @@ PENDING_SQL = f"""
 """
 
 SETTER_SQL = f"""
-    CREATE FUNCTION public.ledger_set_fx_shares(p_on boolean, p_operator text, p_approval_reference text, p_reason text)
+    CREATE FUNCTION public.ledger_set_fx_shares(p_on boolean, p_max_rate_change_bp integer, p_operator text,
+                                                p_approval_reference text, p_reason text)
     RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     BEGIN
         IF p_on IS NULL THEN
             RAISE EXCEPTION 'on or off must be given' USING ERRCODE = 'invalid_parameter_value';
         END IF;
-        INSERT INTO {SWITCH} (enabled, operator, approval_reference, reason)  -- its CHECKs refuse a blank value
-        VALUES (p_on, p_operator, p_approval_reference, p_reason);
+        INSERT INTO {SWITCH} (enabled, max_rate_change_bp, operator, approval_reference, reason)
+        -- its CHECKs refuse a blank value, and switching on without a limit
+        VALUES (p_on, p_max_rate_change_bp, p_operator, p_approval_reference, p_reason);
         RETURN p_on;
     END $$
 """
@@ -644,7 +830,7 @@ SELF_CHECK_SQL = f"""
                     bad := bad || format('%s on %s', g, t);
                 END IF;
             END LOOP;
-            FOREACH t IN ARRAY ARRAY['{APPLY}', '{PENDING}', '{REFUND}', '{HOLDS}', '{EVIDENCE}', '{SETTER}',
+            FOREACH t IN ARRAY ARRAY[{", ".join(f"'{x}'" for x in RULES)}, '{APPLY}', '{PENDING}', '{REFUND}', '{HOLDS}', '{EVIDENCE}', '{SETTER}',
                                      '{_SETTLE.SETTLE}',
                                      '{_SETTLE.PENDING}', '{_BLOCKS.IN_FORCE}'] LOOP
                 IF has_function_privilege(g, t, 'EXECUTE') THEN
@@ -680,15 +866,17 @@ def upgrade() -> None:
             op.execute(f"ALTER TABLE public.ledger_entries DROP CONSTRAINT {name}")
         op.execute(f"ALTER TABLE public.ledger_entries ADD CONSTRAINT {name} CHECK ({after})")
     _accrual_check(_APPLIED.format("<=") + " AND applied_bp > 0")
-    for sql in (POST_SQL, POST_STRIPE_SQL, STATE_SQL, COMMISSION_SQL, MARGIN_SQL, EVIDENCE_SQL, FIGURES_SQL, BUILD_SQL, HOLDS_SQL,
-                RATE_SQL, UNSETTLED_SQL,
+    for sql in (POST_SQL, POST_STRIPE_SQL, STATE_SQL, COMMISSION_SQL, MARGIN_SQL, CONFIRMED_SQL,
+                USABLE_SQL, READY_SQL, LINE_USABLE_SQL, RATE_STATE_SQL, REMATCH_SQL, PREVIEW_SQL, EVIDENCE_SQL, FIGURES_SQL, BUILD_SQL, HOLDS_SQL,
+                RATE_SQL, RATES_SQL, UNSETTLED_SQL,
                 BLOCKS_SQL, CLOSE_SQL, SUMMARY_SQL, ENTRIES_SQL, APPLY_SQL, REFUND_SQL, PENDING_SQL, SETTER_SQL,
                 GATED_SQL):  # a replaced function keeps its owner and grants
         op.execute(sql)
-    op.execute(f"REVOKE ALL ON FUNCTION {APPLY}, {PENDING}, {REFUND}, {HOLDS}, {EVIDENCE}, {SETTER}, {GATED} "
+    op.execute(f"REVOKE ALL ON FUNCTION {APPLY}, {PENDING}, {REFUND}, {HOLDS}, {EVIDENCE}, {SETTER}, {GATED}, {', '.join(RULES)} "
                f"FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {GATED} TO {POSTER}")
     op.execute(SELF_CHECK_SQL)
+    op.execute(f"SELECT {_RECORDS.REMATCH.replace('(bigint, bigint[])', '(NULL, NULL)')}")  # stored matches, by the new rule
 
 
 def downgrade() -> None:
@@ -703,10 +891,12 @@ def downgrade() -> None:
     """)
     op.execute(f"DROP FUNCTION {GATED}, {SETTER}, {PENDING}, {REFUND}, {APPLY}")
     for sql in (_LEDGER.POST_SQL, _STRIPE.POST_SQL, _SEAMS.STATE_SQL, _COMMISSION.POST_SQL, _MARGINS.MARGIN_VIEW_SQL,
-                _FIGURES.FIGURES_SQL, _FIGURES.BUILD_SQL, _SETTLE.SETTLE_SQL, _SETTLE.UNSETTLED_SQL, _BLOCKS.IN_FORCE_SQL, _EXPORT.CLOSE_SQL,
+                _FIGURES.FIGURES_SQL, _FIGURES.BUILD_SQL, _SETTLE.SETTLE_SQL, _SETTLE.PENDING_SQL,
+                _SETTLE.UNSETTLED_SQL, _RECORDS.READY_SQL, _RECORDS.REMATCH_SQL, _RECORDS.PREVIEW_SQL, _BLOCKS.IN_FORCE_SQL, _EXPORT.CLOSE_SQL,
                 _SUMMARY.SUMMARY_SQL, _READS.ENTRIES_SQL):
         op.execute(_replace_fn(sql))
-    op.execute(f"DROP FUNCTION {HOLDS}, {EVIDENCE}")
+    op.execute(f"DROP FUNCTION {HOLDS}, {EVIDENCE}, {', '.join(RULES)}")
+    op.execute(f"SELECT {_RECORDS.REMATCH.replace('(bigint, bigint[])', '(NULL, NULL)')}")  # and by 0094's again
     for table in FENCED[1:]:
         op.execute(f"DROP TRIGGER {table.removeprefix('public.')}_payout_fence ON {table}")
     for name, _ in reversed(CHECKS):
