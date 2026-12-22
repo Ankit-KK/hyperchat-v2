@@ -25,8 +25,8 @@ FILES = {p.name for p in (MIGRATIONS / "versions").glob("*.py")} | {"runtime_rol
 # chain up, or down) takes today: more of them, or a copy of another file, fails until it is added here on purpose.
 PRIVATE_COPIES = {
     "0022": 4,  # 0040 and 0041: the KYC core functions they re-render, and restore on the way down
-    "0023": 2,  # 0045: the enforcement functions it changes
-    "0027": 4,  # 0037, 0038 and 0042: the step-up guard's text
+    "0023": 3,  # 0045 and 9025: the enforcement functions it changes
+    "0027": 5,  # 0037 (once more through 9025), 0038 and 0042: the step-up guard's text
     "0029": 1,  # 0071: the payment integrity functions it extends to Stripe
     "0032": 1,  # 0034's downgrade: the reversal functions as they were
     "0034": 4,  # 0035, and 0071 and 0085 through 0035: the accounting functions
