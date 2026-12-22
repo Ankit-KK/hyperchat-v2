@@ -72,10 +72,11 @@ KEPT = (("user_signups", "reviewed_by"), ("agency_applications", "reviewed_by"),
 
 
 def _present(who: str) -> str:
-    """An active administrator who is signed in now, as 0114 asks. now(): a session this transaction itself ended."""
-    return (f"EXISTS (SELECT 1 FROM public.sessions s JOIN public.users u ON u.id = s.user_id WHERE u.id = {who} "
-            "AND u.role = 'admin' AND u.is_active AND s.idle_expires_at > now() AND s.absolute_expires_at > now() "
-            "AND (s.revoked_at IS NULL OR s.revoked_at = now()))")
+    """An active administrator who is signed in now, as 0114 asks. now(): a session this transaction itself ended.
+    Long aliases: 0027's guard, which takes this text, has a variable named s."""
+    return (f"EXISTS (SELECT 1 FROM public.sessions live JOIN public.users person ON person.id = live.user_id "
+            f"WHERE person.id = {who} AND person.role = 'admin' AND person.is_active AND live.idle_expires_at > now() "
+            "AND live.absolute_expires_at > now() AND (live.revoked_at IS NULL OR live.revoked_at = now()))")
 
 
 EVENT_GUARD_SQL = f"""
