@@ -61,6 +61,46 @@ def masked(data: dict, volatile: set) -> str:
                                  for row in table) for t, table in data.items()}, sort_keys=True)
 
 
+TIME = re.compile(r"(\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d+)?(?:[+-]\d\d(?::?\d\d)?|Z)?)")
+
+
+def times_that_differ(one: str, two: str) -> list:
+    """[(line, n)]: the n-th time literal of a line, where two databases migrated by main's env.py differ. Any other
+    difference between those two fails: nothing but such a time is ever left out of the schema comparison."""
+    a, b = one.split("\n"), two.split("\n")
+    assert len(a) == len(b), "two runs of main differ in more than times"
+    found = []
+    for i, (x, y) in enumerate(zip(a, b)):
+        if x != y:
+            left, right = TIME.split(x), TIME.split(y)  # text, time, text, time, ... text
+            assert left[::2] == right[::2], f"two runs of main differ in more than times: {x!r} / {y!r}"
+            found += [(i, n) for n in range(1, len(left), 2) if left[n] != right[n]]
+    return found
+
+
+def without(text: str, places: list) -> str:
+    """The dump with the time literals at exactly these places replaced; every other character as it is."""
+    lines = text.split("\n")
+    for i, n in places:
+        parts = TIME.split(lines[i]) if i < len(lines) else []
+        if n < len(parts):
+            parts[n] = "<time>"
+            lines[i] = "".join(parts)
+    return "\n".join(lines)
+
+
+def literal(text: str, place: tuple) -> str:
+    lines = text.split("\n")
+    parts = TIME.split(lines[place[0]]) if place[0] < len(lines) else []
+    return parts[place[1]] if place[1] < len(parts) else "(none)"
+
+
+def example(data: dict, other: dict, table: str, column: str) -> tuple:
+    """One value of the column that the first database has and the second does not."""
+    left = values(data[table], column) - values(other.get(table, []), column)
+    return next(iter(left), "(none)")[:120]
+
+
 def sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -95,18 +135,28 @@ def test_both_env_files_build_the_same_databases(tmp_path, capsys):
         one, two, new = (states[name, step] for name in ("main-1", "main-2", "load-once"))
         volatile = {(t, c) for t in one["rows"] for c in {k for row in one["rows"][t] for k in row}
                     if values(one["rows"][t], c) != values(two["rows"].get(t, []), c)}
-        assert one["schema"] == two["schema"] and one["roles"] == two["roles"]  # the comparison itself is stable
+        places = times_that_differ(one["schema"], two["schema"])
+        assert one["roles"] == two["roles"], "the roles differ between two runs of main"
+        schema = {n: without(s["schema"], places) for n, s in (("one", one), ("two", two), ("new", new))}
+        assert schema["one"] == schema["two"]
         report += [f"== step {step + 1}: {way} {target}",
-                   f"schema  main {sha(one['schema'])}  load-once {sha(new['schema'])}  ({len(one['schema'])} characters)",
+                   f"schema  main {sha(schema['one'])}  load-once {sha(schema['new'])}  ({len(one['schema'])} characters)",
                    f"roles   main {sha(one['roles'])}  load-once {sha(new['roles'])}",
                    f"rows    main {sha(masked(one['rows'], volatile))}  load-once {sha(masked(new['rows'], volatile))}  "
-                   f"({sum(map(len, one['rows'].values()))} rows)",
-                   f"left out, different between two runs of main: {sorted('.'.join(v) for v in volatile)}",
-                   f"seconds main {one['seconds']:.1f} / {two['seconds']:.1f}  load-once {new['seconds']:.1f}"]
+                   f"({sum(map(len, one['rows'].values()))} rows in {len(one['rows']) - 1} tables)",
+                   f"seconds main {one['seconds']:.1f} / {two['seconds']:.1f}  load-once {new['seconds']:.1f}",
+                   f"left out of the schema ({len(places)}), main-1 / main-2 / load-once:"]
+        report += [f"  {literal(one['schema'], place)} / {literal(two['schema'], place)} / {literal(new['schema'], place)}"
+                   f"  in: {schema['one'].split("\n")[place[0]].strip()[:260]}" for place in places]
+        report += [f"left out of the rows ({len(volatile)} columns): how many values differ, then one of main-1 / of main-2:"]
+        report += [f"  {t}.{c}: {(values(one['rows'][t], c) - values(two['rows'].get(t, []), c)).total()} of "
+                   f"{len(one['rows'][t])}, {example(one['rows'], two['rows'], t, c)} / "
+                   f"{example(two['rows'], one['rows'], t, c)}"
+                   for t, c in sorted(volatile)]
         with capsys.disabled():
             print("\n" + "\n".join(report), flush=True)
         report = []
-        assert new["schema"] == one["schema"] and new["roles"] == one["roles"]
+        assert schema["new"] == schema["one"] and new["roles"] == one["roles"]
         assert masked(new["rows"], volatile) == masked(one["rows"], volatile)
         if target == "head":
             assert "CREATE FUNCTION" in one["schema"] and "GRANT" in one["schema"]
