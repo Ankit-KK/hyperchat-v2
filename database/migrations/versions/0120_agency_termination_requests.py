@@ -26,9 +26,13 @@ Revises: 0119  (the agency profile)
   step-up action, agency.termination_request.refuse, on agency-termination-request:{id}.
 * If the partnership ends another way first (an administrator's termination, an agency closure, a refusal of an
   ambiguous match), a trigger on agency_affiliations closes the open request with it, in the same statement. Locks are
-  taken in one order everywhere: the agency row (FOR SHARE), then the partnership, then the request.
+  taken in one order everywhere (0080's): the agency row (FOR SHARE), then 0074's per-agency advisory lock, then the
+  partnership, then the request. Approving calls 0070's termination, which takes the same three first.
 
 Downgrade refuses (changing nothing) while any request or step-up challenge for the new action exists.
+
+Corrected in place on 2026-12-22 (REV-0120-DL; a deadlock found by CI on #374), before any persistent database applied
+0120: the decision now takes 0074's per-agency advisory lock before the partnership row, as 0080's termination does.
 """
 
 import importlib.util
@@ -68,6 +72,7 @@ REFUSE_ACTION = "agency.termination_request.refuse"
 OLD_ACTIONS = _previous_actions()
 ACTIONS = OLD_ACTIONS + (REFUSE_ACTION,)  # app.stepup.canonical.ACTIONS
 REQUESTS = "agency_termination_requests"
+INVOICING_LOCK_SPACE = _load(pathlib.Path(__file__).parent / "0074_agency_invoicing.py").LOCK_SPACE  # 0080 uses it too
 CREATE_AGENCY = "public.agency_termination_request_create_agency(uuid, uuid, text)"
 CREATE_CREATOR = "public.agency_termination_request_create_creator(uuid, uuid, text)"
 WITHDRAW = "public.agency_termination_request_withdraw(uuid, uuid, uuid)"
@@ -253,10 +258,16 @@ DECIDE_SQL = f"""
         IF NOT FOUND THEN
             RETURN 'not_found';
         END IF;
-        -- 0070's order: the agency row, then the partnership, then the request last (the trigger of a termination by
-        -- another path takes the same order); a closure holds the agency row FOR UPDATE
+        -- 0080's order (agency_affiliation_terminate, agency_close, 0104's activation take it too): the agency row,
+        -- then the per-agency advisory lock of 0074's key space, then the partnership, then the request last (the
+        -- trigger of a termination by another path takes the same order); a closure holds the agency row FOR UPDATE.
+        -- Without the advisory lock here, a direct termination (lock, then the partnership row) and this decision (the
+        -- partnership row, then the lock inside the termination it calls) wait for each other: a deadlock.
         PERFORM 1 FROM public.agencies g JOIN public.agency_affiliations f ON f.agency_id = g.id
         WHERE f.id = r.affiliation_id FOR SHARE OF g;
+        PERFORM pg_advisory_xact_lock({INVOICING_LOCK_SPACE},
+                                      hashtext((SELECT f.agency_id FROM public.agency_affiliations f
+                                                WHERE f.id = r.affiliation_id)::text));
         PERFORM 1 FROM public.agency_affiliations WHERE id = r.affiliation_id FOR UPDATE;
         SELECT * INTO r FROM public.{REQUESTS} WHERE id = p_request FOR UPDATE;
         IF r.state <> 'open' THEN
