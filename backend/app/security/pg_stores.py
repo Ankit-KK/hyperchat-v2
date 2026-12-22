@@ -38,18 +38,27 @@ class PostgresObsTokenStore:
     schedules the previous ones for revocation 60 s later so a running OBS source is not cut off mid-item.
     """
 
+    _USABLE = """t.is_active IS TRUE
+                  AND (t.revoked_at IS NULL OR t.revoked_at > now()) AND (t.expires_at IS NULL OR t.expires_at > now())
+                  AND t.home = public.obs_link_home()"""  # never a link from a restored backup (migration 0121)
+
     def __init__(self, connection_factory) -> None:
         self._conn = connection_factory
 
+    async def usable_hashes(self, limit: int) -> list[str]:
+        """For app.obs.gate. A value that is no SHA-256 is left out: no token can match it."""
+        async with self._conn() as conn, conn.cursor() as cur:
+            await cur.execute(f"SELECT t.token_hash FROM public.obs_tokens t WHERE {self._USABLE} "
+                              "AND t.token_hash ~ '^[0-9a-f]{64}$' LIMIT %s", (limit,))
+            return [token_hash for (token_hash,) in await cur.fetchall()]
+
     async def validate(self, token_hash: str) -> ObsTokenInfo | None:
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute("""
+            await cur.execute(f"""
                 UPDATE public.obs_tokens t
                 SET last_used_at = now(), usage_count = COALESCE(t.usage_count, 0) + 1
                 FROM public.streamers s
-                WHERE t.token_hash = %s AND s.id = t.streamer_id AND t.is_active IS TRUE
-                  AND (t.revoked_at IS NULL OR t.revoked_at > now()) AND (t.expires_at IS NULL OR t.expires_at > now())
-                  AND t.home = public.obs_link_home()  -- never a link from a restored backup (migration 0121)
+                WHERE t.token_hash = %s AND s.id = t.streamer_id AND {self._USABLE}
                 RETURNING t.streamer_id::text, s.streamer_slug, s.streamer_name
             """, (token_hash,))
             row = await cur.fetchone()
