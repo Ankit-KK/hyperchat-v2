@@ -30,6 +30,9 @@ Revises: 0119  (the agency profile)
   partnership, then the request. Approving calls 0070's termination, which takes the same three first.
 
 Downgrade refuses (changing nothing) while any request or step-up challenge for the new action exists.
+
+Corrected in place on 2026-12-22 (REV-0120-DL; a deadlock found by CI on #374), before any persistent database applied
+0120: the decision now takes 0074's per-agency advisory lock before the partnership row, as 0080's termination does.
 """
 
 import importlib.util

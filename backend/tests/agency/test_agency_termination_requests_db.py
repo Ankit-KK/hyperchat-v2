@@ -88,6 +88,21 @@ def footprint(p) -> tuple:
                              (p.agency,) * 4).fetchone())
 
 
+def _thread(fn, results: dict) -> threading.Thread:
+    """A thread whose exception is kept in `results`, to be raised after the join (a deadlock says DeadlockDetected)."""
+    def target():
+        try:
+            fn()
+        except BaseException as exc:
+            results[f"error in {fn.__name__}"] = exc
+    return threading.Thread(target=target)
+
+
+def _raise_thread_errors(results: dict) -> None:
+    errors = {k: v for k, v in results.items() if k.startswith("error in ")}
+    assert not errors, f"a thread failed: {errors}"
+
+
 # ── asking, seeing, withdrawing ─────────────────────────────────────────────────────────────────────────────────
 
 def test_the_agency_asks_sees_only_its_own_request_and_nothing_else_changes(portal):  # noqa: F811
@@ -346,12 +361,13 @@ def test_a_decision_racing_another_termination_ends_the_partnership_once_and_nev
                 results["terminate"] = conn.execute("SELECT public.agency_affiliation_terminate(%s, %s, "
                                                     "'admin_decision', NULL)", (p.aff, admin_user)).fetchone()[0]
 
-        threads = [threading.Thread(target=decide), threading.Thread(target=terminate)]
+        threads = [_thread(decide, results), _thread(terminate, results)]
         for t in threads:
             t.start()
         for t in threads:
             t.join(30)
         assert not any(t.is_alive() for t in threads), "a deadlock"
+        _raise_thread_errors(results)
         outcomes = (results["decide"], results["terminate"])
         assert outcomes in (("approved", "not_terminable"), ("not_open", "terminated")), outcomes
         state, ended, cause, _ = aff_row(p.aff)
@@ -381,12 +397,13 @@ def test_a_new_request_racing_a_termination_never_leaves_an_open_request(portal)
                 results["terminate"] = conn.execute("SELECT public.agency_affiliation_terminate(%s, %s, "
                                                     "'admin_decision', NULL)", (p.aff, admin_user)).fetchone()[0]
 
-        threads = [threading.Thread(target=request), threading.Thread(target=terminate)]
+        threads = [_thread(request, results), _thread(terminate, results)]
         for t in threads:
             t.start()
         for t in threads:
             t.join(30)
         assert not any(t.is_alive() for t in threads), "a deadlock"
+        _raise_thread_errors(results)
         assert results["terminate"] == "terminated" and results["ask"] in ("requested", "not_requestable")
         with fixture_db() as conn:
             assert conn.execute("SELECT count(*) FROM public.agency_termination_requests WHERE affiliation_id = %s "
@@ -415,12 +432,13 @@ def test_an_approval_racing_a_withdrawal_or_an_agency_closure_terminates_at_most
                 results["withdraw"] = conn.execute("SELECT public.agency_termination_request_withdraw(%s, %s, NULL)",
                                                    (rid, acct)).fetchone()[0]
 
-        threads = [threading.Thread(target=decide), threading.Thread(target=withdraw)]
+        threads = [_thread(decide, results), _thread(withdraw, results)]
         for t in threads:
             t.start()
         for t in threads:
             t.join(30)
         assert not any(t.is_alive() for t in threads), "a deadlock"
+        _raise_thread_errors(results)
         outcomes = (results["decide"], results["withdraw"])
         assert outcomes in (("approved", "not_open"), ("not_open", "withdrawn")), outcomes
         if outcomes[0] == "approved":  # the approval won: the partnership ended with the requester's cause
@@ -445,12 +463,13 @@ def test_an_approval_racing_a_withdrawal_or_an_agency_closure_terminates_at_most
                 results["close"] = conn.execute("SELECT public.agency_close(%s, %s, 'agency_request', 'race')",
                                                 (q.agency, admin_user)).fetchone()[0]
 
-        threads = [threading.Thread(target=decide_q), threading.Thread(target=close_q)]
+        threads = [_thread(decide_q, results), _thread(close_q, results)]
         for t in threads:
             t.start()
         for t in threads:
             t.join(30)
         assert not any(t.is_alive() for t in threads), "a deadlock"
+        _raise_thread_errors(results)
         assert results["close"] == "closed" and results["decide"] in ("approved", "not_open"), results
         state, ended, cause, _ = aff_row(q.aff)
         assert (state, ended) == ("terminated", True)
