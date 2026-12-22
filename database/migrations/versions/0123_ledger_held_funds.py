@@ -256,7 +256,7 @@ SYNC_SQL = f"""
         IF NOT FOUND THEN
             RETURN 'not_recognized';
         END IF;
-        -- PAY-15's state and the moderation as they are now; the row lock keeps a concurrent status change waiting
+        -- PAY-15's state and the moderation as they are now
         SELECT x.moderation_status, pr.hold, e.reversed_after_paise INTO d
             FROM public.donations x
             LEFT JOIN public.donation_reversals pr ON pr.donation_id = x.id
@@ -264,7 +264,7 @@ SYNC_SQL = f"""
                 SELECT ce.reversed_after_paise FROM public.donation_credit_events ce
                 WHERE ce.donation_id = x.id AND ce.reversed_after_paise IS NOT NULL
                 ORDER BY ce.id DESC LIMIT 1) e ON true
-            WHERE x.id = p_donation FOR SHARE OF x;
+            WHERE x.id = p_donation;  -- no PAY-15 row lock (0067's rule): a change meanwhile is moved next pass
         SELECT COALESCE(sum(l.amount_minor) FILTER (WHERE l.component = '{HELD}'), 0),
                COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.component = '{HELD}'), 0),
                COALESCE(sum(l.amount_minor) FILTER (WHERE l.entry_kind = 'component_reversal'

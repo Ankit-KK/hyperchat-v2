@@ -50,6 +50,8 @@ OLDER = {
     ("POST", "/agencies/{agency_id}/reinstate"): "agency_status_events",
     ("POST", "/agencies/{agency_id}/invoice-thresholds"): "agency_invoice_thresholds",
     ("POST", "/agencies/{agency_id}/verification"): "agency_payee_verifications",
+    ("POST", "/agency-termination-requests/{request_id}/approve"): "agency_termination_requests",  # 0120
+    ("POST", "/agency-termination-requests/{request_id}/refuse"): "agency_termination_requests",  # 0120
     ("POST", "/agencies/{agency_id}/classification"): "agency_classification_events",
     ("POST", "/agencies/{agency_id}/held-commission/release"): "agency_commission_hold_lifts",
     ("POST", "/creators/classification"): "creator_classification_events",

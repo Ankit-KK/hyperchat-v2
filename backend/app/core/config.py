@@ -264,6 +264,11 @@ class Settings(BaseSettings):
     google_client_id: str | None = None
     google_client_secret: SecretStr | None = None
     google_redirect_uri: str | None = None  # e.g. https://api.hyperchat.space/api/v1/auth/google/callback
+    # Q-126: a creator whose account signs in with Google confirms with a FRESH Google sign-in (auth_time at most
+    # 5 minutes old) before an OBS link is shown again. Off by default; independent of the OBS link key credential.
+    # Needs Google's "session age claims" setting on this client and the callback below registered there (owner).
+    obs_link_google_confirm_enabled: bool = False
+    obs_link_google_redirect_uri: str | None = None  # e.g. https://api.hyperchat.space/api/v1/dashboard/obs-links/google/callback
 
     # ── Cloudflare R2 object storage (app.storage). Uploads answer 503 until all of these are set.
     #    One bucket per environment; the key must be scoped to that bucket only. ──────────────
@@ -654,6 +659,10 @@ class Settings(BaseSettings):
     @property
     def google_enabled(self) -> bool:
         return bool(self.google_client_id and self.google_client_secret and self.google_redirect_uri)
+
+    @property
+    def obs_link_google_confirm_ready(self) -> bool:
+        return bool(self.obs_link_google_confirm_enabled and self.google_enabled and self.obs_link_google_redirect_uri)
 
     @field_validator("r2_bucket", "r2_public_base_url", "r2_endpoint", "invoice_store_bucket", mode="before")
     @classmethod

@@ -1,7 +1,7 @@
 """Final exchange rate for both shares: the creator's and the platform's INR follow the evidenced rate (Q-10, plan 7.6).
 
 Revision ID: 0122 (reserved by the owner 2026-12-20)
-Revises: 0118 (to be moved onto 0121 when 0119-0121 exist)
+Revises: 0121
 
 0098 records the evidenced settlement rate of a non-INR donation and the whole difference as one `fx` memo entry; the
 shares stayed at the provisional rate. This migration moves them, by ADDED entries only:
@@ -51,7 +51,7 @@ import re
 from alembic import op
 
 revision = "0122"
-down_revision = "0118"
+down_revision = "0121"
 branch_labels = None
 depends_on = None
 

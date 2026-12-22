@@ -122,3 +122,7 @@ class ShowcaseMetrics(_Model):  # E8
     streamers_live: int
     alerts_last_24h: int
     last_sync: str
+
+
+class AgencyCount(_Model):  # E11
+    active_agencies: int
