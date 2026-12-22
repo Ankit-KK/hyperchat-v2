@@ -188,10 +188,10 @@ async def test_a_usable_link_is_served_from_the_attacking_address_and_from_anoth
     app = process(Store(good))
 
     async def valid(ip):
-        return [(await call(app, good, ip)).status_code for _ in range(60)]
+        return [(await call(app, good, ip)).status_code for _ in range(40)]  # 80: one link has a limit
     attack, same, other = await asyncio.gather(statuses(app, [new() for _ in range(600)]), valid(ATTACKER),
                                                valid(ELSEWHERE))
-    assert attack.count(429) > 500 and same == other == [200] * 60
+    assert attack.count(429) > 500 and same == other == [200] * 40
 
 
 async def test_a_link_made_during_the_attack_gets_at_most_one_429_and_no_401():
@@ -217,6 +217,24 @@ async def test_a_query_that_began_before_a_link_was_made_never_refuses_it(monkey
     link = store.add(new())
     assert (await call(app, link)).status_code == 200
     assert (await older).status_code == 401 and store.queries == 2
+
+
+async def test_one_link_used_without_end_takes_nothing_from_the_others():
+    leaked, good = new(), new()
+    store = Store(leaked, good)
+    app = process(store)
+    got = await statuses(app, [leaked] * 500, ip=lambda n: f"10.0.0.{n % 250 + 1}")
+    assert 100 <= got.count(200) <= 200 and got.count(200) + got.count(429) == 500
+    assert store.lookups == got.count(200)  # a refused one asked nothing
+    assert int((await call(app, leaked)).headers.get("retry-after", 1)) == 1
+    assert (await call(app, good)).status_code == 200
+
+
+def test_the_limit_of_one_link_is_above_everything_its_sources_may_do_today():
+    from app.obs import service
+    from app.realtime import auth
+    each = (service.RATE_CLAIM, service.RATE_SESSION, service.RATE_OVERLAY, service.RATE_PICTURE, auth.RATE_CREDENTIAL)
+    assert sum(limit / window for _, limit, window in each) <= g.PER_SECOND / 2
 
 
 async def test_after_a_restart_one_query_serves_every_source():

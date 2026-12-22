@@ -26,6 +26,7 @@ log = logging.getLogger("hyperchat.obs")
 TOKEN = re.compile(r"obs_[0-9a-f]{64}\Z")  # app.obs.tokens.new_token; no other shape was ever imported
 MAX_KNOWN = 100_000  # links; about 12 MB (32-byte hashes in a set). A creator normally has one usable link
 FAILURES_PER_SECOND, FAILURES_AT_ONCE = 0.1, 20  # wrong tokens per address (IPv6 per /64)
+PER_SECOND, AT_ONCE = 10, 100  # requests with one usable link; all its limits in PostgreSQL together allow about 5/s
 PAUSE_SECONDS, MAX_PAUSE_SECONDS = 1.0, 2.0  # between two queries: 20 times the last one's duration, within these
 MAX_WAITING, WAIT_SECONDS, RETRY_SECONDS = 1000, 5.0, 5.0  # the wait is longer than the longest pause
 
@@ -39,6 +40,7 @@ class ObsGate:
         self.known: set[bytes] = set()
         self.complete = True  # False: more usable links than MAX_KNOWN, so a missing hash proves nothing
         self.failures = Buckets(FAILURES_PER_SECOND, FAILURES_AT_ONCE)
+        self.requests = Buckets(PER_SECOND, AT_ONCE)
         self.waiting = 0
         self._not_before = 0.0
         self._wanted: asyncio.Future | None = None  # the next query, not started yet
@@ -46,6 +48,13 @@ class ObsGate:
 
     async def refusal(self, token: str, address: str) -> Refusal | None:
         """None: PostgreSQL decides. Otherwise the answer; no connection was taken for this request."""
+        if refusal := await self._unknown(token, address):
+            return refusal
+        if wait := self.requests.take(sha256_hex(token)):  # one leaked link must not hold every creator's connections
+            return 429, "too_many_for_token", wait
+        return None
+
+    async def _unknown(self, token: str, address: str) -> Refusal | None:
         if not token:
             return 401, "missing_token", None
         if not TOKEN.match(token):

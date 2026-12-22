@@ -182,9 +182,10 @@ Always on; there is no setting.
 |---|---|---|
 | 401 | no token, not `obs_` + 64 hex characters, or not found by a query that began after the request came | stops for good |
 | 429, `Retry-After: 5` | 20 wrong tokens from this address (then one every 10 s; IPv6 per /64), or 1,000 requests already waiting | tries again |
+| 429 | more than 10 requests a second (100 at once) with one usable link, whatever the address | tries again |
 | 503, `Retry-After: 5` | the links could not be read within 5 s | tries again |
 
-- A usable link never counts as a failure and is never refused because of its address. Only a link this process does not
+- A usable link never counts as a failure and is never refused because of its address or of other links. Only a link this process does not
   know yet can get a 429 during an attack; its next try passes.
 - Refusals are the security event `obs_request_refused` with the reason, limited as in `app/security/refusals.py`, and
   write no access line. The other refusals of these routes (`request_rejected`) are limited too.
