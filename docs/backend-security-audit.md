@@ -598,7 +598,8 @@ D1 tooling) was re-checked with the audit's method. Nothing is deployed: DEV sti
   - No application code and no pinned dependency names `ImageMath`. One module uses pillow: `app/onboarding/images.py`.
   - A process in which importing `ImageMath` is an error loads every application module and processes every accepted format.
   - The attack needs a TIFF. Every upload that pillow opens (creator picture, creator background, agency logo) refuses one,
-    also when it is called PNG, JPEG or WebP; pillow may open only the format the signature check found.
+    also when it is called PNG, JPEG or WebP. Pillow opens a file only as the format the signature check found; for JPEG
+    that includes MPO (several JPEGs in one file), which is accepted as a JPEG and does not load `ImageMath` either (tested).
 - **Outside the pins:** the invoice scanner (not installed) uses Ubuntu's `python3-pikepdf`, which can load Ubuntu's own
   pillow to read images inside a PDF. The scanner never reads them, and pikepdf does not name `ImageMath`. `pip-audit` does
   not cover Ubuntu packages.

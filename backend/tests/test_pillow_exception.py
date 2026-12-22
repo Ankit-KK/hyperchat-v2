@@ -139,6 +139,12 @@ for fmt, modes in MODES.items():
             Image.new(mode, size).save(out, fmt)
             process(kind, out.getvalue(), MIME[fmt])
             done += 1
+for kind, size in (("profile", (300, 200)), ("background", (1920, 1080))):  # MPO: several JPEGs in one JPEG file
+    out = io.BytesIO()
+    Image.new("RGB", size, "red").save(out, "MPO", save_all=True, append_images=[Image.new("RGB", size, "blue")])
+    assert Image.open(io.BytesIO(out.getvalue()), formats=["JPEG"]).format == "MPO"
+    process(kind, out.getvalue(), "image/jpeg")
+    done += 1
 loaded = [m for m in sys.modules if m.startswith("PIL.") and "math" in m.lower()]
 print(json.dumps({"modules": len(modules), "images": done, "loaded": loaded}))
 '''
@@ -146,11 +152,11 @@ print(json.dumps({"modules": len(modules), "images": done, "loaded": loaded}))
 
 def test_the_running_application_never_loads_imagemath():
     """A fresh process in which importing ImageMath is an error loads every application module, and with them every
-    dependency they import, then takes every accepted format and pixel mode through both image kinds."""
+    dependency they import, then takes every accepted format and pixel mode, and an MPO sent as a JPEG, through both image kinds."""
     r = subprocess.run([sys.executable, "-B", "-c", PROBE], cwd=BACKEND, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr[-2000:] + r.stdout[-500:]
     out = json.loads(r.stdout.splitlines()[-1])
-    assert out["modules"] > 100 and out["images"] == 24 and out["loaded"] == []
+    assert out["modules"] > 100 and out["images"] == 26 and out["loaded"] == []
 
 
 # ── a TIFF reaches no decoder ───────────────────────────────────────────────────────────────────────────────────
@@ -190,4 +196,4 @@ def test_a_tiff_behind_the_first_bytes_of_an_accepted_format_is_refused(header, 
     assert sniff_image(data) == declared  # it does pass the signature check
     with pytest.raises(ApiError) as exc:
         process("profile", data, declared)
-    assert (exc.value.status, exc.value.reason) == (422, "image_corrupt")  # pillow may open that format only
+    assert (exc.value.status, exc.value.reason) == (422, "image_corrupt")  # opened as that format only (JPEG: also MPO)
