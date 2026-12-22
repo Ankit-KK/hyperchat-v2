@@ -164,8 +164,9 @@ async def test_wrong_tokens_from_a_thousand_addresses_cost_no_more():
 
 @pytest.mark.parametrize(("takes", "apart"), [(0.0, 1.0), (0.08, 1.6), (3.0, 2.0)])
 async def test_two_queries_are_never_closer_than_the_pause(monkeypatch, takes, apart):
-    """What makes "at most one query a second" true . The tests on the real clock do not notice a missing pause
-    on every machine (SEC2). This clock moves only when the gate sleeps or a query takes time; a longer query is followed by a longer pause."""
+    """What makes "at most one query a second" true. The tests on the real clock do not notice a missing pause on every
+    machine (SEC2). This clock moves only when the gate sleeps or a query takes time; a longer query is followed by a
+    longer pause."""
     now, began, ended = [1000.0], [], []
 
     async def sleep(seconds):
