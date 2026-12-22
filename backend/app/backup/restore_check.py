@@ -161,7 +161,8 @@ def record_column_leaks(conn: psycopg.Connection, version: str, roles: set[str])
         WHERE c.relnamespace = 'public'::regnamespace AND r.rolname = ANY(%s)
           AND (c.relname = ANY(%s) OR c.relname = 'users' AND a.attname = 'id')
           AND has_column_privilege(r.oid, c.oid, a.attnum, v.priv)""", (sorted(roles), list(RECORD_TABLES)))}
-    expected = {(r, "INSERT", t, c) for (r, t), columns in RECORD_COLUMNS.items() if r in roles for c in columns.split()}
+    expected = {(r, "INSERT", t, c) for (r, t), columns in RECORD_COLUMNS.items() if r in roles
+                for c in columns.split()}
     return sorted([f"{r} {p} {t}.{c}" for (r, p, t, c), whole in held.items()
                    if not whole and (r, p, t, c) not in expected]
                   + [f"missing: {r} {p} {t}.{c}" for r, p, t, c in expected - held.keys()])

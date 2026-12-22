@@ -395,7 +395,7 @@ def test_existing_applications_are_legacy_unreviewed_by_status_filter(app):
 
 
 def test_database_constraints_keep_states_consistent(env):
-    with db() as conn:
+    with fixture_db() as conn:  # the owner too: an API role is refused before the constraint (0027, 9025)
         sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('C', %s, "
                            "'+91 90000 00006') RETURNING id::text", ("apps-cons" + DOMAIN,)).fetchone()[0]
         for sql in ("UPDATE public.user_signups SET review_status = 'approved' WHERE id = %s",

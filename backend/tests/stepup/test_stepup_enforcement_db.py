@@ -49,6 +49,10 @@ def draft(verifier):  # noqa: F811
     set_enforcement("draft")
     return verifier
 
+# as ApplicationRepository.approve: the decision with who made it and when (9025 refuses it without them)
+APPROVE = ("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s, reviewed_by = %s, "
+           "reviewed_at = now() WHERE id = %s")
+
 
 @pytest.fixture(params=["draft", "active"])
 def mode(request, verifier):  # noqa: F811
@@ -399,16 +403,14 @@ def test_an_approval_claims_its_grant_and_records_the_creator_it_creates(mode):
                         {"slug": slug, "name": name, "razorpay_account": account, "email": params["email"]})
     with refused_tx("hyperchat_app") as conn:  # an approval never adopts an existing creator, even one it names
         assert conn.execute(CONSUME, adopt).fetchone()[0] == "ok"
-        conn.execute("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s",
-                     (old, app))
+        conn.execute(APPROVE, (old, adopt[1], app))
     with refused_tx("hyperchat_app") as conn:  # a creator without its approval: creator.create, not this grant
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
         conn.execute(NEW_CREATOR, (params["slug"], params["name"]))
     with db() as conn, conn.transaction():
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
         cid = conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0]
-        conn.execute("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s",
-                     (cid, app))
+        conn.execute(APPROVE, (cid, args[1], app))
     assert grant_row(g["grant_id"]) == (True, "user_signups.review_status")
     with fixture_db() as conn:
         assert conn.execute("SELECT effect FROM public.stepup_grant_effects WHERE grant_id = %s",
@@ -435,22 +437,24 @@ def test_an_approval_binds_the_applicants_address(mode):
     app = signup("S3-NV3")  # mixed case: the binding is lower(email)
     params = {"slug": "authtest-s3-nv3", "name": "NV3", "razorpay_account": "primary"}
     _, three_keys = approved(active, "s3-nv3-old", "application.approve", f"application:{app}", params)
-    approve = "UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s"
     with refused_tx("hyperchat_app") as conn:  # the pre-0037 parameter set
         assert conn.execute(CONSUME, three_keys).fetchone()[0] == "ok"
-        conn.execute(approve, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0], app))
+        conn.execute(APPROVE, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0],
+                               three_keys[1], app))
     bound = {**params, "email": ("S3-NV3" + DOMAIN).lower()}
     g, args = approved(active, "s3-nv3-new", "application.approve", f"application:{app}", bound)
     with fixture_db() as conn:  # the address changes after the administrator signed (as the owner: no guard)
         conn.execute("UPDATE public.user_signups SET email = %s WHERE id = %s", ("s3-nv3-swapped" + DOMAIN, app))
     with refused_tx("hyperchat_app") as conn:
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
-        conn.execute(approve, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0], app))
+        conn.execute(APPROVE, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0],
+                               args[1], app))
     with fixture_db() as conn:
         conn.execute("UPDATE public.user_signups SET email = %s WHERE id = %s", ("S3-NV3" + DOMAIN, app))
     with db() as conn, conn.transaction():  # the exact grant: approval and its creator_created effect both claim it
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
-        conn.execute(approve, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0], app))
+        conn.execute(APPROVE, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0],
+                               args[1], app))
     assert grant_row(g["grant_id"]) == (True, "user_signups.review_status")
     other = signup("s3-nv3-freeze")
     for role in ("hyperchat_app", "hyperchat_worker"):  # never from an API role, approved or not
@@ -471,18 +475,19 @@ def test_deleting_and_reinserting_an_application_cannot_redirect_a_signed_approv
     params = {"slug": "authtest-s3-nv3-del", "name": "Del", "razorpay_account": "primary",
               "email": ("s3-nv3-victim" + DOMAIN).lower()}
     _, args = approved(active, "s3-nv3-del", "application.approve", f"application:{victim}", params)
-    approve = "UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s"
     with db() as conn:  # the runtime role swaps the row, keeping its id
         conn.execute("DELETE FROM public.user_signups WHERE id = %s", (victim,))
         conn.execute("INSERT INTO public.user_signups (id, name, email, mobile_number) VALUES (%s, 'S', %s, "
                      "'+91 90000 00009')", (victim, "s3-nv3-attacker" + DOMAIN))
     with refused_tx("hyperchat_app") as conn:  # same id, another address: the signed hash does not match
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
-        conn.execute(approve, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0], victim))
+        conn.execute(APPROVE, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0],
+                               args[1], victim))
     fresh = signup("s3-nv3-attacker2")  # a new id: the grant names application:<victim>, never this one
     with refused_tx("hyperchat_app") as conn:
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
-        conn.execute(approve, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0], fresh))
+        conn.execute(APPROVE, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0],
+                               args[1], fresh))
     with refused_tx("hyperchat_app") as conn:  # and a re-insert can never arrive already approved
         conn.execute("INSERT INTO public.user_signups (name, email, mobile_number, review_status) VALUES "
                      "('S', %s, '+91 90000 00009', 'approved')", ("s3-nv3-preapproved" + DOMAIN,))

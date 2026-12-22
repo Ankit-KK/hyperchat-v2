@@ -518,6 +518,43 @@ def test_the_invariants_notice_one_sign_in_column_granted_back_or_lost(env):
             conn.execute("ROLLBACK")
 
 
+@requires_db
+def test_the_invariants_notice_an_audit_record_right_granted_back_or_lost(env):
+    """9025: with one of these columns a role backdates an audit event or takes a deleted administrator's id."""
+    from tests.integration import fixture_db
+    with fixture_db() as conn:
+        version = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()[0]
+        roles = set(restore_check.RUNTIME_ROLES)
+        leaks = lambda at=version: restore_check.record_column_leaks(conn, at, roles)  # noqa: E731
+        assert leaks() == []
+        for change, leak in (
+                ("GRANT INSERT (created_at) ON public.application_events TO hyperchat_auth",
+                 "hyperchat_auth INSERT application_events.created_at"),
+                ("GRANT INSERT (reason) ON public.creator_status_events TO hyperchat_app",
+                 "hyperchat_app INSERT creator_status_events.reason"),
+                ("GRANT UPDATE (new_name) ON public.streamer_name_changes TO hyperchat_worker",
+                 "hyperchat_worker UPDATE streamer_name_changes.new_name"),
+                ("GRANT UPDATE (id) ON public.users TO hyperchat_auth", "hyperchat_auth UPDATE users.id"),
+                ("REVOKE INSERT (note) ON public.application_events FROM hyperchat_app",
+                 "missing: hyperchat_app INSERT application_events.note")):
+            with conn.transaction(force_rollback=True):
+                conn.execute(change)
+                assert leaks() == [leak]
+                assert leaks("0121") == []  # a set from before 9025
+
+
+def test_the_record_columns_are_migration_9025s():
+    import importlib.util
+    (path,) = (restore_check.REPO / "database/migrations/versions").glob("9025_*.py")
+    module = importlib.util.module_from_spec(spec := importlib.util.spec_from_file_location("_m9025", path))
+    spec.loader.exec_module(module)
+    app = {(r, t): c.replace(",", "") for r, t, c in (
+        ("hyperchat_app", "application_events", module.EVENT_COLUMNS),
+        ("hyperchat_auth", "application_events", module.EVENT_COLUMNS),
+        ("hyperchat_app", "streamer_name_changes", module.RENAME_COLUMNS))}
+    assert restore_check.RECORD_COLUMNS == app and restore_check.RECORD_FROM == module.revision
+
+
 def test_the_protected_objects_reach_the_newest_migration():
     """The rule for every migration PR: set PROTECTED_THROUGH to the new revision and regenerate the file
     (python -m tests.backup.protected_objects_gen "<dsn>"); restore_check otherwise fails on every set at that head."""

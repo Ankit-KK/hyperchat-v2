@@ -52,8 +52,9 @@ Run journal: one host lock in the journal directory (both suites and --recover; 
 Before its first write the run records itself (tag, start, pid, boot id, process start time, API, database); before
 its first delete the cleanup journals the exact identities it resolved. The record becomes "clean" after a verified
 clean cleanup, "kept" where the rows stay (every database but the disposable CI one: the accounts are switched off, the
-rows are reported and never deleted), otherwise "dirty". A run refuses to start (exit 2) while any journal is "running" (an interrupted run:
-the lock is held), "dirty", or cannot be trusted; `smoke_dev_backend.py --recover` then cleans up exactly that run's rows
+rows are reported and never deleted), otherwise "dirty". A run refuses to start (exit 2) while any journal is "running"
+(an interrupted run: the lock is held), "dirty", or cannot be trusted; `smoke_dev_backend.py --recover`
+then cleans up exactly that run's rows
 (smoke_policy.cleanup: exact identities, nothing when anything is ambiguous) and records the result.
 Exit code: 0 = every runnable check passed (only approved external BLOCKED remain), 1 = a check failed, 2 = refused.
 """
@@ -1509,8 +1510,8 @@ finally:
             left = cleanup(c, owner, DOMAIN, STARTED, tag=TAG, journal=JOURNAL)
         print("cleanup left: " + ", ".join(f"{k}={v}" for k, v in left.items()), flush=True)
         if isinstance(left, smoke_policy.Kept):
-            check("cleanup", "the synthetic rows stay in this database (only a disposable one is emptied) and none gives "
-                  "access any more", smoke_policy.cleanup_state(left) == "kept", str(left.open))
+            check("cleanup", "the synthetic rows stay in this database (only a disposable one is emptied) and nobody can "
+                  "sign in with them", smoke_policy.cleanup_state(left) == "kept", str(left.open))
         else:
             check("cleanup", "no synthetic row left", smoke_policy.cleanup_state(left) == "clean", str(left))
     except Exception as exc:  # noqa: BLE001 - a failed cleanup is a FAIL with what is left, never silent

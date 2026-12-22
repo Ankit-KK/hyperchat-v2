@@ -686,7 +686,7 @@ def journal_update(path, **changes) -> dict:
 
 def journal_finish(path, left: dict | None, problems: list[str] | None = None) -> str:
     """"clean" only after a verified clean cleanup (every leftover count 0, no problem); "kept" when the synthetic rows
-    stay by rule and none of them gives access any more (Kept); otherwise "dirty"."""
+    stay by rule and nobody can sign in with them any more (Kept); otherwise "dirty"."""
     state = cleanup_state(left) if left is not None and not problems else "dirty"
     journal_update(path, state=state, leftovers=left, problems=problems or [])
     return state
@@ -713,8 +713,9 @@ HANDLED_TABLES = frozenset({"users", "streamers", "donations", "user_signups", "
 
 
 # The owner's database role deletes a run's rows only in the throwaway database of .github/scripts/setup-test-db.sh, and
-# only once ci-identity-capture.sh has marked it. DEV is not on the list and is not to be added: it holds restored V1 records, and an elevated deletion there needs its
-# own reviewed procedure and approval (owner, 2026-12-22), never a database name.
+# only once ci-identity-capture.sh has marked it. DEV is not on the list and is not to be added: it holds restored V1
+# records, and an elevated deletion there needs its own reviewed procedure and approval (owner, 2026-12-22), never a
+# database name.
 DISPOSABLE_DATABASES, DISPOSABLE_MARK = frozenset({"hyperchat_ci"}), "hyperchat-ci-disposable:"
 
 
@@ -1007,8 +1008,8 @@ def cleanup(app, owner, domain: str, started: datetime, *, tag: str, journal=Non
     alerts are kept (the off-host record of the admin actions under test); its creator_created alerts are removed.
     Each statement runs on its own (autocommit) so one failure cannot skip the rest; a failure raises CleanupError
     after the leftover count. The interrupted-run recovery (recover) uses this same path.
-    Only in a disposable database (disposable()). Anywhere else nothing is deleted through the owner: the rows stay, their
-    accounts are switched off, their sessions and invitations revoked, the partner key and the counters removed, and the
+    Only in a disposable database (disposable()). Anywhere else nothing is deleted through the owner: the rows stay,
+    their accounts are switched off, their sessions and invitations revoked, the partner key and the counters removed, and the
     answer is Kept.
     With `journal`, the identities a previous attempt journaled are unioned in (so user:<id> or obs:<hash> keys and
     creator_created alerts stay findable after their parent rows are gone), and the set is journaled (fsynced) before

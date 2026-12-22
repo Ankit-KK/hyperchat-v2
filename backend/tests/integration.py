@@ -667,7 +667,8 @@ def cleanup_synthetic_rows() -> None:
                           "creator_image_uploads"):  # 0039: image records, RESTRICT, no DELETE for the API
                 owner.execute(f"DELETE FROM public.{table} WHERE streamer_id IN {synthetic_creators}",
                               (SLUG_PREFIX + "%",))
-        conn.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE %s", (SLUG_PREFIX + "%",))
+            # through the owner: no runtime role deletes a creator (9025)
+            owner.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE %s", (SLUG_PREFIX + "%",))
         with fixture_db() as owner:  # 0049: every synthetic creation's creator_created alert (no FK to the creator)
             owner.execute("DELETE FROM public.system_alerts WHERE context->>'kind' = 'creator_created' "
                           "AND context->>'slug' LIKE %s", (SLUG_PREFIX + "%",))

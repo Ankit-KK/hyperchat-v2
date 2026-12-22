@@ -47,6 +47,48 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 - **Privacy:** ids, codes, times and counts only. After an account is deleted its id stays and names nobody in the live
   database; a backup may hold the name until it expires.
 
+## Which records can be trusted (migration 0135; `9025` until its turn)
+
+**The API's own login roles (`hyperchat_app`, `hyperchat_auth`) can only add a true event.**
+
+| Record | What the database checks |
+|---|---|
+| `application_events` | The same transaction made exactly this change to this application, now, and names the same administrator. One event per change. The API cannot set the id or the time, and cannot change or delete a row |
+| `streamer_name_changes` | The same transaction gave the creator this name. The named person is the creator's owner, or an administrator who is signed in. The old name is not checked |
+| `user_signups` (who reviewed, when) | Written only together with the decision, dated now, and never changed afterwards |
+| `creator_status_events` | No runtime role writes it. Two trusted functions do |
+| `kyc_restrict_creator`, `kyc_revoke_grace` | The name is an active administrator |
+
+**Passkeys and sessions are not the same proof.**
+
+- **With a passkey:** the transaction can name only the administrator who gave it, whether the record or the passkey comes
+  first. Two administrators' passkeys never go into one transaction.
+- **`stepup_actor_records.grant_id`** is set only on a row that this passkey's own action writes about its own target.
+  Anything else done in the same transaction is recorded without it. Before this migration, every such row was marked.
+- **Without a passkey** (a note, a rejection, an administrator's rename, a manual invitation) the name must be an
+  administrator who is signed in at that moment. It is not proof: a taken-over API could make a real change under the
+  name of another signed-in administrator. `grant_id` is empty there, and nothing calls it proven.
+
+**Trusted functions.** They run as the schema owner, with a fixed search path, so the checks above do not look inside
+them. `backend/tests/stepup/test_audit_record_rights_db.py` fails when one is added, or when who may run one changes.
+
+| Function | Who may run it | Why it is needed, and what it checks |
+|---|---|---|
+| `kyc_change_creator_status` | `hyperchat_lifecycle` | Changes a creator's status, which no API role may do. The name is an active administrator; activating and reactivating need the passkey once enforcement is active |
+| `onboarding_auto_activate` | `hyperchat_lifecycle` | The automatic activation. It takes no name and records nobody |
+| `onboarding_issue_invite` | `hyperchat_lifecycle` | An approved application's invitation without a passkey (migration 0038). The name is an active administrator, or nobody when automatic |
+| `agency_affiliation_refused_rejects_application` | nobody (a trigger) | Rejects the application of an existing creator who used an agency invitation. It records nobody |
+
+No runtime role owns a table, may become another role, or may switch a trigger off.
+
+**A former or deleted administrator.**
+
+- **Switch administrators off, never delete them.** Their name then stays readable in the user list.
+- After a deletion every history keeps the id, also who reviewed an application, who created an agency and who decided a
+  partnership. The audit log shows "account" and the id, without a name. An application's page keeps the id too.
+- An id is never given to another account: the API's roles cannot choose or change one.
+- A name that an earlier deletion had already emptied stays empty.
+
 ## What it does not show
 
 - **Closed tables:** only the time, what happened and who. Never the amount, the payment, the reason or the decision.
