@@ -5,7 +5,9 @@ every migration as `hyperchat_owner`, so all objects - including alembic_version
 the owner role, never by a login role.
 """
 
+import importlib.util
 import os
+import pathlib
 from logging.config import fileConfig
 
 from alembic import context
@@ -14,6 +16,10 @@ from sqlalchemy import create_engine, pool, text
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
+
+_SPEC = importlib.util.spec_from_file_location("hyperchat_load_once", pathlib.Path(__file__).with_name("load_once.py"))
+load_once = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(load_once)
 
 OWNER_ROLE = os.environ.get("HYPERCHAT_SCHEMA_OWNER", "hyperchat_owner")
 
@@ -43,7 +49,8 @@ def run_migrations_online() -> None:
             context.run_migrations()
 
 
-if context.is_offline_mode():
-    run_migrations_offline()
-else:
-    run_migrations_online()
+with load_once.migration_files():  # Alembic reads versions/ inside this block: each file is executed once
+    if context.is_offline_mode():
+        run_migrations_offline()
+    else:
+        run_migrations_online()
