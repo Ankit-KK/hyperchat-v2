@@ -619,7 +619,9 @@ def test_a_decision_and_a_direct_termination_wait_in_one_order_and_never_deadloc
 
     try:
         if order == "termination_holds_the_lock_first":
-            with fixture_db() as held:  # a termination that holds the agency row (shared) and the advisory lock
+            # a termination that holds the agency row (shared) and the advisory lock. The connections here are
+            # autocommit, so the locks live only inside this explicit transaction.
+            with fixture_db() as held, held.transaction():
                 held.execute("SELECT 1 FROM public.agencies WHERE id = %s FOR SHARE", (agency,))
                 held.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (space, agency))
                 worker, box = _in_thread(decide)
@@ -632,10 +634,12 @@ def test_a_decision_and_a_direct_termination_wait_in_one_order_and_never_deadloc
                     results["terminate"] = terminate(held)
                 except psycopg.errors.DeadlockDetected as exc:
                     results["terminate"] = exc
+                    raise psycopg.Rollback() from None  # the transaction is aborted: end it, releasing its locks
             worker.join(30)
             results["decide"] = box.get("error") or box.get("value")
         else:
-            with fixture_db() as request_lock:  # holds the request row: the decision stops right after the partnership
+            # holds the request row (in a transaction, as above): the decision stops right after the partnership
+            with fixture_db() as request_lock, request_lock.transaction():
                 request_lock.execute("SELECT 1 FROM public.agency_termination_requests WHERE id = %s FOR UPDATE",
                                      (rid,))
                 first, first_box = _in_thread(decide)
