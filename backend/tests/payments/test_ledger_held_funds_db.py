@@ -252,6 +252,28 @@ def test_parallel_walks_move_the_money_once(started):
     assert _booked(did) == {"held": 10000} and _moves(did) == 1
 
 
+@pytest.mark.parametrize("first, then", [("rejected", "approved"), ("approved", "rejected")])
+def test_a_status_change_during_an_open_walk_is_withheld_and_moved_once_next_pass(started, first, then):
+    """The walker takes no row lock (0067): moderation commits while a walk is open, which acted on the old status."""
+    sid, _ = _creator()
+    did, _ = _one(sid)
+    if first == "approved":  # held money of a donation approved again: the open walk moves it back
+        _moderate(did, "rejected")
+        assert _sync(did) == "moved_to_held"
+    _moderate(did, first)
+    with fixture_db() as walk, walk.transaction():
+        assert walk.execute(SYNC, (did,)).fetchone()[0] == ("moved_to_held" if first == "rejected" else "moved_back")
+        _moderate(did, then)  # commits at once: nothing waits on the open walk
+        if then == "rejected":
+            assert _payable(sid) == (0, 8900)  # rejected: never payable, whatever the walk does
+    # the walk committed a move for the old status: the figures withhold the donation until the next pass
+    assert _payable(sid) == (0, 8900)
+    assert _sync(did) == ("moved_back" if then == "approved" else "moved_to_held") and _sync(did) == "unchanged"
+    held = {"held": 10000} if then == "rejected" else {"creator": 8900, "platform": 1100}
+    assert _booked(did) == held and _payable(sid) == ((0, 8900) if then == "rejected" else (8900, 0))
+    _assert_clean(did)
+
+
 # ── already paid out ─────────────────────────────────────────────────────────────
 
 def _export_event(batch: int) -> None:
