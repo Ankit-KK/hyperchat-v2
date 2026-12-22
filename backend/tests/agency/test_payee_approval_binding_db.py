@@ -28,7 +28,8 @@ FIELDS = {"legal_name": "Northwind Talent LLP", "organization_type": "llp", "reg
 OTHER = {"legal_name": "Northwind Talents LLP", "organization_type": "company", "registration_id": "AAA-1235",
          "tax_id_type": "PAN", "tax_id": "29ABCDE1234F1Z6", "registered_address": "2 MG Road, Bengaluru",
          "payout_method": "wire", "account_last4": "4322", "bank_code": "HDFC0001235", "beneficiary_ref": "BEN-2"}
-EVIDENCE = {"documents": ["kyb-cert.pdf"], "reviewer_note": "matched \"registry\" ä 日本 \\"}
+EVIDENCE = {"documents": ["kyb-cert.pdf"], "reviewer_note": "matched \"registry\" ä 日本 😀 \\",
+            "pages": 12, "in_person": True, "expires": None, "check": {"source": "registry", "hits": [1, 2]}}
 REASON = "checked in person"
 
 
@@ -165,22 +166,32 @@ def test_enforced_without_a_passkey_is_refused(verifier, agencies):  # noqa: F81
 
 # ── the route ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-def test_the_route_asks_for_exactly_what_is_recorded_and_refuses_another_payee(portal):  # noqa: F811
+@pytest.mark.parametrize("state", ["draft", "active"])
+def test_the_route_asks_for_exactly_what_is_recorded_and_refuses_another_payee(portal, state):  # noqa: F811
     """C1-1's own case: an approval given for payee A, sent with payee B."""
     from tests.agency.test_agency_verification_db import session_of
-    _, _, agency, _ = partner(portal, "payee-route")
+    _, _, agency, _ = partner(portal, f"payee-route-{state}")
     relocate(agency, "XR")
     country("XR", True, ("INR",))
-    a, h = admin(portal, "payee-route-root")
+    a, h = admin(portal, f"payee-route-{state}-root")
+    uid, sid = session_of(a)
+    v, _, auth = approver(uid)
+    grant(v, uid, sid, auth, {"action": "session.aal2", "target": "session", "params": {}})  # admin access when active
+    set_enforcement(state)
+    try:
+        _payee_a_then_b(a, h, agency, uid, lambda want: grant(v, uid, sid, auth, want))
+    finally:
+        set_enforcement("draft")
+
+
+def _payee_a_then_b(a, h, agency: str, uid: str, approve) -> None:
     url = f"/api/v1/admin/agencies/{agency}/verification"
     body = {"action": "verify", "fields": FIELDS, "evidence": EVIDENCE, "reason": REASON}
     r = a.post(url, headers=h, json=body)
     assert r.status_code == 403 and r.json()["reason"] == "step_up_required", r.text
     want = r.json()["step_up"]
     assert want == {"action": ACTION, "target": f"agency:{agency}", "params": approval(FIELDS, "XR")}
-    uid, sid = session_of(a)
-    v, _, auth = approver(uid)
-    g = grant(v, uid, sid, auth, want)
+    g = approve(want)
     send = lambda b: a.post(url, headers={**h, GRANT: g["grant_id"]}, json=b)  # noqa: E731
     for changed in ({**body, "fields": {**FIELDS, "account_last4": "9999"}}, {**body, "evidence": {"note": "none"}},
                     {**body, "reason": "x"}):
