@@ -5,6 +5,7 @@ both orders of a passkey and a record, and races."""
 import threading
 import time
 import uuid
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -304,6 +305,19 @@ def test_no_runtime_role_can_become_another_or_step_around_the_guards(role):
             with pytest.raises(REFUSED):
                 conn.execute(sql)
         assert conn.execute("SELECT count(*) FROM pg_auth_members m WHERE m.member = %s::regrole", (role,)).fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("name, api", [("pg_ident.conf", "hyperchat"), ("pg_ident.production.conf", "hyperchat-prod")])
+def test_no_service_account_may_log_in_as_the_owner_or_the_passkey_role(name, api):
+    """pg_ident decides which database role a process may log in as. A taken-over API can use every role of its own
+    account, so the tests above try each of them; none of them is the owner's, the migrations' or the passkeys'."""
+    lines = (Path(__file__).parents[3] / "deploy" / "postgres" / name).read_text(encoding="utf-8").splitlines()
+    maps = [line.split() for line in lines if line.strip() and not line.startswith("#")]
+    assert {role for _, account, role in maps if account == api} == {
+        "hyperchat_app", "hyperchat_worker", "hyperchat_lifecycle", "hyperchat_auth"}
+    assert {account for _, account, role in maps if role == "hyperchat_stepup"} == {f"{api}-stepup"}
+    assert {account for _, account, role in maps if role in ("hyperchat_owner", "hyperchat_migrator", "postgres")} == {
+        "root"}
 
 
 def test_the_kyc_functions_take_an_active_administrator_only():

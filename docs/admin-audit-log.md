@@ -71,15 +71,19 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 
 **Trusted functions.** They run as the schema owner, with a fixed search path, so the checks above do not look inside
 them. `backend/tests/stepup/test_audit_record_rights_db.py` fails when one is added, or when who may run one changes.
+All four: owner `hyperchat_owner`, `SECURITY DEFINER`, no execute right for `PUBLIC`, `pg_temp` last in the search path.
 
-| Function | Who may run it | Why it is needed, and what it checks |
-|---|---|---|
-| `kyc_change_creator_status` | `hyperchat_lifecycle` | Changes a creator's status, which no API role may do. The name is an active administrator; activating and reactivating need the passkey once enforcement is active |
-| `onboarding_auto_activate` | `hyperchat_lifecycle` | The automatic activation. It takes no name and records nobody |
-| `onboarding_issue_invite` | `hyperchat_lifecycle` | An approved application's invitation without a passkey (migration 0038). The name is an active administrator, or nobody when automatic |
-| `agency_affiliation_refused_rejects_application` | nobody (a trigger) | Rejects the application of an existing creator who used an agency invitation. It records nobody |
+| Function | Who may run it | Inputs | Why it is needed, and what it checks |
+|---|---|---|---|
+| `kyc_change_creator_status` | `hyperchat_lifecycle` | creator, change, expected status, administrator, reason, expected payment account | Changes a creator's status, which no API role may do. The name is an active administrator; activating and reactivating need the passkey once enforcement is active |
+| `onboarding_auto_activate` | `hyperchat_lifecycle` | creator, expected payment account | The automatic activation. It takes no name and records nobody |
+| `onboarding_issue_invite` | `hyperchat_lifecycle` | application, hash of the link, days valid, administrator, automatic or not | An approved application's invitation without a passkey (migration 0038). The name is an active administrator, or nobody when automatic |
+| `agency_affiliation_refused_rejects_application` | nobody (a trigger) | none: the refused partnership's row | Rejects the application of an existing creator who used an agency invitation. It records nobody |
 
-No runtime role owns a table, may become another role, or may switch a trigger off.
+No runtime role owns a table, may become another role, or may switch a trigger off. The API's Linux account may log in as
+`hyperchat_app`, `hyperchat_worker`, `hyperchat_lifecycle` and `hyperchat_auth` (`deploy/postgres/pg_ident*.conf`), so a
+taken-over API has all four and can also call the functions above: with a real administrator's name, never an invented
+one. It cannot log in as the owner, for migrations or as `hyperchat_stepup`, which makes the passkey grants.
 
 **A former or deleted administrator.**
 

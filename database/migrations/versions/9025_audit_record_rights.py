@@ -93,7 +93,7 @@ EVENT_GUARD_SQL = f"""
             RETURN NEW;
         END IF;
         SELECT * INTO a FROM public.user_signups x WHERE x.id = NEW.signup_id;
-        IF CASE NEW.action
+        IF (CASE NEW.action  -- in parentheses: plpgsql would end the IF at the first THEN
                WHEN 'invite' THEN a.review_status = 'approved' AND a.invite_id = NEW.invite_id
                    AND a.streamer_id = NEW.streamer_id
                    AND EXISTS (SELECT 1 FROM public.user_invites i WHERE i.id = NEW.invite_id AND i.signup_id = a.id
@@ -102,7 +102,7 @@ EVENT_GUARD_SQL = f"""
                    WHEN 'approve' THEN a.review_status = 'approved' AND a.streamer_id = NEW.streamer_id
                    WHEN 'reject' THEN a.review_status = 'rejected' AND a.rejection_reason = NEW.note
                    WHEN 'reopen' THEN a.review_status = 'submitted' END
-           END IS NOT TRUE
+           END) IS NOT TRUE
            OR EXISTS (SELECT 1 FROM public.application_events e WHERE e.signup_id = NEW.signup_id
                       AND e.action = NEW.action AND e.created_at = now()) THEN
             RAISE EXCEPTION 'this transaction did not % the application, or already recorded it', NEW.action {REFUSE};
@@ -206,8 +206,8 @@ SIGNUPS_SQL = _once(SIGNUPS_SQL, "            IF NEW.email IS DISTINCT FROM OLD.
                     RAISE EXCEPTION 'who reviewed an application, and when, never changes afterwards' {REFUSE};
                 END IF;
             ELSIF NEW.reviewed_at IS DISTINCT FROM now()
-                  OR CASE WHEN NEW.reviewed_by IS NULL THEN pg_trigger_depth() = 1  -- deeper: 0078's own statement
-                          ELSE NOT {_present("NEW.reviewed_by")} END THEN
+                  OR (CASE WHEN NEW.reviewed_by IS NULL THEN pg_trigger_depth() = 1  -- deeper: 0078's own statement
+                           ELSE NOT {_present("NEW.reviewed_by")} END) THEN
                 RAISE EXCEPTION 'a decision is dated now and names an administrator who is signed in' {REFUSE};
             END IF;
             IF NEW.email IS DISTINCT FROM OLD.email THEN""")
