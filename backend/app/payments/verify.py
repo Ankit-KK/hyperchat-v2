@@ -2828,6 +2828,9 @@ HEAD_DELTAS = {
                              "creator_status_events, streamer_name_changes, streamers (DELETE) and users (id), their "
                              "guards, stepup_actor_records.xact, and four administrator columns without a foreign key. "
                              "No PAY-15 payment object, role or grant on one changes"),
+    "9026": no_payment_delta("a passkey for rejecting a creator's or an agency's application and for an administrator's "
+                             "rename, a creator's name only with its record, and which records a passkey proves "
+                             "(SR-A1-2). No PAY-15 payment object, role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

@@ -2586,3 +2586,22 @@ def test_the_audit_record_rights_head_moves_no_payment_expectation():
         FIXTURE_RECORDS["behaviour_heads"][RECORDS_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(RECORDS_HEAD) - 1]))
     assert found(at(RECORDS_HEAD), RECORDS_HEAD) == []
+
+
+DECISIONS_HEAD = "9026"  # a passkey for rejections and administrators' renames
+FIXTURE_DECISIONS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{DECISIONS_HEAD}.json"))
+                               .read_text(encoding="utf-8"))
+
+
+def test_the_decision_passkeys_head_moves_no_payment_expectation():
+    """Head 9026: applications and creators' names, none a PAY-15 payment object; its expectations are the preceding
+    head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(DECISIONS_HEAD))
+    assert list(FIXTURE_DECISIONS["heads"]) == [DECISIONS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_DECISIONS["heads"][DECISIONS_HEAD]
+    assert snap == FIXTURE_DECISIONS["snapshots"][FIXTURE_DECISIONS["heads"][DECISIONS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, DECISIONS_HEAD) == FIXTURE_DECISIONS["behaviours"][
+        FIXTURE_DECISIONS["behaviour_heads"][DECISIONS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(DECISIONS_HEAD) - 1]))
+    assert found(at(DECISIONS_HEAD), DECISIONS_HEAD) == []

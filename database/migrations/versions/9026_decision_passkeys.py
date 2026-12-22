@@ -71,6 +71,7 @@ def _needs(action: str, target: str, params: str, anchor: str) -> str:
 
 
 REJECT_GUARD = "stepup_guard_application_reject"
+REJECT_TRIGGER = f"zz_{REJECT_GUARD}"  # last: it sees the row as it is stored, after every other refusal
 REJECT_GUARD_SQL = f"""
     CREATE FUNCTION public.{REJECT_GUARD}() RETURNS trigger LANGUAGE plpgsql {SEC} AS $$
     BEGIN
@@ -162,7 +163,7 @@ def upgrade() -> None:
     op.execute(f"GRANT EXECUTE ON FUNCTION {PROOF} TO hyperchat_app")
     for sql in (PROVES_SQL, RENAME_GUARD_SQL, AGENCY_REJECT_SQL):
         op.execute(sql)
-    op.execute(f"CREATE TRIGGER aad_{REJECT_GUARD} BEFORE UPDATE OF review_status ON public.user_signups "
+    op.execute(f"CREATE TRIGGER {REJECT_TRIGGER} BEFORE UPDATE OF review_status ON public.user_signups "
                f"FOR EACH ROW EXECUTE FUNCTION public.{REJECT_GUARD}()")
     op.execute(f"CREATE CONSTRAINT TRIGGER {RECORDED} AFTER UPDATE OF streamer_name ON public.streamers "
                f"DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (session_user IN {API_ROLES} "
@@ -181,7 +182,7 @@ def downgrade() -> None:
         END $$
     """)
     op.execute(f"DROP TRIGGER {RECORDED} ON public.streamers")
-    op.execute(f"DROP TRIGGER aad_{REJECT_GUARD} ON public.user_signups")
+    op.execute(f"DROP TRIGGER {REJECT_TRIGGER} ON public.user_signups")
     for sql in (OLD_AGENCY_REJECT_SQL, OLD_RENAME_GUARD_SQL, OLD_PROVES_SQL):
         op.execute(sql)
     op.execute(f"DROP FUNCTION public.{REJECT_GUARD}(), public.{RECORDED}(), {PROOF}")

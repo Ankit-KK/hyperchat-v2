@@ -9292,3 +9292,61 @@ def test_9025_keeps_every_row_and_its_downgrade_refuses_while_a_deleted_account_
             conn.execute("DELETE FROM public.user_signups WHERE email LIKE %s", (mark + "%",))
             conn.execute("DELETE FROM public.users WHERE id = %s", (ids.get("admin"),))
     assert _version() == HEAD
+
+
+# ── 9026: a passkey for rejections and administrators' renames ──
+def test_9026_changes_exactly_the_listed_objects_and_its_downgrade_restores_everything(monkeypatch):
+    """As 9025's test; and the downgrade refuses, changing nothing, while a challenge for one of its actions exists.
+    (What the rules refuse: backend/tests/stepup/test_decision_passkeys_db.py.)"""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("9026").down_revision
+    user = None
+    try:
+        command.downgrade(cfg, base)
+        before = _whole_schema()
+        command.upgrade(cfg, "9026")
+        after = _whole_schema()
+        lost = {k: before[k] - after[k] for k in before}
+        new = {k: after[k] - before[k] for k in before}
+        for kind in ("tables", "columns", "sequences", "grants", "indexes", "shape"):
+            assert lost[kind] == new[kind] == set(), kind
+        assert lost["execute"] == set() and new["execute"] == {("hyperchat_app", "admin_record_proof(text,text)")}
+        bodies = {"agency_application_reject(uuid,uuid,text)", "streamer_name_changes_guard()",
+                  "stepup_grant_proves(text,text,text,jsonb)"}
+        added = {"stepup_guard_application_reject()", "streamer_rename_recorded()", "admin_record_proof(text,text)"}
+        assert {f[0] for f in lost["functions"]} == bodies and {f[0] for f in new["functions"]} == bodies | added
+        assert {(f[0], *f[2:]) for f in new["functions"]} >= {(f[0], *f[2:]) for f in lost["functions"]}
+        assert lost["triggers"] == set() and {t[:2] for t in new["triggers"]} == {
+            ("user_signups", "zz_stepup_guard_application_reject"), ("streamers", "streamer_rename_recorded")}
+        assert {c[:2] for c in lost["constraints"] | new["constraints"]} - {("streamers", "streamer_rename_recorded")} == {
+            ("stepup_challenges", "stepup_challenges_action_check")}
+        with _owner() as conn:
+            user = conn.execute("INSERT INTO public.users (email, role) VALUES ('migtest9026@example.invalid', 'admin') "
+                                "RETURNING id::text").fetchone()[0]
+            session = conn.execute("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, "
+                                   "absolute_expires_at) VALUES (%s, repeat('9', 64), 'x', now() + interval '1 day', "
+                                   "now() + interval '1 day') RETURNING id::text", (user,)).fetchone()[0]
+            conn.execute("ALTER TABLE public.stepup_challenges DISABLE TRIGGER USER")
+            conn.execute("INSERT INTO public.stepup_challenges (user_id, session_id, purpose, action, target, params_hash, "
+                         "canonical, challenge, expires_at) VALUES (%s, %s, 'action', 'creator.rename', 'creator:x', "
+                         "repeat('a', 64), 'c', decode(repeat('ab', 32), 'hex'), now() + interval '1 minute')",
+                         (user, session))
+            conn.execute("ALTER TABLE public.stepup_challenges ENABLE TRIGGER USER")
+        with pytest.raises(Exception, match="passkey challenges for its actions exist"):
+            command.downgrade(cfg, base)
+        assert _version() == "9026" and _whole_schema() == after
+        with _owner() as conn:
+            conn.execute("ALTER TABLE public.stepup_challenges DISABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.stepup_challenges WHERE user_id = %s", (user,))
+            conn.execute("ALTER TABLE public.stepup_challenges ENABLE TRIGGER USER")
+        command.downgrade(cfg, base)
+        assert _whole_schema() == before
+        command.upgrade(cfg, "9026")
+        assert _whole_schema() == after
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.users WHERE id = %s", (user,))
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD

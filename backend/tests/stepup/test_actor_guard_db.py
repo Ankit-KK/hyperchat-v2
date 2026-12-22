@@ -20,7 +20,7 @@ from tests.agency.test_agency_verification_db import EVIDENCE, FIELDS, D, finger
 from tests.integration import DOMAIN, db, fixture_db, make_streamer, make_user, requires_db, update_streamer
 from tests.stepup.test_mfa_api import ceremony, enroll
 from tests.stepup.test_sec_a_f_db import GRANT, A, api, browser, rejected_application, review_status  # noqa: F401
-from tests.stepup.test_stepup_db import CONSUME, admin, guards_off, verifier  # noqa: F401
+from tests.stepup.test_stepup_db import CONSUME, admin, guards_off, may_reject, verifier  # noqa: F401
 from tests.stepup.test_stepup_enforcement_db import approved, key_hash, mode, set_enforcement, signup  # noqa: F401
 
 pytestmark = requires_db
@@ -419,14 +419,18 @@ def test_the_record_outlives_the_account_and_a_later_change_of_the_name_is_recor
     with db() as conn:
         event = conn.execute(EVENT, (app, b)).fetchone()[0]
         for who, status, reason in ((b, "rejected", "x"), (c, "submitted", None)):
-            conn.execute("UPDATE public.user_signups SET review_status = %s, rejection_reason = %s, reviewed_by = %s, "
-                         "reviewed_at = now() WHERE id = %s", (status, reason, who, app))
+            with conn.transaction():
+                if status == "rejected":  # 9026: never without its passkey
+                    spend = may_reject(who, app, reason)
+                    assert conn.execute(*spend).fetchone()[0] == "ok"
+                conn.execute("UPDATE public.user_signups SET review_status = %s, rejection_reason = %s, reviewed_by = %s, "
+                             "reviewed_at = now() WHERE id = %s", (status, reason, who, app))
     with fixture_db() as conn:
         conn.execute("DELETE FROM public.users WHERE id = ANY(%s::uuid[])", ([b, c],))
         assert conn.execute("SELECT reviewed_by::text FROM public.user_signups WHERE id = %s",
                             (app,)).fetchone()[0] == c  # 9025: the id stays
     assert records(event) == [("application_events", b, None)]
-    assert records(app) == [("user_signups", b, None), ("user_signups", c, None)]
+    assert records(app) == [("user_signups", b, spend[1][0]), ("user_signups", c, None)]
 
 
 # ── transactions ────────────────────────────────────────────────────────────────

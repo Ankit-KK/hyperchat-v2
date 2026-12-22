@@ -32,7 +32,7 @@ Creator paths are `/api/v1/dashboard/streamers/{streamer}/…`.
 |---|---|---|---|
 | D-R1 | `GET …/settings` | 200 `DashboardSettings` | 401, 403, 404 |
 | D-M1 | `PATCH …/settings` | 200 `{settings, changed}` | 400 empty, 403 CSRF/access, 404, 422 |
-| D-M8 | `PUT …/name` `{name}` | 200 `{result, name, changes_remaining}` | 400 `name_rejected`, 403 CSRF/access/`owner_only`, 404, 422, 429 `name_change_limit` |
+| D-M8 | `PUT …/name` `{name}` | 200 `{result, name, changes_remaining}` | 400 `name_rejected`, 403 CSRF/access/`owner_only`, 403 `step_up_required` (an administrator: always needs a passkey), 404, 422, 429 `name_change_limit` |
 | D-R2 | `GET …/donations?limit=&cursor=` | 200 `{donations, next_cursor, has_more}` | 400 cursor, 422 limit |
 | D-R3 | `GET …/donations/stats` | 200 `DonationStats` | 401, 403, 404 |
 | D-R4 | `GET …/donations/export.csv?from=&to=` | 200 `text/csv` (attachment, streamed) | 400 range / too many rows |

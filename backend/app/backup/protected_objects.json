@@ -21,6 +21,12 @@
    "from": "0001",
    "roles": []
   },
+  "public.admin_record_proof(text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.agency_affiliation_activate(uuid,uuid)": {
    "from": "0001",
    "roles": [
@@ -1711,6 +1717,10 @@
    "from": "0001",
    "roles": []
   },
+  "public.stepup_guard_application_reject()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.stepup_guard_assurance()": {
    "from": "0001",
    "roles": []
@@ -1813,6 +1823,10 @@
    "roles": []
   },
   "public.streamer_order_prefix_free(text,uuid)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.streamer_rename_recorded()": {
    "from": "0001",
    "roles": []
   },
@@ -6979,5 +6993,5 @@
    }
   }
  },
- "through": "9025"
+ "through": "9026"
 }

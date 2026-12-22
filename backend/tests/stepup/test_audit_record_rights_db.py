@@ -13,7 +13,16 @@ import pytest
 from tests.integration import DOMAIN, db, fixture_db, make_streamer, make_user, requires_db, signed_in
 from tests.stepup.test_actor_guard_db import NOT_THE_PASSKEY, REFUSED, records
 from tests.stepup.test_sec_a_f_db import api, rejected_application  # noqa: F401
-from tests.stepup.test_stepup_db import CONSUME, admin, enrolled, grant, verifier  # noqa: F401
+from tests.stepup.test_stepup_db import (  # noqa: F401
+    CONSUME,
+    admin,
+    as_statement,
+    enrolled,
+    grant,
+    may_reject,
+    present,
+    verifier,
+)
 from tests.stepup.test_stepup_enforcement_db import APPROVE, NEW_CREATOR, approved, grant_row, mode, signup  # noqa: F401
 
 pytestmark = requires_db
@@ -60,7 +69,7 @@ def done(statements, role="hyperchat_app"):
 def test_an_event_must_match_what_this_transaction_did():
     a, b = admin("rec-a")[0], admin("rec-b")[0]
     app, other = signup("rec-app"), signup("rec-other")
-    reject = (REJECT, ("spam", a, app))
+    allowed, reject = may_reject(a, app, "spam"), (REJECT, ("spam", a, app))  # 9026: a rejection needs its passkey
     no_match = "did not .* the application"
     for role in API:
         for action in ("approve", "reject", "reopen", "invite"):  # nothing happened
@@ -73,17 +82,17 @@ def test_an_event_must_match_what_this_transaction_did():
         for sql in ("UPDATE public.application_events SET note = 'x'", "DELETE FROM public.application_events",
                     "TRUNCATE public.application_events"):
             refused([(sql, ())], "permission denied", role)
-    refused([reject, event(app, "reject", b, "spam")], no_match)  # another administrator's name
-    refused([reject, event(app, "reject", a, "another reason")], no_match)
-    refused([reject, event(app, "approve", a)], no_match)
-    refused([reject, event(other, "reject", a, "spam")], no_match)  # another application
-    refused([reject, event(app, "reject", a, "spam"), event(app, "reject", a, "spam")], "already recorded")
+    refused([allowed, reject, event(app, "reject", b, "spam")], f"{no_match}|{NOT_THE_PASSKEY}")  # another administrator's name
+    refused([allowed, reject, event(app, "reject", a, "another reason")], no_match)
+    refused([allowed, reject, event(app, "approve", a)], no_match)
+    refused([allowed, reject, event(other, "reject", a, "spam")], no_match)  # another application
+    refused([allowed, reject, event(app, "reject", a, "spam"), event(app, "reject", a, "spam")], "already recorded")
     assert events(app) == events(other) == []
-    done([reject, event(app, "reject", a, "spam"), event(app, "note", a, "seen")])  # what the API writes
+    done([allowed, reject, event(app, "reject", a, "spam"), event(app, "note", a, "seen")])  # what the API writes
     assert sorted(events(app)) == [("note", a), ("reject", a)]
     refused([event(app, "reject", a, "spam")], no_match)  # the decision of an earlier transaction
     done([event(app, "note", None, "auto:failed:transient")])  # the worker's outcome names nobody
-    assert records(app) == [("user_signups", a, None)]  # no passkey: recorded, never as proven
+    assert records(app) == [("user_signups", a, allowed[1][0])]
 
 
 def test_only_an_administrator_who_is_signed_in_can_be_named():
@@ -113,7 +122,7 @@ def test_who_decided_and_when_is_written_with_the_decision_and_never_later():
                        (", reviewed_by = %s, reviewed_at = now() + interval '1 day'", (a,)),
                        (", reviewed_at = now()", ()), ("", ())):  # nobody
         refused([(reject.format(rest), (*args, app))], "dated now and names")
-    done([(REJECT, ("x", a, app))])
+    done([may_reject(a, app, "x"), (REJECT, ("x", a, app))])
     for sql, args in (("reviewed_by = %s", (b,)), ("reviewed_by = NULL", ()), ("reviewed_at = now()", ()),
                       ("reviewed_at = NULL", ()), ("reviewed_by = %s, reviewed_at = now()", (b,))):
         refused([(f"UPDATE public.user_signups SET {sql} WHERE id = %s", (*args, app))], "never changes afterwards")
@@ -140,14 +149,15 @@ def test_a_rename_is_recorded_as_it_happened():
                       "actor_via, created_at) VALUES (%s, 'Auth Test', 'New name', %s, 'owner', now())", (sid, owner))],
             "permission denied")
     done([rename, (RENAMED, (sid, "Auth Test", "New name", owner, "owner"))])
-    done([(RENAME, ("Admin name", sid)), (RENAMED, (sid, "New name", "Admin name", a, "admin"))])
+    allowed = as_statement(a, "creator.rename", f"creator:{sid}", {"name": "Admin name", "old_name": "New name"})
+    done([allowed, (RENAME, ("Admin name", sid)), (RENAMED, (sid, "New name", "Admin name", a, "admin"))])
     refused([(RENAMED, (sid, "New name", "Admin name", a, "admin"))], not_done)  # an earlier transaction's
     with fixture_db() as conn:
         rows = conn.execute("SELECT id, actor_user_id::text FROM public.streamer_name_changes WHERE streamer_id = %s "
                             "ORDER BY id", (sid,)).fetchall()
     assert [who for _, who in rows] == [owner, a]
     found = [[r for r in records(i) if r[0] == "streamer_name_changes"] for i, _ in rows]  # other tables count too
-    assert found == [[], [("streamer_name_changes", a, None)]]
+    assert found == [[], [("streamer_name_changes", a, allowed[1][0])]]
 
 
 def test_no_runtime_role_writes_a_status_event_deletes_a_creator_or_chooses_an_account_id():
@@ -236,16 +246,14 @@ def test_several_passkeys_in_one_transaction_belong_to_one_administrator(mode): 
 def test_a_passkey_proves_only_what_it_was_given_for(mode):  # noqa: F811
     """The same administrator does something else in the same transaction: recorded, and not as proven."""
     app, other = rejected_application("rec-only"), signup("rec-only-other")
-    sid = make_streamer("authtest-rec-only")
     g, spend = approved(mode, "rec-only-a", "application.reopen", f"application:{app}", {})
     a = spend[1]
-    done([(CONSUME, spend), (REOPEN, (a, app)), (REJECT, ("x", a, other)), event(other, "reject", a, "x"),
-          (RENAME, ("Only", sid)), (RENAMED, (sid, "Auth Test", "Only", a, "admin"))])
+    refused([(CONSUME, spend), (REJECT, ("x", a, other))], "step-up")  # 9026: that needs its own
+    done([(CONSUME, spend), (REOPEN, (a, app)), event(other, "note", a, "x")])
     assert records(app) == [("user_signups", a, g["grant_id"])]
-    assert records(other) == [("user_signups", a, None)]
     with fixture_db() as conn:
         assert conn.execute("SELECT count(*), count(grant_id) FROM public.stepup_actor_records WHERE actor_user_id = %s",
-                            (a,)).fetchone() == (4, 1)
+                            (a,)).fetchone() == (2, 1)
 
 
 # ── trusted functions and switching roles ───────────────────────────────────────
@@ -358,15 +366,18 @@ def test_the_check_covers_the_apis_own_statements_and_not_a_trusted_functions():
 
 def test_a_deleted_administrators_id_stays_and_the_pages_show_it(api):  # noqa: F811
     gone, app = admin("rec-gone")[0], signup("rec-gone-app")
-    done([(REJECT, ("x", gone, app)), event(app, "reject", gone, "x")])
+    done([may_reject(gone, app, "x"), (REJECT, ("x", gone, app)), event(app, "reject", gone, "x")])
     with fixture_db() as conn:
         partner = conn.execute(
             "INSERT INTO public.agency_applications (organization_name, organization_type, country_code, "
             "representative_name, contact_email, description, terms_version, terms_sha256) VALUES ('Gone', 'agency', "
             "'IN', 'Rep', %s, 'd', 'v1', repeat('a', 64)) RETURNING id::text",
             (("rec-gone-ag" + DOMAIN).lower(),)).fetchone()[0]
-    with db() as conn:
-        conn.execute("SELECT * FROM public.agency_application_reject(%s, %s, 'x')", (partner, gone))
+    with db() as conn, conn.transaction():
+        present(conn, gone, "agency.application.reject", f"agency-application:{partner}",
+                {"email": ("rec-gone-ag" + DOMAIN).lower(), "organization_name": "Gone", "reason": "x"})
+        assert conn.execute("SELECT public.agency_application_reject(%s, %s, 'x')", (partner, gone)).fetchone()[0] == \
+            "rejected"
     with fixture_db() as conn:
         conn.execute("DELETE FROM public.users WHERE id = %s", (gone,))
         assert conn.execute("SELECT (SELECT reviewed_by::text FROM public.user_signups WHERE id = %s), (SELECT "
@@ -442,22 +453,27 @@ def test_race_two_approvals_leave_one_with_one_name(mode):  # noqa: F811
 
 def test_race_an_approval_and_a_rejection_leave_only_the_winners_event():
     app, a, b = signup("rec-race2"), admin("rec-race2-a")[0], admin("rec-race2-b")[0]
-    out = together(lambda: decide(app, a, "approve", slug="authtest-rec-race2"), lambda: decide(app, b, "reject"))
+    spend = may_reject(b, app, "x")[1]
+    out = together(lambda: decide(app, a, "approve", slug="authtest-rec-race2"),
+                   lambda: decide(app, b, "reject", spend=spend))
     assert sorted(type(o).__name__ for o in out) == ["LookupError", "str"]
     assert events(app) == [("approve", a) if out[0] == a else ("reject", b)]
 
 
 def test_race_an_event_for_another_transactions_open_or_finished_change_is_refused():
     app, a, b = signup("rec-race3"), admin("rec-race3-a")[0], admin("rec-race3-b")[0]
-    sid = make_streamer("authtest-rec-race3")
+    owner = make_user("rec-race3-owner" + DOMAIN)
+    sid = make_streamer("authtest-rec-race3", user_id=owner)
     forged = [event(app, "reject", a, "x"), event(app, "reject", b, "x"),
               (RENAMED, (sid, "Auth Test", "Raced", b, "admin"))]
     with db() as conn, conn.transaction():
+        assert conn.execute(*may_reject(b, app, "x")).fetchone()[0] == "ok"
         conn.execute(REJECT, ("x", b, app))
         conn.execute(RENAME, ("Raced", sid))
         for statement in forged:  # while it is open
             refused([statement])
         conn.execute(*event(app, "reject", b, "x"))
+        conn.execute(RENAMED, (sid, "Auth Test", "Raced", owner, "owner"))
     for statement in forged:  # and after it has committed
         refused([statement])
     assert events(app) == [("reject", b)]
@@ -473,6 +489,7 @@ def test_race_a_changed_reviewer_waits_for_the_decision_and_is_refused():
         except Exception as exc:  # noqa: BLE001
             out["swap"] = exc
     with db() as conn, conn.transaction():
+        assert conn.execute(*may_reject(a, app, "x")).fetchone()[0] == "ok"
         conn.execute(REJECT, ("x", a, app))
         thread = threading.Thread(target=swap)
         thread.start()

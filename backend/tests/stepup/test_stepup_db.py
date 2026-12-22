@@ -11,6 +11,7 @@ import psycopg
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
+from app.auth.tokens import sha256_hex
 from app.stepup.config import StepupSettings
 from app.stepup.verifier import StepupError, Verifier
 from tests.integration import DOMAIN, FIXTURE_ROLE, PG_HOST, db, fixture_db, make_user, requires_db, target
@@ -125,6 +126,40 @@ def present(conn, uid: str, action: str, target_: str, params: dict) -> None:
     """Approve exactly this with the administrator's passkey and consume the grant in conn's open transaction."""
     v, sid, auth = approver(uid)
     assert spend(conn, uid, grant(v, uid, sid, auth, {"action": action, "target": target_, "params": params})) == "ok"
+
+
+def as_statement(uid: str, action: str, target_: str, params: dict) -> tuple[str, tuple]:
+    """The statement that spends a fresh approval of exactly this by this administrator."""
+    v, sid, auth = approver(uid)
+    g = grant(v, uid, sid, auth, {"action": action, "target": target_, "params": params})
+    return CONSUME, (g["grant_id"], uid, sid, g["action"], g["target"], g["params_hash"])
+
+
+def reject_params(signup_id: str, reason: str) -> dict:
+    """What rejecting this application approves now (migration 9026), read as an administrator would see it."""
+    with fixture_db() as conn:
+        email, at = conn.execute("SELECT lower(email::text), (extract(epoch FROM reviewed_at) * 1000000)::bigint "
+                                 "FROM public.user_signups WHERE id = %s", (signup_id,)).fetchone()
+    return {"email": email, "reason": reason, "reviewed_at_us": at}
+
+
+def may_reject(uid: str, signup_id: str, reason: str) -> tuple[str, tuple]:
+    return as_statement(uid, "application.reject", f"application:{signup_id}", reject_params(signup_id, reason))
+
+
+def with_passkey(client, method: str, url: str, **kwargs):
+    """As the admin page: the request, then, when the API asks for a passkey, once more with a grant for exactly what it
+    named, from this browser's own session."""
+    r = client.request(method, url, **kwargs)
+    if r.status_code != 403 or r.json().get("reason") != "step_up_required":
+        return r
+    hashes = [sha256_hex(c.value) for c in client.cookies.jar]
+    with fixture_db() as conn:
+        uid, sid = conn.execute("SELECT user_id::text, id::text FROM public.sessions WHERE token_hash = ANY(%s)",
+                                (hashes,)).fetchone()
+    v, _, auth = approver(uid)
+    headers = {**kwargs.pop("headers", {}), "x-step-up-grant": grant(v, uid, sid, auth, r.json()["step_up"])["grant_id"]}
+    return client.request(method, url, headers=headers, **kwargs)
 
 
 @contextmanager

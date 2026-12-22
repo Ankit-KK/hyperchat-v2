@@ -22,6 +22,7 @@ from tests.integration import (
     requires_db,
     signed_in,
 )
+from tests.stepup.test_stepup_db import with_passkey
 
 pytestmark = requires_db
 S = "/api/v1/dashboard/streamers"
@@ -87,7 +88,7 @@ def test_three_changes_per_rolling_30_days(app):
 def test_an_admin_renames_and_counts_toward_the_limit(app):
     sid = make_streamer("authtest-name3", user_id=make_user("name3-owner" + DOMAIN))
     admin_h = signed_in(app, "name3-boss" + DOMAIN, role="admin")
-    r = app.put(f"{S}/{sid}/name", json={"name": "Admin Fixed"}, headers=admin_h)
+    r = with_passkey(app, "PUT", f"{S}/{sid}/name", json={"name": "Admin Fixed"}, headers=admin_h)
     assert r.status_code == 200 and r.json()["changes_remaining"] == 2, r.text
     assert _audit(sid)[0][0:2] == ("Auth Test", "Admin Fixed") and _audit(sid)[0][3] == "admin"
 
@@ -98,9 +99,11 @@ def test_owner_and_admin_changes_share_one_budget_of_three(app):
     owner_b = new_browser(app)
     owner_h = csrf_headers(login(owner_b, "name11-owner" + DOMAIN))
     admin_h = signed_in(app, "name11-boss" + DOMAIN, role="admin")
-    assert app.put(f"{S}/{sid}/name", json={"name": "By Admin 1"}, headers=admin_h).json()["changes_remaining"] == 2
+    r = with_passkey(app, "PUT", f"{S}/{sid}/name", json={"name": "By Admin 1"}, headers=admin_h)
+    assert r.json()["changes_remaining"] == 2
     assert owner_b.put(f"{S}/{sid}/name", json={"name": "By Owner"}, headers=owner_h).json()["changes_remaining"] == 1
-    assert app.put(f"{S}/{sid}/name", json={"name": "By Admin 2"}, headers=admin_h).json()["changes_remaining"] == 0
+    r = with_passkey(app, "PUT", f"{S}/{sid}/name", json={"name": "By Admin 2"}, headers=admin_h)
+    assert r.json()["changes_remaining"] == 0
     for client, h in ((owner_b, owner_h), (app, admin_h)):  # the window is used up for both
         r = client.put(f"{S}/{sid}/name", json={"name": "One Too Many"}, headers=h)
         assert r.status_code == 429, r.text

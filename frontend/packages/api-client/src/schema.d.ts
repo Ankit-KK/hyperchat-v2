@@ -521,7 +521,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reject Agency Application */
+        /**
+         * Reject Agency Application
+         * @description Needs a passkey approval of exactly this reason, in draft too: without one the answer is 403 step_up_required
+         *     with what to approve.
+         */
         post: operations["reject_agency_application_api_v1_admin_agency_applications__application_id__reject_post"];
         delete?: never;
         options?: never;
@@ -908,7 +912,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reject Application */
+        /**
+         * Reject Application
+         * @description Needs a passkey approval of exactly this reason, in draft too: without one the answer is 403 step_up_required
+         *     with what to approve.
+         */
         post: operations["reject_application_api_v1_admin_applications__signup_id__reject_post"];
         delete?: never;
         options?: never;
@@ -3051,7 +3059,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Change Display Name */
+        /**
+         * Change Display Name
+         * @description The owner renames without a passkey. An administrator needs an approval of exactly the old and the new name, in
+         *     draft too: without one the answer is 403 step_up_required with what to approve.
+         */
         put: operations["change_display_name_api_v1_dashboard_streamers__streamer__name_put"];
         post?: never;
         delete?: never;
@@ -4710,6 +4722,8 @@ export interface components {
             from_status: string | null;
             /** Has Note */
             has_note: boolean;
+            /** Proof */
+            proof: ("passkey" | "session") | null;
             /** Subject Id */
             subject_id: string | null;
             /** Subject Type */
