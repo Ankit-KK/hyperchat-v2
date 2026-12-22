@@ -23,6 +23,8 @@ from app.dashboard.validation import WRITABLE_SETTINGS
 from app.jobs.queue import enqueue
 from app.payments import figures
 from app.realtime import outbox
+from app.stepup.actions import StepUp, signable
+from app.stepup.grants import consume
 
 # Nullable booleans / mode are served with their column default, as Phase 4 does for the public API.
 _SETTINGS_COLS = """streamer_slug AS slug, streamer_name AS name, status,
@@ -177,10 +179,11 @@ class DashboardRepository:
             return await cur.fetchone(), changed
 
     async def change_name(self, streamer_id: str, name: str, *, actor_user_id: str, via: str, max_changes: int,
-                          window_days: int) -> tuple[str, int] | None:
+                          window_days: int, stepup: StepUp | None = None) -> tuple[str, int] | None:
         """T19: (result, changes remaining in the window) or None when the creator is gone. Under the creator's row
         lock, so concurrent requests count each other: 'unchanged' (same name, nothing written), 'limited' (the
-        window's changes are used up, nothing written) or 'applied' (streamers and its audit row, one transaction)."""
+        window's changes are used up, nothing written) or 'applied' (streamers and its audit row, one transaction).
+        `stepup`: an administrator's; its approval names the old and the new name and is spent only by a change."""
         params = {"id": streamer_id, "name": name, "actor": actor_user_id, "via": via, "days": window_days}
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("SELECT streamer_name FROM public.streamers WHERE id = %(id)s FOR UPDATE", params)
@@ -194,6 +197,10 @@ class DashboardRepository:
                 return "unchanged", max(max_changes - used, 0)
             if used >= max_changes:
                 return "limited", 0
+            if via == "admin":
+                await consume(cur, stepup.require(f"creator:{streamer_id}",
+                                                  {"name": name,
+                                                   "old_name": signable(row["streamer_name"], "old_name")}))
             # updated_at: the creator's page changed (app.public.revalidate reads it); streamers has no trigger for it
             await cur.execute("UPDATE public.streamers SET streamer_name = %(name)s, updated_at = now() "
                               "WHERE id = %(id)s", params)

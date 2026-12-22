@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from fastapi import Depends, Request
 
 from app.auth.dependencies import CurrentUser, require_admin
+from app.auth.service import AuthError
 from app.stepup.canonical import ACTIONS, CanonicalError, canonical_json, sha256_hex
 from app.stepup.grants import Grant, StepUpRefused, StepUpRequired
 
@@ -76,6 +77,9 @@ ROUTES = {
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment"): "agency.invoice.pay",  # 0106
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/void"): "agency.invoice.payment.void",  # 0106
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/correct"): "agency.invoice.payment.correct",  # 0106
+    ("POST", "/api/v1/admin/applications/{signup_id}/reject"): "application.reject",  # 9026, in draft too
+    ("POST", "/api/v1/admin/agency-applications/{application_id}/reject"): "agency.application.reject",  # 9026, same
+    ("PUT", "/api/v1/dashboard/streamers/{streamer}/name"): "creator.rename",  # 9026, same; only for an administrator
 }
 UNBOUND = {"mfa.credential.revoke": "passkeys are revoked by the operator only (S1); no API route revokes one yet"}
 
@@ -102,6 +106,22 @@ class StepUp:
             raise StepUpRefused("malformed") from None
         return Grant(grant_id, self.user_id, self.session_id, self.action, target, params_hash)
 
+    def require(self, target: str, params: dict) -> Grant:
+        """bind() for an action that needs its passkey while enforcement is draft too."""
+        grant = self.bind(target, params)
+        if grant is None:
+            raise StepUpRequired(self.action, target, params)
+        return grant
+
+
+def signable(value: str, field: str) -> str:
+    """A text a passkey approval can carry: refused here, before anybody is asked to approve it."""
+    try:
+        canonical_json(value)
+    except CanonicalError:
+        raise AuthError(400, f"{field} must not contain control characters", f"bad_{field}") from None
+    return value
+
 
 def uid(value: str | None) -> str | None:
     """A UUID as the database renders it (lowercase, hyphenated); None for anything else (the operation refuses it)."""
@@ -117,6 +137,11 @@ def step_up(action: str):
         raise ValueError(f"not an action: {action}")
 
     async def dependency(request: Request, current: CurrentUser = Depends(require_admin)) -> StepUp:
-        state = await request.app.state.auth.repo.stepup_enforcement()
-        return StepUp(action, current.user.id, current.session.id, request.headers.get(GRANT_HEADER), state)
+        return await step_up_of(request, current, action)
     return dependency
+
+
+async def step_up_of(request: Request, current: CurrentUser, action: str) -> StepUp:
+    """The context for a route that others than administrators use too (the caller has checked who this is)."""
+    state = await request.app.state.auth.repo.stepup_enforcement()
+    return StepUp(action, current.user.id, current.session.id, request.headers.get(GRANT_HEADER), state)

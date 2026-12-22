@@ -11,21 +11,23 @@ from datetime import datetime
 from psycopg.rows import dict_row
 
 FIELDS = ("created_at", "area", "action", "actor_type", "actor_id", "subject_type", "subject_id", "from_status",
-          "to_status", "has_note")
+          "to_status", "has_note")  # and `proof`, read for the page only
 AREAS = ("creators", "applications", "kyc", "moderation", "agencies", "payments", "accounts", "operations")
 
 
 def _arm(area: str, table: str, *, action: str, subject: str, subject_id: str, at: str = "t.created_at",
          actor_id: str = "NULL::uuid", actor: str = "", agency: str = "NULL::uuid", before: str = "NULL",
          after: str = "NULL", note: str = "false", where: str = "true", join: str = "",
-         row_id: str = "t.id::text") -> str:
+         row_id: str = "t.id::text", proof: str = "NULL") -> str:
     """One table. `subject`: a SQL expression. `actor`: how a row without an account id is labelled. It defaults to
     'unknown', because before 0114 deleting an account also emptied the column: only what the row itself proves is
-    called automatic."""
+    called automatic. `proof`: the row's own word on how its account was established; without it, search() asks
+    admin_record_proof() (9026)."""
     label = f"CASE WHEN {actor_id} IS NOT NULL THEN 'account' {actor} ELSE 'unknown' END"
     return (f"SELECT {row_id} AS row_id, {at} AS created_at, '{area}' AS area, {action} AS action, "
             f"{label} AS actor_type, {actor_id} AS actor_id, {subject} AS subject_type, {subject_id} AS subject_id, "
-            f"{before}::text AS from_status, {after}::text AS to_status, {note} AS has_note, {agency} AS agency_id "
+            f"{before}::text AS from_status, {after}::text AS to_status, {note} AS has_note, {agency} AS agency_id, "
+            f"'{table.partition('(')[0]}' AS source, {proof}::text AS proof "
             f"FROM public.{table} t {join} WHERE {where}")
 
 
@@ -117,7 +119,7 @@ _ARMS = (
     # 0114. `agency` is the second id the subject filter also matches: the linked creator, the new or the previous owner
     _arm("accounts", "admin_account_events", action="t.action", subject="COALESCE(t.subject_type, 'platform')",
          subject_id="t.subject_id", actor_id="t.actor_user_id", agency="t.related_id",
-         actor="WHEN t.proof = 'operator' THEN 'operator' WHEN true THEN 'automatic'",
+         actor="WHEN t.proof = 'operator' THEN 'operator' WHEN true THEN 'automatic'", proof="t.proof",
          before=f"NULLIF(concat_ws('/', t.old_role, {_ACTIVE.format('old')}), '')",
          after=f"NULLIF(concat_ws('/', t.new_role, {_ACTIVE.format('new')}, "
                "CASE WHEN 'streamer_id' = ANY (t.changed_fields) THEN 'creator_link_changed' END), '')"),
@@ -147,9 +149,11 @@ async def search(connection_factory, *, since: datetime, until: datetime, area: 
     async with connection_factory() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(f"SELECT count(*) AS n {source}", params)
         total = (await cur.fetchone())["n"]
-        await cur.execute(f"SELECT {', '.join('e.' + f for f in FIELDS)} {source} "
-                          "ORDER BY e.created_at DESC, e.area, e.action, e.row_id LIMIT %(limit)s OFFSET %(offset)s",
-                          params)
+        order = "ORDER BY {0}.created_at DESC, {0}.area, {0}.action, {0}.row_id"
+        await cur.execute(f"SELECT {', '.join('p.' + f for f in FIELDS)}, CASE WHEN p.actor_type = 'account' THEN "
+                          "COALESCE(p.proof, public.admin_record_proof(p.source, p.row_id)) END AS proof "
+                          f"FROM (SELECT e.* {source} {order.format('e')} LIMIT %(limit)s OFFSET %(offset)s) p "
+                          f"{order.format('p')}", params)
         return await cur.fetchall(), total
 
 
