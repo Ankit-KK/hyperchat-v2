@@ -97,6 +97,19 @@ the donation is held (`H-CONFLICT`) until a newer event or record.
 
 **`stripe_reconciler_resolutions` finishes no refund or dispute the provider still shows.** Only the database owner can
 write it, once per finding. While the provider's latest listing shows the id, it has no effect on the payout block.
+The Razorpay listing (Q92-G4) and the owner's record (Q92-G5) come in the same migration, so there is no deployment
+with the first and without the second; the record replaces this table as the way to end a finding that is still listed,
+and it never reads or reuses a resolution row.
+
+**Refunds of payments that are not HyperChat V2's** (V1 payments on the same Razorpay account, or another product's) are
+stored as findings without an alert or a payout block, and do not affect the payout gate. The database owner counts them:
+```sql
+SELECT count(*) FROM public.stripe_reconciler_findings f WHERE f.provider = 'razorpay' AND NOT EXISTS (SELECT 1 FROM
+  public.donations d WHERE d.provider_payment_id = f.provider_payment_id AND d.legacy_source_table IS NULL
+  AND d.payment_account IS NOT NULL AND d.provider_order_id IS NOT NULL);
+```
+After a deployment the Razorpay payout gate stays closed while the listing catches up: one run (every 5
+minutes) per day since the first paid V2 donation. That raises no alert of its own.
 
 **After a restore** the database owner sets a mark, so that no payout opens before everything was listed again:
 `docs/backup-recovery.md`, "After every whole-database restore".

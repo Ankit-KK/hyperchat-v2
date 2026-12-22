@@ -33,6 +33,7 @@ from tests.payments.fakes import integrity_body, sign, webhook_body
 from tests.payments.lost_reversals_tools import Owner, razorpay_objects, stripe_objects
 from tests.payments.stripe_integrity_corpus import event as stripe_event
 from tests.payments.stripe_integrity_corpus import raw as stripe_raw
+from tests.payments.test_accounting_db import _paid as _v1_paid
 from tests.payments.test_ledger_db import _assert_mirrors_pay15, _check, _entries, _sums
 from tests.payments.test_ledger_stripe_switch_db import _pass, switched_on
 from tests.payments.test_payments_db import client, rz_env  # noqa: F401 (fixtures)
@@ -659,6 +660,59 @@ def test_a_refund_of_a_payment_hyperchat_does_not_know_is_stored_without_an_aler
     with fixture_db() as conn:
         assert conn.execute("SELECT provider, account, mode, phase FROM public.stripe_reconciler_findings WHERE "
                             "provider_ref = %s", (ref,)).fetchall() == [("razorpay", "primary", "test", None)]
+
+
+def test_catching_up_days_of_listings_with_v1_and_unknown_refunds_alerts_nothing_and_blocks_no_payout(razorpay_only):
+    """S2 on Q92-G4 (questions 1 and 2): after a deployment the watermark is days behind and the account holds refunds of
+    V1 payments and of payments that are not HyperChat's. Catching up, a day per run, keeps the Razorpay payout gate
+    closed (reconciler_gap, a time rule) and then opens it; none of them is alerted or blocks a payout, and the owner can
+    count them with one read (docs/operations/lost-payment-webhooks.md, section 3)."""
+    p = razorpay_only
+    o = paid(p)
+    v1 = [SimpleNamespace(pid=_imported(o.sid)) for _ in range(2)]
+    strangers = [SimpleNamespace(pid="pay_STRANGER" + secrets.token_hex(3)) for _ in range(2)]
+    refunds = [(x, p.ref("refund"), "processed") for x in v1 + strangers]
+    with fixture_db() as conn, conn.transaction():  # deployed three days after the first paid V2 donation
+        conn.execute("UPDATE public.donations SET created_at = now() - interval '3 days' WHERE id = %s", (o.did,))
+        conn.execute("UPDATE public.razorpay_reconciler_runs SET covered_from = least(covered_from, now() - interval "
+                     "'4 days'), covered_through = least(covered_through, now() - interval '3 days'), watermark = "
+                     "least(watermark, now() - interval '3 days') WHERE ok AND NOT again")
+
+    def gate() -> list:
+        with db("hyperchat_readonly") as conn:
+            return conn.execute("SELECT reasons FROM public.payment_payout_gate() WHERE provider = 'razorpay'"
+                                ).fetchone()[0]
+    try:
+        runs = 0
+        while "reconciler_gap" in gate():
+            assert runs < 6, "the watermark did not catch up a day per run"
+            for created in (2 * 86400 + 600, 86400 + 600, 600):  # the same refunds, created on each of those days
+                assert p.monitor(o, refunds=refunds, created=created)["reconciler_error"] is None
+            runs += 1
+        assert runs >= 1
+        refs = [r for _, r, _ in refunds]
+        assert alerts_for(*refs, *(x.pid for x in v1 + strangers)) == [] and reasons(o) == []
+        with fixture_db() as conn:
+            v1_dids = [r[0] for r in conn.execute("SELECT id::text FROM public.donations WHERE provider_payment_id = "
+                                                  "ANY (%s)", ([x.pid for x in v1],)).fetchall()]
+            (stored,) = conn.execute(NOT_V2_FINDINGS + " AND f.provider_ref = ANY (%s)", (refs,)).fetchone()
+        assert len(v1_dids) == 2 and all(_blocks(d) == [] for d in v1_dids)
+        assert stored == len(refunds)
+    finally:
+        with fixture_db() as conn:
+            conn.execute("UPDATE public.donations SET created_at = now() WHERE id = %s", (o.did,))
+
+
+# The owner's count of Razorpay findings that belong to no paid V2 donation (V1 or another product); the same query as in
+# docs/operations/lost-payment-webhooks.md
+NOT_V2_FINDINGS = ("SELECT count(*) FROM public.stripe_reconciler_findings f WHERE f.provider = 'razorpay' AND NOT "
+                   "EXISTS (SELECT 1 FROM public.donations d WHERE d.provider_payment_id = f.provider_payment_id AND "
+                   "d.legacy_source_table IS NULL AND d.payment_account IS NOT NULL AND d.provider_order_id IS NOT NULL)")
+
+
+def _imported(sid: str) -> str:
+    """A paid V1 donation as the cutover ETL loads it; its Razorpay payment id."""
+    return _v1_paid(sid, provenance="imported")[1]
 
 
 @pytest.mark.parametrize("kind", ["refunds", "disputes"])
