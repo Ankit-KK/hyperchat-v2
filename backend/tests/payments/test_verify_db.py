@@ -3584,7 +3584,12 @@ def test_i20_follows_the_listed_state_rule_of_0128_in_both_directions(vdb):
     assert blocked(moved)
     _stripe_evidence(vdb, moved, pi, "refund", ref, "succeeded")
     list_state(ref, pi, "succeeded")
-    assert [blocked(d) for d in (failed, lost, unknown, moved)] == [True, True, True, False]
+    arrived, pi = _stripe_donation(vdb, sid)  # S2: released only by agreement: the event came, no listing after it
+    ref = "re_TESTvrf" + secrets.token_hex(4)
+    list_state(ref, pi, "succeeded")
+    assert blocked(arrived)
+    _stripe_evidence(vdb, arrived, pi, "refund", ref, "succeeded")
+    assert [blocked(d) for d in (failed, lost, unknown, moved, arrived)] == [True, True, True, False, False]
     report = vdb.verify()
     assert not found(report, "I20"), [f for f in report["findings"] if f["invariant"] == "I20"]
 
