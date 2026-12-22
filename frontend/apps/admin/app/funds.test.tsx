@@ -438,6 +438,7 @@ describe("agency verification", () => {
     type("Legal name", "Bright Talent LLP");
     type("Evidence (documents or notes; kept, never shown again)", "Registration certificate, 2026-12-05");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Record the verification…" })));
+    await waitFor(() => expect(posts()).toHaveLength(1)); // the page hashes the evidence first
     expect(posts()[0]).toMatchObject({
       path: "/api/v1/admin/agencies/g1/verification",
       body: {
