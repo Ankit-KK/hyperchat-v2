@@ -679,6 +679,9 @@ REFUND_SQL = f"""
             RETURN 'held';
         ELSIF LEAST(GREATEST(COALESCE(d.pay15, 0), 0), g.amount_minor) <> d.mirrored THEN
             RETURN 'reversal_pending';  -- the shares' reversal is posted first, as in ledger_fx_shares_settle
+        ELSIF EXISTS (SELECT 1 FROM public.payment_integrity_current c WHERE c.donation_id = p_donation
+                      AND c.provider_payment_id = g.provider_payment_id AND c.kind = 'refund' AND c.conflicting) THEN
+            RETURN 'missing_evidence';  -- Q-115: contradictory evidence of a refund, whatever its shown status
         END IF;
         -- every processed refund of the completing payment, with its settled INR lines by refund id (one each)
         SELECT COALESCE(sum(r.amount_paise), 0)::bigint AS minor, COALESCE(sum(x.taken), 0)::bigint AS taken,

@@ -2855,7 +2855,7 @@ HEAD_DELTAS = {
                    "ledger_fx_shares_pending_gated": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
         pins={"ledger_fx_shares_settle": "7e659a02b6c1395892da0583066216be",  # md5(prosrc), PostgreSQL 17
               "ledger_fx_shares_settle_pending": "7178f2259dee8bc6f97c53250c8cab84",
-              "ledger_fx_refund_settle": "f443891776c67cdeedd215e7edde10cd",
+              "ledger_fx_refund_settle": "f30bbe76424fcedfbfd0a8bee1492d6f",
               "ledger_fx_evidence_state": "b29f5c3afafc37cdc300fd7ae43087ef",
               "ledger_fx_account_holds": "665ba2fb4e318868ebbe52068dcfb6f9",
               "ledger_set_fx_shares": "ff544a386ddc6f8c8783e339572ac608",

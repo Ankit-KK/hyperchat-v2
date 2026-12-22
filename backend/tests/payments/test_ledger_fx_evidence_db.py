@@ -254,6 +254,19 @@ def test_a_refund_cost_whose_evidence_is_withdrawn_is_reported():
 
 # ── Stripe: the same rule for its status names ──────────────────────────────────
 
+@pytest.mark.parametrize("hold", [None, False])
+def test_an_unknown_hold_stops_a_razorpay_line_and_never_a_stripe_one(hold):
+    """Stripe has no hold and its parser stores it as unknown: there `available` decides alone (0124 relies on it)."""
+    def ready(provider: str, settled, status) -> bool:
+        with fixture_db() as conn:
+            return conn.execute("SELECT public.ledger_settlement_ready(%s, %s, %s, %s)",
+                                (provider, settled, hold, status)).fetchone()[0]
+    assert ready("stripe", None, "available") is True
+    assert ready("stripe", None, "pending") is ready("stripe", None, None) is ready("stripe", True, None) is False
+    assert ready("razorpay", True, None) is (hold is False)
+    assert ready("razorpay", None, None) is ready("razorpay", False, None) is False
+
+
 @pytest.mark.parametrize("status", ["paid", "failed", "canceled", "pending", "in_transit"])
 def test_a_stripe_line_counts_only_in_a_paid_payout(status):
     did = _stripe_paid(_creator(), "100", "INR")
