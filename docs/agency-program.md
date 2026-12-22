@@ -529,7 +529,13 @@ code (IFSC / SWIFT) and a bank-portal beneficiary reference. Any other field (a 
 the call.
 
 `POST /api/v1/admin/agencies/{id}/verification` `{action: verify|revoke, fields, evidence, reason}` (201; step-up
-`agency.verification.record` on `agency:{id}` with `{action}`). `verify` needs an agency that is active or
+`agency.verification.record` on `agency:{id}`, **required in `draft` too**, migration 9024). The approval of a
+`verify` covers exactly what is stored: the action, the agency's country, the ten payee fields, the reason, and
+`evidence_sha256` (the SHA-256 of the evidence's canonical JSON; the evidence itself is not in the signed text, which
+`stepup_challenges` keeps). The database reads these back from the row it stored, so any other value, agency or
+administrator is refused and nothing stays written. A `revoke` is approved for `{action}`. Field values, the reason and
+the evidence take no control characters; evidence keys are `[a-z0-9_]` and its numbers whole.
+`verify` needs an agency that is active or
 `restricted` (0080: closed not for cause, so it may still invoice what it earned, OD-P5; suspended and closed for cause
 are refused) whose country is enabled (0103), every field the country row requires (`required_fields`: `{field: true}` or `{field: [allowed]}`) and
 non-empty evidence. `revoke` needs a current verification and a reason; approval (and payment) stop at once.

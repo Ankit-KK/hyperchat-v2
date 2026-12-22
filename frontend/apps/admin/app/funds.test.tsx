@@ -395,6 +395,29 @@ describe("recording an agency payment", () => {
 });
 
 describe("agency verification", () => {
+  const NOTE_SHA = "3988009c8603703766fd9b47cd849b9e92ab023bf8c2c811a32aa68d73f7f05e";
+  const wants = (params: Record<string, unknown>) => () =>
+    answer(
+      {
+        error: "Approve this action with your passkey",
+        reason: "step_up_required",
+        step_up: { action: "agency.verification.record", target: "agency:g1", params },
+      },
+      403,
+    );
+  const nothing = {
+    legal_name: null,
+    organization_type: null,
+    registration_id: null,
+    tax_id_type: null,
+    tax_id: null,
+    registered_address: null,
+    payout_method: null,
+    account_last4: null,
+    bank_code: null,
+    beneficiary_ref: null,
+    reason: null,
+  };
   const open = async () => {
     render(<Invoices ctx={draft} />);
     await opened();
@@ -415,8 +438,6 @@ describe("agency verification", () => {
     type("Legal name", "Bright Talent LLP");
     type("Evidence (documents or notes; kept, never shown again)", "Registration certificate, 2026-12-05");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Record the verification…" })));
-    expect(screen.getByText(/pays nothing/)).toBeTruthy();
-    await confirm();
     expect(posts()[0]).toMatchObject({
       path: "/api/v1/admin/agencies/g1/verification",
       body: {
@@ -465,36 +486,61 @@ describe("agency verification", () => {
     expect(posts()).toEqual([]);
     expect(screen.getByText(/account ending 6789/)).toBeTruthy();
     type("Reason (required to revoke)", "Account closed");
+    routes["POST /api/v1/admin/agencies/g1/verification"] = wants({ action: "revoke" });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Revoke the verification…" })));
-    expect(screen.getByText(/approving and paying its invoices stops at once/)).toBeTruthy();
-    await confirm();
+    expect(await screen.findByText(/approving and paying its invoices stops at once/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeTruthy(); // in draft too
     expect(posts()[0]).toMatchObject({
       body: { action: "revoke", fields: {}, reason: "Account closed" },
     });
   });
 
-  it("asks to approve exactly agency.verification.record on that agency", async () => {
-    routes["POST /api/v1/admin/agencies/g1/verification"] = () =>
-      answer(
-        {
-          error: "Approve it first",
-          code: null,
-          reason: "step_up_required",
-          step_up: {
-            action: "agency.verification.record",
-            target: "agency:g1",
-            params: { action: "verify" },
-          },
-        },
-        403,
-      );
-    render(<Invoices ctx={active} />);
+  const ask = async (ctx: typeof draft) => {
+    render(<Invoices ctx={ctx} />);
     await opened();
     fireEvent.change(await screen.findByLabelText("Agency"), { target: { value: "g1" } });
     await screen.findByRole("form", { name: "Record a verification" });
+    type("Legal name", " Bright Talent LLP ");
+    type("Last four characters of the account", "6789");
     type("Evidence (documents or notes; kept, never shown again)", "Certificate");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Record the verification…" })));
-    expect(await screen.findByRole("button", { name: "Approve with passkey" })).toBeTruthy();
+  };
+  const entered = {
+    ...nothing,
+    action: "verify",
+    country_code: "IN",
+    legal_name: "Bright Talent LLP",
+    account_last4: "6789",
+    evidence_sha256: NOTE_SHA,
+  };
+
+  it.each([draft, active])(
+    "shows every detail the passkey will cover, in every enforcement state",
+    async (ctx) => {
+      routes["POST /api/v1/admin/agencies/g1/verification"] = wants(entered);
+      await ask(ctx);
+      expect(await screen.findByRole("button", { name: "Approve with passkey" })).toBeTruthy();
+      const text = screen.getByText(/The approval covers exactly these details/).textContent!;
+      expect(text).toContain(
+        "verified in IN with these identity and payment details: Legal name: Bright Talent LLP; Last four characters of the account: 6789.",
+      );
+      expect(text).toContain(`fingerprint ${NOTE_SHA.slice(0, 12)}`);
+      expect(text).toMatch(/pays nothing/);
+      expect(posts()).toHaveLength(1); // nothing was recorded: it waits for the passkey
+    },
+  );
+
+  it.each([
+    ["another payee", { account_last4: "9999" }],
+    ["a detail nobody entered", { beneficiary_ref: "BEN-9" }],
+    ["other evidence", { evidence_sha256: "0".repeat(64) }],
+    ["no details at all", { legal_name: undefined }],
+  ])("never offers the passkey for %s", async (_, change) => {
+    routes["POST /api/v1/admin/agencies/g1/verification"] = wants({ ...entered, ...change });
+    await ask(active);
+    expect(await screen.findByText(/other values than the ones entered/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
+    expect(posts()).toHaveLength(1);
   });
 });
 

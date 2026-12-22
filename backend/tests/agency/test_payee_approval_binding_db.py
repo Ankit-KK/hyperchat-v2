@@ -1,0 +1,207 @@
+"""SR-C1-1 (migration 9024) on PostgreSQL 17: the passkey for an agency's payee verification covers exactly the
+administrator, agency, action, payee details and evidence recorded. The first tests call the database function directly,
+with real grants, as an API that lies would; the last ones go through the route. Both enforcement states where it says
+`mode`."""
+
+import psycopg
+import pytest
+from psycopg.types.json import Jsonb
+
+from app.routers.agency_portal import PAYEE_FIELDS, VerificationIn, verification_params
+from tests.agency.test_agency_commission_rates_db import admin
+from tests.agency.test_agency_invoicing_db import partner
+from tests.agency.test_agency_payout_countries_db import _forget_countries, country, relocate  # noqa: F401
+from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
+from tests.integration import DOMAIN, db, fixture_db, make_user, requires_db
+from tests.stepup.test_sec_a_f_db import GRANT
+from tests.stepup.test_stepup_db import CONSUME, approver, grant, verifier  # noqa: F401
+from tests.stepup.test_stepup_enforcement_db import approved, mode, set_enforcement  # noqa: F401
+
+pytestmark = requires_db
+ACTION = "agency.verification.record"
+REFUSED = psycopg.errors.InsufficientPrivilege
+RECORD = "SELECT * FROM public.agency_verification_record(%s, %s, %s, %s, %s, %s)"
+FIELDS = {"legal_name": "Northwind Talent LLP", "organization_type": "llp", "registration_id": "AAA-1234",
+          "tax_id_type": "GSTIN", "tax_id": "29ABCDE1234F1Z5", "registered_address": "1 MG Road, Bengaluru",
+          "payout_method": "bank_transfer", "account_last4": "4321", "bank_code": "HDFC0001234",
+          "beneficiary_ref": "BEN-1"}
+OTHER = {"legal_name": "Northwind Talents LLP", "organization_type": "company", "registration_id": "AAA-1235",
+         "tax_id_type": "PAN", "tax_id": "29ABCDE1234F1Z6", "registered_address": "2 MG Road, Bengaluru",
+         "payout_method": "wire", "account_last4": "4322", "bank_code": "HDFC0001235", "beneficiary_ref": "BEN-2"}
+EVIDENCE = {"documents": ["kyb-cert.pdf"], "reviewer_note": "matched \"registry\" ä 日本 \\"}
+REASON = "checked in person"
+
+
+def approval(fields: dict, code: str, evidence: dict = EVIDENCE, reason: str | None = REASON) -> dict:
+    return verification_params(VerificationIn(action="verify", fields=fields, evidence=evidence, reason=reason), code)
+
+
+@pytest.fixture
+def agencies():
+    """Two active agencies in an enabled country."""
+    with fixture_db() as conn:
+        ids = [conn.execute("INSERT INTO public.agencies (name, country_code) VALUES (%s, 'XP') RETURNING id::text",
+                            (f"Payee binding {n}",)).fetchone()[0] for n in (1, 2)]
+    country("XP", True, ("INR",))
+    yield ids
+    with fixture_db() as conn, conn.transaction():
+        conn.execute("ALTER TABLE public.agency_payee_verifications DISABLE TRIGGER USER")
+        conn.execute("DELETE FROM public.agency_payee_verifications WHERE agency_id = ANY(%s::uuid[])", (ids,))
+        conn.execute("ALTER TABLE public.agency_payee_verifications ENABLE TRIGGER USER")
+        conn.execute("DELETE FROM public.agencies WHERE id = ANY(%s::uuid[])", (ids,))
+
+
+def rows(agency: str) -> list:
+    with fixture_db() as conn:
+        return conn.execute("SELECT action, verified_by::text FROM public.agency_payee_verifications "
+                            "WHERE agency_id = %s ORDER BY verified_at", (agency,)).fetchall()
+
+
+def spent(g: dict) -> bool:
+    with fixture_db() as conn:
+        return conn.execute("SELECT consumed_at IS NOT NULL FROM public.stepup_grants WHERE id = %s",
+                            (g["grant_id"],)).fetchone()[0]
+
+
+def call(spend: tuple | None, agency: str, actor: str, *, action="verify", fields=FIELDS, evidence=EVIDENCE,
+         reason=REASON) -> str:
+    """The API role's transaction: consume the grant, call the function, COMMIT whatever it answered."""
+    with db() as conn, conn.transaction():
+        if spend:
+            assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
+        return conn.execute(RECORD, (agency, actor, action, Jsonb(fields), Jsonb(evidence), reason)).fetchone()[0]
+
+
+def test_the_exact_details_pass_once_and_never_again(mode, agencies):  # noqa: F811
+    agency = agencies[0]
+    g, spend = approved(mode, "payee-once", ACTION, f"agency:{agency}", approval(FIELDS, "XP"))
+    assert call(spend, agency, spend[1]) == "verified"
+    assert rows(agency) == [("verified", spend[1])] and spent(g)
+    with fixture_db() as conn:  # the record names the passkey that proves it (0117)
+        assert conn.execute("SELECT actor_user_id::text FROM public.stepup_actor_records WHERE grant_id = %s AND "
+                            "source_table = 'agency_payee_verifications'", (g["grant_id"],)).fetchall() == [(spend[1],)]
+    with db() as conn:
+        assert conn.execute(CONSUME, spend).fetchone()[0] == "consumed"  # a replay
+    assert rows(agency) == [("verified", spend[1])]
+
+
+def test_one_approval_writes_one_record_even_in_its_own_transaction(mode, agencies):  # noqa: F811
+    agency = agencies[0]
+    g, spend = approved(mode, "payee-twice", ACTION, f"agency:{agency}", approval(FIELDS, "XP"))
+    args = (agency, spend[1], "verify", Jsonb(FIELDS), Jsonb(EVIDENCE), REASON)
+    with pytest.raises(REFUSED, match="step-up"), db() as conn, conn.transaction():
+        assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
+        assert conn.execute(RECORD, args).fetchone()[0] == "verified"
+        conn.execute(RECORD, args)
+    assert rows(agency) == [] and not spent(g)
+
+
+def test_any_other_detail_agency_or_administrator_is_refused(mode, agencies):  # noqa: F811
+    """One approval, every change to it: refused, nothing written, the approval unspent. Then the exact match passes."""
+    agency, other = agencies
+    assert set(OTHER) == set(FIELDS) == set(PAYEE_FIELDS)
+    g, spend = approved(mode, "payee-exact", ACTION, f"agency:{agency}", approval(FIELDS, "XP"))
+    actor, someone = spend[1], make_user("payee-someone" + DOMAIN, role="admin")
+    changes = [dict(fields={**FIELDS, k: v}) for k, v in OTHER.items()]
+    changes += [dict(fields={k: v for k, v in FIELDS.items() if k != "beneficiary_ref"}),
+                dict(evidence={**EVIDENCE, "documents": ["other.pdf"]}), dict(evidence={**EVIDENCE, "added": True}),
+                dict(reason="another reason"), dict(reason=None), dict(agency=other)]
+    for change in changes:
+        with pytest.raises(REFUSED, match="step-up"):
+            call(spend, change.pop("agency", agency), actor, **change)
+        assert rows(agency) == rows(other) == [] and not spent(g), change
+    with pytest.raises(REFUSED, match="not the one who gave the passkey"):
+        call(spend, agency, someone)
+    relocate(agency, "XQ")  # the agency's country changed after the approval
+    country("XQ", True, ("INR",))
+    with pytest.raises(REFUSED, match="step-up"):
+        call(spend, agency, actor)
+    relocate(agency, "XP")
+    assert rows(agency) == [] and not spent(g)
+    # spaces around a value are trimmed by the database, so this is the same record
+    assert call(spend, agency, actor, fields={**FIELDS, "legal_name": f" {FIELDS['legal_name']}  "}) == "verified"
+    assert rows(agency) == [("verified", actor)]
+
+
+def test_the_old_approval_of_the_word_verify_no_longer_records_anything(mode, agencies):  # noqa: F811
+    agency = agencies[0]
+    for params in ({"action": "verify"}, {"action": "revoke"}):
+        g, spend = approved(mode, f"payee-old-{params['action']}", ACTION, f"agency:{agency}", params)
+        with pytest.raises(REFUSED, match="step-up"):
+            call(spend, agency, spend[1])
+        assert rows(agency) == [] and not spent(g)
+
+
+def test_without_a_passkey_draft_records_nothing_even_when_the_caller_commits(verifier, agencies):  # noqa: F811
+    set_enforcement("draft")
+    agency, actor = agencies[0], make_user("payee-draft" + DOMAIN, role="admin")
+    with fixture_db() as conn:
+        before = conn.execute("SELECT count(*) FROM public.stepup_actor_records").fetchone()[0]
+    assert call(None, agency, actor) == "step_up_required" and rows(agency) == []
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.stepup_actor_records").fetchone()[0] == before
+    # the refusals that need no passkey still come first
+    assert call(None, agency, actor, fields={**FIELDS, "account_last4": "12345"}) == "bad_request"
+    assert call(None, agency, actor, action="revoke", fields={}) == "not_verified"
+    _, spend = approved(verifier, "payee-draft-ok", ACTION, f"agency:{agency}", approval(FIELDS, "XP"))
+    assert call(spend, agency, spend[1]) == "verified"
+    assert call(None, agency, actor, action="revoke", fields={}) == "step_up_required"
+    assert rows(agency) == [("verified", spend[1])]
+    _, spend = approved(verifier, "payee-draft-rev", ACTION, f"agency:{agency}", {"action": "revoke"})
+    assert call(spend, agency, spend[1], action="revoke", fields={}) == "revoked"
+    assert [a for a, _ in rows(agency)] == ["verified", "revoked"]
+
+
+def test_enforced_without_a_passkey_is_refused(verifier, agencies):  # noqa: F811
+    actor = make_user("payee-active" + DOMAIN, role="admin")
+    set_enforcement("active")
+    try:
+        with pytest.raises(REFUSED, match="step-up required"):
+            call(None, agencies[0], actor)
+    finally:
+        set_enforcement("draft")
+    assert rows(agencies[0]) == []
+
+
+# ── the route ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_the_route_asks_for_exactly_what_is_recorded_and_refuses_another_payee(portal):  # noqa: F811
+    """C1-1's own case: an approval given for payee A, sent with payee B."""
+    from tests.agency.test_agency_verification_db import session_of
+    _, _, agency, _ = partner(portal, "payee-route")
+    relocate(agency, "XR")
+    country("XR", True, ("INR",))
+    a, h = admin(portal, "payee-route-root")
+    url = f"/api/v1/admin/agencies/{agency}/verification"
+    body = {"action": "verify", "fields": FIELDS, "evidence": EVIDENCE, "reason": REASON}
+    r = a.post(url, headers=h, json=body)
+    assert r.status_code == 403 and r.json()["reason"] == "step_up_required", r.text
+    want = r.json()["step_up"]
+    assert want == {"action": ACTION, "target": f"agency:{agency}", "params": approval(FIELDS, "XR")}
+    uid, sid = session_of(a)
+    v, _, auth = approver(uid)
+    g = grant(v, uid, sid, auth, want)
+    send = lambda b: a.post(url, headers={**h, GRANT: g["grant_id"]}, json=b)  # noqa: E731
+    for changed in ({**body, "fields": {**FIELDS, "account_last4": "9999"}}, {**body, "evidence": {"note": "none"}},
+                    {**body, "reason": "x"}):
+        r = send(changed)
+        assert (r.status_code, r.json()["reason"]) == (403, "step_up_refused"), r.text
+    assert rows(agency) == [] and not spent(g)
+    r = send(body)
+    assert r.status_code == 201 and r.json()["verified"] is True, r.text
+    assert send(body).status_code == 403 and rows(agency) == [("verified", uid)]
+
+
+def test_the_route_refuses_what_cannot_be_approved_before_asking(portal):  # noqa: F811
+    _, _, agency, _ = partner(portal, "payee-bad")
+    relocate(agency, "XS")
+    country("XS", True, ("INR",))
+    a, h = admin(portal, "payee-bad-root")
+    url = f"/api/v1/admin/agencies/{agency}/verification"
+    for change in ({"fields": {"legal_name": "A", "account_number": "123456789012"}}, {"evidence": {"n": 1.5}},
+                   {"fields": {**FIELDS, "legal_name": "a\nb"}}):
+        r = a.post(url, headers=h, json={"action": "verify", "fields": FIELDS, "evidence": EVIDENCE, **change})
+        assert (r.status_code, r.json()["code"]) == (400, "bad_request"), r.text
+    r = a.post("/api/v1/admin/agencies/00000000-0000-4000-8000-000000000000/verification", headers=h,
+               json={"action": "revoke", "evidence": {"note": "x"}, "reason": "x"})
+    assert r.status_code == 404

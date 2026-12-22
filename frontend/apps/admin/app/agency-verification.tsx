@@ -3,7 +3,7 @@
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState } from "react";
 import { partners, type Ctx, type VerificationEvent } from "../lib/admin";
-import { VERIFICATION_FIELDS, payoutText, verificationBody } from "../lib/funds";
+import { VERIFICATION_FIELDS, payoutText, verificationApproval, verificationBody } from "../lib/funds";
 import { when } from "./applications";
 import type { useGuard } from "./approval";
 import { useRun } from "./kyc";
@@ -16,7 +16,8 @@ type Agency = { id: string; name: string; status: string };
  * An agency's payee verification (backend 0104, G7). Masked payment details only: the API refuses a full account
  * number and never returns the evidence. The newest event decides, and a revocation stops invoice approval and
  * payment at once. Recording a verification pays nothing. While no country is enabled, the API refuses to verify and
- * says so (country_not_enabled): its sentence is shown as it is.
+ * says so (country_not_enabled): its sentence is shown as it is. Both actions always need a passkey, and a verification
+ * is approved for exactly the details, reason and evidence entered here.
  */
 export function AgencyVerification({ agency, ctx, guard }: { agency: Agency; ctx: Ctx; guard: Guard }) {
   const data = useList(ctx, () => partners.verification(agency.id), [agency.id]);
@@ -34,13 +35,15 @@ export function AgencyVerification({ agency, ctx, guard }: { agency: Agency; ctx
     setProblem(built.ok ? null : built.text);
     if (!built.ok) return;
     void run(
-      () =>
-        guard(
-          { action: "agency.verification.record", target: `agency:${agency.id}` },
-          { action },
+      async () => {
+        const params = await verificationApproval(built.body);
+        return guard(
+          { action: "agency.verification.record", target: `agency:${agency.id}`, params },
+          params,
           (g) => partners.recordVerification(agency.id, built.body, g),
-          { who: `the agency "${agency.name}"` },
-        ),
+          { who: `the agency "${agency.name}"`, always: true },
+        );
+      },
       () => (action === "verify" ? "Verification recorded." : "Verification revoked."),
     ).then((ok) => ok && (setFields({}), setEvidence(""), setReason("")));
   }
