@@ -7,7 +7,6 @@ import pytest
 from tests.integration import DOMAIN, csrf_headers, db, fixture_db, login, make_streamer, make_user, new_browser, requires_db
 from tests.stepup.test_actor_guard_db import NOT_THE_PASSKEY, REFUSED, records
 from tests.stepup.test_audit_record_rights_db import (
-    API,
     REJECT,
     REOPEN,
     RENAME,
@@ -90,8 +89,8 @@ def test_a_rejection_passes_once_for_exactly_what_was_approved(mode):  # noqa: F
     a, b = admin("dp-rej-a")[0], admin("dp-rej-b")[0]
     app, other = signup("dp-rej"), signup("dp-rej-other")
     allowed = may_reject(a, app, "spam")
-    for role in API:
-        refused([(REJECT, ("spam", a, app))], STEP_UP, role)  # no passkey, in draft too
+    refused([(REJECT, ("spam", a, app))], STEP_UP)  # no passkey, in draft too
+    refused([(REJECT, ("spam", a, app))], "permission denied", "hyperchat_auth")  # 0118: it only reads them
     refused([allowed, (REJECT, ("another reason", a, app))], STEP_UP)
     refused([allowed, (REJECT, ("spam", a, other))], STEP_UP)
     refused([allowed, (REJECT, ("spam", b, app))], NOT_THE_PASSKEY)
@@ -314,8 +313,9 @@ def test_the_three_routes_name_exactly_what_to_approve_and_take_nothing_else(api
         assert (r.status_code, r.json()["reason"], r.json()["detail"]) == (403, "step_up_refused", "mismatch"), r.text
         r = b.request(method, url, json=body, headers={**h, GRANT: grant})
         assert r.status_code == 200, r.text
-        r = b.request(method, url, json=body, headers={**h, GRANT: grant})  # decided, or already that name: no second effect
-        assert r.status_code == (200 if method == "PUT" else 409), r.text
+        r = b.request(method, url, json=body, headers={**h, GRANT: grant})
+        # no second effect: already that name, already decided, or (an agency's, asked of the passkey first) used up
+        assert r.status_code == (200 if method == "PUT" else 403 if "agency" in url else 409), r.text
     assert name_of(sid) == "By Admin" and agency_row(partner)[:2] == ("rejected", "Not a fit")
     log = b.get("/api/v1/admin/audit", params={"limit": 50}).json()["events"]
     proofs = {e["action"]: e["proof"] for e in log if e["subject_id"] in (app, partner, sid)}
