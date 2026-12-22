@@ -586,6 +586,27 @@ D1 tooling) was re-checked with the audit's method. Nothing is deployed: DEV sti
 - **Not covered:** the Python interpreter (3.14.4), operating-system packages, Nginx, PostgreSQL, and the frontend.
 - **A clean result is not a guarantee:** it means no *published* advisory matched these exact versions on 2026-10-10.
 
+### DEP-PILLOW: a temporary exception for one pillow advisory (2026-12-22; OPEN)
+- **Advisory:** GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940, published 2026-12-22. In pillow's `ImageMath`, dividing the lowest
+  32-bit integer by -1 (`/` or `%`) crashes the process. No data leaks and no code runs. GitHub rates it medium, pillow low.
+  Every release up to 13.0.0 is affected. The fix is merged upstream; its first release, 13.1.0, is planned for 2027-01-02.
+- **Why an exception:** there is no fixed release to install, and every older one also lacks later security fixes.
+- **What is exempt:** this advisory only, in the `dependency-audit` job of `.github/workflows/ci.yml`. Every other Python and
+  JavaScript advisory still fails the job. Approved by the owner on 2026-12-22.
+- **Expiry:** from **2027-01-09** (UTC) the job fails by itself while the exception is there. It is not extended.
+- **Evidence that the application is not affected** (`backend/tests/test_pillow_exception.py`, on every run of the tests):
+  - No application code and no pinned dependency names `ImageMath`. One module uses pillow: `app/onboarding/images.py`.
+  - A process in which importing `ImageMath` is an error loads every application module and processes every accepted format.
+  - The attack needs a TIFF. Every upload that pillow opens (creator picture, creator background, agency logo) refuses one,
+    also when it is called PNG, JPEG or WebP. Pillow opens a file only as the format the signature check found; for JPEG
+    that includes MPO (several JPEGs in one file), which is accepted as a JPEG and does not load `ImageMath` either (tested).
+- **Outside the pins:** the invoice scanner (not installed) uses Ubuntu's `python3-pikepdf`, which can load Ubuntu's own
+  pillow to read images inside a PDF. The scanner never reads them, and pikepdf does not name `ImageMath`. `pip-audit` does
+  not cover Ubuntu packages.
+- **No production deployment while the exception exists.**
+- **Closed when:** the fixed pillow is installed (requirements, lock and the `<13.1` limit in `backend/pyproject.toml`), the
+  exception is removed, and both are independently verified.
+
 ### Bandit (`bandit -r backend/app`): 65 results, 1 real (P3)
 Bandit ran on 11,050 lines with no errors and no `# nosec` suppressions. Each result was checked against the code.
 
