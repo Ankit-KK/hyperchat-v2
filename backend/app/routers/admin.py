@@ -398,4 +398,7 @@ async def revoke_invite(invite_id: str, request: Request, current: CurrentUser =
     return await admin_service(request).revoke_invite(current, invite_id)
 
 
-router.include_router(lost_reversals.router)  # Q92-G5: a refund or dispute whose signed event is lost
+# Q92-G5: a refund or dispute whose signed event is lost. Its routes are added here one by one: FastAPI 0.142 keeps a
+# nested include_router as one opaque entry, which code that walks router.routes for each method cannot read.
+for _route in lost_reversals.router.routes:
+    router.add_api_route(_route.path, _route.endpoint, methods=sorted(_route.methods), name=_route.name)

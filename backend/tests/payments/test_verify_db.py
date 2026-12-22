@@ -3371,7 +3371,9 @@ def test_0132_the_verifier_replays_which_owner_records_and_signed_events_count(v
     clean, cpid = vdb.donation(sid, name="Clean")  # and a full report over a settled owner record finds nothing
     _owner_record(vdb, clean, cpid, "rfnd_TESTvrf" + secrets.token_hex(4), "processed", 5, 2500)
     assert vdb.settle(clean) == "evaluation"
-    assert pre_a5c(vdb.verify(donation=clean))["findings"] == []
+    # I13 "processed" is the class of a settled donation that agrees (as in test_m16_cr1): the only entry, nothing else
+    report = pre_a5c(vdb.verify(donation=clean))
+    assert [(f["invariant"], f["class"], f["entity_id"]) for f in report["findings"]] == [("I13", "processed", clean)]
 
 
 def test_stripe_the_cut_replica_equals_the_view_under_stripes_lattice(vdb):

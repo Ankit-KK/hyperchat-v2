@@ -893,7 +893,9 @@ def test_a_stripe_dispute_whose_signed_withdrawal_is_missing_is_found_and_an_unk
     o, ref = paid(p), p.ref("dispute")
     redeliver(p, p.dispute(o, ref, bt=[]), "integrity_recorded")  # signed: nothing withdrawn
     p.monitor(o, disputes=[(o, ref, "lost")])  # Stripe: withdrawn
-    assert "reconciler_unmatched" in reasons(o)
+    assert "reconciler_unmatched" in reasons(o)  # blocked at once
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 0
+    p.monitor(o, disputes=[(o, ref, "lost")])  # alerted at the next run, if it still stands
     assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
     with fixture_db() as conn:  # as last listed before 0132, whose rows have no deduction
         conn.execute("UPDATE public.stripe_reconciler_last_seen SET deducted = NULL WHERE provider_ref = %s", (ref,))

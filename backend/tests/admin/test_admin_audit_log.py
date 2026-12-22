@@ -264,4 +264,5 @@ def test_an_agency_id_finds_everything_recorded_under_the_agency(every_table):
     assert every_table(subject=AFFILIATION)[1] == 3
     assert every_table(actor=ACTOR, area="kyc")[1] == 2
     # over every area: another alert kind's malformed actor must not fail the list
-    assert every_table(actor=ACTOR)[1] == 16
+    # 17: 0132's owner record of a lost reversal (payment_owner_reversal_records, in ROWS) is one more event by ACTOR
+    assert every_table(actor=ACTOR)[1] == 17

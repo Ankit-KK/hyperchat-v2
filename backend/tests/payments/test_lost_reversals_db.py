@@ -103,6 +103,7 @@ def test_no_runtime_role_writes_a_record_or_a_mark_and_nobody_changes_one(razorp
                     "UPDATE public.payment_owner_reversal_records SET reason = 'x'",
                     "DELETE FROM public.payment_owner_reversal_records", "SELECT * FROM public.payment_evidence_rows"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege), db(role) as conn:
+                conn.execute("SET default_transaction_read_only = off")  # readonly's default would refuse first
                 conn.execute(sql)
         if role != "hyperchat_app":
             with pytest.raises(psycopg.errors.InsufficientPrivilege), db(role) as conn:
