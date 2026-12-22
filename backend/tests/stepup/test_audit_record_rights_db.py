@@ -129,7 +129,7 @@ def test_who_decided_and_when_is_written_with_the_decision_and_never_later():
     for column, value in (("reviewed_by", a), ("reviewed_at", "2026-01-01")):  # nor on a new application
         refused([(f"INSERT INTO public.user_signups (name, email, mobile_number, {column}) VALUES ('N', %s, "
                   "'+91 90000 00012', %s)", ("rec-dec-new" + DOMAIN, value))])
-    done([("UPDATE public.user_signups SET rejection_reason = 'y' WHERE id = %s", (app,))])  # other columns stay editable
+    done([("UPDATE public.user_signups SET name = 'y' WHERE id = %s", (app,))])  # other columns stay editable
 
 
 def test_a_rename_is_recorded_as_it_happened():

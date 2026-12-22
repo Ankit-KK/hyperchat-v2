@@ -109,6 +109,7 @@ def test_a_rejection_passes_once_for_exactly_what_was_approved(mode):  # noqa: F
     done([allowed, (REJECT, ("spam", a, app)), event(app, "reject", a, "spam")])
     assert review_status(app) == "rejected" and events(app) == [("reject", a)] and spent(allowed)[0]
     assert records(app) == [("user_signups", a, allowed[1][0])]
+    refused([("UPDATE public.user_signups SET rejection_reason = 'other' WHERE id = %s", (app,))], "approved with it")
     with db() as conn:
         assert conn.execute(*allowed).fetchone()[0] == "consumed"  # a replay
 
