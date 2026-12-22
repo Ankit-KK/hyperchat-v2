@@ -113,7 +113,16 @@ jobs:
       - name: Python (backend/requirements*.txt)
         run: |
           pip install --quiet pip-audit==2.9.0
-          pip-audit --no-deps --disable-pip --progress-spinner off -r backend/requirements.txt -r backend/requirements-dev.txt
+          # TEMPORARY, this one advisory only (owner 2026-12-22; docs/backend-security-audit.md "DEP-PILLOW"): a crash in
+          # pillow's ImageMath, which this application never uses; no fixed release exists yet (13.1.0 is planned).
+          # From 2027-01-09 (UTC) this job fails by itself. Remove it with the pillow upgrade; never extend it.
+          if [[ "$(date -u +%F)" < "2027-01-09" ]]; then
+            exception="--ignore-vuln GHSA-rr9w-vmjp-9cg9"
+          else
+            echo "::error::The exception for GHSA-rr9w-vmjp-9cg9 (pillow) has expired: upgrade pillow and remove it."
+            exit 1
+          fi
+          pip-audit --no-deps --disable-pip --progress-spinner off $exception -r backend/requirements.txt -r backend/requirements-dev.txt
       - uses: actions/setup-node@v4
         with:
           node-version-file: frontend/.nvmrc
