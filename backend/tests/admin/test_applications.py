@@ -13,6 +13,7 @@ from app.cli import connection_factory
 from app.core.config import Settings
 from app.stepup.actions import StepUp
 from tests.integration import (
+    acting_admin,
     fixture_db,
     DOMAIN,
     ORIGIN,
@@ -230,7 +231,7 @@ def test_concurrent_approvals_create_exactly_one_creator(env):
 
     async def scenario():
         apps = ApplicationRepository(connection_factory(Settings()))
-        admin = make_user("apps-race-boss" + DOMAIN, role="admin")
+        admin = acting_admin().user.id
         with fixture_db() as conn:
             sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
                                "('R', %s, '+91 90000 00009') RETURNING id::text", ("apps-race" + DOMAIN,)).fetchone()[0]
