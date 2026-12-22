@@ -2835,32 +2835,49 @@ HEAD_DELTAS = {
         "not reconciled, and the batch close excludes a creator for that instead of for any foreign donation. An INR donation "
         "paid through Stripe counts as foreign in all of it (Q-115; 0098's settle and list too). The shadow build "
         "alerts for PAY-15 holds only. 0097's "
-        "payout fence joins the four tables they read. Same signatures, owners and ACLs.",
+        "payout fence joins the ten tables they read. Same signatures, owners and ACLs. Settlement evidence counts only "
+        "when it is complete and consistent (Q-115): four owner-only rules (no definers), read by 0094's ready, rematch "
+        "and preview and by 0098's settle and walker, whose bodies are replaced; the switch row carries the owner's "
+        "limit for the rate.",
         functions={"ledger_fx_shares_settle": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
                    "ledger_fx_shares_settle_pending": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY),
                    "ledger_fx_refund_settle": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
                    "ledger_fx_evidence_state": _fn("p_donation uuid", "text", "sql", _SPT_ONLY, volatile="s"),
                    "ledger_fx_account_holds": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY, volatile="s"),
-                   "ledger_set_fx_shares": _fn("p_on boolean, p_operator text, p_approval_reference text, "
-                                               "p_reason text", "boolean", "plpgsql", _SPT_ONLY),
+                   "ledger_set_fx_shares": _fn("p_on boolean, p_max_rate_change_bp integer, p_operator text, "
+                                               "p_approval_reference text, p_reason text", "boolean", "plpgsql",
+                                               _SPT_ONLY),
+                   "ledger_settlement_confirmed": _fn("p_settlement bigint", "boolean", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_fx_settlement_usable": _fn("p_settlement bigint", "boolean", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_fx_line_usable": _fn("p_line bigint", "boolean", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_fx_rate_state": _fn("p_expected bigint, p_actual bigint", "text", "sql", _SPT_ONLY,
+                                               volatile="s"),
                    "ledger_fx_shares_pending_gated": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
-        pins={"ledger_fx_shares_settle": "63c70a0a3d86a24e2f1db2d7e6b1723a",  # md5(prosrc), PostgreSQL 17
-              "ledger_fx_shares_settle_pending": "3d268949ae5441bafcc0d758b53aa945",
-              "ledger_fx_refund_settle": "2f7177853dde9d9bdb2dd144bc09031c",
-              "ledger_fx_evidence_state": "eee2027850ad00c0f3235ad664d09bd8",
+        pins={"ledger_fx_shares_settle": "7e659a02b6c1395892da0583066216be",  # md5(prosrc), PostgreSQL 17
+              "ledger_fx_shares_settle_pending": "7178f2259dee8bc6f97c53250c8cab84",
+              "ledger_fx_refund_settle": "f443891776c67cdeedd215e7edde10cd",
+              "ledger_fx_evidence_state": "b29f5c3afafc37cdc300fd7ae43087ef",
               "ledger_fx_account_holds": "665ba2fb4e318868ebbe52068dcfb6f9",
-              "ledger_set_fx_shares": "16dbd5eecc4af1b173e21ced7d53e1e9",
+              "ledger_set_fx_shares": "ff544a386ddc6f8c8783e339572ac608",
               "ledger_fx_shares_pending_gated": "de0ad97622fb9ae39d739bdbd27a4aab",
+              "ledger_settlement_confirmed": "558d3f5a55f6969b3ead5dc7be49ee7e",
+              "ledger_fx_settlement_usable": "8e9f2371d5cf0470a30b3365827908d9",
+              "ledger_fx_line_usable": "0385e6a24170ee53d4ffe95a873f2050",
+              "ledger_fx_rate_state": "b186784c714dfa14943bdcd6511e7f09",
               "ledger_post_donation": "46e58a110844d70cda54e1fd2bdb282a",  # from here on: replaced bodies
               "ledger_post_stripe_donation": "46764557ca71d2bc326652aad4ca4b63",
               "ledger_reversal_state": "e5553f2cdaa62f0d0eba9188670fb91b",
               "agency_commission_post": "6a43b3ee5bb6c6ec47a3a1b0316c02d8",
               "ledger_payout_figures": "82cbe2ad1ded506c31c112e54f903e7e",
               "ledger_payout_shadow_build": "c7db2286529273283f3546c158e7d406",
-              "ledger_fx_settle": "4c6cce8235a8b1d6a2138fbd72018fd3",
+              "ledger_fx_settle": "5b6a9fe821a0250b73dd07caa6dbdd80",
               "ledger_fx_unsettled": "f7faf11fda24ce64452493daf2f6fb39",
               "payout_blocks_in_force": "bc2f19fef1a4bc62510320f33201ccc5",
-              "ledger_payout_batch_close": "bc9be829744512186617b8b609d164f2"},
+              "ledger_payout_batch_close": "bc9be829744512186617b8b609d164f2",
+              "ledger_fx_settle_pending": "fa0295f748a8f9bd89bf06d7e74df0be",
+              "ledger_settlement_ready": "1a97917abecfe782f260adb3aed75bfd",
+              "ledger_settlement_rematch": "4f60f962e33b1e991b6ef65775e1fcbe",
+              "ledger_settlement_preview": "9571fc7c5369b56a601605849ffee929"},
         triggers={**{(t, f"{t}_{suffix}"): spec
                      for t in ("ledger_fx_share_settlements", "ledger_fx_refund_settlements", "ledger_fx_shares_switch")
                      for suffix, spec in (
@@ -2870,13 +2887,17 @@ HEAD_DELTAS = {
                   **{(t, f"{t}_payout_fence"): ("payout_source_fence", "AFTER", "STATEMENT",
                                                 frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))
                      for t in ("ledger_fx_share_settlements", "ledger_fx_settlements", "ledger_settlement_lines",
-                               "ledger_settlement_matches")}},
+                               "ledger_settlement_matches", "ledger_settlement_batches", "ledger_settlements",
+                               "ledger_settlement_states", "ledger_settlement_line_states",
+                               "ledger_settlement_discrepancies", "ledger_settlement_reconciliations")}},
         definers=frozenset({"ledger_fx_shares_settle", "ledger_fx_shares_settle_pending", "ledger_fx_refund_settle",
                             "ledger_fx_evidence_state", "ledger_fx_account_holds", "ledger_set_fx_shares",
                             "ledger_fx_shares_pending_gated"}),
         fn_acls={"ledger_fx_shares_settle": frozenset(), "ledger_fx_shares_settle_pending": frozenset(),
                  "ledger_fx_refund_settle": frozenset(), "ledger_fx_evidence_state": frozenset(),
                  "ledger_fx_account_holds": frozenset(), "ledger_set_fx_shares": frozenset(),
+                 "ledger_settlement_confirmed": frozenset(), "ledger_fx_settlement_usable": frozenset(),
+                 "ledger_fx_line_usable": frozenset(), "ledger_fx_rate_state": frozenset(),
                  "ledger_fx_shares_pending_gated": frozenset({"hyperchat_ledger_poster"})},
         relations={"ledger_fx_share_settlements": {"data": False}, "ledger_fx_refund_settlements": {"data": False},
                    "ledger_fx_shares_switch": {"data": False}},

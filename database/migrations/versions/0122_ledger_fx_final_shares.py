@@ -110,6 +110,7 @@ TABLES = (SHARES, REFUNDS, SWITCH)
 # what the payout figures and blocks read from here on (0097's fence)
 FENCED = (SHARES, "public.ledger_fx_settlements", "public.ledger_settlement_lines", "public.ledger_settlement_matches",
           "public.ledger_settlement_batches", "public.ledger_settlements", "public.ledger_settlement_states",
+          "public.ledger_settlement_line_states",
           "public.ledger_settlement_discrepancies", "public.ledger_settlement_reconciliations")
 APPLY = "public.ledger_fx_shares_settle(uuid)"
 PENDING = "public.ledger_fx_shares_settle_pending(integer)"
@@ -830,7 +831,8 @@ SELF_CHECK_SQL = f"""
                     bad := bad || format('%s on %s', g, t);
                 END IF;
             END LOOP;
-            FOREACH t IN ARRAY ARRAY[{", ".join(f"'{x}'" for x in RULES)}, '{APPLY}', '{PENDING}', '{REFUND}', '{HOLDS}', '{EVIDENCE}', '{SETTER}',
+            FOREACH t IN ARRAY ARRAY[{", ".join(f"'{x}'" for x in RULES)},
+                                     '{APPLY}', '{PENDING}', '{REFUND}', '{HOLDS}', '{EVIDENCE}', '{SETTER}',
                                      '{_SETTLE.SETTLE}',
                                      '{_SETTLE.PENDING}', '{_BLOCKS.IN_FORCE}'] LOOP
                 IF has_function_privilege(g, t, 'EXECUTE') THEN
@@ -867,7 +869,8 @@ def upgrade() -> None:
         op.execute(f"ALTER TABLE public.ledger_entries ADD CONSTRAINT {name} CHECK ({after})")
     _accrual_check(_APPLIED.format("<=") + " AND applied_bp > 0")
     for sql in (POST_SQL, POST_STRIPE_SQL, STATE_SQL, COMMISSION_SQL, MARGIN_SQL, CONFIRMED_SQL,
-                USABLE_SQL, READY_SQL, LINE_USABLE_SQL, RATE_STATE_SQL, REMATCH_SQL, PREVIEW_SQL, EVIDENCE_SQL, FIGURES_SQL, BUILD_SQL, HOLDS_SQL,
+                USABLE_SQL, READY_SQL, LINE_USABLE_SQL, RATE_STATE_SQL, REMATCH_SQL, PREVIEW_SQL, EVIDENCE_SQL,
+                FIGURES_SQL, BUILD_SQL, HOLDS_SQL,
                 RATE_SQL, RATES_SQL, UNSETTLED_SQL,
                 BLOCKS_SQL, CLOSE_SQL, SUMMARY_SQL, ENTRIES_SQL, APPLY_SQL, REFUND_SQL, PENDING_SQL, SETTER_SQL,
                 GATED_SQL):  # a replaced function keeps its owner and grants
@@ -892,7 +895,8 @@ def downgrade() -> None:
     op.execute(f"DROP FUNCTION {GATED}, {SETTER}, {PENDING}, {REFUND}, {APPLY}")
     for sql in (_LEDGER.POST_SQL, _STRIPE.POST_SQL, _SEAMS.STATE_SQL, _COMMISSION.POST_SQL, _MARGINS.MARGIN_VIEW_SQL,
                 _FIGURES.FIGURES_SQL, _FIGURES.BUILD_SQL, _SETTLE.SETTLE_SQL, _SETTLE.PENDING_SQL,
-                _SETTLE.UNSETTLED_SQL, _RECORDS.READY_SQL, _RECORDS.REMATCH_SQL, _RECORDS.PREVIEW_SQL, _BLOCKS.IN_FORCE_SQL, _EXPORT.CLOSE_SQL,
+                _SETTLE.UNSETTLED_SQL, _RECORDS.READY_SQL, _RECORDS.REMATCH_SQL, _RECORDS.PREVIEW_SQL,
+                _BLOCKS.IN_FORCE_SQL, _EXPORT.CLOSE_SQL,
                 _SUMMARY.SUMMARY_SQL, _READS.ENTRIES_SQL):
         op.execute(_replace_fn(sql))
     op.execute(f"DROP FUNCTION {HOLDS}, {EVIDENCE}, {', '.join(RULES)}")

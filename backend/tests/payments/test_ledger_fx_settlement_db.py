@@ -307,22 +307,29 @@ def test_settlement_moves_no_creator_or_platform_figure_and_no_donation_amount(i
 # test_ledger_settlement_db's guard lets these two read settlement evidence because they write FX settlement records
 # only. Pinned on the live bodies, so a later edit that reaches a payout fails here.
 _FX_WRITERS = ("ledger_fx_settle(uuid)", "ledger_fx_settle_pending(integer)")
+_FX_RULES = ("ledger_fx_line_usable(bigint)", "ledger_fx_settlement_usable(bigint)",  # 0122: they answer, never write
+             "ledger_fx_rate_state(bigint,bigint)", "ledger_settlement_confirmed(bigint)",
+             "ledger_settlement_ready(text,boolean,boolean,text)")
 _FX_WRITES = {"ledger_fx_settlements", "ledger_entries", "system_alerts"}  # the record, its fx entry, its alert
 
 
 def test_the_fx_settlement_writers_touch_no_payout_table_rule_or_function():
     with fixture_db() as conn:
         bodies = {f: conn.execute("SELECT prosrc FROM pg_proc WHERE oid = %s::regprocedure",
-                                  (f"public.{f}",)).fetchone()[0] for f in _FX_WRITERS}
+                                  (f"public.{f}",)).fetchone()[0] for f in _FX_WRITERS + _FX_RULES}
     for name, body in bodies.items():
-        assert not re.search(r"payout|holdback|carry_forward|ledger_adjust|share", body, re.I), name
+        switch = "public.ledger_fx_shares_switch"  # the one table named "share" they may read: the owner's limit
+        assert body.count(switch) == (1 if name == "ledger_fx_rate_state(bigint,bigint)" else 0), name
+        assert not re.search(r"payout|holdback|carry_forward|ledger_adjust|share", body.replace(switch, ""), re.I), name
         assert not re.search(r"\b(UPDATE|DELETE|TRUNCATE|MERGE|COPY)\b", body, re.I), name
         assert not re.search(r"\bEXECUTE\b", body, re.I), name  # no dynamic SQL that could hide a call
         inserts = re.findall(r"INSERT\s+INTO\s+(\S+)", body, re.I)
         assert {t.removeprefix("public.") for t in inserts} <= _FX_WRITES, (name, inserts)
         assert all(t.startswith("public.") for t in inserts), (name, inserts)
         calls = set(re.findall(r"public\.(\w+)\s*\(", re.sub(r"INSERT\s+INTO\s+public\.\w+", "", body, flags=re.I)))
-        assert calls <= {"ledger_fx_settle"}, (name, calls)  # pg_catalog only, plus the walker's call of settle
+        # pg_catalog only, plus the walker's call of settle and the rules above, held to the same guard
+        assert calls <= {"ledger_fx_settle", *(r.split("(")[0] for r in _FX_RULES)}, (name, calls)
+        assert name in _FX_WRITERS or not inserts, (name, inserts)
     entry = re.search(r"INSERT\s+INTO\s+public\.ledger_entries.*?;", bodies["ledger_fx_settle(uuid)"], re.S | re.I)
     assert "'fx_settlement_adjustment'" in entry.group(0) and "'fx'" in entry.group(0)  # its one ledger row: the fx kind
 
