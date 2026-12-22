@@ -23,7 +23,9 @@ from app.security.buckets import Buckets
 from app.security.crypto import sha256_hex
 
 log = logging.getLogger("hyperchat.obs")
-TOKEN = re.compile(r"obs_[0-9a-f]{64}\Z")  # app.obs.tokens.new_token; no other shape was ever imported
+# What the player and the overlay page accept, NOT what new_token makes: PostgreSQL knows only a hash, so a stricter
+# rule here would refuse links it accepts. Everything in this shape is decided by the list.
+TOKEN = re.compile(r"[A-Za-z0-9_-]{16,200}\Z")
 MAX_KNOWN = 100_000  # links; about 12 MB (32-byte hashes in a set). A creator normally has one usable link
 FAILURES_PER_SECOND, FAILURES_AT_ONCE = 0.1, 20  # wrong tokens per address (IPv6 per /64)
 PER_SECOND, AT_ONCE = 10, 100  # requests with one usable link; all its limits in PostgreSQL together allow about 5/s

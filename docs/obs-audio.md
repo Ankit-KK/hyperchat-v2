@@ -180,7 +180,7 @@ Always on; there is no setting.
 
 | Answer | When | The player |
 |---|---|---|
-| 401 | no token, not `obs_` + 64 hex characters, or not found by a query that began after the request came | stops for good |
+| 401 | no token, not 16 to 200 letters, digits, `_` or `-` (what the player accepts), or not found by a query that began after the request came | stops for good |
 | 429, `Retry-After: 5` | 20 wrong tokens from this address (then one every 10 s; IPv6 per /64), or 1,000 requests already waiting | tries again |
 | 429 | more than 10 requests a second (100 at once) with one usable link, whatever the address | tries again |
 | 503, `Retry-After: 5` | the links could not be read within 5 s | tries again |

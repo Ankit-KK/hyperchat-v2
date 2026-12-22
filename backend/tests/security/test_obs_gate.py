@@ -6,6 +6,7 @@ import asyncio
 import logging
 import secrets
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -168,7 +169,7 @@ async def test_more_requests_than_may_wait_are_told_to_try_again(monkeypatch):
     assert sorted(got) == [401] * 5 + [429] * 35
 
 
-@pytest.mark.parametrize("token", [None, "", "wrong-1", "obs_" + "0" * 63, "obs_" + "0" * 65, "obs_" + "A" * 64,
+@pytest.mark.parametrize("token", [None, "", "wrong-1", "x" * 15, "x" * 201, "obs_" + "0" * 63 + ".",
                                    "obs_" + "0" * 64 + "\n", "x" * 4000])
 async def test_a_missing_or_malformed_token_never_reaches_the_database(token):
     store = Store()
@@ -192,6 +193,19 @@ async def test_a_usable_link_is_served_from_the_attacking_address_and_from_anoth
     attack, same, other = await asyncio.gather(statuses(app, [new() for _ in range(600)]), valid(ATTACKER),
                                                valid(ELSEWHERE))
     assert attack.count(429) > 500 and same == other == [200] * 40
+
+
+@pytest.mark.parametrize("link", ["obs_" + "a" * 32, "authtest-obs-" + "Az09_-" * 5, "x" * 16, "x" * 200])
+async def test_a_usable_link_of_any_shape_the_player_accepts_is_served(link):
+    """CI run 51054049056: the gate took new_token's shape for the only one and refused links PostgreSQL accepts."""
+    app = process(Store(link))
+    assert (await call(app, link)).status_code == 200
+    assert (await call(app, params={"token": link})).status_code == 200
+
+
+def test_the_shape_is_the_players():
+    player = (Path(g.__file__).parent / "static" / "player.js").read_text(encoding="utf-8")
+    assert "/^" + g.TOKEN.pattern.removesuffix("\\Z") + "$/" in player
 
 
 async def test_a_link_made_during_the_attack_gets_at_most_one_429_and_no_401():
