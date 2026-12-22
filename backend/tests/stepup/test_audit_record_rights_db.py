@@ -330,10 +330,12 @@ def test_the_kyc_functions_take_an_active_administrator_only():
         for role in roles:
             for who in (None, off, make_user(f"rec-kyc-{role}{len(sql)}" + DOMAIN), str(uuid.uuid4())):
                 refused([(sql, (sid, who))], "names an active administrator", role)
-            done([(sql, (sid, a))], role)
-    with fixture_db() as conn:
-        assert {r[0] for r in conn.execute("SELECT actor_user_id::text FROM public.kyc_enforcement_events WHERE "
-                                           "streamer_id = %s", (sid,))} == {a}
+            # rolled back: a kept enforcement event stops every later test's donations (KYC witness)
+            with db(role) as conn, conn.transaction(force_rollback=True):
+                conn.execute(sql, (sid, a))
+                if role == "hyperchat_app":  # the one of the two that may read the history
+                    assert {r[0] for r in conn.execute("SELECT actor_user_id::text FROM public.kyc_enforcement_events "
+                                                       "WHERE streamer_id = %s", (sid,))} == ({a} if "restrict" in sql else set())
 
 
 def test_the_check_covers_the_apis_own_statements_and_not_a_trusted_functions():
@@ -501,7 +503,8 @@ def test_race_two_transactions_that_name_another_before_their_passkey(mode):  # 
 @pytest.mark.parametrize("end", ["UPDATE public.users SET is_active = false WHERE id = %s",
                                  "UPDATE public.sessions SET revoked_at = now() WHERE user_id = %s"])
 def test_race_an_administrator_who_stops_being_one_is_named_before_it_or_not_at_all(end):
-    app, a = signup("rec-race7"), admin("rec-race7-a")[0]
+    name = "rec-race7-" + ("off" if "is_active" in end else "out")
+    app, a = signup(name), admin(name + "-a")[0]
     with fixture_db() as conn, conn.transaction():
         conn.execute(end, (a,))
         done([event(app, "note", a, "before")])  # not committed yet: still an administrator
