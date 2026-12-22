@@ -51,8 +51,9 @@ admin origin, when the session, admin and donor origins are all distinct).
 Run journal: one host lock in the journal directory (both suites and --recover; a second process refuses, exit 2).
 Before its first write the run records itself (tag, start, pid, boot id, process start time, API, database); before
 its first delete the cleanup journals the exact identities it resolved. The record becomes "clean" after a verified
-clean cleanup, otherwise "dirty". A run refuses to start (exit 2) while any journal is "running" (an interrupted run:
-the lock is held), "dirty", or cannot be trusted; `smoke_dev_backend.py --recover` then removes exactly that run's rows
+clean cleanup, "kept" where the rows stay (every database but the disposable CI one: the accounts are switched off, the
+rows are reported and never deleted), otherwise "dirty". A run refuses to start (exit 2) while any journal is "running" (an interrupted run:
+the lock is held), "dirty", or cannot be trusted; `smoke_dev_backend.py --recover` then cleans up exactly that run's rows
 (smoke_policy.cleanup: exact identities, nothing when anything is ambiguous) and records the result.
 Exit code: 0 = every runnable check passed (only approved external BLOCKED remain), 1 = a check failed, 2 = refused.
 """
@@ -1507,7 +1508,11 @@ finally:
             IP_HITS.give_back(c)  # the last segment's own sign-ins
             left = cleanup(c, owner, DOMAIN, STARTED, tag=TAG, journal=JOURNAL)
         print("cleanup left: " + ", ".join(f"{k}={v}" for k, v in left.items()), flush=True)
-        check("cleanup", "no synthetic row left", all(v == 0 for v in left.values()), str(left))
+        if isinstance(left, smoke_policy.Kept):
+            check("cleanup", "the synthetic rows stay in this database (only a disposable one is emptied) and none gives "
+                  "access any more", smoke_policy.cleanup_state(left) == "kept", str(left.open))
+        else:
+            check("cleanup", "no synthetic row left", smoke_policy.cleanup_state(left) == "clean", str(left))
     except Exception as exc:  # noqa: BLE001 - a failed cleanup is a FAIL with what is left, never silent
         left, problems = getattr(exc, "left", None), getattr(exc, "problems", []) or [f"{type(exc).__name__}: {exc}"]
         check("cleanup", "no synthetic row left", False, f"{type(exc).__name__}: {exc}")
@@ -1517,7 +1522,7 @@ finally:
           "; ".join(fixture_left) + (f" (this run hid {FIXTURE_TOUCHED}: unhide through the dashboard API)"
                                      if FIXTURE_TOUCHED else ""))
     state = smoke_policy.journal_finish(JOURNAL, left, problems)
-    print(f"run journal {JOURNAL}: {state}" + ("" if state == "clean" else "; run again with --recover"), flush=True)
+    print(f"run journal {JOURNAL}: {state}" + ("" if state in ("clean", "kept") else "; run again with --recover"), flush=True)
 
 # ── logs: no token, CSRF value, OBS token, reset/invite link or password anywhere ──
 since = STARTED.strftime("%Y-%m-%d %H:%M:%S")

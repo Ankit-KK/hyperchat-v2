@@ -2567,3 +2567,22 @@ def test_the_obs_links_head_moves_no_payment_expectation():
         FIXTURE_OBS_LINKS["behaviour_heads"][OBS_LINKS_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(OBS_LINKS_HEAD) - 1]))
     assert found(at(OBS_LINKS_HEAD), OBS_LINKS_HEAD) == []
+
+
+RECORDS_HEAD = "9025"  # audit records only as the API's own transaction made them
+FIXTURE_RECORDS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{RECORDS_HEAD}.json"))
+                             .read_text(encoding="utf-8"))
+
+
+def test_the_audit_record_rights_head_moves_no_payment_expectation():
+    """Head 9025: administrators' records and accounts, none a PAY-15 payment object; its expectations are the preceding
+    head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(RECORDS_HEAD))
+    assert list(FIXTURE_RECORDS["heads"]) == [RECORDS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_RECORDS["heads"][RECORDS_HEAD]
+    assert snap == FIXTURE_RECORDS["snapshots"][FIXTURE_RECORDS["heads"][RECORDS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, RECORDS_HEAD) == FIXTURE_RECORDS["behaviours"][
+        FIXTURE_RECORDS["behaviour_heads"][RECORDS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(RECORDS_HEAD) - 1]))
+    assert found(at(RECORDS_HEAD), RECORDS_HEAD) == []
