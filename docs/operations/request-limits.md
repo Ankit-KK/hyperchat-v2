@@ -11,7 +11,7 @@ The nginx limits for `location /` are a separate change.
 | `HYPERCHAT_REQUEST_LIMITS_ENABLED` | `false` | limits per account and for strangers |
 | `HYPERCHAT_DB_POOL_GENERAL` | 3 | dashboard, administration, agency, public pages, uploads |
 | `HYPERCHAT_DB_POOL_PAYMENTS` | 2 | checkout, status, confirmation, Razorpay and Stripe webhooks; 0: general pool |
-| `HYPERCHAT_DB_POOL_OBS` | 2 | `/api/v1/obs`, `/api/v1/realtime`; 0: general pool |
+| `HYPERCHAT_DB_POOL_OBS` | 2 | `/api/v1/obs` and an overlay's `/api/v1/realtime/pusher/auth`, only with a known token; 0: general pool |
 | `HYPERCHAT_DB_POOL_AUTH`, `HYPERCHAT_DB_POOL_AGENCY` | 2, 2 | sign-in and agency sessions, both as `hyperchat_auth` |
 | `HYPERCHAT_DB_POOL_MAX` | 4 | the one pool of the worker (alert delivery: 2) |
 | `HYPERCHAT_SESSION_TOUCH_SECONDS` | 300 | how often a session's or partner key's last use is written; administrators at most 60; 0: every request |
@@ -27,7 +27,8 @@ The nginx limits for `location /` are a separate change.
 | All strangers | 50/s, burst 200 | everybody without a session PostgreSQL accepted in the last 10 minutes |
 
 Values are per API process: with 2 processes on one server the real maximum is twice as much. The public, metrics,
-webhook, OBS and realtime routes keep only their own limits.
+webhook, OBS and realtime routes keep only their own limits. Invalid OBS tokens are refused by `app/obs/gate.py`, which is
+always on (`docs/obs-audio.md`, "Invalid tokens").
 
 **PostgreSQL decides every request whether a session is valid, in every process.** The memory only picks the limit, so a
 sign-out, a deactivation or a revocation counts everywhere with the next request. Because the last use is written at

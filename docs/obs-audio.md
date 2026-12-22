@@ -168,6 +168,28 @@ The `Origin` must be absent, allow-listed, or the API's own origin (the player i
   - replay: 30 per hour per creator, and one per donation every 10 seconds (REQ-P3): a repeated or simultaneous request
     gets 409 and changes nothing; it still counts towards the API's 30 requests
 
+## Invalid tokens (SR-C1-2, gate P-12)
+`app/obs/gate.py`, before any connection is taken, for `/api/v1/obs/*` and for `/api/v1/realtime/pusher/auth` with a token.
+Always on; there is no setting.
+
+- Each API process keeps the SHA-256 of every usable link in memory, never a token: about 12 MB at the limit of 100,000.
+  With more links than that, unknown tokens go to the database again and an error is logged.
+- **The list only refuses. PostgreSQL still checks every request that passes,** so a revoked link stops at once.
+- An unknown token waits for one query that all such requests share: at most one a second per process. It therefore
+  finds a link made a moment ago.
+
+| Answer | When | The player |
+|---|---|---|
+| 401 | no token, not `obs_` + 64 hex characters, or not found by a query that began after the request came | stops for good |
+| 429, `Retry-After: 5` | 20 wrong tokens from this address (then one every 10 s; IPv6 per /64), or 1,000 requests already waiting | tries again |
+| 503, `Retry-After: 5` | the links could not be read within 5 s | tries again |
+
+- A usable link never counts as a failure and is never refused because of its address. Only a link this process does not
+  know yet can get a 429 during an attack; its next try passes.
+- Refusals are the security event `obs_request_refused` with the reason, limited as in `app/security/refusals.py`, and
+  write no access line. The other refusals of these routes (`request_rejected`) are limited too.
+- Tests: `backend/tests/security/test_obs_gate.py`, `test_obs_gate_db.py`. nginx has no limit for these paths yet.
+
 ## Player
 
 `/obs/player` is static HTML with `/obs/player.js` and `/obs/player.css`. It has no third-party code, a strict CSP
