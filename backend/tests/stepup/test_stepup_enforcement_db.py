@@ -625,10 +625,13 @@ def test_no_api_role_can_call_the_guards_and_every_guard_pins_its_search_path():
                                     'stepup_guard_effects', 'stepup_guard_assurance', 'stepup_guard_events',
                                     'stepup_guard_enforcement')
         """).fetchall()
-        assert len(rows) == 13  # 0027's ten, 0037's stepup_guard_soundboard and stepup_guard_reopen (SEC-A), and
-        #                         0044's stepup_guard_streamer_insert_columns (audit run-4)
+        assert len(rows) == 14  # 0027's ten, 0037's stepup_guard_soundboard and stepup_guard_reopen (SEC-A), and
+        #                         0044's stepup_guard_streamer_insert_columns (audit run-4), 9026's
+        #                         stepup_guard_application_reject
         for fn, definer, config, owner in rows:
-            assert owner == "hyperchat_owner" and any(c.startswith("search_path=pg_catalog, public") for c in config), fn
+            # or 9026's narrower path: no public, every name written out
+            assert owner == "hyperchat_owner" and any(c.startswith("search_path=pg_catalog, public")
+                                                      or c == "search_path=pg_catalog, pg_temp" for c in config), fn
             for role in (*API_ROLES, "hyperchat_readonly", "public"):
                 assert not conn.execute("SELECT has_function_privilege(%s, %s, 'EXECUTE')", (role, fn)).fetchone()[0], \
                     (role, fn)

@@ -1038,7 +1038,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_termination_request_withdraw(uuid,uuid,uuid)",
                 "agency_termination_request_decide(uuid,uuid,text,text)",
                 # 0121 (own OBS links): the reveal records, the restore checks and the link's home; test_0121 pins them
-                "obs_link_reveals", "obs_link_restore_checks", "obs_link_home()")
+                "obs_link_reveals", "obs_link_restore_checks", "obs_link_home()",
+                # 9026: how an administrator was established, for the audit log; test_9026 pins the round trip
+                "admin_record_proof(text,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
