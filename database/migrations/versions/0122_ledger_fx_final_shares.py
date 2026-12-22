@@ -39,7 +39,7 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
 * The administrators' entry list (0093) accepts the new kind as a filter.
 * Which evidence counts (Q-115: "If settlement evidence is missing, incomplete or inconsistent, the affected donation
   remains unsettled."). ledger_settlement_confirmed(settlement): the provider's newest status says it was sent (processed
-  / paid), the sync's own newest read covers every stored line (an imported file alone settles nothing), and no report of
+  / paid), the sync's newest stored read covers every stored line (an imported file alone settles nothing), and no report of
   it contradicts its lines (total_mismatch at the current sum, currency_mismatch, line_conflict). Once reported, such a
   contradiction stays until the lines change: the provider's later agreement is stored nowhere, so it stays closed.
   0094's rematch and import preview class every other line `pending`, for both providers; 0094's ready answers false for

@@ -38,13 +38,17 @@ nothing is compared.
 **Its settlement must be confirmed too** (0122, owner Q-115: "If settlement evidence is missing, incomplete or inconsistent,
 the affected donation remains unsettled."). `ledger_settlement_confirmed(settlement)` is true only when:
 - the provider's newest status for it is `processed` (Razorpay) or `paid` (Stripe);
-- the sync's newest read of it covers every stored line. **An imported file alone confirms nothing**, and a line only a file
-  names stops its whole settlement from counting until the provider reports that line;
+- the sync's newest stored read of it covers every stored line. **An imported file alone confirms nothing**, and a line only
+  a file names stops its whole settlement from counting;
 - no stored discrepancy contradicts the lines: `total_mismatch` at their current sum, `currency_mismatch`, `line_conflict`.
 
 Every line of any other settlement is `pending`, in the import, the preview and the rematch. **Known limits:**
 - A reported contradiction stays until the lines change. If the provider later agrees with unchanged lines, or after a
   `line_conflict`, the settlement stays blocked: there is no way to clear it yet. It is closed, never open.
+- A line a file added first stays unconfirmed even when the provider later reports the same line, unless that read also
+  changes something else: a read that changes nothing is not stored (0099's `already_applied`).
+- A later read the sync refuses whole (`bad_row`, `unknown_type`) is reported, but does not stop the settlement as it was
+  stored before from counting.
 - A contradiction found by a read that stores nothing new is not followed by a rematch, so the stored class keeps its old
   value until the next one. The readers that decide money (0098, 0122) ask the rule at every read, not the class.
 
