@@ -25,6 +25,7 @@ pytestmark = pytest.mark.anyio
 SESSION, AUTH = "/api/v1/obs/session", "/api/v1/realtime/pusher/auth"
 ATTACKER, ELSEWHERE = "203.0.113.7", "198.51.100.9"
 PAUSE = 0.05
+REAL_PAUSE = g.PAUSE_SECONDS  # before the fixture below shortens it
 
 
 def new() -> str:
@@ -159,6 +160,34 @@ async def test_wrong_tokens_from_a_thousand_addresses_cost_no_more():
     got = await statuses(app, [new() for _ in range(1000)], ip=lambda n: f"10.0.{n // 250}.{n % 250 + 1}")
     assert set(got) == {401}
     assert store.lookups == 0 and store.queries <= most_queries(time.monotonic() - started) < 1000
+
+
+@pytest.mark.parametrize(("takes", "apart"), [(0.0, 1.0), (0.08, 1.6), (3.0, 2.0)])
+async def test_two_queries_are_never_closer_than_the_pause(monkeypatch, takes, apart):
+    """What makes "at most one query a second" true . The tests on the real clock do not notice a missing pause
+    on every machine (SEC2). This clock moves only when the gate sleeps or a query takes time; a longer query is followed by a longer pause."""
+    now, began, ended = [1000.0], [], []
+
+    async def sleep(seconds):
+        now[0] += seconds
+        await asyncio.sleep(0)
+
+    class Clocked(Store):
+        async def usable_hashes(self, limit):
+            began.append(now[0])
+            now[0] += takes
+            ended.append(now[0])
+            return await super().usable_hashes(limit)
+    monkeypatch.setattr(g, "PAUSE_SECONDS", REAL_PAUSE)
+    monkeypatch.setattr(g, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(g, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": sleep}))
+    gate = g.ObsGate(Clocked())
+    for n in range(50):  # each waits for a query of its own: nothing is shared here
+        assert await gate.refusal(new(), f"10.0.0.{n}") == g.INVALID
+    assert len(began) == 50
+    pauses = [start - end for end, start in zip(ended, began[1:])]
+    assert min(pauses) == pytest.approx(apart) == max(pauses)
+    assert len(began) <= now[0] - 1000 + 1  # at most one a second
 
 
 async def test_more_requests_than_may_wait_are_told_to_try_again(monkeypatch):
