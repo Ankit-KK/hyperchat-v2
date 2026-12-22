@@ -486,13 +486,30 @@ describe("agency verification", () => {
     expect(posts()).toEqual([]);
     expect(screen.getByText(/account ending 6789/)).toBeTruthy();
     type("Reason (required to revoke)", "Account closed");
-    routes["POST /api/v1/admin/agencies/g1/verification"] = wants({ action: "revoke" });
+    routes["POST /api/v1/admin/agencies/g1/verification"] = wants({
+      action: "revoke",
+      reason: "Account closed",
+      evidence_sha256: "985a0e7d0e1e62408f82e80ae57e853809eb0e2f020dc40321624935b06b60d6",
+    });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Revoke the verification…" })));
-    expect(await screen.findByText(/approving and paying its invoices stops at once/)).toBeTruthy();
+    expect(
+      await screen.findByText(/invoices stops at once. Reason: Account closed. The approval covers exactly/),
+    ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeTruthy(); // in draft too
     expect(posts()[0]).toMatchObject({
       body: { action: "revoke", fields: {}, reason: "Account closed" },
     });
+  });
+
+  it("never offers the passkey for a revocation with another reason", async () => {
+    routes["GET /api/v1/admin/agencies/g1/verification"] = () => answer(verification({ verified: true }));
+    routes["POST /api/v1/admin/agencies/g1/verification"] = wants({ action: "revoke", reason: "Other" });
+    await open();
+    await screen.findByRole("button", { name: "Revoke the verification…" });
+    type("Reason (required to revoke)", "Account closed");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Revoke the verification…" })));
+    expect(await screen.findByText(/other values than the ones entered/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
   });
 
   const ask = async (ctx: typeof draft) => {

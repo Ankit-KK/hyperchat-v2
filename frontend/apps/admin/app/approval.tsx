@@ -129,7 +129,7 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Record again that the invoice ${who} was paid by ${s("method")} (reference ${s("reference")}), correcting the voided record. The voided record stays; this changes the record only and moves no money.`;
     case "agency.verification.record":
       return s("action") === "revoke"
-        ? `Revoke the verification of ${who}: approving and paying its invoices stops at once.`
+        ? `Revoke the verification of ${who}: approving and paying its invoices stops at once. Reason: ${s("reason")}. The approval covers exactly this reason and the evidence recorded with it (fingerprint ${s("evidence_sha256").slice(0, 12)}…).`
         : `Record that ${who} is verified in ${s("country_code")} with these identity and payment details: ${VERIFICATION_FIELDS.filter(
             ([key]) => p[key] != null,
           )

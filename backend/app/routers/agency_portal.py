@@ -495,16 +495,17 @@ _EXACT_FIELDS = {"tax_id_type", "payout_method", "account_last4", "bank_code"}
 
 def verification_params(body: VerificationIn, country_code: str | None) -> dict:
     """What the passkey approves, as agency_verification_record reads it back from the row it stores (9024): every
-    payee field, the country, the reason and the evidence's SHA-256. A revocation binds {action} only."""
+    payee field, the country, the reason and the evidence's SHA-256. A revocation stores only the last two."""
+    stored = {"action": body.action, "reason": (body.reason or "").strip(" ") or None,
+              "evidence_sha256": sha256_hex(canonical_json(body.evidence, max_string=4096))}
     if body.action == "revoke":
-        return {"action": body.action}
+        canonical_json(stored)
+        return stored
     if set(body.fields) - set(PAYEE_FIELDS):
         raise CanonicalError("unknown field")
     fields = {k: v if v is None or k in _EXACT_FIELDS else v.strip(" ")
               for k, v in ((k, body.fields.get(k)) for k in PAYEE_FIELDS)}
-    params = {"action": body.action, "country_code": country_code, **fields,
-              "reason": (body.reason or "").strip(" ") or None,
-              "evidence_sha256": sha256_hex(canonical_json(body.evidence, max_string=4096))}
+    params = {**stored, "country_code": country_code, **fields}
     canonical_json(params)  # refused here, before anybody is asked to approve it
     return params
 
@@ -550,8 +551,8 @@ async def record_agency_verification(agency_id: str, body: VerificationIn, reque
                                      current: CurrentUser = Depends(require_admin),
                                      stepup: StepUp = Depends(step_up("agency.verification.record"))) -> dict:
     """verify | revoke (step-up agency.verification.record on agency:{id}, required even while enforcement is draft).
-    A verification is approved for exactly its payee fields, country, reason and evidence (9024); a revocation for
-    {action}. The newest event decides: a revocation immediately blocks invoice approval and payment."""
+    A verification is approved for exactly its payee fields, country, reason and evidence (9024), a revocation for its
+    reason and evidence. The newest event decides: a revocation immediately blocks invoice approval and payment."""
     agency_id = _agency_id(agency_id)
     async with request.app.state.db.connection() as conn, conn.cursor() as cur:
         await cur.execute("SELECT country_code FROM public.agencies WHERE id = %s", (agency_id,))
@@ -559,6 +560,9 @@ async def record_agency_verification(agency_id: str, body: VerificationIn, reque
     if agency is None:
         raise AuthError(404, "Agency not found", "not_found", "not_found")
     target = f"agency:{uid(agency_id)}"
+    if body.action == "revoke" and not (body.reason or "").strip(" "):  # before anybody is asked to approve it
+        status, message = _VERIFICATION_REFUSALS["reason_required"]
+        raise AuthError(status, message, "reason_required", "reason_required")
     try:
         params = verification_params(body, agency[0])
     except CanonicalError:

@@ -45,8 +45,12 @@ def test_values_are_covered_as_the_database_stores_them():
     assert params({"legal_name": "A"})["beneficiary_ref"] is None  # absent, never an empty text
 
 
-def test_a_revocation_keeps_its_own_binding():
-    assert params({}, reason="closed", action="revoke") == {"action": "revoke"}
+def test_a_revocation_covers_its_reason_and_evidence():
+    assert params({}, reason=" closed ", action="revoke") == {
+        "action": "revoke", "reason": "closed", "evidence_sha256": params()["evidence_sha256"]}
+    assert params({}, reason="closed", action="revoke") != params({}, reason="other", action="revoke")
+    with pytest.raises(CanonicalError):
+        params({}, reason="a\nb", action="revoke")
 
 
 @pytest.mark.parametrize("bad", [

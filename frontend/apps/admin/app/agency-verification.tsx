@@ -17,7 +17,7 @@ type Agency = { id: string; name: string; status: string };
  * number and never returns the evidence. The newest event decides, and a revocation stops invoice approval and
  * payment at once. Recording a verification pays nothing. While no country is enabled, the API refuses to verify and
  * says so (country_not_enabled): its sentence is shown as it is. Both actions always need a passkey, and a verification
- * is approved for exactly the details, reason and evidence entered here.
+ * is approved for exactly the details, reason and evidence entered here, a revocation for its reason and evidence.
  */
 export function AgencyVerification({ agency, ctx, guard }: { agency: Agency; ctx: Ctx; guard: Guard }) {
   const data = useList(ctx, () => partners.verification(agency.id), [agency.id]);

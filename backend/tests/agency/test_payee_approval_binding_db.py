@@ -3,11 +3,15 @@ administrator, agency, action, payee details and evidence recorded. The first te
 with real grants, as an API that lies would; the last ones go through the route. Both enforcement states where it says
 `mode`."""
 
+import hashlib
+import json
+
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
 from app.routers.agency_portal import PAYEE_FIELDS, VerificationIn, verification_params
+from app.stepup.canonical import CanonicalError
 from tests.agency.test_agency_commission_rates_db import admin
 from tests.agency.test_agency_invoicing_db import partner
 from tests.agency.test_agency_payout_countries_db import _forget_countries, country, relocate  # noqa: F401
@@ -35,6 +39,10 @@ REASON = "checked in person"
 
 def approval(fields: dict, code: str, evidence: dict = EVIDENCE, reason: str | None = REASON) -> dict:
     return verification_params(VerificationIn(action="verify", fields=fields, evidence=evidence, reason=reason), code)
+
+
+def revocation(evidence: dict = EVIDENCE, reason: str = REASON) -> dict:
+    return verification_params(VerificationIn(action="revoke", evidence=evidence, reason=reason), None)
 
 
 @pytest.fixture
@@ -131,6 +139,70 @@ def test_the_old_approval_of_the_word_verify_no_longer_records_anything(mode, ag
         with pytest.raises(REFUSED, match="step-up"):
             call(spend, agency, spend[1])
         assert rows(agency) == [] and not spent(g)
+    _verified(mode, agency, "payee-old-v")
+    g, spend = approved(mode, "payee-old-r", ACTION, f"agency:{agency}", {"action": "revoke"})
+    with pytest.raises(REFUSED, match="step-up"):
+        call(spend, agency, spend[1], action="revoke", fields={})
+    assert [a for a, _ in rows(agency)] == ["verified"] and not spent(g)
+
+
+def _verified(v, agency: str, name: str) -> None:
+    _, spend = approved(v, name, ACTION, f"agency:{agency}", approval(FIELDS, "XP"))
+    assert call(spend, agency, spend[1]) == "verified"
+
+
+def test_a_revocation_is_approved_for_exactly_its_reason_and_evidence_once(mode, agencies):  # noqa: F811
+    agency, other = agencies
+    _verified(mode, agency, "payee-rev-v1")
+    _verified(mode, other, "payee-rev-v2")
+    g, spend = approved(mode, "payee-rev", ACTION, f"agency:{agency}", revocation())
+    actor, someone = spend[1], make_user("payee-rev-someone" + DOMAIN, role="admin")
+    verified = rows(agency)
+    for change in (dict(reason="another reason"), dict(evidence={**EVIDENCE, "documents": ["other.pdf"]}),
+                   dict(evidence={"note": "none"}), dict(agency=other)):
+        with pytest.raises(REFUSED, match="step-up"):
+            call(spend, change.pop("agency", agency), actor, action="revoke", fields={}, **change)
+        assert rows(agency) == verified and len(rows(other)) == 1 and not spent(g), change
+    with pytest.raises(REFUSED, match="not the one who gave the passkey"):
+        call(spend, agency, someone, action="revoke", fields={})
+    with pytest.raises(REFUSED, match="step-up"):  # nor does it verify anything
+        call(spend, agency, actor)
+    assert call(spend, agency, actor, action="revoke", fields={}, reason=f" {REASON} ") == "revoked"
+    assert rows(agency) == [*verified, ("revoked", actor)] and spent(g)
+    with db() as conn:
+        assert conn.execute(CONSUME, spend).fetchone()[0] == "consumed"  # a replay
+
+
+UNUSUAL = [
+    {"n": 2**53 - 1, "minus": -7, "zero": 0}, {"a": {"b": {"c": ["x", {}]}}, "empty": [], "text": ""},
+    {"t": "\u2028 \x7f \u00e9 e\u0301 \u202e \U0001f600 / <b> \"q\" \\n"}, {"b": 1, "a": 2, "a_b": 3, "a0": 4},
+    {"list": [None, True, False, [1, [2]]]}]
+
+
+@pytest.mark.parametrize("evidence", UNUSUAL)
+def test_unusual_evidence_has_the_same_hash_in_the_api_and_the_database(verifier, agencies, evidence):  # noqa: F811
+    set_enforcement("draft")
+    params = approval(FIELDS, "XP", evidence)
+    with fixture_db() as conn:
+        assert conn.execute("SELECT public.stepup_params_hash(%s)", (Jsonb(evidence),)).fetchone()[0] == \
+            params["evidence_sha256"]
+    _, spend = approved(verifier, "payee-odd", ACTION, f"agency:{agencies[0]}", params)
+    assert call(spend, agencies[0], spend[1], evidence=evidence) == "verified"
+
+
+def test_evidence_the_two_would_hash_differently_is_refused(verifier, agencies):  # noqa: F811
+    """1e22 is 1e+22 to Python and 10000000000000000000000 to PostgreSQL. The API refuses such a number itself; if it
+    did not, the database would refuse the approval and record nothing."""
+    set_enforcement("draft")
+    evidence = {"n": 1e22}
+    with pytest.raises(CanonicalError):
+        approval(FIELDS, "XP", evidence)
+    wrong = hashlib.sha256(json.dumps(evidence, separators=(",", ":")).encode()).hexdigest()
+    g, spend = approved(verifier, "payee-float", ACTION, f"agency:{agencies[0]}",
+                        {**approval(FIELDS, "XP"), "evidence_sha256": wrong})
+    with pytest.raises(REFUSED, match="step-up"):
+        call(spend, agencies[0], spend[1], evidence=evidence)
+    assert rows(agencies[0]) == [] and not spent(g)
 
 
 def test_without_a_passkey_draft_records_nothing_even_when_the_caller_commits(verifier, agencies):  # noqa: F811
@@ -148,7 +220,7 @@ def test_without_a_passkey_draft_records_nothing_even_when_the_caller_commits(ve
     assert call(spend, agency, spend[1]) == "verified"
     assert call(None, agency, actor, action="revoke", fields={}) == "step_up_required"
     assert rows(agency) == [("verified", spend[1])]
-    _, spend = approved(verifier, "payee-draft-rev", ACTION, f"agency:{agency}", {"action": "revoke"})
+    _, spend = approved(verifier, "payee-draft-rev", ACTION, f"agency:{agency}", revocation())
     assert call(spend, agency, spend[1], action="revoke", fields={}) == "revoked"
     assert [a for a, _ in rows(agency)] == ["verified", "revoked"]
 
@@ -201,6 +273,15 @@ def _payee_a_then_b(a, h, agency: str, uid: str, approve) -> None:
     r = send(body)
     assert r.status_code == 201 and r.json()["verified"] is True, r.text
     assert send(body).status_code == 403 and rows(agency) == [("verified", uid)]
+    end = {"action": "revoke", "evidence": EVIDENCE, "reason": "account closed"}
+    r = a.post(url, headers=h, json={**end, "reason": "  "})
+    assert (r.status_code, r.json()["code"]) == (400, "reason_required"), r.text
+    r = a.post(url, headers=h, json=end)
+    assert r.status_code == 403 and r.json()["step_up"]["params"] == revocation(reason="account closed"), r.text
+    g = approve(r.json()["step_up"])
+    assert send({**end, "reason": "something else"}).status_code == 403 and not spent(g)
+    r = send(end)
+    assert r.status_code == 201 and r.json()["verified"] is False, r.text
 
 
 def test_the_route_refuses_what_cannot_be_approved_before_asking(portal):  # noqa: F811

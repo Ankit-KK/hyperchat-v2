@@ -89,12 +89,15 @@ export function verificationBody(input: {
  * text, so its JSON is already canonical; the API refuses control characters in it.
  */
 export async function verificationApproval(body: VerificationBody): Promise<Record<string, unknown>> {
-  if (body.action === "revoke") return { action: "revoke" };
-  return {
-    action: "verify",
-    ...Object.fromEntries(VERIFICATION_FIELDS.map(([key]) => [key, body.fields[key] ?? null])),
+  const stored = {
+    action: body.action,
     reason: body.reason,
     evidence_sha256: await sha256Hex(JSON.stringify(body.evidence)),
+  };
+  if (body.action === "revoke") return stored;
+  return {
+    ...stored,
+    ...Object.fromEntries(VERIFICATION_FIELDS.map(([key]) => [key, body.fields[key] ?? null])),
   };
 }
 

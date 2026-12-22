@@ -533,7 +533,7 @@ the call.
 `verify` covers exactly what is stored: the action, the agency's country, the ten payee fields, the reason, and
 `evidence_sha256` (the SHA-256 of the evidence's canonical JSON; the evidence itself is not in the signed text, which
 `stepup_challenges` keeps). The database reads these back from the row it stored, so any other value, agency or
-administrator is refused and nothing stays written. A `revoke` is approved for `{action}`. Field values, the reason and
+administrator is refused and nothing stays written. A `revoke` is approved in the same way for `{action, reason, evidence_sha256}`. Field values, the reason and
 the evidence take no control characters; evidence keys are `[a-z0-9_]` and its numbers whole.
 `verify` needs an agency that is active or
 `restricted` (0080: closed not for cause, so it may still invoice what it earned, OD-P5; suspended and closed for cause

@@ -12,7 +12,7 @@ let another be recorded; and while step-up is in draft no approval was needed at
      the agency's country, the ten payee fields and the reason as stored (NULL where absent), and evidence_sha256, the
      SHA-256 of the evidence's canonical JSON (stepup_params_hash). Any other value, agency or administrator is refused.
      The evidence itself is not a parameter: the signed text is kept in stepup_challenges, and the API may not read
-     evidence (0104). 'revoke' keeps its parameters, {action}.
+     evidence (0104). 'revoke' is approved the same way for {action, reason, evidence_sha256}.
   2. Both need a grant in every enforcement state: without one the answer is 'step_up_required' and nothing is left
      written, even if the caller commits. Earlier refusals keep their order and need no grant.
   0117's guard on verified_by refuses a recorded administrator who is not the one who gave the passkey, and
@@ -43,16 +43,27 @@ def _once(sql: str, old: str, new: str) -> str:
 
 
 NO_GRANT = "HC403"  # this function's own signal: undo the insert, then answer step_up_required
-_AUTHORIZE = f"""PERFORM public.stepup_authorize('{_M.VERIFY_ACTION}', 'agency:' || g.id,
-                jsonb_build_object('action', p_action), 'agency_payee_verifications.record');"""
+_REVOKE = f"""            PERFORM public.stepup_authorize('{_M.VERIFY_ACTION}', 'agency:' || g.id,
+                jsonb_build_object('action', p_action), 'agency_payee_verifications.record');
+            INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by, action, reason)
+            VALUES (g.id, p_evidence, p_actor, 'revoked', reason) RETURNING id INTO new_id;
+            RETURN QUERY SELECT 'revoked'::text, new_id; RETURN;"""
 _PARAMS = ",\n                   ".join(f"'{f}', r.{f}" for f in ("country_code", *_M.FIELDS, "reason"))
 
 OLD_RECORD_SQL = _once(_M.RECORD_SQL, "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
-RECORD_SQL = _once(OLD_RECORD_SQL, "new_id uuid;", "new_id uuid; r public.agency_payee_verifications%ROWTYPE;")
-RECORD_SQL = _once(RECORD_SQL, _AUTHORIZE, f"""IF public.stepup_authorize('{_M.VERIFY_ACTION}', 'agency:' || g.id,
-                jsonb_build_object('action', p_action), 'agency_payee_verifications.record') IS NULL THEN
-                RETURN QUERY SELECT 'step_up_required'::text, NULL::uuid; RETURN;  -- draft without a passkey
-            END IF;""")
+RECORD_SQL = _once(OLD_RECORD_SQL, "new_id uuid;", "r public.agency_payee_verifications%ROWTYPE;")
+RECORD_SQL = _once(RECORD_SQL, _REVOKE, f"""            BEGIN
+                INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by, action, reason)
+                VALUES (g.id, p_evidence, p_actor, 'revoked', reason) RETURNING * INTO r;
+                IF public.stepup_authorize('{_M.VERIFY_ACTION}', 'agency:' || g.id, jsonb_build_object('action', p_action,
+                       'reason', r.reason, 'evidence_sha256', public.stepup_params_hash(r.evidence)),
+                       'agency_payee_verifications.record') IS NULL THEN
+                    RAISE EXCEPTION 'a revocation needs its own passkey approval' USING ERRCODE = '{NO_GRANT}';
+                END IF;
+            EXCEPTION WHEN SQLSTATE '{NO_GRANT}' THEN
+                RETURN QUERY SELECT 'step_up_required'::text, NULL::uuid; RETURN;
+            END;
+            RETURN QUERY SELECT 'revoked'::text, r.id; RETURN;""")
 RECORD_SQL = _once(RECORD_SQL, """            RETURNING id INTO new_id;
         EXCEPTION WHEN check_violation""", f"""            RETURNING * INTO r;
             -- approved for exactly the row just stored; without a grant the block below undoes it
