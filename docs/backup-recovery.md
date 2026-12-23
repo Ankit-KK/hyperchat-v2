@@ -360,12 +360,13 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 
 | Undone by the restore | Re-apply from | With no complete record |
 |---|---|---|
-| Sessions | (the sessions step: every restored session is ended) | same |
+| Sessions (creators, administrators and agency owners) | (the sessions step: every restored session is ended) | same |
 | Role, deactivation and linked-account (`streamer_id`) changes, for **any** user, not only admins | `authority_changed` alerts (code `user_updated`: the user id, which fields changed and their new values); `user_updated` events (field names only) | review every `role = 'admin'` row against the owner's list, and every active creator owner and every account with `streamer_id` set against the owner's records; deactivate or unlink any the owner does not confirm (a deactivated owner's creator takes no donations once KYC enforcement is active) |
 | D11 email recoveries (the old address and the old Google identities are back) | `authority_changed` alerts (code `email_recovered`: the user id only; no address is logged anywhere) and the owner's support record of the new address: run the recovery again (`PUT /api/v1/admin/users/{id}/email`), which again burns reset links and removes identities | for each such account the owner cannot confirm: `is_active = false` until its holder proves the account through support; the sessions step alone does not stop the old address holder from signing in again |
 | Custom Soundboard eligibility revocations (`soundboard_enabled` is back, and with current terms accepted the soundboard is usable again) | `authority_changed` alerts (code `soundboard_revoked`: the creator id); `soundboard_eligibility_changed` events (`reason=revoked`): revoke again (`PUT /api/v1/admin/creators/{id}/soundboard`) | revoke eligibility for every creator (`soundboard_enabled = false`) and grant it again only to the creators on the owner's list |
 | The auto-activation switch (migration 0042) | `onboarding_settings_events` in the damaged database's remains; the owner's record | `restore_check` lists `auto_activation_on_after_restore` when the restored set has it on: turn it off before any service starts, and on again only on owner approval |
 | Passwords changed after the set (the old hash is back) | resets: `password_reset_completed`; a successful change logs no event | every admin: `password_hash = NULL` (they reset by email); tell users to change theirs again |
+| Agency owners' passwords changed after the set (the old password works again; the sessions step does not stop a new sign-in with it) | `agency_password_reset_completed` events (they name `agency_account_id`): make each named account's password unusable, as postgres: `UPDATE public.agency_accounts SET password_hash = 'unusable: reset after a restore' WHERE id = '<agency_account_id>'`; the owner then resets it by email | the same statement without `WHERE`, for every agency account; tell the agencies to reset |
 | Passkey revocations and recoveries | the operator's records | `python -m app.stepup.operator recover` for every admin |
 | OBS-token revocations | (the OBS links step: every restored link is ended, always) | same; creators make new links |
 | Records of the admin account history (0114; those written after the set are gone) | the security log lists the same actions for that time | keep the gap: never write them back into `admin_account_events`, they would look like original records |
@@ -445,8 +446,12 @@ If a proof fails, leave the key out and the worker stopped.
    - `witness select` over the live file and every copy.
    - Keep the newest; never replace the live file with an older one.
 5. **Reconcile external state:** Razorpay payments after the set's time, KYC changes (above).
-   - **Sessions [APPROVAL]:** before any service starts, end every restored session:
-     `sudo -u postgres psql -X -p <cluster port> -d <restored database> -c "UPDATE public.sessions SET revoked_at = now() WHERE revoked_at IS NULL"`.
+   - **Sessions [APPROVAL]:** before any service starts, end every restored session, the agency owners' too, then
+     prove it:
+     `sudo -u postgres <release>/venv/bin/python -B -m app.backup.sessions --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
+     (from `<release>/backend`). **The restore is not finished until it exits 0** (both counts under `"still_open"` are
+     0); run it again with `--check-only` just before the API starts. Ending `public.sessions` alone is not enough:
+     agency owners sign in through `public.agency_sessions`.
      The set's session rows are as they were at its time, so a session revoked after it (logout, password reset,
      admin revoke, deactivation) is live again otherwise. Rotating `HYPERCHAT_AUTH_SECRET` does **not** end sessions:
      sessions are found by the hash of their token, and the secret only signs CSRF tokens and the OAuth state.
@@ -485,8 +490,12 @@ If a proof fails, leave the key out and the worker stopped.
    - It will normally match the restored set or be newer. Then follow the KYC table above.
 7. **Credentials [APPROVAL]:** re-create `api.env` and `stepup.env` from the owner's records. Generate a new `HYPERCHAT_AUTH_SECRET`
    (this ends in-flight Google sign-ins and the CSRF tokens clients hold, not sessions).
-   - **Sessions [APPROVAL]:** before any service starts, end every restored session:
-     `sudo -u postgres psql -X -p <cluster port> -d <restored database> -c "UPDATE public.sessions SET revoked_at = now() WHERE revoked_at IS NULL"`.
+   - **Sessions [APPROVAL]:** before any service starts, end every restored session, the agency owners' too, then
+     prove it:
+     `sudo -u postgres <release>/venv/bin/python -B -m app.backup.sessions --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
+     (from `<release>/backend`). **The restore is not finished until it exits 0** (both counts under `"still_open"` are
+     0); run it again with `--check-only` just before the API starts. Ending `public.sessions` alone is not enough:
+     agency owners sign in through `public.agency_sessions`.
      The set's session rows are as they were at its time, so a session revoked after it (logout, password reset,
      admin revoke, deactivation) is live again otherwise. Rotating `HYPERCHAT_AUTH_SECRET` does **not** end sessions:
      sessions are found by the hash of their token, and the secret only signs CSRF tokens and the OAuth state.
