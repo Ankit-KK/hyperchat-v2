@@ -11,7 +11,7 @@ WITH t AS (
     ('fee setter', EXISTS (
         SELECT 1 FROM pg_catalog.pg_proc p, t
         WHERE p.oid = to_regprocedure('public.ledger_creator_rate_set(uuid, integer, timestamp with time zone, text, uuid)')
-          AND md5(p.prosrc) = 'b369343423155dfd651ee0df9f034b03' AND p.prosecdef AND p.proowner = t.relowner
+          AND md5(p.prosrc) = '9967ba7b80cfb48426d1884ea9ee2a49' AND p.prosecdef AND p.proowner = t.relowner
           AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp'])),
     ('only one fee setter', (SELECT count(*) = 1 FROM pg_catalog.pg_proc WHERE proname = 'ledger_creator_rate_set')),
     ('rate guard', EXISTS (
