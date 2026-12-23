@@ -27,6 +27,7 @@ CORE = ("ledger_settlement_matches", "ledger_settlement_lines", "ledger_settleme
 DELETE_ORDER = ("ledger_settlement_reconciliations", "ledger_settlement_receipts", "ledger_settlement_matches",
                 "ledger_settlement_line_states", "ledger_settlement_lines", "ledger_settlement_states",
                 "ledger_settlements", "ledger_settlement_batches")
+SYNCED = ("ledger_settlement_discrepancies", "ledger_settlement_sync_runs")
 TABLES = DELETE_ORDER + ("ledger_settlement_policy",)
 APP_FUNCTIONS = {"public.ledger_settlement_import(text, text, text, bigint, text, text, jsonb)",
                  "public.ledger_settlement_preview(uuid, text, text, jsonb)",
@@ -38,21 +39,28 @@ OWNER_FUNCTIONS = {"public.ledger_settlement_receipt_record(text, text, text, te
                    "public.ledger_settlement_diff(text, jsonb)",
                    "public.ledger_settlement_ready(text, boolean, boolean, text)",
                    "public.ledger_settlement_classify(text, text, text, text, bigint, boolean)",
+                   "public.ledger_settlement_confirmed(bigint)",  # 0122
                    "public.ledger_settlement_rematch(bigint, bigint[])",
                    "public.ledger_settlement_reconcile(text, text)",
                    "public.ledger_settlement_status(uuid, timestamp with time zone)"}
 REFUSED = psycopg.errors.InsufficientPrivilege
+# Open owner decision (2026-12-22, "imported file alone"): may a file count when the provider's sync has not confirmed the
+# settlement? 0122 answers no until the owner does, so these fail at the first class they expect. "Yes": remove the mark;
+# "no": expect `pending` from the file and take the class from _synced.
+FILE_ALONE = pytest.mark.xfail(strict=True, raises=AssertionError,
+                               reason="depends on the owner's open decision: does an imported file alone count?")
 
 
 @pytest.fixture(autouse=True)
 def _clean():
     yield
     with fixture_db() as conn, conn.transaction():  # TEST-ONLY evidence goes after each test
-        for t in DELETE_ORDER:
+        for t in SYNCED + DELETE_ORDER:
             conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER {t}_append_only")
             conn.execute(f"DELETE FROM public.{t}")
             conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER {t}_append_only")
         conn.execute("UPDATE public.ledger_settlement_policy SET receipt_grace_days = 3")
+        conn.execute("DELETE FROM public.system_alerts WHERE source = 'settlement_sync'")  # _synced's discrepancies
 
 
 def _ref(prefix: str) -> str:
@@ -64,10 +72,11 @@ def _when(hours_ago: float = 1) -> str:
 
 
 def _line(ref: str, pid: str | None, gross: int, *, kind: str = "payment", settlement: str = "setl_TEST1",
-          currency: str = "INR", fee: int = 0, tax: int = 0, utr: str | None = "UTRTEST1", settled=True, on_hold=None,
+          currency: str = "INR", fee: int = 0, tax: int = 0, utr: str | None = "UTRTEST1", settled=True, on_hold=False,
           status: str | None = None, when: str | None = None, fee_reported: bool = True, tax_reported: bool = True,
           **extra) -> dict:
-    """A parsed row. By default the line is SETTLED an hour ago; pass settled=False/None for a pending one."""
+    """A parsed row. By default the line is SETTLED an hour ago and not on hold; pass settled=False/None for a pending one,
+    on_hold=None for a hold nobody stated (0122: not ready)."""
     when = when or _when()
     return {"settlement_ref": settlement, "utr": utr, "line_ref": ref, "kind": kind, "provider_payment_id": pid,
             "currency": currency, "gross_minor": gross, "fee_minor": fee, "tax_minor": tax,
@@ -75,6 +84,23 @@ def _line(ref: str, pid: str | None, gross: int, *, kind: str = "payment", settl
             "customer_facing_minor": None, "customer_facing_currency": None,
             "exchange_rate": None, "occurred_at": when, "settled": settled, "on_hold": on_hold,
             "provider_status": status, "available_on": None, "settled_at": when if settled else None, **extra}
+
+
+def _synced(rows: list[dict], *, provider="razorpay", status: str | None = "processed", reported: int | None = None,
+            receipt=True) -> dict:
+    """One settlement as the settlement sync stores it (0099, its own run), and, unless receipt=False, the owner's bank
+    receipt of its net."""
+    ref, net = rows[0]["settlement_ref"], sum(r["net_minor"] for r in rows)
+    with fixture_db() as conn:
+        run = conn.execute("INSERT INTO public.ledger_settlement_sync_runs (run_id, provider, event, trigger, "
+                           "interval_hours, fetch_from) VALUES (gen_random_uuid(), %s, 'started', 'schedule', 1, now()) "
+                           "RETURNING run_id", (provider,)).fetchone()[0]
+        out = conn.execute("SELECT public.ledger_settlement_sync_apply(%s, %s, %s, %s, %s, %s, %s)",
+                           (run, ref, status, rows[0]["utr"], rows[0]["currency"], net if reported is None else reported,
+                            Jsonb(rows))).fetchone()[0]
+    if receipt and provider == "razorpay" and net > 0:
+        assert _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=net)["result"] == "recorded"
+    return out
 
 
 def _pay_id(did: str) -> str:
@@ -229,6 +255,7 @@ def test_the_app_cannot_read_or_write_the_tables_only_through_the_definers():
 
 # ── import: matching, idempotency, append-only ──────────────────────────────────────────────────────────────────────
 
+@FILE_ALONE
 def test_an_exact_inr_payment_is_imported_matched_once_and_idempotent(importer):
     sid = _creator()
     did, pid = _inr_donation(sid)
@@ -267,6 +294,7 @@ def test_a_line_that_disagrees_with_the_stored_one_refuses_the_whole_file(import
     assert second == {"result": "conflict", "conflicts": 1}
 
 
+@FILE_ALONE
 def test_unexplained_and_unmatched_and_not_compared_classes(importer):
     sid = _creator()
     did, pid = _inr_donation(sid)
@@ -285,7 +313,8 @@ def test_unexplained_and_unmatched_and_not_compared_classes(importer):
     assert linked == did and _matches(ghost) == [("unmatched", None, None, None)]
 
 
-@pytest.mark.parametrize("state", [{"settled": False}, {"settled": None}, {"settled": True, "on_hold": True}])
+@pytest.mark.parametrize("state", [{"settled": False}, {"settled": None}, {"settled": True, "on_hold": True},
+                                   {"settled": True, "on_hold": None}])
 def test_a_line_the_provider_has_not_settled_is_pending_and_compares_nothing(importer, state):
     sid = _creator()
     did, pid = _inr_donation(sid)
@@ -295,6 +324,7 @@ def test_a_line_the_provider_has_not_settled_is_pending_and_compares_nothing(imp
     assert result["classes"] == {"pending": 1} and _matches(ref) == [("pending", None, 10000, None)]
 
 
+@FILE_ALONE
 def test_a_line_progresses_from_pending_to_settled_without_a_conflict(importer):
     """API data changes as a settlement progresses: the money facts are immutable, the state facts are appended."""
     sid = _creator()
@@ -310,6 +340,7 @@ def test_a_line_progresses_from_pending_to_settled_without_a_conflict(importer):
     assert _count("ledger_settlement_line_states") == 2 and [m[0] for m in _matches(ref)] == ["pending", "exact"]
 
 
+@FILE_ALONE
 def test_a_late_posted_donation_is_matched_by_rematch_and_the_newest_row_governs(importer):
     sid = _creator()
     did, pid = _paid_in(sid, "100", "100", "INR")  # paid but not yet posted to the ledger
@@ -339,6 +370,7 @@ def test_the_tables_are_append_only_for_the_owner_too(importer, table, sql):
 
 # ── Stripe and 0083's provisional FX ─────────────────────────────────────────────────────────────────────────────────
 
+@FILE_ALONE
 def test_stripe_fx_differences_are_evidence_but_the_donation_stays_unsettled(importer):
     sid = _creator()
     rid = _rate("89.074")
@@ -468,6 +500,7 @@ def test_the_session_of_the_approval_is_checked_again_right_before_the_import(im
         "already_imported", lock="pg_advisory_xact_lock(1936025708, 0)"))
 
 
+@FILE_ALONE
 def test_the_preview_classifies_but_writes_nothing_not_even_a_batch_row(importer):
     sid = _creator()
     _, pid = _inr_donation(sid)
@@ -679,6 +712,11 @@ def test_an_import_and_a_receipt_change_no_ledger_entry_payout_rule_instruction_
 FX_SETTLEMENT_READERS = ("ledger_fx_settle(uuid)", "ledger_fx_settle_pending(integer)")
 # 0130: the admin's read-only view of a settlement's lines; it returns them and writes or authorizes nothing
 ADMIN_SETTLEMENT_READERS = ("ledger_admin_settlement_lines(uuid, text, text, integer, integer)",)
+# 0122 (owner Q-133, Q-135): a BLOCK (the evidence no longer agrees with the record: the account is held) and what a
+# refund really cost HyperChat. Neither authorizes a payout; test_ledger_fx_shares_db pins what each does.
+FINAL_RATE_READERS = ("ledger_fx_evidence_state(uuid)", "ledger_fx_refund_settle(uuid)",
+                      # its two rules for which evidence counts: true or false, and they write nothing
+                      "ledger_fx_line_usable(bigint)", "ledger_fx_settlement_usable(bigint)")
 HISTORY_READER = "admin_closed_history(timestamp with time zone, timestamp with time zone)"
 
 
@@ -686,7 +724,7 @@ def test_no_function_outside_the_settlement_family_reads_the_settlement_tables()
     """A settlement, a receipt or a reconciliation never authorizes a creator or agency payout. Nothing reads them today
     (0075's eligibility is its own rules); a later payout PR may add a BLOCK on them, never an authorization, and edits
     this guard in the same reviewed change. 0098 (A1) did so for its two FX settlement writers only: they record the
-    actual settlement rate and authorize nothing. 0114 adds the administrators' history: it answers when and by whom
+    actual settlement rate and authorize nothing. 0122 adds a block and the cost of a refund. 0114 adds the administrators' history: it answers when and by whom
     something was recorded, has no column for an amount or a reference, and no database function may use it, so no
     payout decision can rest on it. 0130 adds the admin's read of the lines, which only returns them. Any other
     reader still fails here."""
@@ -699,7 +737,8 @@ def test_no_function_outside_the_settlement_family_reads_the_settlement_tables()
         history = conn.execute("SELECT pg_get_function_result(%s::regprocedure), provolatile::text, (SELECT count(*) "
                                "FROM pg_proc WHERE prosrc ~* 'admin_closed_history') FROM pg_proc WHERE oid = "
                                "%s::regprocedure", (f"public.{HISTORY_READER}",) * 2).fetchone()
-    assert sorted(r[0] for r in readers) == sorted((*FX_SETTLEMENT_READERS, *ADMIN_SETTLEMENT_READERS, HISTORY_READER))
+    assert sorted(r[0] for r in readers) == sorted((*FX_SETTLEMENT_READERS, *FINAL_RATE_READERS,
+                                                    *ADMIN_SETTLEMENT_READERS, HISTORY_READER))
     assert history == ("TABLE(created_at timestamp with time zone, action text, actor_user_id uuid, actor_type text, "
                        "creator_id uuid)", "s", 0)
 
