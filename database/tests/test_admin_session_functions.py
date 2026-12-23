@@ -70,6 +70,9 @@ def test_9027_starts_from_the_newest_texts_and_changes_only_who_may_ask():
     assert "now()" not in module.SIGNED_IN and "live.revoked_at IS NULL" in module.SIGNED_IN
 
 
+ACCOUNT_FIRST = ("kyc_restrict_creator", "kyc_change_creator_status", "onboarding_issue_invite")
+
+
 def test_9029_starts_from_the_newest_texts_and_changes_only_locks_clock_and_isolation():
     """What it stores stays now() (other functions recognise their own transaction by it); no expiry is compared with it."""
     cfg = Config(str(DATABASE / "alembic.ini"))
@@ -80,11 +83,16 @@ def test_9029_starts_from_the_newest_texts_and_changes_only_locks_clock_and_isol
         newest |= functions(rendered(revision, "upgrade"))
     up, down = functions(rendered(chain[-1], "upgrade")), functions(rendered(chain[-1], "downgrade"))
     assert set(up) == set(down) == {"stepup_consume", "stepup_session_aal", "stepup_guard_challenges",
-                                    "admin_account_record", "auth_guard_sessions", "stepup_approve_credential"}
+                                    "admin_account_record", "auth_guard_sessions", "stepup_approve_credential",
+                                    *ACCOUNT_FIRST}
     guard = chain[-1].module._GUARD
     for name, (head, body) in up.items():
         assert down[name] == newest[name], f"{name}: an earlier migration has a newer text"
         assert head == newest[name][0], name
+        if name in ACCOUNT_FIRST:  # one statement, right after the isolation check and before any other lock
+            first = "            PERFORM 1 FROM public.users held WHERE held.id = p_actor FOR SHARE;\n"
+            assert guard(name) + first in body and body.replace(first, "") == newest[name][1], name
+            continue
         locks = name in ("stepup_consume", "admin_account_record")
         assert body.count(guard(name)) == locks and body.count(" held WHERE held.id = ") == 2 * locks, name
         # "now() + interval" is a challenge's longest life, no expiry

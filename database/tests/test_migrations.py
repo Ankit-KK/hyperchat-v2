@@ -9393,7 +9393,9 @@ def test_9026_changes_exactly_the_listed_objects_and_its_downgrade_restores_ever
 # ── 9029: an approval stays valid until the action is finished ──
 CHANGED_9029 = {"stepup_consume(uuid,uuid,uuid,text,text,text)", "stepup_session_aal(uuid)", "stepup_guard_challenges()",
                 "admin_account_record(text,uuid,uuid,uuid,uuid,text[],text,text,boolean,boolean,integer)",
-                "stepup_approve_credential(text,text,text,text)", "auth_guard_sessions()"}
+                "stepup_approve_credential(text,text,text,text)", "auth_guard_sessions()",
+                "kyc_restrict_creator(uuid,text,text,uuid)", "kyc_change_creator_status(uuid,text,text,uuid,text,text)",
+                "onboarding_issue_invite(uuid,text,integer,uuid,boolean)"}
 
 
 def test_9029_changes_exactly_the_listed_function_texts_and_no_right(monkeypatch):

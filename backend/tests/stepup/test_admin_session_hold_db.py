@@ -315,7 +315,13 @@ def test_the_check_is_repeated_after_a_wait_for_the_functions_own_lock(env, name
                 write.run(c, who)
         second = Later(conn, late)
         second.blocked()  # its first check has passed
-        if change in ENDINGS:
+        if change in ENDINGS and change != "session ended":  # 0139: it holds the account before its own row
+            with fixture_db() as other:
+                other.execute("SET lock_timeout = '500ms'")
+                with pytest.raises(psycopg.errors.LockNotAvailable):
+                    other.execute(ENDINGS[change], (who,))
+            expire("idle_expires_at", who)  # what can still change is seen
+        elif change in ENDINGS:
             with fixture_db() as other:
                 other.execute(ENDINGS[change], (who,))
         else:

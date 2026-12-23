@@ -4,7 +4,7 @@ Draft: deployment needs its own go.
 Revision ID: 9029 (placeholder; 0139 is allocated and is taken at the merge, after 0138)
 Revises: 9027 (0137) until 0138 is below it
 
-Six functions change their text. Names, arguments, results, owners and rights stay; no table, right or stored row changes.
+Nine functions change their text. Names, arguments, results, owners and rights stay; no table, right or stored row changes.
 
 * stepup_consume holds the approval, the administrator, the passkey and the session, in that order, until the caller's
   transaction ends, and asks after the locks. Withdrawing the passkey, signing out, switching the account off or removing
@@ -17,8 +17,9 @@ Six functions change their text. Names, arguments, results, owners and rights st
   What is stored (consumed_at, created_at, used_at) stays now(): other functions recognise their own transaction by it.
 * The two that lock refuse REPEATABLE READ and SERIALIZABLE: an old view would hide what was committed before the lock.
 
-* stepup_approve_credential (operator only) locks the account before the passkey, as stepup_recover_admin does. Nothing
-  else about it changes.
+* stepup_approve_credential (operator only) locks the account before the passkey, as stepup_recover_admin does.
+  kyc_change_creator_status, kyc_restrict_creator and onboarding_issue_invite lock the named administrator's account
+  before the creator, as the owner transfer does from this release on. Nothing else about the four changes.
 
 Lock order: accounts (in id order), approval, passkey, session, creator, then every other row or advisory lock. An approval
 belongs to one action, so stepup_consume may take it before the account. app.admin and app.dashboard follow the same order.
@@ -69,7 +70,10 @@ def _change(sql: str, *changes: tuple[str, str]) -> str:
     return sql
 
 
-_GUARD = _load("9025_audit_record_rights.py").isolation_guard
+_RECORDS = _load("9025_audit_record_rights.py")
+_GUARD = _RECORDS.isolation_guard
+_, _RESTRICT, _STATUS, _INVITE = _RECORDS.NAMED_SQL  # the first, kyc_revoke_grace, locks the account first already
+_ACCOUNT_FIRST = {"kyc_restrict_creator": _RESTRICT, "kyc_change_creator_status": _STATUS, "onboarding_issue_invite": _INVITE}
 _STEPUP = _inline("0025_stepup_core.py")
 OLD_SQL = {
     "stepup_consume": _function(_STEPUP, "stepup_consume"),
@@ -78,6 +82,7 @@ OLD_SQL = {
     "admin_account_record": _function([_load("0114_admin_account_history.py").RECORD_SQL], "admin_account_record"),
     "stepup_approve_credential": _function(_STEPUP, "stepup_approve_credential"),
     "auth_guard_sessions": _function(_inline("0024_admin_auth_boundary.py"), "auth_guard_sessions"),
+    **_ACCOUNT_FIRST,
 }
 
 _LIVE_NOW = "s.idle_expires_at > now() AND s.absolute_expires_at > now()"
@@ -119,6 +124,9 @@ NEW_SQL = {
     "auth_guard_sessions": _change(
         OLD_SQL["auth_guard_sessions"], ("OLD.idle_expires_at <= now()", "OLD.idle_expires_at <= clock_timestamp()"),
         ("OLD.absolute_expires_at <= now()", "OLD.absolute_expires_at <= clock_timestamp()")),
+    **{name: _change(sql, (_GUARD(name), _GUARD(name) +
+                           "            PERFORM 1 FROM public.users held WHERE held.id = p_actor FOR SHARE;\n"))
+       for name, sql in _ACCOUNT_FIRST.items()},
 }
 
 

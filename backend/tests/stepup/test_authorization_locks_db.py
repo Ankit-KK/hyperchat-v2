@@ -53,6 +53,7 @@ from tests.stepup.test_stepup_db import (  # noqa: F401 (verifier: the fixture)
     run,
     verifier,
 )
+from tests.stepup.test_stepup_enforcement_db import signup
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env")]
 STRICTER = (psycopg.IsolationLevel.REPEATABLE_READ, psycopg.IsolationLevel.SERIALIZABLE)
@@ -432,6 +433,46 @@ def test_an_account_and_its_creator_are_always_locked_in_that_order(verifier, on
     assert owner == (new if both == "transfer" else who[0])
     assert (name == "Crossed") == (one == "rename" and not isinstance(mine, Exception))
     assert soundboard == (one.startswith("soundboard") and not isinstance(mine, Exception))
+
+
+def without_an_approval(what: str, uid: str, sid: str):
+    """Never committed: a kept restriction event stops every later test's donations (KYC witness)."""
+    role, sql, args = {
+        "suspend": ("hyperchat_lifecycle", "SELECT public.kyc_change_creator_status(%s, 'suspend', 'active', %s, 'x', NULL)",
+                    (sid, uid)),
+        "restrict": ("hyperchat_app", "SELECT public.kyc_restrict_creator(%s, 'admin_hold', 'x', %s)::text", (sid, uid)),
+        "invite": ("hyperchat_lifecycle", "SELECT o_result FROM public.onboarding_issue_invite((SELECT id FROM "
+                   "public.user_signups WHERE streamer_id = %s), %s, 7, %s, false)", (sid, sha256_hex(uuid.uuid4().hex), uid)),
+    }[what]
+
+    def work():
+        with db(role) as conn, conn.transaction(force_rollback=True):
+            return conn.execute(sql, args).fetchone()[0]
+    return work
+
+
+@pytest.mark.parametrize("first", ["creator", "account"])
+@pytest.mark.parametrize("both", ON_BOTH)
+@pytest.mark.parametrize("what", ["suspend", "restrict", "invite"])
+def test_an_action_without_an_approval_locks_the_account_before_the_creator_too(what, both, first):
+    """Pair 7. The invitation is for a creator without an owner: the transfer then takes the same locks and refuses."""
+    a, by = acting_admin(), acting_admin()
+    who, unclaimed = (a.user.id, a.session.id), what == "invite"
+    sid = make_streamer("authtest-al-cross", user_id=None if unclaimed else who[0])
+    if unclaimed:
+        app = signup("al-cross")
+        with fixture_db() as conn:
+            conn.execute("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s", (sid, app))
+    works = [without_an_approval(what, who[0], sid), ON_BOTH[both](by, who, sid, make_user("al-new" + DOMAIN))]
+    got = crossing(who[0], by.user.id, *(works if first == "creator" else works[::-1]))
+    mine, other = got if first == "creator" else got[::-1]
+    assert other == (["streamer_id"] if both == "link" else "unclaimed" if unclaimed else "ok"), got
+    signed_out = first == "account" and other != "unclaimed"
+    if what == "restrict":
+        assert isinstance(mine, psycopg.errors.InsufficientPrivilege) == signed_out, got
+        assert signed_out or uuid.UUID(mine), got
+    else:
+        assert mine == ("not_authorized" if signed_out else "ok"), got
 
 
 def test_two_account_changes_lock_all_administrators_in_the_same_order():
