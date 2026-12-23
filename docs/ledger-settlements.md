@@ -35,6 +35,12 @@ PaymentIntent `pi_...`). A payment line is compared **only when the provider say
 on hold) **or available** (Stripe); anything else, **including unknown** (since 0122 an unknown hold too), is `pending` and
 nothing is compared.
 
+**Who may read** (0122, owner 2026-12-23). The import preview, like the administrators' ledger summary and entry list, asks
+`admin_session_present(actor)`: this active administrator has a session that is live at that moment. The reads are STABLE and
+the check is VOLATILE on purpose, so a statement or a cursor that began earlier is not answered from before the session
+ended. The function is for reads only and holds nothing; a write needs `admin_session_hold`. No runtime role may run it.
+**Limit:** a session that ends after the check, while the read is still computing, does not stop that read.
+
 **Its settlement must be confirmed too** (0122, owner Q-115: "If settlement evidence is missing, incomplete or inconsistent,
 the affected donation remains unsettled."). `ledger_settlement_confirmed(settlement)` is true only when:
 - the provider's newest status for it is `processed` (Razorpay) or `paid` (Stripe);
