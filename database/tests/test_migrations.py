@@ -9119,6 +9119,7 @@ def test_0129_round_trip_adds_only_the_fee_reader_and_leaves_0102s_functions_and
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0129").down_revision
     sid = None
     names = "('ledger_creator_rate_set', 'ledger_admin_creator_rates', 'ledger_admin_creator_fee')"
     query = ("SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile, "
@@ -9130,7 +9131,7 @@ def test_0129_round_trip_adds_only_the_fee_reader_and_leaves_0102s_functions_and
         with _owner() as conn:
             return {r[0]: r[1:] for r in conn.execute(query)}
     try:
-        command.downgrade(cfg, "0102")
+        command.downgrade(cfg, base)
         before = functions()
         assert set(before) == {"ledger_creator_rate_set", "ledger_admin_creator_rates"}
         with _owner() as conn:
@@ -9151,7 +9152,7 @@ def test_0129_round_trip_adds_only_the_fee_reader_and_leaves_0102s_functions_and
         assert reader[6] == "p_actor uuid, p_streamer uuid"
         with _owner() as conn:
             assert conn.execute(rows, (sid,)).fetchall() == stored
-        command.downgrade(cfg, "0102")
+        command.downgrade(cfg, base)
         assert functions() == before
         with _owner() as conn:
             assert conn.execute(rows, (sid,)).fetchall() == stored
@@ -9162,6 +9163,6 @@ def test_0129_round_trip_adds_only_the_fee_reader_and_leaves_0102s_functions_and
                 conn.execute("DELETE FROM public.ledger_creator_rates WHERE streamer_id = %s", (sid,))
                 conn.execute("ALTER TABLE public.ledger_creator_rates ENABLE TRIGGER ledger_creator_rates_append_only")
                 conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
-        finally:  # a failed clean-up must not leave later tests on 0102
+        finally:  # a failed clean-up must not leave later tests below head
             command.upgrade(cfg, "head")
     assert _version() == HEAD
