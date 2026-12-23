@@ -24,6 +24,7 @@ from psycopg.rows import dict_row
 
 from app.payments import accounting, operator, verify
 from tests.integration import PG_HOST, requires_db, target
+from tests.payments.receipt_standin import standin_sql
 from tests.payments.verify_helpers import SESSION_READS, WEAKER_ADMIN_CHECKS, WEAKER_SESSION_CHECKS, \
     weaken_admin_check, weaken_session_check
 
@@ -879,6 +880,21 @@ def test_i10_a_weaker_session_check_of_the_reads_is_found(vdb, how):
     assert problems() == {"STABLE": ["function_attr:provolatile"], "SECURITY INVOKER": ["security"],
                           "GRANT": ["function_acl:admin_session_present(p_actor uuid):hyperchat_app:EXECUTE"]
                           }.get(how, ["body_drift"])
+
+
+@pytest.mark.parametrize("how, problem", [("yes", "body_drift"), ("SECURITY DEFINER", "security"),
+    ("GRANT", "function_acl:ledger_settlement_receipt_verified(p_receipt bigint):hyperchat_app:EXECUTE")])
+def test_i10_a_changed_verified_receipt_rule_is_found(vdb, how, problem):
+    """0122: no receipt is verified yet. A text that says yes, or a role that may ask, is reported."""
+    def problems():
+        return [f["detail"]["problem"] for f in found(vdb.verify(), "I10")
+                if f["entity_id"] == "ledger_settlement_receipt_verified"]
+    assert problems() == []
+    with vdb.owner() as c:
+        c.execute({"yes": standin_sql("true"),
+                   "GRANT": "GRANT EXECUTE ON FUNCTION public.ledger_settlement_receipt_verified(bigint) TO hyperchat_app"
+                   }.get(how, f"ALTER FUNCTION public.ledger_settlement_receipt_verified(bigint) {how}"))
+    assert problems() == [problem]
 
 
 @pytest.mark.parametrize("rel, rule, ddl", [
