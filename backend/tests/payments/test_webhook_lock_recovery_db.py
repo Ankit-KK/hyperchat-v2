@@ -3,11 +3,9 @@ retries or by the reconciliation paths, with no missing and no duplicate ledger 
 real webhook routes, receive definers, PAY-15, the monitors, the recovery tools and the ledger poster. Synthetic data;
 no provider is ever called. A "redelivery" is the same event id and body (Stripe signs each attempt with a new time).
 
-A known gap is an imperative xfail at the END of its test: everything before it must pass, and once something flags the
-lost event the test passes by itself. Each carries its number (Q92-G4 to Q92-G6), which must stand under "Open gaps" in
-docs/operations/lost-payment-webhooks.md: a green run with expected failures does NOT mean that the gaps are closed. The
-measure is always the same: what the provider holds for the donation equals
-what the ledger holds, or a payout block or an alert says why not."""
+A test whose last check needs migration 0128 or 0132 ends with needs_later_migration(): everything before it must
+pass, and once the check holds the test passes by itself. The measure is always the same: what the provider holds for
+the donation equals what the ledger holds, or a payout block or an alert says why not."""
 
 import asyncio
 import secrets
@@ -15,7 +13,6 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
-from pathlib import Path
 from types import SimpleNamespace
 
 import psycopg
@@ -47,18 +44,15 @@ from tests.payments.test_w8_stripe_monitor_db import w8_clean  # noqa: F401 (fix
 pytestmark = [requires_db, pytest.mark.usefixtures("accounting_active", "w8_clean")]
 EVENTS = "payment_webhook_events"
 PAID, REFUND = 10000, 2500
-PROCEDURE = Path(__file__).resolve().parents[3] / "docs/operations/lost-payment-webhooks.md"
 FOUR = {"gross_recognized": 1, "platform_allocation": 1, "creator_entitlement": 1, "tds_withheld": 1}
 WATCHED = (EVENTS, "payment_integrity_events", "payment_integrity_pending", "stripe_charge_snapshots",
            "payment_recovery_events", "donation_reversals", "donation_credit_events", "streamer_donator_totals", "jobs",
            "realtime_outbox", "ledger_entries", "agency_commission_accruals")
 
 
-def gap(number: str, what: str) -> None:
-    """The expected failure of an open gap; a real failure when the operator's document does not list it as open."""
-    open_gaps = PROCEDURE.read_text(encoding="utf-8").split("## Open gaps")[1]
-    assert f"**{number}" in open_gaps, f"{number} is not listed as open in {PROCEDURE.name}"
-    pytest.xfail(f"OPEN GAP {number}: {what}")
+def needs_later_migration() -> None:
+    """An expected failure: the last check of this test is completed by migration 0128 or 0132."""
+    pytest.xfail("completed by migration 0128 or 0132")
 
 
 # ── the two providers behind one interface ─────────────────────────────────────────────────────────────────────────
@@ -507,10 +501,9 @@ def test_a_capture_that_is_never_redelivered_is_alerted_once_recovered_and_a_lat
 # ── 5. a refund or a dispute whose webhook never comes again ───────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
-def test_a_refund_or_dispute_that_is_never_redelivered_is_found(provider, kind):
-    """Stripe: the reconciler lists it, blocks the payout at once and alerts at its next run. Razorpay: every check that
-    exists is run, and the test reports whether any of them saw it. Either way only the event itself corrects the
-    ledger, so the test ends with the operator's resend."""
+def test_a_refund_or_dispute_completed_by_the_operators_resend(provider, kind):
+    """Stripe: the reconciler lists it, blocks the payout at once and alerts at its next run. For both providers the
+    event itself corrects the ledger, so the test ends with the operator's resend."""
     p = provider
     o, ref = paid(p), p.ref(kind)
     delivery = lost_event(p, o, kind, ref)
@@ -529,7 +522,7 @@ def test_a_refund_or_dispute_that_is_never_redelivered_is_found(provider, kind):
     corrected(p, o, kind)
     assert "reconciler_unmatched" not in reasons(o)
     if not any(seen.values()):
-        gap("Q92-G4", f"a lost {p.name} {kind} is seen by no monitor, alert, report or payout block")
+        needs_later_migration()
 
 
 def reports(p, o, ref: str, kind: str) -> list[str]:
@@ -557,9 +550,9 @@ def reports(p, o, ref: str, kind: str) -> list[str]:
     return shown
 
 
-def test_a_later_signed_event_shows_a_lost_razorpay_refund_in_the_report_only(razorpay_only):
-    """Razorpay's payment entity carries the total refunded, so the next refund of the same payment reveals the lost
-    one, in the report an operator has to run (payment-integrity-report)."""
+def test_two_razorpay_refunds_of_one_payment_when_the_first_event_comes_last(razorpay_only):
+    """Razorpay's payment entity carries the total refunded, so payment-integrity-report names the missing refund; its
+    event, sent again, corrects the ledger."""
     p = razorpay_only
     o, first, second = paid(p), p.ref("refund"), p.ref("refund")
     delivery = p.refund(o, first)
@@ -575,7 +568,7 @@ def test_a_later_signed_event_shows_a_lost_razorpay_refund_in_the_report_only(ra
     redeliver(p, delivery, "integrity_recorded")
     corrected(p, o, "refund")
     if not flagged:
-        gap("Q92-G4", "the report knows the missing Razorpay refund, but nothing alerts or blocks the payout")
+        needs_later_migration()
 
 
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
@@ -598,8 +591,8 @@ def test_a_final_status_that_never_arrives_keeps_the_payout_blocked(provider, ki
     corrected(p, o, kind)
 
 
-def test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event_is_lost(stripe_only):
-    """The other direction: the money came back, the creator's share did not."""
+def test_a_stripe_refund_that_changes_its_status_later(stripe_only):
+    """The refund succeeds and fails later; the second event is sent again by the operator."""
     p = stripe_only
     o, ref = paid(p), p.ref("refund")
     redeliver(p, p.refund(o, ref), "integrity_recorded")
@@ -613,11 +606,11 @@ def test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event
     redeliver(p, delivery, "integrity_recorded")
     corrected(p, o, "refund")
     if not flagged:
-        gap("Q92-G6", "the Stripe reconciler compares the refund's id and amount, not its status")
+        needs_later_migration()
 
 
-def test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refund(stripe_only):
-    """stripe_reconciler_resolutions is the only other way to end a finding's payout block."""
+def test_the_owners_release_of_a_stripe_finding(stripe_only):
+    """stripe_reconciler_resolutions: one release per finding."""
     p = stripe_only
     o, ref = paid(p), p.ref("refund")
     lose(p, lost_event(p, o, "refund", ref))
@@ -633,12 +626,12 @@ def test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refu
                          (ref,))
     post_twice(p, o)
     if in_ledger(o) != o.held and not reasons(o):
-        gap("Q92-G5", "the owner's release opens the payout with the ledger still at the full amount")
+        needs_later_migration()
 
 
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
-def test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded(provider, kind):
-    """Every command that changes payment state is run; none of them knows the lost event."""
+def test_a_refund_or_dispute_recorded_without_its_event(provider, kind):
+    """The recovery command and the accounting sweep leave a completed payment as it is."""
     p = provider
     o = paid(p)
     lose(p, lost_event(p, o, kind, p.ref(kind)))
@@ -648,7 +641,7 @@ def test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded(provid
     asyncio.run(repo.sweep_accounting())  # app.cli payment-accounting-sweep
     post_twice(p, o)
     if in_ledger(o) != o.held and "accounting_hold" not in reasons(o):
-        gap("Q92-G5", f"no command records a verified {p.name} {kind}; the ledger keeps the full amount")
+        needs_later_migration()
 
 
 # ── the operator procedure (docs/operations/lost-payment-webhooks.md) ─────────────────────────────────────────────

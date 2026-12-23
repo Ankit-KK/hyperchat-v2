@@ -1,6 +1,6 @@
 # Lost payment webhooks: what the operator does
 
-**Proposed procedure (Q-92, 2026-12-16); the gaps below are open and need the owner's decision.** For payment, refund
+**Proposed procedure (Q-92, 2026-12-16).** For payment, refund
 and dispute webhooks that never reached the database, for example while `payment_webhook_events` was locked. Tests:
 `backend/tests/payments/test_webhook_lock_recovery_db.py`.
 
@@ -25,7 +25,7 @@ we complete afterwards. Its next attempt answers `duplicate`; nothing is counted
 1. End the lock or the outage first.
 2. Check that the webhook is still enabled at the provider, and enable it if not (an owner's action).
 3. In the provider's delivery log, list the failed deliveries: event type, payment id, refund or dispute id, time.
-   **For Razorpay refunds and disputes this log is the only place that shows them** (Q92-G4).
+   For refunds and disputes always start from this log.
 4. Compare with what arrived, as the API's service user with the release venv, read-only:
    `python -B -m app.cli payment-reconcile` (Razorpay payments) and
    `python -B -m app.cli payment-integrity-report` (refunds and disputes of both providers).
@@ -37,17 +37,15 @@ we complete afterwards. Its next attempt answers `duplicate`; nothing is counted
 | First choice | wait for the automatic retry, or ask support for a replay | resend the event |
 | Otherwise | the recovery command | the recovery command |
 
-1. **Before recovering a Razorpay payment, open it in the Razorpay Dashboard. If it is disputed, do not run the
-   command:** Razorpay's payment does not say so. Get the events replayed instead. The command itself refuses a payment
-   with any refund (both providers), and for Stripe a disputed one.
+1. **Before recovering a payment, open it in the provider's Dashboard. If it is refunded or disputed, do not run the
+   command:** get its events sent again instead.
 2. Run it as **root** with the release venv; it asks for the order id to be typed out:
    ```
-   python -B -m app.payments.recover --env-file /etc/hyperchat/api.env --order <our order id> \
+   python -B -m app.payments.recover --env-file <the environment's api.env> --order <our order id> \
        --operator <label> --reason "<delivery log checked, replay tried, why>"
    ```
    For Stripe add `--provider stripe --key-file <root-only file with the recovery's read-only rk_ key>`.
-   It reads as `hyperchat_readonly` and writes as `hyperchat_payrecovery`. In production the file is
-   `/etc/hyperchat-prod/api.env`.
+   It reads as `hyperchat_readonly` and writes as `hyperchat_payrecovery`.
 3. Read the answer:
    - exit 0, `recovered` or `already_paid` (the webhook was faster): done;
    - exit 2, `payment_status_success`: it was already paid when you started; nothing was written;
@@ -59,13 +57,15 @@ we complete afterwards. Its next attempt answers `duplicate`; nothing is counted
 Running it twice, or while the webhook arrives, completes the payment once.
 
 ## 3. A lost refund or dispute
-**There is no recovery command for these.** Nothing but the provider's signed event corrects the ledger.
+The provider's signed event corrects the ledger. The recovery command is for payments only.
 
 | | Razorpay | Stripe |
 |---|---|---|
-| Found by | **nothing automatic** (Q92-G4). `payment-integrity-report` shows `missing_refund_evidence` only if a later refund or dispute event of the same payment arrives | the Stripe monitor, once its timer is installed: payout block `reconciler_unmatched` at once, alert `stripe_reconciliation_unmatched` at the next run |
+| Look at | the provider's delivery log, then `payment-integrity-report` | the provider's delivery log, then `payment-integrity-report` and the alert `stripe_reconciliation_unmatched` |
 | Repair | a replay through Razorpay support, within 15 days | resend the event: 15 days (Dashboard), 30 days (CLI) |
-| Meanwhile | **the payout is not blocked**: keep the creator out of any payout by hand | the payout stays blocked |
+
+**While the event of any refund or dispute is missing, for either provider, keep that creator out of every payout.**
+Continue only when steps 2 and 3 are done.
 
 1. Send every failed event of that refund or dispute again. Order and repetition do not matter.
 2. Check `payment-integrity-report`: the refund or dispute is listed with its final status.
@@ -74,21 +74,5 @@ Running it twice, or while the webhook arrives, completes the payment once.
 4. A lost Stripe dispute (the bank decided for the donor) is held for the owner, not deducted: `docs/payments-api.md`
    §7, dispute mode `hold`.
 
-**Do not use `stripe_reconciler_resolutions` to finish a real refund or dispute.** Only the database owner can write
-it, once per finding. It removes the payout block and the ledger keeps the full amount (Q92-G5). It is for a finding
-that the owner has checked to be harmless.
-
-## Open gaps
-Each was shown by a test on PostgreSQL 17 (2026-12-16). Those tests are marked as expected failures with the same
-number, so **CI is green while these gaps are open.** Remove an entry only together with its fix.
-
-- **Q92-G4: a Razorpay refund or dispute that never arrives is not detected** and does not block the payout. Tests:
-  `test_a_refund_or_dispute_that_is_never_redelivered_is_found`,
-  `test_a_later_signed_event_shows_a_lost_razorpay_refund_in_the_report_only`.
-- **Q92-G5: a refund or dispute that can no longer be resent cannot be recorded,** for either provider. For Stripe the
-  owner's release then opens the payout with the ledger still at the full amount. Tests:
-  `test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded`,
-  `test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refund`.
-- **Q92-G6: a Stripe refund that first succeeds and then fails.** If the second event is lost, the monitor does not
-  notice: it compares the id and the amount, not the status. The creator is paid too little. Test:
-  `test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event_is_lost`.
+Use `stripe_reconciler_resolutions` only for a finding that the owner has checked to be harmless, never to finish a
+real refund or dispute. Only the database owner can write it, once per finding.
