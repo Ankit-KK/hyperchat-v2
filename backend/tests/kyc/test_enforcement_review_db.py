@@ -9,7 +9,7 @@ import time
 import psycopg
 import pytest
 
-from tests.integration import DOMAIN, ORIGIN, db, fixture_db, make_streamer, make_user, requires_db
+from tests.integration import ORIGIN, acting_admin, db, fixture_db, make_streamer, requires_db
 from tests.kyc.test_enforcement_db import (  # noqa: F401 (fixtures)
     A,
     P,
@@ -80,7 +80,7 @@ def test_a_restore_cannot_be_caught_up_by_ordinary_changes(client, enf):
     # An unrelated admin change advances the generation to the witness's: the mismatch must NOT clear.
     r = enf.admin.post(f"{A}/creators/{b}/kyc/restrictions", json={"reason": "admin_hold"}, headers=enf.boss)
     assert r.status_code == 200 and witness_problem(enf) == "restore_suspected"
-    who = make_user("rv-direct" + DOMAIN, role="admin")  # 9025: the function takes an active administrator only
+    who = acting_admin().user.id  # 9025: the function takes a signed-in administrator only
     with db() as conn:  # nor can the API's database role catch up directly, however far it goes
         for _ in range(3):
             conn.execute("SELECT public.kyc_restrict_creator(%s, 'admin_hold', 'catch-up', %s)", (b, who))
@@ -104,7 +104,7 @@ def test_a_witness_that_lags_a_commit_is_caught_up_but_never_re_anchored(enf):
     is a consistent extension of the witnessed history, accepted; the next witnessed change records it."""
     a = make_streamer("authtest-rv-lag", user_id=owner_user("rv-lag"))
     enf.admin.post(f"{A}/creators/{a}/kyc/restrictions", json={"reason": "admin_hold"}, headers=enf.boss)
-    who = make_user("rv-lag-direct" + DOMAIN, role="admin")
+    who = acting_admin().user.id
     with db() as conn:  # direct call: committed, never witnessed
         conn.execute("SELECT public.kyc_restrict_creator(%s, 'admin_hold', NULL, %s)", (a, who))
     assert witness_problem(enf) is None  # the database is ahead of the witness on the same history

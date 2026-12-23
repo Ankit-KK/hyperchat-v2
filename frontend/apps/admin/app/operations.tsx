@@ -410,7 +410,7 @@ const ACTOR: Record<AuditEvent["actor_type"], string> = {
 /** How the account was established. "Session" is what HyperChat's server said; only a passkey proves who it was. */
 const PROOF = {
   passkey: "proved by passkey",
-  session: "signed-in session, no passkey",
+  session: "named by the server, no passkey",
   unknown: "no proof recorded",
 };
 const words = (code: string) => code.replaceAll("_", " ");

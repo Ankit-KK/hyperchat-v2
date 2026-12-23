@@ -512,7 +512,7 @@ describe("operations review fixes", () => {
     render(<Operations ctx={ctx} />);
     fireEvent.click(screen.getByRole("button", { name: "Audit log" }));
     expect(
-      await screen.findByText("creator c1 · by account admin-1 · signed-in session, no passkey · has a note"),
+      await screen.findByText("creator c1 · by account admin-1 · named by the server, no passkey · has a note"),
     ).toBeTruthy();
     expect(screen.getAllByText(/active → suspended/)).toHaveLength(2);
     expect(screen.getByText("creator c1 · by not recorded")).toBeTruthy();

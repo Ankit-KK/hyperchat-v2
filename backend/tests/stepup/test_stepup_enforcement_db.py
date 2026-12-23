@@ -14,7 +14,7 @@ import pytest
 
 from app.auth.tokens import sha256_hex
 from app.stepup.canonical import canonical_json
-from tests.integration import DOMAIN, db, fixture_db, make_streamer, make_user, requires_db, update_streamer
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_streamer, make_user, requires_db, update_streamer
 from tests.stepup.test_stepup_db import (  # noqa: F401  (verifier: the fixture)
     CONSUME,
     REFUSED,
@@ -191,7 +191,7 @@ def test_a_compromised_api_role_cannot_perform_any_sensitive_write_without_a_gra
     unclaimed, claimed = make_streamer("authtest-s3-unclaimed"), make_streamer("authtest-s3-claimed", owner)
     suspended = make_streamer("authtest-s3-suspended", owner)
     update_streamer(suspended, status="suspended")
-    actor = make_user("s3-actor" + DOMAIN, role="admin")  # p_actor is only consistency (0023): the grant is not
+    actor = acting_admin().user.id  # signed in: only the missing grant is left to refuse
     attempts = [
         ("hyperchat_app", OWNER, (other, unclaimed)),                              # creator.owner.assign
         ("hyperchat_app", OWNER, (other, claimed)),                                # creator.owner.transfer
