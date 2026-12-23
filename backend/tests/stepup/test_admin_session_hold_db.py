@@ -15,7 +15,7 @@ import pytest
 from app.payments import verify
 from tests.integration import acting_admin, db, fixture_db, make_streamer, requires_db
 from tests.stepup.test_actor_guard_db import REFUSED
-from tests.stepup.test_audit_record_rights_db import RENAME, RENAMED, REOPEN, RUNTIME, event, refused
+from tests.stepup.test_audit_record_rights_db import REOPEN, RUNTIME, event, refused
 from tests.stepup.test_sec_a_f_db import rejected_application
 from tests.stepup.test_stepup_db import CONSUME, verifier  # noqa: F401
 from tests.stepup.test_stepup_enforcement_db import approved, grant_row, key_hash, mode, signup  # noqa: F401
@@ -59,16 +59,6 @@ def _application(name: str, role: str, statement: Callable[[str, str], tuple], n
         "e.signup_id = a.id) FROM public.user_signups a WHERE a.id = %s", (app,)))
 
 
-def _rename(name: str) -> Write:
-    sid = make_streamer("authtest-" + name)
-
-    def run(conn, who):
-        conn.execute(RENAME, ("Held", sid))
-        conn.execute(RENAMED, (sid, "Auth Test", "Held", who, "admin"))
-    return Write("hyperchat_app", run, _rows("SELECT streamer_name, (SELECT count(*) FROM public.streamer_name_changes n "
-                                             "WHERE n.streamer_id = s.id) FROM public.streamers s WHERE s.id = %s", (sid,)))
-
-
 def _creator(name: str, role: str, sql: str, answers: bool, waits: bool) -> Write:
     sid = make_streamer("authtest-" + name)
 
@@ -98,7 +88,7 @@ WRITES: dict[str, Callable[[str], Write]] = {
     "event": lambda n: _application(n, "hyperchat_app", lambda app, who: event(app, "note", who, "held")),
     "event, sign-in role": lambda n: _application(n, "hyperchat_auth", lambda app, who: event(app, "note", who, "held")),
     "decision": lambda n: _application(n, "hyperchat_app", lambda app, who: (REOPEN, (who, app)), rejected_application),
-    "rename": _rename,
+    # a rename needs its passkey since 9026: test_decision_passkeys_db.py
     "restrict": lambda n: _creator(n, "hyperchat_app", "SELECT public.kyc_restrict_creator(%s, 'admin_hold', 'x', %s)",
                                    answers=False, waits=True),
     "end grace": lambda n: _creator(n, "hyperchat_auth", "SELECT public.kyc_revoke_grace(%s, 'x', %s)",
