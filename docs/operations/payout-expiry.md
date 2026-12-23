@@ -25,14 +25,14 @@ It pays nothing, writes no ledger entry, opens or closes no gate, and produces n
 
 ## Who runs it
 
-The operator, on the database server, with a login that may act as `hyperchat_ledger`. That role cannot log in itself, and
-**no such login exists today**. So nobody can run this command or the payout run until the owner approves that login.
+The operator, on the database server, with a login that may act as `hyperchat_ledger`. That role cannot log in itself.
+The login needs the owner's approval, for this command and for the payout run.
 
 ## Steps
 
 1. **Approval:** the owner's written go, naming the environment.
-2. **After a restore, stop:** first do the payout rows of `../backup-recovery.md` ("After every whole-database restore"). A
-   batch exported after the backup reads as not exported, and would wrongly be recorded as expired.
+2. **After a restore, stop:** first do the payout rows of `../backup-recovery.md` ("After every whole-database restore"). Only then
+   go on.
 3. **Look first**, as `root` with `psql -X -v ON_ERROR_STOP=1 -p <port> -d <database> -U hyperchat_readonly`:
 
    ```sql

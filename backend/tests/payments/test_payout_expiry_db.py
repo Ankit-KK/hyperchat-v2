@@ -72,7 +72,7 @@ def test_with_closed_gates_it_records_the_expiry_and_the_amount_waits_for_the_ne
     _monitor_ran(ok=False)  # closed for every provider
     with as_role(LEDGER) as conn:
         assert walk(conn, _now(), out=StringIO()) == 2
-    assert _ends(batch) == []  # the gap: the run writes nothing while every gate is closed
+    assert _ends(batch) == []  # the payout run writes nothing while every gate is closed
     overdue = _documented(0)
     assert batch in [r[0] for r in overdue]
     contents, balance = _contents(), _balance(sid)
