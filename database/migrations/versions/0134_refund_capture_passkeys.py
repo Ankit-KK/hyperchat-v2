@@ -15,8 +15,8 @@ No money moves in either action, before or after. Both record what an administra
 * Both check the administrator and the approval's own session again directly before the write (owner 2026-12-23), after
   every other lock: user row, then session row, FOR SHARE, then a new statement asks active, admin role, not revoked,
   neither expiry reached by the clock. A revocation at the same time is waited for and seen, or waits itself. Only READ
-  COMMITTED gives that, so another isolation level is an error. After the check only time can pass: a session that
-  expires after it, inside the same transaction, does not stop the write. No exception for a session this transaction
+  COMMITTED gives that, so another isolation level is an error. This change does not claim
+  complete protection against concurrent changes; the documented limits are in the internal design record. No exception for a session this transaction
   ends: neither action ends one.
 * payment_capture_resolve(payment, resolution, refund_id): the resolution's own writer, hyperchat_app only. It writes the
   same append-only alert row as before, plus grant_id, and keeps the hourly limit (now a refusal of its own, since a

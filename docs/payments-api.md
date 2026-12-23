@@ -171,8 +171,8 @@ intent's advisory lock) and refuses a Stripe attempt for an India-routed or unkn
   - Right before the record is written, after every other lock, the database locks the administrator's row and the row of
     the session the approval was given in, and checks both again: active administrator, session not revoked and not
     expired by the clock. Another live session of the same administrator does not count. If not: `not_authorized`.
-    A sign-out at the same time either comes first, and the call is refused, or waits until the record is stored. After
-    this check only time can pass: a session that expires after it, in the same transaction, does not stop the write.
+    A sign-out at the same time either comes first, and the call is refused, or waits until the record is stored. This change does not claim
+    complete protection against concurrent changes; the documented limits are in the internal design record.
   - A refused call leaves the approval usable. A signed refund that arrives in between makes it stale.
   - A payment whose refund is confirmed can no longer be resolved as well (409). It leaves the captured-payment list and
     stays in the refund queue until the signed refund arrives.
