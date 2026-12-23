@@ -401,7 +401,7 @@ def test_a_deactivation_arriving_during_an_acceptance_waits_then_revokes_its_ses
             accepting = asyncio.create_task(accept(auth, token))
             assert await asyncio.to_thread(waiting_on_lock, "UPDATE public.password_reset_tokens")
             deactivating = asyncio.create_task(admin_repo.update_user(acting_admin(), user_id, {"is_active": False}))
-            assert await asyncio.to_thread(waiting_on_lock, "AS can_sign_in FROM public.users u")
+            assert await asyncio.to_thread(waiting_on_lock, "SELECT 1 FROM public.users WHERE id = ")  # 0140: its first lock
             await finish(blocker, commit=False)
         finally:
             await finish(blocker, commit=False)

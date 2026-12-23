@@ -155,6 +155,7 @@ WRITES: dict[str, Callable[[str], Write]] = {
     "invitation": _user_invite,
 }
 WAITING = ("restrict", "suspend", "invite", "approve agency", "suspend agency", "invoice threshold", "clear payout hold")
+ACCOUNT_FIRST = ("restrict", "suspend", "invite")  # 0140: they hold the account before their own row; the others as before
 
 
 @pytest.fixture(params=WRITES)
@@ -315,7 +316,7 @@ def test_the_check_is_repeated_after_a_wait_for_the_functions_own_lock(env, name
                 write.run(c, who)
         second = Later(conn, late)
         second.blocked()  # its first check has passed
-        if change in ENDINGS and change != "session ended":  # 0140: it holds the account before its own row
+        if name in ACCOUNT_FIRST and change in ENDINGS and change != "session ended":
             with fixture_db() as other:
                 other.execute("SET lock_timeout = '500ms'")
                 with pytest.raises(psycopg.errors.LockNotAvailable):

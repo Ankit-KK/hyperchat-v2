@@ -314,8 +314,8 @@ def test_the_record_and_a_withdrawal_in_both_orders(how):
 # ── two administrators who change each other ────────────────────────────────────────────────────────────────────────
 
 def crossing(a: str, b: str, *works) -> list:
-    """They queue in this order behind the two held account rows, so neither has gone on; then they are let go together.
-    The answers, or the errors."""
+    """They queue behind the two held account rows, so neither has gone on; then they are let go together. In this order
+    when both wait for the same row: name that one twice. The answers, or the errors."""
     with fixture_db() as holder:
         holder.execute("BEGIN")
         holder.execute("SELECT 1 FROM public.users WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", ([a, b],))
@@ -418,7 +418,7 @@ def test_an_account_and_its_creator_are_always_locked_in_that_order(verifier, on
     who, by = enrolled(verifier, "al-owner"), acting_admin()
     sid, new = make_streamer("authtest-al-cross", user_id=who[0]), make_user("al-new" + DOMAIN)
     works = [ON_A_CREATOR[one](verifier, who, sid), ON_BOTH[both](by, who, sid, new)]
-    got = crossing(who[0], by.user.id, *(works if first == "creator" else works[::-1]))
+    got = crossing(who[0], who[0], *(works if first == "creator" else works[::-1]))
     mine, other = got if first == "creator" else got[::-1]
     assert other == ("ok" if both == "transfer" else ["streamer_id"]), got
     # the other one signs `who` out, so when it came first the action is refused
@@ -435,14 +435,14 @@ def test_an_account_and_its_creator_are_always_locked_in_that_order(verifier, on
     assert soundboard == (one.startswith("soundboard") and not isinstance(mine, Exception))
 
 
-def without_an_approval(what: str, uid: str, sid: str):
+def without_an_approval(what: str, uid: str, target: str):  # an invitation: the application; otherwise the creator
     """Never committed: a kept restriction event stops every later test's donations (KYC witness)."""
     role, sql, args = {
         "suspend": ("hyperchat_lifecycle", "SELECT public.kyc_change_creator_status(%s, 'suspend', 'active', %s, 'x', NULL)",
-                    (sid, uid)),
-        "restrict": ("hyperchat_app", "SELECT public.kyc_restrict_creator(%s, 'admin_hold', 'x', %s)::text", (sid, uid)),
-        "invite": ("hyperchat_lifecycle", "SELECT o_result FROM public.onboarding_issue_invite((SELECT id FROM "
-                   "public.user_signups WHERE streamer_id = %s), %s, 7, %s, false)", (sid, sha256_hex(uuid.uuid4().hex), uid)),
+                    (target, uid)),
+        "restrict": ("hyperchat_app", "SELECT public.kyc_restrict_creator(%s, 'admin_hold', 'x', %s)::text", (target, uid)),
+        "invite": ("hyperchat_lifecycle", "SELECT o_result FROM public.onboarding_issue_invite(%s, %s, 7, %s, false)",
+                   (target, sha256_hex(uuid.uuid4().hex), uid)),
     }[what]
 
     def work():
@@ -458,13 +458,14 @@ def test_an_action_without_an_approval_locks_the_account_before_the_creator_too(
     """Pair 7. The invitation is for a creator without an owner: the transfer then takes the same locks and refuses."""
     a, by = acting_admin(), acting_admin()
     who, unclaimed = (a.user.id, a.session.id), what == "invite"
-    sid = make_streamer("authtest-al-cross", user_id=None if unclaimed else who[0])
+    target = sid = make_streamer("authtest-al-cross", user_id=None if unclaimed else who[0])
     if unclaimed:
-        app = signup("al-cross")
+        target = signup("al-cross")
         with fixture_db() as conn:
-            conn.execute("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s", (sid, app))
-    works = [without_an_approval(what, who[0], sid), ON_BOTH[both](by, who, sid, make_user("al-new" + DOMAIN))]
-    got = crossing(who[0], by.user.id, *(works if first == "creator" else works[::-1]))
+            conn.execute("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s",
+                         (sid, target))
+    works = [without_an_approval(what, who[0], target), ON_BOTH[both](by, who, sid, make_user("al-new" + DOMAIN))]
+    got = crossing(who[0], who[0], *(works if first == "creator" else works[::-1]))
     mine, other = got if first == "creator" else got[::-1]
     assert other == (["streamer_id"] if both == "link" else "unclaimed" if unclaimed else "ok"), got
     signed_out = first == "account" and other != "unclaimed"
