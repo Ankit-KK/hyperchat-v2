@@ -43,7 +43,8 @@ SIGNATURES = (
 )
 ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
          "hyperchat_readonly", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery",
-         "hyperchat_rates", "hyperchat_invoice_scan", "hyperchat_ledger", "hyperchat_ledger_poster", "public")
+         "hyperchat_rates", "hyperchat_invoice_scan", "hyperchat_ledger", "hyperchat_ledger_poster",
+         "hyperchat_settle", "hyperchat_history", "public")
 NOT_RUNTIME = ("hyperchat_owner", "hyperchat_migrator")  # the functions' owner, and the migrator (NOINHERIT)
 RATE_COLUMNS = ("usd", "eur", "gbp", "aed", "aud", "cad", "php")
 
