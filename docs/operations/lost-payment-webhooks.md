@@ -36,17 +36,15 @@ we complete afterwards. Its next attempt answers `duplicate`; nothing is counted
 | First choice | wait for the automatic retry, or ask support for a replay | resend the event |
 | Otherwise | the recovery command | the recovery command |
 
-1. **Before recovering a Razorpay payment, open it in the Razorpay Dashboard. If it is disputed, do not run the
-   command:** Razorpay's payment does not say so. Get the events replayed instead. The command itself refuses a payment
-   with any refund (both providers), and for Stripe a disputed one.
+1. **Before recovering a payment, open it in the provider's Dashboard. If it is refunded or disputed, do not run the
+   command:** get its events sent again instead.
 2. Run it as **root** with the release venv; it asks for the order id to be typed out:
    ```
-   python -B -m app.payments.recover --env-file /etc/hyperchat/api.env --order <our order id> \
+   python -B -m app.payments.recover --env-file <the environment's api.env> --order <our order id> \
        --operator <label> --reason "<delivery log checked, replay tried, why>"
    ```
    For Stripe add `--provider stripe --key-file <root-only file with the recovery's read-only rk_ key>`.
-   It reads as `hyperchat_readonly` and writes as `hyperchat_payrecovery`. In production the file is
-   `/etc/hyperchat-prod/api.env`.
+   It reads as `hyperchat_readonly` and writes as `hyperchat_payrecovery`.
 3. Read the answer:
    - exit 0, `recovered` or `already_paid` (the webhook was faster): done;
    - exit 2, `payment_status_success`: it was already paid when you started; nothing was written;
@@ -59,7 +57,7 @@ Running it twice, or while the webhook arrives, completes the payment once.
 
 ## 3. A lost refund or dispute
 The provider's signed event corrects the ledger. Only when it cannot be sent again may the owner record what the
-provider shows (below; migration 0132, not merged or deployed yet).
+provider shows (below; needs migration 0132).
 
 | | Razorpay | Stripe |
 |---|---|---|
@@ -114,51 +112,26 @@ minutes) per day since the first paid V2 donation. That raises no alert of its o
 **After a restore** the database owner sets a mark, so that no payout opens before everything was listed again:
 `docs/backup-recovery.md`, "After every whole-database restore".
 
-## Fixed in the 0128 draft (migration 0128; not merged, not deployed)
-These hold only once 0128 is merged and deployed; until then the gap stands on every environment.
+## What the Stripe monitor compares (needs migration 0128)
+- Each run lists the new refunds and disputes, and again the refunds created in the last 50 days and the disputes of the
+  last 180 days. If a listing fails, the run fails.
+- A listed refund or dispute agrees only when the current signed evidence of its id is in exactly that state (same
+  currency, at least that amount). Anything else is a finding: the donation's payout is blocked at once and alerted at the
+  next run. Evidence whose signed events disagree (0071's `conflicting`) never agrees: only newer
+  evidence or the owner's record (0132) ends that finding.
+- Stripe's latest listed state of each id is kept (`stripe_reconciler_last_seen`). A finding ends when Stripe and the
+  evidence agree again, and comes back if Stripe shows that state again. The payout block
+  reads this table, so it carries 0097's payout fence: every write of it takes the payout lock shared.
+- Run one Stripe monitor only: its timer starts one oneshot unit. Never start a second one, by hand or on another host.
 
-- **Q92-G6: a Stripe refund that first succeeds and then fails.** If the second event was lost, the monitor did not
-  notice: it compared the id and the amount, not the status, and the creator was paid too little. Now:
-  * each run also lists again the refunds created in the last 50 days and the disputes of the last 180 days, so a
-    later change of an older object is seen (this listing is not coverage; if it fails, the run fails);
-  * a listed refund or dispute is known only when the current signed evidence of its id is in exactly that state
-    (same currency, at least that amount). Any other state, an older one too, is a finding: the donation's payout is
-    blocked at once and alerted at the next run. Evidence whose signed events disagree (0071's `conflicting`, for
-    example two amounts for one refund) never agrees: only newer evidence or the owner's record (0132) ends that finding;
-  * Stripe's latest listed state of each id is kept (`stripe_reconciler_last_seen`). A finding ends when Stripe and
-    the evidence agree again, and comes back if Stripe shows that state again. The
-    payout block reads this table, so it carries 0097's payout fence: every write of it takes the payout lock shared;
-  An object older than its window is not listed again; a change after that is not seen. Only the latest listing is
-  kept, so a listing fetched out of order could overwrite a newer state. The recording function takes an advisory
-  lock, which orders the writes but not the fetches from Stripe before them; runs do not overlap only because one
-  systemd timer starts one oneshot unit, which is not started again while it still runs. Never run a second Stripe
-  monitor (by hand or on another host) at the same time. Tests:
-  `test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event_is_lost`,
-  `test_a_final_status_that_never_arrives_keeps_the_payout_blocked`,
-  `test_w8_an_older_refund_that_failed_after_it_succeeded_is_listed_again_and_found`,
-  `test_w8_a_changed_listing_hands_the_block_from_finding_to_finding_and_a_resolution_ends_none`,
-  `test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_agreeing_evidence_releases`.
+## What the Razorpay monitor compares (needs migration 0132)
+- As above, for Razorpay: the new refunds and disputes in every run, the older ones once a day.
+- For both providers a dispute's deduction is compared too.
+- The owner's record is refused for an answer without a usable `Date`, for refunds that do not add up to the total, and
+  for a payment with 100 or more refunds (`too_many`); the payout stays blocked.
+- The checks in the providers' test modes have not been run yet.
 
-## Fixed in the 0132 draft (migration 0132; not merged, not deployed)
-**Both gaps stand on every environment until 0132 is merged and deployed.**
-
-- **Q92-G4: a lost Razorpay refund or dispute was seen by nothing.** Now the monitor finds, blocks and alerts it. Tests:
-  `test_a_refund_or_dispute_that_is_never_redelivered_is_found` and the Razorpay tests after it.
-  A dispute's deduction is compared too, for both providers: a signed loss with another deduction than the provider
-  shows now, or with none, is a finding, and the owner can record the provider's. A Stripe dispute last listed before
-  0132 has no stored deduction and is not compared on it. Test:
-  `test_a_lost_dispute_whose_signed_deduction_is_not_the_providers_blocks_and_can_be_recorded`.
-- **Q92-G5: a refund or dispute that can no longer be resent could not be recorded,** for either provider, and the owner's
-  release of a Stripe finding opened the payout with the ledger still at the full amount. Now section 3. Tests:
-  `test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded`,
-  `test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refund`, `test_lost_reversals_db.py`.
-- Not checked against a real provider yet (only fakes): the `Date` header of the answers, what Razorpay's
-  `amount_refunded` counts, and a dispute's deduction. The owner deferred the test-mode checks
-  (2026-12-21). An answer without a usable `Date` or with refunds that do not add up to
-  the total is refused, not recorded.
-- A payment with 100 or more refunds cannot be recorded here (`too_many`); it stays blocked.
-
-## Provider keys of the processes that read (Q-106, 0128 being built)
+## Provider keys of the processes that read
 No process here may change anything at a provider. Each reads through a client that sends nothing but a GET of a
 listed path and refuses everything else before it is sent (`ReadOnlyRazorpayClient`, `ReadOnlyStripeClient`).
 
@@ -167,13 +140,9 @@ listed path and refuses everything else before it is sent (`ReadOnlyRazorpayClie
 | Payment monitor and reconciler (`app.paymonitor`, OS user and database role `hyperchat_paymonitor`) | restricted `rk_` key with read rights only, credential `stripe-monitor-key` | the account's key |
 | Owner's record of a lost refund or dispute (API, owner account and passkey) | restricted `rk_` key with read rights only, credential `stripe-evidence-key` (may be the same Dashboard key) | the account's key |
 
-- **Stripe:** the `rk_` prefix proves the key is restricted, not that it can only read. The read rights are set in the
+- **Stripe:** the `rk_` prefix proves the key is restricted, not that it can only read. Set the read rights in the
   Dashboard when the key is created; the client's own GET-only rule is the second guard.
-- **Razorpay has no read-only key.** Both processes hold the one key that can also create orders and refunds. The
-  client refuses any other request, but a fault elsewhere in the same process that opens its own connection with that
-  key is not stopped by it. This is the remaining risk.
-- **What "two sources" still means** (design section 2): the monitor and the owner's record are separate programs with
-  separate OS users and database roles. The monitor's role can only write findings; the owner's record is written only
-  through a function that requires an open finding of the monitor with the same id, payment, amount, currency and
-  status. A fault in the API process alone cannot invent a refund. **It does not mean separate credentials:** with
-  Razorpay, and with Stripe if one Dashboard key is used for both, one leaked key serves both.
+- **Razorpay:** both processes use the GET-only client.
+- **"Two sources"** (design section 2) means separate programs, OS users and database roles, not separate credentials. The
+  monitor's role can only write findings; the owner's record is written only through a function that requires an open
+  finding of the monitor with the same id, payment, amount, currency and status.

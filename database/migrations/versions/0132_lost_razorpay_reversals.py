@@ -1,16 +1,12 @@
-"""Q92-G4 and Q92-G5 (Q-106 build, migration 0132, allocated 2026-12-22): a Razorpay refund or dispute whose webhook
-never arrives is found, blocks its donation's payout and is alerted; one whose event cannot be resent can be recorded
-by the owner.
+"""Migration 0132: Razorpay's refunds and disputes are reconciled as Stripe's are, and the owner can record a refund or
+dispute from what the provider shows.
 
 Revision ID: 0132
 Revises: 0128
 
-Before: only Stripe had a reconciler (0088, 0128). A Razorpay refund or dispute whose event was lost was seen by no
-monitor, alert or payout block; the creator's share of money that had gone back stayed payable (Q92-G4).
-
-Now (design Q92-MONITOR-AND-OWNER-RECORD r2, section 1). app.paymonitor lists Razorpay's refunds and disputes: the new
-ones every run, and once a day again those of the last 50 (refunds) and 180 (disputes) days, because the lists select by
-creation time and a refund can change later. payment_razorpay_reconciler_record stores what was listed:
+app.paymonitor lists Razorpay's refunds and disputes: the new ones every run, and once a day again those of the last 50
+(refunds) and 180 (disputes) days, because the lists select by creation time and a refund can change later.
+payment_razorpay_reconciler_record stores what was listed:
 * stripe_reconciler_findings, _last_seen and _resolutions serve both providers (the names stay). Their id rules also
   accept Razorpay's; a finding gains provider, phase, account and live/test mode, last_seen gains phase.
 * A listed object agrees when the current signed evidence of its id (payment_integrity_current, not conflicting) has
@@ -29,7 +25,7 @@ donation), payment_payout_gate (reconciler_gap for Razorpay) and payment_reconci
 provider's findings only, stores the key's mode and a dispute's deduction, and compares that deduction too). None of
 these writes evidence, a donation or a ledger row.
 
-Q92-G5, the owner's record (design sections 2, 3 and 5):
+The owner's record:
 * payment_owner_reversal_records: append-only, written only by payment_owner_reversal_record. "At time T the provider's
   API showed this state." The signed table stays signed only.
 * payment_evidence_rows: both sources, with `counts` (the row takes part in the current state) and `held` (the order of

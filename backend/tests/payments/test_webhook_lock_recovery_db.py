@@ -535,9 +535,9 @@ def test_a_capture_that_is_never_redelivered_is_alerted_once_recovered_and_a_lat
 # ── 5. a refund or a dispute whose webhook never comes again ───────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
-def test_a_refund_or_dispute_that_is_never_redelivered_is_found(provider, kind):
-    """The reconciler lists it, blocks the payout at once and alerts at its next run (Q92-G4, closed for Razorpay by
-    0132). Only the event itself corrects the ledger, so the test ends with the operator's resend."""
+def test_a_refund_or_dispute_completed_by_the_operators_resend(provider, kind):
+    """The reconciler lists it, blocks the payout at once and alerts at its next run (Razorpay: 0132). The event
+    itself corrects the ledger, so the test ends with the operator's resend."""
     p = provider
     o, ref = paid(p), p.ref(kind)
     delivery = lost_event(p, o, kind, ref)
@@ -550,7 +550,7 @@ def test_a_refund_or_dispute_that_is_never_redelivered_is_found(provider, kind):
     post_twice(p, o)  # the poster and the ledger checker are content: both mirror PAY-15, which never heard of it
     assert in_ledger(o) == PAID != o.held
     if p.name == "razorpay":
-        assert reports(p, o, ref, kind) == []  # the operator's reports alone do not show it
+        assert reports(p, o, ref, kind) == []  # the monitor is what lists it
     redeliver(p, delivery, "integrity_recorded")
     corrected(p, o, kind)
     assert "reconciler_unmatched" not in reasons(o)
@@ -583,9 +583,9 @@ def reports(p, o, ref: str, kind: str) -> list[str]:
     return shown
 
 
-def test_a_lost_razorpay_refund_is_blocked_and_alerted_when_a_later_refund_arrived(razorpay_only):
+def test_two_razorpay_refunds_of_one_payment_when_the_first_event_comes_last(razorpay_only):
     """Razorpay's payment entity carries the total refunded, so the next refund of the same payment reveals the lost
-    one in the report an operator has to run (payment-integrity-report); the monitor blocks and alerts it (Q92-G4)."""
+    one in the report an operator has to run (payment-integrity-report); the monitor blocks and alerts it."""
     p = razorpay_only
     o, first, second = paid(p), p.ref("refund"), p.ref("refund")
     delivery = p.refund(o, first)
@@ -785,8 +785,8 @@ def test_a_final_status_that_never_arrives_keeps_the_payout_blocked(provider, ki
     assert "reconciler_unmatched" not in reasons(o)  # the signed final state reached the listed one
 
 
-def test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event_is_lost(stripe_only):
-    """The other direction: the money came back, the creator's share did not."""
+def test_a_stripe_refund_that_changes_its_status_later(stripe_only):
+    """The refund succeeds and fails later; the second event is sent again by the operator."""
     p = stripe_only
     o, ref = paid(p), p.ref("refund")
     redeliver(p, p.refund(o, ref), "integrity_recorded")
@@ -796,7 +796,7 @@ def test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event
         assert p.monitor(o, refunds=[(o, ref, "failed")])["error"] is None
     post_twice(p, o)
     assert in_ledger(o) == PAID - REFUND != o.held
-    # Q92-G6 (closed by 0128): the listed status is compared with the current evidence, not only the id and amount
+    # 0128: the listed status is compared with the current evidence
     assert reasons(o) == ["reconciler_unmatched"]
     assert [a for a in alerts_for(ref, o.pid) if a != "payment_refund_succeeded"] == ["stripe_reconciliation_unmatched"]
     redeliver(p, delivery, "integrity_recorded")
@@ -808,7 +808,7 @@ def test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event
     assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
 
 
-def test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refund(stripe_only):
+def test_the_owners_release_of_a_stripe_finding(stripe_only):
     """stripe_reconciler_resolutions ends no finding that Stripe's latest listing still shows (Q92-G5, 0132): the money
     has moved, and only evidence may say so."""
     p = stripe_only
@@ -829,7 +829,7 @@ def test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refu
 
 
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
-def test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded(provider, kind, owner):
+def test_a_refund_or_dispute_recorded_without_its_event(provider, kind, owner):
     """Q92-G5 (0132): the owner reviews what the provider shows, approves exactly that with a passkey, and the ledger
     follows as if the event had come. The event, delivered after all, changes nothing."""
     p = provider
@@ -855,8 +855,8 @@ def test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded(provid
 
 @pytest.mark.parametrize("signed", [PAID // 2, None], ids=["another", "none"])
 def test_a_lost_dispute_whose_signed_deduction_is_not_the_providers_blocks_and_can_be_recorded(razorpay_only, owner, signed):
-    """S2's F1: the signed event says another deduction than Razorpay now shows, or none. The ledger took too little from
-    the creator, or nothing: the payout is blocked, it is alerted, and the owner's record puts it right."""
+    """A deduction that differs from the one Razorpay shows now: the payout is blocked, it is alerted, and the owner's
+    record corrects the ledger."""
     p = razorpay_only
     o, ref = paid(p), p.ref("dispute")
     redeliver(p, p.dispute(o, ref, deducted=signed), "integrity_recorded")

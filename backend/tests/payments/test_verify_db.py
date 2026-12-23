@@ -3552,8 +3552,8 @@ def test_i20_the_blocks_view_equals_its_replica_for_every_reason_and_a_drift_is_
 
 
 def test_i20_follows_the_listed_state_rule_of_0128_in_both_directions(vdb):
-    """Q92-G6: Stripe lists a state the evidence is not in, which 0088's rule (id and amount only) called covered; and a
-    finding that Stripe no longer shows, which 0088's rule kept. View and replica agree on both."""
+    """0128: Stripe lists a state the evidence is not in, and a finding that Stripe no longer shows. View and replica agree
+    on both."""
     vdb.go("active", "apply")
     sid = vdb.creator()
 
