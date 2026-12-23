@@ -4,7 +4,7 @@ Draft: deployment needs its own go.
 Revision ID: 9029 (placeholder; 0139 is allocated and is taken at the merge, after 0138)
 Revises: 9027 (0137) until 0138 is below it
 
-Five functions change their text. Names, arguments, results, owners and rights stay; no table, right or stored row changes.
+Six functions change their text. Names, arguments, results, owners and rights stay; no table, right or stored row changes.
 
 * stepup_consume holds the approval, the administrator, the passkey and the session, in that order, until the caller's
   transaction ends, and asks after the locks. Withdrawing the passkey, signing out, switching the account off or removing
@@ -17,8 +17,11 @@ Five functions change their text. Names, arguments, results, owners and rights s
   What is stored (consumed_at, created_at, used_at) stays now(): other functions recognise their own transaction by it.
 * The two that lock refuse REPEATABLE READ and SERIALIZABLE: an old view would hide what was committed before the lock.
 
-Lock order: approval, users (in id order), passkey, session, then the action's own rows. app.admin.repository locks the
-accounts of an account change before it spends the approval, so two administrators who change each other queue.
+* stepup_approve_credential (operator only) locks the account before the passkey, as stepup_recover_admin does. Nothing
+  else about it changes.
+
+Lock order: accounts (in id order), approval, passkey, session, creator, then every other row or advisory lock. An approval
+belongs to one action, so stepup_consume may take it before the account. app.admin and app.dashboard follow the same order.
 
 What it cannot do: an expiry between the last check and the commit does not stop the action; and a live session does not
 prove who asked (ADM-IMPERSONATE-RESIDUAL and ADM-SESSION-FORGE stay open). The downgrade restores the earlier texts and so
@@ -73,6 +76,7 @@ OLD_SQL = {
     "stepup_session_aal": _function(_STEPUP, "stepup_session_aal"),
     "stepup_guard_challenges": _function(_STEPUP, "stepup_guard_challenges"),
     "admin_account_record": _function([_load("0114_admin_account_history.py").RECORD_SQL], "admin_account_record"),
+    "stepup_approve_credential": _function(_STEPUP, "stepup_approve_credential"),
     "auth_guard_sessions": _function(_inline("0024_admin_auth_boundary.py"), "auth_guard_sessions"),
 }
 
@@ -107,6 +111,11 @@ NEW_SQL = {
          "            PERFORM 1 FROM public.sessions held WHERE held.id = p_session FOR SHARE;\n"
          "            SELECT u.id INTO v_actor FROM public.sessions s"),
         (_LIVE_NOW, _LIVE_CLOCK)),
+    "stepup_approve_credential": _change(
+        OLD_SQL["stepup_approve_credential"],
+        ("            SELECT c2.* INTO c FROM",
+         "            PERFORM 1 FROM public.users held WHERE held.email = p_email::citext FOR SHARE;\n"
+         "            SELECT c2.* INTO c FROM")),
     "auth_guard_sessions": _change(
         OLD_SQL["auth_guard_sessions"], ("OLD.idle_expires_at <= now()", "OLD.idle_expires_at <= clock_timestamp()"),
         ("OLD.absolute_expires_at <= now()", "OLD.absolute_expires_at <= clock_timestamp()")),

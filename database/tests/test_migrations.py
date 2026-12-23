@@ -9393,10 +9393,10 @@ def test_9026_changes_exactly_the_listed_objects_and_its_downgrade_restores_ever
 # ── 9029: an approval stays valid until the action is finished ──
 CHANGED_9029 = {"stepup_consume(uuid,uuid,uuid,text,text,text)", "stepup_session_aal(uuid)", "stepup_guard_challenges()",
                 "admin_account_record(text,uuid,uuid,uuid,uuid,text[],text,text,boolean,boolean,integer)",
-                "auth_guard_sessions()"}
+                "stepup_approve_credential(text,text,text,text)", "auth_guard_sessions()"}
 
 
-def test_9029_changes_exactly_five_function_texts_and_no_right(monkeypatch):
+def test_9029_changes_exactly_the_listed_function_texts_and_no_right(monkeypatch):
     """Owner, grants, every runtime right and everything else are the same; the downgrade restores the texts.
     (What the texts do: backend/tests/stepup/test_authorization_locks_db.py.)"""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
@@ -9410,7 +9410,7 @@ def test_9029_changes_exactly_five_function_texts_and_no_right(monkeypatch):
         after = _whole_schema()
         assert {k for k in before if before[k] != after[k]} == {"functions"}
         lost, new = before["functions"] - after["functions"], after["functions"] - before["functions"]
-        assert {f[0] for f in lost} == {f[0] for f in new} == CHANGED_9029 and len(new) == 5
+        assert {f[0] for f in lost} == {f[0] for f in new} == CHANGED_9029 and len(new) == len(CHANGED_9029)
         assert {(f[0], *f[2:]) for f in lost} == {(f[0], *f[2:]) for f in new}
         command.downgrade(cfg, base)
         assert _whole_schema() == before

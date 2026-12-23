@@ -80,7 +80,7 @@ def test_9029_starts_from_the_newest_texts_and_changes_only_locks_clock_and_isol
         newest |= functions(rendered(revision, "upgrade"))
     up, down = functions(rendered(chain[-1], "upgrade")), functions(rendered(chain[-1], "downgrade"))
     assert set(up) == set(down) == {"stepup_consume", "stepup_session_aal", "stepup_guard_challenges",
-                                    "admin_account_record", "auth_guard_sessions"}
+                                    "admin_account_record", "auth_guard_sessions", "stepup_approve_credential"}
     guard = chain[-1].module._GUARD
     for name, (head, body) in up.items():
         assert down[name] == newest[name], f"{name}: an earlier migration has a newer text"
@@ -90,6 +90,10 @@ def test_9029_starts_from_the_newest_texts_and_changes_only_locks_clock_and_isol
         # "now() + interval" is a challenge's longest life, no expiry
         assert not re.search(r"expires_at\s*(?:<=|>)\s*now\(\)(?! \+)", body), name
         old = body.replace(guard(name), "")
+        first = "            PERFORM 1 FROM public.users held WHERE held.email = p_email::citext FOR SHARE;\n"
+        assert body.count(first) == (name == "stepup_approve_credential")  # and before its passkey lock
+        assert first not in body or body.index(first) < body.index("FOR UPDATE OF c2")
+        old = old.replace(first, "")
         old = re.sub(r" *PERFORM 1 FROM public\.\w+ held WHERE held\.id = \S+ FOR SHARE;\n| *-- each lock is held[^\n]*\n"
                      r"| *IF g\.expires_at[^\n]*-- the locks may have waited\n", "", old)
         assert old.replace("clock_timestamp()", "now()") == newest[name][1], name
