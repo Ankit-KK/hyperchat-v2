@@ -11,7 +11,9 @@ import {
   isEnded,
   isManifested,
   manifestMatches,
+  pastWindowNotice,
   plainly,
+  probablyPast,
   rejectReason,
 } from "../lib/payouts";
 import { when } from "./applications";
@@ -55,6 +57,7 @@ export function PayoutBatches({ ctx }: { ctx: Ctx }) {
             <span>
               <span className="font-medium">Batch {b.id}</span> · as of {when(b.as_of)} · {b.line_count} lines
               · {major(b.total_inr_paise, "INR")} · {batchState(b)}
+              {probablyPast(b) && ` · probably past its ${probablyPast(b)} window (estimate)`}
             </span>
             <Button
               size="sm"
@@ -92,6 +95,7 @@ function Batch({ id, ctx, guard, onChanged }: { id: number; ctx: Ctx; guard: Gua
   const who = `${id} (${b ? `${b.line_count} lines, ${major(b.total_inr_paise, "INR")}` : "…"})`;
   const open = b && !isEnded(b);
   const manifested = !!b && isManifested(b);
+  const past = b ? probablyPast(b, detail.data!.events) : null;
   // the API takes one approval per account; another recorded owner account may still have to give its own
   const approvedByMe = !!detail.data?.events.some(
     (e) => e.event === "approved" && e.actor_user_id === ctx.admin,
@@ -163,10 +167,11 @@ function Batch({ id, ctx, guard, onChanged }: { id: number; ctx: Ctx; guard: Gua
               ))}
             </ul>
           </details>
+          {past && <Alert tone="info">{pastWindowNotice(past)}</Alert>}
           {open && (
             <div className="space-y-2">
               <div className="flex flex-wrap items-end gap-2">
-                {!manifested && !approvedByMe && (
+                {!manifested && !past && !approvedByMe && (
                   <Button
                     size="sm"
                     variant="secondary"
@@ -187,7 +192,7 @@ function Batch({ id, ctx, guard, onChanged }: { id: number; ctx: Ctx; guard: Gua
                     Approve this batch (shadow, pays nothing)…
                   </Button>
                 )}
-                {!manifested && b.approvals > 0 && (
+                {!manifested && !past && b.approvals > 0 && (
                   <Button
                     size="sm"
                     variant="secondary"

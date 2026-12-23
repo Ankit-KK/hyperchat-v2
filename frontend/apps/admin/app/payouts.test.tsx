@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalJson, challengeOf, sha256Hex } from "../lib/canonical";
@@ -157,6 +157,7 @@ async function press(name: string) {
 const withKey = { ...draft, credentials };
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-08T03:00:00Z") }); // within the batch's window
   requests.length = 0;
   grants.length = 0;
   routes = {
@@ -164,7 +165,10 @@ beforeEach(() => {
     "GET /api/v1/admin/payouts/batches/7": detail(),
   };
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 async function openBatch(ctx = draft) {
   render(<PayoutBatches ctx={ctx} />);
@@ -327,6 +331,66 @@ describe("shadow payout batches", () => {
     for (const el of screen.getAllByRole("button"))
       expect(el.textContent).not.toMatch(/export|\bpay (now|out)\b|send (the )?(money|payout)/i);
   });
+
+  const manifestedAt = (recorded_at: string) => ({
+    event: "manifested",
+    actor_user_id: "u1",
+    reason: null,
+    recorded_at,
+  });
+  const manifested = batch({ approvals: 1, closed_as: "manifested", manifest_sha256: "c".repeat(64) });
+
+  it.each([
+    ["open", batch(), [], "approval", [APPROVE, REJECT]],
+    ["approved", batch({ approvals: 1 }), [approvedBy("owner")], "approval", [APPROVE, BUILD, REJECT]],
+    ["manifested", manifested, [manifestedAt("2026-12-08T01:00:00Z")], "export", [REJECT]],
+  ])(
+    "warns after three days that a batch still %s is probably past its window",
+    async (_n, b, events, kind, before) => {
+      show(b, events);
+      vi.setSystemTime(new Date("2026-12-11T01:00:00Z")); // exactly three days: not past it yet
+      await openBatch();
+      expect(screen.queryByText(/probably past its/)).toBeNull();
+      expect(offered()).toEqual(before);
+      cleanup();
+      vi.setSystemTime(new Date("2026-12-11T01:00:01Z"));
+      const region = await openBatch();
+      const text = within(region).getByText(new RegExp(`probably past its ${kind} window`)).textContent!;
+      expect(text).toMatch(
+        /an estimate from that time and this computer's clock, not the database's recorded state/,
+      );
+      expect(text).toMatch(/can be shorter than 3 days, never longer/);
+      expect(text).toMatch(/The database decides/);
+      expect(text).toMatch(
+        /next payout run records the expiry, unless every provider's payout gate is closed/,
+      );
+      expect(document.body.textContent).not.toMatch(/\bexpired\b/i); // that word is the recorded state
+      expect(offered()).toEqual([REJECT]);
+    },
+  );
+
+  it("counts a manifested batch's window from its manifest, not from its build", async () => {
+    show(manifested, [manifestedAt("2026-12-10T01:00:00Z")]);
+    vi.setSystemTime(new Date("2026-12-12T01:00:00Z"));
+    await openBatch();
+    expect(screen.queryByText(/probably past its/)).toBeNull();
+  });
+
+  it("marks the estimate in the list too, where the build time is enough to make it", async () => {
+    vi.setSystemTime(new Date("2026-12-12T01:00:00Z"));
+    render(<PayoutBatches ctx={draft} />);
+    expect(await screen.findByText(/probably past its approval window \(estimate\)/)).toBeTruthy();
+  });
+
+  it.each(["rejected", "expired", "exported"])(
+    "does not estimate for a batch recorded as %s",
+    async (closed_as) => {
+      show(batch({ closed_as }), []);
+      vi.setSystemTime(new Date("2026-12-20T01:00:00Z"));
+      await openBatch();
+      expect(screen.queryByText(/probably past its/)).toBeNull();
+    },
+  );
 
   it("rejects a manifested batch with the passkey and one grant", async () => {
     show(batch({ approvals: 1, closed_as: "manifested", manifest_sha256: "c".repeat(64) }), [

@@ -1,6 +1,6 @@
 import { sha256Hex } from "./canonical";
 import type { ApiResult } from "@hyperchat/api-client";
-import type { PayoutBatch } from "./admin";
+import type { PayoutBatch, PayoutEvent } from "./admin";
 
 /**
  * Shadow payout batches (backend 0090). Every batch, approval and manifest is shadow: this module only words what the
@@ -34,6 +34,29 @@ export function batchState(b: PayoutBatch): string {
   if (b.approvals > 0) return `approved by ${b.approvals} (shadow), not paid`;
   return "open: waiting for the owner's approval (shadow, not paid)";
 }
+
+const WINDOW_MS = 3 * 24 * 3600 * 1000; // the database's cap (0090); the owner's policy can only shorten it
+/**
+ * Display only: which window a batch is probably past. An estimate, because the API returns no window and the clock is
+ * this computer's. Approving and building count from the build, exporting from the manifest (0097), whose time only
+ * the batch's events hold.
+ */
+export function probablyPast(b: PayoutBatch, events: PayoutEvent[] = []): "approval" | "export" | null {
+  if (isEnded(b)) return null;
+  const manifested = isManifested(b);
+  const from = manifested ? events.find((e) => e.event === "manifested")?.recorded_at : b.built_at;
+  if (!from || !(Date.now() - Date.parse(from) > WINDOW_MS)) return null;
+  return manifested ? "export" : "approval";
+}
+export const pastWindowNotice = (window: "approval" | "export") =>
+  (window === "approval"
+    ? "This batch is probably past its approval window: it was built more than 3 days ago. "
+    : "This batch is probably past its export window: its manifest was built more than 3 days ago. ") +
+  "This is an estimate from that time and this computer's clock, not the database's recorded state. The real window can be shorter than 3 days, never longer. The database decides, and " +
+  (window === "approval"
+    ? "refuses to approve the batch or build its manifest once the real window has passed, so neither is offered here. "
+    : "refuses to export the batch once the real window has passed. ") +
+  "The next payout run records the expiry, unless every provider's payout gate is closed then. The owner can still reject the batch.";
 
 /** Said before any passkey step: the API refuses every other account only after it (0090, 0097). */
 export const OWNER_ONLY_NOTICE =
