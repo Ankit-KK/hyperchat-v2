@@ -133,11 +133,12 @@ def test_no_obs_answer_says_where_a_file_is_stored(obs):
     did = queued(sid, message=None, media_url=picture(slug), media_type="image")
     claimed = obs.post("/api/v1/obs/audio/claim", headers={"x-obs-token": token}).json()
     assert claimed["donation_id"] == did and "X-Amz-Signature=" in claimed.pop("audio_url")
-    assert claimed["display"]["has_media"] is True
+    assert claimed["display"]["has_media"] is True and claimed["display"]["media_url"] == "stored"
     signed = ask(obs, token, did).json()
     assert "X-Amz-Signature=" in signed.pop("media_url")
     reads = [obs.get(f"/api/v1/obs/{path}", headers={"x-obs-token": token})
              for path in ("session", "overlay-config", "leaderboard", "alerts/current")]
     assert [r.status_code for r in reads] == [200] * 4 and reads[-1].json()["alert"]["data"]["donation"]["id"] == did
+    assert reads[-1].json()["alert"]["data"]["donation"]["media_url"] == "stored"  # a marker, not an address
     for text in (str(claimed), str(signed), *(r.text for r in reads)):
         assert not [x for x in ("http", BASE.split("//")[1], "tts-audio", "donation-media", "X-Amz") if x in text], text
