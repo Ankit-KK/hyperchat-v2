@@ -183,7 +183,8 @@ creator, fee, start and reason. That holds while step-up enforcement is `draft` 
 
 ## The creator fee now (0129)
 `GET /api/v1/admin/ledger/creators/{streamer_id}/fee` gives an administrator the fee in force and the changes after it,
-all read at one database time (`as_of`). Read-only, `no-store`, active administrators only.
+all read at one database time (`as_of`). Read-only, `no-store`, for a signed-in active administrator only: the
+database function asks for a live session of that administrator itself.
 
 | Field | Meaning |
 |---|---|
