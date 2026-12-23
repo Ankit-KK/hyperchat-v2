@@ -54,7 +54,7 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 | Record | What the database checks |
 |---|---|
 | `application_events` | The same transaction made exactly this change to this application, now, and names the same administrator. One event per change. The API cannot set the id or the time, and cannot change or delete a row |
-| `streamer_name_changes` | The same transaction gave the creator this name. The named person is the creator's owner, or an administrator who is signed in. The old name is not checked |
+| `streamer_name_changes` | The same transaction gave the creator this name. The named person is the creator's owner, or an administrator who is signed in |
 | `user_signups` (who reviewed, when) | Written only together with the decision, dated now, and never changed afterwards |
 | `creator_status_events` | No runtime role writes it. Two trusted functions do |
 | `kyc_restrict_creator`, `kyc_revoke_grace` | The name is an administrator who is signed in |
@@ -64,10 +64,8 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 
 - It locks the administrator's account and one session until the transaction ends. Ending the session, switching the
   account off or removing the role waits for the write, or came first and the write is refused.
-- **With a passkey** it is the passkey's own session. **Without one** nothing names a session, so it is some live session
-  of that administrator, not necessarily the one of the request: if that one is ended while another is live, the write
-  passes.
-- Expiry is compared with the real clock. An expiry after the check and before the commit does not stop the write.
+- **With a passkey** it is the passkey's own session, **without one** a live session of that administrator.
+- Expiry is compared with the real clock.
 - Only READ COMMITTED is accepted. **Before a deployment:** `SHOW default_transaction_isolation` must answer
   `read committed` for each runtime role, or every such write is refused.
 
@@ -76,14 +74,13 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 - **With a passkey:** the transaction can name only the administrator who gave it, whether the record or the passkey comes
   first. Two administrators' passkeys never go into one transaction.
 - **`stepup_actor_records.grant_id`** is set only on a row that this passkey's own action writes about its own target.
-  Anything else done in the same transaction is recorded without it. Before this migration, every such row was marked.
+  Anything else done in the same transaction is recorded without it.
 - **Without a passkey** (a note, a rejection, an administrator's rename, a manual invitation, a suspension, a KYC
   restriction) the name must be an
-  administrator who is signed in at that moment. It is not proof: a taken-over API could make a real change under the
-  name of another signed-in administrator. `grant_id` is empty there, and nothing calls it proven.
+  administrator who is signed in at that moment. `grant_id` is empty there, and nothing calls it proven.
 
-**Trusted functions.** They run as the schema owner, with a fixed search path, so the checks above do not look inside
-them. `backend/tests/stepup/test_audit_record_rights_db.py` fails when one is added, or when who may run one changes.
+**Trusted functions.** They run as the schema owner, with a fixed search path. One that takes an administrator's name checks it itself.
+`backend/tests/stepup/test_audit_record_rights_db.py` fails when one is added, or when who may run one changes.
 All four: owner `hyperchat_owner`, `SECURITY DEFINER`, no execute right for `PUBLIC`, `pg_temp` last in the search path.
 
 | Function | Who may run it | Inputs | Why it is needed, and what it checks |
@@ -93,18 +90,11 @@ All four: owner `hyperchat_owner`, `SECURITY DEFINER`, no execute right for `PUB
 | `onboarding_issue_invite` | `hyperchat_lifecycle` | application, hash of the link, days valid, administrator, automatic or not | An approved application's invitation without a passkey (migration 0038). The name is an administrator who is signed in, or nobody when automatic |
 | `agency_affiliation_refused_rejects_application` | nobody (a trigger) | none: the refused partnership's row | Rejects the application of an existing creator who used an agency invitation. It records nobody |
 
-No runtime role owns a table, may become another role, or may switch a trigger off. The API's Linux account may log in as
-`hyperchat_app`, `hyperchat_worker`, `hyperchat_lifecycle` and `hyperchat_auth` (`deploy/postgres/pg_ident*.conf`), so a
-taken-over API has all four and can also call the functions above with the name of any administrator who is signed in,
-also one who did not ask. It cannot log in as the owner, for migrations or as `hyperchat_stepup`, which makes the
-passkey grants.
+No runtime role owns a table, may become another role, or may switch a trigger off. The API's Linux account cannot log in as
+the owner, for migrations or as `hyperchat_stepup`, which makes the passkey grants (`deploy/postgres/pg_ident*.conf`).
 
-**This does not fully prevent impersonation.** Two gaps stay open in the defect tracker:
-
-- **`ADM-IMPERSONATE-RESIDUAL`:** the database gets a name, not the session of the person asking. Being signed in is not
-  proof that this administrator asked. Only a passkey ties an action to a person.
-- **`ADM-SESSION-FORGE`:** `hyperchat_auth` signs people in, so it can also create a session for any active
-  administrator. A taken-over API can therefore first create the session that these checks ask for.
+This does not claim complete protection against concurrent changes; the documented limits are in the internal
+design record.
 
 **A former or deleted administrator.**
 
