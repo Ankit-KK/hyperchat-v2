@@ -220,6 +220,8 @@ class ObjectStore(Protocol):
 
     async def delete_agency_logo(self, key: str) -> None: ...
 
+    async def get_agency_logo(self, key: str, *, max_bytes: int) -> bytes: ...
+
     async def get_voice(self, key: str, *, max_bytes: int) -> bytes: ...
 
     async def get_object(self, key: str, *, max_bytes: int) -> bytes: ...
@@ -544,6 +546,11 @@ class R2Store:
     async def delete_agency_logo(self, key: str) -> None:
         check_agency_logo_key(key)
         await self._call(lambda: self._s3().delete_object(Bucket=self._config.bucket, Key=key))
+
+    async def get_agency_logo(self, key: str, *, max_bytes: int) -> bytes:
+        """An agency logo's bytes; StorageError("too_large") above max_bytes (never read past it)."""
+        check_agency_logo_key(key)
+        return await self._read(key, max_bytes)
 
     async def get_voice(self, key: str, *, max_bytes: int) -> bytes:
         """A donor voice message's bytes; StorageError("too_large") above max_bytes (never read past it)."""

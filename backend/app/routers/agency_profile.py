@@ -9,17 +9,31 @@ restricted allow-list (app.agency.auth.RESTRICTED_ROUTES) does not list these ro
 import uuid
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from psycopg.rows import dict_row
 
 from app.agency.auth import AgencyPrincipal, require_agency
-from app.agency.profile import ProfilePatch, read_profile, update_profile, upload_logo
+from app.agency.profile import ProfilePatch, read_logo, read_profile, update_profile, upload_logo
 from app.auth.dependencies import CurrentUser, require_admin
 from app.auth.service import AuthError
 
 portal_profile_router = APIRouter(prefix="/api/v1/agency/profile", tags=["agency"])
 admin_profile_router = APIRouter(prefix="/api/v1/admin/agencies", tags=["agency"])
 NO_STORE = {"Cache-Control": "no-store"}
+LOGO_ANSWER = {"response_class": Response, "responses": {200: {"content": {"image/webp": {}}, "description": "The logo"}}}
+
+
+def _logo(data: bytes | None) -> Response:
+    if data is None:
+        raise AuthError(404, "No logo", "not_found")
+    return Response(data, media_type="image/webp", headers={**NO_STORE, "X-Content-Type-Options": "nosniff"})
+
+
+def _agency_id(value: str) -> str:
+    try:
+        return str(uuid.UUID(value))
+    except (ValueError, AttributeError, TypeError):
+        raise AuthError(404, "Agency not found", "not_found") from None
 
 
 def _answer(body: dict) -> JSONResponse:
@@ -52,6 +66,12 @@ async def patch_profile(body: ProfilePatch, request: Request,
     return _answer({"profile": await _own(request, principal), "changed": changed})
 
 
+@portal_profile_router.get("/logo", **LOGO_ANSWER)
+async def get_logo(request: Request, principal: AgencyPrincipal = Depends(require_agency)) -> Response:
+    """The signed-in owner's own logo as an image (404 without one), for the portal page to show."""
+    return _logo(await read_logo(request, principal.agency_id, f"agency:{principal.agency_id}"))
+
+
 @portal_profile_router.put("/logo")
 async def put_logo(request: Request, principal: AgencyPrincipal = Depends(require_agency)) -> JSONResponse:
     """Set or replace the logo: the request body is the image (JPEG, PNG or WebP up to 5 MB), validated and re-encoded
@@ -64,10 +84,7 @@ async def put_logo(request: Request, principal: AgencyPrincipal = Depends(requir
 async def admin_get_profile(agency_id: str, request: Request,
                             current: CurrentUser = Depends(require_admin)) -> JSONResponse:
     """An agency's profile and the recent changes (when, and which fields: never a value)."""
-    try:
-        agency_id = str(uuid.UUID(agency_id))
-    except (ValueError, AttributeError, TypeError):
-        raise AuthError(404, "Agency not found", "not_found") from None
+    agency_id = _agency_id(agency_id)
     profile = await read_profile(request, agency_id)
     if profile is None:
         raise AuthError(404, "Agency not found", "not_found")
@@ -76,3 +93,10 @@ async def admin_get_profile(agency_id: str, request: Request,
                           "ORDER BY created_at DESC, id LIMIT 50", (agency_id,))
         changes = [{"at": r["created_at"].isoformat(), "fields": list(r["fields"])} for r in await cur.fetchall()]
     return _answer({"profile": profile, "changes": changes})
+
+
+@admin_profile_router.get("/{agency_id}/logo", **LOGO_ANSWER)
+async def admin_get_logo(agency_id: str, request: Request,
+                         current: CurrentUser = Depends(require_admin)) -> Response:
+    """An agency's logo as an image (404 without one, or without the agency)."""
+    return _logo(await read_logo(request, _agency_id(agency_id), f"user:{current.user.id}"))

@@ -169,7 +169,7 @@ def test_a_restricted_agency_is_refused_and_a_suspended_one_may_edit(pp):
     rh = {**AGENCY, "x-csrf-token": login.json()["csrf_token"]}
     assert restricted.get("/api/v1/agency/me", headers=AGENCY).json()["agency"]["portal_access"] == "restricted"
     for r in (restricted.get(URL, headers=AGENCY), restricted.patch(URL, json={"description": "x"}, headers=rh),
-              put_logo(restricted, rh, png())):
+              put_logo(restricted, rh, png()), restricted.get(f"{URL}/logo", headers=AGENCY)):
         assert r.status_code == 403 and r.json()["error"].startswith("This closed agency"), r.text
     with db() as conn:  # the database refuses it as well, whatever reaches it
         assert conn.execute("SELECT o_result FROM public.agency_profile_update(%s, %s)",
@@ -279,6 +279,92 @@ def test_a_logo_is_checked_re_encoded_stored_privately_and_shown_as_a_short_live
     assert {v["key"] for v in stored} == set(keys) and all(set(v) == {"key", "width", "height", "bytes"} for v in stored)
     a, h = admin(pp, "agp-logo-root")
     assert a.get(f"{ADMIN_AG}/{agency_id}/profile").json()["profile"]["logo"]["url"].startswith("https://r2.example.test/")
+
+
+def assert_logo(r, data: bytes) -> None:
+    assert r.status_code == 200 and r.content == data, r.text[:200]
+    assert r.headers["content-type"] == "image/webp" and r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["cache-control"] == "no-store"
+
+
+def stored_logo(store, agency_id: str) -> bytes:
+    with fixture_db() as conn:
+        variants = conn.execute("SELECT logo_variants FROM public.agency_profiles WHERE agency_id = %s",
+                                (agency_id,)).fetchone()[0]
+    return store.objects[variants[0]["key"]].data
+
+
+def test_the_logo_is_read_by_its_own_agency_and_by_an_administrator_only(pp):
+    b1, h1, a1 = owner(pp, "agp-pic1")
+    b2, h2, a2 = owner(pp, "agp-pic2")
+    a, h = admin(pp, "agp-pic-root")
+    creator, signed_out = new_browser(pp), new_browser(pp)
+    signed_in(creator, "agp-pic-creator" + DOMAIN)
+    logo1, logo2 = f"{ADMIN_AG}/{a1}/logo", f"{ADMIN_AG}/{a2}/logo"
+    assert b1.get(f"{URL}/logo", headers=AGENCY).status_code == 404 and a.get(logo1).status_code == 404  # none yet
+    assert put_logo(b1, h1, png((300, 300), (10, 20, 30))).status_code == 200
+    mine = stored_logo(pp.store, a1)
+    assert_logo(b1.get(f"{URL}/logo", headers=AGENCY), mine)
+    assert_logo(a.get(logo1), mine)
+    # another agency gets its own (first none, then its own picture), whatever it adds to the request
+    assert b2.get(f"{URL}/logo", params={"agency_id": a1, "key": logo_keys(pp.store, a1)[0]},
+                  headers=AGENCY).status_code == 404
+    assert put_logo(b2, h2, png((300, 300), (200, 200, 20))).status_code == 200
+    other = stored_logo(pp.store, a2)
+    assert other != mine
+    assert_logo(b2.get(f"{URL}/logo", params={"agency_id": a1}, headers=AGENCY), other)
+    assert_logo(a.get(logo2), other)
+    # nobody else
+    for b in (creator, signed_out):
+        assert b.get(f"{URL}/logo", headers=AGENCY).status_code == 401
+    assert signed_out.get(logo1).status_code == 401 and creator.get(logo1).status_code == 403
+    for b in (b1, b2):  # an agency session is no administrator's, its own agency included
+        assert b.get(logo1, headers=AGENCY).status_code in (401, 403)
+    for unknown in ("00000000-0000-0000-0000-000000000000", "not-a-uuid"):
+        assert a.get(f"{ADMIN_AG}/{unknown}/logo").status_code == 404
+    with fixture_db() as conn:  # an administrator who lost the role
+        conn.execute("UPDATE public.users SET role = 'user' WHERE email = %s", ("agp-pic-root" + DOMAIN,))
+    assert a.get(logo1).status_code in (401, 403)
+
+
+@pytest.mark.parametrize("broken", ["no store", "store down", "object gone", "too large", "another agency's key"])
+def test_a_logo_that_cannot_be_read_is_503_and_names_no_object(pp, broken):
+    b, headers, agency_id = owner(pp, "agp-down")
+    a, h = admin(pp, "agp-down-root")
+    assert put_logo(b, headers, png()).status_code == 200
+    keys = logo_keys(pp.store, agency_id)
+    if broken == "no store":
+        pp.app_state.uploads.store = None
+    elif broken == "store down":
+        pp.store.fail_with, pp.store.fail_ops = "boom", {"get"}
+    elif broken == "object gone":
+        pp.store.objects.clear()
+    elif broken == "too large":
+        for key in keys:
+            pp.store.seed_object(key, data=b"x" * (5 * 1024 * 1024 + 1))
+    else:
+        foreign = f"agency-assets/00000000-0000-0000-0000-000000000000/logo/{'a' * 64}.webp"
+        pp.store.seed_object(foreign, data=b"theirs")
+        with fixture_db() as conn:
+            conn.execute("UPDATE public.agency_profiles SET logo_variants = %s WHERE agency_id = %s",
+                         (Jsonb([{"key": foreign, "width": 1, "height": 1, "bytes": 6}]), agency_id))
+    for r in (b.get(f"{URL}/logo", headers=AGENCY), a.get(f"{ADMIN_AG}/{agency_id}/logo")):
+        assert r.status_code == 503, r.text
+        assert r.json() == {"error": "The logo cannot be shown right now. Please try again shortly."}
+
+
+def test_logo_reads_are_limited_per_agency_and_per_administrator(pp):
+    b, headers, agency_id = owner(pp, "agp-reads")
+    a, h = admin(pp, "agp-reads-root")
+    assert put_logo(b, headers, png()).status_code == 200
+    assert b.get(f"{URL}/logo", headers=AGENCY).status_code == 200
+    with fixture_db() as conn:  # the whole minute's 60 are used
+        used = conn.execute("UPDATE public.rate_limits SET request_count = 60, window_start = now() "
+                            "WHERE endpoint = 'media:agency-logo' AND ip_address = %s", (f"agency:{agency_id}",))
+        assert used.rowcount == 1
+    assert b.get(f"{URL}/logo", headers=AGENCY).status_code == 429
+    assert b.get(URL, headers=AGENCY).status_code == 200  # the profile itself still answers
+    assert a.get(f"{ADMIN_AG}/{agency_id}/logo").status_code == 200  # counted apart
 
 
 def test_replacing_a_logo_deletes_the_old_objects_and_the_same_image_keeps_its_own(pp):
