@@ -12,15 +12,14 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 
-from app import alerts
+from app import alerts, email_delivery
 from app.admin import audit_log
 from app.auth.dependencies import CurrentUser, require_admin
 from app.auth.service import AuthError
 from app.core.config import get_settings
 from app.dashboard import validation as v
 from app.dashboard.models import DonationItem, DonationPage
-from app.db.pool import single_connection_factory
-from app.jobs.queue import KINDS, JobQueue
+from app.jobs.queue import LISTED_KINDS, JobQueue
 from app.onboarding import auto_activate, checklist
 from app.payments import integrity
 from app.payments.attempts import AttemptStore
@@ -46,11 +45,12 @@ class AdminDonationPage(DonationPage):
 @router.get("/creators")
 async def list_creators(request: Request, q: str | None = Query(None, max_length=200),
                         status: Literal["pending", "active", "rejected", "suspended"] | None = None,
+                        classification: Literal["real", "test", "unclassified"] | None = None,
                         limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
                         current: CurrentUser = Depends(require_admin)) -> dict:
-    """Creators by slug; `q` matches the slug or name."""
+    """Creators by slug; `q` matches the slug or name. `classification` (0110): real, test or null (not classified)."""
     rows, total = await admin_service(request).repo.list_creators(
-        query=(q or "").strip() or None, status=status, limit=limit, offset=offset)
+        query=(q or "").strip() or None, status=status, classification=classification, limit=limit, offset=offset)
     return {"total": total, "limit": limit, "offset": offset, "creators": rows}
 
 
@@ -73,8 +73,7 @@ async def payment_integrity(request: Request, since: date | None = None,
     """The payment-integrity-report CLI's report (disputes, refunds, accounting holds, refund snapshots), read-only,
     plus `needs_attention` (the CLI's exit 1)."""
     admin_service(request)  # 503 without a database
-    # A short-lived connection of its own: the report sets its session READ ONLY, which must never reach the pool.
-    repo = PaymentRepository(single_connection_factory(get_settings().db_conninfo()))
+    repo = PaymentRepository(request.app.state.db.connection)  # each report is one READ ONLY transaction
     summary = integrity.report(await repo.integrity_report(since), await repo.accounting_report(),
                                await repo.refund_snapshot_report())
     summary["captured_without_donation"] = await alerts.Alerts(request.app.state.db.connection).open_captures()
@@ -116,7 +115,7 @@ async def list_jobs(request: Request, status: Literal["queued", "running", "succ
                     kind: str | None = None, limit: int = Query(50, ge=1, le=200),
                     offset: int = Query(0, ge=0, le=100_000), current: CurrentUser = Depends(require_admin)) -> dict:
     """Background jobs in one status (default failed), most recently finished first; never payloads or results."""
-    if kind is not None and kind not in KINDS:
+    if kind is not None and kind not in LISTED_KINDS:
         raise AuthError(400, "Invalid job kind", "bad_kind")
     admin_service(request)  # 503 without a database
     rows = await JobQueue(request.app.state.db.connection).list(status=status, kind=kind, limit=limit, offset=offset)
@@ -128,13 +127,35 @@ async def list_alerts(request: Request, kind: str | None = None, delivered: bool
                       limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
                       current: CurrentUser = Depends(require_admin)) -> dict:
     """Operator failure alerts (docs/alerting.md), newest first: source, severity, kind, reason code, entity ids,
-    created_at and notified_at (null = not delivered); optionally one kind and/or one delivery state."""
+    created_at, notified_at (null = not delivered) and `delivery`: its status (pending_delivery, scheduled_retry with
+    next_attempt_at, delivered, manual_resolution_required, manually_resolved with who, when and why), decided by the
+    database rule the delivery itself follows; optionally one kind and/or delivered or not."""
     if kind is not None and kind not in alerts.KINDS:
         raise AuthError(400, "Invalid alert kind", "bad_kind")
     admin_service(request)  # 503 without a database
     rows = await alerts.Alerts(request.app.state.db.connection).list(kind=kind, delivered=delivered, limit=limit,
                                                                      offset=offset)
     return {"limit": limit, "offset": offset, "alerts": rows}
+
+
+@router.get("/alert-delivery")
+async def alert_delivery_health(request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
+    """Is anybody being told (docs/alerting.md): when delivery last worked or since when it fails, and how many alerts
+    wait, need manual resolution, expired or were acknowledged. Counts and times only."""
+    admin_service(request)  # 503 without a database
+    return await alerts.Alerts(request.app.state.db.connection).health()
+
+
+@router.get("/email-deliveries")
+async def list_email_deliveries(request: Request, state: Literal["waiting", "sending", "sent", "superseded", "failed",
+                                                                 "expired", "unknown"] | None = None,
+                                limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
+                                current: CurrentUser = Depends(require_admin)) -> dict:
+    """The stored activation and Partner application emails (migration 0112), newest first; optionally one state.
+    `attention` counts failed (refused), expired (never accepted in 7 days) and unknown (may have arrived). Ids, the
+    creator's slug, codes and times: never an address or a text."""
+    admin_service(request)  # 503 without a database
+    return await email_delivery.admin_view(request.app.state.db.connection, state=state, limit=limit, offset=offset)
 
 
 @router.get("/onboarding")
@@ -186,6 +207,7 @@ class AuditPage(BaseModel):
     offset: int
     date_from: datetime
     date_to: datetime
+    accounts_since: datetime
     events: list[AuditEvent]
 
 
@@ -205,7 +227,7 @@ async def audit(request: Request, area: Literal[audit_log.AREAS] | None = None,
     """Recorded changes, newest first (docs/admin-audit-log.md): from `date_from` up to, not including, `date_to`
     (naive dates are UTC). Default: the last 30 days; at most a year. `subject_id` is a creator, account, application,
     affiliation, invoice or agency id (an agency: everything recorded under it). No text search, and notes are never
-    returned, only whether one exists."""
+    returned, only whether one exists. `accounts_since`: earlier account changes were not recorded."""
     admin_service(request)  # 503 without a database
     until = _utc(date_to) if date_to else datetime.now(UTC)
     try:
@@ -220,4 +242,5 @@ async def audit(request: Request, area: Literal[audit_log.AREAS] | None = None,
         actor=str(actor_id) if actor_id else None, subject=str(subject_id) if subject_id else None,
         limit=limit, offset=offset)
     return AuditPage(total=total, limit=limit, offset=offset, date_from=since, date_to=until,
+                     accounts_since=await audit_log.accounts_since(request.app.state.db.connection),
                      events=[AuditEvent(**r) for r in rows])

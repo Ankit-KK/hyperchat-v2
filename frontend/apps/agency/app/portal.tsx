@@ -4,9 +4,11 @@ import { Alert, Button } from "@hyperchat/ui";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { portalView, type Section } from "../lib/access";
 import { agency, onRestricted, type Principal } from "../lib/api";
+import { payoutNotice } from "../lib/payouts";
 import { ForgotPassword } from "./forgot-password";
 import { Invitations } from "./invitations";
 import { Invoices } from "./invoices";
+import { Agreements, Creators } from "./roster";
 import { AuthFrame, Field, Submit, message, refusal, text, useRead, type Outcome } from "./ui";
 
 type State =
@@ -17,6 +19,8 @@ type State =
 
 const TABS: Record<Section, string> = {
   overview: "Overview",
+  creators: "Creators",
+  agreements: "Agreements",
   invitations: "Creator invitations",
   invoices: "Invoices",
 };
@@ -69,7 +73,7 @@ export function Portal() {
         </div>
         <SignOut onDone={() => setState({ kind: "out", note: null })} />
       </header>
-      <nav aria-label="Portal" className="flex gap-2">
+      <nav aria-label="Portal" className="flex flex-wrap gap-2">
         {view.sections.map((key) => (
           <Button
             key={key}
@@ -84,6 +88,8 @@ export function Portal() {
       </nav>
       {view.notice && <Alert>{view.notice}</Alert>}
       {shown === "overview" && <Overview signedOut={signedOut} />}
+      {shown === "creators" && <Creators signedOut={signedOut} />}
+      {shown === "agreements" && <Agreements signedOut={signedOut} />}
       {shown === "invitations" && <Invitations canInvite={view.canInvite} signedOut={signedOut} />}
       {shown === "invoices" && <Invoices active={view.canSubmit} signedOut={signedOut} />}
     </Frame>
@@ -204,9 +210,15 @@ function Overview({ signedOut }: { signedOut: () => void }) {
     <div className="space-y-6">
       <Counts title="Creator invitations" counts={data.invitations} labels={INVITATION_LABELS} />
       <Counts title="Creator partnerships" counts={data.affiliations} labels={AFFILIATION_LABELS} />
+      {payoutNotice(data.payouts) && (
+        <section aria-label="Payments" className="space-y-1">
+          <h2 className="text-lg font-semibold">Payments</h2>
+          <p className="text-sm">{payoutNotice(data.payouts)}</p>
+        </section>
+      )}
       <Alert>
-        Counts only. The portal never shows a creator&apos;s identity, donations or earnings, and no
-        partnership can become active until HyperChat&apos;s identity check is built.
+        Counts only. The portal shows creators&apos; display names under Creators and Agreements, and never
+        their identity documents or donations.
       </Alert>
     </div>
   );

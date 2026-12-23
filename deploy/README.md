@@ -280,13 +280,16 @@ nginx/api.hyperchat.space.acme.conf  PRODUCTION vhost, bootstrap phase (port 80 
 nginx/api.hyperchat.space.conf  PRODUCTION API vhost (port 80 + 443 -> unix:/run/hyperchat-prod-api.sock)
 nginx/snippets/                 per-IP rate limits (install to /etc/nginx/snippets/): public read API
                                 hyperchat-public-limit*.conf (DEV zone), hyperchat-prod-public-limit*.conf (production zone);
-                                provider webhooks (T22) hyperchat-webhook-limit*.conf, hyperchat-prod-webhook-limit*.conf
+                                provider webhooks (T22) hyperchat-webhook-limit*.conf, hyperchat-prod-webhook-limit*.conf;
+                                every other path (P-12) hyperchat-app-limit*.conf, hyperchat-prod-app-limit*.conf
 postgres/setup_cluster.sh       create/check a cluster, roles and peer-auth mapping (idempotent)
 postgres/roles.sql              hyperchat_owner / migrator / app / worker / readonly / lifecycle (KYC PR4:
                                 creator status transitions only; re-run roles.sql and the pg_ident map before
                                 migration 0023)
                                 / auth (migration 0024: authentication flows; the only role that writes admin
                                 credentials or sessions; HYPERCHAT_DB_AUTH_USER; docs/admin-auth-boundary.md)
+                                / history (migration 0114, NOLOGIN: the reader of the administrators' history; its
+                                steps and their order: "Administrators' history reader")
 postgres/pg_hba.conf, pg_ident.conf  Unix-socket peer auth only; PostgreSQL is never exposed. pg_hba.conf lists
                                 EVERY login role (a missing one falls through to the generic peer rule and
                                 cannot connect); sync_pg_hba.sh places the HyperChat rule above every local
@@ -343,6 +346,7 @@ without the header is a local deploy check. No OS user but nginx may be in group
 /etc/nginx/sites-available/api.quicktestspace.site   (from deploy/nginx)
 /etc/nginx/snippets/hyperchat-public-limit{,-zone}.conf   (from deploy/nginx/snippets)
 /etc/nginx/snippets/hyperchat-webhook-limit{,-zone}.conf  (from deploy/nginx/snippets, T22)
+/etc/nginx/snippets/hyperchat-app-limit{,-zone}.conf      (from deploy/nginx/snippets, P-12)
 ```
 
 ## Deploy a commit
@@ -378,6 +382,10 @@ without the header is a local deploy check. No OS user but nginx may be in group
    The check changes nothing, and whatever it cannot check is a FAIL. It helps only when the release steps call it: the
    real barrier is the route, which asks the database the same question before every change and refuses (503,
    `fee_protections_unverified`) without a clear yes.
+   **Required for a release that crosses migration 0118, in either direction:** code and migration are one release, with
+   the services stopped and disabled. Follow `docs/operations/sign-in-release-0118/README.md`. Before anything starts,
+   `bash deploy/tools/check-release-head.sh <dev|prod> <commit>` must pass: no release refuses the wrong side of 0118 by
+   itself.
    Migrations (as root, peer-mapped to hyperchat_migrator):
    `cd .../database && PYTHONDONTWRITEBYTECODE=1 HYPERCHAT_MIGRATION_DSN="postgresql+psycopg://hyperchat_migrator@/<db>?host=/var/run/postgresql&port=<port>" ../venv/bin/alembic upgrade head`
    (no bytecode from root: see "Rules")
@@ -413,12 +421,28 @@ without the header is a local deploy check. No OS user but nginx may be in group
 6. Nginx (required from Phase 4 on: the public read API's per-IP rate limit; repeat whenever
    `deploy/nginx/` changed). As root, with the files of the same `<commit>`:
    - back up what is installed: `/etc/nginx/sites-available/api.quicktestspace.site` and any existing
-     `/etc/nginx/snippets/hyperchat-public-limit*.conf` and `hyperchat-webhook-limit*.conf` (e.g. to `/root/...bak-<commit>`);
+     `/etc/nginx/snippets/hyperchat-public-limit*.conf`, `hyperchat-webhook-limit*.conf` and `hyperchat-app-limit*.conf` (e.g. to `/root/...bak-<commit>`);
    - install the snippets and the site file, owned by root, mode 0644:
-     `install -o root -g root -m 644 deploy/nginx/snippets/hyperchat-public-limit-zone.conf deploy/nginx/snippets/hyperchat-public-limit.conf deploy/nginx/snippets/hyperchat-webhook-limit-zone.conf deploy/nginx/snippets/hyperchat-webhook-limit.conf /etc/nginx/snippets/`
+     `install -o root -g root -m 644 deploy/nginx/snippets/hyperchat-public-limit-zone.conf deploy/nginx/snippets/hyperchat-public-limit.conf deploy/nginx/snippets/hyperchat-webhook-limit-zone.conf deploy/nginx/snippets/hyperchat-webhook-limit.conf deploy/nginx/snippets/hyperchat-app-limit-zone.conf deploy/nginx/snippets/hyperchat-app-limit.conf /etc/nginx/snippets/`
      `install -o root -g root -m 644 deploy/nginx/api.quicktestspace.site.conf /etc/nginx/sites-available/api.quicktestspace.site`;
    - `nginx -t` must pass **before** anything is reloaded; then `systemctl reload nginx`
      (a reload, not a restart: no dropped connections);
+   - **once, for P-12:** the public, webhook and website limits now count an IPv6 client by its /64 block. nginx answers a
+     reload after such a key change with success and **keeps the old configuration**, so this one installation needs
+     `systemctl restart nginx`. Before it, compare the origins in `hyperchat-app-limit-zone.conf` with the
+     `HYPERCHAT_*_ORIGINS` lines of `/etc/hyperchat/api.env` (both lists must be equal). After it, `nginx -T` must show
+     `zone=hyperchat_app_address`, and 130 quick requests to `/api/v1/auth/session` must end in 429 with `Retry-After: 1`.
+     Order: website, API, then nginx. Back: the saved files, `nginx -t`, again a **restart**;
+   - **The limit for session cookies (`rate=600r/s` in `hyperchat-app-limit-zone.conf` and `hyperchat-prod-app-limit-zone.conf`) is temporary and configurable, not
+     an approved production capacity.** It counts every request carrying a session cookie. nginx cannot check the cookie,
+     so this is not authenticated traffic. Do not raise it before all of these are done, in this order:
+     1. the API's limits are on (`HYPERCHAT_REQUEST_LIMITS_ENABLED=true`) and the API is restarted;
+     2. they are verified on that server, past nginx, as root (production: `hyperchat-prod-api.sock`):
+        `curl -s --unix-socket /run/hyperchat-api.sock -D - -o /dev/null -H 'Cookie: __Host-hc_session=invented' 'http://localhost/api/v1/auth/session?n=[1-300]' | grep -iE '^(HTTP|retry-after|cache-control)' | sort | uniq -c`
+        must show 429 answers with `Retry-After` and only `no-store`, and the API's log must show the security event
+        `request_limited`: that event is the proof, since another limit could also answer 429;
+     3. a controlled measurement on the intended production infrastructure gives the value, with headroom;
+     4. the owner approves that value. The limits per address, per IPv6 /64 block and per account in the API stay as they are;
    - if `nginx -t` fails: restore the backups (remove snippets that did not exist before), confirm
      with `nginx -t` that the previous configuration is back, and do **not** reload.
 7. `curl -fsS --unix-socket /run/hyperchat-api.sock http://localhost/health` (as root), then the end-to-end checks in `tests/e2e/`
@@ -451,7 +475,7 @@ each release step needs the owner's approval.
 
 Set the hold again before any migration, restore or media preload.
 
-Rollback: point `current` back to the previous release (and restore the previous
+Rollback (across migration 0118 only as in `docs/operations/sign-in-release-0118/README.md`): point `current` back to the previous release (and restore the previous
 `/etc/hyperchat/api.env` backup if it changed), then restart `hyperchat-api` (and, from Phase 8 on,
 `hyperchat-worker`; a release before Phase 8 has no `app.worker`: `systemctl stop hyperchat-worker` instead).
 Once the process trees exist, all three roll back together: `release-trees.sh copy dev <previous>` (needed only when
@@ -626,9 +650,9 @@ are never edited: record their fingerprints first (`sha256sum /etc/hyperchat/api
     Check: `curl -fsS --unix-socket /run/hyperchat-prod-api.sock http://localhost/health` → `"environment":"production"`, the PROD label,
     release `<commit>`, database ok; `NRestarts` 0.
 11. **Nginx, HTTPS [APPROVAL]** —
-    `install -o root -g root -m 644 deploy/nginx/snippets/hyperchat-prod-public-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-public-limit.conf deploy/nginx/snippets/hyperchat-prod-webhook-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-webhook-limit.conf /etc/nginx/snippets/`;
+    `install -o root -g root -m 644 deploy/nginx/snippets/hyperchat-prod-public-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-public-limit.conf deploy/nginx/snippets/hyperchat-prod-webhook-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-webhook-limit.conf deploy/nginx/snippets/hyperchat-prod-app-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-app-limit.conf /etc/nginx/snippets/`;
     `install -o root -g root -m 644 deploy/nginx/api.hyperchat.space.conf /etc/nginx/sites-available/api.hyperchat.space`;
-    `nginx -t`, then `systemctl reload nginx` (if it fails: restore the port-80 file, remove the four
+    `nginx -t`, then `systemctl reload nginx` (if it fails: restore the port-80 file, remove the six
     production snippets, `nginx -t`, no reload).
 12. **Health** — `curl -fsS https://api.hyperchat.space/health` → only `{"status":"ok","database":{"status":"ok"}}` (release,
     environment and label are shown to 127.0.0.1 callers only, security audit F5); `curl -sI http://api.hyperchat.space/` → 301;
@@ -846,6 +870,38 @@ Operator steps (not run; each needs the go above it):
 
 Rollback: disable the timer and stop the service; remove the keys from the env file and revoke them at the provider.
 The synced records are append-only evidence and stay.
+
+## Administrators' history reader (migration 0114; not deployed)
+`admin_closed_history()` belongs to `hyperchat_history`: NOLOGIN, SELECT on the 21 columns it reads, nothing else. To create
+it, a migration must act as that role, so `roles.sql` grants one more membership (owner decision Q-87):
+`hyperchat_history` to `hyperchat_owner`, `INHERIT FALSE, SET TRUE, ADMIN FALSE`. The payment verifier requires it from
+0114 on and refuses it before. No runtime role can become the reader; `hyperchat_migrator` (root only) can, through
+`hyperchat_owner`, as it can do everything the owner may. A membership belongs to the whole cluster, the head to one database, so the order matters.
+No step below has a failure to ignore; if one fails, stop and go to "Undo".
+
+**0114 needs PostgreSQL 16 or later.** Before 16 a membership has no `INHERIT FALSE` of its own, so `roles.sql` does not grant
+it there. On a PostgreSQL 15 server 0114 stops and changes nothing; migrations before it stay applied.
+
+1. With the **current** release, at the current head: `python -B -m app.payments.operator verify` and
+   `bash deploy/check_isolation.sh <dev|prod>` give their usual result. Take the backup.
+   **From here to step 5 run neither:** the current release's checks would report the new membership, and the new
+   verifier refuses it while the database is below 0114.
+2. Run the **new** commit's `deploy/postgres/roles.sql`. It only adds the role and the membership.
+3. `alembic upgrade` to 0114 or later (root, peer-mapped to `hyperchat_migrator`). Without step 2, 0114 itself stops and
+   changes nothing (migrations before it stay applied). If the upgrade stops below 0114 for any reason, use "Undo" from 2.
+4. Switch to the new release.
+5. With the **new** release and the new commit's script: the verifier and `check_isolation.sh` give the result of step 1.
+
+**Undo**, in this order:
+1. If 0114 is applied: `alembic downgrade 0113` with the new release. It refuses, changing nothing, once an account change
+   is recorded. Then go forward, or restore the backup of step 1.
+2. Run the **previous** commit's `roles.sql`. It revokes every membership it does not know, so this one too.
+3. Switch back to the previous release. Its verifier and `check_isolation.sh` give the result of step 1.
+   The role may stay (it holds nothing), or `DROP ROLE hyperchat_history`.
+
+**Other databases of the cluster:** while the membership exists, the verifier reports it for every database below 0114. Migrate
+them too, or do not judge them on this cluster. **Restores:** a set from 0114 on needs the new `roles.sql` first (the
+restore stops at a missing role). After restoring an older set for real, do steps 2 and 3 of "Undo".
 
 ## Running commands against a server
 After the nginx incident of 2026-10-28 ([record](../docs/operations/incident-2026-10-28-nginx-config.md)), every

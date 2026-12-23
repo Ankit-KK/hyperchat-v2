@@ -7,8 +7,7 @@ reset token and the email run as a background task after the response is sent.
 import asyncio
 import json
 
-from tests.integration import DOMAIN, requires_db
-from tests.integration import db as _db
+from tests.integration import DOMAIN, fixture_db, requires_db
 from tests.integration import make_user as _user
 
 pytestmark = requires_db
@@ -94,7 +93,7 @@ def test_rate_limits_and_reset_links_still_work(app):
     assert [_forgot(app, "f11-limit" + DOMAIN).status_code for _ in range(4)] == [202] * 4
     assert len(sender.sent) == 3  # per-email limit: 3 links per hour, the 4th request sends nothing
     token = sender.last_token()
-    with _db() as conn:
+    with fixture_db() as conn:
         n = conn.execute("SELECT count(*) FROM public.password_reset_tokens t JOIN public.users u ON u.id = t.user_id "
                          "WHERE u.email = %s AND t.used_at IS NULL", ("f11-limit" + DOMAIN,)).fetchone()[0]
     assert n == 3
@@ -148,7 +147,7 @@ def test_a_saturated_dispatcher_still_answers_the_generic_202_and_sends_nothing(
     r = _forgot(app, "f11-shed" + DOMAIN)
     assert (r.status_code, r.json()) == (202, GENERIC)
     assert app.app_state.auth.sender.sent == []
-    with _db() as conn:
+    with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.password_reset_tokens WHERE user_id = %s",
                             (user_id,)).fetchone()[0] == 0
     shed = [rec for rec in app.app_state.log_capture.records if "password_reset_email_shed" in rec]

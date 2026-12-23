@@ -9,8 +9,12 @@ import {
   type AdminDonation,
   type AuditEvent,
   type AuditFilters,
+  type AuditPage,
   type Capture,
   type Ctx,
+  type DeliveryStatus,
+  type EmailDeliveries,
+  type EmailDelivery,
   type Job,
   type PaymentHealth,
   type Resolution,
@@ -30,23 +34,33 @@ import { useGuard } from "./approval";
  * refund is the Refunds view (the queue list, B5/0089). Donor names and messages appear on screen only, never
  * in a URL, a log or browser storage; stored media addresses are private and never loaded.
  */
-type View = "donations" | "jobs" | "alerts" | "payments" | "refunds" | "ledger" | "audit";
+type View = "donations" | "jobs" | "alerts" | "emails" | "payments" | "refunds" | "ledger" | "audit";
 const money = (paise: number | null, currency: string | null) =>
   paise == null ? "" : `${(paise / 100).toFixed(2)} ${currency ?? ""}`.trim();
 
 export function Operations({ ctx }: { ctx: Ctx }) {
   const [view, setView] = useState<View>("donations");
+  const mail = useRead<EmailDeliveries>(ctx, () => ops.emails("", 0), []);
+  const missed = mail.data?.attention;
   return (
     <section aria-labelledby="ops-heading" className="space-y-4">
       <h2 id="ops-heading" className="text-lg font-semibold">
         Operations and payments
       </h2>
+      {mail.retry}
+      {missed && missed.failed + missed.expired + missed.unknown > 0 && (
+        <p className="text-sm">
+          Emails that need a look: {missed.failed} not accepted, {missed.expired} expired, {missed.unknown}{" "}
+          maybe delivered.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2" role="group" aria-label="Operations views">
         {(
           [
             ["donations", "Donations"],
             ["jobs", "Jobs"],
             ["alerts", "Alerts"],
+            ["emails", "Emails"],
             ["payments", "Payments"],
             ["refunds", "Refunds"],
             ["ledger", "Ledger (shadow)"],
@@ -67,6 +81,7 @@ export function Operations({ ctx }: { ctx: Ctx }) {
       {view === "donations" && <Donations ctx={ctx} />}
       {view === "jobs" && <Jobs ctx={ctx} />}
       {view === "alerts" && <Alerts ctx={ctx} />}
+      {view === "emails" && <Emails ctx={ctx} />}
       {view === "payments" && <Payments ctx={ctx} />}
       {view === "refunds" && <RefundQueue ctx={ctx} />}
       {view === "ledger" && <Ledger ctx={ctx} />}
@@ -138,8 +153,8 @@ function Donations({ ctx }: { ctx: Ctx }) {
           {data.donations.map((d: AdminDonation) => (
             <li key={d.donation_id} className="space-y-1 px-3 py-2">
               <p>
-                <span className="font-medium">{plain(d.donor_name)}</span> · {d.amount} {d.currency} (net ₹
-                {d.net_inr}) to /{d.streamer_slug} · {d.moderation_status}
+                <span className="font-medium">{plain(d.donor_name)}</span> · {d.amount} {d.currency} (₹
+                {d.net_inr} after refunds) to /{d.streamer_slug} · {d.moderation_status}
                 {d.reversal_flag ? ` · ${d.reversal_flag}` : ""}
               </p>
               <p className="text-muted-foreground">
@@ -226,7 +241,8 @@ function Jobs({ ctx }: { ctx: Ctx }) {
           options={[
             ["", "Any"],
             ["donation_audio", "Alert audio"],
-            ["voice_transcription", "Transcription"],
+            ["transcription", "Transcription"],
+            ["voice_transcription", "Transcription (before limits)"],
             ["moderator_notify", "Moderator message"],
           ]}
         />
@@ -248,12 +264,26 @@ function Jobs({ ctx }: { ctx: Ctx }) {
   );
 }
 
-const MAX_DELIVERY_ATTEMPTS = 5; // backend app/alerts.py MAX_ATTEMPTS: then it is never sent again by itself
+const ENDED: Record<string, string> = {
+  needs_manual_resolution: "it failed for 7 days",
+  expired: "it failed for 7 days",
+  given_up_before_upgrade: "sending had stopped before the upgrade",
+};
 
-function deliveryText(a: SystemAlert) {
-  if (a.notified_at) return "sent to Discord";
-  if (Number(a.context?.delivery_attempts ?? 0) < MAX_DELIVERY_ATTEMPTS) return "not delivered yet";
-  return `not delivered: Discord sending stopped (${String(a.context?.delivery_error ?? "unknown")})`;
+/** The backend's delivery status in words. About the Discord message only, not the payment or job it reports. */
+function deliveryText(d: DeliveryStatus) {
+  switch (d.status) {
+    case "pending_delivery":
+      return "Discord: waiting to be sent";
+    case "scheduled_retry":
+      return `Discord: not delivered yet (${d.last_error ?? "unknown"}), next try ${when(d.next_attempt_at)}`;
+    case "delivered":
+      return "Discord: delivered";
+    case "manual_resolution_required":
+      return `Discord: not delivered, manual resolution required (${ENDED[d.ended_because ?? ""] ?? "it cannot be sent"})`;
+    case "manually_resolved":
+      return `Discord: not delivered, resolved by ${d.resolved_by} on ${when(d.resolved_at)}: ${d.resolved_reason}`;
+  }
 }
 
 function Alerts({ ctx }: { ctx: Ctx }) {
@@ -300,12 +330,71 @@ function Alerts({ ctx }: { ctx: Ctx }) {
               {contextText(a.context) && (
                 <span className="block text-muted-foreground">{contextText(a.context)}</span>
               )}
-              {` · ${deliveryText(a)}`}
+              <span className="block">{deliveryText(a.delivery)}</span>
             </li>
           ))}
         </ul>
       )}
       {data && <Pager offset={shownOffset} count={data.alerts.length} onPage={setOffset} />}
+    </section>
+  );
+}
+
+const EMAIL_KIND: Record<EmailDelivery["kind"], string> = {
+  creator_activated: "Creator activated",
+  application_received: "Partner application received",
+  application_decided: "Partner application decided",
+};
+const EMAIL_STATE: Record<EmailDelivery["state"], string> = {
+  failed: "Not accepted",
+  expired: "Expired, never sent",
+  unknown: "Maybe delivered",
+  waiting: "Waiting",
+  sending: "Being sent",
+  sent: "Sent",
+  superseded: "No longer true, not sent",
+};
+
+/** The stored emails, read only: there is no "send again". The address is on the creator's or application's page. */
+function Emails({ ctx }: { ctx: Ctx }) {
+  const id = useId();
+  const [state, setState] = useState("failed");
+  const [offset, setOffset] = useState(0);
+  const { data, shownOffset, retry } = useList<EmailDeliveries>(
+    ctx,
+    () => ops.emails(state, offset),
+    [state],
+    offset,
+  );
+  return (
+    <section aria-label="Emails" className="space-y-3">
+      <Select
+        id={id}
+        label="State"
+        value={state}
+        onChange={(v) => {
+          setState(v);
+          setOffset(0);
+        }}
+        options={[...Object.entries(EMAIL_STATE), ["", "Any"]]}
+      />
+      {retry}
+      {data && data.deliveries.length === 0 && <p className="text-muted-foreground">No emails here.</p>}
+      {data && data.deliveries.length > 0 && (
+        <ul className="divide-y divide-border rounded-md border border-border text-sm">
+          {data.deliveries.map((e) => (
+            <li key={e.id} className="px-3 py-2">
+              <span className="font-medium">{EMAIL_KIND[e.kind]}</span> · {e.slug ?? e.subject_id} ·{" "}
+              {EMAIL_STATE[e.state]} · {e.tries === 1 ? "1 try" : `${e.tries} tries`}
+              {e.reason && ` · ${words(e.reason)}`} · {when(e.as_of)}
+              {e.next_try_at && ` · next try ${when(e.next_try_at)}`}
+            </li>
+          ))}
+        </ul>
+      )}
+      {data && (
+        <Pager offset={shownOffset} count={data.deliveries.length} total={data.total} onPage={setOffset} />
+      )}
     </section>
   );
 }
@@ -327,7 +416,7 @@ function Audit({ ctx }: { ctx: Ctx }) {
   const [form, setForm] = useState(NO_FILTERS);
   const [search, setSearch] = useState(NO_FILTERS);
   const [offset, setOffset] = useState(0);
-  const { data, shownOffset, retry } = useList<{ events: AuditEvent[]; total: number }>(
+  const { data, shownOffset, retry } = useList<AuditPage>(
     ctx,
     () => ops.audit(search, offset),
     [search],
@@ -358,11 +447,13 @@ function Audit({ ctx }: { ctx: Ctx }) {
             ["moderation", "Moderation"],
             ["agencies", "Agencies"],
             ["payments", "Payments"],
+            ["accounts", "Accounts"],
+            ["operations", "Closed operations"],
           ]}
         />
         {(
           [
-            ["subject", "ID of the creator, application or agency (optional)", "text"],
+            ["subject", "ID of the creator, account, application or agency (optional)", "text"],
             ["from", "From (UTC)", "date"],
             ["to", "Until, not included (UTC)", "date"],
           ] as const
@@ -382,7 +473,10 @@ function Audit({ ctx }: { ctx: Ctx }) {
           Show
         </Button>
       </form>
-      <p className="text-sm text-muted-foreground">Without dates: the last 30 days.</p>
+      <p className="text-sm text-muted-foreground">
+        Without dates: the last 30 days.
+        {data && ` Account changes are recorded since ${when(data.accounts_since)}.`}
+      </p>
       {retry}
       {data && data.events.length === 0 && <p className="text-muted-foreground">No recorded changes here.</p>}
       {data && data.events.length > 0 && (

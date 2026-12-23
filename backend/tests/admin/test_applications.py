@@ -180,7 +180,7 @@ def test_a_manual_resend_needs_no_step_up_grant(app, monkeypatch):
         assert conn.execute("SELECT state FROM public.stepup_enforcement").fetchone()[0] == "draft"
     r = app.post(f"{AP}/{sid}/invite", headers=headers)
     assert r.status_code == 200 and r.json()["replaced_invites"] == 1, r.text
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = (SELECT streamer_id FROM "
                      "public.user_signups WHERE id = %s)", (make_user("apps-q3-owner" + DOMAIN), sid))
     claimed = app.post(f"{AP}/{sid}/invite", headers=headers)
@@ -337,7 +337,7 @@ def test_an_application_invite_refuses_a_claimed_creator_or_a_mismatch(app):
     assert app.post(f"{AP}/{sid}/invite", headers=headers).status_code == 200
     token = app.app_state.auth.sender.last_token()
     other = make_user("apps-someone" + DOMAIN)
-    with db() as conn:  # someone else became the owner after the invite was sent (admin linkage)
+    with fixture_db() as conn:  # someone else became the owner after the invite was sent (admin linkage)
         conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s", (other, cid))
     r = _accept(app, token)
     assert (r.status_code, r.json()["error"]) == (409, "This creator already has an owner. Please contact support.")
@@ -413,7 +413,7 @@ def test_an_application_invite_can_never_lose_its_binding(app):
     cid = _approve(app, headers, sid, "authtest-apps-bind").json()["creator"]["id"]
     assert app.post(f"{AP}/{sid}/invite", headers=headers).status_code == 200
     token = app.app_state.auth.sender.last_token()
-    with db() as conn:  # the API's own role
+    with fixture_db() as conn:  # the API's own role
         with pytest.raises(psycopg.errors.ForeignKeyViolation):
             conn.execute("DELETE FROM public.user_signups WHERE id = %s", (sid,))
         with pytest.raises((psycopg.errors.IntegrityConstraintViolation, psycopg.errors.InsufficientPrivilege)):
@@ -453,7 +453,7 @@ def test_ordinary_invites_are_unaffected_by_the_binding_rules(app):
     headers = _admin(app)
     r = app.post("/api/v1/auth/invites", json={"email": "apps-ordinary" + DOMAIN}, headers=headers)
     assert r.status_code == 201, r.text
-    with db() as conn:  # an existing-style invite (no application): revoking and deleting work as before
+    with fixture_db() as conn:  # an existing-style invite (no application): revoking and deleting work as before
         conn.execute("UPDATE public.user_invites SET revoked_at = now() WHERE id = %s", (r.json()["invite_id"],))
         conn.execute("DELETE FROM public.user_invites WHERE id = %s", (r.json()["invite_id"],))
     r = app.post("/api/v1/auth/invites", json={"email": "apps-ordinary2" + DOMAIN}, headers=headers)

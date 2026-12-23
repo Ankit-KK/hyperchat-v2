@@ -46,7 +46,7 @@ vi.mock("./live-updates", () => ({
     return () => {};
   },
 }));
-const { Moderation, POLL_MS } = await import("./moderation");
+const { LIVE_GAP_MS, Moderation, POLL_MS } = await import("./moderation");
 
 const creator = { id: "c1", slug: "tsukii", name: "Tsukii" };
 const names = () => calls.map((c) => c.name);
@@ -184,6 +184,29 @@ describe("the queue", () => {
     });
     await vi.waitFor(() => expect(count("queue")).toBe(before + 3));
     expect(screen.getByText(/Live updates are off/)).toBeTruthy();
+  });
+
+  it("groups live events: the first at once, then one reload per gap, the last one never lost", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await act(async () => void render(<Moderation creator={creator} />));
+    const before = count("queue");
+    const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    await act(async () => {
+      for (let n = 0; n < 10; n++) liveChange();
+    });
+    expect(count("queue")).toBe(before + 1);
+    await pass(LIVE_GAP_MS - 1);
+    expect(count("queue")).toBe(before + 1);
+    await pass(1);
+    expect(count("queue")).toBe(before + 2); // the nine others, as one
+    await pass(LIVE_GAP_MS);
+    expect(count("queue")).toBe(before + 2); // nothing new: no reload
+    await act(async () => liveChange());
+    expect(count("queue")).toBe(before + 3);
+    await act(async () => liveChange());
+    cleanup(); // leaving the tab ends it
+    await pass(LIVE_GAP_MS);
+    expect(count("queue")).toBe(before + 3);
   });
 
   it("polls every minute whatever the live state does (reconnects must not reset it)", async () => {
@@ -335,7 +358,51 @@ describe("the queue", () => {
       fireEvent.click(screen.getByRole("button", { name: "Replay on stream" }));
     });
     expect(calls.find((c) => c.name === "replay")!.args).toEqual(["c1", "d1"]);
-    expect(screen.getByText("Queued: it plays on stream next.")).toBeTruthy();
+    expect(screen.getByText(/^Added to the end of the queue/)).toBeTruthy();
+  });
+
+  it("does not send a second replay within the 10 seconds the API refuses it", async () => {
+    answers.queue = () =>
+      ok({
+        donations: [
+          item({ moderation_status: "approved", message: null, voice_message_url: "https://b/v.webm" }),
+        ],
+        pending_count: 0,
+        next_cursor: null,
+        has_more: false,
+      });
+    answers.replay = () => ok({ result: "queued", donation_id: "d1" });
+    await open();
+    const button = screen.getByRole("button", { name: "Replay on stream" }) as HTMLButtonElement;
+    const sent = () => calls.filter((c) => c.name === "replay").length;
+    const click = () =>
+      act(async () => {
+        fireEvent.click(button);
+      });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await click();
+      await click();
+      expect([sent(), button.disabled]).toEqual([1, true]);
+      act(() => void vi.advanceTimersByTime(9_999));
+      expect(button.disabled).toBe(true);
+      act(() => void vi.advanceTimersByTime(1));
+      expect(button.disabled).toBe(false);
+      answers.replay = () => ({
+        ok: false,
+        error: {
+          kind: "http",
+          status: 409,
+          error: "This alert was replayed a moment ago",
+          code: "replayed_just_now",
+        },
+      });
+      await click();
+      expect([sent(), button.disabled]).toEqual([2, true]);
+      expect(screen.getByText(/replayed a moment ago/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("reads a transcript, asks for one once, and reads it again", async () => {
@@ -367,6 +434,34 @@ describe("the queue", () => {
     });
     expect(screen.getByText("great stream")).toBeTruthy();
     expect(names().filter((n) => n === "requestTranscription")).toHaveLength(1);
+  });
+
+  // the API's three refusals (app/audio/transcriptions.py REFUSALS): the creator sees each one as it is
+  it.each([
+    [409, "This voice message is too old to be transcribed. You can still play it."],
+    [
+      409,
+      "This voice message was already tried the maximum number of times and cannot be transcribed again.",
+    ],
+    [503, "Transcription is not available right now."],
+  ])("says why a voice message cannot be transcribed (%i %s)", async (status, text) => {
+    answers.queue = () =>
+      ok({
+        donations: [item({ message: null, voice_message_url: "https://b/v.webm" })],
+        pending_count: 1,
+        next_cursor: null,
+        has_more: false,
+      });
+    answers.transcription = () => ok({ status: "none", transcript: null });
+    answers.requestTranscription = () => fail(status, text);
+    await open();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Transcript" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Transcribe" }));
+    });
+    expect(screen.getByText(text)).toBeTruthy();
   });
 });
 

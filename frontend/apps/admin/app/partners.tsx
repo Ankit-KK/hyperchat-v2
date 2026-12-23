@@ -3,6 +3,7 @@
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState, type FormEvent } from "react";
 import {
+  major,
   partners,
   type Affiliation,
   type AffiliationDetail,
@@ -13,9 +14,12 @@ import {
   type CommissionRates,
   type Ctx,
   type EndCause,
+  type HeldCommission,
   type PartnerKey,
 } from "../lib/admin";
+import { sha256Hex } from "../lib/canonical";
 import { when } from "./applications";
+import { AgencyMargins, AgencyStatus, MarginWarnings } from "./agency-detail";
 import { SecretLink, useGuard } from "./approval";
 import { useRun } from "./kyc";
 import { Pager, useList } from "./paging";
@@ -369,6 +373,8 @@ const CLOSE_CAUSES: [CloseCause, string][] = [
   ["for_cause", "For cause"],
 ];
 
+const CLASSIFIED = { real: "Real agency", test: "Test agency", none: "Not classified" };
+
 function Agencies({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: () => void }) {
   const [offset, setOffset] = useState(0);
   const { data, shownOffset, reread, retry } = useList(ctx, () => partners.agencies(offset), [], offset);
@@ -382,6 +388,7 @@ function Agencies({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: () =
     <section aria-label="Agencies" className="space-y-3 text-sm">
       {retry}
       {data && <Pager offset={shownOffset} count={data.agencies.length} onPage={setOffset} />}
+      <MarginWarnings ctx={ctx} names={new Map(data?.agencies.map((a) => [a.id, a.name]) ?? [])} />
       {current && (
         <AgencyPanel
           key={current.id}
@@ -400,7 +407,7 @@ function Agencies({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: () =
               <span>
                 <span className="font-medium">{a.name}</span>{" "}
                 <span className="text-muted-foreground">
-                  {a.country_code} · {a.status} ·{" "}
+                  {a.country_code} · {a.status} · {CLASSIFIED[a.classification ?? "none"]} ·{" "}
                   {a.owner_account_id ? "has an owner" : `owner invitation: ${a.owner_invite ?? "none"}`}
                 </span>
               </span>
@@ -435,7 +442,19 @@ function AgencyPanel({
 }) {
   const { busy, note, run } = useRun(ctx, onChanged);
   const [link, setLink] = useState<string | null>(null);
-  const ids = { cause: useId(), note: useId() };
+  const ids = { cause: useId(), note: useId(), reason: useId() };
+  const [reason, setReason] = useState("");
+  const classify = (classification: "real" | "test") =>
+    void run(
+      () =>
+        guard(
+          { action: "agency.classify", target: `agency:${a.id}` },
+          { classification },
+          (g) => partners.classify(a.id, { classification, reason: reason.trim() }, g),
+          { who, always: true },
+        ),
+      () => `Marked as a ${classification} agency.`,
+    );
   const [cause, setCause] = useState<CloseCause>("agency_request");
   const [text, setText] = useState("");
   const who = `the agency "${a.name}"`;
@@ -448,7 +467,7 @@ function AgencyPanel({
         </Button>
       </div>
       <p>
-        {a.status} · contact {a.contact_email}
+        {a.status} · {CLASSIFIED[a.classification ?? "none"]} · contact {a.contact_email}
         {a.owner_last_login_at ? ` · owner last signed in ${when(a.owner_last_login_at)}` : ""}
       </p>
       <Notice note={note} />
@@ -477,6 +496,27 @@ function AgencyPanel({
           {a.owner_invite === "pending" ? "Send the owner invitation again…" : "Invite the owner…"}
         </Button>
       )}
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={ids.reason}>Why it is real or a test (required)</Label>
+          <Input id={ids.reason} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+        </div>
+        {(["real", "test"] as const)
+          .filter((c) => c !== a.classification)
+          .map((c) => (
+            <Button
+              key={c}
+              size="sm"
+              variant="secondary"
+              disabled={busy || !reason.trim()}
+              onClick={() => classify(c)}
+            >
+              Mark as a {c} agency…
+            </Button>
+          ))}
+      </div>
+      <AgencyStatus agency={a} guard={guard} busy={busy} run={run} who={who} />
+      <AgencyMargins agencyId={a.id} ctx={ctx} />
       {a.status !== "closed" && (
         <form
           method="post"
@@ -515,6 +555,107 @@ function AgencyPanel({
           </Button>
         </form>
       )}
+      <Held agency={a} ctx={ctx} />
+    </section>
+  );
+}
+
+// ── held commission (0113) ──
+const REFUSALS: Record<string, string> = {
+  for_cause: "for-cause case: only the owner can release it",
+  agency_suspended: "the agency is or was suspended: only the owner can release it",
+  agency_closed: "the agency was closed: only the owner can release it",
+  partnership_not_ended: "the partnership has not ended",
+  not_active_at_checkout: "the partnership was not active when the donation was made",
+  payment_blocked: "a dispute or refund of the donation is still open",
+  nothing_left: "fully refunded, nothing left",
+};
+const MAX_RELEASE = 500; // per release, as the API
+
+/** The text the passkey covers: one line per donation, sorted by id (the database builds the same from its rows). */
+export const releaseDigest = (items: HeldCommission[]) =>
+  sha256Hex(
+    items
+      .map((i) => `${i.donation_id}:${i.net_minor}`)
+      .sort()
+      .join("\n"),
+  );
+
+function Held({ agency: a, ctx }: { agency: Agency; ctx: Ctx }) {
+  const { data, reread, retry } = useList(ctx, () => partners.held(a.id), [a.id]);
+  const { busy, note, run } = useRun(ctx, reread);
+  // a release always needs a passkey, also while enforcement is draft
+  const { guard, panel } = useGuard({ ...ctx, enforcement: "active" });
+  const id = useId();
+  const [reason, setReason] = useState("");
+  const groups = new Map<string, HeldCommission[]>();
+  for (const item of data?.held ?? []) {
+    const key = `${item.affiliation_id} ${item.currency}`;
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  const release = (items: HeldCommission[]) =>
+    void run(
+      async () => {
+        const body = {
+          donations: items.map((i) => i.donation_id),
+          net_minor: items.reduce((sum, i) => sum + i.net_minor, 0),
+          currency: items[0]!.currency,
+          digest: await releaseDigest(items),
+          reason: reason.trim(),
+        };
+        return guard(
+          { action: "agency.commission.release", target: `agency:${a.id}` },
+          {},
+          (g) => partners.release(a.id, body, g),
+          { who: `the agency "${a.name}"` },
+        );
+      },
+      (d) => `Released ${major(d.net_minor, d.currency)}. Nothing was paid.`,
+    );
+  return (
+    <section aria-label="Held commission" className="space-y-2">
+      <h4 className="font-semibold">Held commission</h4>
+      {retry}
+      <Notice note={note} />
+      {panel}
+      {data && groups.size === 0 && <p className="text-muted-foreground">Nothing is held.</p>}
+      {groups.size > 0 && (
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={id}>Reason for a release (required)</Label>
+          <Input id={id} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+        </div>
+      )}
+      {[...groups].map(([key, items]) => {
+        const free = items.filter((i) => i.refusal === null).slice(0, MAX_RELEASE);
+        const first = items[0]!;
+        const total = free.reduce((sum, i) => sum + i.net_minor, 0);
+        return (
+          <div key={key} className="space-y-1 rounded-md border border-border p-2">
+            <p>
+              <span className="font-medium">{first.creator_name}</span>
+              {first.ended_at ? ` · partnership ended ${when(first.ended_at)}` : ""}
+            </p>
+            <ul className="text-xs">
+              {items.map((i) => (
+                <li key={i.donation_id}>
+                  {when(i.posted_at)} · {major(i.net_minor, i.currency)} · donation {i.donation_id}
+                  {i.refusal && ` · cannot be released: ${REFUSALS[i.refusal] ?? i.refusal}`}
+                </li>
+              ))}
+            </ul>
+            {free.length > 0 && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy || !reason.trim()}
+                onClick={() => release(free)}
+              >
+                Release {free.length} for {first.creator_name}, {major(total, first.currency)}…
+              </Button>
+            )}
+          </div>
+        );
+      })}
     </section>
   );
 }
@@ -555,6 +696,7 @@ function Partnerships({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: 
         options={[
           ["needs_admin_review", "Waiting for review"],
           ["pending_identity", "Waiting for the identity check"],
+          ["active", "Active"],
           ["refused", "Refused"],
           ["terminated", "Ended"],
           ["all", "All"],
@@ -645,8 +787,37 @@ function PartnershipView({
         <>
           <p>
             <span className="font-medium">{f.agency_name}</span> with {f.applicant_name} ({f.applicant_email})
-            · {f.state} · match {f.match_result}
+            · {f.state}
+            {f.activated_at ? ` since ${when(f.activated_at)}` : ""} · match {f.match_result}
           </p>
+          {f.state === "pending_identity" && (
+            <div className="space-y-1">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() =>
+                  void run(
+                    () =>
+                      guard(
+                        { action: "agency.affiliation.activate", target },
+                        { action: "activate" },
+                        (g) => partners.activate(id, g),
+                        { who },
+                      ),
+                    () => "The partnership is active.",
+                  )
+                }
+              >
+                Activate the partnership…
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                Needs the creator&apos;s approved identity verification and the identity check against
+                existing creators. The API refuses, and says why, while either is missing; nothing is
+                overridden here.
+              </p>
+            </div>
+          )}
           {f.state === "needs_admin_review" && (
             <form
               method="post"

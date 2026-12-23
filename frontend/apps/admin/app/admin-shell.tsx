@@ -5,15 +5,17 @@ import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { adminApi } from "../lib/api";
 import { registerPasskey, verifySession } from "../lib/stepup";
-import { Applications, type Ctx } from "./applications";
+import { Applications, when, type Ctx } from "./applications";
 import { Creators } from "./creators";
 import { Invites } from "./invites";
 import { Onboarding } from "./onboarding";
 import { Kyc } from "./kyc";
+import { AlertDeliveryBanner } from "./alert-delivery-banner";
 import { Operations } from "./operations";
 import { Invoices } from "./invoices";
 import { PayoutBatches } from "./payouts";
 import { Partners } from "./partners";
+import { Settlements } from "./settlements";
 import { Users } from "./users";
 
 /**
@@ -79,10 +81,12 @@ export function AdminShell({ credentials }: { credentials?: CredentialsContainer
         {state.kind === "signedOut" && <SignIn note={state.note} onSignedIn={() => void load()} />}
         {state.kind === "notAdmin" && (
           <>
-            <Alert tone="error">{state.user.email} is not an administrator account.</Alert>
-            <Button variant="secondary" onClick={() => void signOut()}>
-              Sign out
-            </Button>
+            <Alert tone="error">
+              {state.user.email} is not an administrator account. Sign in with an administrator account here,
+              or sign out of this one on the HyperChat website.
+            </Alert>
+            {/* no sign-out: the API refuses this site's writes for an account that is not an administrator */}
+            <SignIn onSignedIn={() => void load()} />
           </>
         )}
         {state.kind === "admin" && (
@@ -169,6 +173,24 @@ function SignIn({ note, onSignedIn }: { note?: string; onSignedIn: () => void })
   );
 }
 
+type PasskeyDates = {
+  fingerprint: string;
+  created_at: string | null;
+  approved_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+};
+const passkeyDates = (row: PasskeyDates) =>
+  [
+    ["Added", row.created_at],
+    ["approved", row.approved_at],
+    ["last used", row.last_used_at],
+    ["revoked", row.revoked_at],
+  ]
+    .filter((part): part is [string, string] => !!part[1])
+    .map(([label, at]) => `${label} ${when(at)}`)
+    .join(" · ");
+
 function Passkeys({
   status,
   admin,
@@ -183,6 +205,19 @@ function Passkeys({
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<{ tone: "info" | "error"; text: string } | null>(null);
   const active = (status.credentials ?? []).some((c) => c.status === "active");
+  // The dates come from /mfa/credentials; the list itself is the status answer's, so a failed read only hides dates.
+  const [dates, setDates] = useState<Record<string, PasskeyDates>>({});
+  useEffect(() => {
+    let live = true;
+    void adminApi.get("/api/v1/auth/mfa/credentials").then((r) => {
+      if (!live || !r.ok) return;
+      const rows = (r.data as unknown as { credentials?: PasskeyDates[] }).credentials ?? [];
+      setDates(Object.fromEntries(rows.map((row) => [row.fingerprint, row])));
+    });
+    return () => {
+      live = false;
+    };
+  }, [status]);
 
   async function run(kind: "verify" | "register") {
     if (pending) return;
@@ -222,7 +257,12 @@ function Passkeys({
         <ul className="divide-y divide-border rounded-md border border-border text-sm">
           {status.credentials.map((c) => (
             <li key={c.fingerprint} className="flex justify-between gap-4 px-3 py-2">
-              <span className="break-all font-mono text-xs">{c.fingerprint}</span>
+              <span>
+                <span className="block break-all font-mono text-xs">{c.fingerprint}</span>
+                {dates[c.fingerprint] && (
+                  <span className="text-xs text-muted-foreground">{passkeyDates(dates[c.fingerprint]!)}</span>
+                )}
+              </span>
               <span>
                 {c.status === "pending"
                   ? "Waiting for approval"
@@ -265,6 +305,7 @@ type Tab =
   | "users"
   | "kyc"
   | "ops"
+  | "settlements"
   | "partners"
   | "invoices"
   | "payouts";
@@ -290,6 +331,7 @@ function AdminHome({
       <h2 id="admin-home" className="sr-only">
         Administration
       </h2>
+      <AlertDeliveryBanner ctx={ctx} />
       <nav aria-label="Administration sections">
         <ul className="flex flex-wrap gap-2 border-b border-border">
           {(
@@ -303,6 +345,7 @@ function AdminHome({
               ["ops", "Operations"],
               ["partners", "Partners"],
               ["invoices", "Agency invoices"],
+              ["settlements", "Settlements"],
               ["payouts", "Payout batches (shadow)"],
             ] as const
           ).map(([key, label]) => (
@@ -328,6 +371,7 @@ function AdminHome({
       {tab === "ops" && <Operations ctx={ctx} />}
       {tab === "partners" && <Partners ctx={ctx} />}
       {tab === "invoices" && <Invoices ctx={ctx} />}
+      {tab === "settlements" && <Settlements ctx={ctx} />}
       {tab === "payouts" && <PayoutBatches ctx={ctx} />}
     </section>
   );

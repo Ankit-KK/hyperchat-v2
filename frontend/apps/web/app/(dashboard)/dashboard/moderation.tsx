@@ -17,6 +17,27 @@ import { connectLive, type LiveState } from "./live-updates";
 import { Moderators } from "./moderators";
 
 export const POLL_MS = 60_000; // always, live or not: a socket can look open and be dead (a laptop that slept)
+export const LIVE_GAP_MS = 3_000;
+
+/** Runs `run` at once, then at most once every LIVE_GAP_MS; whatever happens meanwhile is one more run at the end. */
+function grouped(run: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let again = false;
+  const open = () => {
+    timer = undefined;
+    if (again) fire();
+  };
+  function fire() {
+    if (timer !== undefined) {
+      again = true;
+      return;
+    }
+    again = false;
+    timer = setTimeout(open, LIVE_GAP_MS);
+    run();
+  }
+  return { fire, stop: () => clearTimeout(timer) };
+}
 
 /** The moderation queue (the API's queue is the authority), the banned donors and the moderators. */
 export function Moderation({ creator }: { creator: CreatorRef }) {
@@ -24,7 +45,14 @@ export function Moderation({ creator }: { creator: CreatorRef }) {
   const [live, setLive] = useState<LiveState>("connecting");
   const bump = useCallback(() => setChanged((n) => n + 1), []);
 
-  useEffect(() => connectLive(creator.id, bump, setLive), [creator.id, bump]);
+  useEffect(() => {
+    const events = grouped(bump); // a busy stream: each reload is two requests
+    const disconnect = connectLive(creator.id, events.fire, setLive);
+    return () => {
+      disconnect();
+      events.stop();
+    };
+  }, [creator.id, bump]);
   useEffect(() => {
     const timer = setInterval(bump, POLL_MS);
     return () => clearInterval(timer);
@@ -420,21 +448,40 @@ function MediaPreview({ creator, item }: { creator: CreatorRef; item: QueueItem 
   );
 }
 
+const REPLAY_WAIT_MS = 10_000; // the API refuses a second replay of a donation within 10 seconds
+
 /** Plays an approved interaction's audio on stream again (the API queues it for OBS; it refuses anything else). */
 function Replay({ creator, item }: { creator: CreatorRef; item: QueueItem }) {
   const [busy, setBusy] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setWaiting(false), REPLAY_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
   async function replay() {
-    if (busy) return;
+    if (busy || waiting) return;
     setBusy(true);
     setNote(null);
     const r = await creatorApi.replay(creator.id, item.donation_id);
     setBusy(false);
-    setNote(r.ok ? "Queued: it plays on stream next." : (failure(r)?.text as string));
+    if (r.ok || (r.error.kind === "http" && r.error.code === "replayed_just_now")) setWaiting(true);
+    setNote(
+      r.ok
+        ? "Added to the end of the queue. It plays after the alerts before it."
+        : (failure(r)?.text as string),
+    );
   }
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void replay()}>
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        disabled={busy || waiting}
+        onClick={() => void replay()}
+      >
         Replay on stream
       </Button>
       {note && <span className="text-xs text-muted-foreground">{note}</span>}

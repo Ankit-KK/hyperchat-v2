@@ -62,12 +62,10 @@ RULES: dict[str, tuple[str, str]] = {
     "sessions": ("public.sessions",
                  "revoked_at < now() - interval '7 days' OR absolute_expires_at < now() - interval '7 days' "
                  "OR idle_expires_at < now() - interval '7 days'"),
-    "password_reset_tokens": ("public.password_reset_tokens", "expires_at < now() - interval '1 day'"),
     "request_nonces": ("public.request_nonces", "expires_at < now()"),
     "rate_limits": ("public.rate_limits", "window_start < now() - interval '1 day'"),
-    # Migration 0051: verification links a day after they expired; applications whose email was never confirmed
-    # 7 days after they were submitted (their links go with them; an unconfirmed one has no events or invite).
-    "user_email_tokens": ("public.user_email_tokens", "expires_at < now() - interval '1 day'"),
+    # Migration 0051: applications whose email was never confirmed 7 days after they were submitted (their links go
+    # with them; an unconfirmed one has no events or invite).
     "signup_confirm_tokens": ("public.signup_confirm_tokens", "expires_at < now() - interval '1 day'"),
     "unconfirmed_signups": ("public.user_signups",
                             "email_confirmed_at IS NULL AND created_at < now() - interval '7 days'"),
@@ -88,7 +86,10 @@ RULES: dict[str, tuple[str, str]] = {
 # Finished jobs after 30 days (queued/running are never touched); finished realtime outbox rows 7 days after their
 # creation (pending/publishing never; rows finish within minutes, so created_at dates them).
 # Migration 0076 (OD-S01-3 a): the routing record's IP hash is cleared 90 days after the intent was created.
-PURGES = {"jobs": "public.jobs_purge", "realtime_outbox": "public.realtime_outbox_purge",
+# Migration 0118: reset and verification links a day after they expired; this role cannot read or delete them.
+PURGES = {"password_reset_tokens": "public.password_reset_tokens_purge",
+          "user_email_tokens": "public.user_email_tokens_purge", "jobs": "public.jobs_purge",
+          "realtime_outbox": "public.realtime_outbox_purge",
           "donation_intents_ip": "public.donation_intents_purge_ip"}
 
 
