@@ -2843,12 +2843,13 @@ HEAD_DELTAS = {
                              "(SR-A1-2). No PAY-15 payment object, role or grant on one changes"),
     "9027": _delta(
         "every function that takes an administrator's name asks for one who is signed in (0137, owner 2026-12-23): 24 "
-        "bodies change by that one question (same signatures, definers and ACLs), two of them pinned here: "
+        "bodies change by that question, asked again before a write (admin_session_hold, 9025), and by their refusal of a "
+        "stricter isolation level (same signatures, definers and ACLs), two of them pinned here: "
         "ledger_creator_rate_set and ledger_admin_creator_rates (0102's). 0122 has the check of the ledger's entry list, "
         "summary and settlement preview. A trigger asks the same of an invitation (user_invites is not in TRIGGER_RELS). "
         "No table, table grant, role, rate row, ledger entry or rule changes.",
-        pins={"ledger_creator_rate_set": "b369343423155dfd651ee0df9f034b03",  # re-pinned; md5(prosrc) of the rendered bodies
-              "ledger_admin_creator_rates": "49a0736cfffa1c9a98cbd337a9ccf1d8"},
+        pins={"ledger_creator_rate_set": "9967ba7b80cfb48426d1884ea9ee2a49",  # re-pinned; md5(prosrc) of the rendered bodies
+              "ledger_admin_creator_rates": "212e8f4987ec246ffa7b07993b8460ed"},
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order

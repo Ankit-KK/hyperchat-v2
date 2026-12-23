@@ -20,12 +20,14 @@ ADMIN = SimpleNamespace(user=SimpleNamespace(id=ID), session=SimpleNamespace(id=
 
 
 def request(answer):
-    """A request whose database gives this one answer; `.rolled_back` says whether its transaction was undone."""
+    """A request whose database gives this one answer, or raises it; `.rolled_back` says whether its transaction was
+    undone."""
     seen = SimpleNamespace(rolled_back=False)
 
     class Cursor:
         async def execute(self, sql, args=()):
-            pass
+            if isinstance(answer, Exception):
+                raise answer
 
         async def fetchone(self):
             return (answer,)
@@ -62,6 +64,18 @@ def test_two_agency_decisions_say_that_an_administrator_must_be_signed_in():
         assert (refused.value.status, refused.value.error, refused.value.reason) == (
             403, "Only an administrator who is signed in can decide this", "not_authorized")
         assert r.seen.rolled_back  # a passkey presented with it stays unspent
+
+
+@pytest.mark.parametrize("said, status", [(agency_invitations._SIGNED_OUT, 403), ("permission denied", None)])
+def test_an_activation_whose_administrator_signed_out_meanwhile_is_refused(said, status):
+    """The function's second check is an error, not an answer. Any other refusal of the database stays an error."""
+    r = request(psycopg.errors.InsufficientPrivilege(said))
+    with pytest.raises(AuthError if status else psycopg.errors.InsufficientPrivilege) as refused:
+        asyncio.run(agency_invitations.activate_affiliation(ID, r, ADMIN, SimpleNamespace(bind=lambda *_: None)))
+    assert status is None or (refused.value.status, refused.value.reason) == (status, "not_authorized")
+    assert r.seen.rolled_back
+    path, = (Path(__file__).parents[3] / "database/migrations/versions").glob("*_administrator_sessions.py")
+    assert f'SIGNED_OUT = "{agency_invitations._SIGNED_OUT}"' in path.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("withdrawn", [True, False])

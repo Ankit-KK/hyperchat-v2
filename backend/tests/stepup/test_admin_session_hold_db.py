@@ -13,7 +13,7 @@ import psycopg
 import pytest
 
 from app.payments import verify
-from tests.integration import acting_admin, db, fixture_db, make_streamer, requires_db
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_streamer, make_user, requires_db
 from tests.stepup.test_actor_guard_db import REFUSED
 from tests.stepup.test_audit_record_rights_db import REOPEN, RUNTIME, event, refused
 from tests.stepup.test_sec_a_f_db import rejected_application
@@ -84,6 +84,56 @@ def _invite(name: str) -> Write:
         ("SELECT 1 FROM public.user_signups WHERE id = %s FOR UPDATE", (app,)))
 
 
+def _function(sql: str, args: Callable[[str], tuple], answer: str, rows: tuple, lock: tuple) -> Write:
+    """A function of 9027, called by hyperchat_app: `answer` when it worked."""
+    def run(conn, who):
+        got = conn.execute(sql, args(who)).fetchone()[0]
+        _answer("ok" if got == answer else got)
+    return Write("hyperchat_app", run, _rows(*rows), lock)
+
+
+def _applied(name: str) -> str:
+    with fixture_db() as conn:
+        return conn.execute(
+            "INSERT INTO public.agency_applications (organization_name, organization_type, country_code, representative_name,"
+            " contact_email, description, terms_version, terms_sha256) VALUES ('Held', 'agency', 'IN', 'Rep', %s, 'd', 'v1', "
+            "repeat('a', 64)) RETURNING id::text", (name + DOMAIN,)).fetchone()[0]
+
+
+def _approve_agency(name: str) -> Write:
+    app = _applied(name)
+    return _function("SELECT o_result FROM public.agency_application_approve(%s, %s)", lambda who: (app, who), "approved", (
+        "SELECT review_status, reviewed_by, agency_id, (SELECT count(*) FROM public.agencies) FROM public.agency_applications "
+        "WHERE id = %s", (app,)), ("SELECT 1 FROM public.agency_applications WHERE id = %s FOR UPDATE", (app,)))
+
+
+def _agency(name: str, sql: str, answer: str) -> Write:
+    app = _applied(name)
+    with db() as conn:
+        agency = conn.execute("SELECT o_agency_id::text FROM public.agency_application_approve(%s, %s)",
+                              (app, acting_admin().user.id)).fetchone()[0]
+    return _function(sql, lambda who: (agency, who), answer, (
+        "SELECT status, (SELECT count(*) FROM public.agency_status_events e WHERE e.agency_id = a.id), (SELECT count(*) FROM "
+        "public.agency_invoice_thresholds t WHERE t.agency_id = a.id) FROM public.agencies a WHERE a.id = %s", (agency,)),
+        ("SELECT 1 FROM public.agencies WHERE id = %s FOR UPDATE", (agency,)))
+
+
+def _payout_hold(name: str) -> Write:
+    with fixture_db() as conn:
+        hold = conn.execute("INSERT INTO public.kyc_payout_holds (user_id, reason) VALUES (%s, 'non_pan_kyc') RETURNING "
+                            "id::text", (make_user(name + DOMAIN),)).fetchone()[0]
+    return _function("SELECT public.kyc_clear_payout_hold(%s, %s, 'x')", lambda who: (hold, who), "cleared", (
+        "SELECT cleared_at, cleared_by FROM public.kyc_payout_holds WHERE id = %s", (hold,)),
+        ("SELECT 1 FROM public.kyc_payout_holds WHERE id = %s FOR UPDATE", (hold,)))
+
+
+def _user_invite(name: str) -> Write:
+    return Write("hyperchat_auth", lambda conn, who: conn.execute(
+        "INSERT INTO public.user_invites (email, role, token_hash, invited_by, expires_at) VALUES (%s, 'streamer', %s, %s, "
+        "now() + interval '1 day')", (name + DOMAIN, key_hash(), who)),
+        _rows("SELECT count(*) FROM public.user_invites WHERE email = %s", (name + DOMAIN,)))
+
+
 WRITES: dict[str, Callable[[str], Write]] = {
     "event": lambda n: _application(n, "hyperchat_app", lambda app, who: event(app, "note", who, "held")),
     "event, sign-in role": lambda n: _application(n, "hyperchat_auth", lambda app, who: event(app, "note", who, "held")),
@@ -96,8 +146,15 @@ WRITES: dict[str, Callable[[str], Write]] = {
     "suspend": lambda n: _creator(n, "hyperchat_lifecycle", "SELECT public.kyc_change_creator_status(%s, 'suspend', "
                                   "'active', %s, 'x', NULL)", answers=True, waits=True),
     "invite": _invite,
+    # 9027's; the others are the same text at the place database/tests/test_admin_session_functions.py checks
+    "approve agency": _approve_agency,
+    "suspend agency": lambda n: _agency(n, "SELECT public.agency_suspend(%s, %s, 'admin_decision', 'x')", "suspended"),
+    "invoice threshold": lambda n: _agency(n, "SELECT o_result FROM public.agency_invoice_threshold_set(%s, %s, 'INR', 100, "
+                                           "'x')", "set"),
+    "clear payout hold": _payout_hold,
+    "invitation": _user_invite,
 }
-WAITING = ("restrict", "suspend", "invite")
+WAITING = ("restrict", "suspend", "invite", "approve agency", "suspend agency", "invoice threshold", "clear payout hold")
 
 
 @pytest.fixture(params=WRITES)

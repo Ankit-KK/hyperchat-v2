@@ -120,6 +120,9 @@ the passkey grants.
 
 ## Only an administrator who is signed in (migration 0137; `9027` until its turn)
 
+**Until the write is finished:** each of 0137's functions that writes also calls `admin_session_hold` (above), after its
+own locks and before its first write. The two reads only check. All of them refuse REPEATABLE READ and SERIALIZABLE.
+
 **The rule:** 28 functions that take an administrator's name refuse one who has no live session. Before, an active
 account was enough, signed in or not. 0137 changes 25 of them (agencies, creator fees and rates, exchange-rate page,
 creator classification, KYC). 0122 changes the ledger's entry list, its summary and the settlement preview.
