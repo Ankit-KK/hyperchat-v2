@@ -5,6 +5,7 @@ of an action without an approval, no substitute session or passkey, and administ
 "Waits" is always seen in pg_blocking_pids, never assumed from a pause."""
 
 import asyncio
+import dataclasses
 import threading
 import time
 import uuid
@@ -14,11 +15,28 @@ from types import SimpleNamespace as NS
 import psycopg
 import pytest
 
+from app.admin.repository import LastAdminError
+from app.auth.service import SIGN_OUT_WAITED
 from app.auth.tokens import sha256_hex
+from app.cli import connection_factory
+from app.core.config import Settings
+from app.dashboard.repository import DashboardRepository
 from app.stepup import canonical
+from app.stepup.actions import StepUp
 from app.stepup.grants import Grant, StepUpRefused
 from tests.admin.test_account_history_db import repositories
-from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_user, requires_db
+from tests.integration import (
+    DOMAIN,
+    acting_admin,
+    csrf_headers,
+    db,
+    fixture_db,
+    login,
+    make_admin,
+    make_streamer,
+    make_user,
+    requires_db,
+)
 from tests.security.test_request_limits_db import accept
 from tests.stepup.test_stepup_db import (  # noqa: F401 (verifier: the fixture)
     ACTIVATE,
@@ -295,12 +313,15 @@ def test_the_record_and_a_withdrawal_in_both_orders(how):
 # ── two administrators who change each other ────────────────────────────────────────────────────────────────────────
 
 def crossing(a: str, b: str, *works) -> list:
-    """Both start while the two account rows are held, so neither is ahead; then they are let go together."""
+    """They queue in this order behind the two held account rows, so neither has gone on; then they are let go together.
+    The answers, or the errors."""
     with fixture_db() as holder:
         holder.execute("BEGIN")
         holder.execute("SELECT 1 FROM public.users WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", ([a, b],))
-        started = [Later(work) for work in works]
-        until_waiting(holder, len(works))
+        started = []
+        for n, work in enumerate(works, 1):
+            started.append(Later(work))
+            until_waiting(holder, n)
         holder.execute("COMMIT")
     out = []
     for one in started:
@@ -350,6 +371,218 @@ def test_two_administrators_who_change_each_other_with_approvals_queue(verifier,
                             "NOT NULL", ([p[0] for p in people],)).fetchone()[0] == 1
         assert conn.execute("SELECT count(*) FROM public.users WHERE id = ANY(%s::uuid[]) AND is_active AND email LIKE "
                             "'al-mutual-%%'", ([p[0] for p in people],)).fetchone()[0] == 1
+
+
+# ── one order for everybody: accounts, approval, passkey, session, creator (the pairs of docs/admin-stepup.md) ───────
+
+def acting(who: tuple) -> NS:
+    return NS(user=NS(id=who[0]), session=NS(id=who[1]))
+
+
+def rename(v, who: tuple, sid: str, name: str, old: str = "Auth Test"):
+    """An administrator's rename with its approval, as the route calls it, and the approval's id."""
+    g = bound(v, who, "creator.rename", f"creator:{sid}", {"name": name, "old_name": old})
+    stepup = StepUp("creator.rename", who[0], who[1], g.grant_id, "draft")
+    repo = DashboardRepository(connection_factory(Settings()))
+    return (lambda: asyncio.run(repo.change_name(sid, name, actor_user_id=who[0], via="admin", max_changes=3,
+                                                 window_days=30, stepup=stepup))), g.grant_id
+
+
+def with_approval(v, who, sid):
+    g = bound(v, who, "creator.soundboard", f"creator:{sid}", {"enabled": True})
+    return lambda: asyncio.run(repositories()[0].set_soundboard_eligibility(acting(who), sid, True, g))
+
+
+# what an administrator does to a creator: the approval first, or the account only
+ON_A_CREATOR = {
+    "rename": lambda v, who, sid: rename(v, who, sid, "Crossed")[0],
+    "soundboard, approval": with_approval,
+    "soundboard": lambda v, who, sid: lambda: asyncio.run(
+        repositories()[0].set_soundboard_eligibility(acting(who), sid, True)),
+    "assign": lambda v, who, sid: lambda: asyncio.run(repositories()[0].assign_owner(acting(who), sid, who[0])),
+}
+# what another administrator does to that administrator's account and that creator at the same time
+ON_BOTH = {
+    "transfer": lambda by, who, sid, new: lambda: asyncio.run(repositories()[0].transfer_owner(by, sid, new, who[0]))[0],
+    "link": lambda by, who, sid, new: lambda: asyncio.run(
+        repositories()[0].update_user(by, who[0], {"streamer_id": sid}))[1],
+}
+
+
+@pytest.mark.parametrize("first", ["creator", "account"])
+@pytest.mark.parametrize("both", ON_BOTH)
+@pytest.mark.parametrize("one", ON_A_CREATOR)
+def test_an_account_and_its_creator_are_always_locked_in_that_order(verifier, one, both, first):  # noqa: F811
+    """Pairs 5, 6, 8 and 9. Whoever is second waits, and then finds the first one's result: no deadlock."""
+    who, by = enrolled(verifier, "al-owner"), acting_admin()
+    sid, new = make_streamer("authtest-al-cross", user_id=who[0]), make_user("al-new" + DOMAIN)
+    works = [ON_A_CREATOR[one](verifier, who, sid), ON_BOTH[both](by, who, sid, new)]
+    got = crossing(who[0], by.user.id, *(works if first == "creator" else works[::-1]))
+    mine, other = got if first == "creator" else got[::-1]
+    assert other == ("ok" if both == "transfer" else ["streamer_id"]), got
+    # the other one signs `who` out, so when it came first the action is refused
+    if isinstance(mine, Exception):
+        assert isinstance(mine, (StepUpRefused, psycopg.errors.InsufficientPrivilege)), got
+    with fixture_db() as conn:
+        owner, name, soundboard = conn.execute(
+            "SELECT user_id::text, streamer_name, soundboard_enabled FROM public.streamers WHERE id = %s", (sid,)).fetchone()
+        assert conn.execute("SELECT count(*) FROM public.stepup_grants WHERE user_id = %s AND consumed_at IS NOT NULL",
+                            (who[0],)).fetchone()[0] == (one in ("rename", "soundboard, approval")
+                                                         and not isinstance(mine, Exception))
+    assert owner == (new if both == "transfer" else who[0])
+    assert (name == "Crossed") == (one == "rename" and not isinstance(mine, Exception))
+    assert soundboard == (one.startswith("soundboard") and not isinstance(mine, Exception))
+
+
+def test_two_account_changes_lock_all_administrators_in_the_same_order():
+    """Pair 3."""
+    repo, a, b = repositories()[0], acting_admin(), acting_admin()
+    make_user("al-spare" + DOMAIN, role="admin")
+    c, d = make_admin("al-third" + DOMAIN), make_admin("al-fourth" + DOMAIN)
+    got = crossing(c, d, lambda: asyncio.run(repo.update_user(a, c, {"role": "user"}))[1],
+                   lambda: asyncio.run(repo.update_user(b, d, {"role": "user"}))[1])
+    assert got == [["role"], ["role"]]
+
+
+def test_an_administrator_promoted_in_that_instant_is_not_counted_and_a_repeated_request_succeeds(strict_scratch_db):
+    """Pair 4, a deliberate refusal: nothing is changed."""
+    repo, by = repositories()[0], acting_admin()  # who cannot sign in, so does not count
+    last, late = make_admin("al-last" + DOMAIN), make_user("al-promoted" + DOMAIN)
+    account = ("SELECT u.role, u.is_active, (SELECT count(*) FROM public.sessions s WHERE s.user_id = u.id AND s.revoked_at "
+               "IS NULL), (SELECT count(*) FROM public.admin_account_events e WHERE e.subject_id = u.id) "
+               "FROM public.users u WHERE u.id = %s")
+
+    def demote():
+        return asyncio.run(repo.update_user(by, last, {"role": "user"}))[1]
+    with fixture_db() as holder, fixture_db() as conn:
+        before = conn.execute(account, (last,)).fetchone()
+        with open_transaction(holder):
+            holder.execute("SELECT 1 FROM public.users WHERE id = %s FOR UPDATE", (last,))
+            waiting = Later(demote)
+            until_waiting(holder)  # it has read the list of administrators
+            conn.execute("UPDATE public.users SET role = 'admin' WHERE id = %s", (late,))
+        with pytest.raises(LastAdminError):
+            waiting.result()
+        assert conn.execute(account, (last,)).fetchone() == before
+        assert demote() == ["role"]
+
+
+@pytest.mark.parametrize("first", ["approve", "recover"])
+def test_the_operator_approves_a_passkey_and_recovers_the_same_administrator(verifier, first):  # noqa: F811
+    """Pair 10."""
+    uid, sid, _ = enrolled(verifier, "al-operator")
+    who = NS(uid=uid, sid=sid, email="al-operator" + DOMAIN, fingerprint=register(verifier, uid, sid)[1])
+
+    def recover():
+        with fixture_db() as conn:
+            withdraw(conn, "recover", who)
+    works = [lambda: approve(who.email, who.fingerprint), recover]
+    got = crossing(uid, uid, *(works if first == "approve" else works[::-1]))
+    assert not any(isinstance(g, Exception) for g in got), got
+    with fixture_db() as conn:  # whoever came first, the recovery leaves no passkey that works
+        assert conn.execute("SELECT count(*) FROM public.webauthn_credentials WHERE user_id = %s AND status = 'active'",
+                            (uid,)).fetchone()[0] == 0
+
+
+def test_an_account_change_does_not_wait_for_links_the_clean_up_deletes():
+    """Pair 12: the clean-up holds the long expired links; the others are still marked as used."""
+    uid = make_user("al-links" + DOMAIN)
+    tables = ("password_reset_tokens", "user_email_tokens")
+    with fixture_db() as conn:
+        for table in tables:
+            for age in ("- interval '2 days'", "+ interval '1 hour'"):
+                conn.execute(f"INSERT INTO public.{table} (user_id, token_hash, created_at, expires_at) VALUES "
+                             f"(%s, %s, now() - interval '3 days', now() {age})", (uid, sha256_hex(uuid.uuid4().hex)))
+        with fixture_db() as holder, open_transaction(holder):
+            for table in tables:
+                assert holder.execute(f"SELECT 1 FROM public.{table} WHERE user_id = %s AND expires_at < now() - "
+                                      "interval '1 day' FOR UPDATE", (uid,)).rowcount == 1
+            got = asyncio.run(repositories()[0].change_email(acting_admin(), uid, "al-links-new" + DOMAIN))
+            assert got[0] == "ok" and got[2]["reset_tokens_burned"] == 1
+        for table in tables:
+            assert conn.execute(f"SELECT expires_at > now(), used_at IS NOT NULL FROM public.{table} WHERE user_id = %s "
+                                "ORDER BY expires_at", (uid,)).fetchall() == [(False, False), (True, True)]
+
+
+# ── what a reordered operation answers ──────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("meanwhile", ["the same name", "another name", "the limit is reached"])
+def test_a_rename_that_changes_nothing_does_not_spend_its_approval(verifier, meanwhile):  # noqa: F811
+    who, sid = enrolled(verifier, "al-rename"), make_streamer("authtest-al-rename")
+    work, grant_id = rename(verifier, who, sid, "Wanted")
+    with fixture_db() as holder:
+        with open_transaction(holder):
+            holder.execute("SELECT 1 FROM public.streamers WHERE id = %s FOR UPDATE", (sid,))
+            late = Later(work)
+            until_waiting(holder)  # its approval is spent, not committed
+            if meanwhile == "the limit is reached":
+                holder.execute("INSERT INTO public.streamer_name_changes (streamer_id, old_name, new_name, actor_user_id, "
+                               "actor_via) SELECT %s, 'x', 'y', %s, 'owner' FROM generate_series(1, 3)", (sid, who[0]))
+            else:
+                holder.execute("UPDATE public.streamers SET streamer_name = %s WHERE id = %s",
+                               ("Wanted" if meanwhile == "the same name" else "Elsewhere", sid))
+            holder.execute("COMMIT")
+        if meanwhile == "another name":
+            with pytest.raises(StepUpRefused, match="step_up_refused") as refused:
+                late.result()
+            assert refused.value.detail == "mismatch"
+        else:
+            assert late.result() == (("unchanged", 3) if meanwhile == "the same name" else ("limited", 0))
+        assert holder.execute("SELECT consumed_at IS NULL AND claimed_at IS NULL FROM public.stepup_grants WHERE id = %s",
+                              (grant_id,)).fetchone()[0]
+        assert holder.execute("SELECT count(*) FROM public.streamer_name_changes WHERE streamer_id = %s AND actor_via = "
+                              "'admin'", (sid,)).fetchone()[0] == 0
+        assert holder.execute("SELECT streamer_name FROM public.streamers WHERE id = %s", (sid,)).fetchone()[0] == {
+            "the same name": "Wanted", "another name": "Elsewhere", "the limit is reached": "Auth Test"}[meanwhile]
+
+
+def test_the_same_soundboard_change_twice_at_once_is_recorded_once():
+    by, sid, repo = acting_admin(), make_streamer("authtest-al-twice"), repositories()[0]
+
+    def change():
+        return asyncio.run(repo.set_soundboard_eligibility(by, sid, True))
+    with fixture_db() as holder:
+        with open_transaction(holder):
+            holder.execute("SELECT 1 FROM public.streamers WHERE id = %s FOR UPDATE", (sid,))
+            both = [Later(change), Later(change)]
+            until_waiting(holder, 2)
+        assert sorted(one.result() for one in both) == [False, True]  # the value each one found
+        assert holder.execute("SELECT count(*) FROM public.admin_account_events WHERE subject_id = %s", (sid,)
+                              ).fetchone()[0] == 1
+
+
+def test_a_transfer_refuses_a_bad_approval_before_it_looks_at_the_owner(verifier):  # noqa: F811
+    who, owner, new = enrolled(verifier, "al-transfer"), make_user("al-tr-old" + DOMAIN), make_user("al-tr-new" + DOMAIN)
+    sid = make_streamer("authtest-al-transfer", user_id=owner)
+    good = bound(verifier, who, "creator.owner.transfer", f"creator:{sid}", {"user_id": new, "expected_owner_id": new})
+
+    def transfer(g):
+        return asyncio.run(repositories()[0].transfer_owner(acting(who), sid, new, new, g))[0]
+    with pytest.raises(StepUpRefused):
+        transfer(dataclasses.replace(good, params_hash="0" * 64))
+    assert transfer(good) == "owner_changed"
+    with fixture_db() as conn:
+        assert conn.execute("SELECT consumed_at IS NULL FROM public.stepup_grants WHERE id = %s", (good.grant_id,)
+                            ).fetchone()[0]
+        assert conn.execute("SELECT user_id::text FROM public.streamers WHERE id = %s", (sid,)).fetchone()[0] == owner
+
+
+@pytest.mark.parametrize("route", ["logout", "logout-all"])
+def test_a_sign_out_that_waits_too_long_ends_nothing_and_says_so(monkeypatch, request, route):
+    monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=1500")  # 15 seconds for the API's roles (roles.sql)
+    client = request.getfixturevalue("app")
+    uid = make_user("al-out" + DOMAIN)
+    headers = csrf_headers(login(client, "al-out" + DOMAIN))
+    with fixture_db() as holder:
+        with open_transaction(holder):  # as an action of this person holds it
+            assert holder.execute("SELECT 1 FROM public.sessions WHERE user_id = %s AND revoked_at IS NULL FOR SHARE",
+                                  (uid,)).rowcount == 1
+            r = client.post(f"/api/v1/auth/{route}", headers=headers)
+            assert (r.status_code, r.json()) == (503, {"error": SIGN_OUT_WAITED}), r.text
+            assert "set-cookie" not in r.headers
+            assert client.get("/api/v1/auth/session").status_code == 200  # still signed in
+        assert client.post(f"/api/v1/auth/{route}", headers=headers).status_code == 200
+    assert client.get("/api/v1/auth/session").status_code == 401
 
 
 # ── what only the time changes for ──────────────────────────────────────────────────────────────────────────────────

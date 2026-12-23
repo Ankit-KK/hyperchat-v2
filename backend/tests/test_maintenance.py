@@ -177,6 +177,19 @@ def test_cleanup_dry_run_then_delete_only_expired(strict_scratch_db, env):
     assert set(asyncio.run(cleanup(factory, dry_run=True)).values()) == {0}
 
 
+def test_the_cleanup_skips_a_session_that_somebody_holds(strict_scratch_db, env):
+    """Pair 11 of the lock order (migration 0139): it neither waits for it nor fails; the next run deletes it."""
+    factory = connection_factory(Settings())
+    asyncio.run(cleanup(factory, dry_run=False))
+    _seed()
+    with fixture_db() as holder:
+        with holder.transaction():
+            holder.execute("SELECT 1 FROM public.sessions WHERE token_hash = 'authtest-s2' FOR NO KEY UPDATE")
+            assert asyncio.run(cleanup(factory, dry_run=False))["sessions"] == 1
+        assert _left()["sessions"] == {"authtest-s2", "authtest-s3", "authtest-s4"}
+    assert asyncio.run(cleanup(factory, dry_run=False))["sessions"] == 1
+
+
 def test_cleanup_command_prints_counts_only(strict_scratch_db, env, capsys):
     _seed()
     assert main(["cleanup", "--dry-run"]) == 0
