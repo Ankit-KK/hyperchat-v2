@@ -2569,7 +2569,7 @@ def test_the_obs_links_head_moves_no_payment_expectation():
     assert found(at(OBS_LINKS_HEAD), OBS_LINKS_HEAD) == []
 
 
-PAYEE_BINDING_HEAD = "9024"  # SR-C1-1: the payee verification's passkey covers what is recorded
+PAYEE_BINDING_HEAD = "9024"  # the payee verification's passkey covers what is recorded
 FIXTURE_PAYEE_BINDING = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PAYEE_BINDING_HEAD}.json"))
                                    .read_text(encoding="utf-8"))
 

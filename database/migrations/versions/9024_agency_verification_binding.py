@@ -1,11 +1,8 @@
-"""The passkey for an agency's payee verification covers exactly what is recorded (SR-C1-1, owner 2026-12-22). Draft:
+"""The passkey for an agency's payee verification covers exactly what is recorded (owner 2026-12-22). Draft:
 deployment needs its own go.
 
 Revision ID: 9024 (placeholder; 0133 is allocated and is taken at the merge, after 0132)
 Revises: 0121 (temporary)
-
-Until now the approval covered the word "verify" and the agency only (0104), so an approval given for one payee also
-let another be recorded; and while step-up is in draft no approval was needed at all.
 
 * agency_verification_record: 0104's text with three changes (same signature, result columns, owner and ACL).
   1. 'verify' is approved for exactly the row it stores. The parameters are read back from the stored row: the action,
@@ -16,13 +13,12 @@ let another be recorded; and while step-up is in draft no approval was needed at
      verification it ends, read under the locks. If another one was recorded since, the approval no longer matches.
   2. Both need a grant in every enforcement state: without one the answer is 'step_up_required' and nothing is left
      written, even if the caller commits. Earlier refusals keep their order and need no grant.
-  3. It runs only at READ COMMITTED, as 0022, 0097 and 0101 do (SR-445-F1). It locks the agency and then reads its
-     newest verification. In a transaction that began at a stricter level that read is as old as the transaction, so an
-     approval could end a verification recorded after it. The API sets no level and so runs at the default.
+  3. It runs only at READ COMMITTED, as 0022, 0097 and 0101 do, so that what it reads after its locks is current. The
+     API sets no level and so runs at the default.
   0117's guard on verified_by refuses a recorded administrator who is not the one who gave the passkey, and
   stepup_authorize takes a grant only once, only in the transaction that consumed it.
 
-No table, role, right or stored row changes. The downgrade restores 0104's text and so reopens the gap.
+No table, role, right or stored row changes. The downgrade restores 0104's text.
 """
 
 import importlib.util

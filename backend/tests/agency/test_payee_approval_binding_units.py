@@ -1,4 +1,4 @@
-"""SR-C1-1: what the passkey for a payee verification covers, as the route works it out (no database)."""
+"""What the passkey for a payee verification covers, as the route works it out (no database)."""
 
 import hashlib
 

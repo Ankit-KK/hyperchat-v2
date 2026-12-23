@@ -1,6 +1,6 @@
-"""SR-C1-1 (migration 9024) on PostgreSQL 17: the passkey for an agency's payee verification covers exactly the
+"""Migration 9024 on PostgreSQL 17: the passkey for an agency's payee verification covers exactly the
 administrator, agency, action, payee details and evidence recorded. The first tests call the database function directly,
-with real grants, as an API that lies would; the last ones go through the route. Both enforcement states where it says
+with real grants; the last ones go through the route. Both enforcement states where it says
 `mode`."""
 
 import hashlib
@@ -137,7 +137,7 @@ def test_any_other_detail_agency_or_administrator_is_refused(mode, agencies):  #
     assert rows(agency) == [("verified", actor)]
 
 
-def test_the_old_approval_of_the_word_verify_no_longer_records_anything(mode, agencies):  # noqa: F811
+def test_an_approval_that_names_the_action_alone_is_refused(mode, agencies):  # noqa: F811
     agency = agencies[0]
     for params in ({"action": "verify"}, {"action": "revoke"}):
         g, spend = approved(mode, f"payee-old-{params['action']}", ACTION, f"agency:{agency}", params)
@@ -236,7 +236,7 @@ NEEDS_DEFAULT = psycopg.errors.InvalidTransactionState
 
 @STRICTER
 def test_at_a_stricter_isolation_level_nothing_is_recorded_or_ended(mode, agencies, level):  # noqa: F811
-    """SR-445-F1: both actions, as the API role with an approval that matches. The same approval passes at the
+    """Both actions, as the API role with an approval that matches. The same approval passes at the
     default level, so the level alone was refused."""
     agency = agencies[0]
 
@@ -259,8 +259,7 @@ def test_at_a_stricter_isolation_level_nothing_is_recorded_or_ended(mode, agenci
 
 @STRICTER
 def test_a_transaction_older_than_a_new_verification_cannot_end_it(verifier, agencies, level):  # noqa: F811
-    """SEC2's case: the revoking transaction fixes its view, a new verification commits, and the approval still names
-    the one before it. The old view shows that one as the newest, so only the level check stands in the way."""
+    """The revoking transaction fixes its view, then a new verification commits: the revocation is refused."""
     set_enforcement("draft")
     agency = agencies[0]
     _verified(verifier, agency, "payee-old-view-v1")
@@ -343,7 +342,7 @@ def test_enforced_without_a_passkey_is_refused(verifier, agencies):  # noqa: F81
 
 @pytest.mark.parametrize("state", ["draft", "active"])
 def test_the_route_asks_for_exactly_what_is_recorded_and_refuses_another_payee(portal, state):  # noqa: F811
-    """C1-1's own case: an approval given for payee A, sent with payee B."""
+    """An approval given for payee A, sent with payee B, is refused."""
     from tests.agency.test_agency_verification_db import session_of
     _, _, agency, _ = partner(portal, f"payee-route-{state}")
     relocate(agency, "XR")
