@@ -18,6 +18,7 @@ from tests.integration import db, fixture_db, requires_db
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import LEDGER, ROLES, _check, _paid_in, _post, as_role
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
+from tests.stepup.session_recheck import CASES, Op
 from tests.stepup.test_stepup_db import enrolled, grant, verifier  # noqa: F401 (verifier: the fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
@@ -454,6 +455,18 @@ def test_an_inactive_or_demoted_admin_cannot_import_even_with_a_grant(importer, 
 
 
 # ── dry run, batch list ────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("case", CASES)
+def test_the_session_of_the_approval_is_checked_again_right_before_the_import(importer, verifier, case):  # noqa: F811
+    _, pid = _inr_donation(_creator())
+    rows, sha = [_line(_ref("pay_"), pid, 10000)], secrets.token_hex(32)
+    g = grant(verifier, importer.uid, importer.sid, importer.auth, {
+        "action": ACTION, "target": f"settlement-file:{sha}", "params": {"provider": "razorpay", "rows": "1", "sha256": sha}})
+    CASES[case](Op(g["grant_id"], lambda conn: conn.execute(
+        "SELECT public.ledger_settlement_import('razorpay', 'TEST-ONLY.csv', %s, 1000, 'razorpay-recon-1', 'minor', %s)",
+        (sha, Jsonb(rows))).fetchone()[0]["result"], lambda: sum(_count(t) for t in DELETE_ORDER), "imported",
+        "already_imported", lock="pg_advisory_xact_lock(1936025708, 0)"))
+
 
 def test_the_preview_classifies_but_writes_nothing_not_even_a_batch_row(importer):
     sid = _creator()

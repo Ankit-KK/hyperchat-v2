@@ -15,7 +15,13 @@ reads fee_minor or tax_minor (the matcher, FX records and reconciliation use gro
   never erases one that had it (a differing amount is still refused whole as a line_conflict, as before).
 * ledger_settlement_row_ok (0094, re-rendered): both keys are required JSON booleans, and an unreported value must be 0.
 * ledger_settlement_import (0094) and ledger_settlement_sync_apply (0099), re-rendered: the line insert writes the two
-  flags. sync_apply also writes the discrepancy currencies below. Nothing else in either body changes.
+  flags. sync_apply also writes the discrepancy currencies below; nothing else in its body changes.
+* ledger_settlement_import also checks the administrator and the approval's own session again directly before its first
+  write (owner 2026-12-23): user row, then session row, FOR SHARE, after the settlement lock, then a new statement asks
+  active, admin role, not revoked, neither expiry reached by the clock. A revocation at the same time is waited for and
+  seen, or waits itself. Only READ COMMITTED gives that, so another isolation level is an error. After the check only
+  time can pass: a session that expires after it, inside the same transaction, does not stop the write. A refusal is
+  not_authorized, as before, and the caller rolls back.
 * ledger_settlement_discrepancies + reported_currency, computed_currency (nullable), written when the row is made:
       total_mismatch          both amounts are in the settlement's currency (p_currency, checked against every line)
       unmatched, unexplained  both amounts are 0094's *_inr_paise: INR
@@ -86,6 +92,29 @@ ROLES_SQL = ", ".join(f"'{r}'" for r in (*_ROLES.ALL_RUNTIME, "public"))
 READER = "public.ledger_admin_settlement_lines(uuid, text, text, integer, integer)"
 LIST = _SYNC.DISCREPANCIES_LIST  # public.ledger_settlement_discrepancies_list(text)
 
+# Both for a function that writes on a passkey approval (owner 2026-12-23): the first at its start, the second directly
+# before its first write, after every other lock and check. The session is the approval's own, never another one of the
+# same administrator. The two share locks conflict with every revocation, role change and deactivation, and the check is
+# a statement of its own, so it reads what was committed while they were waited for. clock_timestamp(): an expiry during
+# such a wait counts too.
+READ_COMMITTED = """IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
+            RAISE EXCEPTION 'an action approved with a passkey runs at READ COMMITTED only'
+                USING ERRCODE = 'invalid_transaction_state';
+        END IF;"""
+
+
+def same_session(refuse: str) -> str:
+    """Needs v_actor and v_session, the user and session of the claimed grant."""
+    return f"""PERFORM 1 FROM public.users u WHERE u.id = v_actor FOR SHARE;
+        PERFORM 1 FROM public.sessions live WHERE live.id = v_session FOR SHARE;
+        IF NOT EXISTS (SELECT 1 FROM public.users u JOIN public.sessions live ON live.user_id = u.id
+                       WHERE u.id = v_actor AND live.id = v_session AND u.role = 'admin' AND u.is_active
+                         AND live.revoked_at IS NULL AND live.idle_expires_at > pg_catalog.clock_timestamp()
+                         AND live.absolute_expires_at > pg_catalog.clock_timestamp()) THEN
+            {refuse}
+        END IF;"""
+
+
 COLUMNS_SQL = """
     ALTER TABLE public.ledger_settlement_lines
         ADD COLUMN fee_reported boolean,
@@ -133,6 +162,17 @@ _VALS = "(x.e ->> 'occurred_at')::timestamptz\n"
 _FLAG_VALS = "(x.e ->> 'occurred_at')::timestamptz, (x.e ->> 'fee_reported')::boolean, (x.e ->> 'tax_reported')::boolean\n"
 OLD_IMPORT = _replace_fn(_S.IMPORT_SQL)
 IMPORT = _once(_once(OLD_IMPORT, _COLS, _FLAG_COLS), _VALS, _FLAG_VALS)
+# ── the import checks the approval's own session again, directly before its first write ──
+IMPORT = _once(IMPORT, "v_grant uuid; v_actor uuid;", "v_grant uuid; v_actor uuid; v_session uuid;")
+IMPORT = _once(IMPORT, "    BEGIN\n", f"    BEGIN\n        {READ_COMMITTED}\n")
+IMPORT = _once(IMPORT, """SELECT g.user_id INTO v_actor FROM public.stepup_grants g WHERE g.id = v_grant;
+        IF NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = v_actor AND u.is_active AND u.role = 'admin') THEN
+            RETURN jsonb_build_object('result', 'not_authorized');  -- the caller rolls back: the grant stays unspent
+        END IF;""", "SELECT g.user_id, g.session_id INTO v_actor, v_session FROM public.stepup_grants g WHERE g.id = v_grant;")
+_FIRST_WRITE = f"        INSERT INTO public.{_S.SUBST['@BATCHES@']} (provider, label,"
+IMPORT = _once(IMPORT, _FIRST_WRITE, "        " + same_session(
+    "RETURN jsonb_build_object('result', 'not_authorized');  -- the caller rolls back: the grant stays unspent")
+    + "\n" + _FIRST_WRITE)
 
 OLD_APPLY = _replace_fn(_SYNC.APPLY_SQL)
 APPLY = _once(_once(OLD_APPLY, "customer_facing_currency, exchange_rate, occurred_at)",
