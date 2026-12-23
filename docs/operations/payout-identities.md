@@ -57,6 +57,4 @@ An empty `actor_user_id` is an expiry: the payout run recorded it, not a person.
   approval row goes with the account; only its id (`grant_id`) stays.
 - **Two administrators:** "another administrator" then says who it was. The page does not make anyone anonymous.
 - **The approver:** a page that says "you are not the approver" also narrows it down, for the same reason.
-- **The server log** names the account at each payout step too. It is not a protected record.
-- **Someone who controls the API's database role** can still read the ids of the events and deliveries. This change keeps
-  them from the pages, not from that role.
+- This change concerns the pages and answers of the API. Other access is described in the internal design record.
