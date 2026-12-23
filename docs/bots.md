@@ -57,7 +57,7 @@ How a delivery ends:
 ## What the message shows
 
 - **Files:** a voice message, a picture and, while it is held for approval (a banned donor's), a HyperSound each get a signed link valid for 1 hour.
-- **No link:** if one cannot be made (not this creator's file, no signing key, a storage error, or longer than 512 characters), the message says the file could not be opened and a pending donation has **no Approve button**. Reject, hide and ban stay, as does the dashboard link. This is only what the message offers: an Approve button sent earlier still works for its 24 hours, also after its link has expired, and the moderation core does not check what was opened.
+- **No link:** if one cannot be made (not this creator's file, no signing key, a storage error, or longer than 512 characters), the message says the file could not be opened and a pending donation has **no Approve button**. Reject, hide and ban stay, as does the dashboard link. This applies to notifications and to `/pending`.
 - **AI sounds** held for approval are named, with the donor's whole prompt. There is no sound before approval.
 
 ## Webhooks

@@ -6,8 +6,7 @@ text can never ping @everyone, a role or a user. Messages are cut to 200 (Telegr
 Link buttons use only allow-listed objects of this environment's bucket (app.obs.media rules / Phase 6 keys), as a
 signed GET valid LINK_SECONDS (never the stored URL, never logged), and the dashboard URL built from
 HYPERCHAT_FRONTEND_URL.
-A pending donation with a file that has no link says so and is sent without Approve (can_offer): nobody approves here
-what they cannot open. Only the message: a direct call to the moderation core is not checked.
+A pending donation with a file that has no link says so and is sent without Approve (can_offer).
 """
 
 import html
