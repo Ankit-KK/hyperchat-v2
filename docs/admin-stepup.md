@@ -159,14 +159,10 @@ answer carries the exact `{action, target, params}` to approve.
   approval fits only that application or creator in the state the administrator saw. `reviewed_at_us` and `old_name` are
   that state: after a reopening or another rename an older approval is refused. An agency application is decided once.
   The stored reason never changes after the approval, and no application can be created already rejected.
-  A creator's name changes only together with its record (checked at commit), so no rename can leave the record out.
-  **Remaining risk:** the API says whether the owner or an administrator renamed. A taken-over API could rename a
-  creator in its owner's name, as it can do everything else an owner does without a passkey.
-- **Manual invitations and notes need no passkey (owner, 2026-12-22).** Checked for a way around an approval: there is
-  none. An invitation that gives authority (an administrator, or an account linked to a creator) is `admin.invite`. The
+  A creator's name changes only together with its record (checked at commit). The creator's owner renames without a passkey.
+- **Manual invitations and notes need no passkey (owner, 2026-12-22).** An invitation that gives authority (an administrator, or an account linked to a creator) is `admin.invite`. The
   one without a passkey (`onboarding_issue_invite`) goes only to the address of an application that a passkey approved,
-  for the creator that approval made, and only while that creator has no owner. **Remaining risk (P-15):** the API makes
-  the link's secret, so a taken-over API could accept such an invitation itself; a passkey on sending would not stop that.
+  for the creator that approval made, and only while that creator has no owner.
 - **Unbound actions:** `mfa.credential.revoke` (passkeys are revoked by the operator only) and `creator.fee_rate.set`
   (0067; no admin route yet).
 - **Not step-up actions (aal2 only once enforcement is active):**

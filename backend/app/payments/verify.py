@@ -2933,7 +2933,7 @@ HEAD_DELTAS = {
                              "needed in every enforcement state: only the body of 0104's "
                              "agency_verification_record changes. No PAY-15 payment object, role or grant changes"),
     "9025": _delta(
-        "audit records only as the API's own transaction made them (SR-A1-3, -4, -6, -8): narrower writes for "
+        "audit records only as the API's own transaction made them: narrower writes for "
         "hyperchat_app, hyperchat_auth and hyperchat_worker on application_events, creator_status_events, "
         "streamer_name_changes, streamers (DELETE) and users (id), their guards, stepup_actor_records.xact, and four "
         "administrator columns without a foreign key. admin_session_hold, which no runtime role may run, is pinned: "
@@ -2945,8 +2945,8 @@ HEAD_DELTAS = {
         fn_acls={"admin_session_hold": frozenset()},
     ),
     "9026": no_payment_delta("a passkey for rejecting a creator's or an agency's application and for an administrator's "
-                             "rename, a creator's name only with its record, and which records a passkey proves "
-                             "(SR-A1-2). No PAY-15 payment object, role or grant on one changes"),
+                             "rename, a creator's name only with its record, and which records a passkey "
+                             "proves. No PAY-15 payment object, role or grant on one changes"),
     "9027": _delta(
         "every function that takes an administrator's name asks for one who is signed in (0137, owner 2026-12-23): 24 "
         "bodies change by that question, asked again before a write (admin_session_hold, 9025), and by their refusal of a "
