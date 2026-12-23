@@ -9182,9 +9182,11 @@ def test_0122_round_trip_restores_every_body_and_check_and_refuses_while_a_final
             conn.execute("DELETE FROM public.ledger_fx_share_settlements WHERE settlement_id = -122")
         command.downgrade(cfg, base)  # drops the altered table; the upgrade below creates it anew
         assert _final_shares_0122() == before
+        command.upgrade(cfg, "0122")  # compared here: a later migration may change one of these bodies again
+        assert _final_shares_0122() == after
     finally:
         command.upgrade(cfg, "head")
-    assert _version() == HEAD and _final_shares_0122() == after
+    assert _version() == HEAD
 
 
 def test_0122_re_evaluates_the_matches_stored_before_it_and_the_downgrade_restores_them(monkeypatch):
