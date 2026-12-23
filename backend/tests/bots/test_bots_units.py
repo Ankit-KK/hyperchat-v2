@@ -234,9 +234,16 @@ def test_a_held_hypersound_is_named_and_linked(url):
     assert "HyperSound" in text and len(urls) == 2
 
 
-def test_another_creators_sound_is_never_linked():
-    url = OWN_SOUND_URL.replace("/ankit/", "/other/")
-    assert fmt.links(donation(hypersound_url=url), BASE, FRONT, media_store()) == DASHBOARD
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("url", [
+    OWN_SOUND_URL.replace("/ankit/", "/other/"),               # another creator's sound
+    VOICE_URL, MEDIA_URL,                                      # this creator's files, but not a HyperSound
+    LIBRARY_URL.replace(BASE, "https://evil.example"),         # another host
+    LIBRARY_URL + "?x=1", f"{BASE}/hypersounds/../x.mp3", f"{BASE}/private/x.mp3"],
+    ids=["other_creator", "voice", "picture", "other_host", "query", "relative", "other_folder"])
+def test_a_hypersound_the_player_would_refuse_gets_no_link_and_no_approve(route, url):
+    text, actions, urls = ROUTES[route](donation(message=None, hypersound_url=url), media_store())
+    assert urls == [DASHBOARD[0][1]] and actions == OTHERS and CANNOT_OPEN in text
 
 
 def test_an_auto_approved_sound_message_is_unchanged():
