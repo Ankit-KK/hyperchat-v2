@@ -9,7 +9,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.security.media_ids import VERSION, MediaIds, encode
-from app.security.upload_grant import issue_upload_grant
+from app.security.upload_grant import issue_upload_grant, verify_upload_grant
 from app.storage.r2 import UPLOAD_KEY
 
 SECRET = "TEST-ONLY-media-ids"
@@ -85,8 +85,24 @@ def test_without_a_secret_nothing_is_offered_or_accepted(secret):
         none.new_upload("voice", "creator-a", NOW, "webm")
 
 
-def test_another_secret_and_an_upload_grant_give_other_values():
+def test_another_secret_gives_other_values():
     other = MediaIds(SecretStr("TEST-ONLY-other"))
     assert other.sound_id("hypersounds/a.mp3") != ids.sound_id("hypersounds/a.mp3")
+
+
+def test_an_upload_grant_and_an_identifier_never_pass_for_each_other():
+    """Both are made with the same secret."""
+    key = "hypersounds/a.mp3"
     grant, _ = issue_upload_grant(SECRET, "creator-a", kind="voice", now_ms=NOW)
-    assert ":" not in grant.rpartition(".")[0]  # so no grant message is ever an identifier's message
+    message, _, signature = grant.rpartition(".")
+    assert ":" not in message  # so no grant message is ever an identifier's message
+    nonce = grant.split(".")[3]
+    for value in (grant, signature, signature[:32], signature[32:], nonce):
+        assert ids.find_sound(value, [key]) is None and ids.upload_key(value, "creator-a", "voice") is None
+
+    def check(value):
+        return verify_upload_grant(SECRET, value, "creator-a", kind="voice", now_ms=NOW).ok
+    assert check(grant)
+    upload_id, stored = ids.new_upload("voice", "creator-a", NOW, "webm")
+    for value in (ids.sound_id(key), upload_id, stored.split("_")[2][:32]):
+        assert not check(value) and not check(f"{message}.{value}") and not check(f"{message}.{value * 2}")

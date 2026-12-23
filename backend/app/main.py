@@ -126,7 +126,7 @@ async def lifespan(app: FastAPI):
             await require_hardening(app.state.db.connection)
         store = build_object_store(settings)  # None until every R2 variable is set and valid
         app.state.invoice_store = build_invoice_store(settings)  # the private agency invoice store (0074) or None: 503
-        app.state.hypersounds = HypersoundLibrary(store)
+        app.state.hypersounds = HypersoundLibrary(store, settings.upload_grant_secret)
         payment_accounts = PaymentAccounts.from_settings(settings)
         if app.state.db.enabled:
             # Sign-in and the agency portal wait for a connection of their own small pools as hyperchat_auth, so neither

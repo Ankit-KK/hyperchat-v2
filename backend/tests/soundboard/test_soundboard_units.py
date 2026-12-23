@@ -11,6 +11,7 @@ from pydantic import SecretStr
 
 from app.core.config import Settings
 from app.core.errors import ApiError
+from app.security.media_ids import MediaIds
 from app.soundboard import library, rules
 from app.soundboard.audio import Mp3Error, parse_mp3
 from app.soundboard.library import HypersoundLibrary
@@ -232,6 +233,31 @@ def client(monkeypatch):
     with TestClient(create_app(), base_url="https://testserver") as c:
         yield c
     get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("secret", ["TEST-ONLY-media-ids", None])
+def test_the_app_gives_the_library_the_upload_secret(monkeypatch, secret):
+    """main.py's wiring: with the secret the running app offers identifiers, without it none (addresses still work)."""
+    from app.core.config import get_settings
+    from app.main import create_app
+
+    monkeypatch.setenv("HYPERCHAT_DB_ENABLED", "false")
+    monkeypatch.setenv("HYPERCHAT_APP_ENV", "test")
+    if secret:
+        monkeypatch.setenv("HYPERCHAT_UPLOAD_GRANT_SECRET", secret)
+    else:
+        monkeypatch.delenv("HYPERCHAT_UPLOAD_GRANT_SECRET", raising=False)
+    store = InMemoryObjectStore(public_base="https://pub-dev.r2.dev")
+    store.seed_library("hypersounds/drum.mp3")
+    monkeypatch.setattr("app.main.build_object_store", lambda settings: store)
+    get_settings.cache_clear()
+    try:
+        with TestClient(create_app(), base_url="https://testserver") as c:
+            [sound] = c.get("/api/v1/public/hypersounds").json()["sounds"]
+    finally:
+        get_settings.cache_clear()
+    expected = MediaIds(SecretStr(secret)).sound_id("hypersounds/drum.mp3") if secret else None
+    assert sound["sound_id"] == expected and sound["audio_url"].endswith("/hypersounds/drum.mp3")
 
 
 def test_public_hypersound_route(client):
