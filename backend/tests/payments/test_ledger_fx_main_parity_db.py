@@ -30,6 +30,8 @@ pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 VERSIONS = Path(__file__).resolve().parents[3] / "database/migrations/versions"
 # facts of the run, not figures: they differ between any two runs of the same version
 VOLATILE = {"id", "as_of", "recorded_at", "posted_at", "computed_at", "txid", "instruction_id"}
+# 0130: a row says whether the report gave the fee and the tax; the functions before it know no such fields
+REPORTED = {"fee_reported", "tax_reported"}
 
 
 def _before_0122(conn) -> None:
@@ -181,6 +183,8 @@ def test_rupee_donations_through_razorpay_have_the_figures_of_before_0122_and_th
             now = _figures(conn, *args, set(paid))
             _before_0122(conn)
             assert conn.execute("SELECT to_regclass('public.ledger_fx_share_settlements')").fetchone()[0] is None
+            args = *args[:3], *([{k: v for k, v in r.items() if k not in REPORTED} for r in rows]
+                                for rows in (file_rows, stripe_rows)), agency
             before = _figures(conn, *args, same)
         finally:
             conn.rollback()
