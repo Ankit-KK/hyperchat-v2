@@ -38959,10 +38959,10 @@
   }
  },
  "heads": {
-  "9024": "931b67353f29f9da85102147240793ae1ff0a5bf58c5ce78c0db94d3ee23dc62"
+  "9024": "0969042a900c628392d37c6fba64f6d955221e3c19753190388ff192dea75fd6"
  },
  "snapshots": {
-  "931b67353f29f9da85102147240793ae1ff0a5bf58c5ce78c0db94d3ee23dc62": {
+  "0969042a900c628392d37c6fba64f6d955221e3c19753190388ff192dea75fd6": {
    "column_acl": [
     [
      "donations",
@@ -41585,7 +41585,7 @@
    },
    "pins": {
     "admin_closed_history": "4c1da4039dc2ab5e04a047c320b5ac7c",
-    "admin_session_present": "f6e609a46b2d02971b17a1c91d458156",
+    "admin_session_present": "71d25a9f4dce00ae1156e194ba974c49",
     "agency_commission_post": "6a43b3ee5bb6c6ec47a3a1b0316c02d8",
     "agency_commission_post_pending": "9595d4f6b87bd45c0abb176f6398bfbb",
     "alert_channel_result": "eb12e8f4556e97b5c8127f83e0bde4f2",
