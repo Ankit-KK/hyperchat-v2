@@ -17,6 +17,7 @@ from psycopg.types.json import Jsonb
 
 from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_donation, make_streamer, make_user, new_browser, \
     requires_db, signed_in
+from tests.payments.receipt_standin import test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
 from tests.payments.test_accounting_db import _creator as _accounting_creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_ledger_db import _paid_in, _post
 from tests.payments.test_ledger_fx_settlement_db import PROVISIONAL, _clean, _clean_fx, _fx_entries, _record, _rzp_usd, \
@@ -470,7 +471,7 @@ def test_the_summary_shows_why_a_whole_batch_is_refused():
 
 
 @pytest.mark.usefixtures("accounting_active")
-def test_a_zero_difference_settlement_reads_settled_in_both_readers(importer):  # noqa: F811
+def test_a_zero_difference_settlement_reads_settled_in_both_readers(test_only_receipts_count_as_verified, importer):  # noqa: F811
     """0098 writes the record alone for a zero difference (no fx entry). The provisional row is synthetic: 0083 writes
     one for a Stripe donation only, and 0098 settles a Razorpay donation only until M-A4's evidence exists."""
     sid = _accounting_creator()

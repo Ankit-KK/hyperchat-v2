@@ -99,6 +99,13 @@ value date, last four, note, and the id of the receipt it corrects (NULL for a n
 one). The answer is `recorded`, `duplicate_reference`, `already_superseded`, `not_found` or `bad_request`. The row records the
 database login that entered it (`entered_by`).
 
+**A recorded receipt is not a verified one** (0122, owner 2026-12-23). `ledger_settlement_receipt_verified(receipt)` answers **no**
+for every receipt, and no table, setting, role or administrator can change that. A foreign donation, or one through Stripe,
+becomes final only when every receipt counted for its settlement is verified, so today none can. A later migration replaces that
+one function. It must bring what the owner requires: private stored evidence with its reference and fingerprint, a single-use
+passkey approval of exactly those facts, refusal of missing or contradictory evidence, no silent replacement, and a permanent
+record. The tables it reads must join 0097's payout fence. Rupee donations through Razorpay do not depend on any of this.
+
 Stages: Razorpay `bank_credit`; Stripe `partner_received` (settlement landing at the **US partner's** bank, a stated fact).
 **A Stripe `hyperchat_control` receipt is refused as `arrangement_not_approved`** (and a CHECK on the table says the same):
 no US-partner-to-HyperChat route is approved, and none is assumed. The later PR that adds the approved arrangements relaxes
@@ -171,7 +178,8 @@ A restore drops the batches imported and the receipts entered after its point. T
    `SELECT public.ledger_settlement_reconcile('razorpay', NULL);` (and `'stripe'`) to re-evaluate everything.
 4. As the owner run `SELECT public.ledger_fx_settle_pending(1000);`, then
    `SELECT public.ledger_fx_shares_settle_pending(1000);`, each until it settles nothing more (0098, 0122).
-   The second also records what each refund really cost, once its own line is settled.
+   The second also records what each refund really cost, once its own line is settled. Until receipts can be verified
+   (above), both leave every foreign donation unsettled.
 
 Until then those payments read as unsettled and those donations are withheld from payouts (L-FX-1): fail closed.
 

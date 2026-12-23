@@ -5,6 +5,7 @@ away again (SEC1's A3-1 to A3-5, and a settlement total that is not the sum of i
 The settlements are written by the settlement sync's own function; the bank receipts are the owner's."""
 
 import json
+import re
 import secrets
 from datetime import datetime, timedelta
 
@@ -12,6 +13,7 @@ import pytest
 
 from app.core.timezones import IST
 from tests.integration import db, fixture_db, requires_db
+from tests.payments.receipt_standin import test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import _post, _refund
 from tests.payments.test_ledger_fx_settlement_db import _alerts, _clean_fx, _limit, _record, _rzp_usd  # noqa: F401
@@ -24,7 +26,8 @@ from tests.payments.test_payout_batches_db import gate_open  # noqa: F401 (autou
 from tests.stepup.test_mfa_api import admin_browser, api  # noqa: F401 (api: the fixture)
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
-pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
+# the receipts of these tests count as verified (TEST-ONLY); without that: test_ledger_fx_receipt_verified_db
+pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active", "test_only_receipts_count_as_verified")]
 WHEN = "2026-12-20T10:00:00+00:00"  # fixed: a line read twice has the same facts
 INR = 891500
 
@@ -336,7 +339,8 @@ def test_one_file_with_a_rupee_and_a_foreign_donation_classes_each_by_its_own_ru
 
 
 def test_the_creator_sees_the_same_original_amount_before_and_after_the_final_rate(api):  # noqa: F811
-    """The donation list, the totals and the CSV file, byte for byte, through the real API."""
+    """The donation list, the totals and the CSV file through the real API: the same text, except the time the totals were
+    read (`as_of`)."""
     sid, did, pid, ref = _donation()
     b, _ = admin_browser(api, "fx-original-amount")
     base, today = f"/api/v1/dashboard/streamers/{sid}/donations", datetime.now(IST).date()
@@ -345,7 +349,10 @@ def test_the_creator_sees_the_same_original_amount_before_and_after_the_final_ra
         out = [b.get(base), b.get(f"{base}/stats"),
                b.get(f"{base}/export.csv", params={"from": today - timedelta(days=1), "to": today})]
         assert [r.status_code for r in out] == [200] * 3, [r.text for r in out]
-        return [r.text for r in out]
+        text = [r.text for r in out]
+        text[1], stamps = re.subn(r'"as_of":"[^"]+"', '"as_of":""', text[1])
+        assert stamps == 1
+        return text
 
     before, shares = seen(), _net(did)
     (item,) = json.loads(before[0])["donations"]

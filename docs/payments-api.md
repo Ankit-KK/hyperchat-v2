@@ -743,8 +743,9 @@ Shadow only: nothing here pays or settles (P-8).
   Results: `final`, `already_final`, `held`, `reversal_pending`, `evidence_withdrawn`, `awaiting_limit`, `refused_rate_limit`,
   `no_ceiling`, `refused_rule_bounds`, or `ledger_fx_settle`'s refusal.
   - *Which evidence counts (owner Q-115):* a line that is settled and not on hold, in a settlement the provider's sync has
-    confirmed (`docs/ledger-settlements.md`), with a bank receipt of exactly the settlement's net recorded by the owner. It
-    is asked at every read, before 0098's permanent record is written. An imported file alone settles nothing. Evidence that
+    confirmed (`docs/ledger-settlements.md`), with bank receipts of exactly the settlement's net recorded by the owner,
+    **every one of them verified**. No receipt can be verified yet, so no such donation can become final
+    (`docs/ledger-settlements.md`, "A recorded receipt is not a verified one"). It is asked at every read, before 0098's permanent record is written. An imported file alone settles nothing. Evidence that
     stops counting after a donation became final holds the account at once; nothing is undone, and the walker alerts it
     once a day (`evidence_withdrawn`) while its switch is on.
   - *The limit:* the settled INR may differ from the donation's provisional INR by at most the owner's recorded limit

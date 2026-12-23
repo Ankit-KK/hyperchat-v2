@@ -1,0 +1,103 @@
+"""0122 on PostgreSQL: a bank receipt somebody typed in is not a verified one (owner, 2026-12-23: "Keep donations unsettled
+when verification is incomplete or contradictory."). The first tests run on the migration as it is, without the stand-in;
+the last ones need it (tests.payments.receipt_standin) to show what the settlement rule does with an answer."""
+
+import psycopg
+import pytest
+
+from tests.integration import db, fixture_db, requires_db
+from tests.payments.receipt_standin import FUNCTION, installed, pinned, standin_sql, \
+    test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
+from tests.payments.test_ledger_db import ROLES, as_role
+from tests.payments.test_ledger_fx_evidence_db import (INR, _donation, _row, _settled, _unsettled, _walk,  # noqa: F401
+                                                       _withdrawn)
+from tests.payments.test_ledger_fx_settlement_db import _clean_fx  # noqa: F401 (autouse fixture)
+from tests.payments.test_ledger_fx_shares_db import _clean_shares, _final, _net  # noqa: F401 (autouse fixture)
+from tests.payments.test_ledger_settlement_db import (_clean, _receipt_call, _recon, _ref, _synced,  # noqa: F401
+                                                      importer)
+from tests.payments.test_payout_batches_db import gate_open  # noqa: F401 (autouse fixture)
+from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
+
+pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
+NET = INR - 2360  # what the bank must have received for `_row`
+ASK = f"SELECT public.{FUNCTION}(%s)"
+
+
+def test_a_typed_receipt_of_exactly_the_net_leaves_the_donation_unsettled():
+    """Everything else agrees: the provider's record, its total, the limit and the amount received."""
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    _synced([_row(ref, pid)])
+    assert _recon("razorpay", ref)[0][1:] == ("matched", NET, NET, 0)
+    _walk()
+    _unsettled(sid, did, before)
+
+
+def test_an_administrators_import_with_a_passkey_does_not_verify_a_receipt(importer):  # noqa: F811
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    _synced([_row(ref, pid)])
+    # the grant is accepted: a passkey for the FILE says nothing of the bank
+    assert importer([_row(ref, pid)])[0]["classes"] == {"fx_difference": 1}
+    with db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):  # the application acts for an administrator
+        conn.execute(ASK, (1,))
+    _unsettled(sid, did, before)
+
+
+@pytest.mark.parametrize("role", [r for r in ROLES if r != "public"])
+def test_no_runtime_role_can_ask_replace_or_write_what_decides_it(role):
+    _, _, pid, ref = _donation()
+    _synced([_row(ref, pid)])
+    for sql in (ASK.replace("%s", "1"), standin_sql("true"), f"DROP FUNCTION public.{FUNCTION}(bigint)",
+                f"ALTER FUNCTION public.{FUNCTION}(bigint) OWNER TO {role}",
+                "UPDATE public.ledger_settlement_receipts SET note = 'verified'",
+                "SELECT public.ledger_settlement_receipt_record('razorpay', 'bank_credit', 'setl_x', 'UTRX', 'INR', 1, "
+                "current_date, NULL, NULL, NULL)"):
+        with as_role(role) as conn:
+            conn.execute("SET default_transaction_read_only = off")  # hyperchat_readonly: the privilege refuses too
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(sql)
+    assert installed() == pinned()
+
+
+def test_every_receipt_is_answered_no():
+    _, _, pid, ref = _donation()
+    _synced([_row(ref, pid)])
+    with fixture_db() as conn:
+        rows = conn.execute(f"SELECT public.{FUNCTION}(id) FROM public.ledger_settlement_receipts "
+                            "UNION ALL SELECT public.ledger_settlement_receipt_verified(NULL)").fetchall()
+    assert len(rows) >= 2 and set(rows) == {(False,)}
+
+
+def test_every_receipt_counted_for_the_settlement_must_be_verified(test_only_receipts_count_as_verified):  # noqa: F811
+    """Two receipts make up the net. One verified is not enough, whichever it is, and no answer is not a yes."""
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    _synced([_row(ref, pid)], receipt=False)
+    first, second = (_receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=a)["receipt_id"]
+                     for a in (NET - 5000, 5000))
+    assert _recon("razorpay", ref)[0][1] == "matched"
+    for answer in (f"p_receipt = {first}", f"p_receipt = {second}", f"CASE WHEN p_receipt = {first} THEN true END"):
+        test_only_receipts_count_as_verified(answer)
+        _unsettled(sid, did, before)
+    test_only_receipts_count_as_verified(f"p_receipt IN ({first}, {second})")
+    assert _final(did) == "final"
+
+
+def test_a_replaced_receipt_is_not_counted_and_its_correction_must_be_verified_itself(
+        test_only_receipts_count_as_verified):  # noqa: F811
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    _synced([_row(ref, pid)], receipt=False)
+    old = _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=NET)["receipt_id"]
+    new = _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=NET, supersedes=old)["receipt_id"]
+    test_only_receipts_count_as_verified(f"p_receipt = {old}")
+    _unsettled(sid, did, before)  # the verification of the old one does not pass to the new one
+    test_only_receipts_count_as_verified(f"p_receipt = {new}")
+    assert _final(did) == "final"
+
+
+def test_a_verification_that_ends_after_the_final_rate_holds_the_account(test_only_receipts_count_as_verified):  # noqa: F811
+    sid, did, _, _ = _settled()
+    test_only_receipts_count_as_verified("false")
+    _withdrawn(sid, did)

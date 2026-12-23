@@ -17,6 +17,7 @@ from tests.agency.test_agency_commission_accrual_db import accrue, seed_rate
 from tests.agency.test_agency_commission_rates_db import affiliation
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
 from tests.integration import db, fixture_db, requires_db
+from tests.payments.receipt_standin import test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
 from tests.payments.test_accounting_db import _creator, _evidence, _paid
 from tests.payments.test_ledger_db import ROLES, _check, _post, _refund, _set_rate
 from tests.payments.test_ledger_fx_settlement_db import (PROVISIONAL, _alerts, _clean_fx, _record,  # noqa: F401
@@ -32,7 +33,8 @@ from tests.payments.test_payout_fence_db import _dispute, _staged
 from tests.stepup.test_sec_a_f_db import api  # noqa: F401 (the fixture)
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
-pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
+# the receipts of these tests count as verified (TEST-ONLY); without that: test_ledger_fx_receipt_verified_db
+pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active", "test_only_receipts_count_as_verified")]
 FINAL = "SELECT public.ledger_fx_shares_settle(%s)"
 WALK = "SELECT public.ledger_fx_shares_settle_pending(%s)"
 TABLES = ("ledger_fx_refund_settlements", "ledger_fx_shares_switch", "ledger_fx_share_settlements")

@@ -53,11 +53,16 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   0094's rematch and import preview class every other line of a CONVERTED donation (foreign, or paid through Stripe)
   `pending`; 0094's ready answers false for an unknown hold. A rupee donation through Razorpay keeps 0094's classes
   exactly (owner 2026-12-23: "Preserve [...] all existing Razorpay INR behaviour"): its INR is final when it is paid, and
-  no money decision reads its class. ledger_fx_settlement_usable adds the owner's bank receipt of exactly the settlement's net, and the
+  no money decision reads its class. ledger_fx_settlement_usable adds the owner's bank receipt of exactly the settlement's
+  net, EVERY receipt counted for it verified (owner 2026-12-23), and the
   recorded limit (max_rate_change_bp of the switch row, newest one given) bounds the final rate and the cost of a refund
   around the donation's recorded rate; without a recorded limit nothing is settled (awaiting_limit). The FX readers ask at
   every read, before 0098's permanent record is written; evidence that stops counting later holds the account at once, and
   the walker alerts it daily (evidence_withdrawn) and undoes nothing.
+* ledger_settlement_receipt_verified(receipt) answers NO for every receipt, so after this migration alone no converted
+  donation becomes final. No table, setting or grant changes that answer. The migration that brings what the owner requires
+  of a verification (stored private evidence, its reference and fingerprint, a passkey approval bound to the facts, a
+  permanent record) replaces its text; the tables it then reads must join 0097's payout fence.
 
 Activation: ledger_fx_shares_switch, 0096's pattern (owner-only writer, append-only, no row = off, no row is inserted).
 hyperchat_ledger_poster may execute the gated walker only, which returns {"disabled": 0} while the switch is off; while on
@@ -121,7 +126,8 @@ TABLES = (SHARES, REFUNDS, SWITCH)
 FENCED = (SHARES, "public.ledger_fx_settlements", "public.ledger_settlement_lines", "public.ledger_settlement_matches",
           "public.ledger_settlement_batches", "public.ledger_settlements", "public.ledger_settlement_states",
           "public.ledger_settlement_line_states",
-          "public.ledger_settlement_discrepancies", "public.ledger_settlement_reconciliations")
+          "public.ledger_settlement_discrepancies", "public.ledger_settlement_reconciliations",
+          "public.ledger_settlement_receipts")
 APPLY = "public.ledger_fx_shares_settle(uuid)"
 PENDING = "public.ledger_fx_shares_settle_pending(integer)"
 REFUND = "public.ledger_fx_refund_settle(uuid)"
@@ -129,10 +135,11 @@ HOLDS = "public.ledger_fx_account_holds(uuid)"
 EVIDENCE = "public.ledger_fx_evidence_state(uuid)"
 SETTER = "public.ledger_set_fx_shares(boolean, integer, text, text, text)"
 CONFIRMED = "public.ledger_settlement_confirmed(bigint)"
+VERIFIED = "public.ledger_settlement_receipt_verified(bigint)"
 USABLE = "public.ledger_fx_settlement_usable(bigint)"
 LINE_USABLE = "public.ledger_fx_line_usable(bigint)"
 RATE_STATE = "public.ledger_fx_rate_state(bigint, bigint)"
-RULES = (CONFIRMED, USABLE, LINE_USABLE, RATE_STATE)
+RULES = (CONFIRMED, VERIFIED, USABLE, LINE_USABLE, RATE_STATE)
 GATED = "public.ledger_fx_shares_pending_gated(integer)"
 # the donations whose INR is final only with settlement evidence: every foreign one, and every one through Stripe (Q-115)
 CONVERTED = "({0}.currency <> 'INR' OR {0}.provider = 'stripe')"
@@ -317,7 +324,18 @@ CONFIRMED_SQL = """
     $$
 """
 
-# confirmed, and the owner recorded a bank receipt of exactly its net (0094's reconciliation; no runtime role writes one)
+VERIFIED_SQL = """
+    CREATE FUNCTION public.ledger_settlement_receipt_verified(p_receipt bigint) RETURNS boolean
+    LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+        -- NO for every receipt, until the migration that meets the owner's six requirements of 2026-12-23 replaces this
+        -- text: private stored evidence, its reference and fingerprint, a single-use passkey approval of exactly these
+        -- facts, refusal of missing or contradictory evidence, a permanent record, no silent replacement.
+        SELECT false
+    $$
+"""
+
+# confirmed, the owner recorded bank receipts of exactly its net (0094's reconciliation; no runtime role writes one), and
+# every receipt that reconciliation counts is verified
 USABLE_SQL = f"""
     CREATE FUNCTION public.ledger_fx_settlement_usable(p_settlement bigint) RETURNS boolean
     LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
@@ -326,6 +344,12 @@ USABLE_SQL = f"""
             JOIN public.ledger_settlements s ON s.provider = q.provider AND s.provider_ref = q.settlement_ref
             WHERE s.id = p_settlement AND q.stage = 'bank_credit' AND q.receipt_id IS NULL
             ORDER BY q.id DESC LIMIT 1), false)
+        AND NOT EXISTS (
+            SELECT 1 FROM public.ledger_settlement_receipts c
+            JOIN public.ledger_settlements s ON s.provider = c.provider AND s.provider_ref = c.settlement_ref
+            WHERE s.id = p_settlement AND c.stage = 'bank_credit' AND c.amount_minor > 0
+              AND NOT EXISTS (SELECT 1 FROM public.ledger_settlement_receipts x WHERE x.supersedes_id = c.id)
+              AND {VERIFIED.replace("(bigint)", "(c.id)")} IS NOT TRUE)
     $$
 """
 
@@ -941,7 +965,7 @@ def upgrade() -> None:
     op.execute(PRESENT_SQL)
     op.execute(f"REVOKE ALL ON FUNCTION {PRESENT} FROM {EVERYONE}")
     for sql in (POST_SQL, POST_STRIPE_SQL, STATE_SQL, COMMISSION_SQL, MARGIN_SQL, CONFIRMED_SQL,
-                USABLE_SQL, READY_SQL, LINE_USABLE_SQL, RATE_STATE_SQL, REMATCH_SQL, PREVIEW_SQL, EVIDENCE_SQL,
+                VERIFIED_SQL, USABLE_SQL, READY_SQL, LINE_USABLE_SQL, RATE_STATE_SQL, REMATCH_SQL, PREVIEW_SQL, EVIDENCE_SQL,
                 FIGURES_SQL, BUILD_SQL, HOLDS_SQL,
                 RATE_SQL, RATES_SQL, UNSETTLED_SQL,
                 BLOCKS_SQL, CLOSE_SQL, SUMMARY_SQL, ENTRIES_SQL, APPLY_SQL, REFUND_SQL, PENDING_SQL, SETTER_SQL,

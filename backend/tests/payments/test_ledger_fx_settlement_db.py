@@ -16,6 +16,7 @@ import psycopg
 import pytest
 
 from tests.integration import db, fixture_db, make_donation, requires_db
+from tests.payments.receipt_standin import test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import ROLES, _post
 from tests.payments.test_ledger_settlement_db import (_clean, _line, _matches, _ref, _synced,  # noqa: F401 (fixtures)
@@ -23,7 +24,8 @@ from tests.payments.test_ledger_settlement_db import (_clean, _line, _matches, _
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
-pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
+# the receipts of these tests count as verified (TEST-ONLY); without that: test_ledger_fx_receipt_verified_db
+pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active", "test_only_receipts_count_as_verified")]
 SETTLE = "SELECT public.ledger_fx_settle(%s)"
 UNSETTLED = "SELECT o_donation_id::text FROM public.ledger_fx_unsettled(%s, now() + interval '1 minute')"
 FUNCTIONS = ("public.ledger_fx_settle(uuid)", "public.ledger_fx_settle_pending(integer)",
@@ -310,6 +312,7 @@ def test_settlement_moves_no_creator_or_platform_figure_and_no_donation_amount(i
 _FX_WRITERS = ("ledger_fx_settle(uuid)", "ledger_fx_settle_pending(integer)")
 _FX_RULES = ("ledger_fx_line_usable(bigint)", "ledger_fx_settlement_usable(bigint)",  # 0122: they answer, never write
              "ledger_fx_rate_state(bigint,bigint)", "ledger_settlement_confirmed(bigint)",
+             "ledger_settlement_receipt_verified(bigint)",
              "ledger_settlement_ready(text,boolean,boolean,text)")
 _FX_WRITES = {"ledger_fx_settlements", "ledger_entries", "system_alerts"}  # the record, its fx entry, its alert
 
