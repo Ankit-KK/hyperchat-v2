@@ -151,6 +151,7 @@ class AdminRepository:
                            grant: Grant | None = None) -> tuple[str, dict | None]:
         async with self._auth() as conn:  # streamers.user_id: hyperchat_auth only (migration 0118)
             async with conn.transaction() as tx, conn.cursor(row_factory=dict_row) as cur:
+                await _lock_accounts(cur, by)  # before the creator, without an approval too
                 await consume(cur, grant)
                 result = await self._assign_owner(cur, streamer_id, user_id)
                 if result[0] == "ok":
@@ -164,7 +165,7 @@ class AdminRepository:
         rules require: an unclaimed creator is admin-only). Never replaces an owner. One transaction with the creator
         row locked, so two concurrent assignments cannot both win. Returns ("ok" | "not_found" | "claimed" |
         "bad_user", the creator row)."""
-        await cur.execute("SELECT user_id FROM public.streamers WHERE id = %s FOR UPDATE", (streamer_id,))
+        await cur.execute("SELECT user_id FROM public.streamers WHERE id = %s FOR NO KEY UPDATE", (streamer_id,))
         current = await cur.fetchone()
         if current is None:
             return "not_found", None
