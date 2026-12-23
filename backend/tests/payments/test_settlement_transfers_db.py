@@ -33,6 +33,7 @@ from tests.payments.test_ledger_settlement_db import (  # noqa: F401 (_clean, im
     importer,
 )
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
+from tests.stepup import session_read_check
 from tests.stepup.test_stepup_db import enrolled, verifier  # noqa: F401 (verifier: importer's fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
@@ -308,6 +309,16 @@ def test_only_a_signed_in_administrator_previews_and_without_a_recorded_owner_no
         assert _preview(who, record) == "not_authorized", name
     forget_owners()
     assert _preview(importer.uid, record) == "owner_unset" and _bare(record) == "owner_unset"
+
+
+@pytest.mark.parametrize("case", session_read_check.CASES)
+def test_the_transfer_preview_follows_the_common_first_check(importer, case):  # noqa: F811
+    record = Jsonb(_transfer((_payout(importer), 1_000_000)))
+
+    def read(conn, who):
+        result = conn.execute(PREVIEW, (who, record)).fetchone()[0]["result"]
+        return "ok" if result == "arrangement_not_approved" else result  # past the check, then closed (gate P-14)
+    session_read_check.CASES[case](read)
 
 
 # ── what a later migration opens (the CHECK dropped here only) ──────────────────────────────────────────────────────

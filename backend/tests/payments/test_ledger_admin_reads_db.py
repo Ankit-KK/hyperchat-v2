@@ -13,6 +13,7 @@ from decimal import Decimal
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_donation, make_streamer, make_user, new_browser, \
     requires_db, signed_in
@@ -27,6 +28,7 @@ from tests.payments.test_ledger_stripe_db import _stripe_paid
 from tests.payments.test_payout_batches_db import CLOSE, _creator as _payout_creator, _earn, gate_open  # noqa: F401
 from tests.payments.test_payout_fence_db import _dispute
 from tests.payments.test_reversals_b_db import _monitor_ran
+from tests.stepup import session_read_check
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env")]
 ROOT = "/api/v1/admin/ledger"
@@ -145,6 +147,20 @@ def test_the_replaced_reads_serve_an_administrator_only_while_signed_in(why):
         assert conn.execute(ENDED[why], (root,)).rowcount == 1
     assert _three_reads(root, sid) == REFUSED_READS
     assert _three_reads(other, sid)[0][0] == "ok"
+
+
+@pytest.mark.parametrize("case", session_read_check.CASES)
+@pytest.mark.parametrize("which", ("summary", "entries", "preview"))
+def test_the_replaced_reads_check_the_session_as_it_is_now(which, case):
+    sid, _ = _seed("lr-now", 1)
+    sql, args = {"summary": (SUMMARY, (sid,)), "entries": (ENTRIES, (sid, None, None, None, 50, 0)),
+                 "preview": ("SELECT public.ledger_settlement_preview(%s, 'razorpay', %s, %s) ->> 'result'",
+                             (uuid.uuid4().hex * 2, Jsonb([_line("pay_TESTSESSION2", "pay_TESTSESSION2", 10000)])))}[which]
+
+    def read(conn, who):
+        result = conn.execute(sql, (who, *args)).fetchone()[0]
+        return "ok" if result == "preview" else result
+    session_read_check.CASES[case](read)
 
 
 def test_the_replaced_reads_refuse_whoever_never_signed_in_as_an_administrator():

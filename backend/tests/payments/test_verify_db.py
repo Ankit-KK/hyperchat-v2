@@ -24,6 +24,7 @@ from psycopg.rows import dict_row
 
 from app.payments import accounting, operator, verify
 from tests.integration import PG_HOST, requires_db, target
+from tests.payments.verify_helpers import ADMIN_READS, WEAKER_ADMIN_CHECKS, weaken_admin_check
 
 pytestmark = [requires_db, pytest.mark.skipif(not os.environ.get("HYPERCHAT_TEST_VERIFY_ADMIN"),
                                               reason="HYPERCHAT_TEST_VERIFY_ADMIN not set")]
@@ -843,6 +844,20 @@ def test_i10_a_redefined_function_body_is_drift(vdb):
                   "p_reason text, p_ref text, p_scope jsonb) RETURNS bigint LANGUAGE sql SECURITY DEFINER "
                   "SET search_path = pg_catalog, public AS $f$" + src + " $f$")
     assert found(vdb.verify(), "I10", problem="body_drift")
+
+
+@pytest.mark.parametrize("how", WEAKER_ADMIN_CHECKS)
+@pytest.mark.parametrize("name", ADMIN_READS)
+def test_i10_an_administrator_read_without_its_full_check_is_drift(vdb, name, how):
+    """The migrated function is clean; the same function with its administrator check removed or weakened is not."""
+    def drifted():
+        return [f["entity_id"] for f in found(vdb.verify(), "I10", problem="body_drift")]
+    assert drifted() == []
+    with vdb.owner() as c:
+        (definition,) = c.execute("SELECT pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.pronamespace = "
+                                  "'public'::regnamespace AND p.proname = %s", (name,)).fetchone()
+        c.execute(weaken_admin_check(definition, how))
+    assert drifted() == [name]
 
 
 @pytest.mark.parametrize("rel, rule, ddl", [

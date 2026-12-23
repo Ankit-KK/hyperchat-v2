@@ -2,6 +2,7 @@
 S8 quarantine marker and the single restore-and-verify path. Moved byte-for-byte from test_verify_db.py so the unit
 tests (test_verify_rev7_units.py) can import them without the database test module. No behaviour change."""
 import os
+import re
 
 import pytest
 
@@ -211,3 +212,21 @@ def restore_and_verify(before, restore, *, connect, read_state, ident, quarantin
             detail += f"\n(the quarantine marker could not be written: {werr!r})"
         exit_(f"S8: DB-X restoration failed or unverifiable; exclusive cluster port {ident.get('port')} sysid "
               f"{ident.get('sysid')} is QUARANTINED ({marker}). Original error:\n{detail}", returncode=3)
+
+
+# ── the administrator reads' own check, taken out or weakened (owner decision 2026-12-23) ─────────────────────────
+ADMIN_READS = ("ledger_admin_summary", "ledger_admin_entries")
+_ADMIN_CHECK = re.compile(r"IF NOT EXISTS \(SELECT 1 FROM public\.sessions live JOIN .*?\) THEN", re.S)
+WEAKER_ADMIN_CHECKS = {
+    "removed": "IF false THEN",
+    "active only": "IF NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active) THEN",
+    "transaction time": None,  # the same check, but on when the transaction began
+}
+
+
+def weaken_admin_check(sql: str, how: str) -> str:
+    """The function's text with its one administrator check replaced; everything else stays byte for byte."""
+    out, n = _ADMIN_CHECK.subn(
+        lambda m: WEAKER_ADMIN_CHECKS[how] or m.group(0).replace("clock_timestamp()", "now()"), sql)
+    assert n == 1, n
+    return out
