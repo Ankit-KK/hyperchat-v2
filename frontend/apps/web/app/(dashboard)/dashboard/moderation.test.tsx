@@ -441,7 +441,51 @@ describe("the queue", () => {
       fireEvent.click(screen.getByRole("button", { name: "Replay on stream" }));
     });
     expect(calls.find((c) => c.name === "replay")!.args).toEqual(["c1", "d1"]);
-    expect(screen.getByText("Queued: it plays on stream next.")).toBeTruthy();
+    expect(screen.getByText(/^Added to the end of the queue/)).toBeTruthy();
+  });
+
+  it("does not send a second replay within the 10 seconds the API refuses it", async () => {
+    answers.queue = () =>
+      ok({
+        donations: [
+          item({ moderation_status: "approved", message: null, voice_message_url: "https://b/v.webm" }),
+        ],
+        pending_count: 0,
+        next_cursor: null,
+        has_more: false,
+      });
+    answers.replay = () => ok({ result: "queued", donation_id: "d1" });
+    await open();
+    const button = screen.getByRole("button", { name: "Replay on stream" }) as HTMLButtonElement;
+    const sent = () => calls.filter((c) => c.name === "replay").length;
+    const click = () =>
+      act(async () => {
+        fireEvent.click(button);
+      });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await click();
+      await click();
+      expect([sent(), button.disabled]).toEqual([1, true]);
+      act(() => void vi.advanceTimersByTime(9_999));
+      expect(button.disabled).toBe(true);
+      act(() => void vi.advanceTimersByTime(1));
+      expect(button.disabled).toBe(false);
+      answers.replay = () => ({
+        ok: false,
+        error: {
+          kind: "http",
+          status: 409,
+          error: "This alert was replayed a moment ago",
+          code: "replayed_just_now",
+        },
+      });
+      await click();
+      expect([sent(), button.disabled]).toEqual([2, true]);
+      expect(screen.getByText(/replayed a moment ago/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("reads a transcript, asks for one once, and reads it again", async () => {
