@@ -105,6 +105,7 @@ FUNCTIONS = {
 }
 UNGUARDED_FUNCTIONS = {
     "agency_owner_invite_withdraw": "records no name: withdraws only the administrator's own invitation",
+    "admin_session_present": "reads only",
     "ledger_admin_entries": "reads only", "ledger_admin_fx": "reads only", "ledger_admin_summary": "reads only",
     "ledger_settlement_transfer_preview": "reads only",
     "ledger_settlement_preview": "reads only", "ledger_admin_creator_rates": "reads only",

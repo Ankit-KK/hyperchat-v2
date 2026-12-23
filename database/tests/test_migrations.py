@@ -9142,7 +9142,7 @@ def _final_shares_0122() -> tuple:
         added = conn.execute("SELECT count(*) FROM pg_proc WHERE proname LIKE 'ledger\\_fx\\_shares\\_%' OR proname IN "
                              "('ledger_fx_refund_settle', 'ledger_fx_account_holds', 'ledger_fx_evidence_state', "
                              "'ledger_set_fx_shares', 'ledger_settlement_confirmed', 'ledger_fx_settlement_usable', "
-                             "'ledger_fx_line_usable', 'ledger_fx_rate_state')").fetchone()[0]
+                             "'ledger_fx_line_usable', 'ledger_fx_rate_state', 'admin_session_present')").fetchone()[0]
         tables = conn.execute("SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relname IN "
                               "('ledger_fx_share_settlements', 'ledger_fx_refund_settlements', 'ledger_fx_shares_switch')").fetchone()[0]
         fences = conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%_payout_fence'").fetchone()[0]
@@ -9166,7 +9166,7 @@ def test_0122_round_trip_restores_every_body_and_check_and_refuses_while_a_final
         assert set(before[0]) == set(_REPLACED_0122) and before[2][0] == before[3] == 0
         command.upgrade(cfg, "0122")
         after = _final_shares_0122()
-        assert after[2:] == ((11, before[2][1] + 10), 3)
+        assert after[2:] == ((12, before[2][1] + 10), 3)
         assert {n: v[1:] for n, v in after[0].items()} == {n: v[1:] for n, v in before[0].items()}
         assert all(after[0][n][0] != before[0][n][0] for n in _REPLACED_0122)
         assert set(after[1]) - set(before[1]) == {"ledger_entries_fx_final_share"}

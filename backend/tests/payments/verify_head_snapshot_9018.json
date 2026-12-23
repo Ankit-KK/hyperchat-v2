@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "9018": "ded30db918b9ebf52f88bcab8d9a6fd6ab04564383e3a0a6fb0e7bf381b9be22"
+  "9018": "cd66170213491ba558bcdaebf59b3137c2805c171267e2491999b4c4d55539cf"
  },
  "behaviours": {
-  "ded30db918b9ebf52f88bcab8d9a6fd6ab04564383e3a0a6fb0e7bf381b9be22": {
+  "cd66170213491ba558bcdaebf59b3137c2805c171267e2491999b4c4d55539cf": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -4033,6 +4033,26 @@
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "exec:admin_session_present": [
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):PUBLIC:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_alertdelivery:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_app:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_auth:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_history:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_invoice_scan:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_ledger:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_ledger_poster:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_lifecycle:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_migrator:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_paymonitor:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_payrecovery:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_rates:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_readonly:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_settle:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_stepup:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "exec:agency_commission_post": [
       "function|agency_commission_post|function_acl:agency_commission_post(p_donation uuid):PUBLIC:EXECUTE",
       "function|agency_commission_post|function_acl:agency_commission_post(p_donation uuid):hyperchat_alertdelivery:EXECUTE",
@@ -7632,6 +7652,10 @@
       "function|admin_closed_history|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "proisstrict:admin_session_present": [
+      "function|admin_session_present|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "proisstrict:agency_commission_post": [
       "function|agency_commission_post|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
@@ -8286,6 +8310,10 @@
      ],
      "prosecdef:admin_closed_history": [
       "function|admin_closed_history|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "prosecdef:admin_session_present": [
+      "function|admin_session_present|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "prosecdef:agency_commission_post": [
@@ -25333,6 +25361,25 @@
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):hyperchat_stepup:EXECUTE",
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):hyperchat_worker:EXECUTE"
      ],
+     "exec:admin_session_present": [
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):PUBLIC:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_alertdelivery:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_app:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_auth:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_history:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_invoice_scan:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_ledger:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_ledger_poster:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_lifecycle:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_migrator:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_paymonitor:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_payrecovery:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_rates:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_readonly:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_settle:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_stepup:EXECUTE",
+      "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_worker:EXECUTE"
+     ],
      "exec:agency_commission_post": [
       "function|agency_commission_post|function_acl:agency_commission_post(p_donation uuid):PUBLIC:EXECUTE",
       "function|agency_commission_post|function_acl:agency_commission_post(p_donation uuid):hyperchat_alertdelivery:EXECUTE",
@@ -28649,6 +28696,9 @@
      "proisstrict:admin_closed_history": [
       "function|admin_closed_history|function_attr:proisstrict"
      ],
+     "proisstrict:admin_session_present": [
+      "function|admin_session_present|function_attr:proisstrict"
+     ],
      "proisstrict:agency_commission_post": [
       "function|agency_commission_post|function_attr:proisstrict"
      ],
@@ -29140,6 +29190,9 @@
      ],
      "prosecdef:admin_closed_history": [
       "function|admin_closed_history|security"
+     ],
+     "prosecdef:admin_session_present": [
+      "function|admin_session_present|security"
      ],
      "prosecdef:agency_commission_post": [
       "function|agency_commission_post|security"
@@ -41940,10 +41993,10 @@
   }
  },
  "heads": {
-  "9018": "5eeef61349389155f891875f73265958ae896033870c72e85adbfaac425c6551"
+  "9018": "debf5f186ba07729db52404d3368186a51942bc74de06599f7e7dd690aaad268"
  },
  "snapshots": {
-  "5eeef61349389155f891875f73265958ae896033870c72e85adbfaac425c6551": {
+  "debf5f186ba07729db52404d3368186a51942bc74de06599f7e7dd690aaad268": {
    "column_acl": [
     [
      "donations",
@@ -42272,6 +42325,7 @@
    ],
    "definers": [
     "admin_closed_history",
+    "admin_session_present",
     "agency_commission_post",
     "agency_commission_post_pending",
     "alert_delivery_health",
@@ -42372,6 +42426,7 @@
     "admin_closed_history": [
      "hyperchat_app"
     ],
+    "admin_session_present": [],
     "agency_commission_post": [
      "hyperchat_ledger"
     ],
@@ -42726,6 +42781,16 @@
      ],
      "provolatile": "s",
      "returns": "record",
+     "strict": false
+    },
+    "admin_session_present": {
+     "args": "p_actor uuid",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "boolean",
      "strict": false
     },
     "agency_commission_post": {
@@ -44644,6 +44709,7 @@
    },
    "pins": {
     "admin_closed_history": "4c1da4039dc2ab5e04a047c320b5ac7c",
+    "admin_session_present": "f6e609a46b2d02971b17a1c91d458156",
     "agency_commission_post": "6a43b3ee5bb6c6ec47a3a1b0316c02d8",
     "agency_commission_post_pending": "9595d4f6b87bd45c0abb176f6398bfbb",
     "alert_channel_result": "eb12e8f4556e97b5c8127f83e0bde4f2",
@@ -44672,8 +44738,8 @@
     "ledger_adjustment_post": "ea7b8b5ee30e534778e0bbb64736aa3a",
     "ledger_adjustments_guard": "6e22257b5a6001d911f0d80dcba5db0b",
     "ledger_admin_creator_rates": "b9201d5e36aafb4af0e77935223eb936",
-    "ledger_admin_entries": "2b328a8ba52760ae333b2d0b7ac8e508",
-    "ledger_admin_summary": "94bafe381b252e5aa39350fa96f1700b",
+    "ledger_admin_entries": "a6bce77b25c170f8c8573d9d55307c24",
+    "ledger_admin_summary": "49bdfd88b808bb807b606ba29babc2f3",
     "ledger_carry_forward": "f0660f00735cbe371e692b8f8f05ca1d",
     "ledger_creator_rate_set": "4d0503bef56c52b49c6e4bfa7c0ad03a",
     "ledger_creator_rates_guard": "68e43dcb41c021cd96135e58a13d28b6",
@@ -44726,7 +44792,7 @@
     "ledger_settlement_import": "9846dbdc0510595e3031ec66d5dc3dd1",
     "ledger_settlement_owner_grant": "de35111d773580188bc6e66d3fc6abd2",
     "ledger_settlement_owner_guard": "c315e197975c24dbcabdd6f7df51227d",
-    "ledger_settlement_preview": "c4d54c62a7332c2295b96d0956922a67",
+    "ledger_settlement_preview": "f2df001936d98fac4d996d99ea7e6280",
     "ledger_settlement_ready": "1a97917abecfe782f260adb3aed75bfd",
     "ledger_settlement_receipt_record": "249d87480aa343dc177355abe7cfb294",
     "ledger_settlement_receipts_list": "1821b8864e594e8f1fe144777f8d3337",
@@ -44745,7 +44811,7 @@
     "ledger_settlement_sync_request": "46f6683349846b3e06e80d67d609f3a2",
     "ledger_settlement_sync_start": "53a7c862f309caaff5d6c0b46e66ac43",
     "ledger_settlement_transfer_check": "267d8c99e3a01ebfc1d05404e95f28f5",
-    "ledger_settlement_transfer_preview": "c55f833f9af913a1a8b82cbc0c7340a0",
+    "ledger_settlement_transfer_preview": "9f70ce9538c216f4e20dd0e89a4fa42c",
     "ledger_settlement_transfer_record": "846f35b38672502d905e65af4aae5f86",
     "ledger_settlement_transfers_list": "21445f5c93db25a92d9cb0ac7a2383ed",
     "ledger_settlement_validate": "11fb855f91d8528f7c5fccb885f39d62",

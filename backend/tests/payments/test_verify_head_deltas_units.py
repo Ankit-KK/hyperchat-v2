@@ -15,7 +15,8 @@ from tests.payments.test_verify_rev7_units import (
     ROLES_SQL, FakeConn, FakeCursor, _head_inputs, _privilege_targets, _statement_objects, acl_value_problems,
     registry_problems, run, schema_usage_problems,
 )
-from tests.payments.verify_helpers import ADMIN_READS, WEAKER_ADMIN_CHECKS, weaken_admin_check
+from tests.payments.verify_helpers import ADMIN_READS, SESSION_READS, WEAKER_ADMIN_CHECKS, WEAKER_SESSION_CHECKS, \
+    weaken_admin_check, weaken_session_check
 
 FIXTURE = json.loads((Path(__file__).with_name("verify_head_snapshot_0034_0051.json")).read_text(encoding="utf-8"))
 SNAPSHOT_HEADS = [f"{i:04d}" for i in range(34, 52)]  # generated from 6a-2.10 (c1e49a9); 0034-0050 = the 6a-2.9 digests
@@ -2577,7 +2578,7 @@ def test_the_obs_links_head_moves_no_payment_expectation():
 FINAL_SHARES_HEAD = "0122"  # Q-10: both shares at the evidenced final rate
 FIXTURE_FINAL_SHARES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{FINAL_SHARES_HEAD}.json"))
                                   .read_text(encoding="utf-8"))
-FINAL_SHARES_FNS = {"ledger_fx_shares_settle", "ledger_fx_shares_settle_pending", "ledger_fx_refund_settle",
+FINAL_SHARES_FNS = {"admin_session_present", "ledger_fx_shares_settle", "ledger_fx_shares_settle_pending", "ledger_fx_refund_settle",
                     "ledger_fx_evidence_state", "ledger_fx_account_holds", "ledger_set_fx_shares",
                     "ledger_fx_shares_pending_gated"}
 FINAL_SHARES_RULES = {"ledger_settlement_confirmed", "ledger_fx_settlement_usable", "ledger_fx_line_usable",
@@ -2591,7 +2592,7 @@ FINAL_SHARES_REPLACED = {"ledger_post_donation", "ledger_post_stripe_donation", 
 
 
 def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_bodies_it_replaces():
-    """Head 0122: six owner-only definers and the poster's gated walker, four owner-only rules that are no definers, three
+    """Head 0122: seven owner-only definers and the poster's gated walker, four owner-only rules that are no definers, three
     append-only tables, 0097's fence on ten more relations and eight replaced bodies; every signature, ACL and role is the preceding head's."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(FINAL_SHARES_HEAD) - 1]))
@@ -2621,7 +2622,7 @@ def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_
 
 
 @pytest.mark.parametrize("how", WEAKER_ADMIN_CHECKS)
-@pytest.mark.parametrize("name", ADMIN_READS)
+@pytest.mark.parametrize("name", SESSION_READS)
 def test_an_administrator_read_without_its_full_check_is_body_drift(name, how):
     """Both texts come from the migration: its own body is the pinned one, the weakened one is flagged. No database;
     test_verify_db alters the real function."""
@@ -2635,6 +2636,27 @@ def test_an_administrator_read_without_its_full_check_is_body_drift(name, how):
         return found(cat, FINAL_SHARES_HEAD)
     assert verdict(sql) == []
     assert verdict(weaken_admin_check(sql, how)) == ["body_drift"]
+
+
+@pytest.mark.parametrize("how", WEAKER_SESSION_CHECKS)
+def test_a_weaker_session_check_of_the_reads_is_body_drift(how):
+    statements, _ = _head_inputs(FINAL_SHARES_HEAD)
+    (sql,) = [s for s in statements if "FUNCTION public.admin_session_present(" in s and "$$" in s]
+    cat = at(FINAL_SHARES_HEAD)
+    (row,) = [r for r in cat["functions"] if r["name"] == "admin_session_present"]
+    row["src"] = _statement_objects([sql])[0]["admin_session_present"]
+    assert found(cat, FINAL_SHARES_HEAD) == []
+    row["src"] = _statement_objects([weaken_session_check(sql, how)])[0]["admin_session_present"]
+    assert found(cat, FINAL_SHARES_HEAD) == ["body_drift"]
+
+
+@pytest.mark.parametrize("column, value, problem", [("provolatile", "s", "function_attr:provolatile"),
+                                                    ("prosecdef", False, "security")])
+def test_the_session_check_of_the_reads_stays_volatile_and_a_definer(column, value, problem):
+    cat = at(FINAL_SHARES_HEAD)
+    (row,) = [r for r in cat["functions"] if r["name"] == "admin_session_present"]
+    row[column] = value
+    assert found(cat, FINAL_SHARES_HEAD) == [problem]
 
 
 OWNER_RECORDS_HEAD = "9018"  # Q-11: settlement evidence is the recorded owner's (placeholder for 0124)

@@ -565,11 +565,8 @@ TRANSFER_PREVIEW_SQL = f"""
     DECLARE v_result text;
     BEGIN
 {_isolation_guard("ledger_settlement_transfer_preview")}\
-        -- signed in, as in 0122, 0135 and 0137; it does not show that this administrator asked
-        IF NOT EXISTS (SELECT 1 FROM public.users u JOIN public.sessions live ON live.user_id = u.id
-                       WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active AND live.revoked_at IS NULL
-                         AND live.idle_expires_at > clock_timestamp()
-                         AND live.absolute_expires_at > clock_timestamp()) THEN
+        -- signed in now (0122); it does not show that this administrator asked
+        IF NOT public.admin_session_present(p_actor) THEN
             RETURN jsonb_build_object('result', 'not_authorized');
         END IF;
         v_result := public.ledger_settlement_transfer_check(p_transfer);
