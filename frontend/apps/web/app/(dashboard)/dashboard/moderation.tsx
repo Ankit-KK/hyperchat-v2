@@ -448,21 +448,40 @@ function MediaPreview({ creator, item }: { creator: CreatorRef; item: QueueItem 
   );
 }
 
+const REPLAY_WAIT_MS = 10_000; // the API refuses a second replay of a donation within 10 seconds
+
 /** Plays an approved interaction's audio on stream again (the API queues it for OBS; it refuses anything else). */
 function Replay({ creator, item }: { creator: CreatorRef; item: QueueItem }) {
   const [busy, setBusy] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setWaiting(false), REPLAY_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
   async function replay() {
-    if (busy) return;
+    if (busy || waiting) return;
     setBusy(true);
     setNote(null);
     const r = await creatorApi.replay(creator.id, item.donation_id);
     setBusy(false);
-    setNote(r.ok ? "Queued: it plays on stream next." : (failure(r)?.text as string));
+    if (r.ok || (r.error.kind === "http" && r.error.code === "replayed_just_now")) setWaiting(true);
+    setNote(
+      r.ok
+        ? "Added to the end of the queue. It plays after the alerts before it."
+        : (failure(r)?.text as string),
+    );
   }
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void replay()}>
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        disabled={busy || waiting}
+        onClick={() => void replay()}
+      >
         Replay on stream
       </Button>
       {note && <span className="text-xs text-muted-foreground">{note}</span>}
