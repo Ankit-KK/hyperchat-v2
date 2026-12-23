@@ -9509,9 +9509,9 @@ def test_before_9030_the_owner_transfer_and_these_three_do_not_cross(before_9030
         conn.execute("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, "
                      "absolute_expires_at) VALUES (%s, repeat('8', 64), 'x', now() + interval '1 hour', "
                      "now() + interval '1 hour')", (who,))
-        creator = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, user_id) VALUES "
-                               "('migtest-9030', 'Migtest', %s) RETURNING id", (None if what == "invite" else who,)
-                               ).fetchone()[0]
+        creator = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, status, user_id) VALUES "
+                               "('migtest-9030', 'Migtest', 'active', %s) RETURNING id",
+                               (None if what == "invite" else who,)).fetchone()[0]
         application = None
         if what == "invite":
             application = conn.execute(
