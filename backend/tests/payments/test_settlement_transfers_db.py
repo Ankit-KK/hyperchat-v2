@@ -8,6 +8,7 @@ Every payout, transfer and document here is a TEST-ONLY fixture, removed after e
 
 import secrets
 import threading
+import uuid
 from datetime import date, timedelta
 
 import psycopg
@@ -15,7 +16,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from app.routers.ledger_settlements import ReceiptDocument, transfer_step_up
-from tests.integration import db, fixture_db, requires_db
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_user, requires_db
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import LEDGER, as_role
 from tests.payments.test_ledger_payout_db import _build, _now, forget_owners
@@ -288,11 +289,23 @@ def test_a_malformed_or_incomplete_record_is_refused_never_completed(importer): 
     assert _nothing_stored()
 
 
-def test_only_an_administrator_previews_and_without_a_recorded_owner_nothing_goes_further(importer):  # noqa: F811
+def test_only_a_signed_in_administrator_previews_and_without_a_recorded_owner_nothing_goes_further(importer):  # noqa: F811
+    """Called directly as hyperchat_app, while the recorded owner is signed in throughout."""
     record = _transfer((_payout(importer), 1_000_000))
-    with fixture_db() as conn:
-        nobody = conn.execute("SELECT gen_random_uuid()::text").fetchone()[0]
-    assert _preview(nobody, record) == "not_authorized"
+    absent = {"unknown": str(uuid.uuid4()), "nobody": None,
+              "never": make_user(f"trf-never-{secrets.token_hex(4)}{DOMAIN}", role="admin")}
+    changes = {"revoked": "UPDATE public.sessions SET revoked_at = now() WHERE user_id = %s",
+               "idle": "UPDATE public.sessions SET idle_expires_at = now() WHERE user_id = %s",
+               "over": "UPDATE public.sessions SET absolute_expires_at = now() WHERE user_id = %s",
+               "off": "UPDATE public.users SET is_active = false WHERE id = %s",
+               "demoted": "UPDATE public.users SET role = 'user' WHERE id = %s"}
+    for name, change in changes.items():
+        absent[name] = acting_admin().user.id
+        assert _preview(absent[name], record) == "arrangement_not_approved", name  # signed in: past the check
+        with fixture_db() as conn:
+            conn.execute(change, (absent[name],))
+    for name, who in absent.items():
+        assert _preview(who, record) == "not_authorized", name
     forget_owners()
     assert _preview(importer.uid, record) == "owner_unset" and _bare(record) == "owner_unset"
 

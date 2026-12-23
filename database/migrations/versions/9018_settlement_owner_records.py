@@ -506,7 +506,10 @@ TRANSFER_PREVIEW_SQL = f"""
     LANGUAGE plpgsql STABLE {_RECORDS.DEFINER} AS $$
     DECLARE v_result text;
     BEGIN
-        IF NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.is_active AND u.role = 'admin') THEN
+        -- signed in, as in 0122, 0135 and 0137; it does not show that this administrator asked
+        IF NOT EXISTS (SELECT 1 FROM public.users u JOIN public.sessions live ON live.user_id = u.id
+                       WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active AND live.revoked_at IS NULL
+                         AND live.idle_expires_at > now() AND live.absolute_expires_at > now()) THEN
             RETURN jsonb_build_object('result', 'not_authorized');
         END IF;
         v_result := public.ledger_settlement_transfer_check(p_transfer);

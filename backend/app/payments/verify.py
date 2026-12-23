@@ -2879,7 +2879,7 @@ HEAD_DELTAS = {
               "ledger_settlement_owner_grant": "cacb8873ea9c899cf79b405adaa7f8aa",
               "ledger_settlement_owner_guard": "c315e197975c24dbcabdd6f7df51227d",
               "ledger_settlement_transfer_check": "267d8c99e3a01ebfc1d05404e95f28f5",
-              "ledger_settlement_transfer_preview": "9b67d5c1bc9d3ac9eb947c735398dc0f",
+              "ledger_settlement_transfer_preview": "c8190740e3acb0da36b3b69b3fc5c263",
               "ledger_settlement_transfer_record": "846f35b38672502d905e65af4aae5f86",
               "ledger_settlement_transfers_list": "21445f5c93db25a92d9cb0ac7a2383ed"},
         triggers={**{(t, f"{t}_{suffix}"): spec for t in _OWNER_RECORD_TABLES for suffix, spec in (
