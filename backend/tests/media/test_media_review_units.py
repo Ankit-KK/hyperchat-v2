@@ -1,4 +1,4 @@
-"""The media check at approval (step 1, recording only): which files count, and what the storage says about each. No
+"""The media record at approval: which files count, and what the storage says about each. No
 database: the records themselves are in test_media_review_db.py."""
 
 import asyncio

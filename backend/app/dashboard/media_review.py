@@ -1,6 +1,5 @@
-"""Which media links were issued to whom, and what that says about an approval (migration 0144; design
-FE-DESIGN-MODERATION-MEDIA-REVIEW-R2-20261223). STEP 1: RECORD ONLY. Nothing here refuses, and no failure here stops a
-link or an approval.
+"""Which media links were issued to whom, and what that says about an approval (migration 0144). This
+module records; it does not decide whether an approval is accepted, and no failure here stops a link or an approval.
 
 What a record proves: at that time the server answered a request made in this account's session with a signed link to
 this file of this donation. It does not prove that the link was used, or that anyone watched, listened or understood.
@@ -148,13 +147,13 @@ class MediaReview:
                 found = await cur.fetchone()
                 row = dict(zip((c.name for c in cur.description), found)) if found else None
             return Look(access.current.session.id, await self.check_files(row, access.streamer.slug)) if row else None
-        except Exception as exc:  # noqa: BLE001 - step 1 only records: an approval goes on without it
+        except Exception as exc:  # noqa: BLE001 - only a record: an approval goes on without it
             security_event("media_review_not_evaluated", reason=type(exc).__name__, donation_id=donation_id)
             return None
 
     async def before_link(self, row: dict, slug: str) -> tuple[str, Seen] | None:
         """The one file a request for this donation's links opens, checked before the link is made. None when nothing
-        can be recorded: no file, or several (the answer holds every link, so it says nothing about one of them)."""
+        can be recorded: no file, or several."""
         needed = files(row)
         if len(needed) != 1 or None in needed.values():
             return None

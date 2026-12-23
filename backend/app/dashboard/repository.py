@@ -328,7 +328,7 @@ class DashboardRepository:
                         async with conn.transaction():  # a savepoint: a failing check never costs the approval
                             evidence = await evaluate(cur, donation_id, current, look, user_id=actor_user_id,
                                                       bot=bot is not None)
-                    except Exception as exc:  # noqa: BLE001 - step 1 only records
+                    except Exception as exc:  # noqa: BLE001 - only a record
                         security_event("media_review_not_evaluated", reason=type(exc).__name__,
                                        donation_id=donation_id)
                 if bot is None:

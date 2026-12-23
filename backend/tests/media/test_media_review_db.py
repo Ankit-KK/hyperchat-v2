@@ -1,5 +1,5 @@
-"""Migration 0144, step 1 (record only): which link was issued to whom, and what each approval's audit row says about it.
-Nothing is refused in this step, and no failure of the recording stops a link or an approval."""
+"""Migration 0144: which link was issued to whom, and what each approval's audit row says about it. No failure of the
+recording stops a link or an approval."""
 
 import asyncio
 import logging
@@ -57,7 +57,7 @@ def open_media(app, slug: str, did: str, headers: dict):
 
 def act(app, slug: str, did: str, headers: dict, action: str = "approve"):
     r = app.post(f"{S}/{slug}/donations/{did}/moderation", json={"action": action}, headers=headers)
-    assert r.status_code == 200, r.text  # step 1 never refuses
+    assert r.status_code == 200, r.text
     return r
 
 

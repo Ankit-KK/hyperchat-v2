@@ -3,7 +3,7 @@
 Revision ID: 0144
 Revises: 0121
 
-Step 1 of the design (record only): nothing is refused because of these records.
+These are records: which approvals are accepted does not depend on them.
 
 * donation_media_links_issued: one row per link that a signed-in person was given to one file of one donation. A row
   proves that the server issued the link to that account in that session, for the file with that fingerprint. It does
