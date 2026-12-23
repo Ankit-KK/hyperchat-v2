@@ -101,6 +101,8 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Refuse the partnership ${who}: the agency sees the invitation as closed, with no reason given. No email is sent and no money moves.`;
     case "agency.affiliation.terminate":
       return `End the partnership ${who} for good (cause: ${s("cause")}): from now on it earns no commission and no new rate can be set. Its history stays and nothing earned before is cancelled. No money moves.`;
+    case "agency.termination_request.refuse":
+      return `Refuse the request to end the partnership ${who}: the partnership continues unchanged. Whoever asked sees that it was refused, but not your note.`;
     case "agency.commission.set": {
       const from = Number(p.effective_from);
       const date =
