@@ -1285,6 +1285,10 @@
     "hyperchat_app"
    ]
   },
+  "public.ledger_settlement_receipt_verified(bigint)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.ledger_settlement_receipts_list()": {
    "from": "0001",
    "roles": [

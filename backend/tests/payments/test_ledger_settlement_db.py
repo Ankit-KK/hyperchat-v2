@@ -55,15 +55,11 @@ OWNER_FUNCTIONS = {"public.ledger_settlement_owner_grant(text, text, jsonb, text
                    "public.ledger_settlement_ready(text, boolean, boolean, text)",
                    "public.ledger_settlement_classify(text, text, text, text, bigint, boolean)",
                    "public.ledger_settlement_confirmed(bigint)",  # 0122
+                   "public.ledger_settlement_receipt_verified(bigint)",  # 0122
                    "public.ledger_settlement_rematch(bigint, bigint[])",
                    "public.ledger_settlement_reconcile(text, text)",
                    "public.ledger_settlement_status(uuid, timestamp with time zone)"}
 REFUSED = psycopg.errors.InsufficientPrivilege
-# Open owner decision (2026-12-22, "imported file alone"): may a file count when the provider's sync has not confirmed the
-# settlement? 0122 answers no until the owner does, so these fail at the first class they expect. "Yes": remove the mark;
-# "no": expect `pending` from the file and take the class from _synced.
-FILE_ALONE = pytest.mark.xfail(strict=True, raises=AssertionError,
-                               reason="depends on the owner's open decision: does an imported file alone count?")
 
 
 @pytest.fixture(autouse=True)
@@ -91,7 +87,7 @@ def _line(ref: str, pid: str | None, gross: int, *, kind: str = "payment", settl
           currency: str = "INR", fee: int = 0, tax: int = 0, utr: str | None = "UTRTEST1", settled=True, on_hold=False,
           status: str | None = None, when: str | None = None, **extra) -> dict:
     """A parsed row. By default the line is SETTLED an hour ago and not on hold; pass settled=False/None for a pending one,
-    on_hold=None for a hold nobody stated (0122: not ready)."""
+    on_hold=None for a hold nobody stated (0122: not ready, except for a rupee donation through Razorpay)."""
     when = when or _when()
     return {"settlement_ref": settlement, "utr": utr, "line_ref": ref, "kind": kind, "provider_payment_id": pid,
             "currency": currency, "gross_minor": gross, "fee_minor": fee, "tax_minor": tax,
@@ -299,7 +295,6 @@ def test_the_app_cannot_read_or_write_the_tables_only_through_the_definers():
 
 # ── import: matching, idempotency, append-only ──────────────────────────────────────────────────────────────────────
 
-@FILE_ALONE
 def test_an_exact_inr_payment_is_imported_matched_once_and_idempotent(importer):
     sid = _creator()
     did, pid = _inr_donation(sid)
@@ -338,7 +333,6 @@ def test_a_line_that_disagrees_with_the_stored_one_refuses_the_whole_file(import
     assert second == {"result": "conflict", "conflicts": 1}
 
 
-@FILE_ALONE
 def test_unexplained_and_unmatched_and_not_compared_classes(importer):
     sid = _creator()
     did, pid = _inr_donation(sid)
@@ -357,8 +351,7 @@ def test_unexplained_and_unmatched_and_not_compared_classes(importer):
     assert linked == did and _matches(ghost) == [("unmatched", None, None, None)]
 
 
-@pytest.mark.parametrize("state", [{"settled": False}, {"settled": None}, {"settled": True, "on_hold": True},
-                                   {"settled": True, "on_hold": None}])
+@pytest.mark.parametrize("state", [{"settled": False}, {"settled": None}, {"settled": True, "on_hold": True}])
 def test_a_line_the_provider_has_not_settled_is_pending_and_compares_nothing(importer, state):
     sid = _creator()
     did, pid = _inr_donation(sid)
@@ -368,7 +361,6 @@ def test_a_line_the_provider_has_not_settled_is_pending_and_compares_nothing(imp
     assert result["classes"] == {"pending": 1} and _matches(ref) == [("pending", None, 10000, None)]
 
 
-@FILE_ALONE
 def test_a_line_progresses_from_pending_to_settled_without_a_conflict(importer):
     """API data changes as a settlement progresses: the money facts are immutable, the state facts are appended."""
     sid = _creator()
@@ -384,7 +376,6 @@ def test_a_line_progresses_from_pending_to_settled_without_a_conflict(importer):
     assert _count("ledger_settlement_line_states") == 2 and [m[0] for m in _matches(ref)] == ["pending", "exact"]
 
 
-@FILE_ALONE
 def test_a_late_posted_donation_is_matched_by_rematch_and_the_newest_row_governs(importer):
     sid = _creator()
     did, pid = _paid_in(sid, "100", "100", "INR")  # paid but not yet posted to the ledger
@@ -414,7 +405,6 @@ def test_the_tables_are_append_only_for_the_owner_too(importer, table, sql):
 
 # ── Stripe and 0083's provisional FX ─────────────────────────────────────────────────────────────────────────────────
 
-@FILE_ALONE
 def test_stripe_fx_differences_are_evidence_but_the_donation_stays_unsettled(importer):
     sid = _creator()
     rid = _rate("89.074")
@@ -427,9 +417,15 @@ def test_stripe_fx_differences_are_evidence_but_the_donation_stays_unsettled(imp
     with fixture_db() as conn:
         assert dict(conn.execute(status_sql, (sid,)).fetchall())["fx_unsettled_without_evidence"] == 1
     # the payout settled in INR at another rate: 100.00 USD recognised as 890740 paise, settled as 889900
-    result, _ = importer([_line(inr, pid, 889900, settlement="po_TEST1", utr=None, fee=1000, settled=None,
-                                status="available")], provider="stripe", fmt="stripe-itemised-1")
-    assert result["classes"] == {"fx_difference": 1} and _matches(inr) == [("fx_difference", -840, 890740, 889900)]
+    rows = [_line(inr, pid, 889900, settlement="po_TEST1", utr=None, fee=1000, settled=None, status="available")]
+    result, _ = importer(rows, provider="stripe", fmt="stripe-itemised-1")
+    # the file alone is not evidence for a foreign donation (owner 2026-12-23): nothing is compared
+    assert result["classes"] == {"pending": 1} and _matches(inr) == [("pending", None, 890740, None)]
+    with fixture_db() as conn:
+        assert dict(conn.execute(status_sql, (sid,)).fetchall())["fx_unsettled_without_evidence"] == 1
+        assert [r[0] for r in conn.execute(unsettled, (sid,)).fetchall()] == [did]
+    assert _synced(rows, provider="stripe", status="paid")["result"] == "applied"  # Stripe itself reports the payout paid
+    assert _matches(inr)[1:] == [("fx_difference", -840, 890740, 889900)]
     with fixture_db() as conn:
         status = dict(conn.execute(status_sql, (sid,)).fetchall())
         assert status["fx_difference"] == 1 and status["fx_unsettled_without_evidence"] == 0
@@ -438,14 +434,18 @@ def test_stripe_fx_differences_are_evidence_but_the_donation_stays_unsettled(imp
         assert conn.execute("SELECT count(*) FROM public.ledger_entries WHERE entry_kind = 'fx_settlement_adjustment'"
                             ).fetchone()[0] == 0
     # a payout line in USD: the INR value is unknown (G4), so it needs evidence and never counts as settled FX
-    result, _ = importer([_line(usd, pid, 10000, currency="USD", settlement="po_TEST2", utr=None, settled=None,
-                                status="available")], provider="stripe", fmt="stripe-itemised-1")
-    assert result["classes"] == {"needs_fx_evidence": 1} and _matches(usd) == [("needs_fx_evidence", None, 890740, None)]
+    rows = [_line(usd, pid, 10000, currency="USD", settlement="po_TEST2", utr=None, settled=None, status="available")]
+    result, _ = importer(rows, provider="stripe", fmt="stripe-itemised-1")
+    assert result["classes"] == {"pending": 1}
+    assert _synced(rows, provider="stripe", status="paid")["result"] == "applied"
+    assert _matches(usd)[1:] == [("needs_fx_evidence", None, 890740, None)]
     # a Stripe balance transaction still pending is never compared, whatever its amount
     pending = _ref("txn_")
-    result, _ = importer([_line(pending, pid, 1, settlement="po_TEST3", utr=None, settled=None, status="pending")],
-                         provider="stripe", fmt="stripe-itemised-1")
+    rows = [_line(pending, pid, 1, settlement="po_TEST3", utr=None, settled=None, status="pending")]
+    result, _ = importer(rows, provider="stripe", fmt="stripe-itemised-1")
     assert result["classes"] == {"pending": 1}
+    _synced(rows, provider="stripe", status="paid")  # not even in a payout Stripe calls paid
+    assert {m[0] for m in _matches(pending)} == {"pending"}
 
 
 # ── a file is accepted whole or not at all ──────────────────────────────────────────────────────────────────────────
@@ -731,7 +731,7 @@ def test_a_file_never_lifts_a_hold_the_providers_api_reported(importer, protecte
     assert _state(ref) == (True, False, "razorpay_api")
 
 
-@pytest.mark.parametrize("held, expected", [(True, "pending"), (False, "exact")])
+@pytest.mark.parametrize("held, expected", [(True, "pending"), (False, "exact"), (None, "exact")])  # None: 0122
 def test_the_preview_classes_a_line_the_api_reported_as_the_import_will(importer, held, expected):
     """The file says the opposite of the provider's API; both answers follow the API."""
     _, pid = _inr_donation(_creator())
@@ -762,7 +762,6 @@ def test_a_file_still_updates_a_line_only_files_have_reported(importer):
 
 # ── dry run, batch list ────────────────────────────────────────────────────────────────────────────────────────────
 
-@FILE_ALONE
 def test_the_preview_classifies_but_writes_nothing_not_even_a_batch_row(importer):
     sid = _creator()
     _, pid = _inr_donation(sid)

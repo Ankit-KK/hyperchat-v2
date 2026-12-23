@@ -17,6 +17,7 @@ from psycopg.types.json import Jsonb
 
 from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_donation, make_streamer, make_user, new_browser, \
     requires_db, signed_in
+from tests.payments.receipt_standin import test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
 from tests.payments.test_accounting_db import _creator as _accounting_creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_ledger_db import _paid_in, _post
 from tests.payments.test_ledger_fx_settlement_db import PROVISIONAL, _clean, _clean_fx, _fx_entries, _record, _rzp_usd, \
@@ -157,17 +158,18 @@ def test_the_replaced_reads_check_the_session_as_it_is_now(which, case):
     session_read_check.CASES[case](_reader(which))
 
 
-# The three reads with the check written into the read itself, as before admin_session_present: md5(prosrc) then.
+# The three reads with the check written into the read itself, as before admin_session_present: md5(prosrc). The summary and
+# the entry list are the texts of then; the preview is today's text (its rupee classes came later) with that check.
 INLINE = {"summary": ("ledger_admin_summary", "94bafe381b252e5aa39350fa96f1700b"),
           "entries": ("ledger_admin_entries", "2b328a8ba52760ae333b2d0b7ac8e508"),
-          "preview": ("ledger_settlement_preview", "c4d54c62a7332c2295b96d0956922a67")}  # 0124's own earlier text
+          "preview": ("ledger_settlement_preview", "4f96bde0abc103e6164533add4fe7429")}
 
 
 @pytest.mark.parametrize("why", session_read_check.ENDED)
 @pytest.mark.parametrize("how", session_read_check.STARTED_BEFORE)
 @pytest.mark.parametrize("which", INLINE)
 def test_the_same_check_inside_a_stable_read_would_answer_from_before_the_session_ended(which, how, why):
-    """Why the check is a function of its own. The earlier text of the read, byte for byte, under another name: it still
+    """Why the check is a function of its own. The read with its earlier check, byte for byte, under another name: it still
     serves the ended session, and refuses it only in the next statement. The read itself refuses both (CASES)."""
     name, body = INLINE[which]
     copy = f"authtest_{name}"
@@ -469,7 +471,7 @@ def test_the_summary_shows_why_a_whole_batch_is_refused():
 
 
 @pytest.mark.usefixtures("accounting_active")
-def test_a_zero_difference_settlement_reads_settled_in_both_readers(importer):  # noqa: F811
+def test_a_zero_difference_settlement_reads_settled_in_both_readers(test_only_receipts_count_as_verified, importer):  # noqa: F811
     """0098 writes the record alone for a zero difference (no fx entry). The provisional row is synthetic: 0083 writes
     one for a Stripe donation only, and 0098 settles a Razorpay donation only until M-A4's evidence exists."""
     sid = _accounting_creator()

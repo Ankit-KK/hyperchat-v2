@@ -4,23 +4,30 @@ away again (SEC1's A3-1 to A3-5, and a settlement total that is not the sum of i
 
 The settlements are written by the settlement sync's own function; the bank receipts are the owner's."""
 
+import json
+import re
 import secrets
+from datetime import datetime, timedelta
 
 import pytest
 
+from app.core.timezones import IST
 from tests.integration import db, fixture_db, requires_db
+from tests.payments.receipt_standin import test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import _post, _refund
 from tests.payments.test_ledger_fx_settlement_db import _alerts, _clean_fx, _limit, _record, _rzp_usd  # noqa: F401
 from tests.payments.test_ledger_fx_shares_db import (GATED, SWITCH, _blocks, _clean_shares, _final, _marker, _net,  # noqa: F401
                                                      _payable, _refund_rows, _refunded, _shares)
-from tests.payments.test_ledger_settlement_db import (_clean, _line, _matches, _preview, _ref,  # noqa: F401
-                                                      _bank_receipt, _synced, importer)
+from tests.payments.test_ledger_settlement_db import (_bank_receipt, _clean, _inr_donation, _line, _matches,  # noqa: F401
+                                                      _preview, _ref, _synced, importer)
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
 from tests.payments.test_payout_batches_db import gate_open  # noqa: F401 (autouse fixture)
+from tests.stepup.test_mfa_api import admin_browser, api  # noqa: F401 (api: the fixture)
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
-pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
+# the receipts of these tests count as verified (TEST-ONLY); without that: test_ledger_fx_receipt_verified_db
+pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active", "test_only_receipts_count_as_verified")]
 WHEN = "2026-12-20T10:00:00+00:00"  # fixed: a line read twice has the same facts
 INR = 891500
 
@@ -118,7 +125,7 @@ def test_a_file_line_the_provider_never_reported_stops_its_settlement_from_count
     assert _preview(importer.uid, rows)["classes"] == {"unmatched": 1, "pending": 1}
     assert importer(rows)[0]["classes"] == {"unmatched": 1, "pending": 1}
     _withdrawn(sid, did)
-    # known limit, closed: the provider now reports that line too, but a read that changes nothing is not stored
+    # the provider now reports that line too; a read that changes nothing is not stored, so it stays unconfirmed
     assert _synced(rows, receipt=False)["result"] == "already_applied"
     assert _blocks(sid)[0][3] == "settlement evidence withdrawn"
 
@@ -283,3 +290,74 @@ def test_a_stripe_line_counts_only_in_a_paid_payout(status, hold):
                             "JOIN public.ledger_settlement_lines l ON l.id = t.line_id WHERE l.line_ref = %s",
                             (line,)).fetchall() == [(hold, "available")]
     assert _matches(line)[-1][0] == ("exact" if status == "paid" else "pending")
+    assert _final(did) == "awaiting_settlement_record" and _marker(did) is None  # rule 8 (P-14): even a paid payout
+
+
+# ── a rupee donation through Razorpay is not affected, and the donor's amount never moves ───────────────────────────
+# Owner 2026-12-23: "Preserve the original donation amount shown to creators and all existing Razorpay INR behaviour."
+
+@pytest.mark.parametrize("gross, classed", [(10000, "exact"), (9000, "unexplained")])
+@pytest.mark.parametrize("evidence", ["file", "file_unknown_hold", "failed", "no_status", "total_mismatch", "no_receipt"])
+def test_a_rupee_donation_through_razorpay_is_classed_and_paid_as_before_0122(importer, evidence, gross, classed):  # noqa: F811
+    """The evidence that leaves a foreign donation unsettled, with no limit recorded either: 0094's classes, the same
+    booked shares, payable from the start, no hold, and nothing for the final-rate functions to do."""
+    _limit(None)
+    sid = _creator()
+    did, pid = _inr_donation(sid)
+    before = _net(did)
+    assert before == _shares(10000) and _payable(sid) == (before["creator"], 0)
+    ref = _ref("setl_TEST")
+    rows = [_line(pid, pid, gross, settlement=ref, when=WHEN, on_hold=None if evidence == "file_unknown_hold" else False)]
+    if evidence.startswith("file"):
+        assert _preview(importer.uid, rows)["classes"] == {classed: 1}
+        assert importer(rows)[0]["classes"] == {classed: 1}
+    else:
+        _synced(rows, status={"failed": "failed", "no_status": None}.get(evidence, "processed"),
+                reported=gross + 1 if evidence == "total_mismatch" else None, receipt=False)
+    assert [m[0] for m in _matches(pid)] == [classed]
+    assert _final(did) == "out_of_scope" and _record(did) is None and _marker(did) is None
+    assert _net(did) == before and _payable(sid) == (before["creator"], 0) and _blocks(sid) == []
+    refs: list = []
+    _refund(did, pid, 4000, refs)
+    assert _post(did) == "reversed" and _net(did) == _shares(6000)
+    assert _payable(sid) == (_shares(6000)["creator"], 0) and _blocks(sid) == []
+
+
+def test_a_rupee_line_the_provider_holds_or_has_not_settled_is_still_pending(importer):  # noqa: F811
+    _, pid = _inr_donation(_creator())
+    for state in ({"on_hold": True}, {"settled": False}, {"settled": None}):
+        ref = _ref("pay_")
+        rows = [_line(ref, pid, 10000, settlement=_ref("setl_TEST"), utr=_ref("UTRTEST"), **state)]
+        assert _preview(importer.uid, rows)["classes"] == importer(rows)[0]["classes"] == {"pending": 1}
+
+
+def test_one_file_with_a_rupee_and_a_foreign_donation_classes_each_by_its_own_rule(importer):  # noqa: F811
+    sid, did, usd, ref = _donation()
+    _, inr = _inr_donation(sid)
+    rows = [_row(ref, usd), _line(inr, inr, 10000, settlement=ref, when=WHEN)]
+    assert _preview(importer.uid, rows)["classes"] == importer(rows)[0]["classes"] == {"pending": 1, "exact": 1}
+    assert _final(did) == "awaiting_evidence"
+
+
+def test_the_creator_sees_the_same_original_amount_before_and_after_the_final_rate(api):  # noqa: F811
+    """The donation list, the totals and the CSV file through the real API: the same text, except the time the totals were
+    read (`as_of`)."""
+    sid, did, pid, ref = _donation()
+    b, _ = admin_browser(api, "fx-original-amount")
+    base, today = f"/api/v1/dashboard/streamers/{sid}/donations", datetime.now(IST).date()
+
+    def seen() -> list[str]:
+        out = [b.get(base), b.get(f"{base}/stats"),
+               b.get(f"{base}/export.csv", params={"from": today - timedelta(days=1), "to": today})]
+        assert [r.status_code for r in out] == [200] * 3, [r.text for r in out]
+        text = [r.text for r in out]
+        text[1], stamps = re.subn(r'"as_of":"[^"]+"', '"as_of":""', text[1])
+        assert stamps == 1
+        return text
+
+    before, shares = seen(), _net(did)
+    (item,) = json.loads(before[0])["donations"]
+    assert (item["amount"], item["currency"], item["amount_inr"]) == (100, "USD", 8907.4)
+    _synced([_row(ref, pid)])
+    assert _final(did) == "final" and _net(did) == _shares(INR) != shares  # the booked shares did move
+    assert seen() == before

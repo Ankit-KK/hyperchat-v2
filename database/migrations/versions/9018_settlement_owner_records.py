@@ -217,19 +217,20 @@ FILE_IS_OLDER = """
 def _preview_sql() -> str:
     """0122's body (its session check and its rule for a confirmed settlement stay) with one change: a line the API has
     reported is classed by its newest stored state, as the import will class it, not by what the file says."""
-    file_says = """public.ledger_settlement_ready(p_provider, (x.e ->> 'settled')::boolean,
-                                                                          (x.e ->> 'on_hold')::boolean,
+    hold = """CASE WHEN k.rupee THEN COALESCE({0}, false)
+                                                ELSE {0} END"""  # 0122's rule for a hold nobody stated
+    file_says = f"""public.ledger_settlement_ready(p_provider, (x.e ->> 'settled')::boolean,
+                                                                          {hold.format("(x.e ->> 'on_hold')::boolean")},
                                                                           x.e ->> 'provider_status')"""
     cross = """                                       FROM jsonb_array_elements(p_rows) x (e)
                                        CROSS JOIN LATERAL"""
     sql = _SHARES.PREVIEW_SQL
     assert sql.count(file_says) == sql.count(cross) == 1 and sql.count("CREATE OR REPLACE FUNCTION ") == 1
-    return sql.replace(file_says, """CASE WHEN api.id IS NULL
-                                               THEN public.ledger_settlement_ready(p_provider,
-                                                   (x.e ->> 'settled')::boolean, (x.e ->> 'on_hold')::boolean,
-                                                   x.e ->> 'provider_status')
-                                               ELSE public.ledger_settlement_ready(p_provider, api.settled, api.on_hold,
-                                                                                   api.provider_status) END""").replace(
+    return sql.replace(file_says, f"""CASE WHEN api.id IS NULL
+                                               THEN {file_says}
+                                               ELSE public.ledger_settlement_ready(p_provider, api.settled,
+                                                                          {hold.format("api.on_hold")},
+                                                                          api.provider_status) END""").replace(
         cross, """                                       FROM jsonb_array_elements(p_rows) x (e)
                                        LEFT JOIN LATERAL (
                                            SELECT t.id, t.settled, t.on_hold, t.provider_status

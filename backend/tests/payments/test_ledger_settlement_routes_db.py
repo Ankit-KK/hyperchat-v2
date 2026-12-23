@@ -16,7 +16,6 @@ from tests.integration import DOMAIN, ORIGIN, fixture_db, new_browser, requires_
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_settlement_db import (  # noqa: F401 (_clean: the autouse fixture)
     ACTION,
-    FILE_ALONE,
     _clean,
     _counts,
     _count,
@@ -33,9 +32,7 @@ HEADER = ("entity_id,type,debit,credit,amount,currency,fee,tax,settlement_id,set
 
 def _csv(pid: str, amount: int = 10000, settlement: str = "setl_TESTroute1") -> bytes:
     """One payment line; its entity id IS the payment id (pay_...); no fee, so credit = amount; settled long ago."""
-    # on_hold is optional in a file, but without it no line is ready (0122: unknown is not "no")
-    return (HEADER.replace("\n", ",on_hold\n")
-            + f"{pid},payment,0,{amount},{amount},INR,0,0,{settlement},UTRTESTROUTE,,1796000000,false\n").encode()
+    return (HEADER + f"{pid},payment,0,{amount},{amount},INR,0,0,{settlement},UTRTESTROUTE,,1796000000\n").encode()
 
 
 def _url(*, dry_run: bool = False, expected: str | None = None, name: str = "TEST-ONLY-recon.csv",
@@ -81,7 +78,6 @@ def test_only_a_signed_in_admin_reaches_the_import_and_the_lists(api):
     assert b.post(_url(dry_run=True), headers=ORIGIN, content=b"x").status_code == 403  # no CSRF token
 
 
-@FILE_ALONE
 def test_a_dry_run_classifies_writes_nothing_and_needs_no_grant(api):
     pid, body = _donation_and_csv()
     b, headers = admin_browser(api, "stl-dry")
@@ -128,7 +124,6 @@ def test_an_import_needs_a_grant_even_in_draft_and_a_forged_grant_is_refused(api
     assert _counts() == (0, 0, 0, 0)
 
 
-@FILE_ALONE
 def test_a_real_grant_imports_the_file_once_and_a_stored_file_spends_no_grant(api, caplog):
     caplog.set_level(logging.INFO, "hyperchat.security")
     pid, body = _donation_and_csv()
