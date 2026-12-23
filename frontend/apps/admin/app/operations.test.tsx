@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { withStepUp } from "../lib/stepup";
 
 type Result = { ok: true; status: number; data: unknown } | { ok: false; error: unknown };
 const ok = (data: unknown): Result => ({ ok: true, status: 200, data });
@@ -31,19 +32,63 @@ vi.mock("../lib/admin", async (original) => ({
     ),
   ),
 }));
+const expected: unknown[] = [];
+vi.mock("../lib/stepup", async (original) => ({
+  ...(await original<typeof import("../lib/stepup")>()),
+  withStepUp: async ({ send, expect, approve }: Parameters<typeof withStepUp>[0]) => {
+    expected.push(expect);
+    const first = await send(null);
+    if (first.ok || first.error.kind !== "http" || !first.error.step_up) return first;
+    if (await approve(first.error.step_up)) return send("grant-1");
+    return {
+      ok: false,
+      error: { kind: "http", status: 403, error: "The action was not approved.", code: null },
+    };
+  },
+}));
 const { Operations } = await import("./operations");
+const { captureApproval } = await import("../lib/refunds");
 
 const capture = (over: object = {}) => ({
   id: "a1",
   created_at: "2026-12-01T10:00:00Z",
   code: "refund_required",
   payment_id: "pay_ABC123",
+  provider: "razorpay",
   order_id: "order_1",
   account: "primary",
   amount_paise: 15000,
   currency: "INR",
   imported_donation_id: null,
+  refunded_paise: 0,
   ...over,
+});
+/** The API's refusal without a grant, naming the case as migration 0134 does. */
+const asks = (outcome: object, over: object = {}): Result => ({
+  ok: false,
+  error: {
+    kind: "http",
+    status: 403,
+    error: "Approve this action with your passkey",
+    code: null,
+    reason: "step_up_required",
+    step_up: {
+      action: "payment.capture.resolve",
+      target: "payment:pay_ABC123",
+      params: {
+        account: "primary",
+        alert_id: "a1",
+        amount_minor: 15000,
+        currency: "INR",
+        donation_id: null,
+        order_id: "order_1",
+        provider: "razorpay",
+        refunded_minor: 0,
+        ...outcome,
+        ...over,
+      },
+    },
+  },
 });
 const emails = (attention = { failed: 0, expired: 0, unknown: 0 }, total = 1) =>
   ok({
@@ -168,13 +213,15 @@ beforeEach(() => {
         checked_at: "2026-12-08T10:00:00Z",
       }),
     integrity: () => integrity(),
-    resolve: () =>
-      ok({
-        payment_id: "pay_ABC123",
-        reason: "refunded",
-        refund_id: "rfnd_XYZ",
-        resolved_at: "2026-12-08T10:00:00Z",
-      }),
+    resolve: (_id, _body, grant) =>
+      grant
+        ? ok({
+            payment_id: "pay_ABC123",
+            reason: "refunded",
+            refund_id: "rfnd_XYZ",
+            resolved_at: "2026-12-08T10:00:00Z",
+          })
+        : asks({ resolution: "refunded", refund_id: "rfnd_XYZ" }),
   };
 });
 afterEach(cleanup);
@@ -289,7 +336,7 @@ describe("operations", () => {
     expect(screen.getByText(/primary: configured · test mode · ok/)).toBeTruthy();
   });
 
-  it("records a hand-made refund only after saying it never refunds anything, then reads again", async () => {
+  it("records a hand-made refund only with the passkey's grant, in draft too, then reads again", async () => {
     render(<Operations ctx={ctx} />);
     fireEvent.click(screen.getByRole("button", { name: "Payments" }));
     await screen.findByText(/Captured without a donation \(2\)/);
@@ -301,24 +348,31 @@ describe("operations", () => {
     await act(async () => {
       fireEvent.submit(row.getByRole("button", { name: "Record…" }).closest("form")!);
     });
-    const panel = within(screen.getByRole("region", { name: "Confirm this change" }));
+    const panel = within(screen.getByRole("region", { name: "Approve with your passkey" }));
     expect(
       panel.getByText(
-        /was refunded by hand in the Razorpay dashboard \(refund rfnd_XYZ\). It then leaves this list. This only records it: it never refunds anything and moves no money/,
+        /payment pay_ABC123 \(150\.00 INR, razorpay account primary, order order_1; signed refunds so far: none recorded\) was refunded by hand in the Razorpay dashboard \(refund rfnd_XYZ\). It then leaves this list. This only records it: it never refunds anything and moves no money/,
       ),
     ).toBeTruthy();
-    expect(names()).not.toContain("resolve");
+    expect(expected).toContainEqual({ action: "payment.capture.resolve", target: "payment:pay_ABC123" });
+    const body = { reason: "refunded", refund_id: "rfnd_XYZ" };
+    const sent = () => calls.filter((c) => c.name === "resolve").map((c) => c.args);
+    expect(sent()).toEqual([["pay_ABC123", body, null]]); // refused by the API: nothing is recorded yet
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Confirm and send" }));
+      fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
     });
-    expect(calls.filter((c) => c.name === "resolve").map((c) => c.args)).toEqual([
-      ["pay_ABC123", { reason: "refunded", refund_id: "rfnd_XYZ" }],
+    expect(sent()).toEqual([
+      ["pay_ABC123", body, null],
+      ["pay_ABC123", body, "grant-1"],
     ]);
     expect(names().filter((n) => n === "integrity")).toHaveLength(2);
   });
 
   it("with no clear answer reads again and never records twice", async () => {
-    answers.resolve = () => ({ ok: false, error: { kind: "timeout", error: "No answer" } });
+    answers.resolve = (_id, _body, grant) =>
+      grant
+        ? { ok: false, error: { kind: "timeout", error: "No answer" } }
+        : asks({ resolution: "duplicate", refund_id: null });
     render(<Operations ctx={ctx} />);
     fireEvent.click(screen.getByRole("button", { name: "Payments" }));
     await screen.findByText(/Captured without a donation/);
@@ -328,12 +382,46 @@ describe("operations", () => {
       fireEvent.submit(row.getByRole("button", { name: "Record…" }).closest("form")!);
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Confirm and send" }));
+      fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
     });
     expect(screen.getByText(/It may have gone through/)).toBeTruthy();
     expect(calls.filter((c) => c.name === "resolve").map((c) => c.args)).toEqual([
-      ["pay_ABC123", { reason: "duplicate" }],
+      ["pay_ABC123", { reason: "duplicate" }, null],
+      ["pay_ABC123", { reason: "duplicate" }, "grant-1"],
     ]);
+  });
+
+  it("says in the approval that an amount is not known, and never shows it as 0", async () => {
+    answers.integrity = () => integrity([capture({ amount_paise: null, currency: null })]);
+    answers.resolve = () =>
+      asks({ resolution: "not_charged", refund_id: null }, { amount_minor: null, currency: null });
+    render(<Operations ctx={ctx} />);
+    fireEvent.click(screen.getByRole("button", { name: "Payments" }));
+    const row = within((await screen.findByText("pay_ABC123")).closest("li")!);
+    expect(row.getByText(/amount not known/)).toBeTruthy();
+    expect(
+      row.getByText(
+        "razorpay account primary · order order_1 · donation none recorded · signed refunds so far: none recorded",
+      ),
+    ).toBeTruthy();
+    fireEvent.change(row.getByLabelText("What happened"), { target: { value: "not_charged" } });
+    await act(async () => {
+      fireEvent.submit(row.getByRole("button", { name: "Record…" }).closest("form")!);
+    });
+    const text = screen.getByText(/Record that the payment pay_ABC123/).textContent!;
+    expect(text).toContain("(amount not known, razorpay account primary, order order_1;");
+    expect(text).toContain("was never charged, with no refund id");
+    expect(text).not.toMatch(/\b0(\.00)?\b|null|NaN/);
+  });
+
+  it("knows the values it shows under the API's names, so the two can be compared", () => {
+    const shown = captureApproval(capture() as Parameters<typeof captureApproval>[0], {
+      reason: "duplicate",
+    });
+    const named = asks({ resolution: "duplicate", refund_id: null }) as unknown as {
+      error: { step_up: { params: object } };
+    };
+    expect(named.error.step_up.params).toEqual(shown); // every value, none left out
   });
 
   it("says a failed read could not be loaded and retries on request", async () => {
@@ -471,6 +559,7 @@ describe("operations review fixes", () => {
   });
 
   it("records a duplicate only as a duplicate with no refund id, leaving the list", async () => {
+    answers.resolve = () => asks({ resolution: "duplicate", refund_id: null });
     render(<Operations ctx={ctx} />);
     fireEvent.click(screen.getByRole("button", { name: "Payments" }));
     await screen.findByText(/Captured without a donation/);
@@ -481,7 +570,7 @@ describe("operations review fixes", () => {
     });
     expect(
       screen.getByText(
-        /Record the payment pay_ABC123 \(150.00 INR\) as a duplicate, with no refund id. It then leaves this list/,
+        /Record the payment pay_ABC123 \(150\.00 INR, .*\) as a duplicate, with no refund id. It then leaves this list/,
       ),
     ).toBeTruthy();
     expect(screen.queryByText(/needs no refund/)).toBeNull();

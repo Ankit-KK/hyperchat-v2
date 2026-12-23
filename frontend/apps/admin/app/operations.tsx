@@ -21,6 +21,7 @@ import {
   type SystemAlert,
 } from "../lib/admin";
 import { plain } from "../lib/text";
+import { amountText, captureApproval, refundedText } from "../lib/refunds";
 import { Retry, when } from "./applications";
 import { Ledger } from "./ledger";
 import { Pager, useList } from "./paging";
@@ -29,7 +30,7 @@ import { useGuard } from "./approval";
 
 /**
  * Operations and payments (phase 5f): donations, jobs, alerts, payment health and integrity are read only. The one
- * change is recording how a captured payment without a donation was settled; it is always asked first and only
+ * change is recording how a captured payment without a donation was settled; it always takes the passkey and only
  * records (the refund itself is made by hand in the Razorpay dashboard: the API never refunds). Confirming a queued
  * refund is the Refunds view (the queue list, B5/0089). Donor names and messages appear on screen only, never
  * in a URL, a log or browser storage; stored media addresses are private and never loaded.
@@ -527,10 +528,10 @@ function Payments({ ctx }: { ctx: Ctx }) {
     setBusy(true);
     setNote(null);
     const r = await guard(
-      { action: "payments.capture.resolve", target: `payment:${c.payment_id}` },
-      body,
-      () => ops.resolve(c.payment_id, body),
-      { passkey: false, who: `${c.payment_id} (${money(c.amount_paise, c.currency)})` },
+      { action: "payment.capture.resolve", target: `payment:${c.payment_id}` },
+      captureApproval(c, body),
+      (g) => ops.resolve(c.payment_id, body, g),
+      { always: true },
     );
     setBusy(false);
     const o = outcomeOf(r);
@@ -604,8 +605,8 @@ function Payments({ ctx }: { ctx: Ctx }) {
             </h3>
             <p className="text-muted-foreground">
               Money Razorpay captured for an order HyperChat has no donation for. Refund it by hand in the
-              Razorpay dashboard, then record it here; recording never refunds anything. Duplicate captures
-              waiting for a refund are in the Refunds view.
+              Razorpay dashboard, then record it here with your passkey; recording never refunds anything.
+              Duplicate captures waiting for a refund are in the Refunds view.
             </p>
             <ul className="space-y-3">
               {data.captured_without_donation.map((c) => (
@@ -641,8 +642,13 @@ function CaptureRow({
   return (
     <li className="space-y-2 rounded-md border border-border p-3">
       <p>
-        <span className="font-mono text-xs">{c.payment_id}</span> · {money(c.amount_paise, c.currency)} ·{" "}
-        {c.account} · {c.code} · {when(c.created_at)}
+        <span className="font-mono text-xs">{c.payment_id}</span> · {amountText(c.amount_paise, c.currency)} ·{" "}
+        {c.code} · {when(c.created_at)}
+      </p>
+      <p className="text-muted-foreground">
+        {c.provider} account {c.account ?? "not known"} · order {c.order_id ?? "not known"} · donation{" "}
+        {c.imported_donation_id ?? "none recorded"} · signed refunds so far:{" "}
+        {refundedText(c.refunded_paise, c.currency)}
       </p>
       {stripe ? (
         <p className="text-muted-foreground">A Stripe payment cannot be recorded here.</p>

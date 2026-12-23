@@ -18,8 +18,8 @@ import pytest
 
 from app.payments.service import GATEWAY_UNAVAILABLE
 from app.payments.stripe import SessionState, StaticCountry, StripeError
-from tests.integration import DOMAIN, ORIGIN, db, fixture_db, make_streamer, make_user, requires_db, signed_in
-from tests.payments.test_payments_db import client, rz_env, webhook  # noqa: F401 (fixtures)
+from tests.integration import DOMAIN, ORIGIN, db, fixture_db, make_streamer, requires_db, signed_in
+from tests.payments.test_payments_db import approved, client, rz_env, webhook  # noqa: F401 (fixtures)
 from tests.payments.test_stripe_db import W, FakeStripe, event, header, post, stripe  # noqa: F401 (fixture)
 
 pytestmark = requires_db
@@ -187,7 +187,7 @@ def test_no_finality_while_stripe_says_paid_or_the_payment_intent_can_still_comp
     assert r.status_code == 409 and row(out["order_id"])["attempt_finality"] is None
 
 
-def test_a_capture_of_a_closed_attempt_after_a_sibling_paid_is_recorded_alerted_queued_and_never_credited(both):
+def test_a_capture_of_a_closed_attempt_after_a_sibling_paid_is_recorded_alerted_queued_and_never_credited(passkeys, both):
     out = pay(both, "authtest-at-dup", "stripe")
     expire_signed(both, out)
     new = attempt(both, out, "razorpay").json()
@@ -234,12 +234,11 @@ def confirm_refund(app, pid: str) -> None:
     assert app.get(Q, headers=plain).status_code == 403  # B5: the list is admin-only, like the confirm route
     admin = signed_in(app, "boss-rq" + secrets.token_hex(3) + DOMAIN, role="admin")
     assert app.post(f"{Q}/{pid}/confirm", json=body).status_code == 403  # no CSRF token
-    assert app.post(f"{Q}/{pid}/confirm", json={**body, "reference": "bad ref"}, headers=admin).status_code == 400
     assert app.post(f"{Q}/pi_TESTnever1/confirm", json=body, headers=admin).status_code == 404
     assert app.post(f"{Q}/cs_test_x/confirm", json=body, headers=admin).status_code == 404
     assert queue(pid)[0] == "queued"
     assert listed(app, admin, pid) == ("open", "queued", None)
-    r = app.post(f"{Q}/{pid}/confirm", json=body, headers=admin)
+    r = app.post(f"{Q}/{pid}/confirm", json=body, headers=approved(app, admin, f"{Q}/{pid}/confirm", body))
     assert r.status_code == 200, r.text
     who = r.json()["confirmed_by"]
     assert queue(pid) == ("operator_confirmed", who, body["reference"], body["reason"], True)
@@ -270,17 +269,10 @@ def test_refund_confirmations_are_written_only_by_the_definer_for_an_active_admi
                     f"DELETE FROM {rel}", f"TRUNCATE {rel}"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(sql)
-    creator = make_user("rq-creator" + secrets.token_hex(3) + DOMAIN)
-    retired = make_user("rq-retired" + secrets.token_hex(3) + DOMAIN, role="admin", is_active=False)
-    admin = make_user("rq-admin" + secrets.token_hex(3) + DOMAIN, role="admin")
-    with db() as conn:  # the definer re-checks the actor whatever the route did, and finds only a queued row
-        for actor, pid, ref, want in ((creator, "pi_TESTrq1", "re_TEST1", "not_authorized"),
-                                      (retired, "pi_TESTrq1", "re_TEST1", "not_authorized"),
-                                      (admin, "cs_test_rq1", "re_TEST1", "bad_request"),
-                                      (admin, "pi_TESTrq1", "re_TEST1", "not_found")):
-            got = conn.execute("SELECT o_result FROM public.payment_refund_confirm(%s, %s, %s, %s)",
-                               (pid, "reason", ref, actor)).fetchone()[0]
-            assert got == want, (actor, pid)
+    with db() as conn:  # who may confirm comes from the passkey approval: test_refund_capture_passkeys_db.py (0134)
+        for pid, want in (("cs_test_rq1", "bad_request"), ("pi_TESTrq1", "not_found")):
+            assert conn.execute("SELECT o_result FROM public.payment_refund_confirm(%s, 'reason', 're_TEST1')",
+                                (pid,)).fetchone()[0] == want
 
 
 

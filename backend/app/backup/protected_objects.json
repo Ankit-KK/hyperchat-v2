@@ -1541,6 +1541,12 @@
     "hyperchat_app"
    ]
   },
+  "public.payment_capture_resolve(text,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.payment_evidence_fp(uuid)": {
    "from": "0001",
    "roles": []
@@ -1631,6 +1637,12 @@
    "from": "0001",
    "roles": [
     "hyperchat_payrecovery"
+   ]
+  },
+  "public.payment_refund_confirm(text,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
    ]
   },
   "public.payment_refund_confirm(text,text,text,uuid)": {
@@ -7189,5 +7201,5 @@
    }
   }
  },
- "through": "0123"
+ "through": "0134"
 }

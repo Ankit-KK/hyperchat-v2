@@ -426,13 +426,24 @@ def post_signed(client, raw: bytes, event_id: str):
                                                                              raw), "x-razorpay-event-id": event_id})
 
 
+def approved(app, headers: dict, path: str, body: dict) -> dict:
+    """Q-111 (0134): `headers` plus a passkey approval of exactly what the route asks for."""
+    from tests.stepup.test_mfa_api import ceremony, enroll  # it imports the fixtures of this layer
+    asked = app.post(path, json=body, headers=headers)
+    assert (asked.status_code, asked.json()["reason"]) == (403, "step_up_required"), asked.text
+    need = asked.json()["step_up"]
+    auth = enroll(app, app, headers, app.get("/api/v1/auth/session").json()["user"]["email"])
+    return {**headers, "x-step-up-grant": ceremony(app, headers, auth, need["action"], need["target"],
+                                                   need["params"])["grant_id"]}
+
+
 def refund_queue(payment_id: str) -> tuple:
     with db("hyperchat_readonly") as conn:
         return conn.execute("SELECT state, resolved_reason, resolved_by, resolved_refund_id FROM "
                             "public.payment_refund_queue WHERE payment_id = %s", (payment_id,)).fetchone()
 
 
-def test_money_captured_with_no_v2_donation_is_recorded_alerted_once_and_resolved_by_an_admin(client):
+def test_money_captured_with_no_v2_donation_is_recorded_alerted_once_and_resolved_by_an_admin(passkeys, client):
     """A late-approved legacy payment (auto-capture, same Razorpay account) arrives for an order V2 has no donation
     for: recorded as unknown_order with its ids, never applied, ONE critical refund alert (deduplicated by payment id
     across payment.authorized, payment.captured and redeliveries under new event ids). Admins see it in the
@@ -468,7 +479,8 @@ def test_money_captured_with_no_v2_donation_is_recorded_alerted_once_and_resolve
     assert client.post(f"{A}/{pid}/resolve", json={"reason": "refunded", "refund_id": "rfnd_TESTcwd1"}).status_code \
         == 403  # no CSRF token
     assert refund_queue(pid)[0] == "queued"
-    r = client.post(f"{A}/{pid}/resolve", json={"reason": "refunded", "refund_id": "rfnd_TESTcwd1"}, headers=headers)
+    body = {"reason": "refunded", "refund_id": "rfnd_TESTcwd1"}
+    r = client.post(f"{A}/{pid}/resolve", json=body, headers=approved(client, headers, f"{A}/{pid}/resolve", body))
     assert r.status_code == 200 and (r.json()["reason"], r.json()["refund_id"]) == ("refunded", "rfnd_TESTcwd1")
     assert pid not in {c["payment_id"] for c in client.get(A).json()["captured_without_donation"]}
     # 0076 (W1): the refund queue reads the older route's resolution and refuses a second, conflicting confirmation

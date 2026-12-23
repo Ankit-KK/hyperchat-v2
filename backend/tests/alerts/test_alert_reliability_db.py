@@ -3,7 +3,6 @@
 import asyncio
 import re
 import secrets
-import uuid
 
 import psycopg
 import pytest
@@ -337,7 +336,10 @@ def test_resolving_the_payment_case_does_not_resolve_the_delivery(app, alerts_cl
     signed_in(app, "boss107" + DOMAIN, role="admin")
     (aid,) = add(delivery_state="needs_manual_resolution")
     payment = alert(aid)[3]["payment_id"]
-    assert run(Alerts(factory()).resolve_capture(payment, reason="refunded", refund_id="rfnd_RA107", actor_user_id=str(uuid.uuid4())))
+    with fixture_db() as conn:  # the row payment_capture_resolve writes (0134)
+        conn.execute("INSERT INTO public.system_alerts (source, severity, message, context) VALUES ('payments', 'info', "
+                     "'refunded', jsonb_build_object('kind', 'captured_without_donation_resolved', 'payment_id', %s::text))",
+                     (payment,))
     assert run(Alerts(factory()).open_captures()) == []
     assert delivery(app, aid)["status"] == "manual_resolution_required"
 

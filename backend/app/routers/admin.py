@@ -11,7 +11,6 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 
 from app.admin.service import AdminService
-from app.alerts import Alerts
 from app.auth.dependencies import CurrentUser, client_ip, require_admin
 from app.auth.service import AuthError
 from app.payments.accounts import health_report
@@ -20,7 +19,7 @@ from app.payments.razorpay import PAYMENT_ID
 from app.payments.stripe import PAYMENT_INTENT
 from app.security.audit import security_event
 from app.stepup.actions import StepUp, step_up, uid
-from app.stepup.grants import StepUpRequired
+from app.stepup.grants import Grant, StepUpRequired
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -151,28 +150,55 @@ class CaptureResolution(BaseModel):
     refund_id: StrictStr | None = Field(None, pattern=r"^rfnd_[A-Za-z0-9]{1,40}$")
 
 
+def _approval(stepup: StepUp, payment_id: str, case: dict, outcome: dict) -> Grant:
+    """The passkey grant for exactly this case and outcome (Q-111), required in draft enforcement too."""
+    target, params = f"payment:{payment_id}", {**case, **outcome}
+    grant = stepup.bind(target, params)
+    if grant is None:
+        raise StepUpRequired(stepup.action, target, params)
+    return grant
+
+
+_RESOLVE_ERRORS = {"not_authorized": (403, "Not allowed"), "bad_request": (400, "Invalid resolution"),
+                   "not_found": (404, "No open captured-without-donation payment with this id"),
+                   "already_confirmed": (409, "The refund of this payment is already confirmed"),
+                   "rate_limited": (429, "Too many resolutions in the last hour")}
+
+
 @router.post("/payments/captured-without-donation/{payment_id}/resolve")
 async def resolve_captured_without_donation(payment_id: str, body: CaptureResolution, request: Request,
-                                            current: CurrentUser = Depends(require_admin)) -> dict:
-    """Mark a captured-without-donation payment resolved (admin + CSRF), audited as an append-only alert row with the
-    admin's id and reason. The refund itself is MANUAL in the Razorpay dashboard: this records it, never refunds.
-    'refunded' needs the Razorpay refund id."""
+                                            current: CurrentUser = Depends(require_admin),
+                                            stepup: StepUp = Depends(step_up("payment.capture.resolve"))) -> dict:
+    """Mark a captured-without-donation payment resolved (admin + CSRF + passkey), audited as an append-only alert row
+    with the admin's id and reason. The refund itself is MANUAL in the Razorpay dashboard: this records it, never
+    refunds. 'refunded' needs the Razorpay refund id. Step-up payment.capture.resolve on payment:{id}, always required;
+    the 403 answer names the exact parameters. A payment whose refund is confirmed is refused (409)."""
     admin_service(request)  # 503 without a database
     if not PAYMENT_ID.match(payment_id):
         raise AuthError(404, "Not found", "not_found")
     if (body.reason == "refunded") != (body.refund_id is not None):
         raise AuthError(400, "A refund id is required exactly when the reason is 'refunded'", "invalid_resolution")
-    done = await Alerts(request.app.state.db.connection).resolve_capture(
-        payment_id, reason=body.reason, refund_id=body.refund_id, actor_user_id=current.user.id)
-    if done is None:
-        raise AuthError(404, "No open captured-without-donation payment with this id", "not_found")
+    store = AttemptStore(request.app.state.db.connection)
+    found, code = await store.refund_case(payment_id), None
+    if found is None or found[1]["resolved_at"] is not None:
+        code = "not_found"
+    elif found[1]["operator_confirmed_at"] is not None:
+        code = "already_confirmed"
+    if code is None:
+        grant = _approval(stepup, payment_id, found[0], {"resolution": body.reason, "refund_id": body.refund_id})
+        row = await store.resolve_capture(payment_id, resolution=body.reason, refund_id=body.refund_id, grant=grant)
+        code = row["result"]
+    if code != "resolved":
+        raise AuthError(*_RESOLVE_ERRORS[code], code)
     security_event("admin_capture_resolved", user_id=current.user.id, payment_id=payment_id, reason=body.reason)
-    return done
+    return {"payment_id": payment_id, "reason": body.reason, "refund_id": body.refund_id, "resolution_id": row["id"],
+            "resolved_at": row["at"]}
 
 
 class RefundConfirmation(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    reason: StrictStr = Field(min_length=1, max_length=500)
+    # one line: a passkey approval signs it, and the signed form refuses control characters
+    reason: StrictStr = Field(min_length=1, max_length=500, pattern=r"^[^\x00-\x1f]+$")
     # Razorpay: the rfnd_ id; Stripe (P-5): a re_ id or the partner's reference (the database checks it per provider)
     reference: StrictStr = Field(min_length=1, max_length=120)
 
@@ -185,21 +211,34 @@ _REFUND_ERRORS = {"not_authorized": (403, "Not allowed"), "bad_request": (400, "
 
 @router.post("/payments/refund-queue/{payment_id}/confirm")
 async def confirm_queued_refund(payment_id: str, body: RefundConfirmation, request: Request,
-                                current: CurrentUser = Depends(require_admin)) -> dict:
+                                current: CurrentUser = Depends(require_admin),
+                                stepup: StepUp = Depends(step_up("payment.refund.confirm"))) -> dict:
     """OD-A3 (a): an operator confirms a queued refund (a duplicate capture on a paid donation intent) was made
-    (Razorpay) or asked of the partner (Stripe, P-5). Admin + CSRF; one append-only row recording who, when, why and
-    the reference. Moves the payment to operator_confirmed only: 'refunded' needs signed refund evidence. Never refunds."""
+    (Razorpay) or asked of the partner (Stripe, P-5). Admin + CSRF + passkey; one append-only row recording who, when,
+    why and the reference. Moves the payment to operator_confirmed only: 'refunded' needs signed refund evidence. Never
+    refunds. Step-up payment.refund.confirm on payment:{id}, always required; the 403 answer names the exact
+    parameters."""
     admin_service(request)  # 503 without a database
     if not (PAYMENT_ID.match(payment_id) or PAYMENT_INTENT.match(payment_id)):
         raise AuthError(404, "Not found", "not_found")
-    row = await AttemptStore(request.app.state.db.connection).confirm_refund(
-        payment_id, reason=body.reason.strip(), reference=body.reference, actor_user_id=current.user.id)
-    if row["result"] != "confirmed":
-        status, message = _REFUND_ERRORS.get(row["result"], (409, "Not confirmed"))
-        raise AuthError(status, message, row["result"])
+    reason = body.reason.strip()
+    if not reason:
+        raise AuthError(400, "Invalid confirmation", "bad_request")
+    store = AttemptStore(request.app.state.db.connection)
+    found, code = await store.refund_case(payment_id), None
+    if found is None:
+        code = "not_found"
+    elif found[1]["state"] != "queued":
+        code = "not_queued"
+    if code is None:
+        grant = _approval(stepup, payment_id, found[0], {"reason": reason, "reference": body.reference})
+        row = await store.confirm_refund(payment_id, reason=reason, reference=body.reference, grant=grant)
+        code = row["result"]
+    if code != "confirmed":
+        raise AuthError(*_REFUND_ERRORS[code], code)
     security_event("admin_refund_confirmed", user_id=current.user.id, payment_id=payment_id)
-    return {"payment_id": payment_id, "state": "operator_confirmed", "confirmation_id": row["confirmation_id"],
-            "confirmed_at": row["confirmed_at"], "confirmed_by": current.user.id, "reference": body.reference}
+    return {"payment_id": payment_id, "state": "operator_confirmed", "confirmation_id": row["id"],
+            "confirmed_at": row["at"], "confirmed_by": row["actor"], "reference": body.reference}
 
 
 @router.post("/creators", status_code=201)

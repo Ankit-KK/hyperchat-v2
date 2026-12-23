@@ -5,15 +5,21 @@ import { Button } from "@hyperchat/ui";
 import { useCallback, useRef, useState } from "react";
 import { major, type Ctx } from "../lib/admin";
 import { adminApi } from "../lib/api";
+import { amountText, refundedText } from "../lib/refunds";
 import { withStepUp, type Expected } from "../lib/stepup";
 
 /**
  * What an approval does, in plain words, from the exact values the passkey will sign (never from the form). `who`
  * names the creator or account the caller is acting on, for the words only (the values stay the API's).
  */
-export function describe({ action, params }: StepUpAction, who = "this creator"): string {
+export function describe({ action, target, params }: StepUpAction, who = "this creator"): string {
   const p = params as Record<string, unknown>;
   const s = (key: string) => String(p[key] ?? "");
+  /** A captured payment as the API holds it (0134): null is "not known"; 0 refunded means no signed refund. */
+  const payment = () => {
+    const known = (key: string) => (p[key] == null ? "not known" : s(key));
+    return `${target.replace(/^payment:/, "")} (${amountText(p.amount_minor, p.currency)}, ${known("provider")} account ${known("account")}, order ${known("order_id")}; signed refunds so far: ${refundedText(p.refunded_minor, p.currency)})`;
+  };
   switch (action) {
     case "creator.create":
       return `Create the creator "${s("name")}" at /${s("slug")}, paid into the "${s("razorpay_account")}" payment account. It starts pending: not live and with no owner until someone activates it.`;
@@ -60,13 +66,13 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Ask the verification provider again for ${who}'s newest result. It never approves anyone; it can record a decline or an expiry, which stops new donations to their creators and can hold their payouts.`;
     case "kyc.payout_hold.clear":
       return `Release the payout hold of ${who}: payouts held because they verified without a PAN card are no longer held, and the hold is not opened again for the same verification. Donations and the public page are not affected.`;
-    case "payments.capture.resolve": {
+    case "payment.capture.resolve": {
       const how: Record<string, string> = {
-        refunded: `Record that the payment ${who} was refunded by hand in the Razorpay dashboard (refund ${s("refund_id")}).`,
-        not_charged: `Record that the payment ${who} was never charged, with no refund id.`,
-        duplicate: `Record the payment ${who} as a duplicate, with no refund id.`,
+        refunded: `Record that the payment ${payment()} was refunded by hand in the Razorpay dashboard (refund ${s("refund_id")}).`,
+        not_charged: `Record that the payment ${payment()} was never charged, with no refund id.`,
+        duplicate: `Record the payment ${payment()} as a duplicate, with no refund id.`,
       };
-      return `${how[s("reason")] ?? `Record the payment ${who} as ${s("reason")}.`} It then leaves this list. This only records it: it never refunds anything and moves no money. Make any refund in the Razorpay dashboard first.`;
+      return `${how[s("resolution")] ?? `Record the payment ${payment()} as "${s("resolution")}".`} It then leaves this list. This only records it: it never refunds anything and moves no money. Make any refund in the Razorpay dashboard first.`;
     }
     // Partners and agencies (0062-0074): no action here pays an agency or moves money.
     case "partner_key.create":
@@ -132,8 +138,8 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
         : `Record that the identity and payment details of ${who} are verified (masked details only). It lets its invoices be approved and, once agency payments are switched on, paid. It pays nothing.`;
     case "agency.affiliation.activate":
       return `Activate the partnership ${who}: it becomes effective from now. No commission is earned for anything before now and no money moves. It is refused while the identity check against existing creators is unavailable or finds a match.`;
-    case "payments.refund.confirm":
-      return `Record that the refund of the duplicate payment ${who} was made (Razorpay) or asked of the partner (Stripe), reference ${s("reference")}: "${s("reason")}". The payment then reads "confirmed", not "refunded": a refund counts only with the provider's signed evidence. This only records it: it never refunds anything and moves no money.`;
+    case "payment.refund.confirm":
+      return `Record that the refund of the duplicate payment ${payment()} was ${p.provider === "stripe" ? "asked of the partner" : "made in the provider's dashboard"}, reference ${s("reference")}: "${s("reason")}". The payment then reads "confirmed", not "refunded": a refund counts only with the provider's signed evidence. It cannot be taken back here. This only records it: it never refunds anything and moves no money.`;
     case "creator.soundboard":
       return p.enabled === true
         ? `Allow ${who} to use the Custom Soundboard. Its owner still has to accept the Custom Soundboard terms.`

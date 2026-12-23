@@ -891,7 +891,8 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # readonly SELECT on the refund confirmations and their admin definer for app; the migration's
                 # self-check pins them exactly
                 "donation_intents", "payment_attempt_mark_final(text,jsonb)", "donation_intents_purge_ip(boolean)",
-                "payment_refund_confirmations", "payment_refund_confirm(text,text,text,uuid)",
+                "payment_refund_confirmations", "payment_refund_confirm(text,text,text)",
+                "payment_capture_resolve(text,text,text)",  # 0134
                 # 0077 (invoice scan, D2): app and readonly SELECT on the scan records, the scanner role's EXECUTE on
                 # its two definers; the migration's self-check pins them exactly
                 "agency_invoice_document_scans", "agency_invoice_scan_next()",
@@ -9294,6 +9295,55 @@ def test_0123_round_trip_restores_every_body_and_check_and_refuses_while_held_fu
             conn.execute("DELETE FROM public.ledger_held_moves")
         command.downgrade(cfg, base)
         assert _held_funds_0123() == before
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0134: passkeys for refund confirmations and captured-payment resolutions ──
+def _refund_capture_0134() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT oid::regprocedure::text, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, "
+                             "prosecdef FROM pg_proc WHERE proname IN ('payment_refund_confirm', 'payment_capture_resolve', "
+                             "'system_alert_record') ORDER BY 1").fetchall(),
+                conn.execute("SELECT md5(pg_get_viewdef(oid)), pg_get_userbyid(relowner), relacl::text FROM pg_class WHERE "
+                             "oid = 'public.payment_refund_queue'::regclass").fetchone(),
+                conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_name = "
+                             "'payment_refund_confirmations' AND column_name = 'grant_id'").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%payment.refund.confirm%payment.capture.resolve%' FROM "
+                             "pg_constraint WHERE conname = 'stepup_challenges_action_check'").fetchone()[0])
+
+
+def test_0134_round_trip_restores_both_writers_and_refuses_while_an_approved_record_exists(monkeypatch):
+    """Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0134").down_revision
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, base)
+        before = _refund_capture_0134()
+        assert [f[0] for f in before[0]] == ["payment_refund_confirm(text,text,text,uuid)",
+                                             "system_alert_record(text,text,text,jsonb)"] and before[2:] == (0, False)
+        command.upgrade(cfg, "0134")
+        after = _refund_capture_0134()
+        assert [f[0] for f in after[0]] == ["payment_capture_resolve(text,text,text)", "payment_refund_confirm(text,text,text)",
+                                            "system_alert_record(text,text,text,jsonb)"] and after[2:] == (1, True)
+        assert after[1][1:] == before[1][1:]  # the view keeps its owner and grants
+        with _owner() as conn:
+            alert = conn.execute(
+                "INSERT INTO public.system_alerts (source, severity, message, context) VALUES ('payments', 'info', 'duplicate', "
+                "'{\"kind\": \"captured_without_donation_resolved\", \"payment_id\": \"pay_MIG0134\", \"grant_id\": \"x\"}') "
+                "RETURNING id").fetchone()[0]
+        try:
+            with pytest.raises(Exception, match="downgrade of 0134 stopped"):
+                command.downgrade(cfg, base)
+            assert _refund_capture_0134() == after
+        finally:
+            with _owner() as conn:
+                conn.execute("DELETE FROM public.system_alerts WHERE id = %s", (alert,))
+        command.downgrade(cfg, base)
+        assert _refund_capture_0134() == before
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD

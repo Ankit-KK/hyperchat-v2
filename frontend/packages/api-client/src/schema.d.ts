@@ -1643,7 +1643,9 @@ export interface paths {
          * Captured Without Donation
          * @description Money Razorpay captured (or authorized) on an order with no V2 donation (an unknown order, or an imported
          *     legacy order, never applied), not yet marked resolved, oldest first. Each must be refunded by hand in the Razorpay
-         *     dashboard, then resolved with POST .../{payment_id}/resolve.
+         *     dashboard, then resolved with POST .../{payment_id}/resolve. Each row carries every value of the case that approval
+         *     binds: account, id (alert_id), amount_paise (amount_minor), currency, imported_donation_id (donation_id), order_id,
+         *     provider, refunded_paise (refunded_minor; 0: no signed refund on record).
          */
         get: operations["captured_without_donation_api_v1_admin_payments_captured_without_donation_get"];
         put?: never;
@@ -1665,9 +1667,10 @@ export interface paths {
         put?: never;
         /**
          * Resolve Captured Without Donation
-         * @description Mark a captured-without-donation payment resolved (admin + CSRF), audited as an append-only alert row with the
-         *     admin's id and reason. The refund itself is MANUAL in the Razorpay dashboard: this records it, never refunds.
-         *     'refunded' needs the Razorpay refund id.
+         * @description Mark a captured-without-donation payment resolved (admin + CSRF + passkey), audited as an append-only alert row
+         *     with the admin's id and reason. The refund itself is MANUAL in the Razorpay dashboard: this records it, never
+         *     refunds. 'refunded' needs the Razorpay refund id. Step-up payment.capture.resolve on payment:{id}, always required;
+         *     the 403 answer names the exact parameters. A payment whose refund is confirmed is refused (409).
          */
         post: operations["resolve_captured_without_donation_api_v1_admin_payments_captured_without_donation__payment_id__resolve_post"];
         delete?: never;
@@ -1752,8 +1755,10 @@ export interface paths {
         /**
          * Confirm Queued Refund
          * @description OD-A3 (a): an operator confirms a queued refund (a duplicate capture on a paid donation intent) was made
-         *     (Razorpay) or asked of the partner (Stripe, P-5). Admin + CSRF; one append-only row recording who, when, why and
-         *     the reference. Moves the payment to operator_confirmed only: 'refunded' needs signed refund evidence. Never refunds.
+         *     (Razorpay) or asked of the partner (Stripe, P-5). Admin + CSRF + passkey; one append-only row recording who, when,
+         *     why and the reference. Moves the payment to operator_confirmed only: 'refunded' needs signed refund evidence. Never
+         *     refunds. Step-up payment.refund.confirm on payment:{id}, always required; the 403 answer names the exact
+         *     parameters.
          */
         post: operations["confirm_queued_refund_api_v1_admin_payments_refund_queue__payment_id__confirm_post"];
         delete?: never;
