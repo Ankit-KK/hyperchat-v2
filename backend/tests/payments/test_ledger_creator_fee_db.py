@@ -283,12 +283,22 @@ def _module():
     return module
 
 
+_shipped: list[str] = []  # the texts of this tree's head, while 0102 is undone: a later migration may have changed them
+
+
 def _run(step: str) -> None:
-    """The migration's own upgrade() or downgrade(), as the owner, in one transaction."""
+    """The migration's own upgrade() or downgrade(), as the owner, in one transaction. The upgrade also puts back what
+    the head had, or every later test in this database would run on 0102's own texts."""
     module = _module()
     with fixture_db() as conn, conn.transaction():
+        if step == "downgrade":
+            _shipped[:] = [conn.execute("SELECT pg_get_functiondef(%s::regprocedure)", (f,)).fetchone()[0]
+                           for f in (module.RATE_SET, module.HISTORY)]
         module.op = SimpleNamespace(execute=lambda sql: conn.execute(sql))
         getattr(module, step)()
+        if step == "upgrade":
+            for text in _shipped:
+                conn.execute(text)
 
 
 def test_rates_entries_and_figures_from_before_the_migration_are_equal_after_it():
