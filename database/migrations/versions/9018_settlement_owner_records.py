@@ -163,14 +163,24 @@ TABLES_SQL = f"""
     )
 """
 
-# The one place that decides whose passkey counts. The caller has made every check that needs no grant, and rolls back
-# on any result but 'ok': the grant stays unspent.
+def _isolation_guard(name: str) -> str:
+    """The first statement: at a stricter level an old view would hide a sign-out, or rows committed before a lock."""
+    return f"""        IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
+            RAISE EXCEPTION '{name} needs READ COMMITTED' USING ERRCODE = 'invalid_transaction_state';
+        END IF;
+"""
+
+
+# The one place that decides whose passkey counts. The caller has made every check that needs no grant, taken its locks
+# and written nothing, and rolls back on any result but 'ok': the grant stays unspent. The passkey's own session must be
+# live now (another one is no substitute), and both rows stay locked until the transaction ends.
 OWNER_GRANT_SQL = f"""
     CREATE FUNCTION public.ledger_settlement_owner_grant(p_action text, p_target text, p_params jsonb, p_anchor text,
                                                          OUT o_result text, OUT o_grant uuid, OUT o_actor uuid)
     LANGUAGE plpgsql {SEC} AS $$
-    DECLARE v_owner uuid := ({_BATCHES.POLICY_NOW});
+    DECLARE v_owner uuid := ({_BATCHES.POLICY_NOW}); v_session uuid;
     BEGIN
+{_isolation_guard("ledger_settlement_owner_grant")}\
         IF v_owner IS NULL THEN
             o_result := 'owner_unset'; RETURN;
         ELSIF NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = v_owner AND u.is_active AND u.role = 'admin') THEN
@@ -180,8 +190,18 @@ OWNER_GRANT_SQL = f"""
         IF o_grant IS NULL THEN  -- required whatever stepup_enforcement says (0082's rule)
             o_result := 'step_up_required'; RETURN;
         END IF;
-        SELECT g.user_id INTO o_actor FROM public.stepup_grants g WHERE g.id = o_grant;
-        o_result := CASE WHEN o_actor = v_owner THEN 'ok' ELSE 'not_owner' END;
+        SELECT g.user_id, g.session_id INTO o_actor, v_session FROM public.stepup_grants g WHERE g.id = o_grant;
+        IF o_actor IS DISTINCT FROM v_owner THEN
+            o_result := 'not_owner'; RETURN;
+        END IF;
+        PERFORM 1 FROM public.users u WHERE u.id = o_actor FOR SHARE;
+        PERFORM 1 FROM public.sessions live WHERE live.id = v_session FOR SHARE;
+        -- a new statement: it reads what was committed before the locks were granted
+        o_result := CASE WHEN EXISTS (
+            SELECT 1 FROM public.users u JOIN public.sessions live ON live.user_id = u.id
+            WHERE u.id = o_actor AND live.id = v_session AND u.role = 'admin' AND u.is_active AND live.revoked_at IS NULL
+              AND live.idle_expires_at > clock_timestamp() AND live.absolute_expires_at > clock_timestamp())
+            THEN 'ok' ELSE 'not_authorized' END;
     END $$
 """
 
@@ -544,10 +564,12 @@ TRANSFER_PREVIEW_SQL = f"""
     LANGUAGE plpgsql STABLE {_RECORDS.DEFINER} AS $$
     DECLARE v_result text;
     BEGIN
+{_isolation_guard("ledger_settlement_transfer_preview")}\
         -- signed in, as in 0122, 0135 and 0137; it does not show that this administrator asked
         IF NOT EXISTS (SELECT 1 FROM public.users u JOIN public.sessions live ON live.user_id = u.id
                        WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active AND live.revoked_at IS NULL
-                         AND live.idle_expires_at > now() AND live.absolute_expires_at > now()) THEN
+                         AND live.idle_expires_at > clock_timestamp()
+                         AND live.absolute_expires_at > clock_timestamp()) THEN
             RETURN jsonb_build_object('result', 'not_authorized');
         END IF;
         v_result := public.ledger_settlement_transfer_check(p_transfer);

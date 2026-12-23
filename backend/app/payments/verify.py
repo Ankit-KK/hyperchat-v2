@@ -2914,7 +2914,8 @@ HEAD_DELTAS = {
         "settlement evidence is the recorded owner's, with a passkey (item 8.5, Q-11, owner 2026-12-16): shadow "
         "evidence only, no ledger entry, payout figure or payment object changes. ledger_settlement_receipt_record is "
         "now a hyperchat_app definer with a documents argument; it and the file import take the recorded owner's "
-        "step-up grant through ledger_settlement_owner_grant (owner-only). The record of an international transfer "
+        "step-up grant through ledger_settlement_owner_grant (owner-only), which holds the grant's own live session until "
+        "the transaction ends and needs READ COMMITTED. The record of an international transfer "
         "(gate P-14) is closed: ledger_settlement_transfers has a CHECK (false) and every other transfer table needs a "
         "row of it; the app gets its preview, record and list. The six new tables are append-only and owner-owned "
         "(hyperchat_readonly SELECT; the verifier reads none of their rows). ledger_settlement_owner_guard refuses a "
@@ -2942,10 +2943,10 @@ HEAD_DELTAS = {
               "ledger_settlement_preview": "0b138070526c97a4c4dcc47012dc5e36",
               "ledger_settlement_receipt_record": "249d87480aa343dc177355abe7cfb294",
               "ledger_settlement_receipts_list": "1821b8864e594e8f1fe144777f8d3337",
-              "ledger_settlement_owner_grant": "cacb8873ea9c899cf79b405adaa7f8aa",
+              "ledger_settlement_owner_grant": "de35111d773580188bc6e66d3fc6abd2",
               "ledger_settlement_owner_guard": "c315e197975c24dbcabdd6f7df51227d",
               "ledger_settlement_transfer_check": "267d8c99e3a01ebfc1d05404e95f28f5",
-              "ledger_settlement_transfer_preview": "c8190740e3acb0da36b3b69b3fc5c263",
+              "ledger_settlement_transfer_preview": "c55f833f9af913a1a8b82cbc0c7340a0",
               "ledger_settlement_transfer_record": "846f35b38672502d905e65af4aae5f86",
               "ledger_settlement_transfers_list": "21445f5c93db25a92d9cb0ac7a2383ed"},
         triggers={**{(t, f"{t}_{suffix}"): spec for t in _OWNER_RECORD_TABLES for suffix, spec in (

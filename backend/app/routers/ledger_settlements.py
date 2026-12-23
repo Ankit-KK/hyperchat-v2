@@ -64,7 +64,7 @@ _REFUSALS = {
     "duplicate_line": (422, "The file lists the same settlement line twice; nothing was recorded"),
     "utr_conflict": (422, "The file gives one settlement two different UTRs; nothing was recorded"),
     "conflict": (409, "A line disagrees with the same line already recorded; nothing was recorded"),
-    "not_authorized": (403, "Only an active administrator can check settlement evidence"),
+    "not_authorized": (403, "Only an administrator who is signed in can check or record settlement evidence"),
     "owner_unset": (409, "No owner account is recorded yet: only the recorded owner can record settlement evidence"),
     "owner_inactive": (409, "The recorded owner account is not an active administrator"),
     "not_owner": (403, "Only the recorded owner account can record settlement evidence"),

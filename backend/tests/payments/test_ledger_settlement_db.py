@@ -9,6 +9,8 @@ each test; the donations are owner fixtures posted by the real ledger posters.""
 
 import hashlib
 import secrets
+import threading
+import time
 from datetime import UTC, date, datetime, timedelta
 
 import psycopg
@@ -175,7 +177,7 @@ def importer(verifier):  # noqa: F811
     uid, sid, auth = enrolled(verifier, "stl-" + secrets.token_hex(4))
     record_owner(uid)
 
-    def present(action, target, params, call, between=None, who=None):
+    def present(action, target, params, call, between=None, who=None, during=None):
         u, s, a = who or (uid, sid, auth)
         g = grant(verifier, u, s, a, {"action": action, "target": target, "params": params})
         if between is not None:
@@ -183,19 +185,24 @@ def importer(verifier):  # noqa: F811
         with db() as conn, conn.transaction(force_rollback=False):
             conn.execute("SELECT public.stepup_consume(%s, %s, %s, %s, %s, %s)",
                          (g["grant_id"], u, s, g["action"], g["target"], g["params_hash"]))
-            return call(conn)
+            # the grant is spent, the record is not written yet; `during` may return what to do before the commit
+            then = during(conn) if during is not None else None
+            result = call(conn)
+            if then is not None:
+                then()
+            return result
 
     def go(rows, *, provider="razorpay", sha=None, name="TEST-ONLY-settlement.csv", unit="minor",
-           fmt="razorpay-recon-1", params_rows=None, who=None, between=None, signed_unit=None):
+           fmt="razorpay-recon-1", params_rows=None, who=None, between=None, signed_unit=None, during=None):
         sha = sha or secrets.token_hex(32)
         params = {"provider": provider, "rows": str(len(rows) if params_rows is None else params_rows), "sha256": sha,
                   "amount_unit": signed_unit or unit}
         result = present(ACTION, f"settlement-file:{sha}", params, lambda conn: conn.execute(
             "SELECT public.ledger_settlement_import(%s, %s, %s, %s, %s, %s, %s)",
-            (provider, name, sha, 1000, fmt, unit, Jsonb(rows))).fetchone()[0], between, who)
+            (provider, name, sha, 1000, fmt, unit, Jsonb(rows))).fetchone()[0], between, who, during)
         return result, sha
 
-    def receipt(*, who=None, signed=None, target=None, **kw):
+    def receipt(*, who=None, signed=None, target=None, during=None, between=None, **kw):
         a = _receipt_values(**kw)
         docs = documents_sha256([ReceiptDocument(**d) for d in a["documents"]])
         params = {"provider": a["provider"], "stage": a["stage"], "settlement_ref": a["settlement_ref"],
@@ -204,7 +211,7 @@ def importer(verifier):  # noqa: F811
                   "supersedes": a["supersedes"], "documents_sha256": docs, **(signed or {})}
         own = f"settlement-receipt-withdraw:{a['supersedes']}" if a["amount"] == 0 else f"settlement-receipt:{docs}"
         return present(RECEIPT_ACTION, target or own, params,
-                       lambda conn: conn.execute(RECORD, _receipt_args(a)).fetchone()[0], who=who)
+                       lambda conn: conn.execute(RECORD, _receipt_args(a)).fetchone()[0], between, who, during)
 
     go.uid, go.sid, go.auth, go.receipt, go.present = uid, sid, auth, receipt, present
     yield go
@@ -533,6 +540,138 @@ def test_only_the_recorded_owner_imports_or_records_a_receipt_whoever_else_has_a
     assert importer(rows)[0] == {"result": "owner_unset"}
     assert importer.receipt(reference="UTRNOT", amount=5) == {"result": "owner_unset"}
     assert _counts() == (0, 0, 0, 0) and _count("ledger_settlement_receipts") == 0
+
+
+# ── the owner's session, between the passkey and the record (common session check) ───────────────────────────────────
+
+REVOKE = "UPDATE public.sessions SET revoked_at = now() WHERE id = %s"
+
+
+def _file(importer, during=None, between=None) -> str:
+    _, pid = _inr_donation(_creator())
+    return importer([_line(_ref("pay_"), pid, 10000)], during=during, between=between)[0]["result"]
+
+
+def _bank(importer, during=None, between=None) -> str:
+    return importer.receipt(reference="UTRSESS", amount=5, during=during, between=between)["result"]
+
+
+@pytest.fixture(params=[(_file, "imported"), (_bank, "recorded")], ids=["import", "receipt"])
+def evidence(request, importer):
+    """(record it, the answer when it worked). The owner has a second live session throughout: it is no substitute."""
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, "
+                     "absolute_expires_at) VALUES (%s, %s, %s, now() + interval '1 hour', now() + interval '1 hour')",
+                     (importer.uid, secrets.token_hex(32), secrets.token_hex(32)))
+    return (lambda during=None, between=None: request.param[0](importer, during, between)), request.param[1]
+
+
+def _nothing_recorded() -> bool:
+    return _counts() == (0, 0, 0, 0) and _count("ledger_settlement_receipts") == 0
+
+
+def _wait_until_blocked(pid: int) -> None:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        with fixture_db() as conn:
+            if conn.execute("SELECT cardinality(pg_blocking_pids(%s)) > 0", (pid,)).fetchone()[0]:
+                return
+        time.sleep(0.02)
+    raise AssertionError("it did not wait for the first transaction")
+
+
+@pytest.mark.parametrize("column", ["idle_expires_at", "absolute_expires_at"])
+def test_a_session_that_expires_during_the_transaction_records_nothing(importer, evidence, column):
+    record, _ = evidence
+
+    def soon():  # after the passkey was given, before it is spent
+        with fixture_db() as conn:
+            conn.execute(f"UPDATE public.sessions SET {column} = clock_timestamp() + interval '2 seconds' WHERE id = %s",
+                         (importer.sid,))
+
+    def expires(conn):
+        opened = conn.execute("SELECT now()").fetchone()[0]
+        time.sleep(2.2)
+        with fixture_db() as other:  # over by the clock, still ahead of this transaction's now()
+            assert other.execute(f"SELECT {column} < clock_timestamp() AND {column} > %s FROM public.sessions WHERE id = %s",
+                                 (opened, importer.sid)).fetchone()[0]
+    assert record(expires, soon) == "not_authorized" and _nothing_recorded()
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["committed", "rolled back"])
+def test_a_sign_out_that_came_first_decides(importer, evidence, kept):
+    record, worked = evidence
+    held, threads = [], []
+
+    def sign_out(conn):
+        first = fixture_db()
+        first.execute("SET lock_timeout = '1s'")
+        first.execute("BEGIN")
+        try:
+            first.execute(REVOKE, (importer.sid,))
+        except psycopg.errors.LockNotAvailable:  # the spent passkey holds the session (0139): nothing comes between
+            held.append(True)
+            first.close()
+            return
+
+        def finish(pid=conn.info.backend_pid):
+            try:
+                _wait_until_blocked(pid)
+            finally:
+                first.execute("COMMIT" if kept else "ROLLBACK")
+                first.close()
+        threads.append(threading.Thread(target=finish, daemon=True))
+        threads[0].start()
+    result = record(sign_out)
+    for t in threads:
+        t.join(20)
+    if held or not kept:
+        assert result == worked
+    else:
+        assert result == "not_authorized" and _nothing_recorded()
+
+
+def test_a_sign_out_that_comes_second_waits_for_the_record(importer, evidence):
+    record, worked = evidence
+    waited = []
+
+    def sign_out_later(_):
+        def try_it():
+            with fixture_db() as other:
+                other.execute("SET lock_timeout = '300ms'")
+                with pytest.raises(psycopg.errors.LockNotAvailable):
+                    other.execute(REVOKE, (importer.sid,))
+                waited.append(True)
+        return try_it
+    assert record(sign_out_later) == worked and waited == [True]
+    with fixture_db() as other:
+        assert other.execute(REVOKE, (importer.sid,)).rowcount == 1
+
+
+@pytest.mark.parametrize("change", ["is_active = false", "role = 'streamer'"])
+def test_the_account_cannot_change_between_the_spent_passkey_and_the_record(importer, evidence, change):
+    record, worked = evidence
+
+    def demote(_):
+        with fixture_db() as other:
+            other.execute("SET lock_timeout = '300ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                other.execute(f"UPDATE public.users SET {change} WHERE id = %s", (importer.uid,))
+    assert record(demote) == worked
+
+
+@pytest.mark.parametrize("level", [psycopg.IsolationLevel.REPEATABLE_READ, psycopg.IsolationLevel.SERIALIZABLE])
+def test_the_owners_check_refuses_a_stricter_isolation_level(importer, level):
+    rows = [_line(_ref("pay_"), _inr_donation(_creator())[1], 10000)]
+    with db() as conn:
+        conn.isolation_level = level
+        for sql, args in ((RECORD, _receipt_args(_receipt_values(reference="UTRISO", amount=5))),
+                          ("SELECT public.ledger_settlement_import('razorpay', 'x.csv', %s, 10, 'razorpay-recon-1', 'minor', "
+                           "%s)", (secrets.token_hex(32), Jsonb(rows))),
+                          ("SELECT public.ledger_settlement_transfer_preview(%s, '{}')", (importer.uid,))):
+            with pytest.raises(psycopg.errors.InvalidTransactionState, match="READ COMMITTED"), conn.transaction():
+                conn.execute(sql, args)
+    assert _nothing_recorded()
 
 
 def test_the_passkey_names_the_amount_unit_of_the_file(importer):

@@ -80,6 +80,9 @@ A receipt is recorded **by the recorded owner account only, with its passkey** (
 - **Who:** the account named by the newest row of `ledger_payout_approval_policy` (0090), which must be an active
   administrator. Without such a row the answer is `owner_unset`: that is how V2 ships. Another administrator's passkey is
   refused (`not_owner`) and stays unspent. The same holds for a file import.
+- **The session:** the passkey's own session must be live, by the clock, when the record is written; another session of the
+  owner is no substitute (`not_authorized`, 403). It stays locked until the transaction ends, so a sign-out either comes
+  first and stops the record, or waits for it. REPEATABLE READ and SERIALIZABLE are refused.
 - **What the passkey names:** every value that is stored, and one SHA-256 over the documents (their kinds, hashes and
   names, in any order). Step-up `ledger.settlement.receipt`, required in `draft` too.
 - **Documents:** `kind` (`bank_receipt`, `fira`, `partner_statement`, `other`), SHA-256 and file name, up to 20. A new
