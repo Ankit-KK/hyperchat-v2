@@ -9141,7 +9141,8 @@ def _final_shares_0122() -> tuple:
         added = conn.execute("SELECT count(*) FROM pg_proc WHERE proname LIKE 'ledger\\_fx\\_shares\\_%' OR proname IN "
                              "('ledger_fx_refund_settle', 'ledger_fx_account_holds', 'ledger_fx_evidence_state', "
                              "'ledger_set_fx_shares', 'ledger_settlement_confirmed', 'ledger_fx_settlement_usable', "
-                             "'ledger_fx_line_usable', 'ledger_fx_rate_state', 'admin_session_present')").fetchone()[0]
+                             "'ledger_fx_line_usable', 'ledger_fx_rate_state', 'admin_session_present', "
+                             "'ledger_settlement_receipt_verified')").fetchone()[0]
         tables = conn.execute("SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relname IN "
                               "('ledger_fx_share_settlements', 'ledger_fx_refund_settlements', 'ledger_fx_shares_switch')").fetchone()[0]
         fences = conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%_payout_fence'").fetchone()[0]
@@ -9165,7 +9166,7 @@ def test_0122_round_trip_restores_every_body_and_check_and_refuses_while_a_final
         assert set(before[0]) == set(_REPLACED_0122) and before[2][0] == before[3] == 0
         command.upgrade(cfg, "0122")
         after = _final_shares_0122()
-        assert after[2:] == ((12, before[2][1] + 10), 3)
+        assert after[2:] == ((13, before[2][1] + 11), 3)
         assert {n: v[1:] for n, v in after[0].items()} == {n: v[1:] for n, v in before[0].items()}
         assert all(after[0][n][0] != before[0][n][0] for n in _REPLACED_0122)
         assert set(after[1]) - set(before[1]) == {"ledger_entries_fx_final_share"}
@@ -9187,52 +9188,56 @@ def test_0122_round_trip_restores_every_body_and_check_and_refuses_while_a_final
 
 
 def test_0122_re_evaluates_the_matches_stored_before_it_and_the_downgrade_restores_them(monkeypatch):
-    """A file nobody confirmed was `exact` by 0094's rule: the upgrade itself appends `pending`, the downgrade `exact`."""
+    """A file nobody confirmed was `exact` by 0094's rule: for a foreign donation the upgrade itself appends `pending` and the
+    downgrade `exact`; the line of a rupee donation through Razorpay keeps its one match throughout."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     base = ScriptDirectory.from_config(cfg).get_revision("0122").down_revision
     command.upgrade(cfg, "head")
 
-    def classes(to: str, step) -> list[str]:
+    def classes(to: str, step) -> list[list[str]]:
         step(cfg, to)
         with _owner() as conn:
-            return [r[0] for r in conn.execute("SELECT m.class FROM public.ledger_settlement_matches m JOIN "
-                                               "public.ledger_settlement_lines l ON l.id = m.line_id "
-                                               "WHERE l.line_ref = 'MIGTEST0122' ORDER BY m.id")]
+            return [[r[0] for r in conn.execute("SELECT m.class FROM public.ledger_settlement_matches m JOIN "
+                                                "public.ledger_settlement_lines l ON l.id = m.line_id "
+                                                "WHERE l.line_ref = %s ORDER BY m.id", (ref,))]
+                    for ref in ("MIGTEST0122INR", "MIGTEST0122USD")]
     try:
         command.downgrade(cfg, base)
         with _owner() as conn, conn.transaction():
-            conn.execute("INSERT INTO public.ledger_entries (donation_id, streamer_id, entry_kind, component, currency, "
-                         "amount_minor, amount_inr_paise, provider, account, provider_payment_id, source_version, "
-                         "rule_digest, fee_bp, tds_bp) VALUES (gen_random_uuid(), gen_random_uuid(), "
-                         "'gross_recognized', 'gross', 'INR', 100, 100, 'razorpay', 'primary', 'pay_MIGTEST0122', 0, "
-                         "md5('t'), 1100, 0)")
             batch = conn.execute(
                 "INSERT INTO public.ledger_settlement_batches (provider, label, sha256, size_bytes, format_version, "
                 "amount_unit, row_count, imported_by, grant_id) VALUES ('razorpay', 'migtest0122.csv', repeat('c', 64), "
                 "10, 'razorpay-recon-1', 'minor', 1, gen_random_uuid(), gen_random_uuid()) RETURNING id").fetchone()[0]
             setl = conn.execute("INSERT INTO public.ledger_settlements (provider, provider_ref, first_batch_id) "
                                 "VALUES ('razorpay', 'MIGTEST0122', %s) RETURNING id", (batch,)).fetchone()[0]
-            line = conn.execute(
-                "INSERT INTO public.ledger_settlement_lines (settlement_id, batch_id, line_ref, kind, provider_payment_id, "
-                "currency, gross_minor, fee_minor, tax_minor, net_minor) VALUES (%s, %s, 'MIGTEST0122', 'payment', "
-                "'pay_MIGTEST0122', 'INR', 100, 0, 0, 100) RETURNING id", (setl, batch)).fetchone()[0]
-            conn.execute("INSERT INTO public.ledger_settlement_line_states (line_id, batch_id, settled) "
-                         "VALUES (%s, %s, true)", (line, batch))
-            assert conn.execute("SELECT public.ledger_settlement_rematch(NULL, NULL)").fetchone()[0] == 1
-        assert classes("0122", command.upgrade) == ["exact", "pending"]
-        assert classes(base, command.downgrade) == ["exact", "pending", "exact"]
+            for currency in ("INR", "USD"):
+                conn.execute("INSERT INTO public.ledger_entries (donation_id, streamer_id, entry_kind, component, currency, "
+                             "amount_minor, amount_inr_paise, provider, account, provider_payment_id, source_version, "
+                             "rule_digest, fee_bp, tds_bp) VALUES (gen_random_uuid(), gen_random_uuid(), "
+                             "'gross_recognized', 'gross', %s, 100, 100, 'razorpay', 'primary', %s, 0, "
+                             "md5('t'), 1100, 0)", (currency, "pay_MIGTEST0122" + currency))
+                line = conn.execute(
+                    "INSERT INTO public.ledger_settlement_lines (settlement_id, batch_id, line_ref, kind, "
+                    "provider_payment_id, currency, gross_minor, fee_minor, tax_minor, net_minor) VALUES (%s, %s, %s, "
+                    "'payment', %s, 'INR', 100, 0, 0, 100) RETURNING id",
+                    (setl, batch, "MIGTEST0122" + currency, "pay_MIGTEST0122" + currency)).fetchone()[0]
+                conn.execute("INSERT INTO public.ledger_settlement_line_states (line_id, batch_id, settled) "
+                             "VALUES (%s, %s, true)", (line, batch))
+            assert conn.execute("SELECT public.ledger_settlement_rematch(NULL, NULL)").fetchone()[0] == 2
+        assert classes("0122", command.upgrade) == [["exact"], ["exact", "pending"]]
+        assert classes(base, command.downgrade) == [["exact"], ["exact", "pending", "exact"]]
     finally:
         with _owner() as conn, conn.transaction():
             for table, where in (
                     ("ledger_settlement_matches", "line_id IN (SELECT id FROM public.ledger_settlement_lines WHERE "
-                                                  "line_ref = 'MIGTEST0122')"),
+                                                  "line_ref LIKE 'MIGTEST0122%')"),
                     ("ledger_settlement_line_states", "line_id IN (SELECT id FROM public.ledger_settlement_lines WHERE "
-                                                      "line_ref = 'MIGTEST0122')"),
-                    ("ledger_settlement_lines", "line_ref = 'MIGTEST0122'"),
+                                                      "line_ref LIKE 'MIGTEST0122%')"),
+                    ("ledger_settlement_lines", "line_ref LIKE 'MIGTEST0122%'"),
                     ("ledger_settlements", "provider_ref = 'MIGTEST0122'"),
                     ("ledger_settlement_batches", "label = 'migtest0122.csv'"),
-                    ("ledger_entries", "provider_payment_id = 'pay_MIGTEST0122'")):
+                    ("ledger_entries", "provider_payment_id LIKE 'pay_MIGTEST0122%'")):
                 conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER USER")
                 conn.execute(f"DELETE FROM public.{table} WHERE {where}")
                 conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER USER")
@@ -9240,7 +9245,7 @@ def test_0122_re_evaluates_the_matches_stored_before_it_and_the_downgrade_restor
     assert _version() == HEAD
 
 
-# ── SR-C1-1: the payee verification's passkey covers exactly what is recorded (migration 9024) ──
+# ── The payee verification's passkey covers exactly what is recorded (migration 9024) ──
 PAYEE_BINDING = "9024"
 
 
@@ -9267,7 +9272,7 @@ def test_9024_changes_one_body_and_nothing_else_and_its_downgrade_restores_0104s
         after = _verification_function()
         assert after[1:] == before[1:] and after[0].count("step_up_required") == 2
         assert "PERFORM public.stepup_authorize" not in after[0]  # its answer is never discarded
-        level = after[0].index("current_setting('transaction_isolation') <> 'read committed'")  # SR-445-F1
+        level = after[0].index("current_setting('transaction_isolation') <> 'read committed'")
         assert level < after[0].index("public.users") and "transaction_isolation" not in before[0]
         command.downgrade(cfg, base)
         assert _verification_function() == before

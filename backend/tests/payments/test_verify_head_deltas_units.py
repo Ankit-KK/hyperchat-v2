@@ -10,6 +10,7 @@ import pytest
 
 from app.payments import verify
 from app.payments.verify import OWNER, OWNER_ONLY, _delta, _fn, head_expectations, i10_problems
+from tests.payments import receipt_standin
 from tests.payments import verify_head_snapshot as snapshot
 from tests.payments.test_verify_rev7_units import (
     ROLES_SQL, FakeConn, FakeCursor, _head_inputs, _privilege_targets, _statement_objects, acl_value_problems,
@@ -2582,7 +2583,7 @@ FINAL_SHARES_FNS = {"admin_session_present", "ledger_fx_shares_settle", "ledger_
                     "ledger_fx_evidence_state", "ledger_fx_account_holds", "ledger_set_fx_shares",
                     "ledger_fx_shares_pending_gated"}
 FINAL_SHARES_RULES = {"ledger_settlement_confirmed", "ledger_fx_settlement_usable", "ledger_fx_line_usable",
-                      "ledger_fx_rate_state"}  # which evidence counts (Q-115): owner-only, not definers
+                      "ledger_fx_rate_state", "ledger_settlement_receipt_verified"}  # which evidence counts (Q-115): owner-only, not definers
 FINAL_SHARES_REPLACED = {"ledger_post_donation", "ledger_post_stripe_donation", "ledger_reversal_state",
                          "agency_commission_post", "payout_blocks_in_force", "ledger_payout_figures",
                          "ledger_payout_shadow_build", "ledger_payout_batch_close", "ledger_fx_settle",
@@ -2592,8 +2593,8 @@ FINAL_SHARES_REPLACED = {"ledger_post_donation", "ledger_post_stripe_donation", 
 
 
 def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_bodies_it_replaces():
-    """Head 0122: seven owner-only definers and the poster's gated walker, four owner-only rules that are no definers, three
-    append-only tables, 0097's fence on ten more relations and eight replaced bodies; every signature, ACL and role is the preceding head's."""
+    """Head 0122: seven owner-only definers and the poster's gated walker, five owner-only rules that are no definers, three
+    append-only tables, 0097's fence on eleven more relations and eight replaced bodies; every signature, ACL and role is the preceding head's."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(FINAL_SHARES_HEAD) - 1]))
     snap = snapshot.canonical(after_fields(FINAL_SHARES_HEAD))
@@ -2608,7 +2609,8 @@ def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_
     tables = ("ledger_fx_share_settlements", "ledger_fx_refund_settlements", "ledger_fx_shares_switch")
     fenced = ("ledger_fx_share_settlements", "ledger_fx_settlements", "ledger_settlement_lines",
               "ledger_settlement_matches", "ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states",
-              "ledger_settlement_line_states", "ledger_settlement_discrepancies", "ledger_settlement_reconciliations")
+              "ledger_settlement_line_states", "ledger_settlement_discrepancies", "ledger_settlement_reconciliations",
+              "ledger_settlement_receipts")
     assert set(snap["triggers"]) - set(before["triggers"]) == {
         f"{t}.{t}_{s}" for t in tables for s in ("append_only", "append_only_truncate")} | {
         f"{t}.{t}_payout_fence" for t in fenced}
@@ -2650,6 +2652,38 @@ def test_a_weaker_session_check_of_the_reads_is_body_drift(how):
     assert found(cat, FINAL_SHARES_HEAD) == ["body_drift"]
 
 
+
+@pytest.mark.parametrize("answer", ["true", "p_receipt IS NOT NULL"])
+def test_a_verified_receipt_rule_that_says_yes_is_body_drift(answer):
+    """0122's own text answers no for every receipt and is the pinned one; any other answer is reported."""
+    statements, _ = _head_inputs(FINAL_SHARES_HEAD)
+    name = receipt_standin.FUNCTION
+    (sql,) = [s for s in statements if f"CREATE FUNCTION public.{name}(" in s]
+    assert re.sub(r"--.*", "", sql.split("$$")[1]).split() == ["SELECT", "false"]
+    cat = at(FINAL_SHARES_HEAD)
+    (row,) = [r for r in cat["functions"] if r["name"] == name]
+    row["src"] = _statement_objects([sql])[0][name]
+    assert found(cat, FINAL_SHARES_HEAD) == []
+    assert sql.count("SELECT false") == 1
+    row["src"] = _statement_objects([sql.replace("SELECT false", f"SELECT {answer}")])[0][name]
+    assert found(cat, FINAL_SHARES_HEAD) == ["body_drift"]
+
+
+def test_nothing_the_product_ships_knows_the_receipt_stand_in_or_changes_the_rule():
+    """The stand-in is a test's. The application names the rule only where it is pinned and protected, and one migration
+    writes its text; the migration that brings the real verification edits this test."""
+    root = Path(__file__).resolve().parents[3]
+    texts = {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8", errors="replace")
+             for top in ("backend/app", "database", "deploy") for p in (root / top).rglob("*")
+             if p.is_file() and p.suffix != ".pyc"}
+    assert len(texts) > 200
+    for word in (receipt_standin.MARK, receipt_standin.test_only_receipts_count_as_verified.__name__, "receipt_standin",
+                 receipt_standin.standin_sql("true")):
+        assert [p for p, t in texts.items() if word in t] == [], word
+    named = {p for p, t in texts.items() if receipt_standin.FUNCTION in t}
+    assert named == {"backend/app/payments/verify.py", "backend/app/backup/protected_objects.json",
+                     "database/migrations/versions/0122_ledger_fx_final_shares.py", "database/tests/test_migrations.py"}
+
 @pytest.mark.parametrize("column, value, problem", [("provolatile", "s", "function_attr:provolatile"),
                                                     ("prosecdef", False, "security")])
 def test_the_session_check_of_the_reads_stays_volatile_and_a_definer(column, value, problem):
@@ -2659,7 +2693,7 @@ def test_the_session_check_of_the_reads_stays_volatile_and_a_definer(column, val
     assert found(cat, FINAL_SHARES_HEAD) == [problem]
 
 
-PAYEE_BINDING_HEAD = "9024"  # SR-C1-1: the payee verification's passkey covers what is recorded
+PAYEE_BINDING_HEAD = "9024"  # the payee verification's passkey covers what is recorded
 FIXTURE_PAYEE_BINDING = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PAYEE_BINDING_HEAD}.json"))
                                    .read_text(encoding="utf-8"))
 

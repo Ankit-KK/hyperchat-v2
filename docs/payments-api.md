@@ -729,7 +729,9 @@ Shadow only: nothing here pays or settles (P-8).
   `ledger_fx_settle_pending(max)` are owner-only definers (no role executes them yet). Razorpay is settled from the
   settlement records' current evidence: each line's newest match, while it is still an `exact`/`fx_difference` match
   of this donation's INR payment line, at the line's GROSS (fees and tax are never FX); the record cites that match. Stripe returns `awaiting_settlement_record` until M-A4's evidence exists.
-  Re-recording the same values is a no-op (`already_settled`); different values, or two lines that disagree, are
+  Settling again on the same evidence is a no-op (`already_settled`), also after the same settlement was read again. A
+  second settlement of the same donation is refused even with the same amount (0122, owner 2026-12-23:
+  `refused_duplicate_evidence`), as soon as the provider confirms it, before any bank receipt. Different values, or two lines that disagree, are
   refused, nothing is overwritten, and a critical `fx_settlement_conflict` alert is raised (once per donation
   and reason per day). The walker raises it on its own: each pass also re-checks donations whose evidence disagrees
   or whose record no longer matches newer evidence (skipping one alerted in the last day, so none starves the rest).
@@ -743,8 +745,9 @@ Shadow only: nothing here pays or settles (P-8).
   Results: `final`, `already_final`, `held`, `reversal_pending`, `evidence_withdrawn`, `awaiting_limit`, `refused_rate_limit`,
   `no_ceiling`, `refused_rule_bounds`, or `ledger_fx_settle`'s refusal.
   - *Which evidence counts (owner Q-115):* a line that is settled and not on hold, in a settlement the provider's sync has
-    confirmed (`docs/ledger-settlements.md`), with a bank receipt of exactly the settlement's net recorded by the owner. It
-    is asked at every read, before 0098's permanent record is written. An imported file alone settles nothing. Evidence that
+    confirmed (`docs/ledger-settlements.md`), with bank receipts of exactly the settlement's net recorded by the owner,
+    **every one of them verified**. No receipt can be verified yet, so no such donation can become final
+    (`docs/ledger-settlements.md`, "A recorded receipt is not a verified one"). It is asked at every read, before 0098's permanent record is written. An imported file alone settles nothing. Evidence that
     stops counting after a donation became final holds the account at once; nothing is undone, and the walker alerts it
     once a day (`evidence_withdrawn`) while its switch is on.
   - *The limit:* the settled INR may differ from the donation's provisional INR by at most the owner's recorded limit
@@ -765,9 +768,14 @@ Shadow only: nothing here pays or settles (P-8).
   - *Payouts (owner Q-135):* `ledger_payout_figures` withholds a foreign donation (`o_held`, at its provisional rate)
     until its shares are final; the creator's other money stays payable. The **whole account** is held
     (`payout_blocks_in_force`, creator scope, reason `fx_unreconciled`) while a foreign donation's settlement evidence
-    disagrees or was withdrawn, or its booked shares are not the approved split of what is left. That is read live at the
+    disagrees, comes from two settlements, or was withdrawn, or its booked shares are not the approved split of what is left. That is read live at the
     batch close, approval, manifest, export and re-delivery, and it ends only when evidence, record and shares agree
-    again. Disputes, pending refunds, holds and reserves act as before.
+    again. **A contradiction ends with verified evidence only (owner 2026-12-24):** a settlement that later fails, goes on
+    hold or stops counting in any other way leaves the donation `unresolved` and the account held, until exactly one line
+    is left, its bank receipt is verified and no bank receipt stands for the settlement that dropped out. No receipt can
+    be verified yet, so no such hold ends under 0122. The alert is written when the evidence is stored and needs no switch.
+    It ends no other hold. It is calculated at each read. What is required before any payout is in
+    `docs/payout-execution-gate.md`. Disputes, pending refunds, holds and reserves act as before.
   - *INR donations through Stripe (owner Q-115):* Stripe pays them out converted, so they follow the rules above like a
     foreign donation: withheld, listed by `ledger_fx_unsettled`, and `awaiting_settlement_record` from
     `ledger_fx_settle`. No Stripe settlement evidence can be recorded yet, so no Stripe donation can become final before the
