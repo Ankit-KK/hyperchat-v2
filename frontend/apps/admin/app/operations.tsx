@@ -153,8 +153,8 @@ function Donations({ ctx }: { ctx: Ctx }) {
           {data.donations.map((d: AdminDonation) => (
             <li key={d.donation_id} className="space-y-1 px-3 py-2">
               <p>
-                <span className="font-medium">{plain(d.donor_name)}</span> · {d.amount} {d.currency} (net ₹
-                {d.net_inr}) to /{d.streamer_slug} · {d.moderation_status}
+                <span className="font-medium">{plain(d.donor_name)}</span> · {d.amount} {d.currency} (₹
+                {d.net_inr} after refunds) to /{d.streamer_slug} · {d.moderation_status}
                 {d.reversal_flag ? ` · ${d.reversal_flag}` : ""}
               </p>
               <p className="text-muted-foreground">

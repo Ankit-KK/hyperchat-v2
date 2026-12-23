@@ -121,6 +121,9 @@ describe("admin shell", () => {
     await screen.findByText(/is not an administrator account/);
     expect(home()).toBeNull();
     expect(calls).not.toContain("GET /api/v1/auth/mfa/status");
+    // the API refuses a sign-out from this site for such an account; signing in as an administrator works
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeTruthy();
   });
 
   it("signs out and shows the sign-in form", async () => {

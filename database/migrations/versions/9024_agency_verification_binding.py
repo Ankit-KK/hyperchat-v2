@@ -2,7 +2,7 @@
 deployment needs its own go.
 
 Revision ID: 9024 (placeholder; 0133 is allocated and is taken at the merge, after 0132)
-Revises: 0121 (temporary)
+Revises: 0122 (temporary)
 
 Until now the approval covered the word "verify" and the agency only (0104), so an approval given for one payee also
 let another be recorded; and while step-up is in draft no approval was needed at all.
@@ -31,7 +31,7 @@ import pathlib
 from alembic import op
 
 revision = "9024"
-down_revision = "0121"
+down_revision = "0122"
 branch_labels = None
 depends_on = None
 
