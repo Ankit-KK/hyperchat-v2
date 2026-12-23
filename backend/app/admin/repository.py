@@ -30,17 +30,20 @@ _SIGN_IN_ADMINS = ("SELECT u.id::text FROM public.users u WHERE u.role = 'admin'
                    "(SELECT 1 FROM public.user_identities i WHERE i.user_id = u.id)) ORDER BY u.id FOR SHARE OF u")
 
 
-async def _lock_accounts(cur, by: CurrentUser, *changed: str, may_remove_admin: bool = False) -> None:
+async def _lock_accounts(cur, by: CurrentUser, *changed: str, may_remove_admin: bool = False,
+                         mode: str = "NO KEY UPDATE") -> None:
     """Every account an account change needs, in id order and before its approval is spent, so two administrators who
     change each other (or end each other's sessions) queue instead of crossing: the changed ones for the change, the
     caller's as stepup_consume and admin_account_record hold it. `may_remove_admin`: when the (only) changed account is
-    an administrator, also the other administrators, who must stay for the last-administrator check."""
+    an administrator, also the other administrators, who must stay for the last-administrator check. `mode`: "UPDATE"
+    only for a change of the address, a unique key; the default lets the foreign key check of a transaction that already
+    holds the creator pass."""
     locks = {by.user.id: "SHARE"}
     if may_remove_admin:
         await cur.execute("SELECT id::text FROM public.users WHERE role = 'admin' AND is_active AND EXISTS "
                           "(SELECT 1 FROM public.users t WHERE t.id = %s AND t.role = 'admin')", changed)
         locks |= {r["id"]: "SHARE" for r in await cur.fetchall()}
-    locks |= dict.fromkeys(changed, "UPDATE")
+    locks |= dict.fromkeys(changed, mode)
     for user_id in sorted(locks):
         await cur.execute(f"SELECT 1 FROM public.users WHERE id = %s FOR {locks[user_id]}", (user_id,))
 
@@ -191,14 +194,16 @@ class AdminRepository:
     async def _transfer_owner(self, cur, by: CurrentUser, streamer_id: str, user_id: str, expected_owner_id: str,
                               grant: Grant | None) -> tuple[str, dict | None, dict]:
         """D13: move a CLAIMED creator from its current owner (who must be `expected_owner_id`) to an active user, in
-        one transaction. Locks: the creator row FOR NO KEY UPDATE (not FOR UPDATE: a concurrent users.streamer_id
-        change takes a key-share lock on it for its foreign key, which this does not block), then both user rows and the
-        caller's in id order (users -> sessions, as every other path), then the approval's. The previous owner loses the
-        creator: their users.streamer_id is cleared only when it links to THIS creator, and their sessions are revoked; nothing else
-        on either account changes (role, email, password, identities, the new owner's link). Creator data (donations,
+        one transaction. Locks: the caller's, the expected owner's and the new owner's rows in id order, the approval's,
+        then the creator row FOR NO KEY UPDATE (not FOR UPDATE: a concurrent users.streamer_id change takes a key-share
+        lock on it for its foreign key, which this does not block), then the sessions: every path takes accounts before
+        a creator. The previous owner loses the creator: their users.streamer_id is cleared only when it links to THIS
+        creator, and their sessions are revoked; nothing else on either account changes (role, email, password, identities, the new owner's link). Creator data (donations,
         payment account, settings, media, soundboard rows) is untouched; its OBS links end (0121 trigger, Q-126 R2);
         the old owner's KYC grace is revoked (migration 0023: grace is bound to its owner). Returns ("ok" | "unchanged" |
         "not_found" | "unclaimed" | "owner_changed" | "bad_user", the creator, the counts)."""
+        await _lock_accounts(cur, by, expected_owner_id, user_id)
+        await consume(cur, grant)
         await cur.execute("SELECT user_id::text FROM public.streamers WHERE id = %s FOR NO KEY UPDATE",
                           (streamer_id,))
         current = await cur.fetchone()
@@ -212,8 +217,6 @@ class AdminRepository:
         if owner == user_id:
             await cur.execute(f"SELECT {_CREATOR_COLS} FROM public.streamers WHERE id = %s", (streamer_id,))
             return "unchanged", await cur.fetchone(), {}
-        await _lock_accounts(cur, by, owner, user_id)
-        await consume(cur, grant)
         await cur.execute("SELECT is_active FROM public.users WHERE id = %s", (user_id,))
         target = await cur.fetchone()
         if target is None or not target["is_active"]:
@@ -400,7 +403,7 @@ class AdminRepository:
         await cur.execute("SELECT u.id::text, u.role, u.is_active, u.streamer_id::text, "
                           "(u.password_hash IS NOT NULL OR EXISTS (SELECT 1 FROM public.user_identities i "
                           "WHERE i.user_id = u.id)) AS can_sign_in FROM public.users u WHERE u.id = %s "
-                          "FOR UPDATE OF u", (user_id,))
+                          "FOR NO KEY UPDATE OF u", (user_id,))
         current = await cur.fetchone()
         if current is None:
             return None, [], 0
@@ -443,7 +446,7 @@ class AdminRepository:
         try:
             async with self._auth() as conn:
                 async with conn.transaction() as tx, conn.cursor(row_factory=dict_row) as cur:
-                    await _lock_accounts(cur, by, user_id, may_remove_admin=True)
+                    await _lock_accounts(cur, by, user_id, may_remove_admin=True, mode="UPDATE")
                     await consume(cur, grant)
                     result = await self._change_email(cur, user_id, email)
                     if result[0] == "ok":
