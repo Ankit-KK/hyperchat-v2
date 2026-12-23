@@ -185,10 +185,9 @@ class RealtimeRepository:
 
 
 class Renderer:
-    def __init__(self, repo: RealtimeRepository, silence_url: str | None = None,
+    def __init__(self, repo: RealtimeRepository,
                  admin_session_hours: tuple[int, int] = (2, 12)) -> None:
-        """silence_url: unused; app.worker still passes it.
-        admin_session_hours: (idle, absolute) limits of an administrator's session, as Settings
+        """admin_session_hours: (idle, absolute) limits of an administrator's session, as Settings
         admin_session_idle_hours / admin_session_absolute_hours (their defaults here)."""
         self.repo, self.admin_session_hours = repo, admin_session_hours
 
