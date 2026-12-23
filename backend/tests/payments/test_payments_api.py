@@ -727,7 +727,7 @@ def test_the_public_board_says_what_checkout_sells(world):
     service, creator = PublicService(world.public_repo), world.public_repo.rows["creator-a"]
 
     async def read():
-        return (await service.soundboard("creator-a", lib)).sounds, await buyable_sounds(creator, lib, world.public_repo)
+        return (await service.soundboard("creator-a", lib))[0].sounds, await buyable_sounds(creator, lib, world.public_repo)
 
     sounds, sold = asyncio.run(read())
     [unplaced] = [s for s in sounds if s.audio_url.endswith("/Unplaced.mp3")]
@@ -741,8 +741,37 @@ def test_the_public_board_says_what_checkout_sells(world):
     creator["hypersound_enabled"] = True
     broken = HypersoundLibrary(world.store, ID_SECRET)
     world.store.fail_with, world.store.fail_ops = "r2_InternalError", {"list"}
-    listed = asyncio.run(service.soundboard("creator-a", broken)).sounds  # the list answers, nothing is buyable
-    assert len(listed) == len(sounds) and not any(s.buyable for s in listed)
+    listed, complete = asyncio.run(service.soundboard("creator-a", broken))  # the list answers, nothing is buyable
+    assert len(listed.sounds) == len(sounds) and not any(s.buyable for s in listed.sounds) and not complete
+
+
+def test_the_public_board_does_not_wait_for_a_storage_that_never_answers(client, world, monkeypatch):
+    """The response says no-store then; the next good read is cached as usual."""
+    from app.soundboard import library
+
+    board_world(world)
+    monkeypatch.setattr(library, "BOARD_WAIT", 0.05)
+    good, clock = world.store.list_keys, [0.0]
+
+    async def hang(prefix):
+        await asyncio.Event().wait()
+
+    def read():
+        r = client.get("/api/v1/public/streamers/creator-a/soundboard")
+        assert r.status_code == 200 and r.json()["sounds"]
+        return any(s["buyable"] for s in r.json()["sounds"]), r.headers["cache-control"]
+
+    client.app.state.public = PublicService(world.public_repo)
+    client.app.state.hypersounds = HypersoundLibrary(world.store, ID_SECRET, clock=lambda: clock[0])
+    world.store.list_keys = hang
+    assert read() == (False, "no-store")
+    client.app.state.hypersounds = HypersoundLibrary(world.store, ID_SECRET, clock=lambda: clock[0])
+    world.store.fail_with, world.store.fail_ops, world.store.list_keys = "r2_InternalError", {"list"}, good
+    assert read() == (False, "no-store")
+    world.store.fail_with = None
+    assert read() == (False, "no-store")  # still inside BOARD_RETRY
+    clock[0] += library.BOARD_RETRY
+    assert read() == (True, "public, max-age=60")
 
 
 def test_the_board_does_not_override_the_hypersound_switch(client, world):

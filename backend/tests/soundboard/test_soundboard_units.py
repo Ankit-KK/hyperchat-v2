@@ -235,6 +235,39 @@ def client(monkeypatch):
     get_settings.cache_clear()
 
 
+def test_board_readers_share_one_listing_and_none_waits_long(monkeypatch):
+    monkeypatch.setattr(library, "BOARD_WAIT", 0.05)
+    store, clock, calls = InMemoryObjectStore(), [0.0], []
+    store.seed_library("hypersounds/drum.mp3")
+    good = store.list_keys
+
+    async def run():
+        release = asyncio.Event()
+
+        async def slow(prefix):
+            calls.append(prefix)
+            await release.wait()
+            return await good(prefix)
+
+        store.list_keys = slow
+        lib = HypersoundLibrary(store, clock=lambda: clock[0])
+        async with asyncio.timeout(2):
+            assert await asyncio.gather(*(lib.for_board() for _ in range(20))) == [None] * 20  # nobody queues
+            assert await lib.for_board() is None
+            clock[0] += library.BOARD_RETRY
+            assert await lib.for_board() is None  # asks again, and waits for the same listing
+            assert calls == ["hypersounds/"]
+            checkout = asyncio.create_task(lib.by_url())  # checkout keeps asking: no time limit, no pause
+            await asyncio.sleep(0.1)
+            assert not checkout.done()
+            release.set()
+            sold = await checkout
+            assert list(sold.values()) == ["hypersounds/drum.mp3"]
+            assert await lib.for_board() == sold and len(calls) == 2  # the late listing filled the cache
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("secret", ["TEST-ONLY-media-ids", None])
 def test_the_app_gives_the_library_the_upload_secret(monkeypatch, secret):
     """main.py's wiring: with the secret the running app offers identifiers, without it none (addresses still work)."""

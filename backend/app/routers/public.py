@@ -79,8 +79,11 @@ async def streamer_pricing(slug: str, request: Request, response: Response,
 
 @streamers_router.get("/{slug}/soundboard", response_model=Soundboard)
 async def streamer_soundboard(slug: str, request: Request, response: Response) -> Soundboard:
-    result = await _service(request).soundboard(slug, getattr(request.app.state, "hypersounds", None))
-    _cache(response, "soundboard")
+    result, complete = await _service(request).soundboard(slug, getattr(request.app.state, "hypersounds", None))
+    if complete:
+        _cache(response, "soundboard")
+    else:  # what is buyable could not be read: do not keep "nothing" for a minute
+        response.headers["Cache-Control"] = "no-store"
     return result
 
 

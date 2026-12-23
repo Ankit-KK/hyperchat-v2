@@ -161,19 +161,17 @@ class PublicService:
                        message_char_tiers=pricing.message_char_tiers(s["message_char_tiers"], cur, rates),
                        voice_duration_tiers=pricing.voice_tiers(own, platform, cur, rates))
 
-    async def soundboard(self, slug: str, library=None) -> Soundboard:
+    async def soundboard(self, slug: str, library=None) -> tuple[Soundboard, bool]:
         """`library`: the platform HypersoundLibrary. Without it, or when it cannot be read, nothing is buyable (as at
-        checkout) and the list still answers."""
+        checkout) and the list still answers. The flag is False when it could not be read: do not cache that answer."""
         s = await self._streamer(slug)
         if not s["soundboard_enabled"]:
             raise ApiError(404, "Soundboard not enabled", "soundboard_disabled")
         platform, own = await self.repo.soundboard_slots(s["streamer_slug"])
-        keys, sold = soundboard.own_keys(platform, own), {}
-        if library is not None and s["hypersound_enabled"]:
-            try:
-                sold = soundboard.sellable(await library.by_url(), platform, own)  # as library.buyable_sounds
-            except ApiError:
-                pass
+        keys, available = soundboard.own_keys(platform, own), {}
+        if library is not None and library.store is not None and s["hypersound_enabled"]:
+            available = await library.for_board()
+        sold = soundboard.sellable(available or {}, platform, own)  # as library.buyable_sounds
 
         def sound(item: dict) -> dict:
             key = keys.get(item["audio_url"])
@@ -181,7 +179,7 @@ class PublicService:
             return {**item, "sound_id": sound_id, "buyable": sound_id is not None and item["audio_url"] in sold,
                     "thumb_url": image_url(self.store, item["thumb_url"])}
 
-        return Soundboard(sounds=[sound(item) for item in soundboard.merge(platform, own)])
+        return Soundboard(sounds=[sound(item) for item in soundboard.merge(platform, own)]), available is not None
 
     async def goal(self, slug: str) -> Goal:
         s = await self._streamer(slug)

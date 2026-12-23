@@ -20,6 +20,7 @@ from app.storage.r2 import ObjectStore, StorageError
 SOUNDS, THUMBS = "hypersounds/", "hypersound-thumbs/"
 THUMB_PRIORITY = {"gif": 0, "jpg": 1, "jpeg": 2, "png": 3}
 CACHE_SECONDS = 60
+BOARD_WAIT, BOARD_RETRY = 2, 5  # seconds: the public board's wait for R2, and its pause after a failure
 UNAVAILABLE = "Sound library unavailable"
 
 
@@ -46,8 +47,9 @@ def build(sound_keys: list[str], thumb_keys: list[str], public_url, sound_id=lam
             continue
         stem = name[:-4]
         thumb = thumbs.get(stem.lower())
-        sounds.append(Hypersound(id=stem, sound_id=sound_id(key), display_name=display_name(stem.rsplit("/", 1)[-1]) or stem,
-                                 audio_url=public_url(key), thumb_url=public_url(thumb[1]) if thumb else None))
+        sounds.append(Hypersound(id=stem, sound_id=sound_id(key), audio_url=public_url(key),
+                                 display_name=display_name(stem.rsplit("/", 1)[-1]) or stem,
+                                 thumb_url=public_url(thumb[1]) if thumb else None))
     return sounds
 
 
@@ -57,6 +59,8 @@ class HypersoundLibrary:
         self.ids = MediaIds(id_secret)
         self._cached: tuple[float, Hypersounds] | None = None
         self._lock = asyncio.Lock()
+        self._listing: asyncio.Task | None = None  # for_board's
+        self._board_pause = float("-inf")
 
     async def sounds(self) -> Hypersounds:
         if self.store is None:
@@ -81,6 +85,27 @@ class HypersoundLibrary:
         sounds = (await self.sounds()).sounds
         base = self.store.public_url("")
         return {s.audio_url: unquote(s.audio_url.removeprefix(base)) for s in sounds}
+
+    async def for_board(self) -> dict[str, str] | None:
+        """by_url() for the public board, which must answer without R2: None when the listing fails or takes longer than
+        BOARD_WAIT, and at once for BOARD_RETRY seconds after that. All readers share one listing; it is never
+        cancelled (its thread would stay busy, and retries would pile up) and fills the cache when it ends."""
+        if self._cached and self._cached[0] > self._clock():
+            return await self.by_url()
+        if self._board_pause > self._clock():
+            return None
+        if self._listing is None or self._listing.done():
+            self._listing = asyncio.create_task(self.by_url())
+            self._listing.add_done_callback(lambda t: t.cancelled() or t.exception())  # it may fail with nobody waiting
+        listing = self._listing
+        await asyncio.wait({listing}, timeout=BOARD_WAIT)
+        if listing.done():
+            try:
+                return listing.result()
+            except ApiError:
+                pass
+        self._board_pause = self._clock() + BOARD_RETRY
+        return None
 
 
 async def buyable_sounds(creator: dict, library: "HypersoundLibrary", repo) -> dict[str, str]:

@@ -1,4 +1,4 @@
-"""Opaque identifiers for sounds and donor uploads (design: SRP-RAW-URLS r3).
+"""Opaque identifiers for sounds and donor uploads (design: SRP-RAW-URLS r4).
 
 An identifier only names a file: it proves nothing about who sends it. Every caller resolves it on the server and
 then runs the same ownership, type, visibility and age checks as for a stored address.

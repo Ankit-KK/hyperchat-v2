@@ -54,6 +54,9 @@ and then runs every check it runs for a URL. The donation always stores the serv
 - **Limits that stay:** the donor has no account, so whoever holds an `upload_id` can attach that file to more than one
   donation to the same creator within 23 hours (as with the URL); preventing it needs a table and its own approval. A
   library file must never be overwritten with another sound under the same name: its `sound_id` would not change.
+- **Later payment attempts** (`PaymentService.next_attempt`, older than the identifiers) copy the stored file and do not
+  repeat these checks before the new order: a sound hidden or replaced since the first attempt can still be paid for (the
+  file the donor chose, never another), and an upload that has expired is refused only after the order exists.
 
 ## Anonymous previews
 
