@@ -5,6 +5,7 @@ covers only whole days that ended more than 24 hours ago). Synthetic rows only."
 
 import hashlib
 import json
+import uuid
 from datetime import UTC, date, datetime, timedelta
 
 import psycopg
@@ -13,7 +14,7 @@ import pytest
 from tests.agency.test_agency_commission_accrual_db import accrue, expected, seed_rate
 from tests.agency.test_agency_commission_rates_db import admin, affiliation
 from tests.agency.test_agency_portal_db import AGENCY, PASSWORD, owner, portal  # noqa: F401 (portal: the fixture)
-from tests.integration import db, fixture_db, make_streamer, new_browser, requires_db
+from tests.integration import acting_admin, db, fixture_db, make_streamer, make_user, new_browser, requires_db
 from tests.payments.test_ledger_db import LEDGER, _paid_in, _post, as_role
 from tests.payments.test_payout_batches_db import _admin_session, policy  # noqa: F401
 from tests.stepup.test_mfa_api import ceremony
@@ -129,6 +130,115 @@ def test_a_range_report_is_stored_once_with_its_hashes_and_its_figures_match_the
         assert closing[component] >= expected[component], component  # this donation is inside the closing totals
     waiting = [line for line in data["lines"] if line["status"] == "unavailable"]
     assert waiting and all(line["amount_inr_paise"] is None for line in waiting)  # never zero for a missing source
+
+
+# ── the named administrator must be signed in (owner decision 2026-12-23) ──────────────────────────────────────
+
+RANGE = "SELECT * FROM public.report_request_range(%s, 'platform', NULL, %s, %s)"
+LIST = "SELECT * FROM public.report_admin_list(%s, NULL, NULL, 50, 0)"
+GET = "SELECT * FROM public.report_admin_get(%s, %s)"
+OLD_RULE = "SELECT EXISTS (SELECT 1 FROM public.users WHERE id = %s AND role = 'admin' AND is_active)"
+
+
+def direct(sql: str, *args) -> list[tuple]:
+    """Straight to the database as the API's role: no route, so no sign-in check in front of it."""
+    with db() as conn:
+        return conn.execute(sql, args).fetchall()
+
+
+def change_session(session: str, change: str) -> None:
+    with fixture_db() as conn:
+        assert conn.execute(f"UPDATE public.sessions SET {change} WHERE id = %s", (session,)).rowcount == 1
+
+
+def change_user(user: str, change: str) -> None:
+    with fixture_db() as conn:
+        assert conn.execute(f"UPDATE public.users SET {change} WHERE id = %s", (user,)).rowcount == 1
+
+
+def _never_signed_in() -> str:
+    return make_user(f"rep-never-{uuid.uuid4().hex[:8]}@authtest.invalid", role="admin", password=None)
+
+
+def _after(target: str, change: str) -> str:
+    by = acting_admin()
+    (change_session if target == "session" else change_user)(getattr(by, target).id, change)
+    return by.user.id
+
+
+NOT_SIGNED_IN = {  # who is named -> does the old rule (active administrator) still accept them?
+    "never signed in": (_never_signed_in, True),
+    "idle expired": (lambda: _after("session", "idle_expires_at = now() - interval '1 second'"), True),
+    "absolutely expired": (lambda: _after("session", "absolute_expires_at = now() - interval '1 second'"), True),
+    "revoked": (lambda: _after("session", "revoked_at = now() - interval '1 second'"), True),
+    "disabled, session live": (lambda: _after("user", "is_active = false"), False),
+    "role removed, session live": (lambda: _after("user", "role = 'user'"), False),
+    "unknown id": (lambda: str(uuid.uuid4()), False),
+    "another account's session id": (lambda: acting_admin().session.id, False),
+    "nobody": (lambda: None, False),
+}
+
+
+@pytest.mark.parametrize("who", NOT_SIGNED_IN)
+def test_an_administrator_who_is_not_signed_in_is_refused_by_the_database_itself(portal, who):  # noqa: F811
+    switch_on()
+    signed_in = acting_admin().user.id  # another administrator IS signed in throughout: that must not help
+    day, other_day = (today_ist() - timedelta(days=n) for n in (10, 11))
+    [(result, report, _)] = direct(RANGE, signed_in, day, day)
+    assert result == "created"
+    make, old_rule_accepts = NOT_SIGNED_IN[who]
+    named = make()
+    with fixture_db() as conn:
+        assert conn.execute(OLD_RULE, (named,)).fetchone()[0] is old_rule_accepts
+        if who.endswith("session live"):  # refused for the account, not for want of a session
+            assert conn.execute("SELECT count(*) FROM public.sessions WHERE user_id = %s AND revoked_at IS NULL "
+                                "AND idle_expires_at > now() AND absolute_expires_at > now()", (named,)).fetchone()[0] == 1
+    for rows in (direct(RANGE, named, other_day, other_day), direct(RANGE, named, day, day), direct(LIST, named),
+                 direct(GET, named, report)):
+        assert len(rows) == 1 and rows[0][0] == "not_authorized" and set(rows[0][1:]) == {None}, rows
+    with fixture_db() as conn:  # nothing was stored under anybody's name
+        assert conn.execute("SELECT report_id, actor_user_id::text FROM public.report_versions").fetchall() == [
+            (report, signed_in)]
+    assert direct(RANGE, signed_in, other_day, other_day)[0][0] == "created"  # the same call, by one who is signed in
+
+
+def test_a_signed_in_administrator_keeps_every_door_and_one_live_session_is_enough(portal):  # noqa: F811
+    switch_on()
+    by = acting_admin()
+    with fixture_db() as conn:  # an older, ended session beside the live one changes nothing
+        conn.execute("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, "
+                     "absolute_expires_at, revoked_at) VALUES (%s, %s, %s, now() + interval '1 hour', "
+                     "now() + interval '1 hour', now() - interval '1 minute')",
+                     (by.user.id, uuid.uuid4().hex * 2, uuid.uuid4().hex * 2))
+    day = today_ist() - timedelta(days=10)
+    [(result, report, version)] = direct(RANGE, by.user.id, day, day)
+    assert (result, version) == ("created", 1)
+    assert direct(RANGE, by.user.id, day, day) == [("exists", report, 1)]
+    assert [row[:2] for row in direct(LIST, by.user.id)] == [("ok", report)]
+    assert [row[:2] for row in direct(GET, by.user.id, report)] == [("ok", report)]
+    change_session(by.session.id, "revoked_at = now()")  # signing out closes them at once
+    assert [direct(LIST, by.user.id)[0][0], direct(GET, by.user.id, report)[0][0]] == ["not_authorized"] * 2
+
+
+def test_the_timer_needs_no_session_and_can_name_no_administrator(portal):  # noqa: F811
+    switch_on()
+    month = _month_back(2)
+    posted_donation(datetime(month.year, month.month, 10, 12, tzinfo=UTC))
+    signed_in = acting_admin().user.id
+    result, report, _ = month_call("platform", None, month)
+    assert result == "created"
+    with fixture_db() as conn:
+        assert conn.execute("SELECT generated_by, actor_user_id FROM public.report_versions WHERE report_id = %s",
+                            (report,)).fetchone() == ("timer", None)
+    day = today_ist() - timedelta(days=10)
+    for sql, args in ((RANGE, (signed_in, day, day)), (LIST, (signed_in,)), (GET, (signed_in, report)),
+                      ("SELECT * FROM public.report_generate_core('platform', NULL, %s, %s, now(), 'admin', %s)",
+                       (day, day, signed_in))):
+        with pytest.raises(REFUSED), as_role(LEDGER) as conn:
+            conn.execute(sql, args)
+    with pytest.raises(REFUSED):  # nor may the API's role pass by the check through the internal function
+        direct("SELECT * FROM public.report_generate_core('platform', NULL, %s, %s, now(), 'admin', %s)",
+               day, day, signed_in)
 
 
 def test_today_is_too_early_and_a_range_over_a_year_is_refused(portal):  # noqa: F811

@@ -29,12 +29,16 @@ Objects
 * report_versions    append-only for every role, the owner too. SELECT: hyperchat_readonly only.
 * report_build_platform / report_build_agency  STABLE builders (internal, EXECUTE nobody). report_compose wraps them.
 * report_generate_core (internal) and its two doors: report_generate_month (hyperchat_ledger, the timer; safe to run
-  repeatedly) and report_request_range (hyperchat_app, an active administrator, whole completed IST days, at most 366).
+  repeatedly) and report_request_range (hyperchat_app, a signed-in administrator, whole completed IST days, at most 366).
   report_due() lists the months that still lack a report (hyperchat_ledger).
 * report_correct     hyperchat_app; owner + passkey.
-* report_admin_list / report_admin_get   active administrators. agency_statement_list / agency_statement_get   the
+* report_admin_list / report_admin_get   signed-in administrators. agency_statement_list / agency_statement_get   the
   signed-in agency's own statements only; agency_portal_access decides: full = all, restricted = periods that began
   before the closure, none = the same answer as not found.
+
+The administrator named to report_request_range, report_admin_list and report_admin_get must be active, still an
+administrator and hold a live session (owner decision 2026-12-23). Remaining risk: a taken-over API can still name another
+administrator who is signed in at that moment; nothing here proves that this administrator asked for the report.
 
 Agency statements never carry creator earnings, viewer data, fee_bp, applied_bp, streamer or donation ids. They list the
 affiliated creators with their AGREED rate (names only) and show commission only as agency totals.
@@ -187,9 +191,13 @@ HELPERS_SQL = r"""
     CREATE FUNCTION public.report_ist_start(p_day date) RETURNS timestamptz LANGUAGE sql IMMUTABLE @@DEFINER@@ AS $$
         SELECT (p_day::timestamp AT TIME ZONE 'UTC') - interval '5 hours 30 minutes'
     $$;
+    -- administrators only: active, still an administrator, and signed in now (a live session of that same account).
+    -- The timer never comes here (it names nobody) and neither does an agency.
     CREATE FUNCTION public.report_actor_ok(p_actor uuid) RETURNS boolean LANGUAGE sql STABLE @@DEFINER@@ AS $$
-        SELECT p_actor IS NOT NULL AND EXISTS (SELECT 1 FROM public.users u
-                                               WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active)
+        SELECT p_actor IS NOT NULL AND EXISTS (
+            SELECT 1 FROM public.users u JOIN public.sessions s ON s.user_id = u.id
+            WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active
+              AND s.revoked_at IS NULL AND s.idle_expires_at > now() AND s.absolute_expires_at > now())
     $$;
     -- CSV cell of free text: line breaks to a space, a leading = + - @ tab becomes text (apostrophe), always quoted
     CREATE FUNCTION public.report_csv_cell(p_text text) RETURNS text LANGUAGE sql IMMUTABLE @@DEFINER@@ AS $$
