@@ -218,8 +218,8 @@ Read only, and it changes no figure: nothing in the ledger, the matcher, FX or r
 - `ledger_settlement_row_ok` refuses a row whose flags are missing or not JSON booleans, and a row that says a value was not
   reported but carries a non-zero one.
 
-**The read**: `GET /api/v1/admin/ledger/settlements/{provider}/{settlement_ref}/lines?limit=&offset=`, for an active admin
-only (`ledger_admin_settlement_lines`, 0093's style, `no-store`).
+**The read**: `GET /api/v1/admin/ledger/settlements/{provider}/{settlement_ref}/lines?limit=&offset=`, for a signed-in
+active admin only (`ledger_admin_settlement_lines`, 0093's style, `no-store`; the function asks for a live session itself).
 
 - `lines` are returned by line, paged (at most 200).
 - `totals_by_currency` covers the whole settlement. A fee or tax total is given only when every line's value is
