@@ -59,10 +59,10 @@ const item = (over: object = {}) => ({
   amount_inr: 100,
   message: "hello",
   message_visible: true,
-  voice_message_url: null,
-  tts_audio_url: null,
-  hypersound_url: null,
-  media_url: null,
+  has_voice: false,
+  has_tts: false,
+  has_hypersound: false,
+  has_media: false,
   media_type: null,
   moderation_status: "pending",
   created_at: "2026-12-08T10:00:00Z",
@@ -277,12 +277,12 @@ describe("the queue", () => {
     answers.queue = () =>
       ok({
         donations: [
-          item({ message: null, voice_message_url: "https://b/voice.webm" }),
+          item({ message: null, has_voice: true }),
           item({
             donation_id: "d2",
             donor_name: "Mei",
             message: null,
-            media_url: "https://b/p.png",
+            has_media: true,
             media_type: "image",
           }),
         ],
@@ -345,9 +345,7 @@ describe("the queue", () => {
   it("replays an approved interaction's audio on stream", async () => {
     answers.queue = () =>
       ok({
-        donations: [
-          item({ moderation_status: "approved", message: null, voice_message_url: "https://b/v.webm" }),
-        ],
+        donations: [item({ moderation_status: "approved", message: null, has_voice: true })],
         pending_count: 0,
         next_cursor: null,
         has_more: false,
@@ -364,7 +362,7 @@ describe("the queue", () => {
   it("reads a transcript, asks for one once, and reads it again", async () => {
     answers.queue = () =>
       ok({
-        donations: [item({ message: null, voice_message_url: "https://b/v.webm" })],
+        donations: [item({ message: null, has_voice: true })],
         pending_count: 1,
         next_cursor: null,
         has_more: false,
@@ -403,7 +401,7 @@ describe("the queue", () => {
   ])("says why a voice message cannot be transcribed (%i %s)", async (status, text) => {
     answers.queue = () =>
       ok({
-        donations: [item({ message: null, voice_message_url: "https://b/v.webm" })],
+        donations: [item({ message: null, has_voice: true })],
         pending_count: 1,
         next_cursor: null,
         has_more: false,

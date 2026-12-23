@@ -91,16 +91,21 @@
             "title": "Donor Name",
             "type": "string"
           },
-          "hypersound_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hypersound Url"
+          "has_hypersound": {
+            "title": "Has Hypersound",
+            "type": "boolean"
+          },
+          "has_media": {
+            "title": "Has Media",
+            "type": "boolean"
+          },
+          "has_tts": {
+            "title": "Has Tts",
+            "type": "boolean"
+          },
+          "has_voice": {
+            "title": "Has Voice",
+            "type": "boolean"
           },
           "media_type": {
             "anyOf": [
@@ -112,17 +117,6 @@
               }
             ],
             "title": "Media Type"
-          },
-          "media_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Media Url"
           },
           "message": {
             "anyOf": [
@@ -170,28 +164,6 @@
           "streamer_slug": {
             "title": "Streamer Slug",
             "type": "string"
-          },
-          "tts_audio_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tts Audio Url"
-          },
-          "voice_message_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Voice Message Url"
           }
         },
         "required": [
@@ -202,10 +174,10 @@
           "amount_inr",
           "message",
           "message_visible",
-          "voice_message_url",
-          "tts_audio_url",
-          "hypersound_url",
-          "media_url",
+          "has_voice",
+          "has_tts",
+          "has_hypersound",
+          "has_media",
           "media_type",
           "moderation_status",
           "created_at",
@@ -2144,16 +2116,21 @@
             "title": "Donor Name",
             "type": "string"
           },
-          "hypersound_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hypersound Url"
+          "has_hypersound": {
+            "title": "Has Hypersound",
+            "type": "boolean"
+          },
+          "has_media": {
+            "title": "Has Media",
+            "type": "boolean"
+          },
+          "has_tts": {
+            "title": "Has Tts",
+            "type": "boolean"
+          },
+          "has_voice": {
+            "title": "Has Voice",
+            "type": "boolean"
           },
           "media_type": {
             "anyOf": [
@@ -2165,17 +2142,6 @@
               }
             ],
             "title": "Media Type"
-          },
-          "media_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Media Url"
           },
           "message": {
             "anyOf": [
@@ -2219,28 +2185,6 @@
           "reversed_inr": {
             "title": "Reversed Inr",
             "type": "number"
-          },
-          "tts_audio_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tts Audio Url"
-          },
-          "voice_message_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Voice Message Url"
           }
         },
         "required": [
@@ -2251,10 +2195,10 @@
           "amount_inr",
           "message",
           "message_visible",
-          "voice_message_url",
-          "tts_audio_url",
-          "hypersound_url",
-          "media_url",
+          "has_voice",
+          "has_tts",
+          "has_hypersound",
+          "has_media",
           "media_type",
           "moderation_status",
           "created_at",
@@ -4024,16 +3968,21 @@
             "title": "Donor Name",
             "type": "string"
           },
-          "hypersound_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hypersound Url"
+          "has_hypersound": {
+            "title": "Has Hypersound",
+            "type": "boolean"
+          },
+          "has_media": {
+            "title": "Has Media",
+            "type": "boolean"
+          },
+          "has_tts": {
+            "title": "Has Tts",
+            "type": "boolean"
+          },
+          "has_voice": {
+            "title": "Has Voice",
+            "type": "boolean"
           },
           "is_donor_banned": {
             "title": "Is Donor Banned",
@@ -4049,17 +3998,6 @@
               }
             ],
             "title": "Media Type"
-          },
-          "media_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Media Url"
           },
           "message": {
             "anyOf": [
@@ -4103,28 +4041,6 @@
           "reversed_inr": {
             "title": "Reversed Inr",
             "type": "number"
-          },
-          "tts_audio_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tts Audio Url"
-          },
-          "voice_message_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Voice Message Url"
           }
         },
         "required": [
@@ -4135,10 +4051,10 @@
           "amount_inr",
           "message",
           "message_visible",
-          "voice_message_url",
-          "tts_audio_url",
-          "hypersound_url",
-          "media_url",
+          "has_voice",
+          "has_tts",
+          "has_hypersound",
+          "has_media",
           "media_type",
           "moderation_status",
           "created_at",

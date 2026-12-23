@@ -549,9 +549,9 @@ export type AdminDonation = {
   net_inr: number;
   message: string | null;
   message_visible: boolean;
-  voice_message_url: string | null;
-  hypersound_url: string | null;
-  media_url: string | null;
+  has_voice: boolean;
+  has_hypersound: boolean;
+  has_media: boolean;
   ai_kind: string | null;
   moderation_status: string;
   reversal_flag: string | null;

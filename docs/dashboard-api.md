@@ -182,8 +182,11 @@ creator's slug or URL. Preserve moderation, validation and audit logging." Rules
 ## G2 donations
 - **D-R2 list:** paid (`payment_status = 'success'`) and approved or auto-approved donations, newest
   first. Fields: `donation_id, donor_name, amount, currency, amount_inr, message, message_visible,
-  voice_message_url, tts_audio_url, hypersound_url, media_url, media_type,
-  moderation_status, created_at, ai_kind, ai_prompt, ai_blocked`. Hidden messages are included (the creator moderates
+  has_voice, has_tts, has_hypersound, has_media, media_type,
+  moderation_status, created_at, ai_kind, ai_prompt, ai_blocked`. The four `has_*` booleans say that a file is stored,
+  never where (SRP-RAW-URLS); `has_hypersound` is a stored HyperSound only, an AI sound is `ai_kind`. To play or show
+  one donation's media: `POST .../donations/{id}/media` (`docs/media-access.md`). The moderation queue, the moderation
+  result and the admin list carry the same fields. Hidden messages are included (the creator moderates
   them). `ai_kind` (`sfx` / `music`) and the donor's `ai_prompt` (migration 0047) are shown here and in the admin list,
   never on stream; `ai_blocked` is true when moderation blocked the prompt (the alert played silence) and then
   `ai_prompt` is `null`.

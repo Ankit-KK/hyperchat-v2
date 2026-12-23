@@ -35,10 +35,10 @@ const row = (over: object = {}) => ({
   amount_inr: 100,
   message: "hello",
   message_visible: true,
-  voice_message_url: null,
-  tts_audio_url: null,
-  hypersound_url: null,
-  media_url: null,
+  has_voice: false,
+  has_tts: false,
+  has_hypersound: false,
+  has_media: false,
   media_type: null,
   moderation_status: "approved",
   created_at: "2026-12-08T10:00:00Z",
@@ -195,9 +195,9 @@ describe("interactions", () => {
 
   it("names each kind as the creator would", () => {
     expect(kindOf(row() as never)).toBe("Message");
-    expect(kindOf(row({ voice_message_url: "v" }) as never)).toBe("Voice message");
-    expect(kindOf(row({ media_url: "m", media_type: "gif" }) as never)).toBe("GIF");
-    expect(kindOf(row({ hypersound_url: "h" }) as never)).toBe("HyperSound");
+    expect(kindOf(row({ has_voice: true }) as never)).toBe("Voice message");
+    expect(kindOf(row({ has_media: true, media_type: "gif" }) as never)).toBe("GIF");
+    expect(kindOf(row({ has_hypersound: true }) as never)).toBe("HyperSound");
     expect(kindOf(row({ ai_kind: "music" }) as never)).toBe("AI music");
   });
 

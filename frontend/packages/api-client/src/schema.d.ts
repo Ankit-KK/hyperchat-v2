@@ -4450,12 +4450,16 @@ export interface components {
             donation_id: string;
             /** Donor Name */
             donor_name: string;
-            /** Hypersound Url */
-            hypersound_url: string | null;
+            /** Has Hypersound */
+            has_hypersound: boolean;
+            /** Has Media */
+            has_media: boolean;
+            /** Has Tts */
+            has_tts: boolean;
+            /** Has Voice */
+            has_voice: boolean;
             /** Media Type */
             media_type: string | null;
-            /** Media Url */
-            media_url: string | null;
             /** Message */
             message: string | null;
             /** Message Visible */
@@ -4470,10 +4474,6 @@ export interface components {
             reversed_inr: number;
             /** Streamer Slug */
             streamer_slug: string;
-            /** Tts Audio Url */
-            tts_audio_url: string | null;
-            /** Voice Message Url */
-            voice_message_url: string | null;
         };
         /** AdminDonationPage */
         AdminDonationPage: {
@@ -5113,12 +5113,16 @@ export interface components {
             donation_id: string;
             /** Donor Name */
             donor_name: string;
-            /** Hypersound Url */
-            hypersound_url: string | null;
+            /** Has Hypersound */
+            has_hypersound: boolean;
+            /** Has Media */
+            has_media: boolean;
+            /** Has Tts */
+            has_tts: boolean;
+            /** Has Voice */
+            has_voice: boolean;
             /** Media Type */
             media_type: string | null;
-            /** Media Url */
-            media_url: string | null;
             /** Message */
             message: string | null;
             /** Message Visible */
@@ -5131,10 +5135,6 @@ export interface components {
             reversal_flag: ("reversed" | "dispute_open" | "under_review") | null;
             /** Reversed Inr */
             reversed_inr: number;
-            /** Tts Audio Url */
-            tts_audio_url: string | null;
-            /** Voice Message Url */
-            voice_message_url: string | null;
         };
         /** DonationMedia */
         DonationMedia: {
@@ -5675,14 +5675,18 @@ export interface components {
             donation_id: string;
             /** Donor Name */
             donor_name: string;
-            /** Hypersound Url */
-            hypersound_url: string | null;
+            /** Has Hypersound */
+            has_hypersound: boolean;
+            /** Has Media */
+            has_media: boolean;
+            /** Has Tts */
+            has_tts: boolean;
+            /** Has Voice */
+            has_voice: boolean;
             /** Is Donor Banned */
             is_donor_banned: boolean;
             /** Media Type */
             media_type: string | null;
-            /** Media Url */
-            media_url: string | null;
             /** Message */
             message: string | null;
             /** Message Visible */
@@ -5695,10 +5699,6 @@ export interface components {
             reversal_flag: ("reversed" | "dispute_open" | "under_review") | null;
             /** Reversed Inr */
             reversed_inr: number;
-            /** Tts Audio Url */
-            tts_audio_url: string | null;
-            /** Voice Message Url */
-            voice_message_url: string | null;
         };
         /** QueuePage */
         QueuePage: {

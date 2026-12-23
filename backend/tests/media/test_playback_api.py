@@ -237,7 +237,9 @@ def test_donation_media_is_signed_only_for_that_creators_paid_donation(media):
     body = r.json()
     assert SIGNATURE in body["voice_url"] and SIGNATURE in body["media_url"] and body["tts_url"] is None
     listed = media.get(f"{S}/{slug}/donations")
-    assert voice in listed.text and SIGNATURE not in listed.text  # the list never issues
+    assert BASE not in listed.text and SIGNATURE not in listed.text  # neither the stored address nor a signed one
+    [row] = listed.json()["donations"]
+    assert (row["has_voice"], row["has_media"], row["has_hypersound"]) == (True, True, False)
     with db() as conn:
         conn.execute("UPDATE public.donations SET media_url = %s WHERE id = %s", (foreign, did))
     assert media.post(f"{S}/{slug}/donations/{did}/media", headers=h).json()["media_url"] is None

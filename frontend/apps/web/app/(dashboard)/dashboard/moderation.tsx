@@ -262,8 +262,8 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
       )}
       {item.ai_prompt && <p className="break-words text-muted-foreground">Prompt: {plain(item.ai_prompt)}</p>}
       <MediaPreview creator={creator} item={item} />
-      {item.voice_message_url && <Transcript creator={creator} item={item} />}
-      {approved && (item.voice_message_url || item.tts_audio_url || item.hypersound_url || item.ai_kind) && (
+      {item.has_voice && <Transcript creator={creator} item={item} />}
+      {approved && (item.has_voice || item.has_tts || item.has_hypersound || item.ai_kind) && (
         <Replay creator={creator} item={item} />
       )}
       <div className="flex flex-wrap gap-2 border-t border-border/60 pt-3">
@@ -387,8 +387,8 @@ function MediaPreview({ creator, item }: { creator: CreatorRef; item: QueueItem 
   const audio = useRef<HTMLAudioElement | null>(null);
   useEffect(() => () => audio.current?.pause(), []);
 
-  const sound = item.voice_message_url ? "voice" : item.hypersound_url ? "hypersound" : null;
-  if (!sound && !item.media_url) return null;
+  const sound = item.has_voice ? "voice" : item.has_hypersound ? "hypersound" : null;
+  if (!sound && !item.has_media) return null;
 
   async function fetchMedia() {
     setBusy(true);
@@ -429,7 +429,7 @@ function MediaPreview({ creator, item }: { creator: CreatorRef; item: QueueItem 
             {sound === "voice" ? "Play voice message" : "Play sound"}
           </Button>
         )}
-        {item.media_url && (
+        {item.has_media && (
           <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void show()}>
             {picture ? "Hide picture" : "Show picture"}
           </Button>

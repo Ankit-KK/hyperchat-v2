@@ -188,10 +188,10 @@ class DonationItem(_Model):  # D-R2 row (hidden messages included: the creator m
     amount_inr: float
     message: str | None
     message_visible: bool
-    voice_message_url: str | None
-    tts_audio_url: str | None
-    hypersound_url: str | None
-    media_url: str | None
+    has_voice: bool  # is a file stored; never its address (SRP-RAW-URLS). To play or show it: POST .../{id}/media
+    has_tts: bool
+    has_hypersound: bool  # a stored HyperSound only; an AI sound is ai_kind
+    has_media: bool
     media_type: str | None
     moderation_status: str
     created_at: datetime

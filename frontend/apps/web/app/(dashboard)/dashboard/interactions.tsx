@@ -24,9 +24,9 @@ export const when = (iso: string) =>
 
 /** What the donor sent, in the creator's words (one attachment per interaction, as checkout allows). */
 export function kindOf(d: Interaction): string {
-  if (d.voice_message_url) return "Voice message";
-  if (d.media_url) return d.media_type === "gif" ? "GIF" : "Picture";
-  if (d.hypersound_url) return "HyperSound";
+  if (d.has_voice) return "Voice message";
+  if (d.has_media) return d.media_type === "gif" ? "GIF" : "Picture";
+  if (d.has_hypersound) return "HyperSound";
   if (d.ai_kind) return d.ai_kind === "sfx" ? "AI sound effect" : "AI music";
   return "Message";
 }
