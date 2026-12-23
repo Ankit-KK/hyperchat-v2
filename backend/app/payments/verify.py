@@ -2823,6 +2823,9 @@ HEAD_DELTAS = {
                              "obs_link_restore_checks which database's links were verified, and a trigger on "
                              "streamers ends every link on an owner change. No PAY-15 payment "
                              "object, role or grant on one changes"),
+    "0144": no_payment_delta("which media links were issued to whom (owner 2026-12-23): donation_media_links_issued "
+                             "(append-only; app SELECT and INSERT, readonly SELECT) and moderation_actions."
+                             "media_evidence. Nothing on donations, no PAY-15 payment object, role or grant changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

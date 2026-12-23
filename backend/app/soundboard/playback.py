@@ -7,7 +7,8 @@ PLAY_SECONDS). Signed URLs are never logged or stored.
   public_preview    anonymous viewer: exactly the sounds checkout would sell for this creator now
                     (library.buyable_sounds). Limited per IP, per IP's distinct sounds and per creator.
   creator_preview   signed-in owner / linked account / admin: any sound on their own board (also hidden ones)
-  donation_media    signed-in owner / linked account / admin: the media of one of that creator's paid donations
+  donation_media    signed-in owner / linked account / admin: the media of one of that creator's paid donations; the
+                    link is recorded (app.dashboard.media_review)
 """
 
 import hashlib
@@ -15,9 +16,8 @@ import hashlib
 from psycopg.rows import dict_row
 
 from app.core.errors import ApiError
+from app.dashboard.media_review import servable
 from app.dashboard.validation import parse_uuid
-from app.obs.media import choose
-from app.payments.rules import upload_key
 from app.security.audit import security_event
 from app.soundboard.library import buyable_sounds
 from app.storage.r2 import PLAY_SECONDS, NotPlayable, StorageError, playable_key
@@ -44,15 +44,15 @@ class PlaybackRepository:
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 "SELECT id::text AS id, streamer_id::text AS streamer_id, hypersound_url, voice_message_url, "
-                "tts_audio_url, media_url, message_visible FROM public.donations "
+                "tts_audio_url, media_url, message_visible, ai_kind FROM public.donations "
                 "WHERE id = %s AND streamer_id = %s AND payment_status = 'success'", (donation_id, streamer_id))
             return await cur.fetchone()
 
 
 class PlaybackService:
-    def __init__(self, *, public, soundboard, library, store, repo, limiter) -> None:
+    def __init__(self, *, public, soundboard, library, store, repo, limiter, review) -> None:
         self.public, self.soundboard, self.library = public, soundboard, library
-        self.store, self.repo, self.limiter = store, repo, limiter
+        self.store, self.repo, self.limiter, self.review = store, repo, limiter, review
 
     def _store(self):
         if self.store is None or not self.store.can_sign:
@@ -122,26 +122,20 @@ class PlaybackService:
             raise ApiError(404, "Donation not found", "donation_not_found")
         base = store.public_url("").rstrip("/")
 
-        def signed(url: str | None) -> str | None:
-            if not url:
+        def signed(column: str) -> str | None:
+            if not servable(row, column, base, access.streamer.slug):
                 return None
             try:
-                return store.presign_get(url, expires_in=PLAY_SECONDS)
+                return store.presign_get(row[column], expires_in=PLAY_SECONDS)
             except NotPlayable:
                 return None
             except StorageError:
                 raise ApiError(503, UNAVAILABLE, "media_signing_unavailable") from None
 
-        def audio(column: str) -> str | None:  # only this creator's (and this donation's) object of that kind
-            only = {"id": row["id"], "streamer_id": row["streamer_id"], column: row[column]}
-            return signed(row[column]) if choose(only, base, access.streamer.slug) else None
-
-        def image() -> str | None:
-            try:
-                upload_key(row["media_url"] or "", base, access.streamer.slug, "media")
-            except ApiError:
-                return None
-            return signed(row["media_url"])
-
-        return {"voice_url": audio("voice_message_url"), "tts_url": audio("tts_audio_url"),
-                "hypersound_url": audio("hypersound_url"), "media_url": image(), "expires_in": PLAY_SECONDS}
+        opened = await self.review.before_link(row, access.streamer.slug)
+        links = {"voice_url": signed("voice_message_url"), "tts_url": signed("tts_audio_url"),
+                 "hypersound_url": signed("hypersound_url"), "media_url": signed("media_url"),
+                 "expires_in": PLAY_SECONDS}
+        if opened:
+            await self.review.record(access, row, *opened)
+        return links

@@ -18,11 +18,13 @@ from psycopg import errors as pg_errors
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.dashboard.media_review import Look, evaluate
 from app.dashboard.moderation import Step, transition
 from app.dashboard.validation import WRITABLE_SETTINGS
 from app.jobs.queue import enqueue
 from app.payments import figures
 from app.realtime import outbox
+from app.security.audit import security_event
 
 # Nullable booleans / mode are served with their column default, as Phase 4 does for the public API.
 _SETTINGS_COLS = """streamer_slug AS slug, streamer_name AS name, status,
@@ -285,19 +287,22 @@ class DashboardRepository:
         return row["n"]
 
     async def moderate(self, streamer_id: str, donation_id: str, action: str, *, actor_user_id: str | None,
-                       actor_label: str, notes: str | None, bot: BotActor | None = None) -> tuple[str, Step, dict] | None:
+                       actor_label: str, notes: str | None, bot: BotActor | None = None,
+                       look: Look | None = None) -> tuple[str, Step, dict] | None:
         """One action in ONE transaction: lock the donation (scoped to the creator), decide with
         transition(), then write the donation, the donor total, the ban and the audit row.
 
         The SHARED moderation core (Phase 11): the dashboard (bot=None) and the Telegram / Discord bots (bot=BotActor)
-        all moderate through here, with the same state machine, audio job and realtime events.
+        all moderate through here, with the same state machine, audio job and realtime events. An approval's audit row
+        also says which media links its person had been given (`look`, app.dashboard.media_review); nothing is refused.
 
         Returns (previous status, step, donation row), or None when this creator has no such donation.
         NotPaid (raised by transition) rolls back with nothing written; so does any other error.
         Concurrent actions on one donation serialise on the row lock: the second sees the new state.
         """
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute("SELECT donor_name, amount_inr, payment_status, moderation_status, message_visible "
+            await cur.execute("SELECT donor_name, amount_inr, payment_status, moderation_status, message_visible, "
+                              "voice_message_url, media_url, hypersound_url, tts_audio_url, ai_kind "
                               "FROM public.donations WHERE id = %s AND streamer_id = %s FOR UPDATE",
                               (donation_id, streamer_id))
             current = await cur.fetchone()
@@ -317,12 +322,21 @@ class DashboardRepository:
                 # refuses a runtime-role moderation_status change (the UPDATE in _write_donation) that has no matching
                 # moderation_actions row, so a silent flip is impossible. An immediate trigger cannot see a row
                 # inserted after the UPDATE, so the audit row goes first.
+                evidence = None
+                if step.approve:
+                    try:
+                        async with conn.transaction():  # a savepoint: a failing check never costs the approval
+                            evidence = await evaluate(cur, donation_id, current, look, user_id=actor_user_id,
+                                                      bot=bot is not None)
+                    except Exception as exc:  # noqa: BLE001 - step 1 only records
+                        security_event("media_review_not_evaluated", reason=type(exc).__name__,
+                                       donation_id=donation_id)
                 if bot is None:
                     await self._record_action(cur, streamer_id, donation_id, action, current["moderation_status"],
-                                              step.new_status, actor_user_id, actor_label, notes)
+                                              step.new_status, actor_user_id, actor_label, notes, evidence)
                 else:
                     await self._record_bot_action(cur, streamer_id, donation_id, action, current["moderation_status"],
-                                                  step.new_status, bot, actor_label)
+                                                  step.new_status, bot, actor_label, evidence)
                 await self._write_donation(cur, streamer_id, donation_id, current, step, actor_label)
                 # the donor total follows from this UPDATE: the donations credit writer (migration 0031)
                 if step.ban:
@@ -405,29 +419,33 @@ class DashboardRepository:
             return deactivated, await cur.fetchone()
 
     async def _record_action(self, cur, streamer_id: str, donation_id: str, action: str, previous: str, new: str,
-                             actor_user_id: str | None, actor_label: str, notes: str | None) -> None:
+                             actor_user_id: str | None, actor_label: str, notes: str | None,
+                             evidence: dict | None) -> None:
         # created_at = clock_timestamp(), not the column default now() (the transaction START, taken before this
         # transaction waited for the donation's row lock): the audit rows of one donation sort in the order the
         # actions were applied, also when they raced.
         await cur.execute("""
             INSERT INTO public.moderation_actions (streamer_id, moderator_id, moderator_telegram_id, moderator_name,
-                donation_id, action_type, action_source, previous_status, new_status, notes, actor_user_id, created_at)
-            VALUES (%s, NULL, NULL, %s, %s, %s, 'dashboard', %s, %s, %s, %s, clock_timestamp())
-        """, (streamer_id, actor_label, donation_id, action, previous, new, notes, actor_user_id))
+                donation_id, action_type, action_source, previous_status, new_status, notes, actor_user_id, created_at,
+                media_evidence)
+            VALUES (%s, NULL, NULL, %s, %s, %s, 'dashboard', %s, %s, %s, %s, clock_timestamp(), %s)
+        """, (streamer_id, actor_label, donation_id, action, previous, new, notes, actor_user_id,
+              None if evidence is None else Jsonb(evidence)))
 
     @staticmethod
     async def _record_bot_action(cur, streamer_id: str, donation_id: str, action: str, previous: str, new: str,
-                                 bot: BotActor, actor_label: str) -> None:
+                                 bot: BotActor, actor_label: str, evidence: dict | None) -> None:
         # One audit row per APPLIED action, so a decision repeated after a reversal (reject, approve, reject) is
         # recorded every time (migration 0015 dropped the unique index that silently swallowed it). Duplicates never
         # get here: a redelivered webhook is dropped by its update / interaction id nonce, and the same action on a
         # donation already in that state is "unchanged" (no audit row, no counter). created_at: see _record_action.
         await cur.execute("""
             INSERT INTO public.moderation_actions (streamer_id, moderator_id, moderator_telegram_id, moderator_name,
-                donation_id, action_type, action_source, previous_status, new_status, notes, actor_user_id, created_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, clock_timestamp())
+                donation_id, action_type, action_source, previous_status, new_status, notes, actor_user_id, created_at,
+                media_evidence)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, clock_timestamp(), %s)
         """, (streamer_id, bot.moderator_id, bot.platform_user_id, actor_label, donation_id, action, bot.platform,
-              previous, new))
+              previous, new, None if evidence is None else Jsonb(evidence)))
         await cur.execute("UPDATE public.streamers_moderators SET last_action_at = now(), "
                           "total_actions = COALESCE(total_actions, 0) + 1 WHERE id = %s AND streamer_id = %s",
                           (bot.moderator_id, streamer_id))

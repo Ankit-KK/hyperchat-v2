@@ -688,6 +688,14 @@ def cleanup_synthetic_rows() -> None:
                     owner.execute("ALTER TABLE public.obs_link_reveals DISABLE TRIGGER obs_link_reveals_append_only")
                     owner.execute("DELETE FROM public.obs_link_reveals")  # a scratch database: synthetic rows only
                     owner.execute("ALTER TABLE public.obs_link_reveals ENABLE TRIGGER obs_link_reveals_append_only")
+        with fixture_db() as owner:  # 0144: the same, for the media links issued to synthetic accounts
+            if owner.execute("SELECT to_regclass('public.donation_media_links_issued') IS NOT NULL").fetchone()[0] \
+                    and owner.execute("SELECT EXISTS (SELECT 1 FROM public.donation_media_links_issued)").fetchone()[0]:
+                with owner.transaction():
+                    trigger = "TRIGGER donation_media_links_issued_append_only"
+                    owner.execute(f"ALTER TABLE public.donation_media_links_issued DISABLE {trigger}")
+                    owner.execute("DELETE FROM public.donation_media_links_issued")
+                    owner.execute(f"ALTER TABLE public.donation_media_links_issued ENABLE {trigger}")
         with fixture_db() as owner:  # synthetic admins are not deletable by the runtime role (migration 0024)
             owner.execute("DELETE FROM public.stepup_rate_limits WHERE key IN (SELECT 'user:' || id FROM public.users "
                           "WHERE email::text LIKE %s)", ("%" + DOMAIN,))  # the verifier's own counters (0025)

@@ -26,6 +26,19 @@ everyone (viewers behind one shared address share those 5). A signed URL is a be
 it can be reused or shared, and anything that can be viewed or played can be copied. Signed URLs are never logged or
 stored. A picture or sound that cannot be signed is left out; there is no unsigned fallback.
 
+**The record of an issued link (migration 0144; recording only, nothing is refused yet).** The donation media route writes
+one row to `donation_media_links_issued`: donation, kind, account, session, time, and SHA-256 values of the stored
+address and of the file's name, size and ETag. It never holds the link or the address. An approval writes what it found
+for each file to `moderation_actions.media_evidence` (`app/dashboard/media_review.py` lists the results).
+
+- **A row proves** that the server issued a link for that file to that account in that session. It does not prove that
+  the link was used, or that anyone watched, listened or understood.
+- It counts for 30 minutes, for the same account, session, donation and unchanged file.
+- A donation with several files gets no row: the answer holds every link, so it says nothing about one of them.
+- A bot approval is recorded as `dashboard_only`; an automatic approval gets no record and is not a review.
+- A failure of the recording never stops a link or an approval. The storage is asked for at most 2 seconds.
+- Log events: `media_review_would_refuse`, `media_link_not_recorded`, `media_review_not_evaluated`.
+
 Moderators: after an hour a button link stops working. Telegram `/pending` sends fresh ones; a Discord moderator without
 a dashboard account cannot reopen the media. A signed URL longer than 512 characters gets no button.
 

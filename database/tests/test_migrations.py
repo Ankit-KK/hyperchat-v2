@@ -114,6 +114,7 @@ EXPECTED_TABLES = {
     "agency_profiles", "agency_profile_events",  # 0119 (agency profile and contacts)
     "agency_termination_requests",  # 0120 (termination requests)
     "obs_link_reveals", "obs_link_restore_checks",  # 0121 (own OBS links)
+    "donation_media_links_issued",  # 0144 (media links issued)
 }
 
 
@@ -1038,7 +1039,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_termination_request_withdraw(uuid,uuid,uuid)",
                 "agency_termination_request_decide(uuid,uuid,text,text)",
                 # 0121 (own OBS links): the reveal records, the restore checks and the link's home; test_0121 pins them
-                "obs_link_reveals", "obs_link_restore_checks", "obs_link_home()")
+                "obs_link_reveals", "obs_link_restore_checks", "obs_link_home()",
+                # 0144: app SELECT and INSERT, readonly SELECT; tests/media/test_media_review_db.py pins them
+                "donation_media_links_issued")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -9104,6 +9107,67 @@ def test_obs_links_round_trip_keeps_existing_links_and_refuses_while_a_reveal_is
         with _owner() as conn:
             assert conn.execute("SELECT is_active FROM public.obs_tokens WHERE token_hash = 'migtest-0121'"
                                 ).fetchone() == (True,)
+            conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── which media links were issued to whom (migration 0144) ──
+MEDIA_LINKS = "0144"
+
+
+def _media_link_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.donation_media_links_issued') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND "
+                             "table_name = 'moderation_actions' AND column_name = 'media_evidence'").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE proname = 'donation_media_links_issued_append_only'"
+                             ).fetchone()[0])
+
+
+@pytest.mark.parametrize("kept", ["link", "evidence"])
+def test_media_links_round_trip_and_the_downgrade_refuses_while_one_is_recorded(monkeypatch, kept):
+    """Head-agnostic. An earlier audit row stays unevaluated (NULL); the downgrade refuses, changing nothing, while a
+    link or an approval's evidence is recorded."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(MEDIA_LINKS).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _media_link_state() == (False, 0, 0)
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest-0144', "
+                               "'Migtest 0144') RETURNING id").fetchone()[0]
+            audit = conn.execute("INSERT INTO public.moderation_actions (streamer_id, moderator_name, action_type, "
+                                 "action_source, donation_id) VALUES (%s, 'x', 'approve', 'dashboard', "
+                                 "gen_random_uuid()) RETURNING id", (sid,)).fetchone()[0]
+        command.upgrade(cfg, MEDIA_LINKS)
+        assert _media_link_state() == (True, 1, 1)
+        with _owner() as conn:
+            assert conn.execute("SELECT media_evidence FROM public.moderation_actions WHERE id = %s",
+                                (audit,)).fetchone() == (None,)
+            if kept == "link":
+                conn.execute("INSERT INTO public.donation_media_links_issued (donation_id, streamer_id, kind, url_sha256, "
+                             "fingerprint, user_id, session_id) VALUES (gen_random_uuid(), %s, 'voice', repeat('a', 64), "
+                             "repeat('b', 64), gen_random_uuid(), gen_random_uuid())", (sid,))
+            else:
+                conn.execute("UPDATE public.moderation_actions SET media_evidence = '{}' WHERE id = %s", (audit,))
+        try:
+            with pytest.raises(Exception, match="downgrade of 0144 stopped"):
+                command.downgrade(cfg, base)
+            assert _media_link_state() == (True, 1, 1)
+        finally:
+            with _owner() as conn:
+                trigger = "TRIGGER donation_media_links_issued_append_only"
+                conn.execute(f"ALTER TABLE public.donation_media_links_issued DISABLE {trigger}")
+                conn.execute("DELETE FROM public.donation_media_links_issued WHERE streamer_id = %s", (sid,))
+                conn.execute(f"ALTER TABLE public.donation_media_links_issued ENABLE {trigger}")
+                conn.execute("UPDATE public.moderation_actions SET media_evidence = NULL WHERE id = %s", (audit,))
+        command.downgrade(cfg, base)
+        assert _media_link_state() == (False, 0, 0)
+        with _owner() as conn:
             conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
     finally:
         command.upgrade(cfg, "head")

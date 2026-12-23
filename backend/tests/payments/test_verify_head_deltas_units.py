@@ -2567,3 +2567,22 @@ def test_the_obs_links_head_moves_no_payment_expectation():
         FIXTURE_OBS_LINKS["behaviour_heads"][OBS_LINKS_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(OBS_LINKS_HEAD) - 1]))
     assert found(at(OBS_LINKS_HEAD), OBS_LINKS_HEAD) == []
+
+
+MEDIA_LINKS_HEAD = "0144"  # which media links were issued to whom
+FIXTURE_MEDIA_LINKS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{MEDIA_LINKS_HEAD}.json"))
+                                 .read_text(encoding="utf-8"))
+
+
+def test_the_media_links_head_moves_no_payment_expectation():
+    """Head 0144 (media links issued): no PAY-15 payment object; its expectations are the preceding head's exactly;
+    pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(MEDIA_LINKS_HEAD))
+    assert list(FIXTURE_MEDIA_LINKS["heads"]) == [MEDIA_LINKS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_MEDIA_LINKS["heads"][MEDIA_LINKS_HEAD]
+    assert snap == FIXTURE_MEDIA_LINKS["snapshots"][FIXTURE_MEDIA_LINKS["heads"][MEDIA_LINKS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, MEDIA_LINKS_HEAD) == FIXTURE_MEDIA_LINKS["behaviours"][
+        FIXTURE_MEDIA_LINKS["behaviour_heads"][MEDIA_LINKS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(MEDIA_LINKS_HEAD) - 1]))
+    assert found(at(MEDIA_LINKS_HEAD), MEDIA_LINKS_HEAD) == []
