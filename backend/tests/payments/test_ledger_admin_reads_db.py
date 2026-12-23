@@ -159,7 +159,7 @@ def test_the_replaced_reads_check_the_session_as_it_is_now(which, case):
 # The three reads with the check written into the read itself, as before admin_session_present: md5(prosrc) then.
 INLINE = {"summary": ("ledger_admin_summary", "94bafe381b252e5aa39350fa96f1700b"),
           "entries": ("ledger_admin_entries", "2b328a8ba52760ae333b2d0b7ac8e508"),
-          "preview": ("ledger_settlement_preview", "f603f56257d56cd1cc458c933ce38f29")}
+          "preview": ("ledger_settlement_preview", "c4d54c62a7332c2295b96d0956922a67")}  # 0124's own earlier text
 
 
 @pytest.mark.parametrize("why", session_read_check.ENDED)
