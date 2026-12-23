@@ -12,6 +12,7 @@ The result of each file at an approval (moderation_actions.media_evidence):
   dashboard_only           approved from a bot: a bot action has no session, so nothing can count for it
   missing                  the storage says that the file does not exist
   temporarily_unavailable  the storage did not say (no answer, an error)
+  not_evaluated            the check before the approval did not run or failed
   not_servable             the stored address is not a file of this creator
 """
 
@@ -96,8 +97,8 @@ async def evaluate(cur, donation_id: str, row: dict, look: Look | None, *, user_
         elif url is None:
             result = "prompt_only"
         elif seen is None:
-            # nobody asked the storage; or this file appeared after it was asked
-            result = "review_required" if look else "temporarily_unavailable"
+            # this file appeared after the storage was asked; or nobody asked it
+            result = "review_required" if look else "not_evaluated"
         elif seen.url != url:
             result = "review_required"
         elif seen.problem:

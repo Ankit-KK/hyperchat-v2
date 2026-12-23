@@ -88,3 +88,9 @@ def test_a_head_without_an_etag_cannot_identify_the_file(store):
 def test_an_ai_sound_without_audio_has_no_file_to_check(store):
     assert problems(store, row(ai_kind="sfx")) == {}
     assert problems(store, row(ai_kind="sfx", tts_audio_url=url(AI))) == {"ai_audio": "missing"}
+
+
+@pytest.mark.parametrize("bot, want", [(False, "not_evaluated"), (True, "dashboard_only")])
+def test_a_check_that_did_not_run_is_not_blamed_on_the_storage(bot, want):
+    found = asyncio.run(media_review.evaluate(None, DID, row(media_url="m"), None, user_id="u", bot=bot))
+    assert found == {"session_id": None, "files": {"picture": {"result": want}}}
