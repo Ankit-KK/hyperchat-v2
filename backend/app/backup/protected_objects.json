@@ -1144,6 +1144,12 @@
     "hyperchat_readonly"
    ]
   },
+  "public.ledger_payout_expire_batches()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger"
+   ]
+  },
   "public.ledger_payout_export_batch(bigint)": {
    "from": "0001",
    "roles": [
@@ -7199,5 +7205,5 @@
    }
   }
  },
- "through": "0141"
+ "through": "0142"
 }

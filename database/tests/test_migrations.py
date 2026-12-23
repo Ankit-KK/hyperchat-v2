@@ -1050,7 +1050,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_payout_exported(uuid,timestamp with time zone)",
                 "ledger_payout_donations(uuid,timestamp with time zone)",
                 # 0141 (payout window read): EXECUTE hyperchat_app; test_0141 pins it
-                "ledger_admin_payout_windows(uuid,bigint[])")
+                "ledger_admin_payout_windows(uuid,bigint[])",
+                # 0142 (expiry only): EXECUTE hyperchat_ledger; test_0142 pins it
+                "ledger_payout_expire_batches()")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -9335,4 +9337,79 @@ def test_0141_round_trip_adds_only_the_window_reader(monkeypatch):
             assert state() == before
     finally:
         command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0142: a payout expiry on its own ──
+def _payout_functions_0142() -> dict:
+    with _owner() as conn:
+        return {r[0]: r[1:] for r in conn.execute(
+            "SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile, "
+            "pg_get_function_identity_arguments(oid) FROM pg_proc WHERE pronamespace = 'public'::regnamespace "
+            "AND proname LIKE 'ledger_payout%'")}
+
+
+def test_0142_round_trip_and_the_downgrade_refuses_while_an_expired_batch_still_holds_its_amounts(monkeypatch):
+    """0142 adds ledger_payout_expire_batches with walk_prepare's owner, ACL and settings and changes only walk_prepare's
+    body; the downgrade restores it, and refuses while an expired batch has an instruction nobody voided. (The behaviour:
+    backend/tests/payments/test_payout_expiry_db.py.) Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0142").down_revision
+    new, changed = "ledger_payout_expire_batches", "ledger_payout_walk_prepare"
+    tables = ("ledger_payout_instruction_voids", "ledger_payout_batch_events", "ledger_payout_batch_lines",
+              "ledger_payout_batches", "ledger_payout_instructions")
+    sid = None
+    try:
+        command.downgrade(cfg, base)
+        before = _payout_functions_0142()
+        assert new not in before
+        command.upgrade(cfg, "0142")
+        after = _payout_functions_0142()
+        added = after.pop(new)
+        assert added[1:6] == before[changed][1:6] and added[6] == ""  # owner, ACL, settings, definer, volatile
+        assert {n for n in before if after[n] != before[n]} == {changed} and set(after) == set(before)
+        assert after[changed][1:] == before[changed][1:]
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, status, kyc_track) VALUES "
+                               "('authtest-exp-0142', 'Expiry 0142 test', 'active', 'legacy') RETURNING id").fetchone()[0]
+            instruction = conn.execute(
+                "INSERT INTO public.ledger_payout_instructions (streamer_id, as_of, outcome, amount_inr_paise, "
+                "eligible_net_inr_paise, reserved_inr_paise, held_inr_paise, adjustments_inr_paise, "
+                "instructed_before_inr_paise, balance_inr_paise) VALUES (%s, now(), 'instructed', 100, 100, 0, 0, 0, 0, 100) "
+                "RETURNING id", (sid,)).fetchone()[0]
+            batch = conn.execute("INSERT INTO public.ledger_payout_batches (as_of, line_count, total_inr_paise, "
+                                 "excluded_count, line_digest) VALUES (now(), 1, 100, 0, repeat('0', 64)) RETURNING id"
+                                 ).fetchone()[0]
+            conn.execute("INSERT INTO public.ledger_payout_batch_lines (instruction_id, batch_id, streamer_id, "
+                         "amount_inr_paise, payout_account_id, account_last4, account_fingerprint) VALUES (%s, %s, %s, 100, "
+                         "gen_random_uuid(), '4321', repeat('0', 64))", (instruction, batch, sid))
+            conn.execute("INSERT INTO public.ledger_payout_batch_events (batch_id, event) VALUES (%s, 'expired')", (batch,))
+        with pytest.raises(Exception, match="downgrade of 0142 refused"):
+            command.downgrade(cfg, base)
+        assert _version() == "0142"
+        with _owner() as conn:  # what the next payout run does
+            conn.execute("INSERT INTO public.ledger_payout_instruction_voids (instruction_id, reason) VALUES (%s, "
+                         "'migration test: given back')", (instruction,))
+        command.downgrade(cfg, base)
+        assert _payout_functions_0142() == before
+    finally:
+        try:
+            with _owner() as conn, conn.transaction():
+                for t in tables:
+                    conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER USER")
+                ours = "SELECT id FROM public.ledger_payout_instructions WHERE streamer_id = %s"
+                conn.execute(f"DELETE FROM public.ledger_payout_instruction_voids WHERE instruction_id IN ({ours})", (sid,))
+                batches = [r[0] for r in conn.execute("SELECT batch_id FROM public.ledger_payout_batch_lines WHERE "
+                                                      "streamer_id = %s", (sid,))]
+                conn.execute("DELETE FROM public.ledger_payout_batch_events WHERE batch_id = ANY(%s)", (batches,))
+                conn.execute("DELETE FROM public.ledger_payout_batch_lines WHERE streamer_id = %s", (sid,))
+                conn.execute("DELETE FROM public.ledger_payout_batches WHERE id = ANY(%s)", (batches,))
+                conn.execute("DELETE FROM public.ledger_payout_instructions WHERE streamer_id = %s", (sid,))
+                for t in tables:
+                    conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER USER")
+                conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
+        finally:  # a failed clean-up must not leave later tests below head
+            command.upgrade(cfg, "head")
     assert _version() == HEAD
