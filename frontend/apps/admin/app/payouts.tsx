@@ -7,14 +7,19 @@ import { EXCLUSIONS } from "../lib/ledger";
 import {
   OWNER_ONLY_NOTICE,
   SHADOW_NOTICE,
+  approvedBy,
   batchState,
   isEnded,
   isManifested,
   manifestMatches,
+  mayDecide,
+  notApproverNotice,
+  pastWindow,
+  pastWindowMark,
   pastWindowNotice,
   plainly,
-  probablyPast,
   rejectReason,
+  windowOf,
 } from "../lib/payouts";
 import { when } from "./applications";
 import { useGuard } from "./approval";
@@ -52,26 +57,29 @@ export function PayoutBatches({ ctx }: { ctx: Ctx }) {
         </p>
       )}
       <ul className="divide-y divide-border rounded-md border border-border">
-        {list.data?.batches.map((b) => (
-          <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-            <span>
-              <span className="font-medium">Batch {b.id}</span> · as of {when(b.as_of)} · {b.line_count} lines
-              · {major(b.total_inr_paise, "INR")} · {batchState(b)}
-              {probablyPast(b) && ` · probably past its ${probablyPast(b)} window (estimate)`}
-            </span>
-            <Button
-              size="sm"
-              variant="secondary"
-              aria-label={`Open batch ${b.id}`}
-              onClick={() => {
-                cancel();
-                setSelected(selected === b.id ? null : b.id);
-              }}
-            >
-              {selected === b.id ? "Close" : "Open"}
-            </Button>
-          </li>
-        ))}
+        {list.data?.batches.map((b) => {
+          const past = pastWindow(b);
+          return (
+            <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+              <span>
+                <span className="font-medium">Batch {b.id}</span> · as of {when(b.as_of)} · {b.line_count}{" "}
+                lines · {major(b.total_inr_paise, "INR")} · {batchState(b)}
+                {past && ` · ${pastWindowMark(past)}`}
+              </span>
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label={`Open batch ${b.id}`}
+                onClick={() => {
+                  cancel();
+                  setSelected(selected === b.id ? null : b.id);
+                }}
+              >
+                {selected === b.id ? "Close" : "Open"}
+              </Button>
+            </li>
+          );
+        })}
       </ul>
       {selected !== null && (
         <Batch key={selected} id={selected} ctx={ctx} guard={guard} onChanged={list.reread} />
@@ -95,11 +103,10 @@ function Batch({ id, ctx, guard, onChanged }: { id: number; ctx: Ctx; guard: Gua
   const who = `${id} (${b ? `${b.line_count} lines, ${major(b.total_inr_paise, "INR")}` : "…"})`;
   const open = b && !isEnded(b);
   const manifested = !!b && isManifested(b);
-  const past = b ? probablyPast(b, detail.data!.events) : null;
+  const past = b ? pastWindow(b, detail.data!.events) : null;
+  const decides = !!detail.data && mayDecide(detail.data);
   // the API takes one approval per account; another recorded owner account may still have to give its own
-  const approvedByMe = !!detail.data?.events.some(
-    (e) => e.event === "approved" && e.actor_user_id === ctx.admin,
-  );
+  const approvedByMe = !!detail.data && approvedBy(detail.data.events, ctx.admin);
 
   async function getManifest() {
     setDownload(null);
@@ -162,16 +169,31 @@ function Batch({ id, ctx, guard, onChanged }: { id: number; ctx: Ctx; guard: Gua
               {detail.data!.events.map((e, i) => (
                 <li key={i}>
                   {when(e.recorded_at)} · {e.event}
+                  {e.actor ? ` by ${e.actor}` : ""}
                   {e.reason ? ` · ${e.reason}` : ""}
                 </li>
               ))}
             </ul>
+            {detail.data!.events.some((e) => e.actor === "another administrator") && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                With only two administrators, &quot;another administrator&quot; is the other one: this does
+                not make anyone anonymous.
+              </p>
+            )}
           </details>
-          {past && <Alert tone="info">{pastWindowNotice(past)}</Alert>}
+          {past && <Alert tone="info">{pastWindowNotice(past, when(b.window_ends_at ?? null))}</Alert>}
+          {open && !past && b.window_ends_at && (
+            <p className="text-muted-foreground">
+              The {windowOf(b)} window ends {when(b.window_ends_at)}, by the database. This is information
+              only: a rule recorded later can move it, and the database checks it again before it approves,
+              builds or exports.
+            </p>
+          )}
+          {open && !decides && <Alert tone="info">{notApproverNotice(detail.data!)}</Alert>}
           {open && (
             <div className="space-y-2">
               <div className="flex flex-wrap items-end gap-2">
-                {!manifested && !past && !approvedByMe && (
+                {decides && !manifested && !past && !approvedByMe && (
                   <Button
                     size="sm"
                     variant="secondary"
@@ -215,45 +237,47 @@ function Batch({ id, ctx, guard, onChanged }: { id: number; ctx: Ctx; guard: Gua
                   </Button>
                 )}
               </div>
-              <form
-                method="post"
-                aria-label={`Reject batch ${id}`}
-                className="flex flex-wrap items-end gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const built = rejectReason(reason);
-                  setProblem(built.ok ? null : built.text);
-                  if (!built.ok) return;
-                  void run(
-                    () =>
-                      guard(
-                        { action: "payout.batch.reject", target },
-                        { reason: built.body },
-                        (g) => payouts.reject(id, built.body, g),
-                        { who, always: true },
-                      ).then(plainly),
-                    (d) => `Batch ${id} rejected: ${d.voided} instructions voided. Nothing was paid.`,
-                  ).then((ok) => ok && setReason(""));
-                }}
-              >
-                <div className="flex flex-col gap-1">
-                  <Label htmlFor={rid}>Reason for rejecting (10 to 500 characters)</Label>
-                  <Input
-                    id={rid}
-                    value={reason}
-                    maxLength={500}
-                    onChange={(e) => setReason(e.target.value)}
-                  />
-                </div>
-                <Button type="submit" size="sm" variant="secondary" disabled={busy}>
-                  Reject the batch…
-                </Button>
-                {problem && (
-                  <p role="alert" className="w-full text-sm text-destructive">
-                    {problem}
-                  </p>
-                )}
-              </form>
+              {decides && (
+                <form
+                  method="post"
+                  aria-label={`Reject batch ${id}`}
+                  className="flex flex-wrap items-end gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const built = rejectReason(reason);
+                    setProblem(built.ok ? null : built.text);
+                    if (!built.ok) return;
+                    void run(
+                      () =>
+                        guard(
+                          { action: "payout.batch.reject", target },
+                          { reason: built.body },
+                          (g) => payouts.reject(id, built.body, g),
+                          { who, always: true },
+                        ).then(plainly),
+                      (d) => `Batch ${id} rejected: ${d.voided} instructions voided. Nothing was paid.`,
+                    ).then((ok) => ok && setReason(""));
+                  }}
+                >
+                  <div className="flex flex-col gap-1">
+                    <Label htmlFor={rid}>Reason for rejecting (10 to 500 characters)</Label>
+                    <Input
+                      id={rid}
+                      value={reason}
+                      maxLength={500}
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                  </div>
+                  <Button type="submit" size="sm" variant="secondary" disabled={busy}>
+                    Reject the batch…
+                  </Button>
+                  {problem && (
+                    <p role="alert" className="w-full text-sm text-destructive">
+                      {problem}
+                    </p>
+                  )}
+                </form>
+              )}
             </div>
           )}
           {b.manifest_sha256 && (

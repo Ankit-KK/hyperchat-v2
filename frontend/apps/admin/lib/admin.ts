@@ -1284,7 +1284,13 @@ export type PayoutBatch = {
   // a manifested batch can still be rejected), so it is read with manifest_sha256, never as closed.
   closed_as: string | null;
   manifest_sha256: string | null;
+  // 0141, absent from an older API: the window by the database's clock; both null once the batch is ended. Information
+  // only: a passed window is not the recorded state "expired" (closed_as).
+  window_ends_at?: string | null;
+  window_has_passed?: boolean | null;
 };
+/** 0141, absent from an older API: whether an approver is recorded now, and whether it is this account. Never who. */
+export type PayoutApprover = { approver_recorded?: boolean; you_are_approver?: boolean };
 export type PayoutLine = {
   instruction_id: string;
   streamer_id: string;
@@ -1294,11 +1300,12 @@ export type PayoutLine = {
 };
 export type PayoutEvent = {
   event: string;
-  actor_user_id: string | null;
+  actor?: string | null; // 0141: "you", "another administrator", or null for an expiry
+  actor_user_id?: string | null; // only an API older than 0141; never shown
   reason: string | null;
   recorded_at: string;
 };
-export type PayoutBatchDetail = {
+export type PayoutBatchDetail = PayoutApprover & {
   mode: string;
   batch: PayoutBatch;
   lines: PayoutLine[];
@@ -1309,7 +1316,9 @@ const batchParams = (id: number) => ({ params: { batch_id: String(id) } });
 
 export const payouts = {
   list: async () =>
-    cast<{ mode: string; batches: PayoutBatch[] }>(await adminApi.get("/api/v1/admin/payouts/batches")),
+    cast<PayoutApprover & { mode: string; batches: PayoutBatch[] }>(
+      await adminApi.get("/api/v1/admin/payouts/batches"),
+    ),
   get: async (id: number) =>
     cast<PayoutBatchDetail>(await adminApi.get("/api/v1/admin/payouts/batches/{batch_id}", batchParams(id))),
   approve: async (id: number, digest: string, grant: string | null) =>

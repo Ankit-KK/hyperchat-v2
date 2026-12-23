@@ -392,6 +392,142 @@ describe("shadow payout batches", () => {
     },
   );
 
+  /** The answers of migration 0141 (draft #463): the database's window and approver, and no account id anywhere. */
+  describe("with the database's own window and approver (0141)", () => {
+    const ENDS = "2026-12-11T01:00:00.123456+00:00";
+    const windowed = (over: object = {}) =>
+      batch({ window_ends_at: ENDS, window_has_passed: false, ...over });
+    const did = (event: string, actor: string | null) => ({
+      event,
+      actor,
+      reason: null,
+      recorded_at: "2026-12-08T02:00:00Z",
+    });
+    const me = { approver_recorded: true, you_are_approver: true };
+    const other = { approver_recorded: true, you_are_approver: false };
+    const nobody = { approver_recorded: false, you_are_approver: false };
+    const showNew = (b: ReturnType<typeof batch>, events: object[] = [], approver: object = me) => {
+      routes["GET /api/v1/admin/payouts/batches"] = () =>
+        answer({ mode: "shadow", ...approver, batches: [b] });
+      routes["GET /api/v1/admin/payouts/batches/7"] = () =>
+        answer({ mode: "shadow", ...approver, batch: b, lines, events });
+    };
+
+    it.each([
+      ["open, for the approver", windowed(), [], me, [APPROVE, REJECT]],
+      ["approved by you", windowed({ approvals: 1 }), [did("approved", "you")], me, [BUILD, REJECT]],
+      [
+        "approved by an earlier approver, for the approver now",
+        windowed({ approvals: 1 }),
+        [did("approved", "another administrator")],
+        me,
+        [APPROVE, BUILD, REJECT],
+      ],
+      ["another step by you, not an approval", windowed(), [did("noted", "you")], me, [APPROVE, REJECT]],
+      ["open, for another administrator", windowed(), [], other, []],
+      [
+        "approved, for another administrator",
+        windowed({ approvals: 1 }),
+        [did("approved", "another administrator")],
+        other,
+        [BUILD],
+      ],
+      ["open, with no approver recorded", windowed(), [], nobody, []],
+    ])("offers only what the database allows this account: %s", async (_n, b, events, approver, buttons) => {
+      showNew(b, events, approver);
+      await openBatch();
+      expect(offered()).toEqual(buttons);
+    });
+
+    it("says why Approve and Reject are missing, and that the database decides", async () => {
+      showNew(windowed(), [], other);
+      await openBatch();
+      expect(
+        screen.getByText(/not the recorded approver.*not offered here.*The database decides in any case/),
+      ).toBeTruthy();
+      cleanup();
+      showNew(windowed(), [], nobody);
+      await openBatch();
+      expect(screen.getByText(/No approver is recorded now.*The database decides in any case/)).toBeTruthy();
+      cleanup();
+      showNew(windowed(), [], me);
+      await openBatch();
+      expect(screen.queryByText(/not offered here/)).toBeNull();
+      cleanup();
+      showNew(batch({ closed_as: "rejected", window_ends_at: null, window_has_passed: null }), [], other);
+      await openBatch();
+      expect(screen.queryByText(/not offered here/)).toBeNull(); // nothing is left to approve or reject
+    });
+
+    it("takes the window from the database, never from this computer's clock", async () => {
+      showNew(windowed());
+      vi.setSystemTime(new Date("2027-01-20T01:00:00Z")); // a clock weeks ahead
+      const region = await openBatch();
+      expect(screen.queryByText(/window has passed|probably past/)).toBeNull();
+      expect(offered()).toEqual([APPROVE, REJECT]);
+      expect(within(region).getByText(/The approval window ends .*11 Dec 2026/)).toBeTruthy();
+    });
+
+    it.each([
+      ["approval", windowed({ window_has_passed: true }), []],
+      ["export", windowed({ approvals: 1, closed_as: "manifested", window_has_passed: true }), []],
+    ])("tells a passed %s window apart from a batch recorded as expired", async (kind, b, events) => {
+      showNew(b, events); // within three days by this clock: a shorter rule has passed
+      const region = await openBatch();
+      const text = within(region).getByText(
+        new RegExp(`The ${kind} window of this batch has passed`),
+      ).textContent!;
+      expect(text).toMatch(/11 Dec 2026/);
+      expect(text).toMatch(/by the database's clock/);
+      expect(text).toMatch(/not recorded as expired/);
+      expect(text).toMatch(/information only/);
+      expect(text).toMatch(/checks the window again itself, and refuses to/);
+      expect(text).not.toMatch(/estimate|this computer/);
+      expect(screen.getByText(new RegExp(`${kind} window has passed, not recorded as expired`))).toBeTruthy();
+      expect(screen.queryByText(/closed: expired/)).toBeNull();
+      expect(offered()).toEqual([REJECT]);
+    });
+
+    it("says nothing about a window once the batch is recorded as expired", async () => {
+      showNew(batch({ closed_as: "expired", window_ends_at: null, window_has_passed: null }));
+      vi.setSystemTime(new Date("2026-12-20T01:00:00Z"));
+      await openBatch();
+      expect(screen.getAllByText(/closed: expired \(nothing paid\)/).length).toBeGreaterThan(0);
+      expect(screen.queryByText(/window (of|ends|has)|probably past/)).toBeNull();
+    });
+
+    it("makes no estimate of its own when the database gives no window", async () => {
+      showNew(windowed({ window_ends_at: null, window_has_passed: null })); // ended between the API's two reads
+      vi.setSystemTime(new Date("2026-12-20T01:00:00Z"));
+      await openBatch();
+      expect(screen.queryByText(/window (of|ends|has)|probably past/)).toBeNull();
+    });
+
+    it("shows who acted only as the API words it, and does not claim anonymity", async () => {
+      showNew(windowed({ approvals: 1 }), [
+        did("approved", "another administrator"),
+        did("manifested", "you"),
+        did("expired", null),
+      ]);
+      const region = await openBatch();
+      const rows = within(region)
+        .getAllByRole("listitem", { hidden: true })
+        .map((li) => li.textContent);
+      expect(rows[0]).toMatch(/approved by another administrator$/);
+      expect(rows[1]).toMatch(/manifested by you$/);
+      expect(rows[2]).toMatch(/expired$/);
+      expect(within(region).getByText(/With only two administrators.*the other one/)).toBeTruthy();
+      const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+      expect(violations).toEqual([]);
+    });
+  });
+
+  it("never shows the account id an older API still returns", async () => {
+    show(batch({ approvals: 1 }), [approvedBy("owner-account-id")]);
+    const region = await openBatch();
+    expect(region.textContent).not.toMatch(/owner-account-id|another administrator/);
+  });
+
   it("rejects a manifested batch with the passkey and one grant", async () => {
     show(batch({ approvals: 1, closed_as: "manifested", manifest_sha256: "c".repeat(64) }), [
       approvedBy("u1"),
