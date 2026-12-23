@@ -9,8 +9,11 @@ import re
 import time
 from urllib.parse import unquote
 
+from pydantic import SecretStr
+
 from app.core.errors import ApiError
 from app.public import soundboard
+from app.security.media_ids import MediaIds
 from app.soundboard.models import Hypersound, Hypersounds
 from app.storage.r2 import ObjectStore, StorageError
 
@@ -25,7 +28,7 @@ def display_name(stem: str) -> str:
     return re.sub(r"\b\w", lambda m: m.group(0).upper(), re.sub(r"[-_]+", " ", stem.lower())).strip()
 
 
-def build(sound_keys: list[str], thumb_keys: list[str], public_url) -> list[Hypersound]:
+def build(sound_keys: list[str], thumb_keys: list[str], public_url, sound_id=lambda key: None) -> list[Hypersound]:
     thumbs: dict[str, tuple[int, str]] = {}
     for key in thumb_keys:
         name = key[len(THUMBS):]
@@ -43,14 +46,15 @@ def build(sound_keys: list[str], thumb_keys: list[str], public_url) -> list[Hype
             continue
         stem = name[:-4]
         thumb = thumbs.get(stem.lower())
-        sounds.append(Hypersound(id=stem, display_name=display_name(stem.rsplit("/", 1)[-1]) or stem,
+        sounds.append(Hypersound(id=stem, sound_id=sound_id(key), display_name=display_name(stem.rsplit("/", 1)[-1]) or stem,
                                  audio_url=public_url(key), thumb_url=public_url(thumb[1]) if thumb else None))
     return sounds
 
 
 class HypersoundLibrary:
-    def __init__(self, store: ObjectStore | None, clock=time.monotonic) -> None:
+    def __init__(self, store: ObjectStore | None, id_secret: SecretStr | None = None, clock=time.monotonic) -> None:
         self.store, self._clock = store, clock
+        self.ids = MediaIds(id_secret)
         self._cached: tuple[float, Hypersounds] | None = None
         self._lock = asyncio.Lock()
 
@@ -67,19 +71,28 @@ class HypersoundLibrary:
                 thumb_keys = await self.store.list_keys(THUMBS)
             except StorageError:
                 raise ApiError(502, UNAVAILABLE, "library_list_failed") from None  # failures are not cached
-            result = Hypersounds(sounds=build(sound_keys, thumb_keys, self.store.public_url))
+            result = Hypersounds(sounds=build(sound_keys, thumb_keys, self.store.public_url,
+                                              self.ids.sound_id))
             self._cached = (self._clock() + CACHE_SECONDS, result)
             return result
+
+    async def by_url(self) -> dict[str, str]:
+        """{URL: object key} of every library sound."""
+        sounds = (await self.sounds()).sounds
+        base = self.store.public_url("")
+        return {s.audio_url: unquote(s.audio_url.removeprefix(base)) for s in sounds}
 
 
 async def buyable_sounds(creator: dict, library: "HypersoundLibrary", repo) -> dict[str, str]:
     """{URL a donor may send: object key} for one creator whose HyperSounds are on. Checkout and anonymous previews
     both use this, so what can be heard is exactly what can be bought."""
-    sounds = (await library.sounds()).sounds
-    base = library.store.public_url("")
-    # only library objects, because OBS plays nothing else (app.obs.media)
-    allowed = {s.audio_url: unquote(s.audio_url.removeprefix(base)) for s in sounds}
+    allowed = await library.by_url()  # only library objects, because OBS plays nothing else (app.obs.media)
     if creator["soundboard_enabled"]:  # usable board (as the public board): only what it shows
         platform, own = await repo.soundboard_slots(creator["streamer_slug"])
         allowed = soundboard.sellable(allowed, platform, own)
     return allowed
+
+
+def named_sound(allowed: dict[str, str], ids: MediaIds, *, sound_id: str | None, sound_url: str | None) -> str | None:
+    """The object key a request names among `allowed` (buyable_sounds), or None."""
+    return ids.find_sound(sound_id, allowed.values()) if sound_id else allowed.get(sound_url)

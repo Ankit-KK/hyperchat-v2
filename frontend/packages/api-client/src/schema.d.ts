@@ -4784,6 +4784,16 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /**
+         * BoardPlayRequest
+         * @description Creator preview: one slot of their own board, by its id or (as above) by its audio_url.
+         */
+        BoardPlayRequest: {
+            /** Slot Id */
+            slot_id?: string | null;
+            /** Sound Url */
+            sound_url?: string | null;
+        };
         /** Budget */
         Budget: {
             /** Next Budget Slot Frees At */
@@ -4849,15 +4859,21 @@ export interface components {
             gateway: "razorpay" | "stripe";
             /** Hypersound Url */
             hypersound_url?: string | null;
+            /** Media Upload Id */
+            media_upload_id?: string | null;
             /** Media Url */
             media_url?: string | null;
             /** Message */
             message?: string | null;
             /** Name */
             name: string;
+            /** Sound Id */
+            sound_id?: string | null;
             viewer_terms?: components["schemas"]["ViewerTermsConfirmation"] | null;
             /** Voice Message Url */
             voice_message_url?: string | null;
+            /** Voice Upload Id */
+            voice_upload_id?: string | null;
         };
         /** CommissionRateIn */
         CommissionRateIn: {
@@ -5247,6 +5263,8 @@ export interface components {
             display_name: string;
             /** Id */
             id: string;
+            /** Sound Id */
+            sound_id: string | null;
             /** Thumb Url */
             thumb_url: string | null;
         };
@@ -5506,11 +5524,13 @@ export interface components {
         };
         /**
          * PlayRequest
-         * @description The stored (identifier) URL of one sound, as a list returned it.
+         * @description Anonymous preview: one sound, by its sound_id or (until every page sends that) by the URL a list returned.
          */
         PlayRequest: {
+            /** Sound Id */
+            sound_id?: string | null;
             /** Sound Url */
-            sound_url: string;
+            sound_url?: string | null;
         };
         /** PlayUrl */
         PlayUrl: {
@@ -5946,10 +5966,14 @@ export interface components {
         Sound: {
             /** Audio Url */
             audio_url: string;
+            /** Buyable */
+            buyable: boolean;
             /** Display Name */
             display_name: string;
             /** Id */
             id: string;
+            /** Sound Id */
+            sound_id: string | null;
             /** Thumb Url */
             thumb_url: string | null;
         };
@@ -12092,7 +12116,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PlayRequest"];
+                "application/json": components["schemas"]["BoardPlayRequest"];
             };
         };
         responses: {

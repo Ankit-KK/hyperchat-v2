@@ -12,7 +12,7 @@ setting is a fixed prefix and need not resolve. **Do not change it** on an envir
 |---|---|---|---|
 | Alert audio and donor image | `POST /api/v1/obs/audio/claim`, `GET /obs/audio/next` | OBS token | 120 s |
 | The alert overlay's donor picture | `POST /api/v1/obs/donations/{id}/picture` | OBS token; that creator's paid, approved donation claimed for playback in the last 5 minutes, own upload only | 120 s |
-| One sound, anonymous | `POST /api/v1/public/streamers/{slug}/sounds/play` `{sound_url}` | **exactly what checkout sells** (`soundboard/library.buyable_sounds`, used by both); trusted Origin (keeps other sites out, authenticates nobody) | 120 s |
+| One sound, anonymous | `POST /api/v1/public/streamers/{slug}/sounds/play` `{sound_id}` (or `{sound_url}`) | **exactly what checkout sells** (`soundboard/library.buyable_sounds`, used by both); trusted Origin (keeps other sites out, authenticates nobody) | 120 s |
 | One own sound | `POST /api/v1/dashboard/streamers/{s}/soundboard/play` | owner, linked account or admin (CSRF) | 120 s |
 | One donation's media | `POST /api/v1/dashboard/streamers/{s}/donations/{id}/media` | same; that creator's paid donation | 120 s |
 | Telegram / Discord buttons | moderation messages | the creator's moderators, as before | 1 h |
@@ -33,6 +33,27 @@ Lifetimes (owner-approved 2026-12-05): pictures 24 h, audio and donor media 120 
 
 Lifetimes against playable length: voice and AI music at most 30 s, AI effects 10 s, generated speech 60 s. A seek or
 Range request after expiry fails.
+
+## Opaque identifiers (SRP-RAW-URLS, release 1)
+
+`app/security/media_ids.py`. An identifier is a **reference, never proof of permission**: the server turns it into a key
+and then runs every check it runs for a URL. The donation always stores the server's own `<base>/<key>`.
+
+| Identifier | Made from | Accepted by |
+|---|---|---|
+| `sound_id` | HMAC of the object key | checkout, anonymous preview: only among the sounds this creator sells now |
+| `upload_id` | `<ms>.<32 hex random>.<ext>`; the key's random part is an HMAC of it with the creator and the folder | checkout, for that creator and that kind of file |
+| slot `id` | the database id | the creator's own preview, on their own board |
+
+- **Secret:** `HYPERCHAT_UPLOAD_GRANT_SECRET`. Without it `sound_id` is null and identifiers are refused; URLs still work.
+  Changing it ends the identifiers in open pages (reload), never a donation already made.
+- **Encoding:** every hashed field is written with its byte length, so two different inputs never give the same message.
+- **Release 1 sends and accepts both forms.** Release 2: the pages send identifiers. Release 3a: answers stop carrying
+  URLs. Release 3b: URLs are refused as input. 3a and 3b each need the owner's approval. Going back: the pages first, then
+  the API (an older API refuses the new fields).
+- **Limits that stay:** the donor has no account, so whoever holds an `upload_id` can attach that file to more than one
+  donation to the same creator within 23 hours (as with the URL); preventing it needs a table and its own approval. A
+  library file must never be overwritten with another sound under the same name: its `sound_id` would not change.
 
 ## Anonymous previews
 

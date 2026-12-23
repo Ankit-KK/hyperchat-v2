@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from botocore.stub import Stubber
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from app.core.config import Settings
 from app.core.errors import ApiError
@@ -188,6 +189,7 @@ def test_library_pairs_sounds_with_preferred_thumbnails():
                 "hypersounds/sp ace.mp3"):
         store.seed_library(key)
     sounds = asyncio.run(HypersoundLibrary(store).sounds()).model_dump()["sounds"]
+    assert [s.pop("sound_id") for s in sounds] == [None] * 4  # no secret: no identifier
     base = "https://media.example.test/"
     assert sounds == [
         {"id": "Boom_Boom", "display_name": "Boom Boom", "audio_url": base + "hypersounds/Boom_Boom.MP3",
@@ -237,10 +239,11 @@ def test_public_hypersound_route(client):
     store = InMemoryObjectStore(public_base="https://pub-dev.r2.dev")
     store.seed_library("hypersounds/drum.mp3")
     store.seed_library("hypersound-thumbs/drum.gif")
-    client.app.state.hypersounds = HypersoundLibrary(store)
+    client.app.state.hypersounds = lib = HypersoundLibrary(store, SecretStr("TEST-ONLY-media-ids"))
     r = client.get("/api/v1/public/hypersounds")
     assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=60"
     [sound] = r.json()["sounds"]
+    assert sound.pop("sound_id") == lib.ids.sound_id("hypersounds/drum.mp3") is not None
     thumb = sound.pop("thumb_url")  # signed: the bucket is private; the audio URL stays the identifier
     assert sound == {"id": "drum", "display_name": "Drum", "audio_url": "https://pub-dev.r2.dev/hypersounds/drum.mp3"}
     assert "/hypersound-thumbs/drum.gif?" in thumb and "X-Amz-Signature=" in thumb
