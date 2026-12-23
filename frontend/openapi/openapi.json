@@ -456,6 +456,20 @@
         "title": "AgencyCloseIn",
         "type": "object"
       },
+      "AgencyCount": {
+        "additionalProperties": false,
+        "properties": {
+          "active_agencies": {
+            "title": "Active Agencies",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "active_agencies"
+        ],
+        "title": "AgencyCount",
+        "type": "object"
+      },
       "AgencyForgotIn": {
         "additionalProperties": false,
         "properties": {
@@ -1446,6 +1460,43 @@
         "title": "ConfirmRequest",
         "type": "object"
       },
+      "Contact": {
+        "additionalProperties": false,
+        "description": "The agency's one contact. Sent whole: it replaces the stored contact.",
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "minLength": 5,
+            "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "pattern": "^[+(]?[0-9][0-9 ()-]{3,30}[0-9]$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          }
+        },
+        "required": [
+          "name",
+          "email"
+        ],
+        "title": "Contact",
+        "type": "object"
+      },
       "CorrectionIn": {
         "additionalProperties": false,
         "description": "A NEW payment record replacing a voided one of the same invoice, with the same reference. Nothing is sent to\na bank; the voided record and its void stay as they are.",
@@ -1974,38 +2025,6 @@
           "preferred_gateway"
         ],
         "title": "DashboardSettings",
-        "type": "object"
-      },
-      "DecisionIn": {
-        "additionalProperties": false,
-        "properties": {
-          "action": {
-            "enum": [
-              "review",
-              "approve",
-              "reject",
-              "invalidate"
-            ],
-            "title": "Action",
-            "type": "string"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "maxLength": 500,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          }
-        },
-        "required": [
-          "action"
-        ],
-        "title": "DecisionIn",
         "type": "object"
       },
       "DisplayNameResult": {
@@ -3566,6 +3585,64 @@
         "title": "PrivacyNotice",
         "type": "object"
       },
+      "ProfilePatch": {
+        "additionalProperties": false,
+        "description": "Only the fields sent change. Unknown fields (the organisation name, country, type, the logo) are refused.",
+        "properties": {
+          "contact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Contact"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "social_links": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Social Links"
+          },
+          "website": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website"
+          }
+        },
+        "title": "ProfilePatch",
+        "type": "object"
+      },
       "PublicConfig": {
         "additionalProperties": false,
         "properties": {
@@ -4154,6 +4231,26 @@
           "reason"
         ],
         "title": "RejectIn",
+        "type": "object"
+      },
+      "RequestIn": {
+        "additionalProperties": false,
+        "description": "The optional reason the requester gives (kept for administrators; never shown to the other side).",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "RequestIn",
         "type": "object"
       },
       "ResetIn": {
@@ -5679,6 +5776,23 @@
         "title": "VoidIn",
         "type": "object"
       },
+      "app__agency__termination__DecisionIn": {
+        "additionalProperties": false,
+        "description": "An administrator's note, required for an approval and a refusal alike.",
+        "properties": {
+          "note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "title": "DecisionIn",
+        "type": "object"
+      },
       "app__dashboard__models__TermsStatus": {
         "additionalProperties": false,
         "properties": {
@@ -5704,6 +5818,38 @@
           "documents"
         ],
         "title": "TermsStatus",
+        "type": "object"
+      },
+      "app__routers__agency_invoices__DecisionIn": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "review",
+              "approve",
+              "reject",
+              "invalidate"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "DecisionIn",
         "type": "object"
       },
       "app__soundboard__models__TermsStatus": {
@@ -6263,6 +6409,47 @@
           }
         },
         "summary": "Invite Agency Owner",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}/profile": {
+      "get": {
+        "description": "An agency's profile and the recent changes (when, and which fields: never a value).",
+        "operationId": "admin_get_profile_api_v1_admin_agencies__agency_id__profile_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Get Profile",
         "tags": [
           "agency"
         ]
@@ -7201,7 +7388,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DecisionIn"
+                "$ref": "#/components/schemas/app__routers__agency_invoices__DecisionIn"
               }
             }
           },
@@ -7441,6 +7628,229 @@
           }
         },
         "summary": "Void Invoice Payment",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-termination-requests": {
+      "get": {
+        "description": "Termination requests, newest first; state: open (default), withdrawn, approved, refused, closed or all.",
+        "operationId": "admin_list_termination_requests_api_v1_admin_agency_termination_requests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin List Termination Requests Api V1 Admin Agency Termination Requests Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin List Termination Requests",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-termination-requests/{request_id}": {
+      "get": {
+        "operationId": "admin_get_termination_request_api_v1_admin_agency_termination_requests__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Get Termination Request Api V1 Admin Agency Termination Requests  Request Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Get Termination Request",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-termination-requests/{request_id}/approve": {
+      "post": {
+        "description": "Approve: the partnership ends now (0070's termination, cause agency_request or creator_request, in this same\ntransaction). One passkey: step-up agency.affiliation.terminate on the partnership with that cause. Commission\nearned before stays (OD-P5); the creator keeps its account and donations.",
+        "operationId": "admin_approve_termination_request_api_v1_admin_agency_termination_requests__request_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__agency__termination__DecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Approve Termination Request Api V1 Admin Agency Termination Requests  Request Id  Approve Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Approve Termination Request",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-termination-requests/{request_id}/refuse": {
+      "post": {
+        "description": "Refuse: the partnership continues unchanged. Step-up agency.termination_request.refuse on the request.",
+        "operationId": "admin_refuse_termination_request_api_v1_admin_agency_termination_requests__request_id__refuse_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__agency__termination__DecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Refuse Termination Request Api V1 Admin Agency Termination Requests  Request Id  Refuse Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Refuse Termination Request",
         "tags": [
           "agency"
         ]
@@ -11731,6 +12141,61 @@
         ]
       }
     },
+    "/api/v1/agency/invitations/{invitation_id}/termination-request": {
+      "post": {
+        "description": "Ask HyperChat to end the partnership this invitation created. Nothing changes until an administrator approves;\nthe creator is not told. One open request per partnership.",
+        "operationId": "agency_request_termination_api_v1_agency_invitations__invitation_id__termination_request_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invitation_id",
+            "required": true,
+            "schema": {
+              "title": "Invitation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency Request Termination Api V1 Agency Invitations  Invitation Id  Termination Request Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agency Request Termination",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
     "/api/v1/agency/invoices": {
       "get": {
         "description": "The agency's aggregate balance per currency and its own invoices. Never a creator or a donation.",
@@ -11917,6 +12382,152 @@
           }
         },
         "summary": "Agency Me",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/profile": {
+      "get": {
+        "description": "The signed-in owner's own agency profile (never another agency's).",
+        "operationId": "get_profile_api_v1_agency_profile_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Profile",
+        "tags": [
+          "agency"
+        ]
+      },
+      "patch": {
+        "description": "Change the website, social links, description or the one contact; only what is sent changes. The organisation's\nname and everything verification relies on are not fields here (422). `changed` names the fields that did change.",
+        "operationId": "patch_profile_api_v1_agency_profile_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfilePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Profile",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/profile/logo": {
+      "put": {
+        "description": "Set or replace the logo: the request body is the image (JPEG, PNG or WebP up to 5 MB), validated and re-encoded\nas a creator's profile picture is, stored privately and shown as a signed link valid ten minutes.",
+        "operationId": "put_logo_api_v1_agency_profile_logo_put",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Put Logo",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/termination-requests": {
+      "get": {
+        "description": "This agency's own requests (never a creator's), newest first: the state, its own reason and the dates.",
+        "operationId": "agency_list_termination_requests_api_v1_agency_termination_requests_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency List Termination Requests Api V1 Agency Termination Requests Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Agency List Termination Requests",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/termination-requests/{request_id}/withdraw": {
+      "post": {
+        "operationId": "agency_withdraw_termination_request_api_v1_agency_termination_requests__request_id__withdraw_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency Withdraw Termination Request Api V1 Agency Termination Requests  Request Id  Withdraw Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agency Withdraw Termination Request",
         "tags": [
           "agency"
         ]
@@ -12682,6 +13293,69 @@
         ]
       }
     },
+    "/api/v1/dashboard/obs-links/google/callback": {
+      "get": {
+        "operationId": "google_confirmation_callback_api_v1_dashboard_obs_links_google_callback_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Google Confirmation Callback",
+        "tags": [
+          "obs"
+        ]
+      }
+    },
     "/api/v1/dashboard/streamers/{streamer}/agency": {
       "get": {
         "description": "The creator's own agency and the partnership's status and dates; never a commission figure or a reason.",
@@ -12720,6 +13394,149 @@
           }
         },
         "summary": "Creator Agency",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/api/v1/dashboard/streamers/{streamer}/agency/termination-request": {
+      "get": {
+        "description": "The creator's own latest request about its partnership, or null.",
+        "operationId": "creator_get_termination_request_api_v1_dashboard_streamers__streamer__agency_termination_request_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Creator Get Termination Request Api V1 Dashboard Streamers  Streamer  Agency Termination Request Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Get Termination Request",
+        "tags": [
+          "dashboard"
+        ]
+      },
+      "post": {
+        "description": "Ask HyperChat to end the creator's partnership with its agency. The creator keeps its account, donations and\nnormal operation; the agency is not told; nothing changes until an administrator approves.",
+        "operationId": "creator_request_termination_api_v1_dashboard_streamers__streamer__agency_termination_request_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Creator Request Termination Api V1 Dashboard Streamers  Streamer  Agency Termination Request Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Request Termination",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/api/v1/dashboard/streamers/{streamer}/agency/termination-request/withdraw": {
+      "post": {
+        "description": "Withdraw the creator's open request.",
+        "operationId": "creator_withdraw_termination_request_api_v1_dashboard_streamers__streamer__agency_termination_request_withdraw_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Creator Withdraw Termination Request Api V1 Dashboard Streamers  Streamer  Agency Termination Request Withdraw Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Withdraw Termination Request",
         "tags": [
           "dashboard"
         ]
@@ -13676,6 +14493,46 @@
         ]
       }
     },
+    "/api/v1/dashboard/streamers/{streamer}/obs-tokens/confirm/google": {
+      "get": {
+        "operationId": "start_google_confirmation_api_v1_dashboard_streamers__streamer__obs_tokens_confirm_google_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Google Confirmation",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
     "/api/v1/dashboard/streamers/{streamer}/obs-tokens/{token_id}": {
       "delete": {
         "operationId": "revoke_obs_token_api_v1_dashboard_streamers__streamer__obs_tokens__token_id__delete",
@@ -13720,6 +14577,55 @@
           }
         },
         "summary": "Revoke Obs Token",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/api/v1/dashboard/streamers/{streamer}/obs-tokens/{token_id}/reveal": {
+      "post": {
+        "operationId": "reveal_obs_link_api_v1_dashboard_streamers__streamer__obs_tokens__token_id__reveal_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "title": "Token Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reveal Obs Link",
         "tags": [
           "dashboard"
         ]
@@ -14685,6 +15591,28 @@
         "summary": "Acknowledge Notice",
         "tags": [
           "dashboard"
+        ]
+      }
+    },
+    "/api/v1/metrics/agencies": {
+      "get": {
+        "description": "The number of approved, active partner agencies; nothing else about them is public.",
+        "operationId": "agency_count_api_v1_metrics_agencies_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyCount"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Agency Count",
+        "tags": [
+          "public"
         ]
       }
     },

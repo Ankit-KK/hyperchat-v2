@@ -142,7 +142,7 @@ DEV moved to PostgreSQL 17, so a DEV host keeps the 15 binaries while any 15 set
   - `missing`: the database has KYC history but no usable witness was given.
 - **`live_operation_approved`:** always `false`. The tool never approves resuming live operation, never acknowledges
   a restore and never installs or replaces a witness. `live_operation_blockers` lists what remains, e.g.
-  `kyc_witness_inconsistent`, `sessions_revoke_required`, `authority_reapply_required`, `stepup_state_unconfirmed`
+  `kyc_witness_inconsistent`, `sessions_revoke_required`, `obs_links_revoke_required`, `authority_reapply_required`, `stepup_state_unconfirmed`
   (or `stepup_enforcement_behind`), `transcription_restart_required`, `external_reconciliation_required`, `owner_approval_required`.
 
 **Exit codes:** 0 structurally valid with the witness consistent / not applicable; 3 structurally valid but the
@@ -367,12 +367,13 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 | The auto-activation switch (migration 0042) | `onboarding_settings_events` in the damaged database's remains; the owner's record | `restore_check` lists `auto_activation_on_after_restore` when the restored set has it on: turn it off before any service starts, and on again only on owner approval |
 | Passwords changed after the set (the old hash is back) | resets: `password_reset_completed`; a successful change logs no event | every admin: `password_hash = NULL` (they reset by email); tell users to change theirs again |
 | Passkey revocations and recoveries | the operator's records | `python -m app.stepup.operator recover` for every admin |
-| OBS-token revocations | none (no event is logged) | revoke every active OBS token; creators issue new overlay URLs |
+| OBS-token revocations | (the OBS links step: every restored link is ended, always) | same; creators make new links |
 | Records of the admin account history (0114; those written after the set are gone) | the security log lists the same actions for that time | keep the gap: never write them back into `admin_account_events`, they would look like original records |
 | Partner-key revocations | `partner_key_revoked` events | revoke every partner key and issue new ones |
 | Invite revocations | `invite_revoked` events | revoke every unaccepted invite (`accepted_at IS NULL`): they can be sent again |
 | Agency affiliation refusals | `agency_affiliation_resolved` events with `reason=refused` (they name the affiliation) | refuse each again: `POST /api/v1/admin/agency-affiliations/{id}/resolve` with `decision: refuse` |
 | Agency partnership terminations | `agency_affiliation_terminated` events (they name the affiliation and the cause) | terminate each again: `POST /api/v1/admin/agency-affiliations/{id}/terminate` with the recorded cause |
+| Agency termination requests (0120; a request, a withdrawal and a refusal are database records a restore can undo: a request made after the set is gone, a request withdrawn or refused after it is open again; an approval is a partnership termination, re-applied by the row above) | `agency_termination_requested`, `agency_termination_withdrawn` and `agency_termination_request_decided` events (they name the request, the side and the outcome; an approval also logs `agency_affiliation_terminated` with the cause `agency_request` or `creator_request`) | terminate each approved partnership again with that cause (`POST /api/v1/admin/agency-affiliations/{id}/terminate`; any request still open for it closes with it); for a request made after the set, ask the requester to ask again; for one withdrawn or refused after it, the administrator decides again from `GET /api/v1/admin/agency-termination-requests` |
 | Agency closures | `agency_closed` events (they name the agency and the cause) | close each again: `POST /api/v1/admin/agencies/{id}/close` with the recorded cause (the event names it; it re-terminates partnerships and re-revokes invitations and sessions) |
 | Agency suspensions (0080; a for-cause suspension or closure also opens a for-cause hold, and the owner's for-cause decisions and hold releases are database records a restore can undo) | `agency_suspended` and `agency_closed` events (they name the agency and the cause) | suspend each again: `POST /api/v1/admin/agencies/{id}/suspend` with the recorded cause; the owner re-records any for-cause decision or hold release made after the backup from the owner's own records |
 | Agency classifications (0108: a restore can make an agency unclassified, or real again, in the public figures) | `agency_classified` events (they name the agency; `reason` is the value) | set each again: `POST /api/v1/admin/agencies/{id}/classification` with the recorded value |
@@ -449,6 +450,12 @@ If a proof fails, leave the key out and the worker stopped.
      The set's session rows are as they were at its time, so a session revoked after it (logout, password reset,
      admin revoke, deactivation) is live again otherwise. Rotating `HYPERCHAT_AUTH_SECRET` does **not** end sessions:
      sessions are found by the hash of their token, and the secret only signs CSRF tokens and the OAuth state.
+   - **OBS links [APPROVAL]:** before the API starts, end every restored OBS link, then prove it (owner decision
+     2026-12-16: a restore never reactivates a revoked link):
+     `sudo -u postgres <release>/venv/bin/python -B -m app.backup.obs_links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
+     (from `<release>/backend`). **The restore is not finished until it exits 0** (`"still_usable": 0`); run it again
+     with `--check-only` just before the API starts. Creators then make new links. From 0121 on its answer also says
+     `"reveal_verified": true`: until the step has recorded that, the API shows no OBS link (Q-126 R3).
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
    - **Transcription [APPROVAL]:** "Transcription after a restore", above.
 6. **Start the services [APPROVAL]:** verifier first, then API, worker, cleanup. **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run: a restored database may not name files that exist in the bucket, and media has no backup. Clear it only after the data is checked.
@@ -483,6 +490,12 @@ If a proof fails, leave the key out and the worker stopped.
      The set's session rows are as they were at its time, so a session revoked after it (logout, password reset,
      admin revoke, deactivation) is live again otherwise. Rotating `HYPERCHAT_AUTH_SECRET` does **not** end sessions:
      sessions are found by the hash of their token, and the secret only signs CSRF tokens and the OAuth state.
+   - **OBS links [APPROVAL]:** before the API starts, end every restored OBS link, then prove it (owner decision
+     2026-12-16: a restore never reactivates a revoked link):
+     `sudo -u postgres <release>/venv/bin/python -B -m app.backup.obs_links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
+     (from `<release>/backend`). **The restore is not finished until it exits 0** (`"still_usable": 0`); run it again
+     with `--check-only` just before the API starts. Creators then make new links. From 0121 on its answer also says
+     `"reveal_verified": true`: until the step has recorded that, the API shows no OBS link (Q-126 R3).
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
    - **Transcription [APPROVAL]:** "Transcription after a restore", above. Leave `HYPERCHAT_SARVAM_API_KEY` out of the new `api.env` until its last step.
 8. **DNS:** TLS (certbot), DNS to the new IP.

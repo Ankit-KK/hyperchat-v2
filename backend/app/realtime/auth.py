@@ -11,7 +11,8 @@ POST /api/v1/realtime/pusher/auth   {socket_id, channel_name} (form or JSON), ex
              -> the dashboard channel only, for the owner, the linked account or an admin (app.authz rules:
                 unclaimed creators are admin-only, inactive users are refused).
   Rejected: both or neither credential, malformed socket ids, unknown/presence/encrypted/public channels.
-  Limits: 60 requests/min per IP and 30/min per credential (token hash or user id).
+  Limits: 30 requests/min per credential (token hash or user id); without a token also 60/min per IP. A request
+          with an unknown token never gets here (app.obs.gate).
   Answer: {"auth": "<key>:<HMAC-SHA256(secret, socket_id:channel)>"} signed with the creator's Pusher app.
 
 GET /api/v1/realtime/config?streamer=<slug>   {key, cluster, auth_endpoint}: public by Pusher's design.

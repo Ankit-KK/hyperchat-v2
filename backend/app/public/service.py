@@ -12,6 +12,7 @@ from app.core.errors import ApiError
 from app.public import pricing, soundboard
 from app.storage.r2 import image_url
 from app.public.models import (
+    AgencyCount,
     Goal,
     PlatformMetrics,
     Pricing,
@@ -56,6 +57,7 @@ def decode_slug_cursor(cursor: str) -> str:
 
 PLATFORM_METRICS_TTL = 300
 SHOWCASE_METRICS_TTL = 60
+AGENCY_COUNT_TTL = 300
 
 
 class TTLCache:
@@ -183,3 +185,8 @@ class PublicService:
             return ShowcaseMetrics(streamers_live=row["streamers_live"], alerts_last_24h=row["alerts_last_24h"],
                                    last_sync=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
         return await self.cache.get("showcase", SHOWCASE_METRICS_TTL, load)
+
+    async def agency_count(self) -> AgencyCount:
+        async def load():
+            return AgencyCount(active_agencies=await self.repo.active_agencies())
+        return await self.cache.get("agencies", AGENCY_COUNT_TTL, load)

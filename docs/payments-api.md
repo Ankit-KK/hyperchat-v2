@@ -227,6 +227,13 @@ Since migration 0029 the log is **append-only for every role**:
 - A guard trigger refuses UPDATE and DELETE, and TRUNCATE (direct or cascaded) while the table holds rows.
 - `donation_id` is `ON DELETE RESTRICT`: a donation with webhook evidence can't be deleted.
 
+**Size of a Stripe event.** The API and the database (migration 0058) take up to 256 KiB. That is our limit, not
+Stripe's: its documentation gives no maximum or typical size (read 2026-12-22,
+[How events work](https://docs.stripe.com/event-destinations): snapshot events are "Large", thin events "Small"). A larger
+event gets 413 and is not recorded. Stripe retries a failed delivery for up to three days in live mode; it does not say
+whether a 4xx is retried, and the same event would be refused again. It stays readable through the
+[Events API](https://docs.stripe.com/api/events) for 30 days.
+
 ## 5. Completion: the receive definer (0053), one transaction with the API's follow-ups
 `PaymentRepository.receive` calls `public.razorpay_webhook_receive`, which takes the accounting state FOR SHARE and
 locks the donation row (`FOR UPDATE`), then applies this table to the SIGNED body. The API's `fetch_payment` cross-check

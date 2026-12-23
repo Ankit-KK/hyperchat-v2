@@ -23,6 +23,7 @@ from tests.integration import (identifier,
     requires_db,
     update_streamer,
 )
+from tests.onboarding.tiff import TIFF
 
 pytestmark = requires_db
 BASE = "https://media.example.test"
@@ -139,6 +140,15 @@ def test_validation_failures_leave_nothing(imgs):
     assert put(imgs, sid, "background", png((4000, 2250)), h,
                params={"crop_x": 0, "crop_y": 0, "crop_width": 100}).status_code == 400
     assert pointers(sid) == (None, None) and imgs.store.objects == {}
+
+
+@pytest.mark.parametrize("kind", ["profile", "background"])
+@pytest.mark.parametrize("ctype", ["image/tiff", "image/png", "image/jpeg", "image/webp"])
+def test_a_tiff_is_refused_under_its_own_or_another_name(imgs, kind, ctype):
+    """GHSA-rr9w-vmjp-9cg9 needs a TIFF: none reaches the decoder, whatever it is called."""
+    sid, _, h = creator(imgs)
+    assert put(imgs, sid, kind, TIFF, h, ctype=ctype).status_code == 415
+    assert imgs.store.objects == {} and pointers(sid) == (None, None)
 
 
 def test_client_crop(imgs):
