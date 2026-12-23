@@ -44,7 +44,7 @@ def _load(path: pathlib.Path):
 _HERE = pathlib.Path(__file__).parent
 _LEDGER = _load(_HERE / "0067_ledger_foundation.py")
 _ROLES = _load(_HERE.parent / "runtime_roles.py")
-# an active administrator who is signed in now: the argument alone proves neither (owner 2026-12-23)
+# p_actor: an active administrator with a live session (owner 2026-12-23)
 SIGNED_IN = """EXISTS (SELECT 1 FROM public.users u JOIN public.sessions live ON live.user_id = u.id
                        WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active AND live.revoked_at IS NULL
                          AND live.idle_expires_at > now() AND live.absolute_expires_at > now())"""
