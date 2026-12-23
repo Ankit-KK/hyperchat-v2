@@ -46,8 +46,8 @@ open | approved | manifested --window (3 days max)--> expired
   * **The end can still move.** A rule the owner records later applies to open batches too.
   * The page hides who acted; it does not make anyone anonymous. With two administrators, "another administrator" is the
     other one.
-  * The read asks for a live administrator session (0122). A session that ends after that check, while the answer is still
-    computed, does not stop that one answer.
+  * The read asks for a live administrator session (0122). This change does not claim complete protection against
+    concurrent changes; the documented limits are in the internal design record.
   * Before a deployment, `SHOW timezone` must be `UTC` for the API's role and for the payout run's role: in a zone with
     summer time a day can have 23 or 25 hours, and the two could then disagree.
 * **An expiry can be recorded on its own (0142), also while every gate is closed.** `python -m app.payments.payouts expire`
