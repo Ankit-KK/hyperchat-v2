@@ -53,8 +53,9 @@ def _limit(bp: int | None) -> None:
                          "'test only: limit')", (bp,))
 
 
-def _rzp_usd(sid: str, amount: str = "100", rate: str = "89.074") -> tuple[str, str]:
-    """A paid V2 Razorpay donation in USD with its checkout rate (0056's binding), posted by the real ledger poster."""
+def _rzp_usd(sid: str, amount: str = "100", rate: str = "89.074", post: bool = True) -> tuple[str, str]:
+    """A paid V2 Razorpay donation in USD with its checkout rate (0056's binding), posted by the real ledger poster
+    unless post=False."""
     from decimal import ROUND_HALF_UP, Decimal
     import secrets
     inr = (Decimal(amount) * Decimal(rate)).quantize(Decimal("0.01"), ROUND_HALF_UP)
@@ -65,7 +66,7 @@ def _rzp_usd(sid: str, amount: str = "100", rate: str = "89.074") -> tuple[str, 
                      "exchange_rate_inr = %s WHERE id = %s", ("order_TESTledg" + secrets.token_hex(5), rate, did))
         conn.execute("UPDATE public.donations SET payment_status = 'success', provider_payment_id = %s, "
                      "moderation_status = 'approved' WHERE id = %s", (pid, did))
-    assert _post(did) == "recognized"
+    assert not post or _post(did) == "recognized"
     return did, pid
 
 
