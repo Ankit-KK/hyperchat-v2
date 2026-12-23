@@ -2,6 +2,7 @@
 in real PostgreSQL as the API's own login role. That each call works, and needs its passkey, with real targets:
 test_actor_guard_db.py. The rights, before and after: database/tests/test_migrations.py."""
 
+import re
 import time
 import uuid
 from pathlib import Path
@@ -135,17 +136,35 @@ def test_an_administrator_withdraws_their_own_invitation_only_while_signed_in(po
     assert withdraw() is True
 
 
+def asks(names: list[str], text: str) -> bool:
+    """It reads the sessions itself, or it raises when admin_session_hold is false for its own administrator argument."""
+    return "public.sessions" in text or any(re.search(
+        r"^ *IF (?:session_user IN \('hyperchat_app', 'hyperchat_auth'\) AND )?NOT public\.admin_session_hold\("
+        + re.escape(name) + r"\) THEN\n *RAISE EXCEPTION ", text, re.M) for name in names)
+
+
 def test_every_function_that_takes_an_administrators_name_asks_for_a_session_or_is_explained():
     """A new function fails here until it asks, or its reason is written down."""
     with fixture_db() as conn:
         found = {r[0]: r[1:] for r in conn.execute(
-            "SELECT p.proname, p.prosrc LIKE '%%public.sessions%%', EXISTS (SELECT 1 FROM unnest(%s::text[]) r "
-            "WHERE has_function_privilege(r, p.oid, 'EXECUTE')) FROM pg_proc p "
-            "WHERE p.pronamespace = 'public'::regnamespace AND EXISTS (SELECT 1 FROM unnest(p.proargnames) n "
+            "SELECT p.proname, ARRAY(SELECT n FROM unnest(p.proargnames) n WHERE n ~ '^p_(actor|admin|reviewer|approver)'), "
+            "p.prosrc, EXISTS (SELECT 1 FROM unnest(%s::text[]) r WHERE has_function_privilege(r, p.oid, 'EXECUTE')) "
+            "FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND EXISTS (SELECT 1 FROM unnest(p.proargnames) n "
             "WHERE n ~ '^p_(actor|admin|reviewer|approver)')", (list(RUNTIME),))}
-    assert {name for name, (asks, _) in found.items() if not asks} == set(ELSEWHERE)
-    assert {name for name, why in ELSEWHERE.items() if why == NO_RUNTIME and found[name][1]} == set()
+    helper = found["admin_session_hold"][1]  # what the others rely on; its whole text is pinned in payments/verify.py
+    assert helper.count("FROM public.sessions live") == 3 and "live.revoked_at IS NULL" in helper
+    assert {name for name, (names, text, _) in found.items() if not asks(names, text)} == set(ELSEWHERE)
+    assert {name for name, why in ELSEWHERE.items() if why == NO_RUNTIME and found[name][2]} == set()
     assert set(CALLS) <= set(found)
+    # the one that asks only through the helper; any weaker form of its question is not accepted
+    names, text, _ = found["kyc_revoke_grace"]
+    call = "NOT public.admin_session_hold(p_actor) THEN"
+    assert "public.sessions" not in text and text.count(call) == 1
+    for weaker in ("public.admin_session_hold(p_actor) THEN", "NOT public.admin_session_hold(NULL) THEN",
+                   "NOT public.admin_session_hold(p_streamer_id) THEN", "NOT public.admin_session_hold(p_actor) AND false THEN",
+                   "false THEN  -- NOT public.admin_session_hold(p_actor) THEN",
+                   "NOT public.admin_session_hold(p_actor) THEN\n                NULL;"):
+        assert not asks(names, text.replace(call, weaker)), weaker
 
 
 @pytest.mark.parametrize("level", [psycopg.IsolationLevel.REPEATABLE_READ, psycopg.IsolationLevel.SERIALIZABLE])
