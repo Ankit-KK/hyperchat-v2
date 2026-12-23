@@ -59,6 +59,10 @@ class UnknownStreamerError(Exception):
     """users.streamer_id must reference an existing creator."""
 
 
+class _AlreadySet(Exception):
+    """The value was set by another request after this one had read it."""
+
+
 class CreatorConflict(Exception):
     """The slug or the order prefix is already used by another creator."""
 
@@ -339,22 +343,26 @@ class AdminRepository:
                                          grant: Grant | None = None) -> bool | None:
         """streamers.soundboard_enabled (D3 eligibility only: terms acceptances are never created or removed here).
         Returns the previous value, or None for an unknown creator. A step-up grant (SEC-A) is consumed first, in the
-        same transaction; an unknown creator rolls the consumption back, so the grant is not spent."""
+        same transaction; an unknown creator rolls the consumption back, so the grant is not spent. The record comes before
+        the change: it holds the administrator's account, and every path takes accounts before a creator."""
         try:
             async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
                 await consume(cur, grant)
-                await cur.execute("SELECT soundboard_enabled FROM public.streamers WHERE id = %s FOR UPDATE",
-                                  (streamer_id,))
+                await cur.execute("SELECT soundboard_enabled FROM public.streamers WHERE id = %s", (streamer_id,))
                 row = await cur.fetchone()
                 if row is None:
                     raise UnknownStreamerError
                 if row["soundboard_enabled"] != enabled:
-                    await cur.execute("UPDATE public.streamers SET soundboard_enabled = %s WHERE id = %s",
-                                      (enabled, streamer_id))
                     await record(cur, by, "soundboard_access_changed", streamer_id)
+                    await cur.execute("UPDATE public.streamers SET soundboard_enabled = %s WHERE id = %s AND "
+                                      "soundboard_enabled = %s", (enabled, streamer_id, row["soundboard_enabled"]))
+                    if cur.rowcount != 1:  # another request made this very change meanwhile: undo the record
+                        raise _AlreadySet
                 return row["soundboard_enabled"]
         except UnknownStreamerError:
             return None
+        except _AlreadySet:
+            return enabled
 
     # ── users ──────────────────────────────────────────────────────────────
     async def list_users(self, *, query: str | None, role: str | None, active: bool | None,
