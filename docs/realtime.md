@@ -151,7 +151,7 @@ Requests are refused when they carry both or neither credential, or have a malfo
 `presence-`, `private-encrypted-`, public and unknown channels are refused too. Channel names are parsed with
 the suffix anchored at the end and `fullmatch` (no trailing newline).
 
-Limits: 60/min per IP, 30/min per credential. The answer is `{"auth": "<key>:<HMAC-SHA256(secret,
+Limits: 30/min per credential; without a token also 60/min per IP. Unknown tokens: `docs/obs-audio.md`, "Invalid tokens". The answer is `{"auth": "<key>:<HMAC-SHA256(secret,
 socket_id:channel)>"}` with `Cache-Control: no-store`. Refusals are security events with a reason code: never the
 token, cookie or CSRF value.
 

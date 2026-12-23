@@ -1,7 +1,7 @@
 """Monthly financial reports and agency statements (features 7.9 and 12.6; owner decisions A10, A12, Q-13, 2026-12-16).
 
 Revision ID: 9021  (placeholder, number at merge: MIGRATION-OWNERSHIP-REGISTER row 0126)
-Revises: 0120  (the placeholder chain: 0119 profile, 0120 termination requests; renumbered at merge)
+Revises: 0121  (main's head today; it follows 0125 at merge, when it is renumbered)
 
 INFORMATION ONLY. Nothing here moves, approves, exports or pays money, and no report is an invoice.
 
@@ -52,7 +52,7 @@ import pathlib
 from alembic import op
 
 revision = "9021"
-down_revision = "0120"
+down_revision = "0121"
 branch_labels = None
 depends_on = None
 

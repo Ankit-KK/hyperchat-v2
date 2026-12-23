@@ -3,24 +3,30 @@
 Rate limits (app.auth rate_limits table):
   claim / next      120 per minute per OBS token          session   30 per minute per OBS token
   donor picture     30 per minute per OBS token
+  link shown again  10 per hour per creator, 30 per day per account (a copy without showing counts too)
   token create      10 per hour per creator               replay    30 per hour per creator (re-downloads)
 Logs carry ids, kinds, counts and reason codes only: never tokens, URLs, donor names or messages.
 """
 
 import logging
+import secrets
+import time
 import uuid
 
 from app.authz.dependencies import StreamerAccess
+from app.auth.google import GoogleAuthError
 from app.core.errors import ApiError
+from app.obs import confirm
 from app.obs.media import SILENCE_PATH
 from app.dashboard.moderation import actor_label
 from app.obs.queue import AudioQueue, ClaimResult, NotReplayable, ReplayedJustNow, ReplayRateLimited
-from app.obs.tokens import TokenRepository, obs_urls
+from app.obs.tokens import OwnerChanged, RevealRefused, TokenRepository, obs_urls
 from app.realtime.auth import AUTH_ENDPOINT
 from app.realtime.channels import OBS_SUFFIXES, channel_name, obs_channel_name, token_tag
 from app.realtime.outbox import OVERLAY_SETTINGS
 from app.realtime.payloads import RealtimeRepository, Rendered, Renderer, now_playing
 from app.realtime.pusher import PusherApps
+from app.security.audit import security_event
 from app.security.crypto import sha256_hex
 from app.security.dependencies import ObsCaller
 from app.security.obs_token import obs_channel_allowed
@@ -31,6 +37,33 @@ log = logging.getLogger("hyperchat.obs")
 RATE_CLAIM = ("obs:claim", 120, 60)
 RATE_SESSION = ("obs:session", 30, 60)
 RATE_TOKEN_CREATE = ("obs:token-create", 10, 3600)
+RATE_REVEAL_CREATOR = ("obs:link-reveal", 10, 3600)  # owner, 2026-12-16 (design values)
+RATE_REVEAL_USER = ("obs:link-reveal-user", 30, 86400)
+RATE_GOOGLE_CONFIRM = ("obs:link-google-confirm", 10, 3600)  # per account, counted when the confirmation starts
+REVEAL_REFUSALS = {  # reason -> (status, message, code)
+    "not_owner": (403, "Only the creator's owner can see an OBS link again", "obs_link_owner_only"),
+    "sign_in_again": (403, "Sign out and sign in again to see this link", "sign_in_again"),
+    "google_confirmation_required": (403, "Confirm with a fresh Google sign-in to see this link",
+                                     "obs_link_google_confirmation_required"),
+    "confirmation_used": (403, "That confirmation was already used: confirm again", "obs_link_confirmation_used"),
+    "confirmation_not_yours": (403, "That confirmation is not for this account or creator: confirm again",
+                               "obs_link_confirmation_not_yours"),
+    "confirmation_invalid": (403, "That confirmation could not be read: confirm again", "obs_link_confirmation_invalid"),
+    "auth_time_missing": (403, "Google did not say when you signed in: links cannot be shown",
+                          "obs_link_auth_time_missing"),
+    "auth_time_invalid": (403, "Google's sign-in time could not be read: links cannot be shown",
+                          "obs_link_auth_time_invalid"),
+    "auth_time_in_future": (403, "Google's sign-in time is in the future: links cannot be shown",
+                            "obs_link_auth_time_in_future"),
+    "auth_time_stale": (403, "Sign out of Google, sign in again, then confirm within 5 minutes",
+                        "obs_link_auth_time_stale"),
+    "not_found": (404, "OBS token not found", "obs_token_not_found"),
+    "ended": (410, "This link has been replaced or revoked", "obs_link_ended"),
+    "not_stored": (409, "This link cannot be shown again. It still works in OBS", "obs_link_not_stored"),
+    "key_unavailable": (503, "OBS links cannot be shown right now", "obs_link_reveal_unavailable"),
+    "restore_unverified": (503, "OBS links cannot be shown until the restore is verified. Make a new link",
+                           "obs_link_restore_unverified"),
+}
 RATE_REPLAY = ("obs:replay", 30, 3600)
 RATE_OVERLAY = ("obs:overlay", 60, 60)  # overlay settings, leaderboard + missed alert, per token
 RATE_PICTURE = ("obs:picture", 30, 60)
@@ -42,10 +75,11 @@ def _iso(value):
     return value.isoformat() if value is not None else None
 
 
-def _token_view(row: dict) -> dict:
+def _token_view(row: dict, can_show: bool = False) -> dict:
     return {"id": row["id"], "state": row["state"], "created_at": _iso(row["created_at"]),
             "last_used_at": _iso(row["last_used_at"]), "usage_count": row["usage_count"],
-            "expires_at": _iso(row["expires_at"]), "revoked_at": _iso(row["revoked_at"])}
+            "expires_at": _iso(row["expires_at"]), "revoked_at": _iso(row["revoked_at"]),
+            "can_show": can_show and row["state"] == "active" and row["token_key_id"] is not None}
 
 
 class ObsService:
@@ -67,13 +101,90 @@ class ObsService:
     # ── dashboard: token management ──────────────────────────────────────────
     async def create_token(self, access: StreamerAccess, api_base: str) -> dict:
         await self._limit(f"streamer:{access.streamer.id}", RATE_TOKEN_CREATE)
-        token, row, rotated = await self.tokens.create(access.streamer.id)
+        try:
+            token, row, rotated = await self.tokens.create(access.streamer.id, access.streamer.user_id)
+        except OwnerChanged:
+            raise ApiError(409, "This creator's owner has changed: no link was made", "creator_owner_changed") from None
         log.info("obs token created", extra={"streamer_id": access.streamer.id, "token_id": row["id"],
                                              "rotated": rotated, "via": access.via})
-        return {"token": _token_view(row), "previous_tokens_revoking": rotated, **obs_urls(api_base, token)}
+        return {"token": _token_view(row, self._can_show(access)), "previous_tokens_revoking": rotated, **obs_urls(api_base, token)}
+
+    def _can_show(self, access: StreamerAccess) -> bool:
+        return access.via == "owner" and bool(self.tokens.keys)
+
+    async def reveal_link(self, access: StreamerAccess, token_id: str, api_base: str,
+                          confirmation: dict | None = None, google_confirm: bool = False) -> dict:
+        """The links again, for the creator's present owner only: never a linked account, a moderator or an
+        administrator (an administrator's access is admin access, also to a creator of their own). `confirmation` is
+        the signature-checked Google confirmation cookie, honoured only when `google_confirm` (the switch) is on."""
+        user_id, streamer_id = access.current.user.id, access.streamer.id
+        refusal = None
+        if not google_confirm:
+            confirmation = None
+        elif confirmation is not None:
+            refusal = confirm.confirmation_problem(confirmation, user_id, access.current.session.id, streamer_id)
+            if refusal is not None:
+                confirmation = None
+        try:
+            if access.via != "owner":
+                raise RevealRefused("not_owner")
+            try:
+                token_id = str(uuid.UUID(token_id))
+            except ValueError:
+                raise RevealRefused("not_found") from None
+            if not self.tokens.keys:
+                raise RevealRefused("key_unavailable")
+            await self._limit(f"streamer:{streamer_id}", RATE_REVEAL_CREATOR)
+            await self._limit(f"user:{user_id}", RATE_REVEAL_USER)
+            token = await self.tokens.reveal(streamer_id, token_id, user_id, access.current.session.id, confirmation,
+                                             refusal)
+        except RevealRefused as exc:
+            security_event("obs_link_reveal_refused", reason=exc.reason, streamer_id=streamer_id, user_id=user_id,
+                           level=logging.ERROR if exc.reason == "key_unavailable" else logging.WARNING)
+            raise ApiError(*REVEAL_REFUSALS[exc.reason]) from None
+        security_event("obs_link_revealed", level=logging.INFO, streamer_id=streamer_id, user_id=user_id)
+        return obs_urls(api_base, token)
+
+    async def google_confirm_start(self, access: StreamerAccess, google, redirect_uri: str) -> tuple[str, dict]:
+        """(Google's URL, the state to sign into the callback's cookie): the creator's present owner only."""
+        user_id = access.current.user.id
+        if access.via != "owner":
+            security_event("obs_link_confirm_refused", reason="not_owner", streamer_id=access.streamer.id,
+                           user_id=user_id)
+            raise ApiError(*REVEAL_REFUSALS["not_owner"])
+        await self._limit(f"user:{user_id}", RATE_GOOGLE_CONFIRM)
+        state = {"s": secrets.token_urlsafe(24), "n": secrets.token_urlsafe(24), "v": secrets.token_urlsafe(48),
+                 "u": user_id, "x": access.current.session.id, "c": access.streamer.id}
+        return google.authorization_url(state["s"], state["n"], state["v"], redirect_uri=redirect_uri,
+                                        claims=confirm.CLAIMS), state
+
+    async def google_confirm_callback(self, state: dict | None, code: str | None, returned_state: str | None,
+                                      google, redirect_uri: str) -> dict:
+        """The confirmation to sign into its cookie; ApiError (a reason code, nothing else) otherwise."""
+        def refuse(reason: str, streamer_id: str | None = None, user_id: str | None = None):
+            security_event("obs_link_confirm_refused", reason=reason, streamer_id=streamer_id, user_id=user_id)
+            raise ApiError(403, "The confirmation failed: start again", reason)
+
+        if state is None or not returned_state or not secrets.compare_digest(str(state.get("s", "")), returned_state):
+            refuse("invalid_state")
+        streamer_id, user_id = state["c"], state["u"]
+        if not code:
+            refuse("google_cancelled", streamer_id, user_id)
+        try:
+            identity = await google.exchange(code, state["v"], state["n"], redirect_uri=redirect_uri)
+        except GoogleAuthError as exc:
+            refuse(f"google_{exc.reason}", streamer_id, user_id)
+        problem = confirm.auth_time_problem(identity.auth_time, time.time())
+        if problem is not None:
+            refuse(problem, streamer_id, user_id)
+        if not await self.tokens.google_confirmable(streamer_id, user_id, state["x"], identity.subject):
+            refuse("not_the_owners_google_account", streamer_id, user_id)
+        security_event("obs_link_confirmed", level=logging.INFO, streamer_id=streamer_id, user_id=user_id)
+        return confirm.new_confirmation(state["u"], state["x"], state["c"], identity.subject, identity.auth_time)
 
     async def list_tokens(self, access: StreamerAccess) -> dict:
-        return {"tokens": [_token_view(r) for r in await self.tokens.list(access.streamer.id)]}
+        can_show = self._can_show(access)
+        return {"tokens": [_token_view(r, can_show) for r in await self.tokens.list(access.streamer.id)]}
 
     async def revoke_token(self, access: StreamerAccess, token_id: str) -> dict:
         try:

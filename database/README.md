@@ -49,6 +49,12 @@ tests/                     migration round trip, role privileges, ETL mapping ru
 differ from `security_definer_grants.json`. A new migration takes its lists from the register; adding a role changes
 `roles.sql`, the register and the migration in one pull request.
 
+## How migration files load each other
+Many migrations take text or constants from an earlier file. `migrations/env.py` runs every command inside
+`migrations/load_once.py`, so each file is executed once per command (before: 18,000 executions, about 40 s). A
+migration treats what it loads as constants, or replaces `op` on its own copy to collect SQL;
+`tests/test_load_once.py` fails for anything else and when files are executed repeatedly again.
+
 ## Databases
 | Database | Cluster | Purpose |
 |---|---|---|

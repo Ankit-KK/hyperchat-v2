@@ -2857,6 +2857,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dashboard/obs-links/google/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Google Confirmation Callback */
+        get: operations["google_confirmation_callback_api_v1_dashboard_obs_links_google_callback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dashboard/streamers/{streamer}/agency": {
         parameters: {
             query?: never;
@@ -3167,6 +3184,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dashboard/streamers/{streamer}/obs-tokens/confirm/google": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Start Google Confirmation */
+        get: operations["start_google_confirmation_api_v1_dashboard_streamers__streamer__obs_tokens_confirm_google_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dashboard/streamers/{streamer}/obs-tokens/{token_id}": {
         parameters: {
             query?: never;
@@ -3179,6 +3213,23 @@ export interface paths {
         post?: never;
         /** Revoke Obs Token */
         delete: operations["revoke_obs_token_api_v1_dashboard_streamers__streamer__obs_tokens__token_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dashboard/streamers/{streamer}/obs-tokens/{token_id}/reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reveal Obs Link */
+        post: operations["reveal_obs_link_api_v1_dashboard_streamers__streamer__obs_tokens__token_id__reveal_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3553,6 +3604,26 @@ export interface paths {
          * @description Notices (Privacy Policy, Refund Policy; action 'acknowledged'): presented and reviewed. Never consent.
          */
         post: operations["acknowledge_notice_api_v1_me_terms_acknowledge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/metrics/agencies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agency Count
+         * @description The number of approved, active partner agencies; nothing else about them is public.
+         */
+        get: operations["agency_count_api_v1_metrics_agencies_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4585,6 +4656,11 @@ export interface components {
             cause: "agency_request" | "admin_decision" | "for_cause";
             /** Note */
             note: string;
+        };
+        /** AgencyCount */
+        AgencyCount: {
+            /** Active Agencies */
+            active_agencies: number;
         };
         /** AgencyForgotIn */
         AgencyForgotIn: {
@@ -11316,6 +11392,38 @@ export interface operations {
             };
         };
     };
+    google_confirmation_callback_api_v1_dashboard_obs_links_google_callback_get: {
+        parameters: {
+            query?: {
+                code?: string | null;
+                state?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     creator_agency_api_v1_dashboard_streamers__streamer__agency_get: {
         parameters: {
             query?: never;
@@ -12042,7 +12150,70 @@ export interface operations {
             };
         };
     };
+    start_google_confirmation_api_v1_dashboard_streamers__streamer__obs_tokens_confirm_google_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     revoke_obs_token_api_v1_dashboard_streamers__streamer__obs_tokens__token_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+                streamer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reveal_obs_link_api_v1_dashboard_streamers__streamer__obs_tokens__token_id__reveal_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -12765,6 +12936,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agency_count_api_v1_metrics_agencies_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgencyCount"];
                 };
             };
         };

@@ -182,8 +182,8 @@ class AdminRepository:
         UPDATE in id order (users -> sessions, as every other path). The previous owner loses the creator: their
         users.streamer_id is cleared only when it links to THIS creator, and their sessions are revoked; nothing else
         on either account changes (role, email, password, identities, the new owner's link). Creator data (donations,
-        payment account, settings, media, OBS tokens, soundboard rows) is untouched; the old owner's KYC grace is
-        revoked (migration 0023: grace is bound to its owner). Returns ("ok" | "unchanged" |
+        payment account, settings, media, soundboard rows) is untouched; its OBS links end (0121 trigger, Q-126 R2);
+        the old owner's KYC grace is revoked (migration 0023: grace is bound to its owner). Returns ("ok" | "unchanged" |
         "not_found" | "unclaimed" | "owner_changed" | "bad_user", the creator, the counts)."""
         await cur.execute("SELECT user_id::text FROM public.streamers WHERE id = %s FOR NO KEY UPDATE",
                           (streamer_id,))

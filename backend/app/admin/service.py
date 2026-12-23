@@ -156,8 +156,8 @@ class AdminService:
     async def transfer_creator_owner(self, by: CurrentUser, streamer_id: str, user_id: str, expected_owner_id: str,
                                      ip: str | None, grant: Grant | None = None) -> dict:
         """D13: move a claimed creator to another active user (admin correction / recovery, never self-service). The
-        caller names the owner they expect, so a stale or mistaken request changes nothing. OBS tokens are kept (the
-        same person's live overlays keep working); the count is returned so a wrong-owner case can rotate them."""
+        caller names the owner they expect, so a stale or mistaken request changes nothing. Every OBS link of the
+        creator ends in the same transaction (migration 0121, Q-126 R2); the new owner makes new ones."""
         streamer_id = _uuid_or_404(streamer_id, "Creator")
         try:
             user_id, expected_owner_id = str(uuid.UUID(user_id)), str(uuid.UUID(expected_owner_id))
