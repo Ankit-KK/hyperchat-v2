@@ -332,7 +332,7 @@ class AuthRepository:
 
     async def revoke_all_sessions(self, user_id: str, except_session_id: str | None = None) -> int:
         async with self._auth() as conn, conn.transaction(), conn.cursor() as cur:
-            await cur.execute("SELECT 1 FROM public.users WHERE id = %s FOR UPDATE", (user_id,))  # users first
+            await cur.execute("SELECT 1 FROM public.users WHERE id = %s FOR NO KEY UPDATE", (user_id,))  # users first
             await cur.execute("""
                 UPDATE public.sessions SET revoked_at = now()
                 WHERE user_id = %s AND revoked_at IS NULL AND (%s::uuid IS NULL OR id <> %s::uuid)
