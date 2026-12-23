@@ -7,7 +7,8 @@ No table, role, trigger, grant on a table or stored row changes; 0102's two func
 
 * ledger_admin_creator_fee(actor, streamer): new, in 0093's and 0102's style (STABLE, read only, EXECUTE hyperchat_app
   only). Nothing is read unless p_actor is an active administrator with a session that is not revoked and whose idle
-  and absolute expiry both lie ahead: the check is in the function, so a direct call is held to it too.
+  and absolute expiry both lie ahead by the clock, not by the start of the transaction; above READ COMMITTED it is an
+  error. The check is in the function, so a direct call is held to it too.
   Everything is read at one database time, returned as `as_of`:
       current      the rate the poster would take for a donation made at as_of (0067: the newest row with
                    effective_from <= the time, effective_from DESC then id DESC). No such row = the OD-L1 default,
@@ -44,10 +45,15 @@ def _load(path: pathlib.Path):
 _HERE = pathlib.Path(__file__).parent
 _LEDGER = _load(_HERE / "0067_ledger_foundation.py")
 _ROLES = _load(_HERE.parent / "runtime_roles.py")
-# p_actor: an active administrator with a live session (owner 2026-12-23)
-SIGNED_IN = """EXISTS (SELECT 1 FROM public.users u JOIN public.sessions live ON live.user_id = u.id
-                       WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active AND live.revoked_at IS NULL
-                         AND live.idle_expires_at > now() AND live.absolute_expires_at > now())"""
+# p_actor (owner 2026-12-23): an active administrator with a session that is live now, not when the transaction began; and
+# only READ COMMITTED sees a session ended since then
+SIGNED_IN = """EXISTS (SELECT 1 FROM public.sessions live JOIN public.users person ON person.id = live.user_id
+                       WHERE person.id = p_actor AND person.role = 'admin' AND person.is_active
+                         AND live.revoked_at IS NULL AND live.idle_expires_at > clock_timestamp()
+                         AND live.absolute_expires_at > clock_timestamp())"""
+READ_AT_READ_COMMITTED = """IF current_setting('transaction_isolation') <> 'read committed' THEN
+            RAISE EXCEPTION 'an administrator read runs at READ COMMITTED only' USING ERRCODE = 'invalid_transaction_state';
+        END IF;"""
 EVERYONE = _ROLES.everyone()
 ROLES_SQL = ", ".join(f"'{r}'" for r in (*_ROLES.ALL_RUNTIME, "public"))
 READER = "public.ledger_admin_creator_fee(uuid, uuid)"
@@ -61,6 +67,7 @@ READER_SQL = f"""
         v_at timestamptz := now();  -- one time for the current fee and the schedule
         c record;
     BEGIN
+        {READ_AT_READ_COMMITTED}
         IF NOT {SIGNED_IN} THEN
             RETURN QUERY SELECT 'not_authorized'::text, NULL::jsonb; RETURN;
         END IF;
