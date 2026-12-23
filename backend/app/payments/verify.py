@@ -2893,9 +2893,9 @@ HEAD_DELTAS = {
               "ledger_fx_settle_pending": "fa0295f748a8f9bd89bf06d7e74df0be",
               "ledger_settlement_ready": "1a97917abecfe782f260adb3aed75bfd",
               "ledger_settlement_rematch": "4f60f962e33b1e991b6ef65775e1fcbe",
-              "ledger_settlement_preview": "a2c03b0b107521ad565e4d5851973582",
-              "ledger_admin_summary": "da93b9352f12b32322109ad90e56f2b9",
-              "ledger_admin_entries": "e4f4189125338cb576e3f0d81bc69063"},
+              "ledger_settlement_preview": "f603f56257d56cd1cc458c933ce38f29",
+              "ledger_admin_summary": "94bafe381b252e5aa39350fa96f1700b",
+              "ledger_admin_entries": "2b328a8ba52760ae333b2d0b7ac8e508"},
         triggers={**{(t, f"{t}_{suffix}"): spec
                      for t in ("ledger_fx_share_settlements", "ledger_fx_refund_settlements", "ledger_fx_shares_switch")
                      for suffix, spec in (

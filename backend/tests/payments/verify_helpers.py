@@ -216,15 +216,17 @@ def restore_and_verify(before, restore, *, connect, read_state, ident, quarantin
 
 # ── the administrator reads' own check, taken out or weakened (owner decision 2026-12-23) ─────────────────────────
 ADMIN_READS = ("ledger_admin_summary", "ledger_admin_entries")
-_ADMIN_CHECK = re.compile(r"IF NOT EXISTS \(SELECT 1 FROM public\.users u JOIN public\.sessions live .*?\) THEN", re.S)
+_ADMIN_CHECK = re.compile(r"IF NOT EXISTS \(SELECT 1 FROM public\.sessions live JOIN .*?\) THEN", re.S)
 WEAKER_ADMIN_CHECKS = {
     "removed": "IF false THEN",
     "active only": "IF NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active) THEN",
+    "transaction time": None,  # the same check, but on when the transaction began
 }
 
 
 def weaken_admin_check(sql: str, how: str) -> str:
     """The function's text with its one administrator check replaced; everything else stays byte for byte."""
-    out, n = _ADMIN_CHECK.subn(lambda _: WEAKER_ADMIN_CHECKS[how], sql)
+    out, n = _ADMIN_CHECK.subn(
+        lambda m: WEAKER_ADMIN_CHECKS[how] or m.group(0).replace("clock_timestamp()", "now()"), sql)
     assert n == 1, n
     return out
