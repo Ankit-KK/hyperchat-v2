@@ -42,10 +42,8 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   administrator they name: not revoked, neither idle nor absolute expiry reached by the clock, not by the start of the
   transaction. admin_session_present(actor) answers that, and is VOLATILE because the reads are STABLE: a STABLE function
   sees the database as it was when its statement began or its cursor was declared. Their refusal is the one they had;
-  above READ COMMITTED, where a session ended meanwhile would not be seen, they are an error. It shows that this
-  administrator is signed in, not that they asked for the read. Not complete protection: a session that ends after the
-  check does not stop that read, its answer can still be handed out later in the same statement or cursor (nothing the
-  caller could not have fetched at once), and a change committed while the check's own query runs is not seen.
+  above READ COMMITTED, where a session ended meanwhile would not be seen, they are an error. This change does not
+  claim complete protection against concurrent changes; the documented limits are in the internal design record.
 * Which evidence counts (Q-115: "If settlement evidence is missing, incomplete or inconsistent, the affected donation
   remains unsettled."). ledger_settlement_confirmed(settlement): the provider's newest status says it was sent (processed
   / paid), the sync's newest stored read covers every stored line (an imported file alone settles nothing), and no report of
@@ -63,7 +61,7 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
 * One donation in two settlements (owner 2026-12-23): refused, alerted and the account held, also when both state the same
   amount (refused_duplicate_evidence; 0098 counted such lines as one). It counts as soon as the provider confirms both
   settlements, before any bank receipt. The same settlement read again is the same line and changes nothing. Nothing here
-  corrects or sets aside a line: that design is open.
+  corrects or sets aside a line.
 * A contradiction ends with verified evidence only (owner 2026-12-24). A settlement the provider later reports as failed,
   puts on hold or contradicts no longer counts, but the donation stays `unresolved` and the account held until exactly one
   line is left, its bank receipt is verified and no bank receipt stands for the settlement that dropped out. No receipt

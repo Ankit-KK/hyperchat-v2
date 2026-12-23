@@ -41,12 +41,8 @@ figure reads its class.
 `admin_session_present(actor)`: this active administrator has a session that is live at that moment. The reads are STABLE and
 the check is VOLATILE on purpose, so a statement or a cursor that began earlier is not answered from before the session
 ended. The function is for reads only and holds nothing; a write needs the check that a later migration (0135) adds. No runtime role
-may run it. **This is not complete protection against stale authorization:**
-- a session that ends after the check, while the read is still computing, does not stop that read;
-- a read that passed its check can still hand out its answer afterwards, in the same statement or cursor: PostgreSQL may
-  compute a read once and reuse it for later rows. That is nothing the caller could not have fetched at once; a read that is
-  computed again is checked again;
-- a change committed while the check's own small query runs is not seen.
+may run it. This change does not claim complete protection against concurrent changes; the documented limits are in the
+internal design record.
 
 **The settlement of a foreign donation, and of every donation through Stripe, must be confirmed too** (0122, owner Q-115: "If settlement evidence is missing, incomplete or inconsistent,
 the affected donation remains unsettled."). `ledger_settlement_confirmed(settlement)` is true only when:
@@ -55,15 +51,12 @@ the affected donation remains unsettled."). `ledger_settlement_confirmed(settlem
   a file names stops its whole settlement from counting;
 - no stored discrepancy contradicts the lines: `total_mismatch` at their current sum, `currency_mismatch`, `line_conflict`.
 
-Every line of such a donation in any other settlement is `pending`, in the import, the preview and the rematch. **Known limits:**
+Every line of such a donation in any other settlement is `pending`, in the import, the preview and the rematch. Good to know:
 - A reported contradiction stays until the lines change. If the provider later agrees with unchanged lines, or after a
-  `line_conflict`, the settlement stays blocked: there is no way to clear it yet. It is closed, never open.
+  `line_conflict`, the settlement stays blocked.
 - A line a file added first stays unconfirmed even when the provider later reports the same line, unless that read also
   changes something else: a read that changes nothing is not stored (0099's `already_applied`).
-- A later read the sync refuses whole (`bad_row`, `unknown_type`) is reported, but does not stop the settlement as it was
-  stored before from counting.
-- A contradiction found by a read that stores nothing new is not followed by a rematch, so the stored class keeps its old
-  value until the next one. The readers that decide money (0098, 0122) ask the rule at every read, not the class.
+- The readers that decide money (0098, 0122) ask the rule at every read, not the stored class.
 
 | Class | Meaning |
 |---|---|

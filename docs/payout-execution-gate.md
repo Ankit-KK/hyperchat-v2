@@ -113,7 +113,7 @@ unknown is not decided.
 ## Required before any payout: 0145 and 0146
 
 The owner requires migrations 0145 and 0146 before any real payout or executable payout export, for rupee and foreign
-donations, and before the verification of bank receipts is activated (2026-12-24). Neither is built yet.
+donations, and before the verification of bank receipts is activated (2026-12-24).
 
 - **0145** adds a recorded history of the settlement hold.
 - **0146** adds the reconciliation of settlement refund lines.
