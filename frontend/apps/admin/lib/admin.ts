@@ -158,8 +158,8 @@ export function outcomeOf(r: ApiResult<unknown>): Outcome {
   const e = r.error;
   if (e.kind === "unauthorized") return { kind: "signedOut" };
   if (e.kind === "http" && e.reason === "mfa_required") return { kind: "passkey" };
-  // payments_unavailable is a 503 sent before anything is written: a refusal, not an unclear answer (0106)
-  if (e.kind === "http" && (e.status < 500 || e.code === "payments_unavailable"))
+  // these 503s are sent with nothing written: a refusal, not an unclear answer (0106; the payout lock's wait, 0097)
+  if (e.kind === "http" && (e.status < 500 || e.code === "payments_unavailable" || e.code === "busy"))
     return { kind: "refused", text: e.error };
   return {
     kind: "unsure",

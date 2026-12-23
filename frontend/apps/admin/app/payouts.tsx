@@ -2,7 +2,8 @@
 
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState } from "react";
-import { major, outcomeOf, payouts, readProblem, type Ctx } from "../lib/admin";
+import { major, outcomeOf, payouts, readProblem, type Ctx, type LedgerExclusion } from "../lib/admin";
+import { EXCLUSIONS } from "../lib/ledger";
 import {
   OWNER_ONLY_NOTICE,
   SHADOW_NOTICE,
@@ -10,6 +11,7 @@ import {
   isEnded,
   isManifested,
   manifestMatches,
+  plainly,
   rejectReason,
 } from "../lib/payouts";
 import { when } from "./applications";
@@ -21,9 +23,10 @@ type Guard = ReturnType<typeof useGuard>["guard"];
 const LIST_LIMIT = 100; // the API's own cap, newest first, with no paging
 
 /**
- * Payout batches (backend 0090, #282): SHADOW only. A batch lists what would be paid; approving it (only the owner's
- * recorded account may, with a passkey), rejecting it and building its manifest are records. Every action here asks
- * for a passkey, even while enforcement is draft (the API requires it). Nothing pays, and the screen says so.
+ * Payout batches (backend 0090 and 0097): SHADOW only. A batch lists what would be paid; approving or rejecting it
+ * (only the owner's recorded account may) and building its manifest are records. Every action here asks for a
+ * passkey, even while enforcement is draft (the API requires it). Nothing pays, and the screen says so. The API's
+ * export is left out on purpose: a button for it needs its own decision.
  */
 export function PayoutBatches({ ctx }: { ctx: Ctx }) {
   const { guard, panel, cancel } = useGuard(ctx);
@@ -89,6 +92,10 @@ function Batch({ id, ctx, guard, onChanged }: { id: number; ctx: Ctx; guard: Gua
   const who = `${id} (${b ? `${b.line_count} lines, ${major(b.total_inr_paise, "INR")}` : "…"})`;
   const open = b && !isEnded(b);
   const manifested = !!b && isManifested(b);
+  // the API takes one approval per account; another recorded owner account may still have to give its own
+  const approvedByMe = !!detail.data?.events.some(
+    (e) => e.event === "approved" && e.actor_user_id === ctx.admin,
+  );
 
   async function getManifest() {
     setDownload(null);
@@ -136,7 +143,11 @@ function Batch({ id, ctx, guard, onChanged }: { id: number; ctx: Ctx; guard: Gua
                   <td className="break-all">{l.streamer_id}</td>
                   <td>{major(l.amount_inr_paise, "INR")}</td>
                   <td>{l.account_last4 ? `ending ${l.account_last4}` : ""}</td>
-                  <td>{l.excluded_reason ?? ""}</td>
+                  <td>
+                    {l.excluded_reason
+                      ? (EXCLUSIONS[l.excluded_reason as LedgerExclusion] ?? l.excluded_reason)
+                      : ""}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -155,7 +166,7 @@ function Batch({ id, ctx, guard, onChanged }: { id: number; ctx: Ctx; guard: Gua
           {open && (
             <div className="space-y-2">
               <div className="flex flex-wrap items-end gap-2">
-                {!manifested && (
+                {!manifested && !approvedByMe && (
                   <Button
                     size="sm"
                     variant="secondary"
@@ -168,7 +179,7 @@ function Batch({ id, ctx, guard, onChanged }: { id: number; ctx: Ctx; guard: Gua
                             { digest: b.line_digest },
                             (g) => payouts.approve(id, b.line_digest, g),
                             { who, always: true },
-                          ),
+                          ).then(plainly),
                         () => "Approved in shadow: a record only. Nothing was paid.",
                       )
                     }
@@ -176,7 +187,7 @@ function Batch({ id, ctx, guard, onChanged }: { id: number; ctx: Ctx; guard: Gua
                     Approve this batch (shadow, pays nothing)…
                   </Button>
                 )}
-                {!manifested && (
+                {!manifested && b.approvals > 0 && (
                   <Button
                     size="sm"
                     variant="secondary"
@@ -189,7 +200,7 @@ function Batch({ id, ctx, guard, onChanged }: { id: number; ctx: Ctx; guard: Gua
                             {},
                             (g) => payouts.buildManifest(id, g),
                             { who, always: true },
-                          ),
+                          ).then(plainly),
                         (d) =>
                           `Shadow manifest built (checksum ${d.sha256.slice(0, 12)}…). Nothing was sent anywhere.`,
                       )
@@ -215,7 +226,7 @@ function Batch({ id, ctx, guard, onChanged }: { id: number; ctx: Ctx; guard: Gua
                         { reason: built.body },
                         (g) => payouts.reject(id, built.body, g),
                         { who, always: true },
-                      ),
+                      ).then(plainly),
                     (d) => `Batch ${id} rejected: ${d.voided} instructions voided. Nothing was paid.`,
                   ).then((ok) => ok && setReason(""));
                 }}

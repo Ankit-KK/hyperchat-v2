@@ -2,13 +2,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { sha256Hex } from "../lib/canonical";
+import { canonicalJson, challengeOf, sha256Hex } from "../lib/canonical";
 
 /** Shadow payout batches with only the network mocked: the real client, guard and approval panel run. */
 type Answer = { status: number; body: unknown; text?: string };
 const requests: { method: string; path: string; body: unknown }[] = [];
 const signals: boolean[] = []; // whether each request carried an abort signal (the manifest download's timeout)
-let routes: Record<string, () => Answer>;
+const grants: (string | null)[] = []; // the step-up grant each POST carried
+let routes: Record<string, (body: unknown, grant: string | null) => Answer | Promise<Answer>>;
 const answer = (body: unknown, status = 200): Answer => ({ status, body });
 vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
   const url = new URL(String(input));
@@ -19,8 +20,10 @@ vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
     path: url.pathname + url.search,
     body: init?.body ? JSON.parse(String(init.body)) : undefined,
   });
+  const grant = new Headers(init?.headers).get("x-step-up-grant");
+  if (method === "POST" && url.pathname.includes("/payouts/")) grants.push(grant);
   const route = routes[`${method} ${url.pathname}`];
-  const a = route ? route() : answer({ error: "no route" }, 404);
+  const a = route ? await route(requests.at(-1)!.body, grant) : answer({ error: "no route" }, 404);
   return a.text !== undefined
     ? new Response(a.text, { status: a.status, headers: { "content-type": "text/csv" } })
     : new Response(JSON.stringify(a.body), {
@@ -60,7 +63,7 @@ const lines = [
     streamer_id: "s2",
     amount_inr_paise: 250050,
     account_last4: null,
-    excluded_reason: "no_account",
+    excluded_reason: "payout_block",
   },
 ];
 const detail =
@@ -82,10 +85,80 @@ const stepUp = (action: string, target: string, params: object) => () =>
     },
     403,
   );
-const posts = () => requests.filter((r) => r.method === "POST");
+const posts = () => requests.filter((r) => r.method === "POST" && r.path.includes("/payouts/"));
+const show = (b: ReturnType<typeof batch>, events: object[] = []) => {
+  routes["GET /api/v1/admin/payouts/batches"] = () => answer({ mode: "shadow", batches: [b] });
+  routes["GET /api/v1/admin/payouts/batches/7"] = () => answer({ mode: "shadow", batch: b, lines, events });
+};
+const APPROVE = "Approve this batch (shadow, pays nothing)…";
+const BUILD = "Build the shadow manifest…";
+const REJECT = "Reject the batch…";
+const offered = () =>
+  [APPROVE, BUILD, REJECT].filter((name) => screen.queryByRole("button", { name }) !== null);
+const approvedBy = (id: string) => ({
+  event: "approved",
+  actor_user_id: id,
+  reason: null,
+  recorded_at: "2026-12-08T02:00:00Z",
+});
+
+/** The verifier's side of a passkey ceremony for `u1` on this page's own host, and a passkey that always answers. */
+const buf = (n: number) => new Uint8Array([n]).buffer;
+const credentials = {
+  get: vi.fn(async () => ({
+    id: "cred",
+    rawId: buf(7),
+    type: "public-key",
+    response: { clientDataJSON: buf(1), authenticatorData: buf(2), signature: buf(3), userHandle: null },
+    getClientExtensionResults: () => ({}),
+  })),
+} as unknown as CredentialsContainer;
+function passkeyWorks() {
+  let asked: { action: string; target: string; params: object };
+  routes["POST /api/v1/auth/mfa/assertion/options"] = async (body) => {
+    asked = body as typeof asked;
+    const now = Math.floor(Date.now() / 1000);
+    const canonical = canonicalJson({
+      v: 1,
+      purpose: "action",
+      rp_id: window.location.hostname,
+      admin: "u1",
+      session: "a".repeat(64),
+      ...asked,
+      params_hash: await sha256Hex(canonicalJson(asked.params)),
+      nonce: "n",
+      issued_at: now,
+      expires_at: now + 180,
+    });
+    const challenge = await challengeOf(canonical);
+    const public_key = { rpId: window.location.hostname, challenge, allowCredentials: [] };
+    return answer({ challenge_id: "c1", canonical, public_key });
+  };
+  routes["POST /api/v1/auth/mfa/assertion/verify"] = async () =>
+    answer({
+      grant_id: "g1",
+      action: asked.action,
+      target: asked.target,
+      params_hash: await sha256Hex(canonicalJson(asked.params)),
+    });
+}
+/** A payout action as the API answers it: a passkey is asked for first, and `then` only after it. */
+function afterPasskey(step: "approve" | "reject" | "manifest", action: string, params: object, then: Answer) {
+  passkeyWorks();
+  routes[`POST /api/v1/admin/payouts/batches/7/${step}`] = (_b, grant) =>
+    grant === "g1" ? then : stepUp(action, "payout-batch:7", params)();
+}
+async function press(name: string) {
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name })));
+  await act(
+    async () => void fireEvent.click(await screen.findByRole("button", { name: "Approve with passkey" })),
+  );
+}
+const withKey = { ...draft, credentials };
 
 beforeEach(() => {
   requests.length = 0;
+  grants.length = 0;
   routes = {
     "GET /api/v1/admin/payouts/batches": () => answer({ mode: "shadow", batches: [batch()] }),
     "GET /api/v1/admin/payouts/batches/7": detail(),
@@ -110,7 +183,7 @@ describe("shadow payout batches", () => {
     ).toBeGreaterThan(0);
     expect(screen.getAllByText(/12500.50 INR/).length).toBeGreaterThan(0);
     expect(screen.getByText("ending 6789")).toBeTruthy();
-    expect(screen.getByText("no_account")).toBeTruthy();
+    expect(screen.getByText("a payout block is in force for the creator")).toBeTruthy();
     expect(screen.getByText(`Digest of the lines: ${DIGEST}`)).toBeTruthy();
     for (const b of screen.getAllByRole("button"))
       expect(b.textContent).not.toMatch(/\bpay (now|out)\b|send (the )?(money|payout)/i);
@@ -130,6 +203,7 @@ describe("shadow payout batches", () => {
   ])(
     "asks for a passkey for %s, even while enforcement is draft, naming exactly that action",
     async (_n, button, action, params, path) => {
+      if (path === "manifest") show(batch({ approvals: 1 }), [approvedBy("owner")]);
       routes[`POST /api/v1/admin/payouts/batches/7/${path}`] = stepUp(action, "payout-batch:7", params);
       await openBatch(draft);
       await act(async () => void fireEvent.click(screen.getByRole("button", { name: button })));
@@ -179,41 +253,6 @@ describe("shadow payout batches", () => {
     expect(screen.getByText(/Nothing is paid either way/)).toBeTruthy();
   });
 
-  it("offers no action on a closed batch, and shows how it closed", async () => {
-    routes["GET /api/v1/admin/payouts/batches"] = () =>
-      answer({ mode: "shadow", batches: [batch({ closed_as: "rejected" })] });
-    routes["GET /api/v1/admin/payouts/batches/7"] = detail(batch({ closed_as: "rejected" }));
-    await openBatch();
-    expect(screen.getAllByText(/closed: rejected/).length).toBeGreaterThan(0);
-    expect(screen.queryByRole("button", { name: /Approve this batch/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Reject the batch…" })).toBeNull();
-  });
-
-  it("reads a manifested batch as not ended: it can still be rejected, and nothing offers an export or a payment", async () => {
-    const manifested = batch({ approvals: 1, closed_as: "manifested", manifest_sha256: "c".repeat(64) });
-    routes["GET /api/v1/admin/payouts/batches"] = () => answer({ mode: "shadow", batches: [manifested] });
-    routes["GET /api/v1/admin/payouts/batches/7"] = detail(manifested);
-    await openBatch();
-    expect(screen.getAllByText(/shadow manifest built, not exported, not paid/).length).toBeGreaterThan(0);
-    expect(screen.queryByText(/closed:/)).toBeNull();
-    expect(screen.getByRole("button", { name: "Reject the batch…" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Approve this batch/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Build the shadow manifest/ })).toBeNull();
-    for (const b of screen.getAllByRole("button"))
-      expect(b.textContent).not.toMatch(/export|\bpay (now|out)\b|send (the )?(money|payout)/i);
-  });
-
-  it("shows an exported batch as closed, with nothing paid, and offers no action", async () => {
-    const exported = batch({ approvals: 1, closed_as: "exported", manifest_sha256: "c".repeat(64) });
-    routes["GET /api/v1/admin/payouts/batches"] = () => answer({ mode: "shadow", batches: [exported] });
-    routes["GET /api/v1/admin/payouts/batches/7"] = detail(exported);
-    await openBatch();
-    expect(screen.getAllByText(/closed: exported as a file \(nothing paid\)/).length).toBeGreaterThan(0);
-    expect(
-      screen.queryByRole("button", { name: /Approve this batch|Reject the batch|Build the shadow/ }),
-    ).toBeNull();
-  });
-
   it("says so when the list is cut at the API's 100 newest, and not otherwise", async () => {
     render(<PayoutBatches ctx={draft} />);
     await screen.findByRole("button", { name: "Open batch 7" });
@@ -225,14 +264,151 @@ describe("shadow payout batches", () => {
     expect(await screen.findByText(/Showing the newest 100 batches/)).toBeTruthy();
   });
 
-  it("tells every administrator, before any passkey step, that only the owner's recorded account may act", async () => {
+  it("tells every administrator, before any passkey step, what only the owner's recorded account may do", async () => {
     await openBatch();
     expect(
-      screen.getByText(
-        /Only the platform owner's recorded account can approve, reject or build the manifest/,
-      ),
+      screen.getByText(/Only the platform owner's recorded account can approve or reject a batch/),
     ).toBeTruthy();
     expect(screen.getByText(/refused, and only after the passkey step/)).toBeTruthy();
+    // the database asks for the owner's approval of the manifest's batch, not for the owner to build it
+    expect(screen.getByText(/any administrator can build its shadow manifest/)).toBeTruthy();
+  });
+
+  it.each([
+    ["open", batch(), [], [APPROVE, REJECT], /open: waiting for the owner's approval/],
+    [
+      "approved by another account",
+      batch({ approvals: 1 }),
+      [approvedBy("owner")],
+      [APPROVE, BUILD, REJECT],
+      /approved by 1 \(shadow\), not paid/,
+    ],
+    [
+      "approved by this account",
+      batch({ approvals: 1 }),
+      [approvedBy("u1")],
+      [BUILD, REJECT],
+      /approved by 1 \(shadow\), not paid/,
+    ],
+    [
+      "manifested",
+      batch({ approvals: 1, closed_as: "manifested", manifest_sha256: "c".repeat(64) }),
+      [approvedBy("u1")],
+      [REJECT],
+      /the owner can still reject it/,
+    ],
+    [
+      "exported",
+      batch({ approvals: 1, closed_as: "exported", manifest_sha256: "c".repeat(64) }),
+      [approvedBy("u1")],
+      [],
+      /closed: exported as a file, final \(nothing paid\)/,
+    ],
+    ["expired", batch({ closed_as: "expired" }), [], [], /closed: expired \(nothing paid\)/],
+    [
+      "rejected after its manifest",
+      batch({ approvals: 1, closed_as: "rejected", manifest_sha256: "c".repeat(64) }),
+      [approvedBy("u1")],
+      [],
+      /closed: rejected \(nothing paid\)/,
+    ],
+    [
+      "in a state this page does not know",
+      batch({ closed_as: "withdrawn" }),
+      [],
+      [],
+      /closed: withdrawn \(a state this page does not know\)/,
+    ],
+  ])("offers only what a batch still allows when it is %s", async (_n, b, events, buttons, words) => {
+    show(b, events);
+    await openBatch();
+    expect(screen.getAllByText(words).length).toBeGreaterThan(0);
+    expect(offered()).toEqual(buttons);
+    for (const el of screen.getAllByRole("button"))
+      expect(el.textContent).not.toMatch(/export|\bpay (now|out)\b|send (the )?(money|payout)/i);
+  });
+
+  it("rejects a manifested batch with the passkey and one grant", async () => {
+    show(batch({ approvals: 1, closed_as: "manifested", manifest_sha256: "c".repeat(64) }), [
+      approvedBy("u1"),
+    ]);
+    const reason = "The bank details look wrong";
+    const done = answer({ id: 7, mode: "shadow", result: "rejected", voided: 2 });
+    afterPasskey("reject", "payout.batch.reject", { reason }, done);
+    await openBatch(withKey);
+    fireEvent.change(screen.getByLabelText("Reason for rejecting (10 to 500 characters)"), {
+      target: { value: reason },
+    });
+    await press(REJECT);
+    expect(
+      await screen.findByText(/Batch 7 rejected: 2 instructions voided. Nothing was paid./),
+    ).toBeTruthy();
+    expect(grants).toEqual([null, "g1"]);
+  });
+
+  it.each([
+    ["approve", APPROVE, "payout.batch.approve", { digest: DIGEST }],
+    ["reject", REJECT, "payout.batch.reject", { reason: "The bank details look wrong" }],
+  ] as const)(
+    "shows an administrator who is not the owner that %s was refused",
+    async (step, name, action, params) => {
+      const error = "Only the recorded owner account approves, rejects or exports payout batches";
+      afterPasskey(step, action, params, answer({ error, code: "not_owner" }, 403));
+      await openBatch(withKey);
+      fireEvent.change(screen.getByLabelText("Reason for rejecting (10 to 500 characters)"), {
+        target: { value: "The bank details look wrong" },
+      });
+      await press(name);
+      expect(await screen.findByText(error)).toBeTruthy();
+      expect(screen.queryByText(/Approved in shadow|instructions voided/)).toBeNull();
+      expect(grants).toEqual([null, "g1"]); // the passkey was used once and nothing was sent again
+    },
+  );
+
+  it.each([
+    [409, "payout_block", /A payment block is in force for a creator in this batch/],
+    [
+      409,
+      "payout_gate_closed",
+      /The payout gate is closed for every provider, or for one that a creator in this batch was paid through/,
+    ],
+    [409, "balance_changed", /A creator's balance fell after this batch was built/],
+    [409, "blocks_present", /A creator in this batch is blocked or on hold/],
+    [409, "account_changed", /A creator's payout account changed after this batch was built/],
+    [503, "busy", /Another payout action or a payment update is in progress/],
+  ])("words the %s %s refusal plainly and says that nothing was recorded", async (status, code, words) => {
+    afterPasskey(
+      "approve",
+      "payout.batch.approve",
+      { digest: DIGEST },
+      answer({ error: "the API's sentence", code }, status),
+    );
+    await openBatch(withKey);
+    await press(APPROVE);
+    const note = await screen.findByText(words);
+    expect(note.textContent).toMatch(/Nothing was recorded and nothing was paid/);
+    expect(note.textContent).not.toMatch(/may have gone through|walk/);
+  });
+
+  it("keeps an unclear answer unclear: a server error may have gone through", async () => {
+    afterPasskey("approve", "payout.batch.approve", { digest: DIGEST }, answer({ error: "down" }, 500));
+    await openBatch(withKey);
+    await press(APPROVE);
+    expect(await screen.findByText(/It may have gone through/)).toBeTruthy();
+  });
+
+  it("does not say that only the owner may build the manifest", async () => {
+    show(batch({ approvals: 1 }), [approvedBy("owner")]);
+    routes["POST /api/v1/admin/payouts/batches/7/manifest"] = stepUp(
+      "payout.manifest.export",
+      "payout-batch:7",
+      {},
+    );
+    await openBatch(withKey);
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: BUILD })));
+    const text = await screen.findByText(/Build the SHADOW manifest of the payout batch/);
+    expect(text.textContent).toMatch(/The owner's recorded account must have approved the batch/);
+    expect(text.textContent).not.toMatch(/Only the owner/);
   });
 
   it("gives the manifest download a timeout and says so when it hangs", async () => {
