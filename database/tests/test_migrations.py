@@ -8519,7 +8519,7 @@ def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_r
     uid = sid = None
     grants = 1 + sum(map(len, script.module.CLOSED_COLUMNS.values()))  # USAGE on the schema, and each column
     try:
-        assert len(kept) == 9 and state() == (True, 3, 0) and reader() == (1, grants, False)
+        assert len(kept) == 9 and state() == (True, 3, 0) and reader() == (1, grants + 4, False)  # 0131: four columns more
         command.downgrade(cfg, base)
         assert state() == (False, 0, 9) and reader() == (0, 0, False)  # the role can then be dropped
         with _owner() as conn:  # an administrator's Google link from before 0114
@@ -9271,13 +9271,36 @@ def test_0131_round_trip_seeds_no_switch_restores_the_sync_bodies_and_refuses_wh
     def functions() -> dict:
         with _owner() as conn:
             return {r[0]: r[1:] for r in conn.execute(query)}
+
+    def reader() -> tuple:
+        """The administrators' history: its function whole, and every right its role holds, column by column."""
+        with _owner() as conn:
+            made = conn.execute(
+                "SELECT md5(prosrc), pg_get_function_result(oid), pg_get_userbyid(proowner)::text, proacl::text, proconfig, "
+                "prosecdef, provolatile::text, has_schema_privilege('hyperchat_history', 'public', 'CREATE') FROM pg_proc "
+                "WHERE oid = 'public.admin_closed_history(timestamptz, timestamptz)'::regprocedure").fetchone()
+            held = {tuple(r) for r in conn.execute(
+                "SELECT c.relname::text, a.attname::text, p FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid "
+                "AND a.attnum > 0 AND NOT a.attisdropped CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) p "
+                "WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v', 'm', 'p', 'f') "
+                "AND has_column_privilege('hyperchat_history', c.oid, a.attnum, p)")}
+            return made, held
+    history = ScriptDirectory.from_config(cfg).get_revision("0114").module
+    old_held = {(t, c, "SELECT") for t, cols in history.CLOSED_COLUMNS.items() for c in cols}
     try:
         command.downgrade(cfg, "0130")
-        before = functions()
+        before, old_reader = functions(), reader()
+        assert old_reader[1] == old_held and len(old_held) == 21
+        assert old_reader[0][0] == hashlib.md5(history.CLOSED_SQL.split("$$")[1].encode()).hexdigest()
         with _owner() as conn:
             assert conn.execute(tables).fetchall() == [] and conn.execute(action).fetchone()[0] is False
         command.upgrade(cfg, "0131")
-        after = functions()
+        after, new_reader = functions(), reader()
+        assert new_reader[1] - old_held == {("ledger_settlement_sync_switches", c, "SELECT") for c in (
+            "provider", "enabled", "changed_by", "changed_at")} and old_held < new_reader[1]
+        assert new_reader[0][1] == old_reader[0][1].replace("creator_id uuid)", "creator_id uuid, proof text)")
+        assert new_reader[0][2:] == old_reader[0][2:] == (  # owner, who may run it, settings; CREATE taken back
+            "hyperchat_history", "{hyperchat_app=X/hyperchat_history}", ["search_path=pg_catalog, pg_temp"], True, "s", False)
         new = {"ledger_settlement_sync_switch_set", "ledger_settlement_sync_config_report"}
         changed = {"ledger_settlement_sync_start", "ledger_settlement_sync_apply", "ledger_settlement_sync_report",
                    "ledger_settlement_sync_request", "ledger_settlement_sync_check_stale",
@@ -9299,6 +9322,7 @@ def test_0131_round_trip_seeds_no_switch_restores_the_sync_bodies_and_refuses_wh
                          "grant_id) VALUES ('razorpay', true, 'migtest0131 switch', gen_random_uuid(), gen_random_uuid())")
         with pytest.raises(Exception, match="downgrade of 0131 refused"):
             command.downgrade(cfg, "0130")
+        assert reader() == new_reader  # refused: nothing changed
         with _owner() as conn, conn.transaction():
             conn.execute("ALTER TABLE public.ledger_settlement_sync_switches DISABLE TRIGGER "
                          "ledger_settlement_sync_switches_append_only")
@@ -9306,7 +9330,7 @@ def test_0131_round_trip_seeds_no_switch_restores_the_sync_bodies_and_refuses_wh
             conn.execute("ALTER TABLE public.ledger_settlement_sync_switches ENABLE TRIGGER "
                          "ledger_settlement_sync_switches_append_only")
         command.downgrade(cfg, "0130")
-        assert functions() == before
+        assert functions() == before and reader() == old_reader
         with _owner() as conn:
             assert conn.execute(tables).fetchall() == [] and conn.execute(action).fetchone()[0] is False
     finally:  # a failed clean-up must not leave later tests on 0130

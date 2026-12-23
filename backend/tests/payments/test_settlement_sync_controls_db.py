@@ -12,7 +12,7 @@ import pytest
 
 from app.ledger import settlement_sync
 from app.ledger.settlement_sync import SettlementSync
-from tests.integration import db, fixture_db, requires_db
+from tests.integration import DOMAIN, db, fixture_db, new_browser, requires_db, signed_in
 from tests.payments.settlement_sync_fakes import FakeProvider
 from tests.payments.test_payout_batches_db import policy  # noqa: F401 (the fixture)
 from tests.payments.test_settlement_sync_db import (  # noqa: F401 (autouse fixtures)
@@ -233,3 +233,87 @@ def test_the_session_of_the_approval_is_checked_again_right_before_a_sync_reques
         lambda conn: conn.execute("SELECT public.ledger_settlement_sync_request('all')").fetchone()[0]["result"],
         lambda: _rows("SELECT count(*) FROM public.ledger_settlement_sync_requests")[0][0], "requested",
         "already_requested"))
+
+
+# ── the administrators' history (owner 2026-12-23) ─────────────────────────────────────────────────────────────────
+
+AUDIT = "/api/v1/admin/audit"
+
+
+def test_the_history_shows_each_switch_in_order_with_its_state_who_and_the_passkey(owner, app):
+    """Through the route: newest first, the state each switch left, the approval's user; never the reason. The list is
+    the same whether the sync is on or off, and reading it starts nothing."""
+    v, me, _ = owner
+    _off_by_default()
+    for provider, on in (("razorpay", True), ("razorpay", False), ("stripe", True), ("razorpay", True)):
+        assert _set(provider, on, g=_grant(v, me, provider, on), uid=me[0], sid=me[1])["result"] == "set"
+    signed_in(app, "boss" + DOMAIN, role="admin")
+
+    def switches(**params) -> list[dict]:
+        r = app.get(AUDIT, params={"area": "operations", "limit": 200, **params})
+        assert r.status_code == 200, r.text
+        assert REASON not in r.text
+        return [e for e in r.json()["events"] if e["action"].startswith("settlement_sync_switch_")]
+    events = switches()
+    assert [(e["action"], e["to_status"]) for e in events] == [
+        ("settlement_sync_switch_razorpay", "on"), ("settlement_sync_switch_stripe", "on"),
+        ("settlement_sync_switch_razorpay", "off"), ("settlement_sync_switch_razorpay", "on")]
+    assert [e["created_at"] for e in events] == sorted((e["created_at"] for e in events), reverse=True)
+    for e in events:
+        assert {k: x for k, x in e.items() if k not in ("created_at", "action", "to_status")} == {
+            "area": "operations", "actor_type": "account", "actor_id": me[0], "subject_type": "platform", "subject_id": None,
+            "from_status": None, "has_note": True, "proof": "passkey"}
+    assert [e["to_status"] for e in switches(action="settlement_sync_switch_razorpay")] == ["on", "off", "on"]
+    assert switches(actor_id=me[0]) == events
+    assert _set("razorpay", False, g=_grant(v, me, "razorpay", False), uid=me[0], sid=me[1])["result"] == "set"
+    assert switches()[1:] == events
+    for table in ("runs", "requests"):
+        assert _rows(f"SELECT count(*) FROM public.ledger_settlement_sync_{table}") == [(0,)]
+
+
+def test_a_refused_or_unchanged_switch_leaves_no_history(owner):
+    v, me, other = owner
+    _off_by_default()
+    assert _set("razorpay", False)["result"] == "unchanged"
+    assert _set("razorpay", True, g=_grant(v, other, "razorpay", True), uid=other[0], sid=other[1])["result"] == "not_owner"
+    assert _history() == []
+
+
+def _history() -> list[tuple]:
+    with db() as conn:  # hyperchat_app itself
+        return conn.execute("SELECT action, actor_user_id::text, actor_type, proof FROM public.admin_closed_history("
+                            "'2020-01-01', 'infinity') WHERE action LIKE 'settlement\\_sync\\_switch\\_%' "
+                            "ORDER BY created_at").fetchall()
+
+
+def test_the_history_still_names_an_account_that_is_gone():
+    """The fixture's rows name accounts that do not exist: the id stays, as after a deletion."""
+    stored = _rows("SELECT changed_by::text FROM public.ledger_settlement_sync_switches ORDER BY changed_at")
+    assert _history() == [(f"settlement_sync_switch_{p}_on", who, "account", "passkey")
+                          for p, (who,) in zip(("razorpay", "stripe"), stored, strict=True)]
+
+
+def test_only_a_signed_in_administrator_reads_the_history(app):
+    assert new_browser(app).get(AUDIT).status_code == 401
+    creator = new_browser(app)
+    signed_in(creator, "plain" + DOMAIN)
+    assert creator.get(AUDIT).status_code == 403
+    signed_in(app, "boss" + DOMAIN, role="admin")
+    assert app.get(AUDIT).status_code == 200
+    with fixture_db() as conn:
+        assert conn.execute("UPDATE public.sessions SET absolute_expires_at = clock_timestamp() WHERE user_id = "
+                            "(SELECT id FROM public.users WHERE email = %s)", ("boss" + DOMAIN,)).rowcount == 1
+    assert app.get(AUDIT).status_code == 401
+
+
+@pytest.mark.parametrize("change", ["INSERT INTO public.ledger_settlement_sync_switches (provider, enabled, reason, "
+                                    "changed_by, grant_id) VALUES ('stripe', true, 'not by the writer', "
+                                    "gen_random_uuid(), gen_random_uuid())",
+                                    "UPDATE public.ledger_settlement_sync_switches SET enabled = false",
+                                    "DELETE FROM public.ledger_settlement_sync_switches",
+                                    "TRUNCATE public.ledger_settlement_sync_switches"])
+def test_nobody_changes_the_history(change):
+    """The API role lacks the right; the table's owner is stopped by the trigger (it may insert: the migrations' role)."""
+    for connect in (db, fixture_db) if not change.startswith("INSERT") else (db,):
+        with connect() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(change)

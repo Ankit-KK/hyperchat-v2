@@ -878,8 +878,8 @@ the service; remove the keys from the env file and revoke them at the provider.
 The synced records are append-only evidence and stay.
 
 ## Administrators' history reader (migration 0114; not deployed)
-`admin_closed_history()` belongs to `hyperchat_history`: NOLOGIN, SELECT on the 21 columns it reads, nothing else. To create
-it, a migration must act as that role, so `roles.sql` grants one more membership (owner decision Q-87):
+`admin_closed_history()` belongs to `hyperchat_history`: NOLOGIN, SELECT on the 21 columns it reads (25 from 0131 on),
+nothing else. To create it, a migration must act as that role, so `roles.sql` grants one more membership (owner decision Q-87):
 `hyperchat_history` to `hyperchat_owner`, `INHERIT FALSE, SET TRUE, ADMIN FALSE`. The payment verifier requires it from
 0114 on and refuses it before. No runtime role can become the reader; `hyperchat_migrator` (root only) can, through
 `hyperchat_owner`, as it can do everything the owner may. A membership belongs to the whole cluster, the head to one database, so the order matters.

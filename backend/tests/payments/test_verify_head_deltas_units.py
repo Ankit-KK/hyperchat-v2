@@ -2,6 +2,8 @@
 items 1-8). No head and no migration: the snapshot proves every existing head's expectations, derived baselines and
 I10 verdicts are unchanged, and fixture-only heads (9997-0061, never registered) exercise each new key."""
 
+import hashlib
+import importlib.util
 import json
 import re
 from pathlib import Path
@@ -13,7 +15,7 @@ from app.payments.verify import OWNER, OWNER_ONLY, _delta, _fn, head_expectation
 from tests.payments import verify_head_snapshot as snapshot
 from tests.payments.test_verify_rev7_units import (
     ROLES_SQL, FakeConn, FakeCursor, _head_inputs, _privilege_targets, acl_value_problems, registry_problems, run,
-    schema_usage_problems,
+    VERSIONS_DIR, schema_usage_problems,
 )
 
 FIXTURE = json.loads((Path(__file__).with_name("verify_head_snapshot_0034_0051.json")).read_text(encoding="utf-8"))
@@ -2431,8 +2433,10 @@ def test_a_role_may_hold_create_on_the_schema_only_between_its_own_grant_and_rev
                 [usage, f"DO $$ BEGIN {give}; END $$", take], [usage, *(s.replace(HISTORY, "hyperchat_app") for s in (give, take))]):
         assert schema_usage_problems(bad, delta), bad
     assert schema_usage_problems([give, take], verify.HEAD_DELTAS["0099"])  # a head that gives no role a function
-    # Q-89 approves it for this role and this schema only: no later head may name another function owner
-    assert {(h, r) for h, d in verify.HEAD_DELTAS.items() for r in d["owners"].values()} == {(ACCOUNT_HISTORY_HEAD, HISTORY)}
+    # Q-89 approves it for this role and this schema only: no later head may name another function owner. 0131 creates the
+    # same function again as the same role (owner 2026-12-23)
+    assert {(h, *o) for h, d in verify.HEAD_DELTAS.items() for o in d["owners"].items()} == {
+        (ACCOUNT_HISTORY_HEAD, HISTORY_FN, HISTORY), (CONTROLS_HEAD, HISTORY_FN, HISTORY)}
     assert schema_usage_problems([usage, give.replace("public", "zz"), take.replace("public", "zz")], delta)
     statements, _ = _head_inputs(ACCOUNT_HISTORY_HEAD)  # the migration itself
     assert [s for s in statements if "CREATE ON SCHEMA" in s] == [give, take]
@@ -2633,7 +2637,8 @@ def test_the_sync_controls_head_adds_the_switch_and_re_pins_the_sync_definers_on
     """Head 0131: two append-only tables (readonly SELECT, no runtime right), the owner's switch writer (EXECUTE
     hyperchat_app) and the unit's configuration report (EXECUTE hyperchat_settle), both definers; start, apply, report,
     request, stale check and overview get new bodies with their ACLs unchanged, except that the stale check's EXECUTE
-    moves from hyperchat_worker to hyperchat_app, the worker process's login (SR-A3-16); nothing else changes."""
+    moves from hyperchat_worker to hyperchat_app, the worker process's login (SR-A3-16). The administrators' history
+    function gets a new body and its role four more columns (owner 2026-12-23); nothing else changes."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(CONTROLS_HEAD) - 1]))
     snap = snapshot.canonical(after_fields(CONTROLS_HEAD))
@@ -2644,7 +2649,8 @@ def test_the_sync_controls_head_adds_the_switch_and_re_pins_the_sync_definers_on
         FIXTURE_CONTROLS["behaviour_heads"][CONTROLS_HEAD]]
     new = {"ledger_settlement_sync_switch_set", "ledger_settlement_sync_config_report"}
     changed = {"ledger_settlement_sync_start", "ledger_settlement_sync_apply", "ledger_settlement_sync_report",
-               "ledger_settlement_sync_request", "ledger_settlement_sync_check_stale", "ledger_settlement_sync_overview"}
+               "ledger_settlement_sync_request", "ledger_settlement_sync_check_stale", "ledger_settlement_sync_overview",
+               HISTORY_FN}
     for k in ("functions", "pins", "fn_acls"):
         assert set(snap[k]) - set(before[k]) == new, k
         assert {n for n in before[k] if snap[k][n] != before[k][n]} == {
@@ -2658,5 +2664,24 @@ def test_the_sync_controls_head_adds_the_switch_and_re_pins_the_sync_definers_on
     assert set(snap["triggers"]) - set(before["triggers"]) == triggers
     assert {n: v for n, v in snap["triggers"].items() if n not in triggers} == before["triggers"]
     assert all(snap["runtime_rights"][t] == [] for t in CONTROLS_TABLES)
-    assert snap["roles"] == before["roles"]
+    columns = {("ledger_settlement_sync_switches", c, HISTORY, "SELECT") for c in ("provider", "enabled", "changed_by",
+                                                                                   "changed_at")}
+    assert {tuple(e) for e in snap["column_acl"]} - {tuple(e) for e in before["column_acl"]} == columns
+    held = [head_expectations(h).holdings[HISTORY] for h in (heads[heads.index(CONTROLS_HEAD) - 1], CONTROLS_HEAD)]
+    assert held[0] < held[1] and held[1] - held[0] == {("column", f"public.{t}", c, p) for t, c, _, p in columns}
+    for k in ("roles", "owners", "memberships", "schema_usage"):
+        assert snap[k] == before[k], k
     assert found(at(CONTROLS_HEAD), CONTROLS_HEAD) == []
+
+
+def test_the_sync_controls_downgrade_restores_the_history_text_of_0114():
+    """The migration's downgrade runs 0114's own text, whose fingerprint is 0114's pin; its columns are the registered ones."""
+    path = next(VERSIONS_DIR.glob(f"{CONTROLS_HEAD}_*.py"))
+    spec = importlib.util.spec_from_file_location("_m0131_units", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    old = hashlib.md5(module._HISTORY.CLOSED_SQL.split("$$")[1].encode()).hexdigest()
+    assert old == verify.HEAD_DELTAS[ACCOUNT_HISTORY_HEAD]["pins"][HISTORY_FN]
+    assert {t: tuple(c) for t, c in module.CLOSED_COLUMNS.items()} == verify.HISTORY_COLUMNS_0131
+    text = path.read_text(encoding="utf-8")
+    assert text[text.index("def downgrade"):].count("_recreate_closed(_HISTORY.CLOSED_SQL)") == 1

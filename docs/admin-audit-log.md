@@ -9,6 +9,9 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 - **`actor_type`:** `account` (with `actor_id`), `agency`, `moderator` (a Telegram or Discord moderator), `operator`
   (a server command), `automatic`, or `unknown`. `unknown` means the row does not say. Since migration 0114 a deleted
   account stays named by its id; before, deleting it emptied the column.
+- **`proof`:** how the database knows who did it: `passkey` (the user of the approval that was used up for this change),
+  `session` (a signed-in administrator the API named) or `operator`. Empty: the list does not state it. Only account
+  changes and the settlement sync switch state it. It says nothing about who held the passkey or the session.
 - **Agencies:** an agency's id also finds its partnerships and invoices.
 - **`accounts_since`:** from when the `accounts` area is complete. Earlier account changes are only in the server log,
   except invitations and Google links.
@@ -25,7 +28,7 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 | `agencies` | `agency_application_events`, `agency_status_events`, `agency_classification_events`, `agency_payee_verifications` (only that an agency was verified or its verification withdrawn), `agency_affiliation_events`, `agency_invoice_events`, `agency_invoice_thresholds`, `agency_commission_rates`, `agency_for_cause_holds`, `agency_for_cause_decisions`, `agency_commission_loss_approvals`, `agency_commission_hold_lifts`, `agency_termination_requests` (a decided request: approved or refused, never an open one or its note), `agency_margin_cost_inputs`, `agency_owner_invites` (who invited, never the address) |
 | `payments` | `payment_accounting_events`; `system_alerts`, only resolved captures |
 | `accounts` | `admin_account_events` (migration 0114); `user_invites`: who sent an invitation and for which role, never the address. An application's invitation is under `applications` |
-| `operations` | closed tables, through `admin_closed_history()`: refund confirmations, settlement imports, receipts and sync requests, payout rules, creator fee changes, payment recovery, payment security, evidence and Stripe findings, identity match decisions, the auto-activation switch, passkey approvals, withdrawals, recoveries and enforcement |
+| `operations` | closed tables, through `admin_closed_history()`: refund confirmations, settlement imports, receipts and sync requests, the settlement sync switch (migration 0131), payout rules, creator fee changes, payment recovery, payment security, evidence and Stripe findings, identity match decisions, the auto-activation switch, passkey approvals, withdrawals, recoveries and enforcement |
 
 ## Account changes (migration 0114)
 
@@ -50,6 +53,8 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 ## What it does not show
 
 - **Closed tables:** only the time, what happened and who. Never the amount, the payment, the reason or the decision.
+  The settlement sync switch also shows the state it left (`to_status`: `on` or `off`) and `proof`; its reason is not
+  shown, only `has_note`.
   `hyperchat_app` still cannot read them. The database enforces it: the function runs as `hyperchat_history`, which may
   SELECT only the times, administrator ids and fixed codes it lists, and write nothing. Nothing logs in as that role, and
   no API role can become it; only the root-only migration login can, through `hyperchat_owner` (owner decision Q-87).

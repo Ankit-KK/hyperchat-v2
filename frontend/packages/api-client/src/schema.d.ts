@@ -4774,6 +4774,8 @@ export interface components {
             from_status: string | null;
             /** Has Note */
             has_note: boolean;
+            /** Proof */
+            proof: ("passkey" | "session" | "operator") | null;
             /** Subject Id */
             subject_id: string | null;
             /** Subject Type */

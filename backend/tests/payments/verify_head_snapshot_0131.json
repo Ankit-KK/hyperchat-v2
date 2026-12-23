@@ -37971,10 +37971,10 @@
   }
  },
  "heads": {
-  "0131": "015099e541478f584245d89aa48ea9f4854d7ed8ab9f2792f9bbd8b2aef0010d"
+  "0131": "dcd2a9171d7db68fbef9dc2ebd437d2fcf470974042abe9f421111abd85ac1fd"
  },
  "snapshots": {
-  "015099e541478f584245d89aa48ea9f4854d7ed8ab9f2792f9bbd8b2aef0010d": {
+  "dcd2a9171d7db68fbef9dc2ebd437d2fcf470974042abe9f421111abd85ac1fd": {
    "column_acl": [
     [
      "donations",
@@ -38177,6 +38177,30 @@
     [
      "ledger_settlement_sync_requests",
      "requested_by",
+     "hyperchat_history",
+     "SELECT"
+    ],
+    [
+     "ledger_settlement_sync_switches",
+     "changed_at",
+     "hyperchat_history",
+     "SELECT"
+    ],
+    [
+     "ledger_settlement_sync_switches",
+     "changed_by",
+     "hyperchat_history",
+     "SELECT"
+    ],
+    [
+     "ledger_settlement_sync_switches",
+     "enabled",
+     "hyperchat_history",
+     "SELECT"
+    ],
+    [
+     "ledger_settlement_sync_switches",
+     "provider",
      "hyperchat_history",
      "SELECT"
     ],
@@ -40279,6 +40303,30 @@
      ],
      [
       "column",
+      "public.ledger_settlement_sync_switches",
+      "changed_at",
+      "SELECT"
+     ],
+     [
+      "column",
+      "public.ledger_settlement_sync_switches",
+      "changed_by",
+      "SELECT"
+     ],
+     [
+      "column",
+      "public.ledger_settlement_sync_switches",
+      "enabled",
+      "SELECT"
+     ],
+     [
+      "column",
+      "public.ledger_settlement_sync_switches",
+      "provider",
+      "SELECT"
+     ],
+     [
+      "column",
       "public.onboarding_settings_events",
       "auto_activation",
       "SELECT"
@@ -40480,7 +40528,7 @@
     "admin_closed_history": "hyperchat_history"
    },
    "pins": {
-    "admin_closed_history": "4c1da4039dc2ab5e04a047c320b5ac7c",
+    "admin_closed_history": "1c522e8b9dbdaabe77de0e3c9772b66b",
     "agency_commission_post": "a23d63a524eec4b1a8ff75a83956d4a3",
     "agency_commission_post_pending": "9595d4f6b87bd45c0abb176f6398bfbb",
     "alert_channel_result": "eb12e8f4556e97b5c8127f83e0bde4f2",

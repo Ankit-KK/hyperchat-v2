@@ -873,6 +873,22 @@
             "title": "Has Note",
             "type": "boolean"
           },
+          "proof": {
+            "anyOf": [
+              {
+                "enum": [
+                  "passkey",
+                  "session",
+                  "operator"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proof"
+          },
           "subject_id": {
             "anyOf": [
               {
@@ -911,7 +927,8 @@
           "subject_id",
           "from_status",
           "to_status",
-          "has_note"
+          "has_note",
+          "proof"
         ],
         "title": "AuditEvent",
         "type": "object"

@@ -51,6 +51,13 @@ Functions:
       never_run  no run was ever started
   and every earlier column unchanged.
 
+The administrators' history (owner 2026-12-23: the switch gets no exemption). 0114's admin_closed_history is dropped and
+created again with one more source, the switch table, and one more output column, proof ('passkey' for a switch, null for
+every other source: they do not state it). Same arguments, same owner (hyperchat_history), EXECUTE hyperchat_app only.
+hyperchat_history gets SELECT on four columns of the switch table (provider, enabled, changed_by, changed_at), never the
+reason, the grant or the id, and no write. 'passkey' holds for every row: grant_id is NOT NULL and UNIQUE, and the only
+writer takes changed_by from that grant (test_history_role_db).
+
 The approval's own session (owner 2026-12-23): switch_set and request check the administrator and the session the passkey
 was given in again directly before their first write, with 0130's text: user row, then session row, FOR SHARE, after the
 sync lock (switch_set; request takes none), then a new statement asks active, admin role, not revoked, neither expiry
@@ -110,6 +117,7 @@ def _newest(attr: str):
 
 _SYNC = _load(_HERE / "0099_settlement_sync.py")
 _EVIDENCE = _load(_HERE / "0130_ledger_settlement_evidence_reads.py")
+_HISTORY = _load(_HERE / "0114_admin_account_history.py")
 _ROLES = _load(_HERE.parent / "runtime_roles.py")
 POLICY_NOW = _load(_HERE / "0090_ledger_payout_batches.py").POLICY_NOW
 EVERYONE = _ROLES.everyone()
@@ -341,8 +349,38 @@ OVERVIEW_SQL = f"""
 """
 OVERVIEW = _SYNC.OVERVIEW
 
+# ── the administrators' history: 0114's function with the switch as one more source ──
+READER, CLOSED = _HISTORY.READER, _HISTORY.CLOSED
+SWITCH_SOURCE = (SWITCHES, "changed_at",
+                 "'settlement_sync_switch_' || t.provider || CASE WHEN t.enabled THEN '_on' ELSE '_off' END",
+                 "changed_by", "operator", None, "true")
+_SWITCH_ARM = _once(_HISTORY._closed(*SWITCH_SOURCE), f" FROM public.{SWITCHES} t ", f", 'passkey' FROM public.{SWITCHES} t ")
+SWITCH_COLUMNS = sorted(set(re.findall(r"\bt\.(\w+)", _SWITCH_ARM)))  # exactly the columns the function reads
+_HEAD, _OLD_ARMS, _TAIL = _HISTORY.CLOSED_SQL.split("$$")
+CLOSED_SQL = (_once(_HEAD, "creator_id uuid)", "creator_id uuid, proof text)") + f"""$$
+        SELECT h.created_at, h.action, h.actor_user_id, h.actor_type, h.creator_id, NULL::text
+        FROM ({_OLD_ARMS}) h (created_at, action, actor_user_id, actor_type, creator_id)
+        UNION ALL {_SWITCH_ARM}
+    $$""" + _TAIL)
+CLOSED_SOURCES = (*_HISTORY.CLOSED_SOURCES, SWITCH_SOURCE)
+CLOSED_COLUMNS = {**_HISTORY.CLOSED_COLUMNS, SWITCHES: SWITCH_COLUMNS}
+
+
+def _recreate_closed(sql: str) -> None:
+    """0114's way: made by the reader itself, which holds CREATE on the schema for these statements only. A new output
+    column does not allow CREATE OR REPLACE; the migration is one transaction, so the function is never missing."""
+    op.execute(f"GRANT CREATE ON SCHEMA public TO {READER}")
+    op.execute(f"SET LOCAL ROLE {READER}")
+    op.execute(f"DROP FUNCTION {CLOSED}")
+    op.execute(sql)
+    op.execute(f"REVOKE ALL ON FUNCTION {CLOSED} FROM {EVERYONE}")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {CLOSED} TO hyperchat_app")
+    op.execute("SET LOCAL ROLE hyperchat_owner")  # what env.py set; never RESET (that is the migrator)
+    op.execute(f"REVOKE CREATE ON SCHEMA public FROM {READER}")
+
+
 SETTLE_FUNCTIONS = _SYNC.SETTLE_FUNCTIONS + (CONFIG_REPORT,)
-APP_ONLY = (SWITCH_SET, _SYNC.REQUEST, OVERVIEW)
+APP_ONLY = (SWITCH_SET, _SYNC.REQUEST, OVERVIEW, CLOSED)
 
 SELF_CHECK_SQL = f"""
     DO $$
@@ -368,6 +406,16 @@ SELF_CHECK_SQL = f"""
                 END IF;
             END LOOP;
         END LOOP;
+        -- the history's reader: four columns of the switch, nothing of the reports, and CREATE taken back
+        IF (SELECT array_agg(c.relname || '.' || a.attname || ':' || x.kind ORDER BY c.relname, a.attname, x.kind)
+            FROM pg_catalog.pg_class c JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0
+                 CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('REFERENCES')) x (kind)
+            WHERE c.oid IN ('public.{SWITCHES}'::regclass, 'public.{CONFIG}'::regclass)
+              AND has_column_privilege('{READER}', c.oid, a.attnum, x.kind))
+           IS DISTINCT FROM ARRAY[{", ".join(f"'{SWITCHES}.{c}:SELECT'" for c in SWITCH_COLUMNS)}]
+           OR has_schema_privilege('{READER}', 'public', 'CREATE') THEN
+            bad := bad || '{READER} holds other rights than its four columns'::text;
+        END IF;
         -- hyperchat_settle: its six writers and nothing else (0099's rule, one function more)
         FOR f IN SELECT p.oid::regprocedure::text FROM pg_catalog.pg_proc p
                  WHERE p.pronamespace = 'public'::regnamespace AND has_function_privilege('{SETTLE}', p.oid, 'EXECUTE')
@@ -418,6 +466,8 @@ def upgrade() -> None:
     op.execute(f"GRANT EXECUTE ON FUNCTION {CONFIG_REPORT} TO {SETTLE}")
     op.execute(f"REVOKE EXECUTE ON FUNCTION {_SYNC.STALE} FROM hyperchat_worker")
     op.execute(f"GRANT EXECUTE ON FUNCTION {_SYNC.STALE} TO hyperchat_app")  # the role the worker logs in as
+    op.execute(f"GRANT SELECT ({', '.join(SWITCH_COLUMNS)}) ON public.{SWITCHES} TO {READER}")
+    _recreate_closed(CLOSED_SQL)
     op.execute(SELF_CHECK_SQL)
 
 
@@ -433,6 +483,8 @@ def downgrade() -> None:
             END IF;
         END $$
     """)
+    _recreate_closed(_HISTORY.CLOSED_SQL)  # 0114's text and grants
+    op.execute(f"REVOKE SELECT ({', '.join(SWITCH_COLUMNS)}) ON public.{SWITCHES} FROM {READER}")
     op.execute(f"DROP FUNCTION {OVERVIEW}")
     op.execute(_SYNC.OVERVIEW_SQL)
     _overview_grants()

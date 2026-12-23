@@ -294,6 +294,9 @@ the actor from the grant, never from the request. Refusals:
 | `not_authorized` | the session the grant was given in has ended since the grant was used (403) |
 | `unchanged` | the value is already in force (200; nothing written, the grant stays unspent) |
 
+**The history.** `GET /api/v1/admin/audit` lists every switch: when, which provider, on or off, the owner's account and
+`proof: passkey` (docs/admin-audit-log.md). The reason stays in the table.
+
 **The session.** Directly before writing, the switch and the manual request both lock the administrator's row and the row
 of the session the grant was given in, and check both again, as the file import does (see "Importing a file" above): a
 sign-out at the same time either comes first, and the call answers `not_authorized` with nothing written, or waits until
