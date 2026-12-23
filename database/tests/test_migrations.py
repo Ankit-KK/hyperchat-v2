@@ -9423,6 +9423,94 @@ def test_9029_changes_exactly_the_listed_function_texts_and_no_right(monkeypatch
     assert _version() == HEAD
 
 
+ACCOUNT_FIRST_9029 = {  # who calls it, and the call with (creator, administrator, application)
+    "suspend": ("hyperchat_lifecycle",
+                "SELECT public.kyc_change_creator_status(%(creator)s, 'suspend', 'active', %(who)s, 'x', NULL)"),
+    "restrict": ("hyperchat_app", "SELECT public.kyc_restrict_creator(%(creator)s, 'admin_hold', 'x', %(who)s)::text"),
+    "invite": ("hyperchat_lifecycle", "SELECT o_result FROM public.onboarding_issue_invite(%(application)s, "
+               "repeat('8', 64), 7, %(who)s, false)"),
+}
+
+
+@pytest.fixture(scope="module")
+def before_9029():
+    """The database as it is before 9029."""
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+        cfg = _cfg()
+        command.upgrade(cfg, "head")
+        command.downgrade(cfg, ScriptDirectory.from_config(cfg).get_revision("9029").down_revision)
+        try:
+            yield
+        finally:
+            command.upgrade(cfg, "head")
+
+
+@pytest.mark.parametrize("first", ["transfer", "function"])
+@pytest.mark.parametrize("what", ACCOUNT_FIRST_9029)
+def test_before_9029_the_owner_transfer_and_these_three_do_not_cross(before_9029, what, first):
+    """Both sides take the creator before the account, so 9029 has to turn both at once. The transfer's statements are
+    those of the API of that time. Nothing here is committed except the rows of the test."""
+    import threading
+    role, call = ACCOUNT_FIRST_9029[what]
+    with _owner() as conn:
+        who, new = (conn.execute("INSERT INTO public.users (email, role) VALUES (%s, %s) RETURNING id",
+                                 (f"migtest9029-{n}@example.invalid", n)).fetchone()[0] for n in ("admin", "user"))
+        conn.execute("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, "
+                     "absolute_expires_at) VALUES (%s, repeat('8', 64), 'x', now() + interval '1 hour', "
+                     "now() + interval '1 hour')", (who,))
+        creator = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, user_id) VALUES "
+                               "('migtest-9029', 'Migtest', %s) RETURNING id", (None if what == "invite" else who,)
+                               ).fetchone()[0]
+        application = None
+        if what == "invite":
+            application = conn.execute(
+                "INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('M', "
+                "'migtest9029-app@example.invalid', '+91 90000 00009') RETURNING id").fetchone()[0]
+            conn.execute("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s",
+                         (creator, application))
+    names = {"creator": creator, "who": who, "application": application}
+    done: dict = {}
+
+    def transfer(conn):
+        conn.execute("SELECT 1 FROM public.streamers WHERE id = %s FOR NO KEY UPDATE", (creator,))
+        conn.execute("SELECT 1 FROM public.users WHERE id = ANY(%s) ORDER BY id FOR UPDATE", ([who, new],))
+        conn.execute("UPDATE public.sessions SET revoked_at = now() WHERE user_id = %s", (who,))
+        return "ok"
+
+    def run(name):
+        try:
+            with _as("hyperchat_auth" if name == "transfer" else role) as conn, conn.transaction(force_rollback=True):
+                done[name] = transfer(conn) if name == "transfer" else conn.execute(call, names).fetchone()[0]
+        except Exception as exc:  # surfaced below
+            done[name] = exc
+    threads = [threading.Thread(target=run, args=(n,))
+               for n in (("transfer", "function") if first == "transfer" else ("function", "transfer"))]
+    try:
+        with _owner() as holder, _owner() as other:
+            with holder.transaction():
+                holder.execute("SELECT 1 FROM public.streamers WHERE id = %s FOR UPDATE", (creator,))
+                before = _lock_waiters_53()
+                for n, t in enumerate(threads, 1):
+                    t.start()
+                    for _ in range(200):
+                        if _lock_waiters_53() >= before + n or not t.is_alive():
+                            break
+                        t.join(0.05)
+                    assert t.is_alive(), done
+                with other.transaction():  # both wait for the creator, and neither holds the account
+                    other.execute("SELECT 1 FROM public.users WHERE id = %s FOR UPDATE NOWAIT", (who,))
+        for t in threads:
+            t.join(30)
+        assert not any(isinstance(d, Exception) for d in done.values()) and set(done) == {"transfer", "function"}, done
+        assert what == "restrict" or done["function"] == "ok", done
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.user_signups WHERE id = %s", (application,))
+            conn.execute("DELETE FROM public.streamers WHERE id = %s", (creator,))
+            conn.execute("DELETE FROM public.users WHERE id = ANY(%s)", ([who, new],))
+
+
 # ── 9027: an administrator who is signed in ──
 CALLED_9027 = {  # the API's role alone may run them; 0122 has the other three of the owner's decision
     "agency_application_approve(uuid,uuid)", "agency_application_reject(uuid,uuid,text)",
