@@ -275,12 +275,12 @@ def test_the_trusted_writers_are_exactly_the_documented_ones():
         guards = conn.execute(
             "SELECT p.proname, p.prosecdef, pg_get_userbyid(p.proowner), p.proconfig FROM pg_proc p WHERE p.proname IN "
             "('application_events_guard', 'streamer_name_changes_guard', 'stepup_grant_spend_guard', "
-            "'stepup_grant_proves')").fetchall()
+            "'stepup_grant_proves', 'admin_session_hold')").fetchall()
     assert {name: row[2] for name, row in found.items()} == TRUSTED
     for name, (owner, config, _, public) in found.items():
         path = [c for c in config or [] if c.startswith("search_path=")]
         assert owner == "hyperchat_owner" and not public and path and path[0].endswith("pg_temp"), (name, config)
-    assert len(guards) == 4
+    assert len(guards) == 5
     for _, definer, owner, config in guards:
         assert definer and owner == "hyperchat_owner" and config == ["search_path=pg_catalog, pg_temp"]
 

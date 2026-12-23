@@ -59,6 +59,18 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 | `creator_status_events` | No runtime role writes it. Two trusted functions do |
 | `kyc_restrict_creator`, `kyc_revoke_grace` | The name is an administrator who is signed in |
 
+**The administrator stays signed in until the write is finished.** Every check above goes through
+`admin_session_hold`, which no runtime role may run.
+
+- It locks the administrator's account and one session until the transaction ends. Ending the session, switching the
+  account off or removing the role waits for the write, or came first and the write is refused.
+- **With a passkey** it is the passkey's own session. **Without one** nothing names a session, so it is some live session
+  of that administrator, not necessarily the one of the request: if that one is ended while another is live, the write
+  passes.
+- Expiry is compared with the real clock. An expiry after the check and before the commit does not stop the write.
+- Only READ COMMITTED is accepted. **Before a deployment:** `SHOW default_transaction_isolation` must answer
+  `read committed` for each runtime role, or every such write is refused.
+
 **Passkeys and sessions are not the same proof.**
 
 - **With a passkey:** the transaction can name only the administrator who gave it, whether the record or the passkey comes
