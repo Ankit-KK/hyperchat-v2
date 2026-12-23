@@ -10,6 +10,7 @@ import pytest
 from tests.integration import DOMAIN, db, fixture_db, make_user, new_browser, requires_db, signed_in
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import _admin, _rate_set
+from tests.stepup import session_read_check
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 REASON = "test: an approved fee change"
@@ -116,6 +117,12 @@ def test_only_a_signed_in_administrator_reads_it_and_bad_requests_are_refused():
             assert conn.execute(FEE, (actor, sid)).fetchone() == ("not_authorized", None), why
         assert conn.execute(FEE, (admin, None)).fetchone() == ("bad_request", None)
         assert conn.execute(FEE, (admin, str(uuid.uuid4()))).fetchone() == ("not_found", None)
+
+
+@pytest.mark.parametrize("case", session_read_check.CASES)
+def test_the_read_checks_the_session_as_it_is_now(case):
+    sid = _creator()
+    session_read_check.CASES[case](lambda conn, who: conn.execute(FEE, (who, sid)).fetchone()[0])
 
 
 def test_the_fee_route_serves_an_admin_and_refuses_everyone_else(app):

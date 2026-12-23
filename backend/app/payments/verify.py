@@ -2831,7 +2831,7 @@ HEAD_DELTAS = {
         "row, ledger entry, rule or other function changes.",
         functions={"ledger_admin_creator_fee": _fn("p_actor uuid, p_streamer uuid", "record", "plpgsql", _SPT_ONLY,
                                                    volatile="s")},
-        pins={"ledger_admin_creator_fee": "a1fdcc9959ae96aba1c68a7d501cf40f"},  # md5(prosrc), PostgreSQL 17
+        pins={"ledger_admin_creator_fee": "13636acffd0abd156d2dc23f9fdf8eab"},  # md5(prosrc), PostgreSQL 17
         definers=frozenset({"ledger_admin_creator_fee"}),
         fn_acls={"ledger_admin_creator_fee": frozenset({"hyperchat_app"})},
     ),
@@ -2851,7 +2851,7 @@ HEAD_DELTAS = {
               "ledger_settlement_import": "10115d69a93e7fb6f3146428dbc26a25",
               "ledger_settlement_sync_apply": "07c44ca3e9d5038f2de494a7ae2dfc67",
               "ledger_settlement_discrepancies_list": "f6048f95ebff6143d1bb0ff4ddd8a6ac",
-              "ledger_admin_settlement_lines": "c680ee32c291ce2839e0a5c71856240f"},
+              "ledger_admin_settlement_lines": "5f989d07777983c56e1c652c78d3ff1d"},
         definers=frozenset({"ledger_admin_settlement_lines"}),
         fn_acls={"ledger_admin_settlement_lines": frozenset({"hyperchat_app"}),
                  "ledger_settlement_discrepancies_list": frozenset({"hyperchat_app"})},  # re-created: re-granted, unchanged
