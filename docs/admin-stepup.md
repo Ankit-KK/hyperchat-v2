@@ -551,21 +551,48 @@ first DEV rehearsal, on the old PostgreSQL 15 cluster; do not run its commands a
 right after the check no longer stopped the action. Now `stepup_consume` holds what it checked until the caller's
 transaction ends.
 
-**Order of the locks** (one transaction, from first to last):
+**One order for everybody** (one transaction, from first to last):
 
-1. the approval (`stepup_grants`, for update)
-2. the accounts: the caller's (shared), and for an account change also the changed ones (for update), in id order
+1. the accounts, in id order: the caller's (shared), and those that are changed (`FOR NO KEY UPDATE`; `FOR UPDATE` only
+   for a new address, which is a unique key)
+2. the approval (`stepup_grants`, for update)
 3. the approval's own passkey (shared)
 4. the approval's own session (shared)
-5. the rows of the action itself
+5. the creator (`FOR NO KEY UPDATE`, so that linking an account to it never waits)
+6. every other row or advisory lock
 
 - **Each check is a new statement after its lock.** It sees everything committed before the lock was granted.
-- **An account change takes step 2 before step 1** (`app.admin.repository`: `_lock_accounts`). Two administrators who
-  change each other, or end each other's sessions, therefore queue. The second one is then refused, because the first
-  one ended their session. Taking only the sessions in id order would not be enough: the record of the change also
-  needs the caller's account.
-- **`transfer_owner` locks the creator first**, then the accounts, then the approval.
-- **Ending all of one's own sessions** locks the account first, too.
+- **`stepup_consume` takes the approval before the caller's account.** That is safe: an approval belongs to one action,
+  so only the same action sent twice competes for it, in the same order.
+- **A new action keeps this order.** A path that locks a creator, an approval or a passkey and then an account can end in
+  a deadlock.
+
+**What the order removes.** `backend/tests/stepup/test_authorization_locks_db.py` runs both sides of each pair (11: also
+`tests/test_maintenance.py`).
+
+| Pair | Who crossed | What removes it |
+|---|---|---|
+| 1, 2 | Two administrators end each other's sessions, or change each other | Both accounts in id order first |
+| 3 | Two account changes read the list of administrators | The same order |
+| 4 | Somebody is promoted between the reading of that list and the locks | Only administrators already locked count (see below) |
+| 5 | An owner transfer, and an action with a passkey on that creator by its old or new owner | The transfer takes the accounts first and compares the owner again under the creator's lock |
+| 6 | The same transfer, and that administrator renames the creator | The rename spends its approval first; name and limit are asked again under the lock |
+| 7 | The same transfer, and that administrator suspends, restricts or invites | `kyc_change_creator_status`, `kyc_restrict_creator` and `onboarding_issue_invite` lock the account first |
+| 8 | The same transfer, and that administrator changes soundboard access or assigns an owner without an approval | The account first: by the record of the change, or directly |
+| 9 | An administrator's account is linked to a creator which that administrator changes | The creator's lock lets the link's foreign key check pass |
+| 10 | The operator approves a passkey and recovers the same administrator | `stepup_approve_credential` locks the account first |
+| 11 | The daily clean-up deletes long-ended sessions while that account's sessions are ended | The clean-up skips a session that is held; the next run deletes it |
+| 12 | The clean-up deletes long-expired links while that account changes | The change marks only links that have not expired |
+
+- **The last administrator (pair 4), a deliberate refusal.** Somebody who becomes an administrator in that instant is not
+  counted. The change is then refused as if it removed the last administrator. Nothing is changed, and the same request
+  succeeds when it is repeated.
+- **A rename that finds the same name, the used-up limit or another old name under the lock** is rolled back. Its
+  approval is not spent.
+
+**Signing out can take longer, or fail.** While an action of the same person runs, their sign-out waits. After 15 seconds
+(`statement_timeout` of the API's roles) it stops with 503 and "You are still signed in, because another action of yours had
+not finished." The session is still live and the cookie stays. A sign-out is never reported as done when it was not.
 
 **Which one wins.**
 
@@ -589,18 +616,10 @@ is asked again after the locks, so time spent waiting counts. No duration change
 hide a withdrawal. Before a deployment, `SHOW default_transaction_isolation` as each runtime role must say
 `read committed`.
 
-**Database and API belong to one release.** Migration first with the older API is safe but not complete: the ordered
-account locks are in the API, so two administrators who change each other could still end in a deadlock, which PostgreSQL
-ends by rolling one of them back.
+**Database and API belong to one release.** With the older API on this database the checks hold, but its operations still
+lock in the older orders, so the pairs above can end in a deadlock. PostgreSQL then rolls one of the two back, whole.
 
 **Not covered.**
 
 - An expiry between the last check and the commit does not stop the action.
 - A live session does not prove who asked: see `docs/admin-audit-log.md`.
-- Rare deadlocks remain where a creator or a passkey is locked before an account. PostgreSQL ends one of the two, whole;
-  that person tries again:
-  - an administrator who is also the old or new owner in a transfer acts on that same creator during the transfer
-  - somebody becomes an administrator in the instant between the reading of the list and the locks
-  - the operator approves a passkey and recovers the same administrator at the same moment (operator tools only)
-  - an account is linked to a creator while that creator is renamed
-  - the daily clean-up removes a session that ended days ago while another change of that account runs
