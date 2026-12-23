@@ -46,7 +46,7 @@ def found(cat, head, version=170000, admins=frozenset()) -> list:
 # ── item 1: the snapshot ──────────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_snapshot_was_generated_before_6a_2_11_and_covers_heads_0034_to_0051():
-    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-3.1"
+    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-3.2"
     assert list(FIXTURE["heads"]) == SNAPSHOT_HEADS == list(FIXTURE["behaviour_heads"])
     assert set(FIXTURE["heads"]) <= set(verify.EXPECTED_HEADS)  # a later head is simply not covered
 
@@ -2729,3 +2729,59 @@ def test_the_held_funds_head_adds_its_functions_and_repins_only_the_bodies_it_re
         assert {n: v for n, v in snap[k].items() if n not in HELD_FUNDS_ACLS} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(HELD_FUNDS_HEAD), HELD_FUNDS_HEAD) == []
+
+
+HOLD_HISTORY_HEAD = "0145"  # the history of the settlement-evidence hold
+FIXTURE_HOLD_HISTORY = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{HOLD_HISTORY_HEAD}.json"))
+                                  .read_text(encoding="utf-8"))
+HOLD_HISTORY_ACLS = {**{f"ledger_fx_{n}": [] for n in ("hold_reasons", "hold_due", "hold_judge", "hold_note", "hold_record",
+                                                      "recorded_holds", "hold_reassess")},
+                     "ledger_fx_hold_gaps": ["hyperchat_readonly"]}
+AT_COMMIT = ("ledger_fx_hold_pending", "ledger_fx_hold_pending_record")
+
+
+def test_the_hold_history_head_adds_its_functions_and_triggers_and_replaces_one_body():
+    """Head 0145: seven owner-only definers and readonly's gap read, two tables no runtime role writes, one trigger on each
+    table of the calculation, one trigger at commit, and one more branch in payout_blocks_in_force."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(HOLD_HISTORY_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(HOLD_HISTORY_HEAD))
+    assert list(FIXTURE_HOLD_HISTORY["heads"]) == [HOLD_HISTORY_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_HOLD_HISTORY["heads"][HOLD_HISTORY_HEAD]
+    assert snap == FIXTURE_HOLD_HISTORY["snapshots"][FIXTURE_HOLD_HISTORY["heads"][HOLD_HISTORY_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, HOLD_HISTORY_HEAD) == FIXTURE_HOLD_HISTORY["behaviours"][
+        FIXTURE_HOLD_HISTORY["behaviour_heads"][HOLD_HISTORY_HEAD]]
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == {
+        *HOLD_HISTORY_ACLS, "payout_blocks_in_force"}
+    assert set(snap["definers"]) - set(before["definers"]) == set(HOLD_HISTORY_ACLS)
+    added = {k: v for k, v in snap["triggers"].items() if k not in before["triggers"]}
+    assert len([v for v in added.values() if v == ["ledger_fx_hold_note", "AFTER", "STATEMENT", ["INSERT"]]]) == 12
+    assert len(added) == 12 + 4 and added[".".join(AT_COMMIT)] == ["ledger_fx_hold_record", "AFTER", "ROW", ["INSERT"]]
+    assert {k: v for k, v in snap["triggers"].items() if k not in added} == before["triggers"]
+    assert snap["runtime_rights"]["ledger_fx_hold_events"] == snap["runtime_rights"]["ledger_fx_hold_pending"] == []
+    assert {n: snap["fn_acls"][n] for n in HOLD_HISTORY_ACLS} == HOLD_HISTORY_ACLS
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in HOLD_HISTORY_ACLS} == before[k], k
+    assert snap["roles"] == before["roles"]
+    assert found(at(HOLD_HISTORY_HEAD), HOLD_HISTORY_HEAD) == []
+
+
+@pytest.mark.parametrize("column", ["deferrable", "initdeferred", "is_constraint"])
+@pytest.mark.parametrize("which", ["at_commit", "another"])
+def test_only_the_one_pinned_trigger_fires_at_commit_and_it_must(which, column):
+    cat = at(HOLD_HISTORY_HEAD)
+    (row,) = [t for t in cat["triggers"] if (t["rel"], t["name"]) == (
+        AT_COMMIT if which == "at_commit" else ("ledger_entries", "ledger_entries_hold_note"))]
+    row[column] = not row[column]
+    assert found(cat, HOLD_HISTORY_HEAD) != []
+
+
+@pytest.mark.parametrize("change", ["disabled", "gone"])
+def test_a_missing_or_disabled_recording_trigger_is_reported(change):
+    cat = at(HOLD_HISTORY_HEAD)
+    (row,) = [t for t in cat["triggers"] if (t["rel"], t["name"]) == AT_COMMIT]
+    if change == "disabled":
+        row["enabled"] = "D"
+    else:
+        cat["triggers"].remove(row)
+    assert found(cat, HOLD_HISTORY_HEAD) != []

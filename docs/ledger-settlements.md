@@ -180,6 +180,26 @@ Until then those payments read as unsettled and those donations are withheld fro
 `python -m app.ledger.check` (version L1.4) adds **L8**: every match that names a ledger entry names the real
 `gross_recognized` entry of its donation, for the line's provider and payment id. Findings are match ids.
 
+## The history of the evidence hold (migration 0145)
+A creator's account is held while the settlement evidence of a converted donation (a foreign currency, or through Stripe)
+contradicts itself, or while its booked shares are not the approved split (0122). `ledger_fx_hold_events` keeps every start,
+change and end of that hold, append-only, for the owner too:
+- One row per event: `placed`, `changed` or `cleared`, the reasons, since when, the evidence that was judged and its SHA-256,
+  the database login, the tables whose rows caused it, and the settlement batch they came with. A batch from a file names
+  the administrator and the approval. Rows are numbered without gaps and each carries the hash of the one before it.
+- It is written in the transaction that stores the evidence. If it cannot be written, nothing of that transaction is stored
+  (SQLSTATE `HH145`) and the same evidence can come again. Evidence is written at READ COMMITTED only.
+- A payout reads both: the hold calculated from the evidence, and the hold still open in the history
+  (`payout_blocks_in_force`, reason `fx_unreconciled`). Either one is enough.
+- A hold that began with settlement evidence ends only with evidence that agrees: a usable settlement whose bank receipt is
+  verified. Until then its reason is `awaiting_verified_evidence`. No function, switch or time limit ends it.
+- `python -m app.ledger.check` adds **L10**: a donation whose newest row is not what is calculated now, or a row that does
+  not follow from the one before it. Findings are donation ids.
+
+After a restore, and in a later migration that changes how evidence is judged, the owner runs
+`SELECT public.ledger_fx_hold_reassess('restore')` (`'installation'` in a migration). It judges every converted donation
+again and answers the counts; it can only add rows. Rupee donations through Razorpay have no history.
+
 ## Platform reserve (migration 0101): records only
 What HyperChat sets aside of its own money: how much was added, released or corrected, why, on what evidence and on
 whose approval. Nothing is paid or moved, and no creator, agency or payout figure reads it. INR paise.

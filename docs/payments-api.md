@@ -768,7 +768,8 @@ Shadow only: nothing here pays or settles (P-8).
   - *Payouts (owner Q-135):* `ledger_payout_figures` withholds a foreign donation (`o_held`, at its provisional rate)
     until its shares are final; the creator's other money stays payable. The **whole account** is held
     (`payout_blocks_in_force`, creator scope, reason `fx_unreconciled`) while a foreign donation's settlement evidence
-    disagrees, comes from two settlements, or was withdrawn, or its booked shares are not the approved split of what is left. That is read live at the
+    disagrees, comes from two settlements, or was withdrawn, or its booked shares are not the approved split of what is left,
+    and (0145) while the recorded history of that hold is still open (`docs/ledger-settlements.md`). That is read live at the
     batch close, approval, manifest, export and re-delivery, and it ends only when evidence, record and shares agree
     again. **A contradiction ends with verified evidence only (owner 2026-12-24):** a settlement that later fails, goes on
     hold or stops counting in any other way leaves the donation `unresolved` and the account held, until exactly one line

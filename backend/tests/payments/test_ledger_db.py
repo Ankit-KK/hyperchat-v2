@@ -64,7 +64,12 @@ FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_
              "public.ledger_held_sync(uuid)": set(), "public.ledger_set_held_funds(boolean,text,text,text)": set(),
              "public.ledger_held_pending_gated(integer)": {"hyperchat_ledger_poster"},
              "public.ledger_payout_exported(uuid,timestamp with time zone)": {"hyperchat_readonly"},
-             "public.ledger_payout_donations(uuid,timestamp with time zone)": {"hyperchat_readonly"}}
+             "public.ledger_payout_donations(uuid,timestamp with time zone)": {"hyperchat_readonly"},
+             # 0145: the history of the evidence hold
+             **{f"public.ledger_fx_{n}": set() for n in (
+                 "hold_reasons(uuid)", "hold_due(uuid)", "hold_judge(uuid,text,text[],bigint)", "hold_note()",
+                 "hold_record()", "recorded_holds(uuid)", "hold_reassess(text)")},
+             "public.ledger_fx_hold_gaps()": {"hyperchat_readonly"}}
 
 
 # ── fixtures ────────────────────────────────────────────────────────────────────

@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from app.ledger import settlement_import, settlement_sync, settlement_sync_clients as clients
 from app.ledger.settlement_sync import SettlementSync
-from tests.integration import PG_HOST, db, fixture_db, requires_db, target
+from tests.integration import PG_HOST, db, fixture_db, forget_hold_history, requires_db, target
 from tests.payments.settlement_sync_fakes import FakeProvider, Sleeps, load
 from tests.stepup.test_stepup_db import enrolled, grant, verifier  # noqa: F401 (verifier: the fixture)
 
@@ -50,6 +50,7 @@ def _small_pages(monkeypatch):
 def _clean():
     yield
     with fixture_db() as conn, conn.transaction():
+        forget_hold_history(conn)
         for t in DELETE_ORDER:
             conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER {t}_append_only")
             conn.execute(f"DELETE FROM public.{t}")

@@ -36,7 +36,8 @@ from app.public.pricing import EXCHANGE_RATES_TO_INR
 # 6a-3.0: the current-state replica ranks Stripe evidence by Stripe's lattice (Stripe reversals stage A)
 # 6a-2.16: each finding carries its severity and rank; REF_FORMAT ends at \Z
 # 6a-3.1: one more designed membership from 0114 on, and everything its role holds (owner decision Q-87)
-VERIFIER_VERSION = "6a-3.1"
+# 6a-3.2: a pinned trigger can be a deferred constraint trigger (0145); it must then be exactly that
+VERIFIER_VERSION = "6a-3.2"
 EXPECTED_HEAD = "0034"  # the base the I10 pins below describe; EXPECTED_HEADS is derived from HEAD_DELTAS
 MIN_SERVER = 150000
 READONLY_ROLE = "hyperchat_readonly"
@@ -1341,6 +1342,8 @@ FN_EXPECT = {
                                                "p_run bigint", "text", "plpgsql", _SP),
     "payment_accounting_revert": _fn("p_donation uuid, p_run bigint", "text", "plpgsql", _SP),
 }
+# pinned triggers that fire at commit: constraint triggers, DEFERRABLE INITIALLY DEFERRED. No other pinned trigger may be one.
+DEFERRED_TRIGGERS = frozenset({("ledger_fx_hold_pending", "ledger_fx_hold_pending_record")})
 assert set(FUNCTION_PINS) <= set(FN_EXPECT) and {p[0] for p in TRIGGER_PINS.values()} <= set(FN_EXPECT)
 FN_NAMES = tuple(sorted(FN_EXPECT))
 # §5.4 function ACL baseline beyond the owner: (grantee, EXECUTE, is_grantable false); migration-derived
@@ -2988,6 +2991,54 @@ HEAD_DELTAS = {
         runtime_rights={"ledger_held_moves": frozenset(), "ledger_payout_instruction_donations": frozenset(),
                         "ledger_held_funds_switch": frozenset()},
     ),
+    "0145": _delta(
+        "the history of the settlement-evidence hold: ledger_fx_hold_events (append-only through 0067's "
+        "ledger_entries_append_only; hyperchat_readonly SELECT; in 0097's payout fence, because payout_blocks_in_force reads "
+        "it from here on) and ledger_fx_hold_pending (one transaction's notes, nobody's). One owner-only trigger function "
+        "notes what each INSERT into the twelve tables of the calculation touched; one DEFERRED constraint trigger (6a-3.2) "
+        "judges it before the commit. ledger_fx_hold_gaps is the ledger check's read (hyperchat_readonly). "
+        "payout_blocks_in_force is replaced with one branch more; same signature, owner and ACL. The verifier reads no row "
+        "of either table.",
+        functions={"ledger_fx_hold_reasons": _fn("p_donation uuid", "record", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_fx_hold_due": _fn("p_donation uuid", "record", "plpgsql", _SPT_ONLY, volatile="s"),
+                   "ledger_fx_hold_judge": _fn("p_donation uuid, p_origin text, p_sources text[], p_batch bigint", "text",
+                                               "plpgsql", _SPT_ONLY),
+                   "ledger_fx_hold_note": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "ledger_fx_hold_record": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "ledger_fx_recorded_holds": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_fx_hold_reassess": _fn("p_origin text", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_fx_hold_gaps": _fn("", "record", "sql", _SPT_ONLY, volatile="s")},
+        pins={"ledger_fx_hold_reasons": "9aa8fea1f3171073c205eec5dbbeb2cd",  # md5(prosrc) of the rendered bodies
+              "ledger_fx_hold_due": "56a43fed6904b8580d4822b9f2dc64c1",
+              "ledger_fx_hold_judge": "a87a0f55cd234ddb4f4fdad85c095f4b", "ledger_fx_hold_note": "f7b1f64b84e8f2793861e70e85644da8",
+              "ledger_fx_hold_record": "c8bf44bb300273d5d1510729e26c0f5e", "ledger_fx_recorded_holds": "a729e07ef4b576f828b9f8e7d83c62a7",
+              "ledger_fx_hold_reassess": "5692f701c77ed9eef027c6e53c59845a", "ledger_fx_hold_gaps": "80c9700f7e17bd1747f52e55a682a92e",
+              "payout_blocks_in_force": "6a64e5170a16e5526accad71c8f7864e"},  # replaced
+        triggers={("ledger_fx_hold_events", "ledger_fx_hold_events_append_only"):
+                      ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_fx_hold_events", "ledger_fx_hold_events_append_only_truncate"):
+                      ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"})),
+                  ("ledger_fx_hold_events", "ledger_fx_hold_events_payout_fence"):
+                      ("payout_source_fence", "AFTER", "STATEMENT", frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"})),
+                  ("ledger_fx_hold_pending", "ledger_fx_hold_pending_record"):
+                      ("ledger_fx_hold_record", "AFTER", "ROW", frozenset({"INSERT"})),
+                  **{(t, f"{t}_hold_note"): ("ledger_fx_hold_note", "AFTER", "STATEMENT", frozenset({"INSERT"}))
+                     for t in ("ledger_entries", "ledger_fx_share_settlements", "ledger_fx_settlements",
+                               "ledger_settlement_lines", "ledger_settlement_matches", "ledger_settlement_batches",
+                               "ledger_settlements", "ledger_settlement_states", "ledger_settlement_line_states",
+                               "ledger_settlement_discrepancies", "ledger_settlement_reconciliations",
+                               "ledger_settlement_receipts")}},
+        definers=frozenset({"ledger_fx_hold_reasons", "ledger_fx_hold_due", "ledger_fx_hold_judge", "ledger_fx_hold_note",
+                            "ledger_fx_hold_record", "ledger_fx_recorded_holds", "ledger_fx_hold_reassess",
+                            "ledger_fx_hold_gaps"}),
+        fn_acls={**{n: frozenset() for n in ("ledger_fx_hold_reasons", "ledger_fx_hold_due", "ledger_fx_hold_judge",
+                                             "ledger_fx_hold_note", "ledger_fx_hold_record", "ledger_fx_recorded_holds",
+                                             "ledger_fx_hold_reassess")},
+                 "ledger_fx_hold_gaps": frozenset({"hyperchat_readonly"})},
+        relations={"ledger_fx_hold_events": {"data": False}, "ledger_fx_hold_pending": {"data": False}},
+        table_acls={"ledger_fx_hold_events": {"hyperchat_readonly": ("SELECT",)}, "ledger_fx_hold_pending": OWNER_ONLY},
+        runtime_rights={"ledger_fx_hold_events": frozenset(), "ledger_fx_hold_pending": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
@@ -3492,7 +3543,7 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
             "enabled": t["enabled"] == "O",
             "when": bool(t["no_qual"]),
             "args": t["tgnargs"] == 0 and not t["tgargs"],
-            "constraint": not (t["deferrable"] or t["initdeferred"] or t["is_constraint"]),
+            "constraint": {bool(t[k]) for k in ("deferrable", "initdeferred", "is_constraint")} == {key in DEFERRED_TRIGGERS},
             "columns": not t["update_cols"],
         }
         for field_, good in checks.items():

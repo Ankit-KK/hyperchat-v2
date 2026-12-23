@@ -224,4 +224,10 @@ def test_l8_a_settlement_match_naming_no_real_recognition_is_a_violation():
     assert check.evaluate([row()], 0)["invariants"]["L8"] == {"ok": True, "count": 0, "donations": []}
     broken = check.evaluate([row()], 0, (), ("77", "5"))
     assert broken["invariants"]["L8"] == {"ok": False, "count": 2, "donations": ["5", "77"]} and not broken["ok"]
-    assert check.CHECKER_VERSION == "L1.6"
+    assert check.CHECKER_VERSION == "L1.7"
+
+
+def test_l10_a_hold_that_is_not_recorded_as_it_is_calculated_is_a_violation():
+    assert check.evaluate([row()], 0)["invariants"]["L10"] == {"ok": True, "count": 0, "donations": []}
+    report = check.evaluate([row()], 0, hold_gaps=("d2", "d1"))
+    assert report["invariants"]["L10"] == {"ok": False, "count": 2, "donations": ["d1", "d2"]} and not report["ok"]

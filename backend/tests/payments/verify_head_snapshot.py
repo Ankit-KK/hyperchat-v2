@@ -22,6 +22,8 @@ import importlib.util
 import json
 import sys
 
+DEFERRED = {("ledger_fx_hold_pending", "ledger_fx_hold_pending_record")}  # 0145: the one trigger that fires at commit
+
 
 def canonical(fields: dict) -> dict:
     """Plain JSON (sorted lists, string keys) of one head's fields, so before and after compare byte for byte."""
@@ -156,7 +158,8 @@ def pristine(snap: dict, version: int) -> dict:
                        for r, c, g, pv in snap.get("column_acl", [])],
         "triggers": [{"rel": key.split(".")[0], "name": key.split(".")[1], "fn_schema": "public", "fn_name": fn,
                       "fn_args": "", "tgtype": _tg(timing, level, events), "enabled": "O", "tgnargs": 0, "tgargs": "",
-                      "deferrable": False, "initdeferred": False, "is_constraint": False, "no_qual": True,
+                      **dict.fromkeys(("deferrable", "initdeferred", "is_constraint"), tuple(key.split(".")) in DEFERRED),
+                      "no_qual": True,
                       "update_cols": []} for key, (fn, timing, level, events) in snap["triggers"].items()],
         "rules": [],  # 6a-2.11: no rewrite rule is expected at any head (a pre-6a-2.11 verifier ignores the key)
         "functions": [{"schema": "public", "name": n, "args": e["args"], "returns": e["returns"],

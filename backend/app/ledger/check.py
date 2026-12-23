@@ -36,7 +36,7 @@ from psycopg.rows import dict_row
 
 from app.payments.figures import REVERSED_INR
 
-CHECKER_VERSION = "L1.6"
+CHECKER_VERSION = "L1.7"
 ROLE = "hyperchat_readonly"
 MAX_LISTED = 100  # donation ids listed per finding (the count is always complete)
 
@@ -175,6 +175,10 @@ HELD_FUNDS = """
     GROUP BY l.donation_id, d.moderation_status
 """
 
+# 0145: a donation whose newest recorded hold is not what is calculated now, or a history row that does not follow its
+# predecessor
+HOLD_GAPS = "SELECT DISTINCT o_donation_id::text AS donation_id FROM public.ledger_fx_hold_gaps() ORDER BY 1"
+
 
 def _final_left(r) -> int:
     """The INR gross left at the final rate: the settled gross less the reversed part, pro rata (floored as PAY-15)."""
@@ -277,9 +281,10 @@ def _held_funds(rows: tuple) -> dict:
 
 
 def evaluate(rows: list[dict], unrecognized: int, fx_orphans: tuple = (), settlement_orphans: tuple = (),
-             refund_costs: tuple = (), held_funds: tuple = ()) -> dict:
+             refund_costs: tuple = (), held_funds: tuple = (), hold_gaps: tuple = ()) -> dict:
     """The report body from the checker's rows (pure: unit-tested without a database)."""
-    found = {k: [] for k in ("L1", "L2", "L3", "L4", "L6", "L7", "L8", "L9")}
+    found = {k: [] for k in ("L1", "L2", "L3", "L4", "L6", "L7", "L8", "L9", "L10")}
+    found["L10"].extend(hold_gaps)
     found["L7"].extend(fx_orphans)
     found["L7"].extend(r["donation_id"] for r in refund_costs if r["unfounded"])
     missing = sorted(r["donation_id"] for r in refund_costs if r["missing"])
@@ -328,7 +333,8 @@ def run(conn: psycopg.Connection) -> dict:
         stale = tuple(r["id"] for r in cur.execute(SETTLEMENT_ORPHANS).fetchall())
         costs = tuple(cur.execute(REFUND_COSTS).fetchall())
         funds = tuple(cur.execute(HELD_FUNDS).fetchall())
-    return with_digest(evaluate(rows, unrecognized, orphans, stale, costs, funds))
+        gaps = tuple(r["donation_id"] for r in cur.execute(HOLD_GAPS).fetchall())
+    return with_digest(evaluate(rows, unrecognized, orphans, stale, costs, funds, gaps))
 
 
 def main(argv=None) -> int:

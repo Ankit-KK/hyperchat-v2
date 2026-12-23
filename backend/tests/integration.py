@@ -542,6 +542,14 @@ def cleanup_synthetic_agencies(owner) -> None:
     owner.execute("DELETE FROM public.agencies WHERE id = ANY(%s)", (agencies,))
 
 
+def forget_hold_history(owner) -> None:
+    """TEST-ONLY (0145): the whole history of the settlement-evidence hold. Its rows are chained, so a part cannot go."""
+    if owner.execute("SELECT to_regclass('public.ledger_fx_hold_events') IS NOT NULL").fetchone()[0]:
+        owner.execute("ALTER TABLE public.ledger_fx_hold_events DISABLE TRIGGER ledger_fx_hold_events_append_only")
+        owner.execute("DELETE FROM public.ledger_fx_hold_events")
+        owner.execute("ALTER TABLE public.ledger_fx_hold_events ENABLE TRIGGER ledger_fx_hold_events_append_only")
+
+
 def cleanup_synthetic_rows() -> None:
     with db() as conn:
         conn.execute("DELETE FROM public.user_invites WHERE email::text LIKE %s", ("%" + DOMAIN,))
@@ -585,6 +593,7 @@ def cleanup_synthetic_rows() -> None:
                 owner.execute(f"DELETE FROM public.ledger_entries WHERE donation_id IN {SYNTHETIC_DONATIONS}",
                               {"slug": SLUG_PREFIX + "%"})
                 owner.execute("ALTER TABLE public.ledger_entries ENABLE TRIGGER ledger_entries_append_only")
+                forget_hold_history(owner)
                 # 0083: the provisional FX records (append-only; FK RESTRICT on the synthetic rate rows removed below)
                 if owner.execute("SELECT to_regclass('public.ledger_fx_provisional') IS NOT NULL").fetchone()[0]:
                     owner.execute("ALTER TABLE public.ledger_fx_provisional "

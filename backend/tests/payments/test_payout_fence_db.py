@@ -343,7 +343,7 @@ def _fenced() -> list[str]:
 
 
 @pytest.mark.parametrize("table", ["donation_accounting_evaluations", "donation_reversals", "donations",
-                                   "ledger_adjustments", "ledger_entries", "ledger_fx_settlements",
+                                   "ledger_adjustments", "ledger_entries", "ledger_fx_hold_events", "ledger_fx_settlements",
                                    "ledger_fx_share_settlements", "ledger_payout_instruction_voids",
                                    "ledger_settlement_lines", "ledger_settlement_matches", "ledger_settlement_receipts",
                                    "ledger_payout_batch_events", "ledger_payout_batch_lines",
