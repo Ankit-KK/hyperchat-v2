@@ -100,7 +100,7 @@ def _alerts(did: str) -> list[str]:
     with fixture_db() as conn:
         return [r[0] for r in conn.execute("SELECT message FROM public.system_alerts WHERE context ->> 'kind' = "
                                            "'fx_settlement_conflict' AND context ->> 'donation_id' = %s "
-                                           "ORDER BY id", (did,))]
+                                           "ORDER BY created_at, id", (did,))]  # the id is random
 
 
 def _a_day_later(did: str) -> None:
@@ -335,7 +335,7 @@ def test_settlement_moves_no_creator_or_platform_figure_and_no_donation_amount(i
 _FX_WRITERS = ("ledger_fx_settle(uuid)", "ledger_fx_settle_pending(integer)")
 _FX_RULES = ("ledger_fx_line_usable(bigint)", "ledger_fx_settlement_usable(bigint)",  # 0122: they answer, never write
              "ledger_fx_rate_state(bigint,bigint)", "ledger_settlement_confirmed(bigint)",
-             "ledger_settlement_receipt_verified(bigint)",
+             "ledger_settlement_receipt_verified(bigint)", "ledger_fx_evidence_state(uuid)",
              "ledger_settlement_ready(text,boolean,boolean,text)")
 _FX_WRITES = {"ledger_fx_settlements", "ledger_entries", "system_alerts"}  # the record, its fx entry, its alert
 
