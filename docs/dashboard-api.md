@@ -188,8 +188,9 @@ creator's slug or URL. Preserve moderation, validation and audit logging." Rules
   one donation's media: `POST .../donations/{id}/media` (`docs/media-access.md`). The moderation queue, the moderation
   result and the admin list carry the same fields. The old names (`voice_message_url`, `tts_audio_url`,
   `hypersound_url`, `media_url`) still come with them, holding only the word `stored` or `null`, never an address: a page
-  opened before `has_*` existed tests them to name the kind and offer Play and Show. Remove them only in a PR of its own
-  that first makes the server refuse an approval of a donation with media from such a page. Hidden messages are included (the creator moderates
+  opened before `has_*` existed tests them to name the kind and offer Play and Show. Remove them only in a PR of its own,
+  after the server itself checks approvals of donations with media. The page disables Approve when it cannot tell what is
+  attached or a file did not open: a usability aid only, the API accepts an approval either way. Hidden messages are included (the creator moderates
   them). `ai_kind` (`sfx` / `music`) and the donor's `ai_prompt` (migration 0047) are shown here and in the admin list,
   never on stream; `ai_blocked` is true when moderation blocked the prompt (the alert played silence) and then
   `ai_prompt` is `null`.
