@@ -290,6 +290,7 @@ def test_a_stripe_line_counts_only_in_a_paid_payout(status, hold):
                             "JOIN public.ledger_settlement_lines l ON l.id = t.line_id WHERE l.line_ref = %s",
                             (line,)).fetchall() == [(hold, "available")]
     assert _matches(line)[-1][0] == ("exact" if status == "paid" else "pending")
+    assert _final(did) == "awaiting_settlement_record" and _marker(did) is None  # rule 8 (P-14): even a paid payout
 
 
 # ── a rupee donation through Razorpay is not affected, and the donor's amount never moves ───────────────────────────

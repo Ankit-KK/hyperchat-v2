@@ -11,9 +11,9 @@ from tests.payments.receipt_standin import FUNCTION, installed, pinned, standin_
 from tests.payments.test_ledger_db import ROLES, as_role
 from tests.payments.test_ledger_fx_evidence_db import (INR, _donation, _row, _settled, _unsettled, _walk,  # noqa: F401
                                                        _withdrawn)
-from tests.payments.test_ledger_fx_settlement_db import _clean_fx  # noqa: F401 (autouse fixture)
-from tests.payments.test_ledger_fx_shares_db import _clean_shares, _final, _net  # noqa: F401 (autouse fixture)
-from tests.payments.test_ledger_settlement_db import (_clean, _receipt_call, _recon, _ref, _synced,  # noqa: F401
+from tests.payments.test_ledger_fx_settlement_db import _alerts, _clean_fx  # noqa: F401 (autouse fixture)
+from tests.payments.test_ledger_fx_shares_db import _blocks, _clean_shares, _final, _net  # noqa: F401 (autouse fixture)
+from tests.payments.test_ledger_settlement_db import (_clean, _line, _receipt_call, _recon, _ref, _synced,  # noqa: F401
                                                       importer)
 from tests.payments.test_payout_batches_db import gate_open  # noqa: F401 (autouse fixture)
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
@@ -67,6 +67,36 @@ def test_every_receipt_is_answered_no():
         rows = conn.execute(f"SELECT public.{FUNCTION}(id) FROM public.ledger_settlement_receipts "
                             "UNION ALL SELECT public.ledger_settlement_receipt_verified(NULL)").fetchall()
     assert len(rows) >= 2 and set(rows) == {(False,)}
+
+
+@pytest.mark.parametrize("second, answer, held", [(INR, "refused_duplicate_evidence", "duplicate"),
+                                                  (INR - 1, "refused_evidence_conflict", "conflict")])
+@pytest.mark.parametrize("receipt", [False, True])
+def test_a_donation_in_two_settlements_holds_the_account_before_any_receipt_is_verified(second, answer, held, receipt):
+    """The provider alone says it twice: nobody waits for the bank to notice."""
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    _synced([_row(ref, pid)], receipt=receipt)
+    assert _blocks(sid) == []
+    _synced([_row(_ref("setl_TEST"), pid, second)], receipt=receipt)
+    assert _blocks(sid) == [("creator", did, "fx_unreconciled", f"settlement evidence {held}")]
+    _walk(), _walk()
+    _unsettled(sid, did, before, answer)
+    assert _alerts(did) == [answer]
+
+
+def test_the_bank_credit_in_two_parts_of_which_one_is_verified(test_only_receipts_count_as_verified):  # noqa: F811
+    """The figures of the owner's rule 6: a net of 8,599.41 INR arrives as 5,000.00 and 3,599.41."""
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    _synced([_line(pid, pid, INR, settlement=ref, fee=26745, tax=4814, on_hold=False)], receipt=False)
+    first, second = (_receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=a)["receipt_id"]
+                     for a in (500000, 359941))
+    assert _recon("razorpay", ref)[0][1:] == ("matched", 859941, 859941, 0)
+    test_only_receipts_count_as_verified(f"p_receipt = {first}")
+    _unsettled(sid, did, before)
+    test_only_receipts_count_as_verified(f"p_receipt IN ({first}, {second})")
+    assert _final(did) == "final"
 
 
 def test_every_receipt_counted_for_the_settlement_must_be_verified(test_only_receipts_count_as_verified):  # noqa: F811

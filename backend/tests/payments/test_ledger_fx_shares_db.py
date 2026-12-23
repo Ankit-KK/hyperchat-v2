@@ -387,7 +387,7 @@ def _stage_block(batch: int) -> str | None:
         return conn.execute("SELECT public.ledger_payout_batch_payment_block(%s)", (batch,)).fetchone()[0]
 
 
-@pytest.mark.parametrize("change", ["conflict", "withdrawn"])
+@pytest.mark.parametrize("change", ["conflict", "duplicate", "withdrawn"])
 def test_changed_evidence_holds_the_whole_account_at_once_with_no_walker_and_releases_it(importer, change):  # noqa: F811
     """Q-135: no job has to notice it first. The close, and every stage of a batch closed before, read it live."""
     sid, _ = _payout_creator()
@@ -401,13 +401,14 @@ def test_changed_evidence_holds_the_whole_account_at_once_with_no_walker_and_rel
     _, batch = _close(before)
     assert _lines(batch)[sid][:2] == (8900 + final, None) and _stage_block(batch) is None
 
-    if change == "conflict":
-        _settled_line(importer, pid, 891000)
+    if change != "withdrawn":
+        _settled_line(importer, pid, 891000 if change == "conflict" else 891500)
     else:
         _rematch(did, "pending")
     assert _blocks(sid) == [("creator", did, "fx_unreconciled", f"settlement evidence {change}")]
     assert _stage_block(batch) == "payout_block"
-    assert _final(did) == ("refused_conflict" if change == "conflict" else "evidence_withdrawn")
+    assert _final(did) == {"conflict": "refused_conflict", "duplicate": "refused_duplicate_evidence",
+                           "withdrawn": "evidence_withdrawn"}[change]
     assert _net(did) == _shares(891500)  # nothing is overwritten
     _earn(sid, 200)
     after = _now()
@@ -505,8 +506,9 @@ def test_the_account_hold_stays_while_another_donation_of_the_creator_is_release
 
 def test_the_same_settlement_event_repeated_and_in_parallel_moves_the_shares_once(importer):  # noqa: F811
     did, pid = _rzp_usd(_creator())
-    for _ in range(2):  # two settlement files that state the same settled gross
-        _settled_line(importer, pid, 891500)
+    rows = [_line(_ref("pay_"), pid, 891500, fee=2000, tax=360, settlement=_ref("setl_TEST"), on_hold=False)]
+    for receipt in (True, False):  # one settlement, read twice
+        _synced(rows, receipt=receipt)
     start, out = threading.Barrier(4), []
 
     def run():
@@ -519,18 +521,19 @@ def test_the_same_settlement_event_repeated_and_in_parallel_moves_the_shares_onc
     for t in threads:
         t.join(timeout=60)
     assert sorted(out) == ["already_final"] * 3 + ["final"]
-    _settled_line(importer, pid, 891500)
+    assert _synced(rows, receipt=False)["result"] == "already_applied"
     assert _final(did) == "already_final" and _net(did) == _shares(891500)
     assert _final_entries(did)["gross"] == 760
     _assert_clean(did)
 
 
+@pytest.mark.parametrize("second", [891000, 891500], ids=["other_amount", "same_amount"])
 @pytest.mark.parametrize("stage", ["approve", "manifest", "export", "redeliver"])
-def test_every_payout_stage_refuses_while_a_foreign_donation_is_not_reconciled(importer, api, policy, stage):  # noqa: F811
+def test_every_payout_stage_refuses_while_a_foreign_donation_is_not_reconciled(importer, api, policy, stage, second):  # noqa: F811
     step, sid, _ = _staged(api, policy, stage, f"fxshare-{stage}")
     did, pid = _rzp_usd(sid)
     _settled_line(importer, pid, 891500)
-    _settled_line(importer, pid, 891000)  # two settled lines disagree
+    _settled_line(importer, pid, second)  # a second settlement of the same donation
     r = step()
     assert r.status_code == 409 and r.json()["code"] == "payout_block", r.text
 

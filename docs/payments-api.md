@@ -729,7 +729,9 @@ Shadow only: nothing here pays or settles (P-8).
   `ledger_fx_settle_pending(max)` are owner-only definers (no role executes them yet). Razorpay is settled from the
   settlement records' current evidence: each line's newest match, while it is still an `exact`/`fx_difference` match
   of this donation's INR payment line, at the line's GROSS (fees and tax are never FX); the record cites that match. Stripe returns `awaiting_settlement_record` until M-A4's evidence exists.
-  Re-recording the same values is a no-op (`already_settled`); different values, or two lines that disagree, are
+  Settling again on the same evidence is a no-op (`already_settled`), also after the same settlement was read again. A
+  second settlement of the same donation is refused even with the same amount (0122, owner 2026-12-23:
+  `refused_duplicate_evidence`), as soon as the provider confirms it, before any bank receipt. Different values, or two lines that disagree, are
   refused, nothing is overwritten, and a critical `fx_settlement_conflict` alert is raised (once per donation
   and reason per day). The walker raises it on its own: each pass also re-checks donations whose evidence disagrees
   or whose record no longer matches newer evidence (skipping one alerted in the last day, so none starves the rest).
@@ -766,9 +768,10 @@ Shadow only: nothing here pays or settles (P-8).
   - *Payouts (owner Q-135):* `ledger_payout_figures` withholds a foreign donation (`o_held`, at its provisional rate)
     until its shares are final; the creator's other money stays payable. The **whole account** is held
     (`payout_blocks_in_force`, creator scope, reason `fx_unreconciled`) while a foreign donation's settlement evidence
-    disagrees or was withdrawn, or its booked shares are not the approved split of what is left. That is read live at the
+    disagrees, comes from two settlements, or was withdrawn, or its booked shares are not the approved split of what is left. That is read live at the
     batch close, approval, manifest, export and re-delivery, and it ends only when evidence, record and shares agree
-    again. Disputes, pending refunds, holds and reserves act as before.
+    again. It ends no other hold. It is calculated at each read: its start and end are not recorded. No function corrects a
+    settlement line or sets one aside; that design is open. Disputes, pending refunds, holds and reserves act as before.
   - *INR donations through Stripe (owner Q-115):* Stripe pays them out converted, so they follow the rules above like a
     foreign donation: withheld, listed by `ledger_fx_unsettled`, and `awaiting_settlement_record` from
     `ledger_fx_settle`. No Stripe settlement evidence can be recorded yet, so no Stripe donation can become final before the

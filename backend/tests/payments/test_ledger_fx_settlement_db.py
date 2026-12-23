@@ -201,11 +201,26 @@ def test_a_line_the_provider_has_not_settled_is_not_evidence(importer):  # noqa:
 
 def test_a_re_record_with_the_same_values_is_a_no_op(importer):  # noqa: F811
     did, pid = _rzp_usd(_creator())
-    _settled_line(importer, pid, 891500)
-    assert _settle(did) == "settled"
-    _settled_line(importer, pid, 891500)  # the same payment in a second settlement file, the same gross
+    rows = [_line(_ref("pay_"), pid, 891500, fee=2000, tax=360, settlement=_ref("setl_TEST"), on_hold=False)]
+    assert _synced(rows)["result"] == "applied" and _settle(did) == "settled"
+    assert _synced(rows, receipt=False)["result"] == "already_applied"  # the same settlement, read again
     assert _settle(did) == "already_settled" and _settle(did) == "already_settled"
     assert len(_fx_entries(did)) == 1 and _alerts(did) == []
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_the_same_amount_in_a_second_settlement_is_refused_and_alerted(importer, recorded):  # noqa: F811
+    """Owner 2026-12-23: stop and alert "even if their amounts match". 0098 counted the two lines as one."""
+    sid = _creator()
+    did, pid = _rzp_usd(sid)
+    _settled_line(importer, pid, 891500)
+    if recorded:
+        assert _settle(did) == "settled"
+    before = _record(did), _fx_entries(did)
+    _settled_line(importer, pid, 891500)
+    assert _settle(did) == _settle(did) == "refused_duplicate_evidence"
+    assert (_record(did), _fx_entries(did)) == before and (_record(did) is not None) == recorded
+    assert _alerts(did) == ["refused_duplicate_evidence"]
 
 
 def test_different_values_after_settlement_are_refused_alerted_and_never_overwritten(importer):  # noqa: F811
@@ -380,6 +395,7 @@ def test_the_walker_is_not_starved_by_donations_that_cannot_settle(importer):  #
     settles the next donation, and the conflicting one is alerted once and then skipped for the day."""
     sid = _creator()
     (stuck, ps), (pending, pp), (ok, po) = _rzp_usd(sid), _rzp_usd(sid), _rzp_usd(sid)
+    twice, pt = _rzp_usd(sid)
     _settled_line(importer, ps, 891500)
     _settled_line(importer, ps, 891000)
     _settled_line(importer, pp, 891500)
@@ -389,7 +405,11 @@ def test_the_walker_is_not_starved_by_donations_that_cannot_settle(importer):  #
     assert _record(ok) is not None and _record(stuck) is None and _record(pending) is None
     assert _alerts(stuck) == ["refused_evidence_conflict"] and _alerts(pending) == []
     assert _walk(1) == {}  # nothing left to settle; the alerted conflict waits for its next day
-    assert sorted(_unsettled(sid)) == sorted([stuck, pending])
+    for _ in range(2):
+        _settled_line(importer, pt, 891500)
+    assert _walk(1) == {"refused_duplicate_evidence": 1} and _walk(1) == {}  # reported once a day as well
+    assert _alerts(twice) == ["refused_duplicate_evidence"]
+    assert sorted(_unsettled(sid)) == sorted([stuck, pending, twice])
 
 
 def test_the_record_cites_the_current_match_it_settled_on_never_an_older_or_another_one(importer):  # noqa: F811

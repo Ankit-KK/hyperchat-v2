@@ -77,7 +77,7 @@ Withholding one unsettled foreign donation (0122) opens none of these. Each stil
 | Not payable, hold-back, reserve | payout figures | same file: `test_rules_are_data_holdback_reserve_and_not_payable` |
 | PAY-15 hold on one donation | payout figures | same file: `test_a_pay15_hold_withholds_only_that_donation_until_it_clears` |
 | **Shares not final: that donation only** (0122) | payout figures | `test_ledger_fx_shares_db.py`: `test_only_the_unsettled_donation_is_withheld_and_a_later_difference_goes_to_the_next_payout`, `test_one_creator_with_settled_unsettled_and_disputed_donations`, `test_an_inr_donation_through_stripe_waits_for_settlement_evidence_as_a_foreign_one_does` |
-| **Evidence disagrees or withdrawn, or the booked split is wrong: whole account** (`fx_unreconciled`, 0122) | blocks: batch close and every later stage | same file: `test_changed_evidence_holds_the_whole_account_at_once_with_no_walker_and_releases_it`, `test_two_settled_lines_that_disagree_before_any_record_hold_the_account`, `test_booked_shares_that_are_not_the_approved_split_hold_the_account`, `test_ledger_fx_evidence_db.py` (status, hold, total, changed line, file-only line, bank receipt), `test_the_account_hold_stays_while_another_donation_of_the_creator_is_released`, `test_every_payout_stage_refuses_while_a_foreign_donation_is_not_reconciled` |
+| **Evidence disagrees, is in two settlements or withdrawn, or the booked split is wrong: whole account** (`fx_unreconciled`, 0122) | blocks: batch close and every later stage | same file: `test_changed_evidence_holds_the_whole_account_at_once_with_no_walker_and_releases_it`, `test_two_settled_lines_that_disagree_before_any_record_hold_the_account`, `test_booked_shares_that_are_not_the_approved_split_hold_the_account`, `test_ledger_fx_evidence_db.py` (status, hold, total, changed line, file-only line, bank receipt), `test_the_account_hold_stays_while_another_donation_of_the_creator_is_released`, `test_every_payout_stage_refuses_while_a_foreign_donation_is_not_reconciled`; `test_ledger_fx_rules_db.py`: `test_rules_10_and_11_...` |
 | Disputes, refunds in progress, evaluation, mismatches (`inquiry_open`, `chargeback_open`, `chargeback_appeal`, `refund_pending`, `evaluation_pending`, `accounting_hold`, `reconciliation_mismatch`, `reconciler_unmatched`) | blocks | `test_reversals_b_db.py`: `test_blocks_follow_...`, `test_a_dispute_that_goes_to_arbitration_still_blocks_as_an_appeal`; `test_stripe_reversals_db.py`; `test_w8_stripe_monitor_db.py` |
 | Provider gate closed (`accounting_not_active`, `account_mismatch`, `evaluation_backlog`, `evaluation_pending`, `integrity_mismatch`, `monitor_stale`, `reconciler_gap`) | blocks, walk, close | `test_reversals_b_db.py`, `test_w8_stripe_monitor_db.py`; `test_payout_fence_db.py`: C1, C2 |
 | A block or closed gate at approval, manifest, export and re-delivery (`payout_block`, `payout_gate_closed`, `blocks_present`) | every later stage | `test_payout_batches_db.py`: `test_a_closed_gate_or_a_w4_block_refuses_every_step_and_writes_nothing`, `test_a_w4_block_refuses_approval_manifest_and_first_export` |
@@ -89,6 +89,23 @@ Withholding one unsettled foreign donation (0122) opens none of these. Each stil
 | Stored export bytes changed (`data_corrupted`) | re-delivery | no test: the table's own hash CHECK refuses such a row first, so the second check cannot be reached |
 | Nothing changes during a payout decision | the fence | `test_payout_fence_db.py`: T1 to T9 |
 | Nothing can pay | the whole path | `test_payout_batches_db.py`: `test_nothing_in_the_payout_path_can_pay_or_execute` |
+
+## Reconciliation check before a payout (owner 2026-12-23)
+
+The recorded owner does this check before approving a batch and keeps the result with the batch's records. It is done by
+hand: no code enforces it. The system's own holds above stay in force whatever it finds.
+
+1. **Run the ledger check** (`app.ledger.check`). A violation, or anything under `behind`, stops the batch.
+2. **Refund principal.** For every creator in the batch, compare the provider's list of refunds with the refunds recorded in
+   HyperChat and the reversals in the ledger: the same refund ids, the same amounts.
+3. **Creator payable amount.** Compare each line of the batch with the ledger's payout figures of that creator.
+4. **Refunds with an unknown exchange cost** (`refund_cost_missing`). Note them. The cost is HyperChat's, so it alone stops no
+   creator's payout. It is never estimated and never entered as zero.
+5. **If step 2 or 3 cannot be established reliably for a creator, that creator is not paid.** A line cannot be taken out of a
+   batch, so reject the whole batch and find the cause first.
+
+Record: batch id, date, who checked, the result of each step, and the refunds listed under 4. How long a refund cost may stay
+unknown is not decided.
 
 ## Concurrency: the payout fence (L2, owner 12-13)
 

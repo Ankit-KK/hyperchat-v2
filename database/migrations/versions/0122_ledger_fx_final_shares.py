@@ -27,7 +27,7 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
 * Payouts (Q-135): ledger_payout_figures withholds the foreign donation whose shares are not final. The WHOLE account is
   held (creator-scope row fx_unreconciled of payout_blocks_in_force, which the batch close, approval, manifest, export and
   re-delivery all read) while a foreign donation cannot be trusted (ledger_fx_account_holds): its settlement evidence
-  disagrees with itself or with the record, or is gone (ledger_fx_evidence_state), or its booked shares are not the
+  disagrees with itself or with the record, comes twice, or is gone (ledger_fx_evidence_state), or its booked shares are not the
   approved rule on what is left. Both are read from the evidence and the ledger as they are at that moment, never from a
   marker some job must have written first; the evidence tables join 0097's payout fence. 0090's blanket exclusion of every
   creator with a foreign donation ends; the line reason fx_unreconciled now means that account hold. The shadow build
@@ -59,6 +59,10 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   around the donation's recorded rate; without a recorded limit nothing is settled (awaiting_limit). The FX readers ask at
   every read, before 0098's permanent record is written; evidence that stops counting later holds the account at once, and
   the walker alerts it daily (evidence_withdrawn) and undoes nothing.
+* One donation in two settlements (owner 2026-12-23): refused, alerted and the account held, also when both state the same
+  amount (refused_duplicate_evidence; 0098 counted such lines as one). It counts as soon as the provider confirms both
+  settlements, before any bank receipt. The same settlement read again is the same line and changes nothing. A settlement
+  the provider reports as failed no longer counts. Nothing here corrects or sets aside a line: that design is open.
 * ledger_settlement_receipt_verified(receipt) answers NO for every receipt, so after this migration alone no converted
   donation becomes final. No table, setting or grant changes that answer. The migration that brings what the owner requires
   of a verification (stored private evidence, its reference and fingerprint, a passkey approval bound to the facts, a
@@ -501,11 +505,14 @@ def _limited(expected: str, actual: str) -> str:
 EVIDENCE_SQL = """
     CREATE FUNCTION public.ledger_fx_evidence_state(p_donation uuid) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+        -- counted before any bank receipt is asked for: the provider alone can already contradict or repeat itself
         SELECT CASE WHEN e.n_values > 1 OR e.gross <> f.settled_inr_paise THEN 'conflict'
-                    WHEN e.n_values = 1 THEN 'agrees'
+                    WHEN e.n_lines > 1 THEN 'duplicate'  -- the same amount in two settlements (owner 2026-12-23)
+                    WHEN e.usable = 1 THEN 'agrees'
                     WHEN f.id IS NOT NULL THEN 'withdrawn'
                     ELSE 'none' END
-        FROM (SELECT count(DISTINCT x.gross_minor) AS n_values, min(x.gross_minor) AS gross FROM (
+        FROM (SELECT count(*) AS n_lines, count(DISTINCT x.gross_minor) AS n_values, min(x.gross_minor) AS gross,
+                     count(*) FILTER (WHERE public.ledger_fx_line_usable(x.line_id)) AS usable FROM (
                   SELECT DISTINCT ON (m.line_id) m.line_id, m.donation_id, m.class, m.ledger_entry_id, sl.gross_minor,
                          sl.currency, sl.kind
                   FROM public.ledger_settlement_matches m JOIN public.ledger_settlement_lines sl ON sl.id = m.line_id
@@ -513,7 +520,7 @@ EVIDENCE_SQL = """
                                       WHERE o.donation_id = p_donation)
                   ORDER BY m.line_id, m.id DESC) x
               WHERE x.donation_id = p_donation AND x.kind = 'payment' AND x.currency = 'INR'
-                AND x.class IN ('exact', 'fx_difference') AND public.ledger_fx_line_usable(x.line_id)
+                AND x.class IN ('exact', 'fx_difference')
                 AND x.ledger_entry_id = (SELECT l.id FROM public.ledger_entries l WHERE l.donation_id = p_donation
                                          AND l.entry_kind = 'gross_recognized')) e
         LEFT JOIN public.ledger_fx_settlements f ON f.donation_id = p_donation
@@ -541,10 +548,30 @@ BUILD_SQL = _once(_replace_fn(_FIGURES.BUILD_SQL), "        IF v_block IS NULL A
 # 0098: an INR donation through Stripe is not out of scope, it waits for its record; and it is listed as unsettled
 RATE_SQL = _once(_replace_fn(_SETTLE.SETTLE_SQL), "        ELSIF g.currency = 'INR' THEN\n",
                  "        ELSIF g.currency = 'INR' AND g.provider <> 'stripe' THEN  -- Q-115\n")
-RATE_SQL = _once(RATE_SQL, "AND x.class IN ('exact', 'fx_difference') AND x.ledger_entry_id = g.id;",
-                 "AND x.class IN ('exact', 'fx_difference') AND x.ledger_entry_id = g.id\n"
-                 "          AND public.ledger_fx_line_usable(x.line_id);")
-RATE_SQL = _once(RATE_SQL, "        v_match bigint;\n", "        v_match bigint;\n        v_limit text;\n")
+# Two lines of one donation are two settlements' evidence of it (a line read again is the same row, 0094's key), so they are
+# refused also when they agree, and before a bank receipt is asked for. One line alone still needs its receipt.
+RATE_SQL = _once(RATE_SQL, "               (array_agg(x.id ORDER BY x.line_id))[1]\n"
+                           "            INTO v_n, v_values, v_id, v_gross, v_match FROM (",
+                 "               (array_agg(x.id ORDER BY x.line_id))[1],\n"
+                 "               count(*) FILTER (WHERE public.ledger_fx_line_usable(x.line_id))\n"
+                 "            INTO v_n, v_values, v_id, v_gross, v_match, v_usable FROM (")
+RATE_SQL = _once(RATE_SQL, "                RETURN 'already_settled';\n", f"""\
+                IF v_n > 1 THEN
+{_alert('refused_duplicate_evidence', 20)}\
+                    RETURN 'refused_duplicate_evidence';
+                END IF;
+                RETURN 'already_settled';
+""")
+RATE_SQL = _once(RATE_SQL, "            RETURN 'refused_evidence_conflict';\n        END IF;\n", f"""\
+            RETURN 'refused_evidence_conflict';
+        ELSIF v_n > 1 THEN
+{_alert('refused_duplicate_evidence', 12)}\
+            RETURN 'refused_duplicate_evidence';
+        ELSIF v_usable = 0 THEN
+            RETURN 'awaiting_evidence';
+        END IF;
+""")
+RATE_SQL = _once(RATE_SQL, "        v_match bigint;\n", "        v_match bigint;\n        v_limit text;\n        v_usable integer;\n")
 RATE_SQL = _once(RATE_SQL, "        v_diff := e.gross_minor - g.amount_inr_paise;",
                  _limited("g.amount_inr_paise", "e.gross_minor")
                  + "        v_diff := e.gross_minor - g.amount_inr_paise;")
@@ -556,18 +583,22 @@ RATES_SQL = _once(_replace_fn(_SETTLE.PENDING_SQL), "            WITH cur AS (",
             cur AS (""")
 RATES_SQL = _once(RATES_SQL, "sl.gross_minor, sl.currency, sl.kind\n",
                   "sl.gross_minor, sl.currency, sl.kind,\n                       sl.settlement_id\n")
-RATES_SQL = _once(RATES_SQL, "AND c.class IN ('exact', 'fx_difference')\n",
-                  "AND c.class IN ('exact', 'fx_difference')\n"
-                  "                  AND c.settlement_id IN (SELECT ok.id FROM ok)\n")
+RATES_SQL = _once(RATES_SQL, "SELECT c.ledger_entry_id, count(DISTINCT c.gross_minor) AS n_values,",
+                  "SELECT c.ledger_entry_id, count(*) AS n_lines,\n"
+                  "                       count(*) FILTER (WHERE c.settlement_id IN (SELECT ok.id FROM ok)) AS usable,\n"
+                  "                       count(DISTINCT c.gross_minor) AS n_values,")
 RATES_SQL = _once(RATES_SQL, "f.settled_inr_paise AS recorded\n", """\
 f.settled_inr_paise AS recorded,
-                       public.ledger_fx_rate_state(g.amount_inr_paise, ev.gross) = 'refused_rate_limit' AS outside
+                       ev.n_lines, ev.usable,
+                       -- without a receipt settle asks no limit and alerts nothing: such a one must not take a place here
+                       ev.usable > 0
+                       AND public.ledger_fx_rate_state(g.amount_inr_paise, ev.gross) = 'refused_rate_limit' AS outside
 """)
 RATES_SQL = _once(RATES_SQL, "WHERE c.record_id IS NULL AND c.n_values = 1 ORDER BY",
-                  "WHERE c.record_id IS NULL AND c.n_values = 1 AND c.outside IS NOT TRUE\n"
+                  "WHERE c.record_id IS NULL AND c.n_lines = 1 AND c.usable = 1 AND c.outside IS NOT TRUE\n"
                   "             ORDER BY")
 RATES_SQL = _once(RATES_SQL, "(c.n_values > 1 OR (c.record_id",
-                  "(c.n_values > 1 OR (c.record_id IS NULL AND c.outside) OR (c.record_id")
+                  "(c.n_lines > 1 OR (c.record_id IS NULL AND c.outside) OR (c.record_id")
 UNSETTLED_SQL = _once(_once(_SETTLE.UNSETTLED_SQL, "g.currency <> 'INR'", CONVERTED.format("g")),
                       "every recognized non-INR donation, Razorpay and Stripe,",
                       "every recognized non-INR donation and every Stripe one (Q-115),")
@@ -598,10 +629,10 @@ HOLDS_SQL = f"""
                          - div(COALESCE(f.final_gross_inr_paise, d.booked)::numeric * d.reversed, d.minor))::bigint AS rest
             FROM d LEFT JOIN {SHARES} f ON f.donation_id = d.donation_id)
         SELECT x.donation_id, x.since,
-               CASE WHEN o.evidence IN ('conflict', 'withdrawn') THEN 'settlement evidence ' || o.evidence
+               CASE WHEN o.evidence IN ('conflict', 'duplicate', 'withdrawn') THEN 'settlement evidence ' || o.evidence
                     ELSE 'the booked shares are not the approved split of what is left' END
         FROM x CROSS JOIN LATERAL (SELECT public.ledger_fx_evidence_state(x.donation_id) AS evidence) o
-        WHERE o.evidence IN ('conflict', 'withdrawn')
+        WHERE o.evidence IN ('conflict', 'duplicate', 'withdrawn')
            OR (x.g = x.rest AND x.c = public.ledger_rule_creator(x.rest, x.fee_bp, x.tds_bp)
                AND x.t = public.ledger_rule_tds(x.rest, x.tds_bp) AND x.p = x.g - x.c - x.t
                AND x.k BETWEEN 0 AND x.p) IS NOT TRUE  -- unknown (no recognition) is not trusted either

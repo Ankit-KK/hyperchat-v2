@@ -39,6 +39,7 @@ OWNER_FUNCTIONS = {"public.ledger_settlement_receipt_record(text, text, text, te
                    "public.ledger_settlement_ready(text, boolean, boolean, text)",
                    "public.ledger_settlement_classify(text, text, text, text, bigint, boolean)",
                    "public.ledger_settlement_confirmed(bigint)",  # 0122
+                   "public.ledger_settlement_receipt_verified(bigint)",  # 0122
                    "public.ledger_settlement_rematch(bigint, bigint[])",
                    "public.ledger_settlement_reconcile(text, text)",
                    "public.ledger_settlement_status(uuid, timestamp with time zone)"}

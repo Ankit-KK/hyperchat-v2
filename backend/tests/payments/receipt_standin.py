@@ -17,7 +17,7 @@ MARK = "TEST-ONLY stand-in for a verified bank receipt"
 
 def pinned() -> str:
     """The fingerprint of the function's text that the newest head expects."""
-    return [d.pins[FUNCTION] for d in verify.HEAD_DELTAS.values() if FUNCTION in d.pins][-1]
+    return [d["pins"][FUNCTION] for d in verify.HEAD_DELTAS.values() if FUNCTION in d["pins"]][-1]
 
 
 def installed() -> str:
