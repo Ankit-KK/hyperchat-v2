@@ -6,8 +6,8 @@ text can never ping @everyone, a role or a user. Messages are cut to 200 (Telegr
 Link buttons use only allow-listed objects of this environment's bucket (app.obs.media rules / Phase 6 keys), as a
 signed GET valid LINK_SECONDS (never the stored URL, never logged), and the dashboard URL built from
 HYPERCHAT_FRONTEND_URL.
-A pending donation with a file that has no link says so and is sent without Approve (can_offer): nobody approves here what
-they cannot open. Only the message: a direct call to the moderation core is not checked.
+A pending donation with a file that has no link says so and is sent without Approve (can_offer): nobody approves here
+what they cannot open. Only the message: a direct call to the moderation core is not checked.
 """
 
 import html
@@ -97,7 +97,8 @@ def links(d: dict, public_base: str | None, frontend_url: str,
         try:
             if kind != "hypersound":
                 payment_rules.upload_key(url, public_base, d["streamer_slug"], kind)
-            elif not choose({"id": d["id"], "streamer_id": d["streamer_id"], column: url}, public_base, d["streamer_slug"]):
+            elif not choose({"id": d["id"], "streamer_id": d["streamer_id"], column: url}, public_base,
+                            d["streamer_slug"]):
                 continue
             signed = store.presign_get(url, expires_in=LINK_SECONDS)
         except ApiError:
@@ -123,7 +124,7 @@ def telegram_text(d: dict, link_buttons: list[tuple[str, str]] = ()) -> str:
         lines.append(f"🎵 <b>Voice:</b> {UNOPENED if 'voice' in missing else 'Available'}")
     if d.get("media_url"):
         kind = esc_html((d.get("media_type") or "media").capitalize())
-        lines.append(f"📎 <b>Media:</b> {kind}: {UNOPENED}" if "media" in missing else f"📎 <b>Media:</b> {kind} attached")
+        lines.append(f"📎 <b>Media:</b> {kind}{f': {UNOPENED}' if 'media' in missing else ' attached'}")
     if "hypersound" in files(d):
         lines.append(f"🔊 <b>HyperSound:</b> {UNOPENED if 'hypersound' in missing else 'Available'}")
     if pending and d.get("ai_kind"):  # whole (at most 500 characters): it is all there is to review before approval
