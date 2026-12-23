@@ -34,6 +34,10 @@ VOLATILE = {"id", "as_of", "recorded_at", "posted_at", "computed_at", "txid", "i
 
 def _before_0122(conn) -> None:
     """This transaction only: undo every migration from the newest down to 0122, with their own downgrades."""
+    # 0131 keeps its tables while a row exists; the rows are other tests' and _synced's, and the rollback returns them
+    for table in ("ledger_settlement_sync_switches", "ledger_settlement_sync_config_reports"):
+        conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER USER")
+        conn.execute(f"DELETE FROM public.{table}")
     for path in sorted((p for p in VERSIONS.glob("[0-9]*.py") if p.name >= "0122"), reverse=True):
         spec = importlib.util.spec_from_file_location("parity_" + path.stem, path)
         module = importlib.util.module_from_spec(spec)
