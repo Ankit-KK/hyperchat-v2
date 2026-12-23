@@ -93,6 +93,15 @@ export type RosterCreator = {
   joined_at: string;
   ended_at: string | null;
 };
+/** 0120: the agency's own requests to end a partnership; never the creator's, and never HyperChat's note. */
+export type TerminationRequest = {
+  id: string;
+  invitation_id: string;
+  state: string; // open, withdrawn, approved, refused, closed
+  reason: string | null;
+  created_at: string;
+  closed_at: string | null;
+};
 export type Agreement = {
   invitation_id: string;
   display_name: string | null;
@@ -170,6 +179,23 @@ export const agency = {
       client.post("/api/v1/agency/invitations/{invitation_id}/revoke", undefined, {
         ...withCsrf(),
         params: { invitation_id: id },
+      }),
+    ),
+  terminationRequests: () =>
+    as<{ requests: TerminationRequest[] }>(client.get("/api/v1/agency/termination-requests")),
+  requestTermination: (invitationId: string, reason: string | null) =>
+    as<{ request: TerminationRequest }>(
+      client.post(
+        "/api/v1/agency/invitations/{invitation_id}/termination-request",
+        { reason },
+        { ...withCsrf(), params: { invitation_id: invitationId } },
+      ),
+    ),
+  withdrawTermination: (id: string) =>
+    as<{ id: string; state: string }>(
+      client.post("/api/v1/agency/termination-requests/{request_id}/withdraw", undefined, {
+        ...withCsrf(),
+        params: { request_id: id },
       }),
     ),
   invoices: () => as<{ balance: Balance[]; invoices: Invoice[] }>(client.get("/api/v1/agency/invoices")),
