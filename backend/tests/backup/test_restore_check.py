@@ -428,7 +428,8 @@ def test_restore_runbooks_end_every_session_instead_of_relying_on_the_secret():
     # every whole-database restore must revoke the restored sessions before the services start.
     text = (Path(__file__).resolve().parents[3] / "docs" / "backup-recovery.md").read_text(encoding="utf-8")
     assert "(all sessions end)" not in text
-    assert text.count("UPDATE public.sessions SET revoked_at = now() WHERE revoked_at IS NULL") == 2  # corruption, VPS
+    # corruption, VPS. SR-A1-1: the step ends agency owners' sessions too, so no runbook ends public.sessions by hand.
+    assert text.count("-B -m app.backup.sessions --dsn ") == 2 and "UPDATE public.sessions" not in text
     assert "the sessions step" in text  # the failed-migration restore points to it
 
 

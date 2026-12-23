@@ -23,7 +23,7 @@ OLD_STEP = "UPDATE public.sessions SET revoked_at = now() WHERE revoked_at IS NU
 UNUSABLE = "UPDATE public.agency_accounts SET password_hash = 'unusable: reset after a restore'"  # the runbook's text
 
 
-def test_a_real_restore_accepts_no_ended_agency_session_once_the_step_has_run(portal, monkeypatch, capsys):  # noqa: F811
+def test_after_a_real_restore_the_step_ends_the_agency_sessions_too(portal, monkeypatch, capsys):  # noqa: F811
     major = _server_major()
     pg_bin = _pg_bin(major)
     if pg_bin is None:
