@@ -12,10 +12,10 @@ Nine functions change their text. Names, arguments, results, owners and rights s
 * admin_account_record does the same for the session it records when there is no approval.
 * stepup_session_aal, stepup_guard_challenges and auth_guard_sessions decide nothing that a lock would protect: for them
   only the time changes.
-* An expiry is compared with clock_timestamp(): now() is the start of the transaction, so a transaction opened in time
-  outlived its approval. The boundary is the same everywhere, app.stepup.verifier included: at expires_at it is over.
+* An expiry is compared with clock_timestamp(), the real time. The boundary is the same everywhere,
+  app.stepup.verifier included: at expires_at it is over.
   What is stored (consumed_at, created_at, used_at) stays now(): other functions recognise their own transaction by it.
-* The two that lock refuse REPEATABLE READ and SERIALIZABLE: an old view would hide what was committed before the lock.
+* The two that lock refuse REPEATABLE READ and SERIALIZABLE.
 
 * stepup_approve_credential (operator only) locks the account before the passkey, as stepup_recover_admin does.
   kyc_change_creator_status, kyc_restrict_creator and onboarding_issue_invite lock the named administrator's account
@@ -24,9 +24,8 @@ Nine functions change their text. Names, arguments, results, owners and rights s
 Lock order: accounts (in id order), approval, passkey, session, creator, then every other row or advisory lock. An approval
 belongs to one action, so stepup_consume may take it before the account. app.admin and app.dashboard follow the same order.
 
-What it cannot do: an expiry between the last check and the commit does not stop the action; and a live session does not
-prove who asked (ADM-IMPERSONATE-RESIDUAL and ADM-SESSION-FORGE stay open). The downgrade restores the earlier texts and so
-reopens the gaps.
+This does not claim complete protection against concurrent changes; the documented limits are in the internal design
+record. The downgrade restores the earlier texts.
 """
 
 import importlib.util

@@ -546,9 +546,7 @@ first DEV rehearsal, on the old PostgreSQL 15 cluster; do not run its commands a
 **Two migrations.** 0139 changes nothing that anybody can notice: it only puts six of the functions under the payment
 verifier's watch, with the text and the rights they have. 0140 has the changes described here.
 
-**What changed.** An approval was checked once, by the start time of the transaction. A passkey or a session withdrawn
-right after the check no longer stopped the action. Now `stepup_consume` holds what it checked until the caller's
-transaction ends.
+**What it does.** `stepup_consume` holds the approval, passkey and session it checked until the caller's transaction ends.
 
 **One order for everybody** (one transaction, from first to last):
 
@@ -563,13 +561,12 @@ transaction ends.
 - **Each check is a new statement after its lock.** It sees everything committed before the lock was granted.
 - **`stepup_consume` takes the approval before the caller's account.** That is safe: an approval belongs to one action,
   so only the same action sent twice competes for it, in the same order.
-- **A new action keeps this order.** A path that locks a creator, an approval or a passkey and then an account can end in
-  a deadlock.
+- **A new action keeps this order.**
 
-**What the order removes.** `backend/tests/stepup/test_authorization_locks_db.py` runs both sides of each pair (11: also
+**Operations that meet.** `backend/tests/stepup/test_authorization_locks_db.py` runs both sides of each pair (11: also
 `tests/test_maintenance.py`).
 
-| Pair | Who crossed | What removes it |
+| Pair | Operations | What orders them |
 |---|---|---|
 | 1, 2 | Two administrators end each other's sessions, or change each other | Both accounts in id order first |
 | 3 | Two account changes read the list of administrators | The same order |
@@ -611,14 +608,11 @@ session check of every request (`app.auth.repository`) and the verifier (`app.st
 is asked again after the locks, so time spent waiting counts. No duration changed. `consumed_at`, `used_at` and
 `created_at` are still the transaction's start: other functions recognise their own transaction by them.
 
-**Isolation.** `stepup_consume` and `admin_account_record` refuse REPEATABLE READ and SERIALIZABLE, whose old view would
-hide a withdrawal. Before a deployment, `SHOW default_transaction_isolation` as each runtime role must say
+**Isolation.** `stepup_consume` and `admin_account_record` refuse REPEATABLE READ and SERIALIZABLE. Before a deployment,
+`SHOW default_transaction_isolation` as each runtime role must say
 `read committed`.
 
-**Database and API belong to one release.** With the older API on this database the checks hold, but its operations still
-lock in the older orders, so the pairs above can end in a deadlock. PostgreSQL then rolls one of the two back, whole.
+**Database and API belong to one release:** deploy both together.
 
-**Not covered.**
-
-- An expiry between the last check and the commit does not stop the action.
-- A live session does not prove who asked: see `docs/admin-audit-log.md`.
+This change does not claim complete protection against concurrent changes; the documented limits are in the internal
+design record.

@@ -9629,7 +9629,7 @@ def before_9030():
 @pytest.mark.parametrize("first", ["transfer", "function"])
 @pytest.mark.parametrize("what", ACCOUNT_FIRST_9030)
 def test_before_9030_the_owner_transfer_and_these_three_do_not_cross(before_9030, what, first):
-    """Both sides take the creator before the account, so 9030 has to turn both at once. The transfer's statements are
+    """Both sides take the creator before the account, and 9030 turns both. The transfer's statements are
     those of the API of that time. Nothing here is committed except the rows of the test."""
     import threading
     role, call = ACCOUNT_FIRST_9030[what]
