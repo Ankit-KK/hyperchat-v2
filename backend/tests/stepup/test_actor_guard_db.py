@@ -355,7 +355,7 @@ def test_the_api_cannot_record_another_administrator_with_a_passkey(api, monkeyp
 
 def test_a_decision_cannot_keep_or_arrive_with_another_administrators_name(mode):  # noqa: F811
     """hyperchat_app writes applications itself: with A's passkey, a reopened application that keeps or takes B's name
-    and a new one inserted with B's name are all refused. The trigger without the decision column let both through."""
+    and a new one inserted with B's name are all refused."""
     b = other_admin("actor-keep-b")
     apps = [rejected_application(f"actor-keep-{i}") for i in range(3)]
     with fixture_db() as conn:

@@ -2824,7 +2824,7 @@ HEAD_DELTAS = {
                              "streamers ends every link on an owner change. No PAY-15 payment "
                              "object, role or grant on one changes"),
     "9025": _delta(
-        "audit records only as the API's own transaction made them (SR-A1-3, -4, -6, -8): narrower writes for "
+        "audit records only as the API's own transaction made them: narrower writes for "
         "hyperchat_app, hyperchat_auth and hyperchat_worker on application_events, creator_status_events, "
         "streamer_name_changes, streamers (DELETE) and users (id), their guards, stepup_actor_records.xact, and four "
         "administrator columns without a foreign key. admin_session_hold, which no runtime role may run, is pinned: "

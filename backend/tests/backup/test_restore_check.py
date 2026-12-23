@@ -520,7 +520,7 @@ def test_the_invariants_notice_one_sign_in_column_granted_back_or_lost(env):
 
 @requires_db
 def test_the_invariants_notice_an_audit_record_right_granted_back_or_lost(env):
-    """9025: with one of these columns a role backdates an audit event or takes a deleted administrator's id."""
+    """9025: each of these column rights, granted back or lost, is reported."""
     from tests.integration import fixture_db
     with fixture_db() as conn:
         version = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()[0]
