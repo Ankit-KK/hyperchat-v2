@@ -229,6 +229,52 @@ def test_a_revocation_waiting_for_a_new_verification_is_refused(verifier, agenci
     assert [a for a, _ in rows(agency)] == ["verified", "verified"] and not spent(g)
 
 
+STRICTER = pytest.mark.parametrize("level", [psycopg.IsolationLevel.REPEATABLE_READ,
+                                             psycopg.IsolationLevel.SERIALIZABLE], ids=lambda x: x.name)
+NEEDS_DEFAULT = psycopg.errors.InvalidTransactionState
+
+
+@STRICTER
+def test_at_a_stricter_isolation_level_nothing_is_recorded_or_ended(mode, agencies, level):  # noqa: F811
+    """SR-445-F1: both actions, as the API role with an approval that matches. The same approval passes at the
+    default level, so the level alone was refused."""
+    agency = agencies[0]
+
+    def refused(spend: tuple, action: str, fields: dict) -> None:
+        with db() as conn:
+            conn.isolation_level = level
+            with pytest.raises(NEEDS_DEFAULT, match="READ COMMITTED"), conn.transaction():
+                assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
+                conn.execute(RECORD, (agency, spend[1], action, Jsonb(fields), Jsonb(EVIDENCE), REASON))
+
+    g, spend = approved(mode, "payee-level-v", ACTION, f"agency:{agency}", approval(FIELDS, "XP"))
+    refused(spend, "verify", FIELDS)
+    assert rows(agency) == [] and not spent(g)
+    assert call(spend, agency, spend[1]) == "verified"
+    g, spend = approved(mode, "payee-level-r", ACTION, f"agency:{agency}", revocation(agency))
+    refused(spend, "revoke", {})
+    assert [a for a, _ in rows(agency)] == ["verified"] and not spent(g)
+    assert call(spend, agency, spend[1], action="revoke", fields={}) == "revoked"
+
+
+@STRICTER
+def test_a_transaction_older_than_a_new_verification_cannot_end_it(verifier, agencies, level):  # noqa: F811
+    """SEC2's case: the revoking transaction fixes its view, a new verification commits, and the approval still names
+    the one before it. The old view shows that one as the newest, so only the level check stands in the way."""
+    set_enforcement("draft")
+    agency = agencies[0]
+    _verified(verifier, agency, "payee-old-view-v1")
+    g, spend = approved(verifier, "payee-old-view-r", ACTION, f"agency:{agency}", revocation(agency))
+    _, new = approved(verifier, "payee-old-view-v2", ACTION, f"agency:{agency}", approval(FIELDS, "XP"))
+    with db() as conn:
+        conn.isolation_level = level
+        with pytest.raises(NEEDS_DEFAULT, match="READ COMMITTED"), conn.transaction():
+            assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"  # its first statement: the view is fixed here
+            assert call(new, agency, new[1]) == "verified"  # another connection, committed
+            conn.execute(RECORD, (agency, spend[1], "revoke", Jsonb({}), Jsonb(EVIDENCE), REASON))
+    assert [a for a, _ in rows(agency)] == ["verified", "verified"] and not spent(g)
+
+
 UNUSUAL = [
     {"n": 2**53 - 1, "minus": -7, "zero": 0}, {"a": {"b": {"c": ["x", {}]}}, "empty": [], "text": ""},
     {"t": "\u2028 \x7f \u00e9 e\u0301 \u202e \U0001f600 / <b> \"q\" \\n"}, {"b": 1, "a": 2, "a_b": 3, "a0": 4},

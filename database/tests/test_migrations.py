@@ -9137,6 +9137,8 @@ def test_9024_changes_one_body_and_nothing_else_and_its_downgrade_restores_0104s
         after = _verification_function()
         assert after[1:] == before[1:] and after[0].count("step_up_required") == 2
         assert "PERFORM public.stepup_authorize" not in after[0]  # its answer is never discarded
+        level = after[0].index("current_setting('transaction_isolation') <> 'read committed'")  # SR-445-F1
+        assert level < after[0].index("public.users") and "transaction_isolation" not in before[0]
         command.downgrade(cfg, base)
         assert _verification_function() == before
     finally:
