@@ -6,11 +6,13 @@ invariant violation (0 otherwise). A poster that has not caught up yet is report
   L1  per donation, in the payment currency's minor units and in INR paise: gross = creator + tds + platform at
       recognition and in the cumulative reversal; one consistent rate snapshot; the allocation is the approved OD-L1
       rule at that snapshot (creator_share / tds_share below) and the cumulative reversal is the original minus the
-      rule on what remains; no slice goes below zero net of reversals.
+      rule on what remains; no slice goes below zero net of reversals. Once the shares are final (0122) the INR net of
+      every entry is the rule on what remains of the SETTLED gross; before that no final-share entry may exist.
   L2  0 <= commission <= platform, net of reversals (no commission is posted at L1: Partner, G8). A 0 % creator has
       no platform share, so no commission is possible for one.
   L3  the ledger's cumulative reversal is PAY-15's: the gross reversal equals the target it was posted to, its INR is
-      exactly PAY-15's figure (app.payments.figures.REVERSED_INR) at that target, and, unless PAY-15 holds the donation
+      exactly PAY-15's figure (app.payments.figures.REVERSED_INR) at that target (once final: the gross left is the
+      settled gross less that target pro rata), and, unless PAY-15 holds the donation
       or has a newer accounting event than the ledger mirrored (behind), it equals donation_reversals now.
   L4  every entry's donation exists, is paid, and matches the entry's creator, payment, provider, account and
       currency; the recognized gross is the donation's captured amount and amount_inr.
@@ -18,6 +20,7 @@ invariant violation (0 otherwise). A poster that has not caught up yet is report
   L6  no entry for an imported legacy donation (PAY15-D8: its history is the cutover opening balance).
   L7  (0083, NEW-L1) every non-INR Stripe recognition has exactly one provisional FX record, explaining its gross and
       amount_inr at the donation's own rate snapshot; no other donation has one, and no record lacks its recognition.
+      Final shares (0122) stand on exactly their donation's settlement record.
   L8  (0094, settlement records) every settlement match that names a ledger entry names the real gross recognition of the
       donation it says, in the line's provider and for the line's payment id. Findings list match ids, not donations.
 """
@@ -33,7 +36,7 @@ from psycopg.rows import dict_row
 
 from app.payments.figures import REVERSED_INR
 
-CHECKER_VERSION = "L1.4"
+CHECKER_VERSION = "L1.5"
 ROLE = "hyperchat_readonly"
 MAX_LISTED = 100  # donation ids listed per finding (the count is always complete)
 
@@ -49,10 +52,11 @@ def tds_share(gross: int, tds_bp: int) -> int:
 
 def _sums() -> str:
     """g / p / c / t / k: recognized gross, platform, creator, tds, commission; rg / rp / rc / rt / rk: their cumulative
-    reversals; each in minor units and (suffix _inr) INR paise."""
+    reversals; each in minor units and (suffix _inr) INR paise. fg_inr / ...: the INR their final rate added (0122)."""
     out = []
     for short, component in (("g", "gross"), ("p", "platform"), ("c", "creator"), ("t", "tds"), ("k", "commission")):
-        for prefix, kind in (("", "<> 'component_reversal'"), ("r", "= 'component_reversal'")):
+        for prefix, kind in (("", "NOT IN ('component_reversal', 'fx_final_share')"), ("r", "= 'component_reversal'"),
+                             ("f", "= 'fx_final_share'")):
             for suffix, column in (("", "amount_minor"), ("_inr", "amount_inr_paise")):
                 out.append(f"COALESCE(sum(l.{column}) FILTER (WHERE l.entry_kind {kind} AND l.component = "
                            f"'{component}'), 0) AS {prefix}{short}{suffix}")
@@ -74,7 +78,7 @@ LEDGER_ROWS = f"""
                count(DISTINCT (l.fee_bp, l.tds_bp)) FILTER (WHERE l.fee_bp IS NOT NULL) AS snapshots,
                min(l.fee_bp) AS fee_bp, min(l.tds_bp) AS tds_bp,
                {_sums()},
-               max(l.source_version) AS last_source,
+               max(l.source_version) FILTER (WHERE l.entry_kind = 'component_reversal') AS last_source,
                (array_agg(l.reversed_target_minor ORDER BY l.source_version DESC)
                     FILTER (WHERE l.entry_kind = 'component_reversal'))[1] AS target
         FROM public.ledger_entries l GROUP BY l.donation_id
@@ -90,11 +94,16 @@ LEDGER_ROWS = f"""
              WHERE ce.donation_id = s.donation_id AND ce.reversed_after_paise IS NOT NULL) AS pay15_event,
            f.donation_id IS NOT NULL AS fx, f.amount_minor AS fx_minor, f.amount_inr_paise AS fx_inr,
            f.exchange_rate_id AS fx_rate_id, f.exchange_rate_inr AS fx_rate, d.exchange_rate_id AS d_rate_id,
-           d.exchange_rate_inr AS d_rate
+           d.exchange_rate_inr AS d_rate,
+           sh.final_gross_inr_paise AS final_inr,
+           sh.donation_id IS NOT NULL AND (st.donation_id, st.settled_inr_paise)
+               IS DISTINCT FROM (sh.donation_id, sh.final_gross_inr_paise) AS final_unfounded
     FROM s
     LEFT JOIN public.donations d ON d.id = s.donation_id
     LEFT JOIN public.donation_reversals pr ON pr.donation_id = s.donation_id
     LEFT JOIN public.ledger_fx_provisional f ON f.donation_id = s.donation_id
+    LEFT JOIN public.ledger_fx_share_settlements sh ON sh.donation_id = s.donation_id
+    LEFT JOIN public.ledger_fx_settlements st ON st.id = sh.settlement_id
     ORDER BY s.donation_id
 """
 
@@ -130,18 +139,50 @@ FX_ORPHANS = """
                       WHERE l.donation_id = f.donation_id AND l.entry_kind = 'gross_recognized')
 """
 
+# 0122 (Q-133), per final donation: `missing` when a processed refund's real cost has no evidence recorded yet (reported,
+# never counted as zero); `unfounded` when its difference entries are not what its newest record says (L7)
+REFUND_COSTS = """
+    SELECT s.donation_id::text AS donation_id, i.refunded IS DISTINCT FROM q.refunded_minor AS missing,
+           COALESCE(q.difference_paise, 0) <> COALESCE(e.booked, 0) AS unfounded
+    FROM public.ledger_fx_share_settlements s
+    LEFT JOIN LATERAL (SELECT sum(c.amount_paise) AS refunded FROM public.payment_integrity_current c
+                       WHERE c.donation_id = s.donation_id AND c.kind = 'refund' AND c.status = 'processed') i ON true
+    LEFT JOIN LATERAL (SELECT x.refunded_minor, x.difference_paise FROM public.ledger_fx_refund_settlements x
+                       WHERE x.donation_id = s.donation_id ORDER BY x.id DESC LIMIT 1) q ON true
+    LEFT JOIN LATERAL (SELECT sum(l.amount_inr_paise) AS booked FROM public.ledger_entries l
+                       WHERE l.donation_id = s.donation_id AND l.entry_kind = 'fx_refund_difference') e ON true
+    WHERE i.refunded IS NOT NULL OR q.refunded_minor IS NOT NULL OR e.booked IS NOT NULL
+"""
+
+
+def _final_left(r) -> int:
+    """The INR gross left at the final rate: the settled gross less the reversed part, pro rata (floored as PAY-15)."""
+    return r["final_inr"] - r["final_inr"] * (r["target"] or 0) // r["g"]
+
+
+def _final_shares(r) -> bool:
+    """0122: the INR net of every entry is the approved rule on what remains of the settled gross."""
+    net = {k: r[f"{k}_inr"] - r[f"r{k}_inr"] + r[f"f{k}_inr"] for k in ("g", "c", "t", "p")}
+    left = _final_left(r)
+    c, t = creator_share(left, r["fee_bp"], r["tds_bp"]), tds_share(left, r["tds_bp"])
+    return net == {"g": left, "c": c, "t": t, "p": left - c - t} and min(net.values()) >= 0
+
 
 def _l1(r) -> bool:
     if r["recognitions"] != 4 or r["snapshots"] != 1:
         return False
     fee, tds = r["fee_bp"], r["tds_bp"]
+    final = r["final_inr"] is not None
+    if not final and any(r[f"f{k}_inr"] for k in ("g", "p", "c", "t", "k")):
+        return False  # a final share without its settlement
     for u, reversed_ in (("", r["target"] or 0), ("_inr", r["want_rg_inr"] or 0)):
         g, p, c, t, rg, rp, rc, rt = (r[f"{k}{u}"] for k in ("g", "p", "c", "t", "rg", "rp", "rc", "rt"))
-        if not (g == p + c + t and rg == rp + rc + rt and 0 <= rg <= g
-                and min(c - rc, t - rt, p - rp) >= 0):
-            return False
-        if (c, t) != (creator_share(g, fee, tds), tds_share(g, tds)):
+        if g != p + c + t or (c, t) != (creator_share(g, fee, tds), tds_share(g, tds)):
             return False  # the allocation is the approved rule at the snapshot
+        if u and final:
+            return rg == rp + rc + rt and _final_shares(r)  # a reversal posted since is at the final rate
+        if not (rg == rp + rc + rt and 0 <= rg <= g and min(c - rc, t - rt, p - rp) >= 0):
+            return False
         rest = g - reversed_
         expect = (c - creator_share(rest, fee, tds), t - tds_share(rest, tds))
         if r["target"] is not None and (rc, rt) != expect:
@@ -150,13 +191,16 @@ def _l1(r) -> bool:
 
 
 def _l2(r) -> bool:
-    return all(0 <= r[f"k{u}"] - r[f"rk{u}"] <= r[f"p{u}"] - r[f"rp{u}"] for u in ("", "_inr"))
+    return (0 <= r["k"] - r["rk"] <= r["p"] - r["rp"]
+            and 0 <= r["k_inr"] - r["rk_inr"] + r["fk_inr"] <= r["p_inr"] - r["rp_inr"] + r["fp_inr"])
 
 
 def _l3(r) -> str | None:
     """None (holds), 'violation', 'behind' or 'held'."""
     target = r["target"] or 0
-    if r["rg"] != target or (r["target"] is not None and r["rg_inr"] != r["want_rg_inr"]):
+    inr_ok = (r["g_inr"] - r["rg_inr"] + r["fg_inr"] == _final_left(r) if r["final_inr"] is not None
+              else r["target"] is None or r["rg_inr"] == r["want_rg_inr"])
+    if r["rg"] != target or not inr_ok:
         return "violation"
     if (r["pay15_applied"] or 0) == r["rg"]:
         return None
@@ -176,16 +220,21 @@ def _l4(r) -> bool:
 
 
 def _l7(r) -> bool:
+    if r["final_unfounded"]:
+        return False
     if r["provider"] != "stripe" or r["currency"] == "INR":
         return not r.get("fx")
     return bool(r.get("fx")) and (r["fx_minor"], r["fx_inr"], r["fx_rate_id"], r["fx_rate"]) == (
         r["g"], r["g_inr"], r["d_rate_id"], r["d_rate"])
 
 
-def evaluate(rows: list[dict], unrecognized: int, fx_orphans: tuple = (), settlement_orphans: tuple = ()) -> dict:
+def evaluate(rows: list[dict], unrecognized: int, fx_orphans: tuple = (), settlement_orphans: tuple = (),
+             refund_costs: tuple = ()) -> dict:
     """The report body from the checker's rows (pure: unit-tested without a database)."""
     found = {k: [] for k in ("L1", "L2", "L3", "L4", "L6", "L7", "L8")}
     found["L7"].extend(fx_orphans)
+    found["L7"].extend(r["donation_id"] for r in refund_costs if r["unfounded"])
+    missing = sorted(r["donation_id"] for r in refund_costs if r["missing"])
     found["L8"].extend(settlement_orphans)
     behind, held = [], []
     for r in rows:
@@ -209,6 +258,7 @@ def evaluate(rows: list[dict], unrecognized: int, fx_orphans: tuple = (), settle
             "behind": {"unrecognized": unrecognized, "reversal_lag": len(behind),
                        "reversal_lag_donations": sorted(behind)[:MAX_LISTED]},
             "held": {"count": len(held), "donations": sorted(held)[:MAX_LISTED]},
+            "refund_cost_missing": {"count": len(missing), "donations": missing[:MAX_LISTED]},
             "ok": all(v["ok"] for v in invariants.values())}
 
 
@@ -225,7 +275,8 @@ def run(conn: psycopg.Connection) -> dict:
         unrecognized = cur.execute(UNRECOGNIZED).fetchone()["count"]
         orphans = tuple(r["donation_id"] for r in cur.execute(FX_ORPHANS).fetchall())
         stale = tuple(r["id"] for r in cur.execute(SETTLEMENT_ORPHANS).fetchall())
-    return with_digest(evaluate(rows, unrecognized, orphans, stale))
+        costs = tuple(cur.execute(REFUND_COSTS).fetchall())
+    return with_digest(evaluate(rows, unrecognized, orphans, stale, costs))
 
 
 def main(argv=None) -> int:

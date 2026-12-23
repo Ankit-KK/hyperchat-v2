@@ -24,6 +24,7 @@ import { AgencyMargins, AgencyStatus, MarginWarnings } from "./agency-detail";
 import { SecretLink, useGuard } from "./approval";
 import { useRun } from "./kyc";
 import { Pager, useList } from "./paging";
+import { TerminationRequests } from "./termination-requests";
 
 /**
  * Partners and agencies (phase 5g), against main's routes only: partner API keys, agency applications, agencies
@@ -33,7 +34,7 @@ import { Pager, useList } from "./paging";
  * Not built: the commission-rate list's above_domestic_break_even, and the fee, cost, break-even and margin fields
  * PR #316 (0081) brings instead; whatever waits for the unmerged agency PRs #287, #299 and #303.
  */
-type View = "keys" | "applications" | "agencies" | "partnerships";
+type View = "keys" | "applications" | "agencies" | "partnerships" | "endings";
 type Guard = ReturnType<typeof useGuard>["guard"];
 
 export function Partners({ ctx }: { ctx: Ctx }) {
@@ -54,6 +55,7 @@ export function Partners({ ctx }: { ctx: Ctx }) {
             ["applications", "Agency applications"],
             ["agencies", "Agencies"],
             ["partnerships", "Partnerships"],
+            ["endings", "Requests to end one"],
             ["keys", "Partner API keys"],
           ] as const
         ).map(([key, label]) => (
@@ -74,6 +76,7 @@ export function Partners({ ctx }: { ctx: Ctx }) {
       {view === "applications" && <Applications ctx={ctx} guard={guard} cancel={cancel} />}
       {view === "agencies" && <Agencies ctx={ctx} guard={guard} cancel={cancel} />}
       {view === "partnerships" && <Partnerships ctx={ctx} guard={guard} cancel={cancel} />}
+      {view === "endings" && <TerminationRequests ctx={ctx} guard={guard} cancel={cancel} />}
     </section>
   );
 }

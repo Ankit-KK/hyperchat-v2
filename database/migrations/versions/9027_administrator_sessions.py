@@ -10,7 +10,7 @@ name needs a session too: not expired (idle and absolute), not revoked. 24 texts
 and _correct ask through agency_invoice_payment_write, which no runtime role may run.
 
 Three more had the gap and are NOT touched here, up or down: 0122 replaces ledger_admin_entries, ledger_admin_summary
-and ledger_settlement_preview and gives them the check itself.
+and ledger_settlement_preview and gives them the check. The two reads here ask 0122's admin_session_present as well.
 
 * An invitation that an API role writes itself (hyperchat_auth: an ordinary one, or one with a passkey) names such an
   administrator too, never nobody. An unnamed one would read as an automatic one. Automatic invitations come from
@@ -117,7 +117,8 @@ _ACTIVE = "EXISTS (SELECT 1 FROM public.users WHERE id = p_actor AND role = 'adm
 _ACTIVE_U = "EXISTS (SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active)"
 _EMAIL = "FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active"
 CHECKS = {  # what asked for an active administrator, where it is not _ACTIVE, and what asks now
-    **{f"ledger_admin_{name}": (_ACTIVE_U, SIGNED_IN) for name in ("creator_rates", "fx")},
+    **{f"ledger_admin_{name}": (_ACTIVE_U, "public.admin_session_present(p_actor)")
+       for name in ("creator_rates", "fx")},  # 0122: a STABLE read would answer from before the session ended
     "ledger_creator_rate_set": (_EMAIL + ";", f"{_EMAIL}\n            AND {SIGNED_IN};"),  # it keeps the address
     "kyc_apply_refresh": ("        BEGIN\n", f"""        BEGIN
             IF NOT {SIGNED_IN} THEN

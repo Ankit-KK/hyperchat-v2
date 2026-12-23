@@ -2,9 +2,9 @@
 in real PostgreSQL as the API's own login role. That each call works, and needs its passkey, with real targets:
 test_actor_guard_db.py. The rights, before and after: database/tests/test_migrations.py."""
 
+import re
 import time
 import uuid
-from pathlib import Path
 
 import psycopg
 import pytest
@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 
 from tests.agency.test_agency_portal_db import approved_agency, invite, portal  # noqa: F401
 from tests.integration import DOMAIN, acting_admin, db, fixture_db, live_session, make_user, requires_db
+from tests.stepup import session_read_check
 from tests.stepup.test_audit_record_rights_db import RUNTIME, not_present
 from tests.stepup.test_onboarding_invite_db import application
 
@@ -70,10 +71,6 @@ ELSEWHERE = {
     "donation_audio_replay": "a creator or moderator, not an administrator",
     "payment_refund_confirm": "OPEN here: migration 0134 adds the check; remove this line when 0134 is merged in",
 }
-VERSIONS = Path(__file__).resolve().parents[3] / "database" / "migrations" / "versions"
-if not any(VERSIONS.glob("0122_*.py")):  # with 0122 in the tree, the catalogue test asks these three as well
-    ELSEWHERE |= dict.fromkeys(("ledger_admin_entries", "ledger_admin_summary", "ledger_settlement_preview"),
-                               "OPEN here: migration 0122, which comes before this one, adds the check")
 
 
 def refusal(name: str):
@@ -135,17 +132,62 @@ def test_an_administrator_withdraws_their_own_invitation_only_while_signed_in(po
     assert withdraw() is True
 
 
+@pytest.mark.parametrize("case", session_read_check.CASES)
+@pytest.mark.parametrize("name", ("ledger_admin_creator_rates", "ledger_admin_fx"))
+def test_the_two_reads_check_the_session_as_it_is_now(name, case):
+    """Also for a statement or a cursor that began before the session ended (0122's admin_session_present)."""
+    sql, args, passed = CALLS[name]
+
+    def read(conn, who):
+        result = conn.execute(sql, args(who)).fetchone()[0]
+        return "ok" if result == passed else result
+    session_read_check.CASES[case](read)
+
+
+def asks(names: list[str], text: str, stable: bool) -> bool:
+    """It reads the sessions itself, or it refuses when the common helper is false for its own administrator argument:
+    it raises (admin_session_hold), or, being a read that can write nothing, answers not_authorized (admin_session_present)."""
+    return "public.sessions" in text or any(re.search(
+        r"^ *IF (?:session_user IN \('hyperchat_app', 'hyperchat_auth'\) AND )?NOT public\.admin_session_hold\("
+        + re.escape(name) + r"\) THEN\n *RAISE EXCEPTION ", text, re.M) or stable and re.search(
+        r"^ *IF NOT public\.admin_session_present\(" + re.escape(name) + r"\) THEN\n *RETURN (?:QUERY SELECT "
+        r"'not_authorized'::text[^;]*; RETURN;|jsonb_build_object\('result', 'not_authorized'\);)", text, re.M)
+        for name in names)
+
+
 def test_every_function_that_takes_an_administrators_name_asks_for_a_session_or_is_explained():
     """A new function fails here until it asks, or its reason is written down."""
     with fixture_db() as conn:
         found = {r[0]: r[1:] for r in conn.execute(
-            "SELECT p.proname, p.prosrc LIKE '%%public.sessions%%', EXISTS (SELECT 1 FROM unnest(%s::text[]) r "
-            "WHERE has_function_privilege(r, p.oid, 'EXECUTE')) FROM pg_proc p "
-            "WHERE p.pronamespace = 'public'::regnamespace AND EXISTS (SELECT 1 FROM unnest(p.proargnames) n "
+            "SELECT p.proname, ARRAY(SELECT n FROM unnest(p.proargnames) n WHERE n ~ '^p_(actor|admin|reviewer|approver)'), "
+            "p.prosrc, p.provolatile = 's', EXISTS (SELECT 1 FROM unnest(%s::text[]) r WHERE has_function_privilege(r, p.oid, 'EXECUTE')) "
+            "FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND EXISTS (SELECT 1 FROM unnest(p.proargnames) n "
             "WHERE n ~ '^p_(actor|admin|reviewer|approver)')", (list(RUNTIME),))}
-    assert {name for name, (asks, _) in found.items() if not asks} == set(ELSEWHERE)
-    assert {name for name, why in ELSEWHERE.items() if why == NO_RUNTIME and found[name][1]} == set()
+    # what the others rely on: text, label and rights of both are pinned in payments/verify.py
+    for helper, reads in (("admin_session_hold", 3), ("admin_session_present", 1)):
+        _, text, stable, runtime = found[helper]
+        assert text.count("FROM public.sessions live") == reads and "live.revoked_at IS NULL" in text, helper
+        assert not stable and not runtime, helper
+    assert {name for name, (names, text, stable, _) in found.items() if not asks(names, text, stable)} == set(ELSEWHERE)
+    assert {name for name, why in ELSEWHERE.items() if why == NO_RUNTIME and found[name][3]} == set()
     assert set(CALLS) <= set(found)
+    # those that ask only through a helper; any weaker form of the question is not accepted
+    only = {name for name, (names, text, stable, _) in found.items() if asks(names, text, stable)
+            and "public.sessions" not in text}
+    assert only == {"kyc_revoke_grace", "ledger_admin_creator_rates", "ledger_admin_fx", "ledger_admin_entries",
+                    "ledger_admin_summary", "ledger_settlement_preview"}
+    for name in only:
+        names, text, stable, _ = found[name]
+        question = f"public.admin_session_{'present' if stable else 'hold'}"
+        call = f"NOT {question}(p_actor) THEN"
+        assert text.count(call) == 1, name
+        for weaker in WEAKER:
+            assert not asks(names, text.replace(call, weaker.replace("ASK", question)), stable), (name, weaker)
+        assert not stable or not asks(names, text, False), name  # a function that may write needs admin_session_hold
+
+
+WEAKER = ("ASK(p_actor) THEN", "NOT ASK(NULL) THEN", "NOT ASK(p_streamer) THEN", "NOT ASK(p_actor) AND false THEN",
+          "false THEN  -- NOT ASK(p_actor) THEN", "NOT ASK(p_actor) THEN\n                NULL;")
 
 
 @pytest.mark.parametrize("level", [psycopg.IsolationLevel.REPEATABLE_READ, psycopg.IsolationLevel.SERIALIZABLE])
