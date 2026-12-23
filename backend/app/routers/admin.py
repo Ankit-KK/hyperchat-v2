@@ -14,6 +14,7 @@ from app.admin.service import AdminService
 from app.alerts import Alerts
 from app.auth.dependencies import CurrentUser, client_ip, require_admin
 from app.auth.service import AuthError
+from app.payments import lost_reversals
 from app.payments.accounts import health_report
 from app.payments.attempts import AttemptStore
 from app.payments.razorpay import PAYMENT_ID
@@ -395,3 +396,9 @@ async def list_invites(request: Request, status: str = "pending", limit: int = Q
 @router.post("/invites/{invite_id}/revoke")
 async def revoke_invite(invite_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
     return await admin_service(request).revoke_invite(current, invite_id)
+
+
+# Q92-G5: a refund or dispute whose signed event is lost. Its routes are added here one by one: FastAPI 0.142 keeps a
+# nested include_router as one opaque entry, which code that walks router.routes for each method cannot read.
+for _route in lost_reversals.router.routes:
+    router.add_api_route(_route.path, _route.endpoint, methods=sorted(_route.methods), name=_route.name)

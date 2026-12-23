@@ -334,12 +334,19 @@ class FakeRazorpay:
 
     def __init__(self, captured=(), orders=None, error=None):
         self.captured, self.orders, self.error, self.calls = list(captured), orders or {}, error, []
+        self.refunds, self.disputes, self.reversal_error = [], [], None  # (created, item) each: Q92-G4
 
     async def captured_payments(self, account, from_ts, to_ts, *, max_pages):
         self.calls.append(("list", from_ts, to_ts))
         if self.error:
             raise RazorpayError(self.error)
         return self.captured
+
+    async def reversals(self, account, kind, from_ts, to_ts):
+        self.calls.append((kind, from_ts, to_ts))
+        if self.reversal_error == kind:
+            raise RazorpayError("page_cap")
+        return [item for created, item in getattr(self, kind) if from_ts <= created <= to_ts]
 
     async def order_payments(self, account, order_id):
         self.calls.append(("order", order_id))
@@ -461,9 +468,11 @@ def test_44_the_monitor_can_alert_but_never_finalize_credit_or_record_evidence(q
             WHERE n.nspname = 'public' AND has_function_privilege('hyperchat_paymonitor', p.oid, 'EXECUTE')
               AND p.prosecdef ORDER BY 1""").fetchall()
     # 0084 (W4 B): the payout gate (read) and the reversal monitor's alerts and run record; 0088 (W8): the Stripe
-    # monitor's expiry alerts, the reconciler's findings and the coverage (read)
+    # monitor's expiry alerts, the reconciler's findings and the coverage (read); 0132 (Q92-G4): the same for Razorpay
     assert [r[0] for r in rights] == ["payment_monitor_alert", "payment_monitor_expiry_alerts",
-                                      "payment_monitor_heartbeat", "payment_payout_gate", "payment_reconciler_record",
+                                      "payment_monitor_heartbeat", "payment_payout_gate",
+                                      "payment_razorpay_coverage", "payment_razorpay_reconciler_record",
+                                      "payment_reconciler_record",
                                       "payment_reversal_monitor", "payment_reversal_monitor_failed",
                                       "payment_stripe_coverage"]
 

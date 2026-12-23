@@ -82,8 +82,19 @@ def test_reconciler_items_keep_ids_amounts_and_currency_and_refuse_a_malformed_o
         {"kind": "refund", "provider_ref": "re_A", "payment_id": "pi_A", "status": "succeeded", "amount": 500,
          "currency": "usd"},
         {"kind": "dispute", "provider_ref": "du_A", "payment_id": "pi_B", "status": "lost", "amount": 7,
-         "currency": "eur"}]
+         "currency": "eur", "deducted": None}]  # Q92-G5: what the dispute took; None when Stripe does not say
     for bad in ({"id": "re_A", "payment_intent": "pi_A", "status": "succeeded", "amount": 1.5, "currency": "usd"},
                 {"id": "du_A", "payment_intent": "pi_A", "status": "lost", "amount": 1, "currency": "usd"}):
         with pytest.raises(StripeError):
             reconciler_items([bad], [])
+
+
+def test_reconciler_items_carry_the_keys_mode_and_refuse_an_object_of_the_other_mode():
+    refund = {"id": "re_A", "payment_intent": "pi_A", "status": "succeeded", "amount": 500, "currency": "usd"}
+    for said in ({}, {"livemode": False}):
+        ((item,), _) = reconciler_items([refund | said], [], "test")
+        assert item["mode"] == "test"
+    with pytest.raises(StripeError):
+        reconciler_items([refund | {"livemode": True}], [], "test")
+    with pytest.raises(StripeError):
+        reconciler_items([refund | {"livemode": False}], [], "live")

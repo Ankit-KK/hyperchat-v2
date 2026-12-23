@@ -56,6 +56,7 @@ COLUMNS = {
     "ledger_payout_exports.actor_user_id": FROM_GRANT, "ledger_payout_export_deliveries.actor_user_id": FROM_GRANT,
     "ledger_settlement_batches.imported_by": FROM_GRANT, "ledger_settlement_sync_requests.requested_by": FROM_GRANT,
     "agency_commission_releases.actor_user_id": FROM_GRANT,
+    "payment_owner_reversal_records.actor_user_id": FROM_GRANT,
     "admin_account_events.actor_user_id": "its writer takes the claimed grant's administrator, or without a grant the "
                                           "live session's (then marked 'session', not 'passkey')",
     "ledger_creator_rates.actor_user_id": COMPARED, "agency_classification_events.actor_user_id": COMPARED,
@@ -97,7 +98,7 @@ FUNCTIONS = {
     "ledger_payout_manifest_build": GRANT_USER, "ledger_payout_export_batch": GRANT_USER,
     "ledger_settlement_import": GRANT_USER, "ledger_settlement_sync_request": GRANT_USER,
     "kyc_identity_match_resolve": GRANT_USER, "agency_classify": GRANT_USER, "creator_classify": GRANT_USER,
-    "agency_commission_release": GRANT_USER,
+    "agency_commission_release": GRANT_USER, "payment_owner_reversal_record": GRANT_USER,
 }
 UNGUARDED_FUNCTIONS = {
     "agency_owner_invite_withdraw": "records no name: withdraws only the administrator's own invitation",

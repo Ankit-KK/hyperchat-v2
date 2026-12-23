@@ -36,13 +36,19 @@ def _object(name: str, **over) -> dict:
 def _wipe() -> None:
     with fixture_db() as conn, conn.transaction():
         conn.execute("DELETE FROM public.payment_monitor_runs WHERE provider = 'stripe'")
+        conn.execute("DELETE FROM public.razorpay_reconciler_runs")  # Q92-G4: every test starts with no listing
+        conn.execute("DELETE FROM public.stripe_reconciler_last_seen")
         conn.execute("DELETE FROM public.system_alerts WHERE context ->> 'kind' = ANY (%s) OR (context ->> 'kind' = "
                      "'payment_capture_unfinalized' AND context ->> 'provider' = 'stripe')", (list(NEW_KINDS),))
-        for table in ("stripe_reconciler_resolutions", "stripe_reconciler_findings"):
+        guarded = ("payment_owner_reversal_records", "payment_full_check_marks", "stripe_reconciler_resolutions",
+                   "stripe_reconciler_findings")  # the owner's records name findings: first
+        for table in guarded:
             conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_guard")
+        conn.execute("DELETE FROM public.payment_owner_reversal_records")
+        conn.execute("DELETE FROM public.payment_full_check_marks")
         conn.execute("DELETE FROM public.stripe_reconciler_resolutions")
         conn.execute("DELETE FROM public.stripe_reconciler_findings")
-        for table in ("stripe_reconciler_resolutions", "stripe_reconciler_findings"):
+        for table in guarded:
             conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_guard")
 
 
@@ -84,7 +90,7 @@ class FakeStripe:
 
 
 def _monitor(client, clock=time.time) -> StripeMonitor:
-    return StripeMonitor(factory("hyperchat_paymonitor"), client, clock=clock)
+    return StripeMonitor(factory("hyperchat_paymonitor"), client, clock=clock, mode="test")
 
 
 def _run(client, clock=time.time) -> dict:
@@ -238,7 +244,7 @@ def test_w8_coverage_span_is_bounded_and_never_past_the_threshold():
 
 # ── findings (D1) ──────────────────────────────────────────────────────────────────────────────────────────────
 
-def test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_covering_evidence_or_the_owner_releases(sapp):
+def test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_agreeing_evidence_releases(sapp):
     did, pi, _ = paid(sapp, "authtest-w8-find")
     now = int(time.time())
     api = FakeStripe()
@@ -250,18 +256,81 @@ def test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_covering_ev
     assert sorted(a[1]["provider_ref"] for a in _alerts("stripe_reconciliation_unmatched")) == sorted([r1, r2])
     send(sapp, "refund.updated", refund(pi, r1, "succeeded", amount=2000))  # same id, but covers less: no release
     assert "reconciler_unmatched" in _blocks(did)
-    send(sapp, "refund.updated", refund(pi, r1, "succeeded"))  # same id, amount and currency: r1 released
+    # Q92-G6 (0128): r1's signed events now disagree on the amount, so 0071's view marks its evidence conflicting
+    # (H-CONFLICT). Conflicting evidence never agrees with a listing: r1 stays a finding for the owner.
+    send(sapp, "refund.updated", refund(pi, r1, "succeeded"))
+    assert "reconciler_unmatched" in _blocks(did)
+    send(sapp, "refund.updated", refund(pi, r2, "succeeded", amount=1000))  # same id, amount and currency: r2 released
     with fixture_db() as conn:
         (fid,) = conn.execute("SELECT id FROM public.stripe_reconciler_findings WHERE provider_ref = %s",
-                              (r2,)).fetchone()
-        assert "reconciler_unmatched" in _blocks(did)  # r2 still stands
+                              (r1,)).fetchone()
+        assert "reconciler_unmatched" in _blocks(did)  # r1 still stands
         conn.execute("INSERT INTO public.stripe_reconciler_resolutions (finding_id, reason) VALUES (%s, "
-                     "'test: the refund was cancelled at Stripe before it moved money')", (fid,))
+                     "'test: the owner checked the refund at Stripe: one refund of the full amount')", (fid,))
+        # 0132: the resolution ends nothing while Stripe's latest listing still shows this state. It ends a finding whose
+        # id Stripe has not listed since 0128.
+        assert "reconciler_unmatched" in _blocks(did)
+        conn.execute("DELETE FROM public.stripe_reconciler_last_seen WHERE provider_ref = %s", (r1,))
     assert "reconciler_unmatched" not in _blocks(did)
     for role in ("hyperchat_paymonitor", "hyperchat_app"):
         with pytest.raises(psycopg.errors.InsufficientPrivilege), db(role) as conn:
             conn.execute("INSERT INTO public.stripe_reconciler_resolutions (finding_id, reason) VALUES (%s, %s)",
                          (fid, "a runtime role resolving its own block"))
+
+
+def test_w8_an_older_refund_that_failed_after_it_succeeded_is_listed_again_and_found(sapp):
+    """Q92-G6 (0128): a refund created weeks before the coverage span is listed again; a state the signed evidence of
+    its id is not in (failed, its event lost, after a signed succeeded) is a finding until the evidence agrees."""
+    did, pi, _ = paid(sapp, "authtest-w8-again")
+    now = int(time.time())
+    api = FakeStripe()
+    rid = ref()
+    send(sapp, "refund.updated", refund(pi, rid, "succeeded"))
+    api.refunds = [_refund_obj(pi, rid, now - 20 * 86400, status="failed")]
+    _run(api)
+    assert any(k == "refunds" and gte <= now - 20 * 86400 <= lte for k, gte, lte in api.listed)
+    assert _blocks(did) == ["reconciler_unmatched"]
+    send(sapp, "refund.updated", refund(pi, rid, "failed"))  # the lost event, resent: Stripe and evidence agree
+    assert "reconciler_unmatched" not in _blocks(did)
+    api.refunds = [_refund_obj(pi, rid, now - 20 * 86400, status="succeeded")]  # an older state listed again
+    _run(api)
+    assert _blocks(did) == ["reconciler_unmatched"]  # exact match: never "covered" by an earlier signed state
+    api.refunds = [_refund_obj(pi, rid, now - 70 * 86400, status="failed")]
+    _run(api)  # outside both windows: not listed, so Stripe's last shown state still stands
+    assert _blocks(did) == ["reconciler_unmatched"]
+    assert not any(k == "refunds" and gte <= now - 70 * 86400 <= lte for k, gte, lte in api.listed)
+
+
+def test_w8_a_changed_listing_hands_the_block_from_finding_to_finding_and_a_resolution_ends_none(sapp):
+    """Q92-G6, S2 review 2026-12-21: when Stripe's listing of one refund moves between states the evidence is not in,
+    the old finding stops and the new one blocks in the same run (the payout is never open in between); a finding
+    comes back when Stripe shows its state again. The owner's resolution ends none of them while Stripe lists the
+    refund (0132)."""
+    did, pi, _ = paid(sapp, "authtest-w8-moves")
+    now = int(time.time())
+    api, rid = FakeStripe(), ref()
+    send(sapp, "refund.updated", refund(pi, rid, "succeeded"))
+
+    def listed(status):
+        api.refunds = [_refund_obj(pi, rid, now - 3600, status=status)]
+        _run(api)
+        return [r for r in _blocks(did) if r == "reconciler_unmatched"]  # a processed refund may add its own
+
+    def finding(status):
+        with fixture_db() as conn:
+            return conn.execute("SELECT id FROM public.stripe_reconciler_findings WHERE provider_ref = %s AND "
+                                "provider_status = %s", (rid, status)).fetchone()[0]
+
+    assert listed("succeeded") == []  # A: agrees with the evidence
+    assert listed("failed") == ["reconciler_unmatched"]  # B: no failed evidence
+    assert listed("pending") == ["reconciler_unmatched"]  # C: B's finding ends, C's blocks in the same run
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.stripe_reconciler_resolutions (finding_id, reason) VALUES (%s, "
+                     "'test: checked at Stripe')", (finding("pending"),))
+    assert "reconciler_unmatched" in _blocks(did)
+    assert listed("failed") == ["reconciler_unmatched"]  # B shown again: its finding comes back
+    assert listed("pending") == ["reconciler_unmatched"]  # C shown again, resolved or not
+    assert listed("succeeded") == []  # back in agreement with the evidence
 
 
 def test_w8_a_finding_with_no_v2_donation_blocks_nothing_and_is_alerted(sapp):

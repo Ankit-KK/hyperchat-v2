@@ -45,6 +45,7 @@ REMOVES = {
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/correct"): "Agency payment corrections",
     # a payment lost in a restore is not neutral: the invoice reads approved again and could be paid twice
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment"): "Agency payment records",
+    ("POST", "/api/v1/admin/payments/lost-reversals/{donation_id}"): "payment_reversal_recorded",
 }
 GRANTS_OR_NEUTRAL = {
     # 0113: after a restore a lost release means the commission is held again (the safe side): repeat it

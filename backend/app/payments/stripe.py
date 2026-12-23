@@ -9,6 +9,7 @@ could never open a second session for one donation. Failures raise StripeError w
     rejected      400/402: Stripe refused the request (e.g. an amount below its minimum)
     network       timeout, connection error, 409 (idempotency conflict in flight), 429 or 5xx
     bad_response  any other status, or a body that is not the session requested
+    refused       ReadOnlyStripeClient only: not a GET of an allow-listed path, or not an rk_ key; nothing was sent
 
 Completion never comes from here: only a signed webhook verified inside PostgreSQL (public.stripe_webhook_receive)
 marks a Stripe donation paid.
@@ -169,12 +170,12 @@ class StripeClient:
 
     async def retrieve_raw(self, path: str) -> tuple[dict, str]:
         """W8 recovery: GET one object; (its JSON object, the SHA-256 hex of the raw body). The body is never kept."""
-        data, raw = await self._call(path=path, method="GET", raw=True)
-        return data, hashlib.sha256(raw).hexdigest()
+        data, response = await self._call(path=path, method="GET", raw=True)
+        return data, hashlib.sha256(response.content).hexdigest()
 
     async def _call(self, method: str, path: str, form: dict | None = None, headers: dict | None = None, *,
                     raw: bool = False):
-        """One request, never retried; the JSON object answered (with raw: and its raw body), or StripeError (the
+        """One request, never retried; the JSON object answered (with raw: and the response), or StripeError (the
         reasons in the module doc)."""
         try:
             async with httpx.AsyncClient(base_url=self._base_url, transport=self._transport, timeout=self._timeout,
@@ -198,7 +199,7 @@ class StripeClient:
             raise StripeError("bad_response", status) from None
         if not isinstance(data, dict):
             raise StripeError("bad_response", status)
-        return (data, response.content) if raw else data
+        return (data, response) if raw else data
 
     # ── W1 / migration 0076: the provider-level finality check (P-1 amended), with the read-only key (OD-S2) ──
     async def session_state(self, session_id: str) -> SessionState:
@@ -245,6 +246,28 @@ def _session_state(data: dict, session_id: str) -> SessionState:
         raise StripeError("bad_response", 200)
     return SessionState(session_id, status, paid, pi)
 
+
+
+# Q-106 condition 1: the reading processes hold a restricted rk_ key with read rights only (set in the Dashboard: the
+# prefix proves restricted, not read-only), and their client also sends nothing but a GET of these paths.
+READ_ONLY_PATHS = tuple(re.compile(p) for p in (
+    r"/(checkout/sessions|refunds|disputes)(\?[A-Za-z0-9_%=&.\[\]-]*)?", r"/checkout/sessions/cs_[A-Za-z0-9_]{1,250}",
+    r"/payment_intents/pi_[A-Za-z0-9_]{1,250}", r"/charges/(ch|py)_[A-Za-z0-9_]{1,250}",
+    r"/refunds/(re|pyr)_[A-Za-z0-9_]{1,250}", r"/disputes/(du|dp)_[A-Za-z0-9_]{1,250}",
+    r"/(charges|refunds)\?[A-Za-z0-9_%=&.\[\]-]*",
+))
+
+
+class ReadOnlyStripeClient(StripeClient):
+    """StripeClient that refuses (StripeError("refused"), before any request) a key that is not rk_ and everything but
+    a GET of READ_ONLY_PATHS without a body."""
+
+    async def _call(self, method: str, path: str, form: dict | None = None, headers: dict | None = None, *,
+                    raw: bool = False):
+        if (not self._key.startswith("rk_") or method != "GET" or form is not None
+                or not any(p.fullmatch(path or "") for p in READ_ONLY_PATHS)):
+            raise StripeError("refused")
+        return await super()._call(method, path, None, headers, raw=raw)
 
 
 def expected_mode(app_env: str) -> str:

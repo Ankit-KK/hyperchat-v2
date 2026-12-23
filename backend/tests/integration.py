@@ -404,11 +404,14 @@ def drop_synthetic_payment_evidence() -> None:
         resolved = owner.execute("SELECT to_regclass('public.payment_evidence_mismatch_resolutions')").fetchone()[0]
         # 0085 (W4 C): Stripe charge snapshots (append-only, RESTRICT on the webhook events and donations)
         snaps = owner.execute("SELECT to_regclass('public.stripe_charge_snapshots')").fetchone()[0]
+        # 0132 (Q92-G5): the owner's records (append-only, RESTRICT on donations)
+        owner_records = owner.execute("SELECT to_regclass('public.payment_owner_reversal_records')").fetchone()[0]
         guards = EVIDENCE_GUARDS + ((("payment_integrity_pending", "payment_integrity_pending_guard"),)
                                     if pending else ()) + (((
                                         "payment_evidence_mismatch_resolutions",
                                         "payment_evidence_mismatch_resolutions_guard"),) if resolved else ()) + (
-            (("stripe_charge_snapshots", "stripe_charge_snapshots_guard"),) if snaps else ())
+            (("stripe_charge_snapshots", "stripe_charge_snapshots_guard"),) if snaps else ()) + (
+            (("payment_owner_reversal_records", "payment_owner_reversal_records_guard"),) if owner_records else ())
         with owner.transaction():
             for table, guard in guards:
                 owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {guard}")
@@ -422,6 +425,9 @@ def drop_synthetic_payment_evidence() -> None:
             if resolved:
                 owner.execute(f"DELETE FROM public.payment_evidence_mismatch_resolutions WHERE webhook_event_id IN "
                               f"{synthetic_events}", params)
+            if owner_records:
+                owner.execute(f"DELETE FROM public.payment_owner_reversal_records WHERE donation_id IN "
+                              f"{SYNTHETIC_DONATIONS}", params)
             if snaps:
                 owner.execute(f"DELETE FROM public.stripe_charge_snapshots WHERE webhook_event_id IN {synthetic_events} "
                               f"OR donation_id IN {SYNTHETIC_DONATIONS}", params)

@@ -114,6 +114,9 @@ EXPECTED_TABLES = {
     "agency_profiles", "agency_profile_events",  # 0119 (agency profile and contacts)
     "agency_termination_requests",  # 0120 (termination requests)
     "obs_link_reveals", "obs_link_restore_checks",  # 0121 (own OBS links)
+    "stripe_reconciler_last_seen",  # 0128 (Q92-G6)
+    "razorpay_reconciler_runs",  # 0132 (Q92-G4)
+    "payment_owner_reversal_records", "payment_full_check_marks",  # 0132 (Q92-G5)
 }
 
 
@@ -1038,7 +1041,16 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_termination_request_withdraw(uuid,uuid,uuid)",
                 "agency_termination_request_decide(uuid,uuid,text,text)",
                 # 0121 (own OBS links): the reveal records, the restore checks and the link's home; test_0121 pins them
-                "obs_link_reveals", "obs_link_restore_checks", "obs_link_home()")
+                "obs_link_reveals", "obs_link_restore_checks", "obs_link_home()",
+                # 0128 (Q92-G6): readonly SELECT on its table, written only by payment_reconciler_record; test_0128
+                "stripe_reconciler_last_seen",
+                # 0132 (Q92-G4): readonly SELECT on the listing runs, the monitor's two definers; test_0132
+                "razorpay_reconciler_runs", "payment_razorpay_coverage()",
+                "payment_razorpay_reconciler_record(jsonb,"
+                "timestamp with time zone,timestamp with time zone,text)",
+                # 0132 (Q92-G5): the owner's records, the view both sources are read through and the restore mark
+                "payment_owner_reversal_records", "payment_evidence_rows", "payment_full_check_marks",
+                "payment_owner_reversal_record(uuid,jsonb,timestamp with time zone,text,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -9106,5 +9118,142 @@ def test_obs_links_round_trip_keeps_existing_links_and_refuses_while_a_reveal_is
                                 ).fetchone() == (True,)
             conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
     finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0128: Q92-G6 reconciler state ──
+_G6_PINS_0088 = {"payment_reconciler_record": "2627169aad48fd26c7841c19c3072f5c",
+                 "payment_payout_block_rows": "4f371dd7fe8a03f61d1cf232468d4202"}
+_G6_PINS_0128 = {"payment_reconciler_record": "3ce3edc48159aa51e67db37ebf9828d7",
+                 "payment_payout_block_rows": "aa83a4bdbe16c10131a5f59b15ccb8fd"}
+
+
+def _g6_state() -> tuple:
+    with _owner() as conn:
+        pins = dict(conn.execute("SELECT proname, md5(prosrc) FROM pg_proc WHERE pronamespace = 'public'::regnamespace "
+                                 "AND proname = ANY(%s)", (list(_G6_PINS_0088),)).fetchall())
+        return conn.execute("SELECT to_regclass('public.stripe_reconciler_last_seen') IS NOT NULL").fetchone()[0], pins
+
+
+def _clear_last_seen() -> None:
+    with _owner() as conn:
+        if conn.execute("SELECT to_regclass('public.stripe_reconciler_last_seen') IS NOT NULL").fetchone()[0]:
+            conn.execute("DELETE FROM public.stripe_reconciler_last_seen")
+
+
+def test_0128_round_trip_restores_0088_and_the_downgrade_refuses_while_a_listing_is_recorded(monkeypatch):
+    """0128 adds stripe_reconciler_last_seen and re-renders two 0088 definers (the pins are read on PostgreSQL 17 here);
+    the downgrade refuses while a listed state is recorded and otherwise restores 0088's bodies exactly."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0128").down_revision
+    command.downgrade(cfg, "0128")
+    try:
+        assert _g6_state() == (True, _G6_PINS_0128)
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.stripe_reconciler_last_seen (provider_ref, kind, provider_payment_id, "
+                         "provider_status, amount, currency) VALUES ('re_MIGTEST0128', 'refund', 'pi_MIGTEST0128', "
+                         "'failed', 100, 'INR')")
+        with pytest.raises(Exception, match="downgrade of 0128 stopped"):
+            command.downgrade(cfg, base)
+        assert _version() == "0128" and _g6_state() == (True, _G6_PINS_0128)
+        _clear_last_seen()
+        command.downgrade(cfg, base)
+        assert _g6_state() == (False, _G6_PINS_0088)
+    finally:
+        _clear_last_seen()
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0132: Q92-G4, Razorpay's refunds and disputes ──
+_G4_PINS_BEFORE = {**_G6_PINS_0128, "payment_payout_gate": "af11c166bb52a129b42396a87b7064eb",
+                   "payment_reversal_monitor": "9d9e84d6585e248f7da05dd7f3bf9cdd",
+                   "payment_stripe_coverage": "57840401b6da46409aaa81b7f96f7da7"}
+_G4_PINS = {"payment_reconciler_record": "a32f6046b25a2d5d578ad705f90b49b9",
+            "payment_payout_block_rows": "61a05ad6e49d129c86160d05cbac641c",
+            "payment_payout_gate": "91229a0eea7510c721508bc721e3adf2",
+            "payment_reversal_monitor": "cf33cf6827e6212a1737edc9cac7646f",
+            "payment_stripe_coverage": "fd80512d5daab8ac7b8c974477448b36",
+            "payment_owner_reversal_record": "110fb790731987a2a9eff64c471fad69",
+            "payment_razorpay_coverage": "f95ce4312cde8022b323129754fc6383",
+            "payment_razorpay_reconciler_record": "7d6f32acaa7c1d01b6bad4b15c417215"}
+
+
+def _g4_state() -> tuple:
+    """The bodies, the evidence view and the step-up actions, and the columns and constraints of the three tables."""
+    with _owner() as conn:
+        pins = dict(conn.execute("SELECT proname, md5(prosrc) FROM pg_proc WHERE pronamespace = 'public'::regnamespace "
+                                 "AND proname = ANY(%s)", (list(_G4_PINS),)).fetchall())
+        shape = conn.execute(
+            "SELECT c.relname, a.attname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND "
+            "NOT a.attisdropped WHERE c.relname ~ '^(stripe|razorpay)_reconciler_' AND c.relkind = 'r' "
+            "UNION ALL SELECT r.relname, k.conname || ' ' || pg_get_constraintdef(k.oid) FROM pg_constraint k "
+            "JOIN pg_class r ON r.oid = k.conrelid WHERE r.relname ~ '^(stripe|razorpay)_reconciler_' "
+            "ORDER BY 1, 2").fetchall()
+        shape += conn.execute("SELECT 'view', pg_get_viewdef('public.payment_integrity_current'::regclass) UNION ALL "
+                              "SELECT 'app', has_table_privilege('hyperchat_app', 'public.stripe_reconciler_last_seen', "
+                              "'SELECT')::text UNION ALL SELECT 'actions', md5(regexp_replace(pg_get_constraintdef(oid), "
+                              "' NOT VALID$', '')) FROM pg_constraint WHERE conname = 'stepup_challenges_action_check'"
+                              ).fetchall()
+    return pins, shape
+
+
+def _clear_g4() -> None:
+    with _owner() as conn:
+        if conn.execute("SELECT to_regclass('public.razorpay_reconciler_runs') IS NOT NULL").fetchone()[0]:
+            conn.execute("DELETE FROM public.razorpay_reconciler_runs")
+            conn.execute("DELETE FROM public.stripe_reconciler_last_seen")
+            conn.execute("ALTER TABLE public.payment_full_check_marks DISABLE TRIGGER payment_full_check_marks_guard")
+            conn.execute("DELETE FROM public.payment_full_check_marks")
+            conn.execute("ALTER TABLE public.payment_full_check_marks ENABLE TRIGGER payment_full_check_marks_guard")
+            conn.execute("ALTER TABLE public.stripe_reconciler_findings DISABLE TRIGGER stripe_reconciler_findings_guard")
+            conn.execute("DELETE FROM public.stripe_reconciler_findings WHERE provider_ref ~ 'MIGTEST'")
+            conn.execute("ALTER TABLE public.stripe_reconciler_findings ENABLE TRIGGER stripe_reconciler_findings_guard")
+
+
+def test_0132_round_trip_restores_0128_and_the_downgrade_refuses_while_a_listing_is_recorded(monkeypatch):
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    _clear_g4()
+    base = ScriptDirectory.from_config(cfg).get_revision("0132").down_revision
+    try:
+        command.downgrade(cfg, "0132")
+        after = _g4_state()
+        assert after[0] == _G4_PINS
+        command.downgrade(cfg, base)
+        before = _g4_state()
+        assert before[0] == _G4_PINS_BEFORE and before[1] != after[1]
+        with _owner() as conn:  # a Stripe finding and listing of 0128 survive the upgrade unchanged
+            conn.execute("INSERT INTO public.stripe_reconciler_findings (kind, provider_ref, provider_payment_id, "
+                         "provider_status, amount, currency) VALUES ('refund', 're_MIGTEST0132', 'pi_MIGTEST0132', "
+                         "'failed', 100, 'INR')")
+        command.upgrade(cfg, "0132")
+        assert _g4_state() == after
+        with _owner() as conn:
+            assert conn.execute("SELECT provider, account, mode, phase FROM public.stripe_reconciler_findings WHERE "
+                                "provider_ref = 're_MIGTEST0132'").fetchone() == ("stripe", "stripe", None, None)
+            conn.execute("SELECT public.payment_razorpay_reconciler_record('[{\"kind\": \"refund\", \"provider_ref\": "
+                         "\"rfnd_MIGTEST0132\", \"payment_id\": \"pay_MIGTEST0132\", \"status\": \"processed\", "
+                         "\"amount\": 100, \"currency\": \"INR\", \"account\": \"primary\", \"mode\": \"test\"}]', "
+                         "NULL, NULL, NULL)")
+        with pytest.raises(Exception, match="downgrade of 0132 stopped"):
+            command.downgrade(cfg, base)
+        assert _version() == "0132" and _g4_state() == after
+        _clear_g4()
+        with _owner() as conn:  # Q92-G5: a full check marked after a restore must not be forgotten
+            conn.execute("INSERT INTO public.payment_full_check_marks (reason) VALUES ('test: a restore was marked')")
+            with pytest.raises(Exception, match="append-only|cannot be"):
+                conn.execute("DELETE FROM public.payment_full_check_marks")
+        with pytest.raises(Exception, match="a full check was marked"):
+            command.downgrade(cfg, base)
+        _clear_g4()
+        command.downgrade(cfg, base)
+        assert _g4_state() == before
+    finally:
+        _clear_g4()
         command.upgrade(cfg, "head")
     assert _version() == HEAD

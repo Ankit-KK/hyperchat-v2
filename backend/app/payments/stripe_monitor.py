@@ -13,7 +13,11 @@ Each run:
   4. reconciles (OD-9 (b)): lists the refunds and disputes created in its coverage span and records every one no signed
      evidence of the same id covers (payment_reconciler_record: a finding blocks its donation's payout at once and is
      alerted when it is still unmatched at the next run). The span starts at the database's contiguous watermark (or
-     the first paid V2 Stripe donation) minus OVERLAP and covers at most SPAN, up to THRESHOLD ago (D2);
+     the first paid V2 Stripe donation) minus OVERLAP and covers at most SPAN, up to THRESHOLD ago (D2). Q92-G6
+     (0128): it also lists again the refunds created in the AGAIN window before the span, and the disputes in theirs,
+     so a later change of an older object (a refund that fails after it succeeded, a dispute that is lost) whose
+     event was lost is compared with the evidence too. The again listing is not coverage; a failure of it fails the
+     run all the same;
   5. records the run with its coverage (payment_monitor_heartbeat('stripe', ...)). A failed or incomplete listing is a
      failed run: it covers nothing, so the payout gate stays closed over the hole until a later run lists it.
 It never completes, credits, records evidence or calls a write endpoint. Logs carry counts and ids only.
@@ -25,6 +29,7 @@ from datetime import UTC, datetime
 
 from psycopg.types.json import Jsonb
 
+from app.payments import stripe_integrity
 from app.payments.stripe import DISPUTE_ID, PAYMENT_INTENT, REFUND_ID, SESSION_ID, StripeError
 
 log = logging.getLogger("hyperchat.paymonitor")
@@ -32,6 +37,9 @@ THRESHOLD_SECONDS = 15 * 60
 LOOKBACK_SECONDS = 3 * 86400  # the capture listing (a session can be paid up to its 24 h expiry after creation)
 OVERLAP_SECONDS = 3600  # the reconciler re-lists the last hour before its watermark
 SPAN_SECONDS = 86400  # at most one day of refunds and disputes per run: a long backlog is caught up run by run
+# Q92-G6: how far back an object is listed again. shortcut: every run, bounded by the page cap (a cap failure fails the
+# run); calibrate against measured volume before Stripe goes live (Q-106 read volume)
+AGAIN_SECONDS = {"refunds": 50 * 86400, "disputes": 180 * 86400}
 MAX_SESSION_LOOKUPS = 50
 LOCAL = ("SELECT provider_order_id, provider_payment_id FROM public.donations WHERE payment_account = 'stripe' "
          "AND provider_order_id = ANY(%s) AND payment_status = 'success'")
@@ -54,13 +62,14 @@ def _pi(value):
     return value if isinstance(value, str) and PAYMENT_INTENT.match(value) else None
 
 
-def reconciler_items(refunds: list, disputes: list) -> tuple[list[dict], int]:
+def reconciler_items(refunds: list, disputes: list, mode: str | None = None) -> tuple[list[dict], int]:
     """The listed refunds and disputes as payment_reconciler_record items, and how many name no PaymentIntent (they
-    cannot belong to a Checkout donation). Fail closed: any other malformed object is StripeError("bad_response")."""
+    cannot belong to a Checkout donation). Fail closed: any other malformed object, or one whose livemode is not the
+    key's mode, is StripeError("bad_response")."""
     items, skipped = [], 0
     for kind, objects, pattern in (("refund", refunds, REFUND_ID), ("dispute", disputes, DISPUTE_ID)):
         for o in objects:
-            if not isinstance(o, dict):
+            if not isinstance(o, dict) or (mode is not None and o.get("livemode") not in (None, mode == "live")):
                 raise StripeError("bad_response", 200)
             pi = _pi(o.get("payment_intent"))
             if o.get("payment_intent") is None:
@@ -71,7 +80,8 @@ def reconciler_items(refunds: list, disputes: list) -> tuple[list[dict], int]:
                     or type(amount) is not int or amount < 0 or not isinstance(currency, str)):
                 raise StripeError("bad_response", 200)
             items.append({"kind": kind, "provider_ref": ref, "payment_id": pi, "status": status, "amount": amount,
-                          "currency": currency})
+                          "currency": currency, **({"mode": mode} if mode else {}),
+                          **({"deducted": stripe_integrity.deducted(o)} if kind == "dispute" else {})})
     return items, skipped
 
 
@@ -86,8 +96,8 @@ def coverage_span(now: int, anchor: int | None, watermark: int | None) -> tuple[
 
 
 class StripeMonitor:
-    def __init__(self, connection_factory, client, *, clock=time.time) -> None:
-        self._conn, self.client, self.clock = connection_factory, client, clock
+    def __init__(self, connection_factory, client, *, clock=time.time, mode: str | None = None) -> None:
+        self._conn, self.client, self.clock, self.mode = connection_factory, client, clock, mode
 
     async def _alert(self, cur, session: str, intent: str) -> bool:
         await cur.execute("SELECT public.payment_monitor_alert('stripe', %s, %s, 'stripe')", (session, intent))
@@ -147,9 +157,12 @@ class StripeMonitor:
             await cur.execute("SELECT anchor, watermark FROM public.payment_stripe_coverage()")
             anchor, watermark = await cur.fetchone()
         start, through = coverage_span(now, _epoch(anchor), _epoch(watermark))
-        refunds = await self.client.list_created("refunds", start, through)
-        disputes = await self.client.list_created("disputes", start, through)
-        items, summary["skipped"] = reconciler_items(refunds, disputes)
+        listed = {}
+        for kind in ("refunds", "disputes"):
+            listed[kind] = await self.client.list_created(kind, start, through)
+            if start - 1 >= now - AGAIN_SECONDS[kind]:  # never the same object twice in one call
+                listed[kind] += await self.client.list_created(kind, now - AGAIN_SECONDS[kind], start - 1)
+        items, summary["skipped"] = reconciler_items(listed["refunds"], listed["disputes"], self.mode)
         async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
             await cur.execute("SELECT public.payment_reconciler_record(%s)", (Jsonb(items),))
             summary["findings_alerted"] = (await cur.fetchone())[0]

@@ -4194,6 +4194,28 @@
         "title": "QueuePage",
         "type": "object"
       },
+      "RecordIn": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 20,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest",
+          "reason"
+        ],
+        "title": "RecordIn",
+        "type": "object"
+      },
       "RefundConfirmation": {
         "additionalProperties": false,
         "properties": {
@@ -10806,6 +10828,104 @@
           }
         },
         "summary": "Payment Integrity",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/payments/lost-reversals/{donation_id}": {
+      "get": {
+        "description": "What the provider shows now for this payment, and what a record of it would change. Writes nothing.",
+        "operationId": "review_lost_reversal_api_v1_admin_payments_lost_reversals__donation_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "donation_id",
+            "required": true,
+            "schema": {
+              "title": "Donation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Review Lost Reversal Api V1 Admin Payments Lost Reversals  Donation Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Lost Reversal",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "description": "Step-up payment.reversal.record on donation:{id} with {evidence, payment, reason, references}: the reviewed\nevidence hash. Owner account only, a passkey in draft enforcement too. Every refusal leaves the grant unspent.",
+        "operationId": "record_lost_reversal_api_v1_admin_payments_lost_reversals__donation_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "donation_id",
+            "required": true,
+            "schema": {
+              "title": "Donation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Record Lost Reversal Api V1 Admin Payments Lost Reversals  Donation Id  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Lost Reversal",
         "tags": [
           "admin"
         ]
