@@ -1,15 +1,10 @@
-"""Q92-G6 (Q-106 build, migration 0128): the Stripe reconciler compares a refund's or dispute's STATUS with the current
-signed evidence of the same id, not only its id and amount, and judges a finding by what Stripe shows now.
+"""Migration 0128: the Stripe reconciler compares a refund's or dispute's STATUS with the current signed evidence of the
+same id, and judges a finding by what Stripe shows now.
 
 Revision ID: 0128
 Revises: 0121  (temporary: 0127 is the real parent)
 
-Before: a finding (stripe_reconciler_findings, 0088) stood while no signed event of the same id had an amount at least
-the listed one in the same currency, whatever its status. A refund that failed after it succeeded, with the failure's
-event lost, was "covered" by the earlier succeeded event: no finding, no payout block, the creator's share of money
-that came back stayed paid (Q92-G6). The same held for a final state lost after the opening event arrived.
-
-Now (design Q92-MONITOR-AND-OWNER-RECORD r2, section 1):
+What it does:
 * stripe_reconciler_last_seen (new): per refund or dispute id, the state Stripe showed at its latest listing (status,
   amount, currency, payment, when). Written only by payment_reconciler_record; readonly SELECT. Not evidence.
 * A listed object agrees when the current evidence of its id (payment_integrity_current, provider stripe, not

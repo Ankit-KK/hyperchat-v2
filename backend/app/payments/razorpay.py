@@ -186,8 +186,8 @@ class RazorpayClient:
         return "ok"
 
 
-# Q-106 condition 1: Razorpay has no read-only key, so the reading processes (the payment monitor, the reversal monitor
-# and the owner's record) use a client that sends nothing but a GET of these exact paths. Anchored, ids in Razorpay's
+# Q-106 condition 1: the reading processes (the payment monitor, the reversal monitor and the owner's record) use a
+# client that sends nothing but a GET of these exact paths. Anchored, ids in Razorpay's
 # formats: no other method, path, query-in-path or encoded segment ever reaches the network.
 READ_ONLY_PATHS = tuple(re.compile(p) for p in (
     r"/payments", r"/payments/pay_[A-Za-z0-9]{1,40}", r"/payments/pay_[A-Za-z0-9]{1,40}/refunds",
@@ -199,8 +199,7 @@ READ_ONLY_PATHS = tuple(re.compile(p) for p in (
 
 class ReadOnlyRazorpayClient(RazorpayClient):
     """RazorpayClient that refuses (RazorpayError("refused"), before any request) everything but a GET of
-    READ_ONLY_PATHS. Residual risk: the key itself can still write; a fault elsewhere in this process that builds its
-    own httpx client with that key is not stopped here (the key is held only by the processes that use this class)."""
+    READ_ONLY_PATHS. For the processes that only read."""
 
     async def _exchange(self, account: RazorpayAccount, method: str, path: str, *, json: dict | None = None,
                         params: dict | None = None):

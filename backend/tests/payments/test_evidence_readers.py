@@ -1,7 +1,7 @@
 """Q-106 condition 3: every reader of the payment evidence is classified for the owner's record (0128, Q92-G5).
 
-The owner's record is kept in its own append-only table, so a reader that looks only at the signed evidence would not
-see it: a payout could reopen, or a reversal be missed. Each reader therefore says how it treats an owner record:
+The owner's record is kept in its own append-only table, so each reader of the signed evidence says how it treats an
+owner record:
 
   view  reads only payment_integrity_current; it sees an owner record once the view does (0128 changes the view).
   yes   reads payment_integrity_events itself and MUST also read the owner's records (0128 changes it, with a test).
