@@ -15,6 +15,7 @@ from app.backup import sessions
 from app.core.config import get_settings
 from tests.agency.test_agency_portal_db import AGENCY, PASSWORD, owner, portal  # noqa: F401 (portal: the fixture)
 from tests.backup.test_restore_check import _pg_bin, _server_major
+from tests.backup.test_restore_databases import only
 from tests.integration import DOMAIN, PG_HOST, fixture_db, new_browser, requires_db, signed_in, target
 from tests.jobs.test_jobs_db import factory
 
@@ -41,6 +42,7 @@ def test_after_a_real_restore_the_step_ends_the_agency_sessions_too(portal, monk
     assert b.get(ME, headers=AGENCY).status_code == 401
     dsn = f"host={PG_HOST} port={port} user={user} dbname={copy}"
     args = ["--dsn", dsn, "--confirm-database", copy]
+    only(monkeypatch)
 
     with psycopg.connect(host=PG_HOST, port=port, user=user, dbname="postgres", autocommit=True) as admin:
         admin.execute(f'CREATE DATABASE "{copy}" OWNER hyperchat_owner')
@@ -70,6 +72,9 @@ def test_after_a_real_restore_the_step_ends_the_agency_sessions_too(portal, monk
             assert old["name"] == name and old["oid"] != done["database"]["oid"] and old["migration"]
             with psycopg.connect(dsn, autocommit=True) as conn:  # a set from before the agency portal
                 conn.execute("DROP TABLE public.agency_sessions CASCADE")
+                with pytest.raises(sessions.NotRestored, match="does not apply"):
+                    sessions.run(conn, check_only=False, before_0063=True)
+                conn.execute("UPDATE public.alembic_version SET version_num = '0062'")
                 assert sessions.run(conn, check_only=False, before_0063=True) == {
                     "ended": {"sessions": 0}, "still_open": {"sessions": 0}, "absent": ["agency_sessions"]}
         finally:
@@ -86,12 +91,14 @@ def test_one_step_ends_creator_and_agency_sessions(portal):  # noqa: F811
                                                         "still_open": {"sessions": 0, "agency_sessions": 0}}
 
 
-def test_a_database_without_the_sessions_table_is_refused_and_an_older_set_says_what_it_lacks(capsys):
+def test_a_database_without_the_sessions_table_is_refused_and_an_older_set_says_what_it_lacks(monkeypatch,
+                                                                                                    capsys):
     """453-F1: a restore that failed, or another cluster's port: an empty database of the right name proves nothing."""
     _, port = target()
     user, copy = os.environ.get("PGUSER", "postgres"), f"hc_restorecheck_{secrets.token_hex(6)}"
     dsn = f"host={PG_HOST} port={port} user={user} dbname={copy}"
     args = ["--dsn", dsn, "--confirm-database", copy]
+    only(monkeypatch)
 
     def refused(missing: str = "public.sessions", flags: tuple = ((), ("--set-before-0063",))) -> None:
         for extra in (["--check-only"], []):
@@ -119,7 +126,7 @@ def test_a_database_without_the_sessions_table_is_refused_and_an_older_set_says_
                 assert sessions.main([*args, *extra, "--set-before-0063"]) == code
                 assert json.loads(capsys.readouterr().out) == {
                     "absent": ["agency_sessions"], "ended": ended, "still_open": {"sessions": still_open},
-                    "database": {"name": copy, "oid": oid, "migration": "0062"}}
+                    "database": {"name": copy, "oid": oid, "migration": "0062"}, "other_databases": []}
             admin.execute(f'ALTER DATABASE "{copy}" RENAME TO "{copy}_now"')  # the switch: another name, the same oid
             copy += "_now"
             with psycopg.connect(host=PG_HOST, port=port, user=user, dbname=copy, autocommit=True) as conn:

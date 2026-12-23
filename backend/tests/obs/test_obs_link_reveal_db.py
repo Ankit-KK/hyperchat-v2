@@ -31,6 +31,7 @@ from app.realtime.payloads import RealtimeRepository
 from app.security.crypto import sha256_hex
 from app.security.pg_stores import PostgresObsTokenStore
 from tests.backup.test_restore_check import _pg_bin, _server_major
+from tests.backup.test_restore_databases import only
 from tests.integration import (
     DOMAIN,
     ORIGIN,
@@ -624,7 +625,7 @@ def test_a_link_made_in_another_database_is_accepted_nowhere(on):
     assert refused(reveal(b, h, base, token_id), 410, "obs_link_ended")
 
 
-def test_a_real_restore_accepts_no_link_of_the_backup_and_the_step_ends_them_all(on, capsys):
+def test_a_real_restore_accepts_no_link_of_the_backup_and_the_step_ends_them_all(on, monkeypatch, capsys):
     major = _server_major()
     pg_bin = _pg_bin(major)
     if pg_bin is None:
@@ -669,6 +670,7 @@ def test_a_real_restore_accepts_no_link_of_the_backup_and_the_step_ends_them_all
 
             assert verified() is False
             args = ["--dsn", dsn, "--confirm-database", copy]
+            only(monkeypatch)
             assert obs_links.main([*args, "--check-only"]) == 1  # not finished while a link is usable
             assert obs_links.main(["--dsn", dsn, "--confirm-database", "another"]) == 2
             assert verified() is False
@@ -676,6 +678,8 @@ def test_a_real_restore_accepts_no_link_of_the_backup_and_the_step_ends_them_all
             assert obs_links.main([*args, "--check-only"]) == 0
             out = capsys.readouterr().out
             assert '"still_usable": 0' in out and '"reveal_verified": true' in out
+            oid = admin.execute("SELECT oid::bigint FROM pg_database WHERE datname = %s", (copy,)).fetchone()[0]
+            assert f'"name": "{copy}", "oid": {oid}' in out
             assert run(store.validate(sha256_hex(fresh))) is None
         finally:
             admin.execute(f'DROP DATABASE IF EXISTS "{copy}" WITH (FORCE)')

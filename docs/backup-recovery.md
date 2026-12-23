@@ -431,6 +431,40 @@ If a proof fails, leave the key out and the worker stopped.
   intended, so never delete records to force it.
 - **A release older than 0116 on a database older than 0116** knows no limit. Never give it the key.
 
+### Which databases belong to the environment
+A restore works on one database, and every other database of the environment must be closed to the services. A database
+**belongs to the environment** when a HyperChat role owns it or a HyperChat login role may connect to it. PostgreSQL
+answers that; there is no list of names to keep and no option to leave a database out. PostgreSQL's own databases are
+recognised by their number, not by their name. The sessions step and the OBS links step apply the rule by themselves and
+change nothing when they refuse (exit 2). To see the same answer without them (read-only), start
+`sudo -u postgres psql -X -p <cluster port> -d postgres` and give it:
+
+```sql
+SELECT s.*, s.owner LIKE 'hyperchat%' OR cardinality(s.may_connect) > 0 AS belongs
+FROM (SELECT d.datname::text AS name, d.oid::bigint AS oid, pg_get_userbyid(d.datdba)::text AS owner,
+             d.datconnlimit AS connection_limit, d.datconnlimit IN (0, -2) OR NOT d.datallowconn AS closed,
+             ARRAY(SELECT r.rolname::text FROM pg_roles r WHERE r.rolname LIKE 'hyperchat%' AND r.rolcanlogin
+                   AND has_database_privilege(r.oid, d.oid, 'CONNECT') ORDER BY 1) AS may_connect,
+             ARRAY(SELECT DISTINCT a.usename::text FROM pg_stat_activity a
+                   WHERE a.datid = d.oid AND a.usename LIKE 'hyperchat%' ORDER BY 1) AS connected
+      FROM pg_database d WHERE d.oid >= 16384) s
+ORDER BY s.name;
+```
+
+| `belongs` | `closed` | What it is | What to do |
+|---|---|---|---|
+| `t` | `f` | the restored database, and only that one | go on |
+| `t` | `f` | any other: the old database, a leftover of an earlier restore, a scratch copy | close it as in "Database corruption", step 1, once it is clear what it is |
+| `t` | `t` | closed | go on only if `connected` is empty (`{}`) |
+| `f` | any | not used by HyperChat | nothing; the steps list it in their answer |
+
+- **A database of another environment on the same server belongs too:** its roles have the same names. Stop and ask the
+  owner. Never close it for this restore.
+- **An unrelated database that every role may connect to** (`PUBLIC`) belongs as well, because the services could open it.
+  Its owner withdraws that right (`REVOKE CONNECT ON DATABASE "<name>" FROM PUBLIC`) **[APPROVAL]**.
+- **What the closing covers:** every login of the services, `hyperchat_migrator` included. A superuser (`postgres`) is not
+  held by it: during a restore use `postgres` only for the commands of this page.
+
 ### Database corruption (server alive)
 1. **Contain:**
    - **Which listener?** `systemctl cat hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`. This procedure is written
@@ -449,6 +483,16 @@ If a proof fails, leave the key out and the worker stopped.
      `for u in hyperchat[-prod]-api.socket hyperchat[-prod]-api.service; do install -d -m 755 /etc/systemd/system/$u.d && printf '[Unit]\nAssertPathExists=/nonexistent/database-restore\n' > /etc/systemd/system/$u.d/restore-lock.conf; done; systemctl daemon-reload`
      (Not `systemctl mask`: it fails for units whose files are in `/etc/systemd/system`, as ours are.) Only step 6 takes
      it off. If the restore is given up and the old database stays in use, take it off in the same way.
+   - **Close the old database [APPROVAL]:** the services can then no longer open it, however they are started. `<old database>`
+     is `HYPERCHAT_DB_NAME` in the environment's `api.env`. First write down its limit, then close it:
+     `sudo -u postgres psql -X -p <cluster port> -d postgres -Atc "SELECT oid, datname, datconnlimit FROM pg_database WHERE datname = '<old database>'"`,
+     then `sudo -u postgres psql -X -p <cluster port> -d postgres -c 'ALTER DATABASE "<old database>" CONNECTION LIMIT 0'`.
+     The first command again must now show `0`. Connections that were already open stay open, so nobody may be connected any more; this prints no line:
+     `sudo -u postgres psql -X -p <cluster port> -d postgres -Atc "SELECT pid, usename, backend_start FROM pg_stat_activity WHERE datname = '<old database>' AND usename LIKE 'hyperchat%'"`.
+     If it prints one, a service is still running: find and stop it, do not go on. Close every other database of the environment too
+     ("Which databases belong to the environment", above).
+     **If the restore is given up** and the old database stays in use: put the limit that was written down back
+     (`CONNECTION LIMIT -1` if it was `-1`), close the restored database or delete it, and only then start the services as in step 6.
    - **Proof that the API is down:** run it now, again just before the restore (step 3), and again just before and just
      after the sessions step (step 5). All five must hold:
      - `systemctl is-active hyperchat[-prod]-api.socket hyperchat[-prod]-api.service` prints `inactive` (or `failed`) for both;
@@ -476,13 +520,16 @@ If a proof fails, leave the key out and the worker stopped.
    - If it is not valid, use the next one.
 3. **Restore [APPROVAL]:**
    - Into a **new** database on the environment's cluster, using that cluster's tools: `pg_restore --exit-on-error --single-transaction`, roles from `deploy/postgres/roles.sql`.
+     Create it with `deploy/postgres/setup_cluster.sh <version> <cluster> <cluster port> <restored database>`: it sets the
+     owner and lets only the service roles connect. The set does not hold these rights. A restore that failed leaves a
+     database that counts as open: close or delete it **[APPROVAL]** before the next attempt.
    - **Write down the oid of the restored and of the old database:**
      `sudo -u postgres psql -p <cluster port> -Atc "SELECT oid, datname FROM pg_database ORDER BY datname"`. Both have the same
      tables, and renaming swaps their names, but an oid never changes: it is how the later steps prove which one they used.
    - **Do not switch to it yet:** `HYPERCHAT_DB_NAME` and the databases' names stay as they are until step 5 says so. An API
-     started by mistake then reaches the old database, not the restored sessions.
-   - **That is not harmless either:** such an API takes sign-ins, donations and provider notifications into the old, damaged
-     database, the providers count them as delivered, and the switch discards them. If a proof shows that it ran: stop it,
+     started by mistake then asks for the old database, which is closed, not for the restored sessions.
+   - **That is not harmless either:** if the old database was open to it, such an API took sign-ins, donations and provider
+     notifications into the old, damaged database, the providers count them as delivered, and the switch discards them. If a proof shows that it ran: stop it,
      write down from when to when, and keep the old database until all of this is done:
      - list the payments, refunds and disputes of that time from Razorpay's and Stripe's own records, and the identity checks
        from Didit's. For a donation that is also in the restored database, follow `docs/payments-api.md` (sections 6 and
@@ -499,8 +546,10 @@ If a proof fails, leave the key out and the worker stopped.
      prove it:
      `sudo -u postgres <release>/venv/bin/python -B -m app.backup.sessions --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (both counts under `"still_open"` are
-     0). Exit 2 is a refusal, never a pass. It also refuses without `public.agency_sessions`: add `--set-before-0063` only if
-     the set's manifest names a migration older than 0063. Ending `public.sessions` alone is not enough: agency owners
+     0). Exit 2 is a refusal, never a pass: nothing was changed, and the message names what is in the way. It refuses a database
+     that is closed or does not belong to the environment, and it refuses while another database of the environment is open or
+     in use ("Which databases belong to the environment", above). It also refuses without `public.agency_sessions`: add `--set-before-0063` only if
+     the set's manifest names a migration older than 0063 (from 0063 on the step refuses the flag). Ending `public.sessions` alone is not enough: agency owners
      sign in through `public.agency_sessions`.
      **Which database was it?** Exit 0 on another database proves nothing, and `--confirm-database` only repeats `--dsn`.
      The output's `"database"` must show the oid written down for the restored database, and the set's migration.
@@ -514,11 +563,17 @@ If a proof fails, leave the key out and the worker stopped.
      2026-12-16: a restore never reactivates a revoked link):
      `sudo -u postgres <release>/venv/bin/python -B -m app.backup.obs_links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (`"still_usable": 0`); run it again
-     with `--check-only` just before the API starts. This step names no database in its answer: both times give it exactly the same `--dsn`
-     as the sessions step or check just before it, whose oid was the right one. Creators then make new links. From 0121 on its answer also says
+     with `--check-only` just before the API starts. It refuses as the sessions step does, and both times
+     its `"database"` must show the same oid as the sessions step or check just before it. Creators then make new links. From 0121 on its answer also says
      `"reveal_verified": true`: until the step has recorded that, the API shows no OBS link (Q-126 R3).
-   - **Switch to the restored database [APPROVAL]**, only now that both steps have exited 0 on it: set `HYPERCHAT_DB_NAME`,
-     or rename the databases after stopping every connection.
+   - **Switch to the restored database [APPROVAL]**, only now that both steps have exited 0 on it, by renaming, never by
+     another `HYPERCHAT_DB_NAME`: the nightly backup accepts only the environment's own database name, and every service's
+     environment file names it. With nobody connected to either:
+     `sudo -u postgres psql -X -p <cluster port> -d postgres -v ON_ERROR_STOP=1 -c 'ALTER DATABASE "<old database>" RENAME TO "<old database>_before_restore"' -c 'ALTER DATABASE "<restored database>" RENAME TO "<old database>"'`.
+     Then the query of "Which databases belong to the environment" must show the restored oid under the environment's name and
+     open, and the old oid under the new name and closed. If only the first rename was done, no service can start: run the second one alone.
+     **Back again:** rename both the other way round, close the restored one and put the old limit back, all before step 6.
+     The old database stays closed until the owner lets it be deleted; its closing moves with the rename.
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
    - **Transcription [APPROVAL]:** "Transcription after a restore", above.
 6. **Start the services [APPROVAL]**, only after the sessions step **and** the OBS links step have exited 0, both
@@ -528,7 +583,8 @@ If a proof fails, leave the key out and the worker stopped.
    then the API with
    `systemctl enable --now hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`, then
    `systemctl enable --now hyperchat[-prod]-worker.service` (where it was enabled before), then cleanup. **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run: a restored database may not name files that exist in the bucket, and media has no backup. Clear it only after the data is checked.
-7. **Check:** `/health`, `check_isolation.sh`, the KYC admin view `witness.problem`, a test donation path (DEV first).
+7. **Check:** `/health`, `check_isolation.sh` (it looks at the right to connect, not at the closing: its line about the kept
+   old database is expected until that is deleted, any other line is not), the KYC admin view `witness.problem`, a test donation path (DEV first).
 
 ### VPS failure / restoration to a new VPS
 1. **Provision [APPROVAL]:**
@@ -573,8 +629,10 @@ If a proof fails, leave the key out and the worker stopped.
      prove it:
      `sudo -u postgres <release>/venv/bin/python -B -m app.backup.sessions --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (both counts under `"still_open"` are
-     0). Exit 2 is a refusal, never a pass. It also refuses without `public.agency_sessions`: add `--set-before-0063` only if
-     the set's manifest names a migration older than 0063. Ending `public.sessions` alone is not enough: agency owners
+     0). Exit 2 is a refusal, never a pass: nothing was changed, and the message names what is in the way. It refuses a database
+     that is closed or does not belong to the environment, and it refuses while another database of the environment is open or
+     in use ("Which databases belong to the environment", above). It also refuses without `public.agency_sessions`: add `--set-before-0063` only if
+     the set's manifest names a migration older than 0063 (from 0063 on the step refuses the flag). Ending `public.sessions` alone is not enough: agency owners
      sign in through `public.agency_sessions`.
      **Which database was it?** Exit 0 on another database proves nothing, and `--confirm-database` only repeats `--dsn`.
      The output's `"database"` must show the oid written down for the restored database, and the set's migration.
@@ -588,8 +646,8 @@ If a proof fails, leave the key out and the worker stopped.
      2026-12-16: a restore never reactivates a revoked link):
      `sudo -u postgres <release>/venv/bin/python -B -m app.backup.obs_links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (`"still_usable": 0`); run it again
-     with `--check-only` just before the API starts. This step names no database in its answer: both times give it exactly the same `--dsn`
-     as the sessions step or check just before it, whose oid was the right one. Creators then make new links. From 0121 on its answer also says
+     with `--check-only` just before the API starts. It refuses as the sessions step does, and both times
+     its `"database"` must show the same oid as the sessions step or check just before it. Creators then make new links. From 0121 on its answer also says
      `"reveal_verified": true`: until the step has recorded that, the API shows no OBS link (Q-126 R3).
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
    - **Transcription [APPROVAL]:** "Transcription after a restore", above. Leave `HYPERCHAT_SARVAM_API_KEY` out of the new `api.env` until its last step.

@@ -6,12 +6,13 @@
 A backup holds the sessions as they were then: one ended since (sign-out, password reset, an admin's revocation) would
 work again. Both kinds are ended: creators' and administrators' (sessions) and agency owners' (agency_sessions, 0063).
 Run it as the schema owner or postgres BEFORE any service starts. --check-only changes nothing. Output: one JSON object
-with counts, and "database": the name, the oid and the newest migration of the database it really worked on. The old
-and the restored database both have sessions, and a rename swaps their names but never their oids, so the runbook
-compares the oid. Exit 0: no session is open; 1: some still are (the restore is not finished); 2: refused, nothing
-changed (another database name, no connection, no public.sessions: an empty database, a failed restore or another
-cluster proves nothing; or no public.agency_sessions without --set-before-0063, which says that the set is older than
-that table).
+with counts, "database": the name, the oid and the newest migration of the database it really worked on, and
+"other_databases": every other database of the server and whether it belongs to the environment. The old and the restored
+database both have sessions, and a rename swaps their names but never their oids, so the runbook compares the oid.
+Exit 0: no session is open; 1: some still are (the restore is not finished); 2: refused, nothing changed (another
+database name, no connection, a database that is not the only open one of the environment (app.backup.databases), no
+public.sessions: an empty database, a failed restore or another cluster proves nothing; or no public.agency_sessions
+without --set-before-0063, which says that the set is older than that table and is refused from that migration on).
 """
 
 import argparse
@@ -20,20 +21,13 @@ import sys
 
 import psycopg
 
+from app.backup.databases import WrongDatabase, identity, require_only_open
+
 TABLES = ("sessions", "agency_sessions")
 
 
 class NotRestored(Exception):
     """A sessions table is missing: this is not the restored HyperChat database, or not all of it."""
-
-
-def identity(conn: psycopg.Connection) -> dict:
-    """Which database this is: a rename changes the name, never the oid."""
-    name, oid, versioned = conn.execute(
-        "SELECT datname, oid::bigint, to_regclass('public.alembic_version') IS NOT NULL "
-        "FROM pg_database WHERE datname = current_database()").fetchone()
-    row = conn.execute("SELECT version_num FROM public.alembic_version").fetchone() if versioned else None
-    return {"name": name, "oid": oid, "migration": row[0] if row else None}
 
 
 def run(conn: psycopg.Connection, *, check_only: bool, before_0063: bool = False) -> dict:
@@ -43,6 +37,9 @@ def run(conn: psycopg.Connection, *, check_only: bool, before_0063: bool = False
     tables = [t for t in TABLES if conn.execute("SELECT to_regclass(%s)", (f"public.{t}",)).fetchone()[0]]
     if "sessions" not in tables:
         raise NotRestored("no table public.sessions (empty, the restore failed, or another cluster)")
+    if before_0063 and not "" < (migration := identity(conn)["migration"] or "") < "0063":
+        raise NotRestored(f"{'migration ' + migration if migration else 'no migration number'}: "
+                          "--set-before-0063 does not apply to it")
     if len(tables) < len(TABLES) and not before_0063:
         raise NotRestored("no table public.agency_sessions; only a set from before migration 0063 has none "
                           "(then add --set-before-0063)")
@@ -68,10 +65,14 @@ def main(argv: list[str] | None = None) -> int:
             if conn.info.dbname != args.confirm_database:
                 print("refused: --confirm-database is not the connected database", file=sys.stderr)
                 return 2
-            result = {"database": identity(conn),
+            others = require_only_open(conn)
+            result = {"database": identity(conn), "other_databases": others,
                       **run(conn, check_only=args.check_only, before_0063=args.set_before_0063)}
     except NotRestored as exc:
         print(f"refused: this database has {exc}", file=sys.stderr)
+        return 2
+    except WrongDatabase as exc:
+        print(f"refused: {exc}", file=sys.stderr)
         return 2
     except psycopg.OperationalError as exc:
         print(f"refused: {type(exc).__name__}", file=sys.stderr)

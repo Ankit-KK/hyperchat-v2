@@ -506,12 +506,34 @@ def test_the_restore_runbooks_prove_which_database_the_sessions_step_used():
                        "`--set-before-0063` only if"):
             assert needed in step, needed
         links = runbook.split("**OBS links [APPROVAL]:**", 1)[1].split("**Authority [APPROVAL]:**", 1)[0]
-        assert "names no database in its answer" in links and "exactly the same `--dsn`" in links
+        assert '`"database"` must show the same oid as the sessions step' in links and "refuses as the sessions step" in links
+        for needed in ("nothing was changed", "is closed or does not belong to the environment", "from 0063 on"):
+            assert needed in step, needed
     start = corruption.split("6. **Start the services [APPROVAL]**", 1)[1]
     assert "with the name and port in `api.env`" in start and "shows the restored database's oid" in start
     damaged = corruption.split("**That is not harmless either:**", 1)[1].split("4. **Witness:**", 1)[0]
     for needed in ("Razorpay's and Stripe's own records", "Didit's", "`unknown_order`", "keep the old database"):
         assert needed in damaged, needed
+
+
+def test_the_runbook_closes_the_other_databases_and_switches_by_renaming():
+    from app.backup.databases import LISTING
+    text = (REPO / "docs/backup-recovery.md").read_text(encoding="utf-8")
+    which = text.split("### Which databases belong to the environment", 1)[1].split("### Database corruption", 1)[0]
+    assert f"```sql\n{LISTING};\n```" in which  # the operator's query is the one the steps use
+    for needed in ("Stop and ask the\n  owner", "FROM PUBLIC", "`hyperchat_migrator` included", "no option to leave"):
+        assert needed in which, needed
+    corruption = text.split("### Database corruption", 1)[1].split("### VPS failure", 1)[0]
+    close = "ALTER DATABASE \"<old database>\" CONNECTION LIMIT 0"
+    order = ("**Lock both units", "SELECT oid, datname, datconnlimit", close, "usename LIKE 'hyperchat%'",
+             "**Proof that the API is down:**", "setup_cluster.sh <version>", "-m app.backup.sessions --dsn",
+             "-m app.backup.obs_links --dsn", "RENAME TO \"<old database>_before_restore\"",
+             "\"<restored database>\" RENAME TO \"<old database>\"", "**Back again:**", "6. **Start the services")
+    at = [corruption.index(step) for step in order]
+    assert at == sorted(at) and corruption.count(close) == 1
+    assert "put the limit that was written down back" in corruption and "set `HYPERCHAT_DB_NAME`" not in text
+    backup = (REPO / "deploy/backup/hyperchat-pgbackup.sh").read_text(encoding="utf-8")
+    assert '"$DB" == hyperchat &&' in backup and '"$DB" == hyperchat_dev &&' in backup  # why a rename, no other name
 
 
 def test_authority_blockers_name_the_reapply_step_and_an_unconfirmed_or_behind_stepup_state():
