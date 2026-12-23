@@ -32,7 +32,36 @@ role (0088's list, `hyperchat_ledger_poster` included) and PUBLIC. All fourteen 
 ## How a line is matched
 By `(provider, provider_payment_id)` against the ledger's `gross_recognized` entry (Razorpay `pay_...`, Stripe the
 PaymentIntent `pi_...`). A payment line is compared **only when the provider says it is settled** (Razorpay: settled and not
-on hold) **or available** (Stripe); anything else, **including unknown**, is `pending` and nothing is compared.
+on hold) **or available** (Stripe); anything else, **including unknown** (since 0122 an unknown hold too), is `pending` and
+nothing is compared.
+
+**Who may read** (0122, owner 2026-12-23). The import preview, like the administrators' ledger summary, entry list and fee
+read (0129), asks `admin_session_present(actor)`: this active administrator has a session that is live at that moment. The reads are STABLE and
+the check is VOLATILE on purpose, so a statement or a cursor that began earlier is not answered from before the session
+ended. The function is for reads only and holds nothing; a write needs the check that a later migration (0135) adds. No runtime role
+may run it. **This is not complete protection against stale authorization:**
+- a session that ends after the check, while the read is still computing, does not stop that read;
+- a read that passed its check can still hand out its answer afterwards, in the same statement or cursor: PostgreSQL may
+  compute a read once and reuse it for later rows. That is nothing the caller could not have fetched at once; a read that is
+  computed again is checked again;
+- a change committed while the check's own small query runs is not seen.
+
+**Its settlement must be confirmed too** (0122, owner Q-115: "If settlement evidence is missing, incomplete or inconsistent,
+the affected donation remains unsettled."). `ledger_settlement_confirmed(settlement)` is true only when:
+- the provider's newest status for it is `processed` (Razorpay) or `paid` (Stripe);
+- the sync's newest stored read of it covers every stored line. **An imported file alone confirms nothing**, and a line only
+  a file names stops its whole settlement from counting;
+- no stored discrepancy contradicts the lines: `total_mismatch` at their current sum, `currency_mismatch`, `line_conflict`.
+
+Every line of any other settlement is `pending`, in the import, the preview and the rematch. **Known limits:**
+- A reported contradiction stays until the lines change. If the provider later agrees with unchanged lines, or after a
+  `line_conflict`, the settlement stays blocked: there is no way to clear it yet. It is closed, never open.
+- A line a file added first stays unconfirmed even when the provider later reports the same line, unless that read also
+  changes something else: a read that changes nothing is not stored (0099's `already_applied`).
+- A later read the sync refuses whole (`bad_row`, `unknown_type`) is reported, but does not stop the settlement as it was
+  stored before from counting.
+- A contradiction found by a read that stores nothing new is not followed by a rematch, so the stored class keeps its old
+  value until the next one. The readers that decide money (0098, 0122) ask the rule at every read, not the class.
 
 | Class | Meaning |
 |---|---|
@@ -49,7 +78,8 @@ settlement line at all, and the donations still in `ledger_fx_unsettled` with no
 
 **Evidence is not an adjustment.** The settlement FX adjustment (`fx_settlement_adjustment`, signed INR) is ledger item 6;
 its `source_version` will be the positive `ledger_settlements.id` (0083's CHECK and 0067's unique key already expect that).
-Until it is posted, a Stripe donation stays in `ledger_fx_unsettled` and its payout stays blocked.
+Until it is posted, a Stripe donation stays in `ledger_fx_unsettled`. The payout of any foreign donation, and of any Stripe donation, stays blocked until
+its shares are final (0122, `docs/payments-api.md`).
 
 ## The bank receipt and the reconciliation
 A receipt is entered **by the owner, with psql**, from the bank statement. There is **no app route and no step-up action** for
@@ -104,7 +134,7 @@ when charge and settlement currencies differ is not stated. It is frozen against
 any non-draft use**; until then a result is evidence for review, not for any decision.
 - Razorpay (`razorpay-recon-1`): required `entity_id`, `type` (`payment`, `refund`, `adjustment`, `transfer`), `settlement_id`,
   `currency`, `credit`, `debit`, `amount`; optional `fee`, `tax`, `settlement_utr`, `payment_id`, `settled_at`, `created_at`,
-  `settled`, `on_hold`. Per the documented sample, `credit` is **net** of fee and tax (97100 = 100000 - 2900) and `debit` gross
+  `settled`, `on_hold` (a file without the `on_hold` column leaves the hold unknown, so all its lines are `pending`, 0122). Per the documented sample, `credit` is **net** of fee and tax (97100 = 100000 - 2900) and `debit` gross
   of them, so for payments and refunds **gross is `amount`** and the file is refused if `credit` is not `amount - fee - tax`
   (payment) or `debit` not `amount + fee + tax` (refund). Transfers and adjustments are never compared: their signed
   credit/debit is the net and the gross is derived (the sample's own figures for them do not add up). `settled` is the column
@@ -133,10 +163,15 @@ A restore drops the batches imported and the receipts entered after its point. T
 2. **Receipts** are the owner's own entries and have **no file**: re-enter each from the bank statement (a receipt's bank
    reference is unique, so a repeat is refused rather than doubled), with the psql call above. The bank statements are the
    record (the database login that entered each receipt is in `entered_by`).
+   An imported file alone no longer counts (0122): the settlement sync must have read those settlements again before their
+   lines are compared.
 3. As the owner run `SELECT public.ledger_settlement_rematch(NULL, NULL);` and
    `SELECT public.ledger_settlement_reconcile('razorpay', NULL);` (and `'stripe'`) to re-evaluate everything.
+4. As the owner run `SELECT public.ledger_fx_settle_pending(1000);`, then
+   `SELECT public.ledger_fx_shares_settle_pending(1000);`, each until it settles nothing more (0098, 0122).
+   The second also records what each refund really cost, once its own line is settled.
 
-Until then those payments read as unsettled and every payout stays blocked (L-FX-1): fail closed.
+Until then those payments read as unsettled and those donations are withheld from payouts (L-FX-1): fail closed.
 
 ## Checker
 `python -m app.ledger.check` (version L1.4) adds **L8**: every match that names a ledger entry names the real

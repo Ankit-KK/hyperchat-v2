@@ -60,13 +60,13 @@ def _tx(tid, payment, amount="99.99", net="88.99", creator="c1", currency="INR",
 
 
 def _v2(payment, gross=9999, creator=None, slug="alpha", currency="INR", gross_inr=None, creator_inr=None,
-        account="primary", fee_bp=1100, rate=None, rate_id=None, reversed=0, withheld=()):
+        account="primary", fee_bp=1100, rate=None, rate_id=None, reversed=0, withheld=(), final=False):
     creator = creator_share(gross, fee_bp, 0) if creator is None else creator
     return {"payment": payment, "donation": f"d-{payment}", "account": account, "currency": currency, "slug": slug,
             "streamers": 1, "gross": gross, "gross_inr": gross if gross_inr is None else gross_inr,
             "creator": creator, "creator_inr": creator if creator_inr is None else creator_inr,
             "reversed": reversed, "withheld": list(withheld), "rate": rate, "rate_id": rate_id, "fee_bp": fee_bp,
-            "tds_bp": 0}
+            "final": final, "tds_bp": 0}
 
 
 def _only(report, creator="alpha"):
@@ -130,6 +130,16 @@ def test_a_foreign_difference_that_reconciles_on_both_rates_is_an_explained_diff
                          "delta_inr": {"gross_inr": 512, "creator_inr": 456}}
     assert row["v1"]["creator"] == row["v2"]["creator"] == 890  # the payment currency is compared exactly
     assert report["ok"] and report["blocked"] == [] and report["counts"] == {**ZERO, "explained_difference": 1}
+
+
+def test_a_final_exchange_rate_is_named_as_such_and_still_has_to_reproduce_the_figures():
+    """0122: the INR figures follow the evidenced rate; 835.00 at 83.5 with the OD-L1 rule (743.15)."""
+    final = {"gross_inr": 83500, "creator_inr": 74315, "rate": Decimal("83.50000000"), "rate_id": None, "final": True}
+    (row,) = _only(_compare(_export(_usd()), [_usd_v2(**final)], ACCOUNTS))["donations"]
+    assert row["class"] == "explained_difference"
+    assert (row["fx"]["v2_rate"], row["fx"]["v2_basis"]) == ("83.50000000", "evidenced settlement rate (0122)")
+    (row,) = _only(_compare(_export(_usd()), [_usd_v2(**{**final, "creator_inr": 74326})], ACCOUNTS))["donations"]
+    assert row["class"] != "explained_difference"
 
 
 def test_v1s_double_rounding_at_the_same_rate_is_explained_too():
