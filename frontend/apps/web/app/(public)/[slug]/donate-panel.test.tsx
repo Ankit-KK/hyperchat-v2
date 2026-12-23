@@ -156,9 +156,6 @@ describe("the form", () => {
         amount: "100.50",
         currency: "INR",
         message: "hi",
-        voice_message_url: null,
-        media_url: null,
-        hypersound_url: null,
         ai_kind: null,
         ai_prompt: null,
         gateway: "razorpay",
@@ -483,10 +480,18 @@ describe("the token store", () => {
   });
 });
 
+/** An identifier together with an address is refused by the API, so no address field may be there at all. */
+function expectNoAddress(body: Record<string, unknown>) {
+  for (const field of ["voice_message_url", "media_url", "hypersound_url"]) {
+    expect(body).not.toHaveProperty(field);
+  }
+}
+
 describe("sounds", () => {
   const BASE = "https://acct.r2.cloudflarestorage.com/media";
   const lib = (name: string) => ({
     id: name,
+    sound_id: `id-${name}`,
     display_name: name,
     audio_url: `${BASE}/hypersounds/${name}.mp3`,
     thumb_url: null,
@@ -522,13 +527,16 @@ describe("sounds", () => {
   });
 
   it("sells only library sounds, never the creator's own board audio, and sends no message with one", async () => {
-    answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("airhorn")] });
+    answers.hypersounds = () => fail(503, "Service unavailable"); // not needed: the board says what is sold
     answers.soundboard = () =>
       ok({
         sounds: [
-          { ...lib("airhorn"), display_name: "Horn!" },
+          { ...lib("airhorn"), display_name: "Horn!", buyable: true },
+          { ...lib("gone"), buyable: false },
           {
             id: "own",
+            sound_id: "id-own",
+            buyable: false,
             display_name: "My laugh",
             audio_url: `${BASE}/soundboards/tsukii/own.mp3`,
             thumb_url: null,
@@ -539,7 +547,7 @@ describe("sounds", () => {
     fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
     expect(await screen.findByRole("radio", { name: "Horn!" })).toBeTruthy();
     expect(screen.queryByText("My laugh")).toBeNull();
-    expect(screen.queryByText("boom")).toBeNull(); // not on this creator's board
+    expect(screen.queryByText("gone")).toBeNull();
     expect(screen.queryByLabelText("Message (optional)")).toBeNull();
     expect(screen.getByText(/Minimum ₹75/)).toBeTruthy();
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
@@ -548,11 +556,12 @@ describe("sounds", () => {
     send();
     await vi.waitFor(() => expect(names()).toContain("checkout"));
     expect(body()).toMatchObject({
-      hypersound_url: `${BASE}/hypersounds/airhorn.mp3`,
+      sound_id: "id-airhorn",
       message: null,
       ai_kind: null,
       ai_prompt: null,
     });
+    expectNoAddress(body());
   });
 
   it("shows the board's error instead of guessing the list when the board is on but cannot be read", async () => {
@@ -657,8 +666,8 @@ describe("sounds", () => {
     it("of two quick clicks, only the later sound plays, whatever order the answers come in", async () => {
       const first = deferred();
       answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("horn")] });
-      answers.preview = (_slug, url) =>
-        (String(url).includes("boom")
+      answers.preview = (_slug, id) =>
+        (id === "id-boom"
           ? first.promise
           : ok({ url: "https://signed.example/horn", expires_in: 60 })) as unknown as Result;
       await open();
@@ -684,6 +693,24 @@ describe("sounds", () => {
     expect(names()).not.toContain("checkout");
   });
 
+  it("drops a sound the API no longer sells, reads the list again and never picks another", async () => {
+    answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("horn")] });
+    answers.checkout = () => fail(400, "Invalid HyperSound");
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "boom" }));
+    answers.hypersounds = () => ok({ sounds: [lib("horn")] });
+    send();
+    expect(await screen.findByText(/no longer available\. Please choose a sound again/)).toBeTruthy();
+    const horn = (await screen.findByRole("radio", { name: "horn" })) as HTMLInputElement;
+    expect(horn.checked).toBe(false);
+    expect(screen.queryByRole("radio", { name: "boom" })).toBeNull();
+    expect(calls.filter((c) => c.name === "hypersounds").map((c) => c.args)).toEqual([[false], [true]]);
+    send();
+    expect(await screen.findByText("Choose a sound.")).toBeTruthy();
+    expect(names().filter((n) => n === "checkout")).toHaveLength(1);
+  });
+
   it("plays a preview from the URL the API signs, asked only on click", async () => {
     const played: string[] = [];
     vi.stubGlobal(
@@ -707,7 +734,7 @@ describe("sounds", () => {
     await act(async () => {
       fireEvent.click(play);
     });
-    expect(calls.find((c) => c.name === "preview")!.args).toEqual(["tsukii", `${BASE}/hypersounds/boom.mp3`]);
+    expect(calls.find((c) => c.name === "preview")!.args).toEqual(["tsukii", "id-boom"]);
     expect(played).toEqual(["https://signed.example/boom?sig=1"]);
     expect(screen.getByRole("button", { name: "Stop boom" })).toBeTruthy();
   });
@@ -725,8 +752,9 @@ describe("sounds", () => {
       ai_kind: "sfx",
       ai_prompt: "thunder over a stadium",
       message: null,
-      hypersound_url: null,
     });
+    expectNoAddress(body());
+    expect(body()).not.toHaveProperty("sound_id"); // an older API refuses a field it does not know, even null
   });
 });
 
@@ -791,8 +819,8 @@ describe("uploads", () => {
   const png = (bytes = 10) => new File([new Uint8Array(bytes)], "a.png", { type: "image/png" });
   const body = () => calls.find((c) => c.name === "checkout")!.args[1] as Record<string, unknown>;
 
-  it("uploads the picture with a fresh grant, then sends its URL and no message", async () => {
-    answers.upload = () => ok({ media_url: MEDIA_URL, media_type: "image" }, 201);
+  it("uploads the picture with a fresh grant, then sends its identifier and no message", async () => {
+    answers.upload = () => ok({ upload_id: "up-media", media_url: MEDIA_URL, media_type: "image" }, 201);
     await open();
     fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
     expect(screen.getByText(/up to 1 MB/)).toBeTruthy();
@@ -812,7 +840,9 @@ describe("uploads", () => {
       file,
       "image/png",
     ]);
-    expect(body()).toMatchObject({ media_url: MEDIA_URL, voice_message_url: null, message: null });
+    expect(body()).toMatchObject({ media_upload_id: "up-media", message: null });
+    expect(body()).not.toHaveProperty("voice_upload_id");
+    expectNoAddress(body());
   });
 
   it("refuses a picture of the wrong type or over the creator's limit before any upload", async () => {
@@ -841,7 +871,7 @@ describe("uploads", () => {
 
   it("does not upload the same picture again when a refused checkout is sent again", async () => {
     let n = 0;
-    answers.upload = () => ok({ media_url: MEDIA_URL, media_type: "image" }, 201);
+    answers.upload = () => ok({ upload_id: "up-media", media_url: MEDIA_URL, media_type: "image" }, 201);
     answers.checkout = () => (++n === 1 ? fail(400, "Media requires minimum INR 100") : ok(rzpOrder, 201));
     answers.status = () => status("pending");
     await open();
@@ -855,8 +885,34 @@ describe("uploads", () => {
     expect(names().filter((x) => x === "uploadGrant")).toHaveLength(1);
   });
 
+  it("uploads the picture again after the API refused its identifier", async () => {
+    let n = 0;
+    answers.upload = () => ok({ upload_id: `up-${++n}`, media_type: "image" }, 201);
+    answers.checkout = () => (n === 1 ? fail(400, "Invalid media") : ok(rzpOrder, 201));
+    answers.status = () => status("pending");
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.change(fileInput(), { target: { files: [png()] } });
+    send();
+    expect(await screen.findByText(/Invalid media/)).toBeTruthy();
+    send();
+    await vi.waitFor(() => expect(names().filter((x) => x === "checkout")).toHaveLength(2));
+    const sent = calls.filter((c) => c.name === "checkout").map((c) => c.args[1]);
+    expect(sent).toMatchObject([{ media_upload_id: "up-1" }, { media_upload_id: "up-2" }]);
+  });
+
+  it("starts no payment when the upload's answer has no identifier, whatever address it has", async () => {
+    answers.upload = () => ok({ media_url: MEDIA_URL, media_type: "image" }, 201);
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.change(fileInput(), { target: { files: [png()] } });
+    send();
+    expect(await screen.findByText("The upload could not be completed. Please try again.")).toBeTruthy();
+    expect(names()).not.toContain("checkout");
+  });
+
   it("records WebM/Opus within the amount's limit, plays it back, then uploads it as audio/webm", async () => {
-    answers.upload = () => ok({ voice_message_url: VOICE_URL }, 201);
+    answers.upload = () => ok({ upload_id: "up-voice", voice_message_url: VOICE_URL }, 201);
     await open();
     fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
     expect(screen.getByText("Up to 30 seconds for this amount.")).toBeTruthy();
@@ -876,7 +932,9 @@ describe("uploads", () => {
     const [, kind, grant, blob, type] = calls.find((c) => c.name === "upload")!.args;
     expect([kind, grant, type]).toEqual(["voice", "grant-voice", "audio/webm;codecs=opus"]);
     expect((blob as Blob).type).toBe("audio/webm");
-    expect(body()).toMatchObject({ voice_message_url: VOICE_URL, media_url: null, message: null });
+    expect(body()).toMatchObject({ voice_upload_id: "up-voice", message: null });
+    expect(body()).not.toHaveProperty("media_upload_id");
+    expectNoAddress(body());
   });
 
   it("stops the recording by itself at the amount's limit", async () => {

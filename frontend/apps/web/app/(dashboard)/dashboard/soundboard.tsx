@@ -364,7 +364,7 @@ function SoundRow({
 
   async function play() {
     setProblem(null);
-    const r = await creatorApi.playSound(creator.id, slot.audio_url);
+    const r = await creatorApi.playSound(creator.id, slot.id);
     if (!r.ok) return setProblem(failure(r)?.text as string);
     audio.current?.pause();
     const player = (audio.current ??= new Audio());
