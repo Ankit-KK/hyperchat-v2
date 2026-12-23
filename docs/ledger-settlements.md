@@ -171,7 +171,7 @@ creator, fee, start and reason. That holds while step-up enforcement is `draft` 
 | Result | Meaning |
 |---|---|
 | `step_up_required` | no grant was consumed in this transaction (none presented, spent or expired) |
-| `not_authorized` | the actor is not an active administrator, or the grant is another administrator's |
+| `not_authorized` | the actor is not an administrator who is signed in (migration 0137), or the grant is another administrator's |
 | `effective_too_far` | the start is more than 366 days (8784 hours) after now; exactly 366 days is allowed |
 | an `insufficient_privilege` error | a grant was consumed, but for another creator, fee, start or reason |
 

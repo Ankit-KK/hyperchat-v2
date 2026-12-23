@@ -46,8 +46,9 @@ Admin review (admin session and CSRF, admin tier):
 
 The database owns the rules: hyperchat_app may insert only an application's own columns and read; the review
 columns, the agency and the append-only review events are written only by the SECURITY DEFINER functions
-`agency_application_approve` and `agency_application_reject` (EXECUTE hyperchat_app only). Both check for an active
-admin and lock the application, so concurrent decisions serialise; approval claims the step-up grant at its own write.
+`agency_application_approve` and `agency_application_reject` (EXECUTE hyperchat_app only). Both, like every other
+function here that takes an administrator's name, check for an administrator who is signed in (migration 0137,
+`docs/admin-audit-log.md`) and lock the application, so concurrent decisions serialise; approval claims the step-up grant at its own write.
 
 ## Agency accounts and the portal (G02)
 

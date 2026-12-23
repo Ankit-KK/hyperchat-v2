@@ -17,7 +17,7 @@ from tests.agency.test_agency_commission_rates_db import admin
 from tests.agency.test_agency_invoicing_db import partner
 from tests.agency.test_agency_payout_countries_db import _forget_countries, country, relocate  # noqa: F401
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
-from tests.integration import DOMAIN, db, fixture_db, make_user, requires_db
+from tests.integration import DOMAIN, db, fixture_db, make_admin, requires_db
 from tests.stepup.test_sec_a_f_db import GRANT
 from tests.stepup.test_stepup_db import CONSUME, approver, grant, verifier  # noqa: F401
 from tests.stepup.test_stepup_enforcement_db import approved, mode, set_enforcement  # noqa: F401
@@ -115,7 +115,7 @@ def test_any_other_detail_agency_or_administrator_is_refused(mode, agencies):  #
     agency, other = agencies
     assert set(OTHER) == set(FIELDS) == set(PAYEE_FIELDS)
     g, spend = approved(mode, "payee-exact", ACTION, f"agency:{agency}", approval(FIELDS, "XP"))
-    actor, someone = spend[1], make_user("payee-someone" + DOMAIN, role="admin")
+    actor, someone = spend[1], make_admin("payee-someone" + DOMAIN)
     changes = [dict(fields={**FIELDS, k: v}) for k, v in OTHER.items()]
     changes += [dict(fields={k: v for k, v in FIELDS.items() if k != "beneficiary_ref"}),
                 dict(evidence={**EVIDENCE, "documents": ["other.pdf"]}), dict(evidence={**EVIDENCE, "added": True}),
@@ -161,7 +161,7 @@ def test_a_revocation_is_approved_for_exactly_its_reason_and_evidence_once(mode,
     _verified(mode, agency, "payee-rev-v1")
     _verified(mode, other, "payee-rev-v2")
     g, spend = approved(mode, "payee-rev", ACTION, f"agency:{agency}", revocation(agency))
-    actor, someone = spend[1], make_user("payee-rev-someone" + DOMAIN, role="admin")
+    actor, someone = spend[1], make_admin("payee-rev-someone" + DOMAIN)
     verified = rows(agency)
     for change in (dict(reason="another reason"), dict(evidence={**EVIDENCE, "documents": ["other.pdf"]}),
                    dict(evidence={"note": "none"}), dict(agency=other)):
@@ -263,7 +263,7 @@ def test_evidence_the_two_would_hash_differently_is_refused(verifier, agencies):
 
 def test_without_a_passkey_draft_records_nothing_even_when_the_caller_commits(verifier, agencies):  # noqa: F811
     set_enforcement("draft")
-    agency, actor = agencies[0], make_user("payee-draft" + DOMAIN, role="admin")
+    agency, actor = agencies[0], make_admin("payee-draft" + DOMAIN)
     with fixture_db() as conn:
         before = conn.execute("SELECT count(*) FROM public.stepup_actor_records").fetchone()[0]
     assert call(None, agency, actor) == "step_up_required" and rows(agency) == []
@@ -282,7 +282,7 @@ def test_without_a_passkey_draft_records_nothing_even_when_the_caller_commits(ve
 
 
 def test_enforced_without_a_passkey_is_refused(verifier, agencies):  # noqa: F811
-    actor = make_user("payee-active" + DOMAIN, role="admin")
+    actor = make_admin("payee-active" + DOMAIN)
     set_enforcement("active")
     try:
         with pytest.raises(REFUSED, match="step-up required"):

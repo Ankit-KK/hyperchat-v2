@@ -2834,6 +2834,15 @@ HEAD_DELTAS = {
     "9026": no_payment_delta("a passkey for rejecting a creator's or an agency's application and for an administrator's "
                              "rename, a creator's name only with its record, and which records a passkey proves "
                              "(SR-A1-2). No PAY-15 payment object, role or grant on one changes"),
+    "9027": _delta(
+        "every function that takes an administrator's name asks for one who is signed in (0137, owner 2026-12-23): 27 "
+        "bodies change by that one question (same signatures, definers and ACLs), three of them pinned here: "
+        "ledger_creator_rate_set (0102's), ledger_settlement_preview (0094's) and ledger_admin_creator_rates (0102's). "
+        "No table, table grant, trigger, role, rate row, ledger entry or rule changes.",
+        pins={"ledger_creator_rate_set": "b369343423155dfd651ee0df9f034b03",  # re-pinned; md5(prosrc) of the rendered bodies
+              "ledger_settlement_preview": "afbb3d800f5fe4bed65b6c7638dbfd40",
+              "ledger_admin_creator_rates": "49a0736cfffa1c9a98cbd337a9ccf1d8"},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

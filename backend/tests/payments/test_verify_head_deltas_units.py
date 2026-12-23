@@ -2624,3 +2624,25 @@ def test_the_decision_passkeys_head_moves_no_payment_expectation():
         FIXTURE_DECISIONS["behaviour_heads"][DECISIONS_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(DECISIONS_HEAD) - 1]))
     assert found(at(DECISIONS_HEAD), DECISIONS_HEAD) == []
+
+
+SESSIONS_HEAD = "9027"  # an administrator's name only while they are signed in
+FIXTURE_SESSIONS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SESSIONS_HEAD}.json"))
+                              .read_text(encoding="utf-8"))
+
+
+def test_the_administrator_sessions_head_re_pins_three_bodies_and_nothing_else():
+    """Head 9027: 27 bodies ask for a signed-in administrator, three of them pinned here; every other expectation is
+    the preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(SESSIONS_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(SESSIONS_HEAD))
+    assert list(FIXTURE_SESSIONS["heads"]) == [SESSIONS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_SESSIONS["heads"][SESSIONS_HEAD]
+    assert snap == FIXTURE_SESSIONS["snapshots"][FIXTURE_SESSIONS["heads"][SESSIONS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, SESSIONS_HEAD) == FIXTURE_SESSIONS["behaviours"][
+        FIXTURE_SESSIONS["behaviour_heads"][SESSIONS_HEAD]]
+    assert {k for k in snap if snap[k] != before[k]} == {"pins"} and set(snap["pins"]) == set(before["pins"])
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"][n]} == {
+        "ledger_creator_rate_set", "ledger_settlement_preview", "ledger_admin_creator_rates"}
+    assert found(at(SESSIONS_HEAD), SESSIONS_HEAD) == []

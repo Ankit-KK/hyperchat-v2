@@ -32,10 +32,13 @@ PRIVATE_COPIES = {
     "0034": 4,  # 0035, and 0071 and 0085 through 0035: the accounting functions
     "0038": 1,  # 9025: the invitation without a passkey, whose administrator must be signed in
     "0040": 3,  # 0045 (once more through 9025): the provider-account functions it changes
+    "0041": 1,  # 9027: the payout hold and refresh functions, whose administrator must be signed in
     "0042": 1,  # 0091: the activation block it extends
     "0050": 3,  # 0052: the exchange-rate writer with its finite-rate check
     "0051": 1,  # 0052's downgrade: the unconfirmed-signup guard as it was
-    "0062": 1,  # 9026: the agency rejection it gives a passkey
+    "0062": 2,  # 9026: the agency rejection it gives a passkey; 9027: the approval's administrator must be signed in
+    "0063": 1,  # 9027: the owner invitation's two functions, the same
+    "0064": 1,  # 9027: the review of a partnership, the same
 }
 UNSHARED = importlib.util.spec_from_file_location  # Python's own, taken before conftest.py's fixture replaces it
 # Python's own report of every module body it executes, whoever loads it and however (it does not know load_once).

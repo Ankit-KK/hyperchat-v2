@@ -13,8 +13,8 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 - **`accounts_since`:** from when the `accounts` area is complete. Earlier account changes are only in the server log,
   except invitations and Google links.
 - **`proof`:** how the named account was established. `passkey`: this administrator's passkey approved exactly this
-  change. `session`: the API said so; that is no proof of who it was. The records of migration 0135
-  (below) need an administrator who is signed in, the agency and most other records only an active one. Empty: not
+  change. `session`: the API said so; that is no proof of who it was. Since migrations 0135 and 0137 (below) it is an
+  administrator who was signed in at that moment; a record from before may name one who was not. Empty: not
   an account, not recorded, or from before migration 0135 with a passkey whose purpose is not certain. It comes from
   `stepup_actor_records` through `admin_record_proof()` (migration 0136, `9026` until its turn), which the API may only
   ask about one record at a time. The admin site shows it beside the account.
@@ -86,7 +86,7 @@ The first three and the last are the ones the test finds. All: owner `hyperchat_
 | `kyc_change_creator_status` | `hyperchat_lifecycle` | creator, change, expected status, administrator, reason, expected payment account | Changes a creator's status, which no API role may do. The name is an administrator who is signed in; activating and reactivating need the passkey once enforcement is active |
 | `onboarding_auto_activate` | `hyperchat_lifecycle` | creator, expected payment account | The automatic activation. It takes no name and records nobody |
 | `onboarding_issue_invite` | `hyperchat_lifecycle` | application, hash of the link, days valid, administrator, automatic or not | An approved application's invitation without a passkey (migration 0038). The name is an administrator who is signed in, or nobody when automatic |
-| `agency_application_reject`, `agency_application_approve` | `hyperchat_app` | application, administrator (and the reason) | The only writers of an agency application's decision. Both need the administrator's passkey, a rejection in draft too (0136). An approval in draft takes any active administrator, signed in or not |
+| `agency_application_reject`, `agency_application_approve` | `hyperchat_app` | application, administrator (and the reason) | The only writers of an agency application's decision. Both need the administrator's passkey, a rejection in draft too (0136). Since 0137 the name is an administrator who is signed in |
 | `agency_affiliation_refused_rejects_application` | nobody (a trigger) | none: the refused partnership's row | Rejects the application of an existing creator who used an agency invitation. It records nobody |
 
 0136 adds three functions with the same owner and search path. Two are triggers nobody may run:
@@ -95,8 +95,30 @@ The first three and the last are the ones the test finds. All: owner `hyperchat_
 
 No runtime role owns a table, may become another role, or may switch a trigger off. The API's Linux account may log in as
 `hyperchat_app`, `hyperchat_worker`, `hyperchat_lifecycle` and `hyperchat_auth` (`deploy/postgres/pg_ident*.conf`), so a
-taken-over API has all four and can also call the functions above: with the name of an administrator who is
-signed in, never of another one (except `agency_application_approve` in draft, see there). It cannot log in as the owner, for migrations or as `hyperchat_stepup`, which makes the passkey grants.
+taken-over API has all four and can also call the functions above, but only with the name of an administrator who is
+signed in. That can be another administrator than the one who asked. It cannot log in as the owner, for migrations or as `hyperchat_stepup`, which makes the passkey grants.
+
+## Only an administrator who is signed in (migration 0137; `9027` until its turn)
+
+**The rule:** the 28 functions of agencies, creator fees, the settlement preview, the ledger pages, creator
+classification and KYC that take an administrator's name refuse one who has no live session. Before, an active account
+was enough, signed in or not.
+
+- **Refused:** never signed in; session expired (idle or absolute) or ended, also ended in the same transaction; account
+  switched off; no administrator any more; unknown id; no name.
+- **The answer** is `not_authorized` (for `agency_owner_invite_withdraw`: `false`). Nothing is written.
+- **Passkeys are unchanged.** Every action that needed one still does. A session never replaces it.
+- **Automatic work is unchanged.** Didit's signed webhook names nobody and needs no session.
+- **Not covered:** `payment_refund_confirm` gets the same check in migration 0134.
+- **Rights are unchanged:** `hyperchat_app` alone may run the 28.
+
+**What stays open. Being signed in is not proof that this person asked.**
+
+- **`ADM-IMPERSONATE-RESIDUAL`:** the database gets a name, not the session of the person asking. A taken-over API can
+  name another administrator who is signed in at that moment. Only a passkey ties an action to a person.
+- **`ADM-SESSION-FORGE`:** `hyperchat_auth` signs people in, so it can create a session. The API's Linux account may log
+  in as it, so a taken-over API can first create the session it needs. The check stops a caller that has
+  `hyperchat_app` only.
 
 **A former or deleted administrator.**
 

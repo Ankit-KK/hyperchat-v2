@@ -14,7 +14,17 @@ from app.cli import connection_factory
 from app.core.config import Settings
 from app.email_delivery import EmailDeliverer
 from app.worker import build_email_deliverer
-from tests.integration import DOMAIN, db, fixture_db, make_streamer, make_user, requires_db, signed_in, update_streamer
+from tests.integration import (
+    DOMAIN,
+    db,
+    fixture_db,
+    make_admin,
+    make_streamer,
+    make_user,
+    requires_db,
+    signed_in,
+    update_streamer,
+)
 from tests.stepup.test_stepup_db import present
 
 pytestmark = requires_db
@@ -85,7 +95,7 @@ def application(name: str = "partner", status: str = "submitted") -> str:
 def decide(aid: str, status: str) -> None:
     with db() as conn, conn.transaction():
         admin = conn.execute("SELECT id::text FROM public.users WHERE email = %s", ("mail-boss" + DOMAIN,)).fetchone()
-        admin = admin[0] if admin else make_user("mail-boss" + DOMAIN, role="admin")
+        admin = admin[0] if admin else make_admin("mail-boss" + DOMAIN)
         if status == "rejected":
             email, name = conn.execute("SELECT contact_email::text, organization_name FROM public.agency_applications "
                                        "WHERE id = %s", (aid,)).fetchone()

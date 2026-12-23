@@ -26,7 +26,7 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
                "0095", "0096", "0097", "0098", "0099", "0100", "0101", "0102",
                "0103", "0104", "0105", "0106", "0107", "0108", "0109", "0110", "0111",
                "0112", "0113", "0114", "0115", "0116", "0117", "0118", "0119", "0120", "0121",
-               "9024", "9025", "9026")  # ledger L1, agency rates, F8 monitor, termination, Stripe reversals A,
+               "9024", "9025", "9026", "9027")  # ledger L1, agency rates, F8 monitor, termination, Stripe reversals A,
                # ledger L2, commission accrual, invoicing, ledger payout shadow (W5), W1 intents and attempts,
                # invoice scan (D2), agency signups wiring (0078), agency password reset (0079),
                # agency suspension and holds (0080), agency margins (0081), PAN identity matching (0082),
@@ -53,7 +53,8 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
                # termination requests (0120),
                # own OBS links shown again (0121),
                # the payee verification's passkey covers what is recorded (9024),
-               # audit records and who may write them (9025), a passkey for rejections and administrators' renames (9026)
+               # audit records and who may write them (9025), a passkey for rejections and administrators' renames (9026),
+               # an administrator's name only while they are signed in (9027)
 # 0018 D6, 0019 D13, 0020-0023 KYC PR1-PR4, 0024 admin auth boundary, 0025-0028 admin step-up (S1-S3, A5),
 # 0029 payment integrity evidence (C1), 0030 donation history guard (D16), 0036 creator pricing limits (PAY-14),
 # 0037 SEC-A step-up anchors + NV-3 applicant address, 0038 onboarding invite guard exception (PDP v1.1),

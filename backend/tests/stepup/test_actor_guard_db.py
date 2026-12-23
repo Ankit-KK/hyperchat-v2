@@ -193,9 +193,22 @@ def test_no_runtime_role_writes_a_record_or_calls_the_guard_and_the_history_is_a
 
 def test_a_grant_of_one_administrator_never_records_another(portal, store, identity, mode):  # noqa: F811
     """For each function: A's grant for exactly this operation, B (also an active administrator) as the recorded name.
-    Refused, nothing written, A's grant unspent; the same call with A's name then succeeds and is recorded as proven."""
-    b = other_admin("actor-b")
+    Refused, nothing written, A's grant unspent; the same call with A's name then succeeds and is recorded as proven.
+    9027: before that, the same call with the name of anyone not signed in is refused, and while passkeys are enforced
+    A's own live session does not replace A's passkey."""
+    from tests.stepup.test_audit_record_rights_db import not_present  # it imports this module
+    b, absent = other_admin("actor-b"), not_present("actor-absent")
     numbers = iter(range(100))
+    with fixture_db() as conn:
+        enforced = conn.execute("SELECT state FROM public.stepup_enforcement").fetchone()[0] == "active"
+
+    def without_passkey(sql, values) -> str:
+        """What the function answers, or why the database refuses; rolled back."""
+        try:
+            with db() as conn, conn.transaction(force_rollback=True):
+                return str(conn.execute(sql, values).fetchone()[0])
+        except REFUSED as refused:
+            return str(refused)
 
     def check(action, target, params, sql, args, table, role="hyperchat_app"):
         g, spend = approved(mode, f"actor-a{next(numbers)}", action, target, params)
@@ -203,6 +216,10 @@ def test_a_grant_of_one_administrator_never_records_another(portal, store, ident
         with pytest.raises(REFUSED, match=NOT_THE_PASSKEY), db(role) as conn, conn.transaction():
             assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
             conn.execute(sql, args(b))
+        if role == "hyperchat_app":  # 9025 covers hyperchat_lifecycle (test_audit_record_rights_db.py)
+            assert {without_passkey(sql, args(who)) for who in absent} == {"not_authorized"}, action
+            if enforced:
+                assert "step" in without_passkey(sql, args(a)), action  # "step-up required", "step_up_required"
         with db(role) as conn, conn.transaction():
             assert conn.execute(CONSUME, spend).fetchone()[0] == "ok", action
             result = conn.execute(sql, args(a)).fetchone()

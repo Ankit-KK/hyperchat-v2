@@ -22,6 +22,7 @@ from app.kyc.service import PAN_ACK_TEXT, PAN_ACK_VERSION, KycRepository, KycSer
 from tests.integration import (
     DOMAIN,
     ORIGIN,
+    acting_admin,
     db,
     fixture_db,
     make_donation,
@@ -751,7 +752,7 @@ def test_a_session_racing_its_uncommitted_early_webhook_applies_it(kyc, env):
 def test_the_runtime_role_cannot_forge_an_approval_or_erase_history(kyc):
     headers, uid = owner(kyc, "kyc-role")
     sid = start(kyc, headers)["session_id"]
-    t = int(time.time())
+    t, asked = int(time.time()), acting_admin().user.id
     with db() as conn:  # hyperchat_app, as the API connects
         for sql, args in (
                 ("UPDATE public.kyc_sessions SET provider_status = 'Approved' WHERE session_id = %s", (sid,)),
@@ -780,11 +781,11 @@ def test_the_runtime_role_cannot_forge_an_approval_or_erase_history(kyc):
                           sign({**forged, "status": "Declined"})):  # a genuine-looking signature of another body
             assert conn.execute("SELECT public.kyc_receive_webhook(%s, %s, %s)",
                                 (text, signature, str(t))).fetchone()[0] == "bad_signature"
-        assert conn.execute("SELECT public.kyc_apply_refresh(%s, 'Approved', '{}'::jsonb, clock_timestamp(), NULL)",
-                            (sid,)).fetchone()[0] == "approval_needs_webhook"
+        assert conn.execute("SELECT public.kyc_apply_refresh(%s, 'Approved', '{}'::jsonb, clock_timestamp(), %s)",
+                            (sid, asked)).fetchone()[0] == "approval_needs_webhook"
         with pytest.raises(psycopg.errors.CheckViolation):  # nor post-date a refresh to outrank later webhooks
             conn.execute("SELECT public.kyc_apply_refresh(%s, 'Declined', '{}'::jsonb, "
-                         "clock_timestamp() + interval '1 hour', NULL)", (sid,))
+                         "clock_timestamp() + interval '1 hour', %s)", (sid, asked))
         for workflow, environment in ((str(uuid.uuid4()), "sandbox"), (WF, "live")):  # a weaker workflow / other env
             assert conn.execute("SELECT public.kyc_create_session(%s, gen_random_uuid(), %s, 1, %s)",
                                 (uid, workflow, environment)).fetchone()[0] == "wrong_configuration"

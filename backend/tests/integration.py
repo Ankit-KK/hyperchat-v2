@@ -736,17 +736,28 @@ def signed_in(client, email: str, **user_kwargs) -> dict:
     return csrf_headers(resp)
 
 
+def live_session(user_id: str) -> str:
+    """A live sign-in of an existing account; its session id."""
+    with fixture_db() as conn:
+        return conn.execute(
+            "INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, absolute_expires_at) "
+            "VALUES (%s, %s, %s, now() + interval '1 hour', now() + interval '1 hour') RETURNING id::text",
+            (user_id, uuid.uuid4().hex * 2, uuid.uuid4().hex * 2)).fetchone()[0]
+
+
+def make_admin(email: str, **user_kwargs) -> str:
+    """An administrator who is signed in (0137: the database takes the name of no other one); the account's id."""
+    user_id = make_user(email, role="admin", **user_kwargs)
+    live_session(user_id)
+    return user_id
+
+
 def acting_admin():
     """An administrator with a live session, as a repository call names them (app.admin.account_history). Without a
     password, so it never counts as an administrator who can sign in."""
     from types import SimpleNamespace
     admin = make_user(f"acting-{uuid.uuid4().hex[:12]}" + DOMAIN, role="admin", password=None)
-    with fixture_db() as conn:
-        session = conn.execute(
-            "INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, absolute_expires_at) "
-            "VALUES (%s, %s, %s, now() + interval '1 hour', now() + interval '1 hour') RETURNING id::text",
-            (admin, uuid.uuid4().hex * 2, uuid.uuid4().hex * 2)).fetchone()[0]
-    return SimpleNamespace(user=SimpleNamespace(id=admin), session=SimpleNamespace(id=session))
+    return SimpleNamespace(user=SimpleNamespace(id=admin), session=SimpleNamespace(id=live_session(admin)))
 
 
 class CaptureSender:

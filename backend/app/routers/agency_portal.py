@@ -251,6 +251,8 @@ async def _withdraw(request: Request, invite_id: str, actor_id: str) -> None:
     try:
         async with request.app.state.db.connection() as conn, conn.cursor() as cur:
             await cur.execute("SELECT public.agency_owner_invite_withdraw(%s, %s)", (invite_id, actor_id))
+            if not (await cur.fetchone())[0]:  # the link stays open until it expires, is replaced or is used
+                security_event("agency_owner_invite_withdraw_failed", level=40, reason="refused", invite_id=invite_id)
     except psycopg.Error as exc:
         security_event("agency_owner_invite_withdraw_failed", level=40, reason=type(exc).__name__,
                        invite_id=invite_id)

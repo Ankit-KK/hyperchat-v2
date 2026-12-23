@@ -193,6 +193,8 @@ async def resolve_affiliation(affiliation_id: str, body: AffiliationDecision, re
             if result not in ("cleared", "refused"):
                 raise _Refused(result)
     except _Refused as refused:
+        if str(refused) == "not_authorized":  # _REFUSALS' sentence is the agency's
+            raise AuthError(403, "Only an administrator who is signed in can decide this", "not_authorized") from None
         raise _refuse(str(refused)) from None
     security_event("agency_affiliation_resolved", level=20, user_id=current.user.id, reason=result,
                    affiliation_id=affiliation_id,

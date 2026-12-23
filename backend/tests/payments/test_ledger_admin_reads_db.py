@@ -14,7 +14,7 @@ from decimal import Decimal
 import psycopg
 import pytest
 
-from tests.integration import DOMAIN, db, fixture_db, make_donation, make_streamer, make_user, new_browser, \
+from tests.integration import DOMAIN, db, fixture_db, make_admin, make_donation, make_streamer, make_user, new_browser, \
     requires_db, signed_in
 from tests.payments.test_accounting_db import _creator as _accounting_creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_ledger_db import _paid_in, _post
@@ -99,8 +99,8 @@ def _fx_record(did: str, sid: str, rate_id: int) -> None:
 def test_every_reader_refuses_a_non_admin_an_inactive_admin_and_an_unknown_actor():
     sid, _ = _seed("lr-refuse", 1)
     creator = make_user("lr-creator" + DOMAIN, role="streamer")
-    inactive = make_user("lr-inactive" + DOMAIN, role="admin", is_active=False)
-    root = make_user("lr-root" + DOMAIN, role="admin")
+    inactive = make_admin("lr-inactive" + DOMAIN, is_active=False)
+    root = make_admin("lr-root" + DOMAIN)
     with db() as conn:
         for actor in (creator, inactive, str(uuid.uuid4()), None):
             for sql, args in ((SUMMARY, (actor, sid)), (ENTRIES, (actor, sid, None, None, None, 50, 0)),
@@ -153,7 +153,7 @@ def test_the_readers_are_stable_definers_with_a_pinned_search_path():
 
 def test_the_limits_the_kind_and_the_dates_are_enforced_inside_the_function():
     sid, _ = _seed("lr-limits", 5)
-    root = make_user("lr-limits-root" + DOMAIN, role="admin")
+    root = make_admin("lr-limits-root" + DOMAIN)
     now = datetime.now(UTC)
     with db() as conn:
         def entries(kind=None, from_=None, to=None, limit=50, offset=0):
@@ -229,7 +229,7 @@ def test_the_routes_serve_an_admin_and_refuse_everyone_else(app):
 # ── R2: the summary's balance is BEFORE payout blocks and exclusions; it says what would still stop a payout ──
 
 def _summary(sid: str) -> dict:
-    root = make_user(f"lr-r2-root-{uuid.uuid4().hex[:8]}{DOMAIN}", role="admin")
+    root = make_admin(f"lr-r2-root-{uuid.uuid4().hex[:8]}{DOMAIN}")
     with db() as conn:
         result, data = conn.execute(SUMMARY, (root, sid)).fetchone()
     assert result == "ok" and data["mode"] == "shadow"
@@ -305,7 +305,7 @@ def test_the_summary_names_the_reason_a_real_close_stores_for_every_creator():
         creator(usd=True, gate=True, block=True): "fx_unreconciled",
         creator("pending", usd=True, gate=True, block=True): "account_unverified",
     }
-    root = make_user(f"lr-par-root-{uuid.uuid4().hex[:8]}{DOMAIN}", role="admin")
+    root = make_admin(f"lr-par-root-{uuid.uuid4().hex[:8]}{DOMAIN}")
     with fixture_db() as conn, conn.transaction(force_rollback=True):
         conn.execute("SELECT public.payment_monitor_heartbeat('stripe', false, 0, 0, 'monitor_error', NULL, NULL)")
         for sid in expected:
@@ -347,7 +347,7 @@ def test_a_zero_difference_settlement_reads_settled_in_both_readers(importer):  
     _fx_record(did, sid, _rate())
 
     def read() -> tuple:
-        root = make_user(f"lr-fx-root-{uuid.uuid4().hex[:8]}{DOMAIN}", role="admin")
+        root = make_admin(f"lr-fx-root-{uuid.uuid4().hex[:8]}{DOMAIN}")
         with db() as conn:
             fx = conn.execute(FX, (root, sid, 50)).fetchone()[1]
         return (_summary(sid)["unsettled_fx"], fx["unsettled_count"], fx["unsettled_inr_paise"],

@@ -10,7 +10,7 @@ import pytest
 
 from tests.agency.test_agency_invitations_db import application, invite, statuses
 from tests.agency.test_agency_portal_db import AGENCY, owner, portal  # noqa: F401 (portal: the fixture)
-from tests.integration import DOMAIN, ORIGIN, db, fixture_db, make_user, requires_db
+from tests.integration import DOMAIN, ORIGIN, db, fixture_db, make_admin, make_user, requires_db
 
 pytestmark = requires_db
 S = "/api/v1/public/signups"
@@ -178,7 +178,7 @@ def test_an_admin_refusing_an_ambiguous_match_rejects_that_application_only(app)
     sid = signup("agstwin" + DOMAIN)[0]
     assert affiliation(sid)[:2] == ("needs_admin_review", "ambiguous")
     assert signup("agstwin" + DOMAIN)[1] == "submitted"
-    make_user("ags-amb-root" + DOMAIN, role="admin")
+    make_admin("ags-amb-root" + DOMAIN)
     with fixture_db() as conn:
         admin_id = conn.execute("SELECT id::text FROM public.users WHERE email = %s",
                                 ("ags-amb-root" + DOMAIN,)).fetchone()[0]
