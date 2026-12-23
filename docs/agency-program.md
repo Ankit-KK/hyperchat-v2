@@ -34,6 +34,16 @@ exists.
   **Unconfirmed addresses** (owner decision Q-59, 2026-12-15): the form may email an address nobody has confirmed yet,
   for these transactional application emails only, never marketing, and only with the limits above: the Origin check, 5
   forms per hour per client address and 3 emails per hour per email address.
+- **Status page** (11.17; no migration). Every one of these emails links to `<HYPERCHAT_AUTH_LINK_URL>/partner-application?token=`.
+  A click there calls `POST /api/v1/public/agency-applications/status` `{"token"}` (no cookies, a donor-tier Origin, 20
+  an hour per client address). It answers `status` (`submitted`, `approved`, `rejected`), the same sentence as the email
+  and `applied_at` / `decided_at` of that one application, as they are now. Never the reason, the organisation, or
+  whether another application exists. The applicant has no account before approval, so the mailbox is the proof.
+  - The token is the application's id and an expiry, signed with `HYPERCHAT_AUTH_SECRET`; it is not stored. It works for
+    30 days from the email's own time; the next email carries a new one. Every token that does not work gets the same
+    400 with one sentence.
+  - One link cannot be revoked by itself. Changing `HYPERCHAT_AUTH_SECRET` ends all of them. It is not a random stored
+    token because a repeat of an email must be the same message (0112), so that token would have to be stored readable.
 
 Admin review (admin session and CSRF, admin tier):
 

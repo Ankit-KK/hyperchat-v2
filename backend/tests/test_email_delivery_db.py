@@ -49,7 +49,8 @@ class Provider:
 
 def deliverer(provider, *, active: bool = True, hash_key: str = "k" * 32) -> EmailDeliverer:
     return EmailDeliverer(connection_factory(Settings()), provider, active=active, hash_key=hash_key,
-                          dashboard_url="https://app.example.invalid", public_url="https://example.invalid")
+                          dashboard_url="https://app.example.invalid", auth_url="https://auth.example.invalid",
+                          public_url="https://example.invalid")
 
 
 def run(provider, **kw) -> list[tuple[str, str]]:

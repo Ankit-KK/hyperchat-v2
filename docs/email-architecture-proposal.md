@@ -199,7 +199,9 @@ DNS changes, Resend account settings, installing keys on DEV or production, real
 
 ## 7. Stored delivery: activation and Partner application emails (migration 0112, owner decision Q-74)
 
-`app.email_delivery`, one loop of the worker. Only these emails are stored; they carry no secret. Invitations, address
+`app.email_delivery`, one loop of the worker. Only these emails are stored. The application
+emails carry a link that shows that application's status for 30 days and nothing else (`docs/agency-program.md`);
+it is computed when sending, never stored. Invitations, address
 confirmations and password resets are sent as before.
 
 **The record.** `email_deliveries` holds the kind, the creator's or application's id, the status shown, the state, the
@@ -218,8 +220,10 @@ happened before it is ever emailed.
 
 **Never twice.** Every try of a delivery uses the same idempotency key and must be the same message (a keyed hash is
 stored, not the message). Resend keeps a key for 24 hours, so an unclear try (timeout, 5xx, a worker that stopped) is
-repeated only for 23 hours after the first one, then the delivery is `unknown`. If the address changed after a try,
-there is no further try. A creator may therefore get no email after a long outage at exactly the wrong moment; never a
+repeated only for 23 hours after the first one, then the delivery is `unknown`. If the address or the text changed
+after a try, there is no further try. **Deploying a release that changes a text** therefore ends each email that was
+tried but not accepted before it as `failed` or `unknown` (`message_changed`): deploy while none has `tries > 0` in
+state `waiting` or `sending`. A creator may therefore get no email after a long outage at exactly the wrong moment; never a
 second one.
 
 **Channel faults** (a wrong key, a refused sending domain, a used-up quota) pause all stored emails; one is tried after

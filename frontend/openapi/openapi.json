@@ -405,6 +405,63 @@
         "title": "AgencyApplicationRequest",
         "type": "object"
       },
+      "AgencyApplicationStatus": {
+        "properties": {
+          "applied_at": {
+            "format": "date-time",
+            "title": "Applied At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "submitted",
+              "approved",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "message",
+          "applied_at",
+          "decided_at"
+        ],
+        "title": "AgencyApplicationStatus",
+        "type": "object"
+      },
+      "AgencyApplicationStatusLink": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "maxLength": 500,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "AgencyApplicationStatusLink",
+        "type": "object"
+      },
       "AgencyClassifyIn": {
         "additionalProperties": false,
         "properties": {
@@ -15888,6 +15945,48 @@
           }
         },
         "summary": "Create Agency Application",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/public/agency-applications/status": {
+      "post": {
+        "description": "The current status of the one application an emailed link names: received, approved or rejected, and the dates.\nNever the reason, the organisation or another application. Every link that does not work gets the same answer.",
+        "operationId": "agency_application_status_api_v1_public_agency_applications_status_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyApplicationStatusLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyApplicationStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agency Application Status",
         "tags": [
           "agency"
         ]

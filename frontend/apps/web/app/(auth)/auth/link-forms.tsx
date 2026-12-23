@@ -193,6 +193,40 @@ export function ConfirmApplication({ token }: { token?: string }) {
   );
 }
 
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "Asia/Kolkata",
+  });
+
+/** Shows the status of the one Partner Program application the emailed link names. Sends no cookie, as above. */
+export function PartnerApplicationStatus({ token }: { token?: string }) {
+  const form = useSubmit(async () => {
+    const result = await browserApi.post(
+      "/api/v1/public/agency-applications/status",
+      { token: token ?? "" },
+      { credentials: "omit" },
+    );
+    if (!result.ok) return failure(result);
+    const { message, applied_at, decided_at } = result.data;
+    return {
+      tone: "info",
+      text: `${message} Applied on ${day(applied_at)}${decided_at ? `, decided on ${day(decided_at)}` : ""}.`,
+    };
+  });
+  if (!token) return <Missing title="Your Partner Program application" />;
+  return (
+    <AuthCard title="Your Partner Program application">
+      <form method="post" onSubmit={form.onSubmit}>
+        <SubmitButton pending={form.pending}>Show the status</SubmitButton>
+      </form>
+      <div aria-live="polite">{form.message}</div>
+    </AuthCard>
+  );
+}
+
 function Missing({ title }: { title: string }) {
   return (
     <AuthCard title={title}>

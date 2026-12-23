@@ -17,7 +17,7 @@ from datetime import UTC
 import psycopg
 from psycopg.rows import dict_row
 
-from app.agency.applications import NOTICES
+from app.agency.applications import NOTICES, status_token
 from app.auth.email import Email, EmailDeliveryError, EmailRecipientNotAllowed, EmailSender, render
 from app.security.crypto import hmac_sha256_hex
 
@@ -26,7 +26,7 @@ BATCH = 10  # emails per pass at most
 POLL_SECONDS = 30.0
 ATTENTION = ("failed", "expired", "unknown")  # what an administrator is told about
 DUE = """
-SELECT d.id::text, d.kind, d.status_shown, d.as_of, CASE WHEN d.kind = 'creator_activated'
+SELECT d.id::text, d.kind, d.subject_id::text, d.status_shown, d.as_of, CASE WHEN d.kind = 'creator_activated'
     THEN (SELECT u.email::text FROM public.streamers s JOIN public.users u ON u.id = s.user_id WHERE s.id = d.subject_id)
     ELSE (SELECT a.contact_email FROM public.agency_applications a WHERE a.id = d.subject_id) END AS address
 FROM public.email_deliveries d WHERE d.state = 'waiting' AND d.next_try_at <= now()
@@ -59,9 +59,10 @@ async def admin_view(connection_factory, *, state: str | None, limit: int, offse
 
 class EmailDeliverer:
     def __init__(self, connection_factory, sender: EmailSender, *, active: bool, hash_key: str, dashboard_url: str,
-                 public_url: str, poll_seconds: float = POLL_SECONDS) -> None:
+                 auth_url: str, public_url: str, poll_seconds: float = POLL_SECONDS) -> None:
         self._conn, self.sender, self.active, self.poll_seconds = connection_factory, sender, active, poll_seconds
         self._hash_key, self.dashboard_url, self.public_url = hash_key, dashboard_url.rstrip("/"), public_url
+        self.auth_url = auth_url
 
     def _message(self, row: dict) -> Email:
         """Only stored facts and the current address: the same row renders the same text on every try."""
@@ -69,7 +70,10 @@ class EmailDeliverer:
         if row["kind"] == "creator_activated":  # the host root is the dashboard
             return render("creator-activated", row["address"], f"{self.dashboard_url}/", idempotency_key=key)
         as_of = row["as_of"].astimezone(UTC).strftime("%d %B %Y, %H:%M:%S UTC")
-        return render("agency-application-status", row["address"], self.public_url, idempotency_key=key,
+        # without a key nothing can be signed: the website, as before 11.17
+        url = (f"{self.auth_url}/partner-application?token="
+               f"{status_token(self._hash_key, row['subject_id'], row['as_of'])}") if self._hash_key else self.public_url
+        return render("agency-application-status", row["address"], url, idempotency_key=key,
                       Status=NOTICES[row["status_shown"]], AsOf=as_of)
 
     def _hash(self, email: Email) -> str | None:

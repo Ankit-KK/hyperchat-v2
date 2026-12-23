@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_
 
 from app.auth.repository import User
 from app.auth.service import AuthError
-from app.auth.tokens import email_throttle_key, sha256_hex
+from app.auth.tokens import email_throttle_key, sha256_hex, sign_payload, verify_payload
 from app.public.signups import EMAIL
 from app.security.audit import security_event
 from app.stepup.grants import Grant, consume
@@ -40,6 +40,8 @@ NOTICES = {
     "rejected": "We reviewed your application to the HyperChat Partner Program and can't accept it. You may apply "
                 "again.",
 }
+STATUS_PURPOSE = "agency-application-status"  # signed into the link: no other signed value opens a status
+STATUS_LINK_SECONDS = 30 * 24 * 3600
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _HTTPS = re.compile(r"^https://[^\s]+\Z")
 _COLS = """a.id::text, a.organization_name, a.organization_type, a.country_code, a.representative_name,
@@ -81,6 +83,12 @@ def text_lines(value: str) -> str:
     if _CONTROL.search(value.replace("\r\n", "\n").replace("\n", "")):
         raise ValueError("must not contain control characters")
     return value
+
+
+def status_token(secret: str, application_id: str, as_of: datetime) -> str:
+    """The emailed proof for one application's status page (11.17), valid 30 days from the email's own time: the same
+    email renders the same link on every try. Signed, not stored, so one link cannot be revoked by itself."""
+    return sign_payload(secret, {"p": STATUS_PURPOSE, "a": application_id}, STATUS_LINK_SECONDS, now=as_of.timestamp())
 
 
 class AgencyApplicationRequest(BaseModel):
@@ -160,6 +168,12 @@ class AgencyApplicationRepository:
         async with self._conn() as conn, conn.cursor() as cur:
             await cur.execute("SELECT public.email_delivery_request_receipt(%s)", (email,))
 
+    async def status(self, application_id: str) -> dict | None:
+        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("SELECT review_status AS status, created_at AS applied_at, reviewed_at AS decided_at "
+                              "FROM public.agency_applications WHERE id = %s", (application_id,))
+            return await cur.fetchone()
+
     async def search(self, status: str | None, limit: int, offset: int) -> tuple[list[dict], int]:
         cond, params = ("a.review_status = %s", [status]) if status else ("true", [])
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -222,6 +236,13 @@ class AgencyApplicationService:
         if result != ok:
             status, message = _REFUSALS[result]
             raise AuthError(status, message, result)
+
+    async def status(self, secret: str, token: str) -> dict | None:
+        """What the holder of an emailed link may see: that application's status and its two dates. None for every link
+        that does not open one, whatever the reason."""
+        link = verify_payload(secret, token)
+        row = await self.repo.status(link["a"]) if link and link.get("p") == STATUS_PURPOSE else None
+        return {**row, "message": NOTICES[row["status"]]} if row else None
 
     async def search(self, *, status: str, limit: int, offset: int) -> dict:
         if status != "all" and status not in STATUSES:
