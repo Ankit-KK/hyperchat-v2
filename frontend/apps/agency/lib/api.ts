@@ -110,6 +110,18 @@ export type Agreement = {
   rate: { current_bp: number | null; schedule: { rate_bp: number; effective_from: string }[] };
   ended_at: string | null;
 };
+/** 0119: the organisation is read only here; the logo is a signed link that works for `expires_in` seconds. */
+export type Profile = {
+  organization: { name: string; country_code: string; status: string };
+  website: string | null;
+  social_links: string[];
+  description: string;
+  contact: { name: string; email: string; phone: string | null };
+  logo: { url: string; width: number; height: number; expires_in: number } | null;
+  updated_at: string;
+};
+export type ProfilePatch = components["schemas"]["ProfilePatch"];
+type ProfileAnswer = { profile: Profile; changed: string[] };
 const pageQuery = (limit: number, offset: number) => ({
   query: { limit: String(limit), offset: String(offset) },
 });
@@ -122,6 +134,18 @@ export const agency = {
   agreements: (limit: number, offset: number) =>
     as<{ agreements: Agreement[]; total: number }>(
       client.get("/api/v1/agency/agreements", pageQuery(limit, offset)),
+    ),
+  profile: () => as<{ profile: Profile }>(client.get("/api/v1/agency/profile")),
+  /** Only the fields sent change; `changed` names those that did. */
+  saveProfile: (body: ProfilePatch) =>
+    as<ProfileAnswer>(client.patch("/api/v1/agency/profile", body, withCsrf())),
+  uploadLogo: (file: File) =>
+    as<ProfileAnswer>(
+      client.put("/api/v1/agency/profile/logo", undefined, {
+        ...withCsrf(),
+        raw: { body: file, type: file.type },
+        timeoutMs: 60_000,
+      }),
     ),
   /** Who is signed in, and a fresh CSRF token. 401 means signed out. */
   session: () => keepCsrf(as<Principal & { csrf_token: string }>(client.get("/api/v1/agency/auth/session"))),
