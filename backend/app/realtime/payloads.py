@@ -109,7 +109,7 @@ class RealtimeRepository:
         async with self._conn() as conn, conn.cursor() as cur:
             await cur.execute("SELECT token_hash FROM public.obs_tokens WHERE streamer_id = %s AND is_active IS TRUE "
                               "AND (revoked_at IS NULL OR revoked_at > now()) AND (expires_at IS NULL OR expires_at > now()) "
-                              "ORDER BY token_hash", (streamer_id,))
+                              "AND home = public.obs_link_home() ORDER BY token_hash", (streamer_id,))
             return [row[0] for row in await cur.fetchall()]
 
     async def dashboard_session_ids(self, streamer_id: str, admin_idle_hours: int, admin_absolute_hours: int

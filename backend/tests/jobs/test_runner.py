@@ -8,7 +8,7 @@ import uuid
 import psycopg
 import pytest
 
-from app.jobs.queue import Job, _check_payload
+from app.jobs.queue import Job, LeaseLost, _check_payload
 from app.jobs.retry import Backoff, Done, Permanent, Retryable, reason_code
 from app.jobs.runner import Worker
 
@@ -174,6 +174,11 @@ def test_unexpected_handler_error_is_retried_as_internal_error():
 
 def test_database_error_writes_nothing_and_leaves_the_lease_to_expire():
     q = run_one(FakeHandler(psycopg.OperationalError("down")), job())
+    assert q.finished == [] and q.retried == [] and q.released == []
+
+
+def test_a_handler_that_finds_its_lease_lost_writes_nothing():
+    q = run_one(FakeHandler(LeaseLost()), job())
     assert q.finished == [] and q.retried == [] and q.released == []
 
 

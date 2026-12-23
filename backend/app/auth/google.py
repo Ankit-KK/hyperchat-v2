@@ -12,6 +12,7 @@ import asyncio
 
 import base64
 import hashlib
+import json
 import time
 from dataclasses import dataclass
 from urllib.parse import urlencode
@@ -33,6 +34,9 @@ class GoogleIdentity:
     subject: str
     email: str
     email_verified: bool
+    # The ID token's auth_time (seconds since the epoch: when the person last signed in to Google), only when the
+    # request asked for it with `claims` and the client has Google's "session age claims" setting; otherwise None.
+    auth_time: int | None = None
 
 
 class GoogleAuthError(Exception):
@@ -56,19 +60,26 @@ class GoogleOAuth:
         self._jwks_at = 0.0
         self._jwks_ttl = jwks_cache_seconds
 
-    def authorization_url(self, state: str, nonce: str, code_verifier: str) -> str:
-        return AUTH_URL + "?" + urlencode({
-            "client_id": self.client_id, "redirect_uri": self.redirect_uri, "response_type": "code",
+    def authorization_url(self, state: str, nonce: str, code_verifier: str, *, redirect_uri: str | None = None,
+                          claims: dict | None = None) -> str:
+        """Without the keyword arguments: the sign-in request, unchanged. `redirect_uri` is another registered callback
+        of this client; `claims` is OpenID Connect's claims request (e.g. auth_time, Q-126)."""
+        query = {
+            "client_id": self.client_id, "redirect_uri": redirect_uri or self.redirect_uri, "response_type": "code",
             "scope": "openid email profile", "state": state, "nonce": nonce,
             "code_challenge": pkce_challenge(code_verifier), "code_challenge_method": "S256",
             "prompt": "select_account",
-        })
+        }
+        if claims is not None:
+            query["claims"] = json.dumps(claims, separators=(",", ":"))
+        return AUTH_URL + "?" + urlencode(query)
 
-    async def exchange(self, code: str, code_verifier: str, nonce: str) -> GoogleIdentity:
+    async def exchange(self, code: str, code_verifier: str, nonce: str, *,
+                       redirect_uri: str | None = None) -> GoogleIdentity:
         try:
             resp = await self._http.post(TOKEN_URL, data={
                 "code": code, "client_id": self.client_id, "client_secret": self._secret,
-                "redirect_uri": self.redirect_uri, "grant_type": "authorization_code",
+                "redirect_uri": redirect_uri or self.redirect_uri, "grant_type": "authorization_code",
                 "code_verifier": code_verifier,
             })
         except httpx.HTTPError:
@@ -147,7 +158,9 @@ class GoogleOAuth:
         email = claims.get("email")
         if not email or claims.get("email_verified") is not True:
             raise GoogleAuthError("email_not_verified")
-        return GoogleIdentity(subject=claims["sub"], email=email, email_verified=True)
+        auth_time = claims.get("auth_time")  # judged by the caller that asked for it; any non-integer is None
+        return GoogleIdentity(subject=claims["sub"], email=email, email_verified=True,
+                              auth_time=auth_time if type(auth_time) is int else None)
 
     async def _key(self, kid: str | None):
         for force in (False, True):

@@ -9,7 +9,18 @@ from app.admin.repository import AdminRepository, LastAdminError
 from app.auth.google import GoogleIdentity
 from app.cli import connection_factory
 from app.core.config import Settings
-from tests.integration import DOMAIN, ORIGIN, db, fixture_db, login, make_user, new_browser, requires_db, signed_in
+from tests.integration import (
+    DOMAIN,
+    ORIGIN,
+    acting_admin,
+    db,
+    fixture_db,
+    login,
+    make_user,
+    new_browser,
+    requires_db,
+    signed_in,
+)
 
 pytestmark = requires_db
 U = "/api/v1/admin/users"
@@ -25,7 +36,7 @@ def _admin(app) -> dict:
 
 
 def _row(user_id: str) -> tuple:
-    with db() as conn:
+    with fixture_db() as conn:
         return conn.execute("""
             SELECT u.email::text, u.email_verified_at IS NOT NULL,
                    (SELECT count(*) FROM public.sessions s WHERE s.user_id = u.id AND s.revoked_at IS NULL),
@@ -38,7 +49,7 @@ def _target(app, email: str = OLD, subject: str = "d11-sub-old"):
     """A signed-in user with a verified email, an open reset link and a linked Google identity."""
     browser = new_browser(app)
     signed_in(browser, email)
-    with db() as conn:
+    with fixture_db() as conn:
         user_id = conn.execute("UPDATE public.users SET email_verified_at = now() WHERE email = %s RETURNING id::text",
                                (email,)).fetchone()[0]
         conn.execute("INSERT INTO public.user_identities (user_id, provider, provider_subject, email) "
@@ -81,7 +92,7 @@ def test_admin_corrects_an_email_and_the_old_holder_loses_every_way_in(app):
     relinked = new_browser(app)
     assert "error=" not in _google(app, relinked, GoogleIdentity("d11-sub-new", NEW, True))
     assert relinked.get("/api/v1/auth/session").json()["user"]["id"] == user_id
-    with db() as conn:
+    with fixture_db() as conn:
         assert conn.execute("SELECT provider_subject FROM public.user_identities WHERE user_id = %s",
                             (user_id,)).fetchall() == [("d11-sub-new",)]
 
@@ -197,10 +208,10 @@ def test_a_google_only_last_admin_keeps_a_way_in(strict_scratch_db, env):
                      "VALUES (%s, 'google', 'd11-sub-admin')", (google_admin,))
     repo = AdminRepository(connection_factory(Settings()), auth_factory=connection_factory(Settings(), "auth"))
     with pytest.raises(LastAdminError):
-        asyncio.run(repo.change_email(google_admin, NEW))
+        asyncio.run(repo.change_email(acting_admin(), google_admin, NEW))
     assert _row(google_admin) == ("d11-gadmin" + DOMAIN, False, 0, 0, 1)
     make_user("d11-second" + DOMAIN, role="admin")
-    result, user, counts = asyncio.run(repo.change_email(google_admin, NEW))
+    result, user, counts = asyncio.run(repo.change_email(acting_admin(), google_admin, NEW))
     assert (result, user["email"], counts["identities_removed"]) == ("ok", NEW, 1)
 
 
@@ -209,7 +220,7 @@ def test_two_users_racing_for_one_address_have_one_winner(env):
     repo = AdminRepository(connection_factory(Settings()), auth_factory=connection_factory(Settings(), "auth"))
 
     async def race():
-        return await asyncio.gather(*(repo.change_email(u, NEW) for u in users))
+        return await asyncio.gather(*(repo.change_email(acting_admin(), u, NEW) for u in users))
     results = [r for r, _, _ in asyncio.run(race())]
     assert sorted(results) == ["email_taken", "email_taken", "email_taken", "ok"]
     emails = sorted(_row(u)[0] for u in users)

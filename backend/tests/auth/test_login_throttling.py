@@ -20,6 +20,7 @@ from tests.integration import (
     FakeGoogle,
     LogCapture,
     db,
+    fixture_db,
     make_user,
     requires_db,
 )
@@ -86,7 +87,7 @@ def test_failures_for_one_account_at_one_ip_throttle_only_that_ip(nginx):
         age("acct:%:ip:" + attacker, "auth:login-account", "16 minutes")
         attempt(nginx, "target" + DOMAIN, "guess", attacker)
         assert attempt(nginx, "target" + DOMAIN, PASSWORD, owner)[0] == 200  # the owner always gets in
-    with db() as conn:  # nothing is stored on the account itself
+    with fixture_db() as conn:  # nothing is stored on the account itself
         assert conn.execute("SELECT failed_login_attempts, locked_until FROM public.users WHERE email = %s",
                             ("target" + DOMAIN,)).fetchone() == (0, None)
 
@@ -309,8 +310,9 @@ def test_account_throttled_attempts_still_cost_one_hash(nginx, monkeypatch):
 
 
 def test_concurrent_attempts_cannot_get_past_the_ip_limit(env, monkeypatch):
-    """30 simultaneous attempts from one IP (different accounts) through the app's own connection pool (10
-    connections; the role allows 20): the atomic IP counter lets exactly 20 reach a password check."""
+    """30 simultaneous attempts from one IP (different accounts) through the app's own connection pools (general: 10
+    connections, the role allows 20; sign-in: hyperchat_auth's, as app.main opens it): the atomic IP counter lets
+    exactly 20 reach a password check."""
     import app.auth.service as service
     from app.auth.repository import AuthRepository
     from app.core.config import Settings
@@ -322,7 +324,8 @@ def test_concurrent_attempts_cannot_get_past_the_ip_limit(env, monkeypatch):
     async def race():
         db_pool = Database(settings)
         await db_pool.open()
-        auth = service.AuthService.from_settings(settings, AuthRepository(db_pool.connection))
+        auth_pool = await db_pool.role_pool("auth", "auth", settings.db_pool_auth)
+        auth = service.AuthService.from_settings(settings, AuthRepository(db_pool.connection, auth_pool))
 
         async def one(i):
             try:

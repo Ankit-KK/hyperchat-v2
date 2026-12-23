@@ -135,8 +135,8 @@ def test_the_runtime_roles_are_every_login_role_of_roles_sql_but_the_migrator():
     """T26: a role added to deploy/postgres/roles.sql is checked by restore_check too (it lacked three roles)."""
     sql = (REPO / "deploy/postgres/roles.sql").read_text(encoding="utf-8")
     declared = set(re.findall(r"\('(hyperchat_[a-z_]+)',\s*(?:true|false)\)", sql))  # 0077: an underscore in a name
-    assert len(declared) == 16  # 0065: rates; 0067: ledger (NOLOGIN); 0077: invoice_scan; 0087: ledger_poster;
-    # 0099 (A5): hyperchat_settle
+    assert len(declared) == 17  # 0065: rates; 0067: ledger (NOLOGIN); 0077: invoice_scan; 0087: ledger_poster;
+    # 0099 (A5): hyperchat_settle; 0114 (Q-87): hyperchat_history (NOLOGIN)
     assert set(restore_check.RUNTIME_ROLES) == declared - {"hyperchat_owner", "hyperchat_migrator"}
 
 
@@ -158,6 +158,10 @@ def test_the_protected_objects_reach_0059_with_their_from_revisions():
         assert allowed and all(sig.split("(")[0] in {"public.payment_recover_captured", "public.payment_monitor_alert",
                                                         "public.payment_monitor_heartbeat", "public.system_alert_claim",
                                                         "public.system_alert_delivered",
+                                                        # 0107 (ALERT-1): summaries of non-critical alerts
+                                                        "public.system_alert_claim_batch",
+                                                        "public.system_alert_batch_delivered",
+                                                        "public.system_alert_channel_wait",
                                                         # 0084 (W4 B): the paymonitor's payout gate and reversal monitor
                                                         "public.payment_payout_gate", "public.payment_reversal_monitor",
                                                         "public.payment_reversal_monitor_failed",
@@ -252,7 +256,11 @@ def test_the_invariants_check_every_runtime_role_per_object_privilege_and_revisi
             conn.execute("ROLLBACK")
 
 
+# One Python + Alembic process per revision, about 2.8 s each in CI (287-291 s at 0101-0108), grows with every
+# migration: 900 s leaves room for about 320 revisions. Only this test; the 300 s default stays for all others.
+@pytest.mark.timeout(900)
 @requires_db
+@pytest.mark.timeout(900)  # migrates a disposable database one revision at a time: ~5 minutes on a loaded runner
 def test_the_protected_objects_file_matches_a_clean_migration_through_0059(env):
     """T26: regenerate from a disposable database migrated step by step to PROTECTED_THROUGH (an explicit revision, not
     the head, so a later migration never changes this test) and require the committed file to be exactly that."""
@@ -325,8 +333,9 @@ def test_a_real_set_restores_at_the_head_with_its_security_invariants(real_set, 
     assert code == 0 and out["structurally_valid"] and out["backup_valid"] and out["restore_valid"], out
     assert out["kyc_witness"] == "consistent" and "ok" not in out
     assert out["live_operation_approved"] is False  # never approved by this tool
-    assert out["live_operation_blockers"] == ["sessions_revoke_required", "authority_reapply_required",
-                                              "stepup_state_unconfirmed", "external_reconciliation_required",
+    assert out["live_operation_blockers"] == ["sessions_revoke_required", "obs_links_revoke_required",
+                                              "authority_reapply_required", "stepup_state_unconfirmed",
+                                              "transcription_restart_required", "external_reconciliation_required",
                                               "owner_approval_required"]
     inv = out["invariants"]
     assert inv["alembic_version"] == restore_check.expected_head() and inv["alembic_matches_manifest"]
@@ -463,6 +472,50 @@ def test_every_restore_runbook_runs_the_mandatory_authority_step():
                 "D11 email recoveries (the old address and the old Google identities are back)",
                 "The auto-activation switch (migration 0042)"):
         assert f"| {row} |" in text, row
+
+
+def test_the_sign_in_columns_are_migration_0118s():
+    import importlib.util
+    (path,) = (restore_check.REPO / "database/migrations/versions").glob("0118_*.py")
+    module = importlib.util.module_from_spec(spec := importlib.util.spec_from_file_location("_m0118", path))
+    spec.loader.exec_module(module)
+    assert restore_check.SIGN_IN_TABLES == module.TABLES and restore_check.SIGN_IN_FROM == module.revision
+    ours = {f"{role} {table} {column} {privilege}" for (role, privilege, table), columns
+            in restore_check.SIGN_IN_COLUMNS.items() for column in columns.split()}
+    assert ours == {e for e in module.expected() if " * " not in e}
+
+
+@requires_db
+def test_the_invariants_notice_one_sign_in_column_granted_back_or_lost(env):
+    """0118: the protected-objects file holds table privileges; a single column would be invisible in it."""
+    from tests.integration import fixture_db
+    with fixture_db() as conn:
+        version = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()[0]
+        kyc_generation = conn.execute("SELECT generation FROM public.kyc_enforcement").fetchone()[0]
+        bset = BackupSet(Path("/nonexistent"), "hc_backuptest_x_20260101T000000Z",
+                         {"alembic_version": version, "kyc_enforcement": {"generation": kyc_generation}})
+        conn.execute("BEGIN")
+        try:
+            assert restore_check.invariants(conn, bset, version)["runtime_role_privilege_leaks"] == []
+            for grant, leak in (
+                    ("GRANT SELECT (password_hash) ON public.users TO hyperchat_app",
+                     "hyperchat_app SELECT users.password_hash"),
+                    ("GRANT UPDATE (password_hash) ON public.users TO hyperchat_worker",
+                     "hyperchat_worker UPDATE users.password_hash"),
+                    ("GRANT SELECT (token_hash) ON public.user_invites TO hyperchat_readonly",
+                     "hyperchat_readonly SELECT user_invites.token_hash"),
+                    ("REVOKE SELECT (created_at) ON public.sessions FROM hyperchat_app",
+                     "missing: hyperchat_app SELECT sessions.created_at")):
+                conn.execute("SAVEPOINT s")
+                conn.execute(grant)
+                broken = restore_check.invariants(conn, bset, version)
+                assert broken["ok"] is False and broken["runtime_role_privilege_leaks"] == [leak]
+                conn.execute("ROLLBACK TO SAVEPOINT s")
+            conn.execute("GRANT SELECT (password_hash) ON public.users TO hyperchat_app")
+            conn.execute("UPDATE public.alembic_version SET version_num = '0117'")  # a set from before 0118
+            assert restore_check.invariants(conn, bset, None)["runtime_role_privilege_leaks"] == []
+        finally:
+            conn.execute("ROLLBACK")
 
 
 def test_the_protected_objects_reach_the_newest_migration():

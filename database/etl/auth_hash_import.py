@@ -137,8 +137,9 @@ class Target:
     email: str | None
     email_norm: str | None
     has_password: bool
-    # Migration 0024 refuses every runtime-role write to an administrator row (the apply role is hyperchat_app), so
-    # one planned admin would roll the whole import back: admins are excluded and set their password via reset.
+    # An administrator is never imported: they set their password via reset. The apply role (hyperchat_auth, migration
+    # 0118) may write an administrator's row, so this tool refuses it itself: in the plan, under the row lock and in
+    # the UPDATE.
     is_admin: bool = False
     is_active: bool = True
 
@@ -292,7 +293,8 @@ def _rollback_confirmed(conn: psycopg.Connection, exc: BaseException) -> bool:
 
 def _write(cur: psycopg.Cursor, u: Update) -> int:
     cur.execute(f"UPDATE public.users SET password_hash = %s WHERE id = %s AND legacy_supabase_user_id = %s "
-                f"AND {_DIGEST.format('email::text')} = %s AND coalesce(password_hash, '') = ''",
+                f"AND {_DIGEST.format('email::text')} = %s AND coalesce(password_hash, '') = '' "
+                "AND role <> 'admin'",
                 (u.password_hash, u.target_id, u.legacy_id, u.email))
     return cur.rowcount
 
@@ -587,8 +589,9 @@ def main(argv: list[str] | None = None) -> int:
             raise Refused("--apply / --deactivate need --expected-fingerprint (the reviewed dry run's "
                           "source_fingerprint)")
         source = source_params()
-        target = target_params(role="hyperchat_app" if args.apply else "hyperchat_migrator" if args.deactivate
-                               else "hyperchat_readonly", dbname=None if write else "hyperchat_dev")
+        # hyperchat_auth: since migration 0118 no other runtime role sees whether an account has a password
+        target = target_params(role="hyperchat_migrator" if args.deactivate else "hyperchat_auth",
+                               dbname=None if write else "hyperchat_dev")
         if write and target["dbname"] == "hyperchat_dev" and not args.allow_dev_target:
             raise Refused("--apply / --deactivate into hyperchat_dev need --allow-dev-target (and the owner's "
                           "explicit approval)")
