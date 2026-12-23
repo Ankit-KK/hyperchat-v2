@@ -111,6 +111,9 @@ EXPECTED_TABLES = {
     "admin_account_events",  # 0114 (the admin account history)
     "transcription_requests", "transcription_calls", "transcription_restarts",  # 0116
     "stepup_actor_records",  # 0117 (recorded administrator = passkey holder)
+    "agency_profiles", "agency_profile_events",  # 0119 (agency profile and contacts)
+    "agency_termination_requests",  # 0120 (termination requests)
+    "obs_link_reveals", "obs_link_restore_checks",  # 0121 (own OBS links)
     "stripe_reconciler_last_seen",  # 0128 (Q92-G6)
     "razorpay_reconciler_runs",  # 0132 (Q92-G4)
     "payment_owner_reversal_records", "payment_full_check_marks",  # 0132 (Q92-G5)
@@ -1027,6 +1030,18 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "transcription_state()",
                 # 0117: readonly SELECT on the records; the migration's self-check pins it
                 "stepup_actor_records",
+                # 0119 (agency profile): app and readonly SELECT on both records, app's EXECUTE on the two definers;
+                # the migration's self-check pins them exactly
+                "agency_profiles", "agency_profile_events", "agency_profile_update(uuid,jsonb)",
+                "agency_profile_logo_set(uuid,jsonb)",
+                # 0120 (termination requests): app and readonly SELECT on the records, app's EXECUTE on the four
+                # definers; the migration's self-check pins them exactly
+                "agency_termination_requests", "agency_termination_request_create_agency(uuid,uuid,text)",
+                "agency_termination_request_create_creator(uuid,uuid,text)",
+                "agency_termination_request_withdraw(uuid,uuid,uuid)",
+                "agency_termination_request_decide(uuid,uuid,text,text)",
+                # 0121 (own OBS links): the reveal records, the restore checks and the link's home; test_0121 pins them
+                "obs_link_reveals", "obs_link_restore_checks", "obs_link_home()",
                 # 0128 (Q92-G6): readonly SELECT on its table, written only by payment_reconciler_record; test_0128
                 "stripe_reconciler_last_seen",
                 # 0132 (Q92-G4): readonly SELECT on the listing runs, the monitor's two definers; test_0132
@@ -7840,6 +7855,71 @@ def test_0101_round_trip_and_the_downgrade_refuses_while_a_reserve_row_exists(mo
         assert _reserve_objects() == (0, 0)
     finally:
         _clear_reserve()
+# ── Partner Program 11.14: the agency profile and contacts (migration 0119) ──
+AGENCY_PROFILE = "0119"
+
+
+def _profile_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM pg_class WHERE relname IN ('agency_profiles', "
+                             "'agency_profile_events')").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname = 'agency_profile_seed'").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN "
+                             "('agency_profile_update', 'agency_profile_logo_set', 'agency_profile_seed')"
+                             ).fetchone()[0])
+
+
+def _approved_agency(conn, name: str, email: str) -> str:
+    gid = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES (%s, 'IN') RETURNING id",
+                       (name,)).fetchone()[0]
+    application = _agency_application(conn, email)
+    conn.execute("UPDATE public.agency_applications SET review_status = 'approved', reviewed_at = now(), "
+                 "agency_id = %s WHERE id = %s", (gid, application))
+    return gid
+
+
+def test_agency_profile_round_trip_seeds_agencies_and_refuses_while_a_change_is_recorded(monkeypatch):
+    """Head-agnostic: down to its base and back. The upgrade backfills a profile for an agency approved before it, a
+    later approval seeds one through the trigger, and the downgrade refuses, changing nothing, while a change is
+    recorded."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_PROFILE).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _profile_state() == (0, 0, 0)
+        with _owner() as conn:
+            old = _approved_agency(conn, "Migtest Profile Old", "migtest0119-old@example.invalid")
+        command.upgrade(cfg, AGENCY_PROFILE)
+        assert _profile_state() == (2, 1, 3)
+        with _owner() as conn:
+            assert conn.execute("SELECT contact_name, contact_email, description FROM public.agency_profiles "
+                                "WHERE agency_id = %s", (old,)).fetchone() == ("Rep", "migtest0119-old@example.invalid",
+                                                                              "d")  # backfilled
+            new = _approved_agency(conn, "Migtest Profile New", "migtest0119-new@example.invalid")
+            assert conn.execute("SELECT count(*) FROM public.agency_profiles WHERE agency_id = %s",
+                                (new,)).fetchone()[0] == 1  # seeded by the trigger at approval
+            acct = conn.execute("INSERT INTO public.agency_accounts (agency_id, email, password_hash) VALUES "
+                                "(%s, 'migtest0119@example.invalid', %s) RETURNING id", (new, "x" * 40)).fetchone()[0]
+            conn.execute("INSERT INTO public.agency_profile_events (agency_id, actor_account_id, fields) "
+                         "VALUES (%s, %s, ARRAY['website'])", (new, acct))
+        try:
+            with pytest.raises(Exception, match="downgrade of 0119 stopped"):
+                command.downgrade(cfg, base)
+            assert _profile_state() == (2, 1, 3)
+        finally:
+            with _owner() as conn:
+                conn.execute("ALTER TABLE public.agency_profile_events DISABLE TRIGGER agency_profile_events_append_only")
+                conn.execute("DELETE FROM public.agency_profile_events WHERE agency_id = %s", (new,))
+                conn.execute("ALTER TABLE public.agency_profile_events ENABLE TRIGGER agency_profile_events_append_only")
+        command.downgrade(cfg, base)
+        assert _profile_state() == (0, 0, 0)
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.agency_accounts WHERE id = %s", (acct,))
+            conn.execute("DELETE FROM public.agency_applications WHERE agency_id = ANY(%s)", ([old, new],))
+            conn.execute("DELETE FROM public.agencies WHERE id = ANY(%s)", ([old, new],))
+    finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
 
@@ -8903,6 +8983,141 @@ def test_0118_refuses_to_finish_with_another_right_on_the_sign_in_tables(monkeyp
     finally:
         with _owner() as conn:
             conn.execute("REVOKE SELECT (password_hash) ON public.users FROM hyperchat_lifecycle")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── Partner Program 11.16: termination requests (migration 0120) ──
+AGENCY_REQUESTS = "0120"
+REFUSE_ACTION = "agency.termination_request.refuse"
+
+
+def _requests_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM pg_class WHERE relname = 'agency_termination_requests'"
+                             ).fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname IN ('agency_termination_request_close_on_end', "
+                             "'agency_termination_requests_guard', 'agency_termination_requests_guard_truncate')"
+                             ).fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname LIKE "
+                             "'agency\\_termination\\_request\\_%'").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE %s FROM pg_constraint WHERE conname = "
+                             "'stepup_challenges_action_check'", (f"%{REFUSE_ACTION}%",)).fetchone()[0])
+
+
+def test_agency_termination_requests_round_trip_and_the_downgrade_refuses_while_a_request_exists(monkeypatch):
+    """Head-agnostic: down to its base and back; the downgrade refuses, changing nothing, while a request exists."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_REQUESTS).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _requests_state() == (0, 0, 0, False)
+        command.upgrade(cfg, AGENCY_REQUESTS)
+        assert _requests_state() == (1, 3, 6, True)
+        with _owner() as conn:
+            gid = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Migtest Requests Agency', 'IN') "
+                               "RETURNING id").fetchone()[0]
+            acct = conn.execute("INSERT INTO public.agency_accounts (agency_id, email, password_hash) VALUES "
+                                "(%s, 'migtest0120@example.invalid', %s) RETURNING id", (gid, "x" * 40)).fetchone()[0]
+            signup = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
+                                  "('Migtest Requests', 'migtest0120-creator@x.invalid', '12345678') RETURNING id"
+                                  ).fetchone()[0]
+            invitation = conn.execute(
+                "INSERT INTO public.agency_invitations (agency_id, email, token_hash, created_by, expires_at, "
+                "redeemed_at, signup_id) VALUES (%s, 'migtest0120-creator@x.invalid', %s, %s, now() + interval '1 day', "
+                "now(), %s) RETURNING id", (gid, "b" * 64, acct, signup)).fetchone()[0]
+            aff = conn.execute(
+                "INSERT INTO public.agency_affiliations (agency_id, invitation_id, signup_id, state, match_result, "
+                "agreement_version, agreement_sha256) VALUES (%s, %s, %s, 'pending_identity', 'none', 'v1', %s) "
+                "RETURNING id", (gid, invitation, signup, "a" * 64)).fetchone()[0]
+            request = conn.execute("INSERT INTO public.agency_termination_requests (affiliation_id, side, "
+                                   "agency_account_id) VALUES (%s, 'agency', %s) RETURNING id", (aff, acct)).fetchone()[0]
+            with pytest.raises(Exception, match="agency_termination_requests_one_open_per_side"):  # one open per partnership and side
+                conn.execute("INSERT INTO public.agency_termination_requests (affiliation_id, side, agency_account_id) "
+                             "VALUES (%s, 'agency', %s)", (aff, acct))
+        try:
+            with pytest.raises(Exception, match="downgrade of 0120 stopped"):
+                command.downgrade(cfg, base)
+            assert _requests_state() == (1, 3, 6, True)
+        finally:
+            with _owner() as conn:
+                conn.execute("ALTER TABLE public.agency_termination_requests DISABLE TRIGGER agency_termination_requests_guard")
+                conn.execute("DELETE FROM public.agency_termination_requests WHERE id = %s", (request,))
+                conn.execute("ALTER TABLE public.agency_termination_requests ENABLE TRIGGER agency_termination_requests_guard")
+        command.downgrade(cfg, base)
+        assert _requests_state() == (0, 0, 0, False)
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.agency_affiliations WHERE id = %s", (aff,))
+            conn.execute("DELETE FROM public.agency_invitations WHERE id = %s", (invitation,))
+            conn.execute("DELETE FROM public.user_signups WHERE id = %s", (signup,))
+            conn.execute("DELETE FROM public.agency_accounts WHERE id = %s", (acct,))
+            conn.execute("DELETE FROM public.agencies WHERE id = %s", (gid,))
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 13.8: a creator's own OBS links shown again (migration 0121) ──
+OBS_LINKS = "0121"
+
+
+def _obs_link_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND "
+                             "table_name = 'obs_tokens' AND column_name IN ('token_sealed', 'token_key_id', 'home')"
+                             ).fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_class WHERE relname IN ('obs_link_reveals', "
+                             "'obs_link_restore_checks')").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname IN ('obs_tokens_seal', "
+                             "'streamers_obs_links_owner_change')").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN "
+                             "('obs_link_home', 'obs_tokens_seal', 'streamers_obs_links_owner_change', "
+                             "'obs_link_reveals_append_only')").fetchone()[0])
+
+
+def test_obs_links_round_trip_keeps_existing_links_and_refuses_while_a_reveal_is_recorded(monkeypatch):
+    """Head-agnostic. A link made before the upgrade keeps working (this database's home) and has no sealed value; the
+    downgrade refuses, changing nothing, while a reveal is recorded, and otherwise keeps every link."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(OBS_LINKS).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _obs_link_state() == (0, 0, 0, 0)
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest-0121', "
+                               "'Migtest 0121') RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO public.obs_tokens (streamer_id, token_hash) VALUES (%s, 'migtest-0121')", (sid,))
+        command.upgrade(cfg, OBS_LINKS)
+        assert _obs_link_state() == (3, 2, 2, 4)
+        with _owner() as conn:
+            assert conn.execute("SELECT home = public.obs_link_home(), token_sealed, token_key_id, is_active FROM "
+                                "public.obs_tokens WHERE token_hash = 'migtest-0121'").fetchone() == (True, None, None,
+                                                                                                     True)
+            # Q-126 R3: the database the upgrade runs in is verified from the start; a restored copy is not
+            assert conn.execute("SELECT home = public.obs_link_home(), revoked, still_usable FROM "
+                                "public.obs_link_restore_checks").fetchall() == [(True, 0, 0)]
+            conn.execute("INSERT INTO public.obs_link_reveals (token_id, streamer_id, user_id) VALUES "
+                         "(gen_random_uuid(), %s, gen_random_uuid())", (sid,))
+        try:
+            with pytest.raises(Exception, match="downgrade of 0121 stopped"):
+                command.downgrade(cfg, base)
+            assert _obs_link_state() == (3, 2, 2, 4)
+        finally:
+            with _owner() as conn:
+                conn.execute("ALTER TABLE public.obs_link_reveals DISABLE TRIGGER obs_link_reveals_append_only")
+                conn.execute("DELETE FROM public.obs_link_reveals WHERE streamer_id = %s", (sid,))
+                conn.execute("ALTER TABLE public.obs_link_reveals ENABLE TRIGGER obs_link_reveals_append_only")
+        command.downgrade(cfg, base)
+        assert _obs_link_state() == (0, 0, 0, 0)
+        with _owner() as conn:
+            assert conn.execute("SELECT is_active FROM public.obs_tokens WHERE token_hash = 'migtest-0121'"
+                                ).fetchone() == (True,)
+            conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
+    finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
 

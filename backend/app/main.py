@@ -58,6 +58,8 @@ from app.routers import (
     agency_invitations,
     agency_invoices,
     agency_portal,
+    agency_profile,
+    agency_termination,
     agency_agreements,
     agency_roster,
     admin_ledger,
@@ -207,7 +209,7 @@ async def lifespan(app: FastAPI):
                 obs_tokens=app.state.security.obs_tokens, limiter=app.state.auth.repo)
             # Phase 10: OBS token management, the audio queue (claim / Media Source / replay) and the player's session.
             app.state.obs = ObsService(
-                tokens=TokenRepository(conn), queue=AudioQueue(conn), realtime=RealtimeRepository(conn),
+                tokens=TokenRepository(conn, auth_db), queue=AudioQueue(conn), realtime=RealtimeRepository(conn),
                 apps=PusherApps.from_settings(settings), realtime_enabled=settings.realtime_enabled,
                 public_base=settings.r2_public_base if store is not None else None, limiter=app.state.auth.repo,
                 store=store)
@@ -333,6 +335,11 @@ def create_app() -> FastAPI:
     app.include_router(agency.admin_router)
     app.include_router(agency_portal.portal_router)
     app.include_router(agency_portal.admin_agencies_router)
+    app.include_router(agency_profile.portal_profile_router)
+    app.include_router(agency_profile.admin_profile_router)
+    app.include_router(agency_termination.portal_termination_router)
+    app.include_router(agency_termination.creator_termination_router)
+    app.include_router(agency_termination.admin_termination_router)
     app.include_router(agency_roster.router)
     app.include_router(agency_agreements.router)
     app.include_router(agency_invitations.invitations_router)

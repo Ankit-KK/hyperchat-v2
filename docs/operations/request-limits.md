@@ -11,7 +11,7 @@ The nginx limits for `location /` are a separate change.
 | `HYPERCHAT_REQUEST_LIMITS_ENABLED` | `false` | limits per account and for strangers |
 | `HYPERCHAT_DB_POOL_GENERAL` | 3 | dashboard, administration, agency, public pages, uploads |
 | `HYPERCHAT_DB_POOL_PAYMENTS` | 2 | checkout, status, confirmation, Razorpay and Stripe webhooks; 0: general pool |
-| `HYPERCHAT_DB_POOL_OBS` | 2 | `/api/v1/obs`, `/api/v1/realtime`; 0: general pool |
+| `HYPERCHAT_DB_POOL_OBS` | 2 | `/api/v1/obs` and an overlay's `/api/v1/realtime/pusher/auth`, only with a known token; 0: general pool |
 | `HYPERCHAT_DB_POOL_AUTH`, `HYPERCHAT_DB_POOL_AGENCY` | 2, 2 | sign-in and agency sessions, both as `hyperchat_auth` |
 | `HYPERCHAT_DB_POOL_MAX` | 4 | the one pool of the worker (alert delivery: 2) |
 | `HYPERCHAT_SESSION_TOUCH_SECONDS` | 300 | how often a session's or partner key's last use is written; administrators at most 60; 0: every request |
@@ -27,11 +27,34 @@ The nginx limits for `location /` are a separate change.
 | All strangers | 50/s, burst 200 | everybody without a session PostgreSQL accepted in the last 10 minutes |
 
 Values are per API process: with 2 processes on one server the real maximum is twice as much. The public, metrics,
-webhook, OBS and realtime routes keep only their own limits.
+webhook, OBS and realtime routes keep only their own limits. Invalid OBS tokens are refused by `app/obs/gate.py`, which is
+always on (`docs/obs-audio.md`, "Invalid tokens").
 
 **PostgreSQL decides every request whether a session is valid, in every process.** The memory only picks the limit, so a
 sign-out, a deactivation or a revocation counts everywhere with the next request. Because the last use is written at
 most every 5 minutes, an idle session can end up to 5 minutes early (administrators: 1 minute), never late.
+
+### OBS links and wrong OBS tokens
+
+`app/obs/gate.py` counts in each API process, always on. The units run 2 processes; a deployment runs the old and the new
+ones side by side for a moment (4). What all of them allow **together**:
+
+| Limit | 1 process | 2 processes (normal) | 4 processes (during a deployment) |
+|---|---|---|---|
+| one usable link, at once | 300 | 600 | 1200 |
+| one usable link, a second | 10 | 20 | 40 |
+| wrong tokens of one address, at once | 20 | 40 | 80 |
+| wrong tokens of one address, a minute | 6 | 12 | 24 |
+
+- **The limits per link in PostgreSQL are shared by all processes and come first for a normal source:** 120 claims, 60
+  overlay reads, 30 sessions, 30 channel sign-ins and 30 pictures a minute, 270 at once. The gate's limit only stops a
+  link that is used far beyond them.
+- Wrong tokens that arrive together and wait for the same query all get their 401, also beyond the 20: at most 1,000 per
+  process.
+- The list of links is read at most once a second per process, only while unknown tokens come.
+- A revoked link is refused by every process at its next request: PostgreSQL checks each one.
+- Values approved by the owner on 2026-12-22 (10 a second, 300 at once, per process). A change of the number of processes
+  changes the totals: `backend/tests/security/test_obs_gate_limits.py` compares this table with the code and the units.
 
 ### Known limit: a creator the process does not know yet
 

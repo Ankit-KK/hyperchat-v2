@@ -74,10 +74,12 @@ def _iso(row: dict) -> dict:
             for k, v in row.items()}
 
 
+# closed_as: since 0097 a manifested batch may also get its one terminal event, which then wins (false sorts first)
 _BATCH = ("SELECT b.id, b.as_of, b.mode, b.line_count, b.total_inr_paise, b.excluded_count, b.line_digest, "
           "b.built_at, (SELECT count(*) FROM public.ledger_payout_batch_events e WHERE e.batch_id = b.id "
           "AND e.event = 'approved') AS approvals, (SELECT e.event FROM public.ledger_payout_batch_events e "
-          "WHERE e.batch_id = b.id AND e.event <> 'approved') AS closed_as, m.sha256 AS manifest_sha256 "
+          "WHERE e.batch_id = b.id AND e.event <> 'approved' ORDER BY e.event = 'manifested' LIMIT 1) AS closed_as, "
+          "m.sha256 AS manifest_sha256 "
           "FROM public.ledger_payout_batches b LEFT JOIN public.ledger_payout_manifests m ON m.batch_id = b.id")
 
 

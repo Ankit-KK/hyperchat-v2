@@ -25,7 +25,7 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
                "0083", "0084", "0085", "0086", "0087", "0088", "0089", "0090", "0091", "0092", "0093", "0094",
                "0095", "0096", "0097", "0098", "0099", "0100", "0101", "0102",
                "0103", "0104", "0105", "0106", "0107", "0108", "0109", "0110", "0111",
-               "0112", "0113", "0114", "0115", "0116", "0117", "0118", "0128", "0132")  # ledger L1, agency rates, F8 monitor, termination, Stripe reversals A,
+               "0112", "0113", "0114", "0115", "0116", "0117", "0118", "0119", "0120", "0121", "0128", "0132")  # ledger L1, agency rates, F8 monitor, termination, Stripe reversals A,
                # ledger L2, commission accrual, invoicing, ledger payout shadow (W5), W1 intents and attempts,
                # invoice scan (D2), agency signups wiring (0078), agency password reset (0079),
                # agency suspension and holds (0080), agency margins (0081), PAN identity matching (0082),
@@ -48,6 +48,9 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
                # a revoked agency session is final (0115),
                # transcription allowance (0116),
                # recorded administrator = passkey holder (0117), creator sign-in data only through its role (0118),
+               # agency profile and contacts (0119),
+               # termination requests (0120),
+               # own OBS links shown again (0121),
                # Q92-G6 reconciler state (0128), Q92-G4 lost Razorpay refunds and disputes (0132)
 # 0018 D6, 0019 D13, 0020-0023 KYC PR1-PR4, 0024 admin auth boundary, 0025-0028 admin step-up (S1-S3, A5),
 # 0029 payment integrity evidence (C1), 0030 donation history guard (D16), 0036 creator pricing limits (PAY-14),
@@ -809,6 +812,14 @@ def ambiguities(owner, r: dict) -> list[str]:
                          "AND NOT id = ANY(%s::uuid[])", (r["creators"], r["signups"])).fetchone()
     if n:
         problems.append(f"{n} application(s) that are not this run's point at this run's creators")
+    # 0031: credit history has no foreign key and outlives its creator. A run's creator with any credit event would
+    # leave orphaned history (verifier Erratum-1), so its cleanup is refused, loudly, with nothing deleted.
+    (n,) = owner.execute("SELECT CASE WHEN to_regclass('public.donation_credit_events') IS NULL THEN 0 ELSE "
+                         "(SELECT count(*) FROM public.donation_credit_events WHERE streamer_id = ANY(%s::uuid[])) END",
+                         (r["creators"],)).fetchone()
+    if n:
+        problems.append(f"{n} donation_credit_events row(s) belong to this run's creators: a run never credits money "
+                        "(use the permanent fixture, smoke_fixture.py); deleting them would orphan credit history")
     keys = owner.execute(
         "SELECT n.nspname, t.relname, a.attname, c.confrelid::regclass::text, fa.attname, c.confdeltype "
         "FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace "
@@ -919,30 +930,29 @@ def merge_journaled(owner, r: dict, prior) -> list[str]:
 
 def delete_donations(conn, r: dict, started: datetime) -> int:
     """Delete this run's donations, with their jobs and moderation audit, in ONE transaction on the owner connection
-    (autocommit, so a real BEGIN): credited donations are guarded against DELETE (0031), and the guard is lifted only
-    inside it. ALTER TABLE is transactional, so a failure, a kill or a dropped connection rolls it back and the guard is
-    enabled again. Inside, under the table lock, each donation still there is re-checked: an id resolved for this run,
-    the exact synthetic order form, created at or after `started`, and a creator of this run; any other row of those
-    creators, or a delete count that differs, aborts the transaction (nothing deleted)."""
+    (autocommit, so a real BEGIN). A run never credits money (the credited donations it reads are the permanent
+    fixture's, smoke_fixture.py), so every donation here must have credited_inr = 0: the 0031 delete guard stays ON and
+    is never touched, and a credited donation stops the cleanup loudly (CleanupError, nothing deleted) instead.
+    Inside, under the table lock, each donation still there is re-checked: an id resolved for this run, the exact
+    synthetic order form, created at or after `started`, a creator of this run, nothing credited; any other row of
+    those creators, or a delete count that differs, aborts the transaction (nothing deleted)."""
     if not r["donations"] and not r["creators"]:
         return 0
     with conn.transaction():
         conn.execute("SET LOCAL lock_timeout = '5s'")
         # blocks every concurrent insert, update and delete of donations until the end of the transaction
         conn.execute("LOCK TABLE public.donations IN SHARE ROW EXCLUSIVE MODE")
-        guarded = conn.execute("SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "
-                               "'donations_credit_delete_guard' AND tgrelid = 'public.donations'::regclass)"
-                               ).fetchone()[0]
-        if guarded:
-            conn.execute("ALTER TABLE public.donations DISABLE TRIGGER donations_credit_delete_guard")
-        rows = conn.execute("SELECT id::text, order_id, created_at, streamer_id::text FROM public.donations "
-                            "WHERE id = ANY(%s::uuid[]) OR streamer_id = ANY(%s::uuid[])",
+        rows = conn.execute("SELECT id::text, order_id, created_at, streamer_id::text, credited_inr <> 0 "
+                            "FROM public.donations WHERE id = ANY(%s::uuid[]) OR streamer_id = ANY(%s::uuid[])",
                             (r["donations"], r["creators"])).fetchall()
         ids, creators, order = set(r["donations"]), set(r["creators"]), r["form"]["order"]
-        for did, order_id, created, streamer in rows:
+        for did, order_id, created, streamer, credited in rows:
             if not (did in ids and order and order.fullmatch(order_id or "") and created >= started
                     and streamer in creators):
                 raise CleanupError(f"donation {order_id} changed since it was resolved; nothing deleted", {})
+            if credited:
+                raise CleanupError(f"donation {order_id} is credited: a run never credits money, and a credited "
+                                   "donation is never deleted (the delete guard stays on); nothing deleted", {})
         found = [row[0] for row in rows]
         conn.execute("DELETE FROM public.tts_moderation_audit WHERE donation_id = ANY(%s::uuid[])", (found,))
         # 0054: no runtime role deletes jobs; the owner removes the synthetic donations' jobs
@@ -950,8 +960,6 @@ def delete_donations(conn, r: dict, started: datetime) -> int:
         n = conn.execute("DELETE FROM public.donations WHERE id = ANY(%s::uuid[])", (found,)).rowcount
         if n != len(found):
             raise CleanupError(f"deleted {n} donation(s), expected {len(found)}; rolled back", {})
-        if guarded:
-            conn.execute("ALTER TABLE public.donations ENABLE TRIGGER donations_credit_delete_guard")
     return n
 
 

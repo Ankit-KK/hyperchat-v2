@@ -153,6 +153,11 @@ ROWS = [
                                         verified_by=ACTOR), ("payee_revoked", "account", True)),
     ("agency_affiliation_events", dict(affiliation_id=AFFILIATION, action="created", note=PII),
      ("affiliation_created", "automatic", False)),
+    ("agency_termination_requests", dict(affiliation_id=AFFILIATION, side="creator", creator_user_id=ACCOUNT,
+                                         state="refused", closed_at=NOW, closed_by_user_id=ACTOR, decision_note=PII),
+     ("termination_request_refused", "account", True)),
+    ("agency_termination_requests", dict(affiliation_id=AFFILIATION, side="creator", creator_user_id=ACCOUNT,
+                                         state="open"), None),  # an open request is no decision
     ("agency_invoice_events", dict(id=1, invoice_id=INVOICE, action="submitted", to_state="submitted",
                                    actor_account_id=X), ("invoice_submitted", "agency", False)),
     ("agency_invoice_thresholds", dict(agency_id=AGENCY, currency="INR", minimum_minor=1, set_by=ACTOR, reason=PII),
@@ -260,9 +265,9 @@ def test_every_table_shows_its_events_and_never_a_name_a_note_or_a_payment_id(ev
 
 def test_an_agency_id_finds_everything_recorded_under_the_agency(every_table):
     events, total = every_table(subject=AGENCY)
-    assert total == 13 and {e["subject_type"] for e in events} == {"agency", "affiliation", "invoice"}
-    assert every_table(subject=AFFILIATION)[1] == 3
+    assert total == 14 and {e["subject_type"] for e in events} == {"agency", "affiliation", "invoice"}
+    assert every_table(subject=AFFILIATION)[1] == 4
     assert every_table(actor=ACTOR, area="kyc")[1] == 2
     # over every area: another alert kind's malformed actor must not fail the list
-    # 17: 0132's owner record of a lost reversal (payment_owner_reversal_records, in ROWS) is one more event by ACTOR
-    assert every_table(actor=ACTOR)[1] == 17
+    # 18: 0120's refused termination request and 0132's owner record of a lost reversal are one event by ACTOR each
+    assert every_table(actor=ACTOR)[1] == 18

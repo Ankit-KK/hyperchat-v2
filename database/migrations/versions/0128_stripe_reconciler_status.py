@@ -2,7 +2,7 @@
 signed evidence of the same id, not only its id and amount, and judges a finding by what Stripe shows now.
 
 Revision ID: 0128
-Revises: 0118  (temporary: 0127 is the real parent, set when 0119 to 0127 are in)
+Revises: 0121  (temporary: 0127 is the real parent)
 
 Before: a finding (stripe_reconciler_findings, 0088) stood while no signed event of the same id had an amount at least
 the listed one in the same currency, whatever its status. A refund that failed after it succeeded, with the failure's
@@ -31,7 +31,7 @@ import types
 from alembic import op
 
 revision = "0128"
-down_revision = "0118"
+down_revision = "0121"
 branch_labels = None
 depends_on = None
 
