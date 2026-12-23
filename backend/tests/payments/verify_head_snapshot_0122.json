@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0122": "94a68ff3a1a26eacf1012a016482537f72de406f066ec51cbb11be213f3573fb"
+  "0122": "add703a4aaa7e4dd8528c5e8bc5fbdd169b755ac249b422e313c76bf68103af6"
  },
  "behaviours": {
-  "94a68ff3a1a26eacf1012a016482537f72de406f066ec51cbb11be213f3573fb": {
+  "add703a4aaa7e4dd8528c5e8bc5fbdd169b755ac249b422e313c76bf68103af6": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -4251,6 +4251,44 @@
       "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "exec:ledger_admin_entries": [
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):PUBLIC:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_auth:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_history:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_ledger:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_migrator:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_rates:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_readonly:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_settle:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_stepup:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "exec:ledger_admin_summary": [
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):PUBLIC:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_auth:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_history:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_ledger:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_migrator:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_rates:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_readonly:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_settle:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_stepup:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "exec:ledger_carry_forward": [
       "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):PUBLIC:EXECUTE",
       "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_alertdelivery:EXECUTE",
@@ -7242,6 +7280,14 @@
       "function|ledger_admin_creator_rates|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "proisstrict:ledger_admin_entries": [
+      "function|ledger_admin_entries|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "proisstrict:ledger_admin_summary": [
+      "function|ledger_admin_summary|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "proisstrict:ledger_carry_forward": [
       "function|ledger_carry_forward|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
@@ -7864,6 +7910,14 @@
      ],
      "prosecdef:ledger_admin_creator_rates": [
       "function|ledger_admin_creator_rates|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "prosecdef:ledger_admin_entries": [
+      "function|ledger_admin_entries|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "prosecdef:ledger_admin_summary": [
+      "function|ledger_admin_summary|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "prosecdef:ledger_carry_forward": [
@@ -23937,6 +23991,42 @@
       "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_stepup:EXECUTE",
       "function|ledger_admin_creator_rates|function_acl:ledger_admin_creator_rates(p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer):hyperchat_worker:EXECUTE"
      ],
+     "exec:ledger_admin_entries": [
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):PUBLIC:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_auth:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_history:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_ledger:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_migrator:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_rates:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_readonly:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_settle:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_stepup:EXECUTE",
+      "function|ledger_admin_entries|function_acl:ledger_admin_entries(p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer):hyperchat_worker:EXECUTE"
+     ],
+     "exec:ledger_admin_summary": [
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):PUBLIC:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_auth:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_history:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_ledger:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_migrator:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_rates:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_readonly:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_settle:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_stepup:EXECUTE",
+      "function|ledger_admin_summary|function_acl:ledger_admin_summary(p_actor uuid, p_streamer uuid):hyperchat_worker:EXECUTE"
+     ],
      "exec:ledger_carry_forward": [
       "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):PUBLIC:EXECUTE",
       "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_alertdelivery:EXECUTE",
@@ -26659,6 +26749,12 @@
      "proisstrict:ledger_admin_creator_rates": [
       "function|ledger_admin_creator_rates|function_attr:proisstrict"
      ],
+     "proisstrict:ledger_admin_entries": [
+      "function|ledger_admin_entries|function_attr:proisstrict"
+     ],
+     "proisstrict:ledger_admin_summary": [
+      "function|ledger_admin_summary|function_attr:proisstrict"
+     ],
      "proisstrict:ledger_carry_forward": [
       "function|ledger_carry_forward|function_attr:proisstrict"
      ],
@@ -27126,6 +27222,12 @@
      ],
      "prosecdef:ledger_admin_creator_rates": [
       "function|ledger_admin_creator_rates|security"
+     ],
+     "prosecdef:ledger_admin_entries": [
+      "function|ledger_admin_entries|security"
+     ],
+     "prosecdef:ledger_admin_summary": [
+      "function|ledger_admin_summary|security"
      ],
      "prosecdef:ledger_carry_forward": [
       "function|ledger_carry_forward|security"
@@ -38804,10 +38906,10 @@
   }
  },
  "heads": {
-  "0122": "df6665fc057593c408c2908e311fa080ad908aa84e1e6ff5b6293cc284014a8b"
+  "0122": "5ac624669a492e16db328bb82ce3f743e931417ff40cc8b624bd090a71dfac8c"
  },
  "snapshots": {
-  "df6665fc057593c408c2908e311fa080ad908aa84e1e6ff5b6293cc284014a8b": {
+  "5ac624669a492e16db328bb82ce3f743e931417ff40cc8b624bd090a71dfac8c": {
    "column_acl": [
     [
      "donations",
@@ -39148,6 +39250,8 @@
     "job_enqueue",
     "jobs_purge",
     "ledger_admin_creator_rates",
+    "ledger_admin_entries",
+    "ledger_admin_summary",
     "ledger_creator_rate_set",
     "ledger_fx_account_holds",
     "ledger_fx_evidence_state",
@@ -39285,6 +39389,12 @@
     "ledger_adjustment_post": [],
     "ledger_adjustments_guard": [],
     "ledger_admin_creator_rates": [
+     "hyperchat_app"
+    ],
+    "ledger_admin_entries": [
+     "hyperchat_app"
+    ],
+    "ledger_admin_summary": [
      "hyperchat_app"
     ],
     "ledger_carry_forward": [],
@@ -39836,6 +39946,26 @@
     },
     "ledger_admin_creator_rates": {
      "args": "p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "s",
+     "returns": "record",
+     "strict": false
+    },
+    "ledger_admin_entries": {
+     "args": "p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_offset integer",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "s",
+     "returns": "record",
+     "strict": false
+    },
+    "ledger_admin_summary": {
+     "args": "p_actor uuid, p_streamer uuid",
      "lanname": "plpgsql",
      "proconfig": [
       "search_path=pg_catalog, pg_temp"
@@ -41418,6 +41548,8 @@
     "ledger_adjustment_post": "ea7b8b5ee30e534778e0bbb64736aa3a",
     "ledger_adjustments_guard": "6e22257b5a6001d911f0d80dcba5db0b",
     "ledger_admin_creator_rates": "b9201d5e36aafb4af0e77935223eb936",
+    "ledger_admin_entries": "e4f4189125338cb576e3f0d81bc69063",
+    "ledger_admin_summary": "da93b9352f12b32322109ad90e56f2b9",
     "ledger_carry_forward": "f0660f00735cbe371e692b8f8f05ca1d",
     "ledger_creator_rate_set": "4d0503bef56c52b49c6e4bfa7c0ad03a",
     "ledger_creator_rates_guard": "68e43dcb41c021cd96135e58a13d28b6",

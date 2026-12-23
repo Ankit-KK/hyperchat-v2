@@ -12,9 +12,10 @@ from app.payments import verify
 from app.payments.verify import OWNER, OWNER_ONLY, _delta, _fn, head_expectations, i10_problems
 from tests.payments import verify_head_snapshot as snapshot
 from tests.payments.test_verify_rev7_units import (
-    ROLES_SQL, FakeConn, FakeCursor, _head_inputs, _privilege_targets, acl_value_problems, registry_problems, run,
-    schema_usage_problems,
+    ROLES_SQL, FakeConn, FakeCursor, _head_inputs, _privilege_targets, _statement_objects, acl_value_problems,
+    registry_problems, run, schema_usage_problems,
 )
+from tests.payments.verify_helpers import ADMIN_READS, WEAKER_ADMIN_CHECKS, weaken_admin_check
 
 FIXTURE = json.loads((Path(__file__).with_name("verify_head_snapshot_0034_0051.json")).read_text(encoding="utf-8"))
 SNAPSHOT_HEADS = [f"{i:04d}" for i in range(34, 52)]  # generated from 6a-2.10 (c1e49a9); 0034-0050 = the 6a-2.9 digests
@@ -1853,17 +1854,22 @@ FIXTURE_LEDGER_READS = json.loads((Path(__file__).with_name(f"verify_head_snapsh
                                   .read_text(encoding="utf-8"))
 
 
-def test_the_admin_ledger_reads_head_moves_no_payment_expectation():
-    """Head 0093 (read-only definers over the shadow ledger, EXECUTE hyperchat_app): no table, grant, trigger or
-    payment object changes, so its expectations are the viewer terms head's (0092) exactly; pinned by its fixture."""
+def test_the_admin_ledger_reads_head_adds_only_its_two_pinned_readers():
+    """Head 0093 (read-only definers over the shadow ledger, EXECUTE hyperchat_app): the summary and the entries are
+    pinned; every other expectation is the viewer terms head's (0092) exactly; pinned by its fixture."""
     snap = snapshot.canonical(after_fields(LEDGER_READS_HEAD))
     assert list(FIXTURE_LEDGER_READS["heads"]) == [LEDGER_READS_HEAD]
     assert snapshot.digest(snap) == FIXTURE_LEDGER_READS["heads"][LEDGER_READS_HEAD]
     assert snap == FIXTURE_LEDGER_READS["snapshots"][FIXTURE_LEDGER_READS["heads"][LEDGER_READS_HEAD]]
     assert snapshot.behaviour(i10_problems, snap, LEDGER_READS_HEAD) == FIXTURE_LEDGER_READS["behaviours"][
         FIXTURE_LEDGER_READS["behaviour_heads"][LEDGER_READS_HEAD]]
-    assert snap == snapshot.canonical(after_fields(TERMS_HEAD))
     assert found(at(LEDGER_READS_HEAD), LEDGER_READS_HEAD) == []
+    before, reads = snapshot.canonical(after_fields(TERMS_HEAD)), set(ADMIN_READS)
+    assert not reads & set(before["functions"]) and reads <= set(snap["definers"])
+    assert {n: snap["fn_acls"][n] for n in reads} == {n: ["hyperchat_app"] for n in reads}
+    for k in ("functions", "pins", "fn_acls"):
+        snap[k] = {n: x for n, x in snap[k].items() if n not in reads}
+    assert {**snap, "definers": [n for n in snap["definers"] if n not in reads]} == before
 SETTLEMENT_HEAD = "0094"  # shared ledger item 5, settlement records
 FIXTURE_SETTLEMENT = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SETTLEMENT_HEAD}.json"))
                                 .read_text(encoding="utf-8"))
@@ -2039,9 +2045,9 @@ FIXTURE_REASONS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{R
                              .read_text(encoding="utf-8"))
 
 
-def test_the_payout_block_reasons_head_moves_no_payment_expectation():
-    """Head 0100 (two read-only admin readers re-rendered, same signatures and ACL): its expectations are the preceding
-    head's exactly; pinned by its fixture."""
+def test_the_payout_block_reasons_head_repins_only_the_summary():
+    """Head 0100 (two read-only admin readers re-rendered, same signatures and ACL): the summary's body is pinned again;
+    every other expectation is the preceding head's exactly; pinned by its fixture."""
     heads = list(verify.HEAD_DELTAS)
     snap = snapshot.canonical(after_fields(REASONS_HEAD))
     assert list(FIXTURE_REASONS["heads"]) == [REASONS_HEAD]
@@ -2049,7 +2055,8 @@ def test_the_payout_block_reasons_head_moves_no_payment_expectation():
     assert snap == FIXTURE_REASONS["snapshots"][FIXTURE_REASONS["heads"][REASONS_HEAD]]
     assert snapshot.behaviour(i10_problems, snap, REASONS_HEAD) == FIXTURE_REASONS["behaviours"][
         FIXTURE_REASONS["behaviour_heads"][REASONS_HEAD]]
-    assert snap == snapshot.canonical(after_fields(heads[heads.index(REASONS_HEAD) - 1]))
+    before = snapshot.canonical(after_fields(heads[heads.index(REASONS_HEAD) - 1]))
+    assert snap["pins"].pop("ledger_admin_summary") != before["pins"].pop("ledger_admin_summary") and snap == before
     assert found(at(REASONS_HEAD), REASONS_HEAD) == []
 
 
@@ -2579,7 +2586,8 @@ FINAL_SHARES_REPLACED = {"ledger_post_donation", "ledger_post_stripe_donation", 
                          "agency_commission_post", "payout_blocks_in_force", "ledger_payout_figures",
                          "ledger_payout_shadow_build", "ledger_payout_batch_close", "ledger_fx_settle",
                          "ledger_fx_unsettled", "ledger_fx_settle_pending", "ledger_settlement_ready",
-                         "ledger_settlement_rematch", "ledger_settlement_preview"}
+                         "ledger_settlement_rematch", "ledger_settlement_preview", "ledger_admin_summary",
+                         "ledger_admin_entries"}
 
 
 def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_bodies_it_replaces():
@@ -2610,3 +2618,20 @@ def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_
         assert {n: v for n, v in snap[k].items() if n not in FINAL_SHARES_FNS | FINAL_SHARES_RULES} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(FINAL_SHARES_HEAD), FINAL_SHARES_HEAD) == []
+
+
+@pytest.mark.parametrize("how", WEAKER_ADMIN_CHECKS)
+@pytest.mark.parametrize("name", ADMIN_READS)
+def test_an_administrator_read_without_its_full_check_is_body_drift(name, how):
+    """Both texts come from the migration: its own body is the pinned one, the weakened one is flagged. No database;
+    test_verify_db alters the real function."""
+    statements, _ = _head_inputs(FINAL_SHARES_HEAD)
+    (sql,) = [s for s in statements if f"FUNCTION public.{name}(" in s]
+
+    def verdict(text):
+        cat = at(FINAL_SHARES_HEAD)
+        (row,) = [r for r in cat["functions"] if r["name"] == name]
+        row["src"] = _statement_objects([text])[0][name]
+        return found(cat, FINAL_SHARES_HEAD)
+    assert verdict(sql) == []
+    assert verdict(weaken_admin_check(sql, how)) == ["body_drift"]

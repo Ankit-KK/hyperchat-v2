@@ -2368,10 +2368,22 @@ HEAD_DELTAS = {
                   ("donation_intents_viewer_terms_guard", "BEFORE", "ROW", frozenset({"INSERT", "UPDATE"}))},
         fn_acls={"donation_intents_viewer_terms_guard": frozenset()},
     ),
-    "0093": no_payment_delta("admin ledger reads (read only): three STABLE SECURITY DEFINER readers over the shadow "
-                             "ledger (summary with the payout blocks in force and 0090's exclusion, entries, FX "
-                             "records), each refusing a non-admin actor, EXECUTE hyperchat_app only; no table, grant, "
-                             "trigger or role changes, no write, and no existing ledger or payment object is replaced"),
+    "0093": _delta(
+        "admin ledger reads (read only): three STABLE SECURITY DEFINER readers over the shadow "
+        "ledger (summary with the payout blocks in force and 0090's exclusion, entries, FX "
+        "records), each refusing a non-admin actor, EXECUTE hyperchat_app only; no table, grant, "
+        "trigger or role changes, no write, and no existing ledger or payment object is replaced. The summary and the "
+        "entries are pinned, their administrator check included (owner decision 2026-12-23)",
+        functions={"ledger_admin_summary": _fn("p_actor uuid, p_streamer uuid", "record", "plpgsql", _SPT_ONLY,
+                                               volatile="s"),
+                   "ledger_admin_entries": _fn("p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time "
+                                               "zone, p_to timestamp with time zone, p_limit integer, p_offset integer",
+                                               "record", "plpgsql", _SPT_ONLY, volatile="s")},
+        pins={"ledger_admin_summary": "3a1e63c77382da4f73d30608ccf273de",  # md5(prosrc) of the rendered bodies
+              "ledger_admin_entries": "aef55b327eed8709ca236875f9b264bd"},
+        definers=frozenset({"ledger_admin_summary", "ledger_admin_entries"}),
+        fn_acls={n: frozenset({"hyperchat_app"}) for n in ("ledger_admin_summary", "ledger_admin_entries")},
+    ),
     "0094": _delta(
         "shared ledger item 5 PR 1, settlement records (migration 0094; coordinator-approved design r2 2026-12-09): "
         "SHADOW EVIDENCE ONLY. Eight append-only owner-owned tables (0067's ledger_entries_append_only, the owner too) and "
@@ -2627,10 +2639,14 @@ HEAD_DELTAS = {
         roles={"hyperchat_settle": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_settle"}),
     ),
-    "0100": no_payment_delta("two of 0093's read-only admin readers re-rendered (same signatures and ACL, EXECUTE "
-                             "hyperchat_app only): ledger_admin_summary names the batch close's own exclusion (0097's "
-                             "text) and 0084's gate per provider, and both readers take 0098's settlement record as the "
-                             "settled marker; no table, grant, trigger or role changes and no write"),
+    "0100": _delta(
+        "two of 0093's read-only admin readers re-rendered (same signatures and ACL, EXECUTE "
+        "hyperchat_app only): ledger_admin_summary names the batch close's own exclusion (0097's "
+        "text) and 0084's gate per provider, and both readers take 0098's settlement record as the "
+        "settled marker; no table, grant, trigger or role changes and no write",
+        pins={"ledger_admin_summary": "832f8fdea60f673c7af8a4fbbb29df13"},  # md5(prosrc) of the rendered body
+        fn_acls={"ledger_admin_summary": frozenset({"hyperchat_app"})},
+    ),
     "0101": _delta(
         "platform reserve records (row 7.8, 0101 on 0100; owner decision A8 C 2026-12-13): RECORDS ONLY. Two append-only "
         "owner-owned tables (0067's ledger_entries_append_only, the owner too; hyperchat_readonly SELECT only; the "
@@ -2877,7 +2893,9 @@ HEAD_DELTAS = {
               "ledger_fx_settle_pending": "fa0295f748a8f9bd89bf06d7e74df0be",
               "ledger_settlement_ready": "1a97917abecfe782f260adb3aed75bfd",
               "ledger_settlement_rematch": "4f60f962e33b1e991b6ef65775e1fcbe",
-              "ledger_settlement_preview": "a2c03b0b107521ad565e4d5851973582"},
+              "ledger_settlement_preview": "a2c03b0b107521ad565e4d5851973582",
+              "ledger_admin_summary": "da93b9352f12b32322109ad90e56f2b9",
+              "ledger_admin_entries": "e4f4189125338cb576e3f0d81bc69063"},
         triggers={**{(t, f"{t}_{suffix}"): spec
                      for t in ("ledger_fx_share_settlements", "ledger_fx_refund_settlements", "ledger_fx_shares_switch")
                      for suffix, spec in (
