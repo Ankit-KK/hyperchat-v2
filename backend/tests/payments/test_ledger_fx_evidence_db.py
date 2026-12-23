@@ -267,14 +267,19 @@ def test_an_unknown_hold_stops_a_razorpay_line_and_never_a_stripe_one(hold):
     assert ready("razorpay", None, None) is ready("razorpay", False, None) is False
 
 
+@pytest.mark.parametrize("hold", [None, False])  # None: as the Stripe parser stores it
 @pytest.mark.parametrize("status", ["paid", "failed", "canceled", "pending", "in_transit"])
-def test_a_stripe_line_counts_only_in_a_paid_payout(status):
+def test_a_stripe_line_counts_only_in_a_paid_payout(status, hold):
     did = _stripe_paid(_creator(), "100", "INR")
     assert _spost(did) == "recognized"
     with fixture_db() as conn:
         pi = conn.execute("SELECT provider_payment_id FROM public.ledger_entries WHERE donation_id = %s LIMIT 1",
                           (did,)).fetchone()[0]
     line = _ref("txn_TEST")
-    _synced([_line(line, pi, 10000, settlement=_ref("po_TEST"), utr=None, settled=None, status="available", when=WHEN)],
-            provider="stripe", status=status)
+    _synced([_line(line, pi, 10000, settlement=_ref("po_TEST"), utr=None, settled=None, on_hold=hold, status="available",
+                   when=WHEN)], provider="stripe", status=status)
+    with fixture_db() as conn:
+        assert conn.execute("SELECT t.on_hold, t.provider_status FROM public.ledger_settlement_line_states t "
+                            "JOIN public.ledger_settlement_lines l ON l.id = t.line_id WHERE l.line_ref = %s",
+                            (line,)).fetchall() == [(hold, "available")]
     assert _matches(line)[-1][0] == ("exact" if status == "paid" else "pending")

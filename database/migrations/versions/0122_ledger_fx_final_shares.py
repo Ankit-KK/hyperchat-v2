@@ -37,6 +37,9 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   ledger_fx_settle answers awaiting_settlement_record. No evidence of a Stripe settlement exists yet, foreign or INR
   (0098's own CHECKs refuse the record), so none of them can become final before the migration that brings it.
 * The administrators' entry list (0093) accepts the new kind as a filter.
+* The three administrator reads replaced here (summary, entry list, import preview) also need a live session of the
+  administrator they name: not revoked, neither idle nor absolute expiry reached. Their refusal is the one they had. It
+  shows that this administrator is signed in, not that they asked for the read.
 * Which evidence counts (Q-115: "If settlement evidence is missing, incomplete or inconsistent, the affected donation
   remains unsettled."). ledger_settlement_confirmed(settlement): the provider's newest status says it was sent (processed
   / paid), the sync's newest stored read covers every stored line (an imported file alone settles nothing), and no report of
@@ -357,6 +360,11 @@ REMATCH_SQL = _once(_replace_fn(_RECORDS.REMATCH_SQL), """\
 REMATCH_SQL = _once(REMATCH_SQL, "public.ledger_settlement_ready(s.provider, st.settled, st.on_hold, st.provider_status)) c",
                     "public.ledger_settlement_ready(s.provider, st.settled, st.on_hold, st.provider_status)\n"
                     "                AND s.id IN (SELECT ok.id FROM ok)) c")
+# p_actor of the three administrator reads replaced here: an active administrator with a live session (owner 2026-12-23)
+_ACTIVE_ADMIN = "SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active"
+_SIGNED_IN = """SELECT 1 FROM public.users u JOIN public.sessions live ON live.user_id = u.id
+                       WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active AND live.revoked_at IS NULL
+                         AND live.idle_expires_at > now() AND live.absolute_expires_at > now()"""
 # the preview: as the import will class it, so a line this file would add to a confirmed settlement undoes it here too
 PREVIEW_SQL = _once(_replace_fn(_RECORDS.PREVIEW_SQL), """\
                                  FROM (SELECT c.o_class AS c, count(*) AS n
@@ -379,6 +387,8 @@ PREVIEW_SQL = _once(_replace_fn(_RECORDS.PREVIEW_SQL), """\
 PREVIEW_SQL = _once(PREVIEW_SQL, "x.e ->> 'provider_status')) c\n",
                     "x.e ->> 'provider_status')\n"
                     "                                           AND x.e ->> 'settlement_ref' IN (SELECT ok.provider_ref FROM ok)) c\n")
+PREVIEW_SQL = _once(PREVIEW_SQL, "SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.is_active AND u.role = 'admin'",
+                    _SIGNED_IN)
 
 
 def _alert(message: str, indent: int) -> str:
@@ -540,8 +550,9 @@ def _account_hold(sql: str) -> str:
 
 
 CLOSE_SQL = _account_hold(_EXPORT.CLOSE_SQL)
-SUMMARY_SQL = _account_hold(_SUMMARY.SUMMARY_SQL)
+SUMMARY_SQL = _once(_account_hold(_SUMMARY.SUMMARY_SQL), _ACTIVE_ADMIN, _SIGNED_IN)
 ENTRIES_SQL = _once(_replace_fn(_READS.ENTRIES_SQL), f"({_READS.KINDS_SQL})", f"({_READS.KINDS_SQL}, '{KIND}', '{REFUND_KIND}')")
+ENTRIES_SQL = _once(ENTRIES_SQL, _ACTIVE_ADMIN, _SIGNED_IN)
 
 # ── the settlement of the shares ─────────────────────────────────────────────────
 APPLY_SQL = f"""
