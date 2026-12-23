@@ -20,6 +20,7 @@ from tests.payments.test_ledger_settlement_db import (_clean, _line, _receipt_ca
                                                       importer)
 from tests.payments.test_payout_batches_db import gate_open  # noqa: F401 (autouse fixture)
 from tests.payments.test_payout_fence_db import _dispute
+from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active", "test_only_receipts_count_as_verified")]
 NET = INR - 2360  # what the bank must have received for `_row`
