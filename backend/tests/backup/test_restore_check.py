@@ -456,7 +456,7 @@ def test_the_restore_runbooks_keep_the_api_and_its_socket_down_until_the_session
     text, corruption, _, vps = runbooks()
     order = (f"{TOOL} stop", f"{TOOL} check && <command>", "**Close the old database", "pg_restore --exit-on-error",
              "**Do not switch to it yet:**", "-m app.backup.sessions --dsn", "-m app.backup.obs_links --dsn",
-             "**Switch to the restored database", "6. **Start the services", f"{TOOL} start", "HYPERCHAT_MEDIA_CLEANUP_HOLD=true")
+             "**Switch to the restored database", "6. **Start the services", f"{TOOL} start <that oid>", "HYPERCHAT_MEDIA_CLEANUP_HOLD=true")
     at = [corruption.index(step) for step in order]
     assert at == sorted(at) and corruption.count(f"{TOOL} stop") == corruption.count(f"{TOOL} start") == 1
     assert "Only exit 0 with the last line `LOCKED`" in corruption and "Only exit 0 with `STARTED` counts" in corruption
@@ -464,17 +464,24 @@ def test_the_restore_runbooks_keep_the_api_and_its_socket_down_until_the_session
     assert not STARTS.search(corruption) and "systemctl mask hyperchat" not in text
     by_hand = corruption[corruption.index("**Two more checks, by hand:**"):corruption.index("2. **Choose a set")]
     assert "/etc/hyperchat*/*.env" in by_hand and "pg_stat_activity" in by_hand
-    for needed in ("the lock is on the API's two units", "name the old database, which is closed", "Start none of them before step 6"):
+    for needed in ("stops and disables every unit that opens the database", "by a\n     timer, by `Restart=` or at boot",
+                   "a second stop never changes it", "Never take a lock off by hand", "asks for the old database, which is closed"):
         assert needed in corruption, needed
     start = corruption[at[-3]:]
-    assert start.index("verifier first") < start.index("takes the lock off") < start.index("starts the API") \
-        < start.index("the worker, then cleanup")
-    at = [vps.index(step) for step in ("not enabled and not started before step 9", "**Leave out these commands",
-                                       "**Stop and lock** as soon as", "**Proof for a new server:**",
+    said = ("the open database with that oid", "verifier first", "then the API", "its database answers", "that oid and to no other",
+            "does it enable", "not on the list of the first stop", "locks and stops everything again", "run `stop`, then `start`",
+            "the worker, then cleanup", "`COMPLETE`")
+    assert [start.index(x) for x in said] == sorted(start.index(x) for x in said)
+    at = [vps.index(step) for step in ("not started before step 9", "**Leave out these commands",
+                                       "**Enable, then stop and lock at once,**", "**Proof for a new server:**",
                                        "-m app.backup.sessions --dsn", "-m app.backup.obs_links --dsn", f"{TOOL} start")]
     assert at == sorted(at)
-    # as above; only the list of commands to leave out may name them
-    assert not STARTS.search(vps[:at[1]] + vps[at[2]:])
+    # as above; only the list of commands to leave out may name them, and one command that enables, starts nothing (no
+    # --now) and stops, locks and disables at once: so the units that may start again are written down
+    enable = f"`systemctl enable {API_UNITS} {API_UNITS.replace('-api', '-stepup')} hyperchat[-prod]-worker.service "
+    enable = vps[vps.index(enable):vps.index("`", vps.index(enable) + 1) + 1]
+    assert enable.endswith(f" && {TOOL} stop`") and "--now" not in enable and at[2] < vps.index(enable) < at[3]
+    assert not STARTS.search(vps[:at[1]] + vps[at[2]:].replace(enable, ""))
     # the commands to leave out are the ones deploy/README.md has, and none that starts these units is forgotten
     left_out, readme = vps[at[1]:at[2]], (REPO / "deploy/README.md").read_text(encoding="utf-8")
     named = re.findall(r"`(systemctl (?:enable --now|restart) [^`]+)`", left_out)
@@ -507,26 +514,13 @@ def test_the_check_stands_in_front_of_every_restore_command():
     assert (REPO / "deploy/tools/restore-services.sh").is_file()
 
 
-def test_the_fallback_has_the_scripts_commands_and_proofs_in_order():
+def test_the_fallback_names_a_command_for_each_of_the_scripts():
+    """What its commands do is tried on a stand-in host in tests/test_deploy_restore_services.py."""
     _, _, fallback, _ = runbooks()
-    script = (REPO / "deploy/tools/restore-services.sh").read_text(encoding="utf-8")
-    assert f'ASSERTION="{ASSERTION}"' in script
-    lock = f"printf '[Unit]\\n{ASSERTION}\\n' > /etc/systemd/system/$u.d/restore-lock.conf || exit 1"
-    unlock = "rm " + " ".join(f"/etc/systemd/system/{u}.d/restore-lock.conf" for u in API_UNITS.split()) + " &&"
-    count = f"grep -c '^{ASSERTION}')\" = "
-    order = ("--state=enabled", lock, "systemctl daemon-reload &&", count + "2 ]", "&& echo LOCKED ||", "`systemctl stop`",
-             "`systemctl disable`", f"systemctl enable --now {API_UNITS.replace('-api', '-stepup')}", unlock, count + "0 ]", "echo UNLOCKED ||",
-             f"systemctl start {API_UNITS}", "--unix-socket /run/hyperchat[-prod]-api.sock", "Only then `systemctl enable`")
-    at = [fallback.index(step) for step in order]
-    assert at == sorted(at)
-    for needed in ("systemctl is-active", "systemctl is-enabled", "ss -xlH", "journalctl -o short-iso | head -n 1",
-                   "journalctl -u hyperchat[-prod]-api.service --since", "-p NeedDaemonReload", "`--port`",
-                   "ss -Hltn 'sport = :8001'", "api-socket-rollback.sh", "still do step 4"):
-        assert needed in fallback, needed
-    listed = set()  # the same units as the script's
-    for names, kinds in re.findall(r"hyperchat\[-prod\]-\{([a-z,-]+)\}\.(\{[a-z,]+\}|service)", fallback):
-        listed |= {f"{n}.{k}" for n in names.split(",") for k in kinds.strip("{}").split(",")}
-    assert listed == set(re.findall(r'"\$U-([a-z-]+\.(?:socket|service|timer))"', script))
+    assert "Not a shorter way" in fallback and fallback.index("**First try to bring the script:**") < fallback.index("```bash")
+    for script, by_hand in (("stop`", "`stop_all; check`"), ("check && <command>`", "`check && <command>`"),
+                            ("start <oid>`", "`start <oid> \\|\\| { stop_all; check; }`")):
+        assert f"| `restore-services.sh <dev\\|prod> {script} | {by_hand} |" in fallback, script
 
 
 def test_the_restore_runbooks_prove_which_database_the_sessions_step_used():
