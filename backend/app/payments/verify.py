@@ -2830,7 +2830,7 @@ HEAD_DELTAS = {
         "row, ledger entry, rule or other function changes.",
         functions={"ledger_admin_creator_fee": _fn("p_actor uuid, p_streamer uuid", "record", "plpgsql", _SPT_ONLY,
                                                    volatile="s")},
-        pins={"ledger_admin_creator_fee": "a1fdcc9959ae96aba1c68a7d501cf40f"},  # md5(prosrc), PostgreSQL 17
+        pins={"ledger_admin_creator_fee": "13636acffd0abd156d2dc23f9fdf8eab"},  # md5(prosrc), PostgreSQL 17
         definers=frozenset({"ledger_admin_creator_fee"}),
         fn_acls={"ledger_admin_creator_fee": frozenset({"hyperchat_app"})},
     ),
