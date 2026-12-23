@@ -440,6 +440,44 @@ def test_an_activation_is_dated_after_its_locks(portal, identity):  # noqa: F811
     assert activated_at >= released, (activated_at, released)
 
 
+def test_an_activation_whose_administrator_expires_during_the_identity_check_is_refused(portal, identity):  # noqa: F811
+    """9027: the first check has passed and holds the session, so only the clock can end it. The second one, after the
+    identity check, is an error, so the route undoes the whole transaction (the answer:
+    test_administrator_session_answers_units.py)."""
+    aff, uid, _ = onboarded(portal, "aver-late")
+    other = creator_owner("aver-late-other")
+    fingerprint(other, D)
+    fingerprint(uid, D)
+    actor = admin_id_of(portal, "aver-late-root")
+    with db() as c:  # the first PAN's case is settled, so the verdict is 'none' and nothing else stops it
+        assert c.execute("SELECT o_result FROM public.agency_affiliation_activate(%s, %s)",
+                         (aff, actor)).fetchone()[0] == "identity_ambiguous"
+    settle(uid, "different_people")
+    before, out = state(aff), {}
+
+    def run():
+        with db() as c:
+            try:
+                out["answer"] = c.execute("SELECT o_result FROM public.agency_affiliation_activate(%s, %s)",
+                                          (aff, actor)).fetchone()[0]
+            except psycopg.Error as exc:
+                out["error"] = exc
+    with fixture_db() as hold:
+        hold.execute("BEGIN")
+        hold.execute("SELECT pg_advisory_xact_lock(1768189283, 0)")  # 0082's identity lock
+        with fixture_db() as conn:
+            conn.execute("UPDATE public.sessions SET idle_expires_at = clock_timestamp() + interval '2 seconds' "
+                         "WHERE user_id = %s", (actor,))
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        hold.execute("SELECT pg_sleep(3)")  # past the expiry
+        assert out == {}, "the activation did not wait for the identity lock"
+        hold.execute("COMMIT")
+    worker.join(10)
+    assert isinstance(out.get("error"), psycopg.errors.InsufficientPrivilege) and "no longer signed in" in str(out["error"])
+    assert state(aff) == before and decisions(uid) == ["different_people"]
+
+
 def admin_id_of(app, local: str) -> str:
     admin(app, local)
     return admin_id(local)

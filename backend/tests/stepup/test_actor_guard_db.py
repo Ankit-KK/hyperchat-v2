@@ -107,6 +107,7 @@ UNGUARDED_FUNCTIONS = {
     "ledger_creator_rate_set": COLUMNS["ledger_creator_rates.actor_user_id"],
     "ledger_shadow_adjustment_record": COLUMNS["ledger_adjustments.actor_user_id"],
     "payment_refund_confirm": COLUMNS["payment_refund_confirmations.actor_user_id"],
+    "admin_session_hold": "records nothing: the check before a write (9025); no runtime role may execute it",
     "donation_audio_replay": "a creator or moderator replays an alert; no passkey action, records only a label",
 }
 FIND_COLUMNS = """

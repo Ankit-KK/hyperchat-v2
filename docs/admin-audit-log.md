@@ -66,6 +66,18 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 | A rejection and its reason (0136) | Only with a passkey for exactly this application and reason. The reason never changes afterwards, and no application is created already rejected |
 | `kyc_restrict_creator`, `kyc_revoke_grace` | The name is an administrator who is signed in |
 
+**The administrator stays signed in until the write is finished.** Every check above goes through
+`admin_session_hold`, which no runtime role may run.
+
+- It locks the administrator's account and one session until the transaction ends. Ending the session, switching the
+  account off or removing the role waits for the write, or came first and the write is refused.
+- **With a passkey** it is the passkey's own session. **Without one** nothing names a session, so it is some live session
+  of that administrator, not necessarily the one of the request: if that one is ended while another is live, the write
+  passes.
+- Expiry is compared with the real clock. An expiry after the check and before the commit does not stop the write.
+- Only READ COMMITTED is accepted. **Before a deployment:** `SHOW default_transaction_isolation` must answer
+  `read committed` for each runtime role, or every such write is refused.
+
 **Passkeys and sessions are not the same proof.**
 
 - **With a passkey:** the transaction can name only the administrator who gave it, whether the record or the passkey comes
@@ -107,6 +119,9 @@ the passkey grants.
   administrator. A taken-over API can therefore first create the session that these checks ask for.
 
 ## Only an administrator who is signed in (migration 0137; `9027` until its turn)
+
+**Until the write is finished:** each of 0137's functions that writes also calls `admin_session_hold` (above), after its
+own locks and before its first write. The two reads only check. All of them refuse REPEATABLE READ and SERIALIZABLE.
 
 **The rule:** 28 functions that take an administrator's name refuse one who has no live session. Before, an active
 account was enough, signed in or not. 0137 changes 25 of them (agencies, creator fees and rates, exchange-rate page,

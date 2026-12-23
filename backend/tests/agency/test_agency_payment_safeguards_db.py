@@ -24,15 +24,17 @@ from tests.agency.test_agency_payments_db import (  # noqa: F401 (_forget_switch
 )
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture `enabled` needs)
 from tests.agency.test_agency_session_revocation_db import waiting_for_a_lock
-from tests.integration import db, fixture_db, requires_db
+from tests.integration import acting_admin, db, fixture_db, requires_db
 from tests.onboarding.conftest import set_enforcement
 from tests.payments.test_ledger_db import LEDGER, as_role
+from tests.stepup.test_admin_session_hold_db import ENDINGS, STRICTER, Later, expire, undone
 from tests.stepup.test_audit_record_rights_db import RUNTIME, not_present
 from tests.stepup.test_stepup_db import CONSUME, REFUSED, enrolled, grant, verifier  # noqa: F401 (verifier: fixture)
 
 pytestmark = requires_db
 DECIDE = "SELECT o_result FROM public.agency_invoice_decide(%s, %s, 'invalidate', 'issued in error')"
 VOID = "SELECT o_result FROM public.agency_invoice_payment_void(%s, %s, 'entered twice')"
+HAD_PAYMENT = "This invoice had a payment, so it cannot be invalidated, even after a void"
 DIRECT = "UPDATE public.agency_invoices SET state = 'invalidated', decision_reason = 'x' WHERE id = %s RETURNING state"
 
 
@@ -96,7 +98,7 @@ def test_a_commission_once_paid_is_never_claimable_or_payable_again(enabled, sto
     r = invalidate(a, h, invoice)
     again = submit(b, headers, claim(upload(enabled, b, headers), 3000, "asafe-twice-2"))
     assert (r.status_code, again.status_code) == (409, 422), (r.text, again.text)  # 422: nothing left to claim
-    assert r.json()["code"] == "payment_recorded"
+    assert r.json() == {"error": HAD_PAYMENT}
     assert invoice not in payable()  # a payout that reads this list would pay it again
     assert books(invoice) == before
     assert (balance(b)["reserved_minor"], balance(b)["available_minor"]) == (3000, 0)
@@ -108,12 +110,12 @@ def test_several_payments_and_corrections_change_nothing_about_that(enabled, sto
     for reference in ("UTR0001", "UTR-SAFE-2", "UTR-SAFE-3"):
         r = correct(a, h, invoice, voided, reference)
         assert r.status_code == 201, r.text
-        assert invalidate(a, h, invoice).json()["code"] == "invalid_transition"  # it is paid
+        assert invalidate(a, h, invoice).json()["error"].startswith("This invoice cannot take")  # it is paid
         assert (balance(b)["paid_minor"], balance(b)["available_minor"]) == (3000, 7000)
         r = void(a, h, invoice)
         assert r.status_code == 200, r.text
         voided = r.json()["payment_id"]
-        assert invalidate(a, h, invoice).json()["code"] == "payment_recorded" and invoice not in payable()
+        assert invalidate(a, h, invoice).json()["error"] == HAD_PAYMENT and invoice not in payable()
         assert (balance(b)["reserved_minor"], balance(b)["available_minor"]) == (3000, 7000)
     kept = books(invoice)
     assert (len(kept["payments"]), len(kept["voids"])) == (4, 4)  # every record stays
@@ -140,8 +142,10 @@ def test_no_direct_write_gets_around_it(enabled, store):  # noqa: F811
                 "SELECT %s, 'x', u.id FROM public.users u LIMIT 1")
     for role in (*RUNTIME, LEDGER):
         for sql, arg in ((DIRECT, invoice), (new_void, voided), *((sql, voided) for sql in gone)):
-            with as_role(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
-                conn.execute(sql, (arg,))
+            with as_role(role) as conn:
+                conn.execute("SET default_transaction_read_only = off")  # the missing right refuses, not readonly's default
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    conn.execute(sql, (arg,))
     assert books(invoice) == before
 
 
@@ -156,6 +160,7 @@ def test_a_void_needs_the_payments_switch_and_a_refusal_changes_nothing(enabled,
     assert (r.status_code, r.json()["code"]) == (409, "payments_disabled"), r.text
     with db() as conn:  # the database's own answer, whatever the API's setting says
         assert conn.execute(VOID, (invoice, admin_id("asafe-stop-root"))).fetchone()[0] == "payments_disabled"
+    with fixture_db() as conn:
         assert conn.execute("SELECT public.agency_finance_switch_on('payments')").fetchone()[0] is False  # still off
     assert books(invoice) == before
     payments_switch(True)  # the restore runbook's window: the record, its void and its correction, in that order
@@ -211,6 +216,55 @@ def test_an_administrator_who_is_not_signed_in_can_neither_void_nor_invalidate(e
             assert conn.execute(VOID, (invoice, who)).fetchone()[0] == "not_authorized", who
             assert conn.execute(DECIDE, (plain, who)).fetchone()[0] == "not_authorized", who
     assert (books(invoice), books(plain)) == before
+
+
+def ended_while_it_waits(sql: str, invoice: str, change: str) -> str:
+    """The function's answer when `change` ends its administrator while it waits for the invoice: its first check has
+    passed by then."""
+    who, got = acting_admin().user.id, []
+    with fixture_db() as first, db() as conn:
+        first.execute("BEGIN")
+        first.execute("SELECT 1 FROM public.agency_invoices WHERE id = %s FOR UPDATE", (invoice,))
+        second = Later(conn, lambda c: got.append(c.execute(sql, (invoice, who)).fetchone()[0]))
+        second.blocked()
+        if change in ENDINGS:
+            with fixture_db() as other:
+                other.execute(ENDINGS[change], (who,))
+        else:
+            expire(change, who)
+        first.execute("COMMIT")
+        assert second.done() is None
+    return got[0]
+
+
+def held_until_it_ends(sql: str, invoice: str, ending: str) -> str:
+    """The function's answer; `ending` waits for its open transaction, which is taken back at the end."""
+    who = acting_admin().user.id
+    with fixture_db() as conn:
+        with undone("hyperchat_app") as first:
+            got = first.execute(sql, (invoice, who)).fetchone()[0]
+            second = Later(conn, lambda c: c.execute(ENDINGS[ending], (who,)))
+            second.blocked()
+        assert second.done() is None
+    return got
+
+
+def test_both_functions_keep_the_session_protection_of_0137(enabled, store):  # noqa: F811
+    _, _, _, paid, a, h = approved(enabled, "asafe-hold", "XV")
+    _, _, _, plain, _, _ = approved(enabled, "asafe-hold2", "XW")
+    assert pay(a, h, paid).status_code == 201
+    before = books(paid), books(plain)
+    for sql, invoice, answer in ((VOID, paid, "voided"), (DECIDE, plain, "decided")):
+        for change in (*ENDINGS, "idle_expires_at", "absolute_expires_at"):
+            assert ended_while_it_waits(sql, invoice, change) == "not_authorized", (sql, change)
+        for ending in ENDINGS:
+            assert held_until_it_ends(sql, invoice, ending) == answer, (sql, ending)
+        for level in STRICTER:
+            with db() as conn:
+                conn.isolation_level = level
+                with pytest.raises(psycopg.errors.InvalidTransactionState, match="READ COMMITTED"), conn.transaction():
+                    conn.execute(sql, (invoice, acting_admin().user.id))
+    assert (books(paid), books(plain)) == before
 
 
 def test_a_passkey_is_still_needed_and_overrides_nothing(verifier, enabled, store):  # noqa: F811

@@ -9143,6 +9143,8 @@ def test_9024_changes_one_body_and_nothing_else_and_its_downgrade_restores_0104s
         after = _verification_function()
         assert after[1:] == before[1:] and after[0].count("step_up_required") == 2
         assert "PERFORM public.stepup_authorize" not in after[0]  # its answer is never discarded
+        level = after[0].index("current_setting('transaction_isolation') <> 'read committed'")  # SR-445-F1
+        assert level < after[0].index("public.users") and "transaction_isolation" not in before[0]
         command.downgrade(cfg, base)
         assert _verification_function() == before
     finally:
@@ -9234,7 +9236,7 @@ def test_9025_changes_exactly_the_listed_rights_and_its_downgrade_restores_every
                   "kyc_change_creator_status(uuid,text,text,uuid,text,text)",
                   "onboarding_issue_invite(uuid,text,integer,uuid,boolean)"}
         added = {"application_events_guard()", "streamer_name_changes_guard()", "stepup_grant_spend_guard()",
-                 "stepup_grant_proves(text,text,text,jsonb)"}
+                 "stepup_grant_proves(text,text,text,jsonb)", "admin_session_hold(uuid)"}
         assert {f[0] for f in lost["functions"]} == bodies and {f[0] for f in new["functions"]} == bodies | added
         assert {f[0::2] for f in new["functions"]} >= {f[0::2] for f in lost["functions"]}  # same owners
         assert {f[0::3] for f in new["functions"]} >= {f[0::3] for f in lost["functions"]}  # and same rights

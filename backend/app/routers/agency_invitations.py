@@ -17,6 +17,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
+import psycopg
 from fastapi import APIRouter, Depends, Query, Request
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
@@ -343,6 +344,7 @@ _ACTIVATE_REFUSALS = {
     "identity_ambiguous": (409, "The identity check is ambiguous: the partnership stays pending"),
     "identity_match": (409, "The creator's identity matches an existing creator: held for the owner's review"),
 }
+_SIGNED_OUT = "the administrator is no longer signed in"  # migration 9027's error, once cases may have been written
 # 0082: these refusals COMMIT, so the identity cases opened on the way stay for the owner's review; they are told to
 # the administrator only (no agency route reads an activation result)
 _IDENTITY_REFUSALS = ("identity_check_unavailable", "identity_ambiguous", "identity_match")
@@ -367,6 +369,10 @@ async def activate_affiliation(affiliation_id: str, request: Request, current: C
             result = (await cur.fetchone())[0]
             if result != "activated" and result not in _IDENTITY_REFUSALS:
                 raise _Refused(result)  # rolls back: nothing was written
+    except psycopg.errors.InsufficientPrivilege as exc:
+        if _SIGNED_OUT not in str(exc):
+            raise
+        raise AuthError(*_ACTIVATE_REFUSALS["not_authorized"], "not_authorized", "not_authorized") from None
     except _Refused as refused:
         status, message = _ACTIVATE_REFUSALS[str(refused)]
         raise AuthError(status, message, str(refused), str(refused)) from None

@@ -148,6 +148,17 @@ def test_every_function_that_takes_an_administrators_name_asks_for_a_session_or_
     assert set(CALLS) <= set(found)
 
 
+@pytest.mark.parametrize("level", [psycopg.IsolationLevel.REPEATABLE_READ, psycopg.IsolationLevel.SERIALIZABLE])
+def test_every_function_refuses_a_stricter_isolation_level(level):
+    who = acting_admin().user.id
+    with db() as conn:
+        conn.isolation_level = level
+        for name, (sql, args, _) in CALLS.items():
+            with pytest.raises(psycopg.errors.InvalidTransactionState, match="READ COMMITTED"), conn.transaction():
+                conn.execute(sql, args(who))
+                pytest.fail(name)
+
+
 INVITE = ("INSERT INTO public.user_invites (email, role, token_hash, invited_by, expires_at) "
           "VALUES (%s, 'streamer', %s, %s, now() + interval '1 day') RETURNING invited_by::text")
 

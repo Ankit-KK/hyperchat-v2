@@ -21,6 +21,12 @@ administrator's name check it themselves, below):
   (hyperchat_app; the last one hyperchat_auth too): the name must be an active administrator with a live session. Before,
   a signed-out one was enough, or for the KYC two any id. The first two answer 'not_authorized', as they did for an
   account that is no active administrator; the KYC two raise. An automatic invitation still names nobody.
+* Before the first write, admin_session_hold (no runtime role may run it) checks again and holds the administrator's
+  account row and a session until the transaction ends. Ending the session, switching the account off or removing the
+  role then waits for the write, or came first and refuses it. With a passkey it is the passkey's own session; without
+  one it is some live session of that administrator, not necessarily the one of the request. Expiry is compared with the
+  real clock, so a transaction opened before the expiry gets no longer. READ COMMITTED only: a stricter level would
+  check what the transaction's start saw.
 * Exempt, since they take no name and record nobody: onboarding_auto_activate, and 0078's trigger function
   agency_affiliation_refused_rejects_application. kyc_revoke_grace does not check again inside
   kyc_change_creator_status, which has checked the same name.
@@ -78,11 +84,53 @@ KEPT = (("user_signups", "reviewed_by"), ("agency_applications", "reviewed_by"),
 
 
 def _present(who: str) -> str:
-    """An active administrator who is signed in now, as 0114 asks. now(): a session this transaction itself ended.
-    Long aliases: 0027's guard, which takes this text, has a variable named s."""
+    """An active administrator who is signed in now, by the real clock. It locks nothing: a write also needs HOLD_SQL.
+    Long aliases: some functions that take this text have a variable named s."""
     return (f"EXISTS (SELECT 1 FROM public.sessions live JOIN public.users person ON person.id = live.user_id "
-            f"WHERE person.id = {who} AND person.role = 'admin' AND person.is_active AND live.idle_expires_at > now() "
-            "AND live.absolute_expires_at > now() AND (live.revoked_at IS NULL OR live.revoked_at = now()))")
+            f"WHERE person.id = {who} AND person.role = 'admin' AND person.is_active AND live.revoked_at IS NULL "
+            "AND live.idle_expires_at > clock_timestamp() AND live.absolute_expires_at > clock_timestamp())")
+
+
+def isolation_guard(name: str) -> str:
+    """The first statement of a function that decides on what is committed now."""
+    return f"""            IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
+                RAISE EXCEPTION '{name} needs READ COMMITTED' USING ERRCODE = 'invalid_transaction_state';
+            END IF;
+"""
+
+
+# The check before a write. Lock order: the account, then its session, as everything that changes an account.
+HOLD_SQL = f"""
+    CREATE FUNCTION public.admin_session_hold(p_actor uuid) RETURNS boolean LANGUAGE plpgsql {SEC} AS $$
+        DECLARE v_held uuid[];
+        BEGIN
+{isolation_guard("admin_session_hold")}\
+            IF EXISTS (SELECT 1 FROM public.stepup_grants spent
+                       WHERE spent.consumed_txid = pg_current_xact_id_if_assigned() AND spent.user_id <> p_actor) THEN
+                RAISE EXCEPTION 'the recorded administrator is not the one who gave the passkey' {REFUSE};
+            END IF;
+            PERFORM 1 FROM public.users person WHERE person.id = p_actor FOR SHARE;
+            SELECT array_agg(DISTINCT spent.session_id) INTO v_held FROM public.stepup_grants spent
+            WHERE spent.consumed_txid = pg_current_xact_id_if_assigned() AND spent.user_id = p_actor;
+            IF v_held IS NOT NULL THEN  -- the passkey's own session: another live one is no substitute
+                PERFORM 1 FROM public.sessions live WHERE live.id = ANY (v_held) ORDER BY live.id FOR SHARE;
+            ELSE  -- no passkey, so nothing names a session: hold one that is live
+                SELECT ARRAY[live.id] INTO v_held FROM public.sessions live
+                WHERE live.user_id = p_actor AND live.revoked_at IS NULL
+                  AND live.idle_expires_at > clock_timestamp() AND live.absolute_expires_at > clock_timestamp()
+                ORDER BY live.absolute_expires_at DESC, live.id LIMIT 1 FOR SHARE;
+            END IF;
+            -- a new statement: it reads what was committed before the locks were granted
+            RETURN v_held IS NOT NULL
+                AND EXISTS (SELECT 1 FROM public.users person
+                            WHERE person.id = p_actor AND person.role = 'admin' AND person.is_active)
+                AND NOT EXISTS (SELECT 1 FROM unnest(v_held) held (id) WHERE NOT EXISTS (
+                        SELECT 1 FROM public.sessions live
+                        WHERE live.id = held.id AND live.user_id = p_actor AND live.revoked_at IS NULL
+                          AND live.idle_expires_at > clock_timestamp()
+                          AND live.absolute_expires_at > clock_timestamp()));
+        END $$
+"""
 
 
 EVENT_GUARD_SQL = f"""
@@ -94,7 +142,7 @@ EVENT_GUARD_SQL = f"""
                 RAISE EXCEPTION 'an application''s % names its administrator', NEW.action {REFUSE};
             END IF;
             RETURN NEW;
-        ELSIF NOT {_present("NEW.actor_user_id")} THEN
+        ELSIF NOT public.admin_session_hold(NEW.actor_user_id) THEN
             RAISE EXCEPTION 'an application event names an administrator who is signed in' {REFUSE};
         ELSIF NEW.action = 'note' THEN
             RETURN NEW;
@@ -126,7 +174,7 @@ RENAME_GUARD_SQL = f"""
            OR EXISTS (SELECT 1 FROM public.streamer_name_changes n WHERE n.streamer_id = NEW.streamer_id
                       AND n.created_at = now()) THEN
             RAISE EXCEPTION 'this transaction did not give the creator this name, or already recorded it' {REFUSE};
-        ELSIF NEW.actor_via = 'admin' AND NOT {_present("NEW.actor_user_id")} THEN
+        ELSIF NEW.actor_via = 'admin' AND NOT public.admin_session_hold(NEW.actor_user_id) THEN
             RAISE EXCEPTION 'a rename names an administrator who is signed in' {REFUSE};
         END IF;
         RETURN NEW;
@@ -214,7 +262,7 @@ SIGNUPS_SQL = _once(SIGNUPS_SQL, "            IF NEW.email IS DISTINCT FROM OLD.
                 END IF;
             ELSIF NEW.reviewed_at IS DISTINCT FROM now()
                   OR (CASE WHEN NEW.reviewed_by IS NULL THEN pg_trigger_depth() = 1  -- deeper: 0078's own statement
-                           ELSE NOT {_present("NEW.reviewed_by")} END) THEN
+                           ELSE NOT public.admin_session_hold(NEW.reviewed_by) END) THEN
                 RAISE EXCEPTION 'a decision is dated now and names an administrator who is signed in' {REFUSE};
             END IF;
             IF NEW.email IS DISTINCT FROM OLD.email THEN""")
@@ -230,16 +278,42 @@ def _named_functions() -> tuple[str, str, str, str]:
             module.functions()["kyc_change_creator_status"], module._function(invite, "onboarding_issue_invite"))
 
 
-_KYC_ADMIN = f"""        BEGIN
-            IF session_user IN {API} AND NOT {_present("p_actor")} THEN
+def _kyc_admin(check: str) -> str:
+    return f"""            IF session_user IN {API} AND NOT {check} THEN
                 RAISE EXCEPTION 'a creator''s KYC restriction names an administrator who is signed in' {REFUSE};
+            END IF;
+"""
+
+
+_BEGIN = "        BEGIN\n"
+_HOLD = "public.admin_session_hold(p_actor)"
+_CREATOR_LOCKED = """            IF NOT FOUND THEN
+                RETURN NULL;
             END IF;
 """
 _WAS_ACTIVE = "SELECT 1 FROM public.users WHERE id = p_actor AND role = 'admin' AND is_active)"
 OLD_NAMED_SQL = _named_functions()
-NAMED_SQL = (*(_once(sql, "        BEGIN\n", _KYC_ADMIN) for sql in OLD_NAMED_SQL[:2]),
-             _once(OLD_NAMED_SQL[2], f"EXISTS ({_WAS_ACTIVE}", _present("p_actor")),
-             _once(OLD_NAMED_SQL[3], f"EXISTS (\n                    {_WAS_ACTIVE}", _present("p_actor")))
+REVOKE_SQL = _once(OLD_NAMED_SQL[0], _BEGIN, _BEGIN + isolation_guard("kyc_revoke_grace") + _kyc_admin(_HOLD))
+RESTRICT_SQL = _once(OLD_NAMED_SQL[1], _BEGIN,
+                     _BEGIN + isolation_guard("kyc_restrict_creator") + _kyc_admin(_present("p_actor")))
+RESTRICT_SQL = _once(RESTRICT_SQL, _CREATOR_LOCKED, _CREATOR_LOCKED + _kyc_admin(_HOLD))
+STATUS_SQL = _once(OLD_NAMED_SQL[2], "        BEGIN\n            source :=",
+                   _BEGIN + isolation_guard("kyc_change_creator_status") + "            source :=")
+STATUS_SQL = _once(STATUS_SQL, f"EXISTS ({_WAS_ACTIVE}", _present("p_actor"))
+STATUS_SQL = _once(STATUS_SQL, "            BEGIN\n                UPDATE public.streamers", f"""\
+            IF NOT {_HOLD} THEN  -- outside the block below: its rollback would release the locks
+                RETURN 'not_authorized';
+            END IF;
+            BEGIN
+                UPDATE public.streamers""")
+INVITE_SQL = _once(OLD_NAMED_SQL[3], _BEGIN, _BEGIN + isolation_guard("onboarding_issue_invite"))
+INVITE_SQL = _once(INVITE_SQL, f"EXISTS (\n                    {_WAS_ACTIVE}", _present("p_actor"))
+INVITE_SQL = _once(INVITE_SQL, "            UPDATE public.user_invites SET revoked_at = now()", f"""\
+            IF NOT p_automatic AND NOT {_HOLD} THEN
+                o_result := 'not_authorized'; RETURN;
+            END IF;
+            UPDATE public.user_invites SET revoked_at = now()""")
+NAMED_SQL = (REVOKE_SQL, RESTRICT_SQL, STATUS_SQL, INVITE_SQL)
 
 TRIGGERS = (
     f"""CREATE TRIGGER application_events_guard BEFORE INSERT ON public.application_events
@@ -253,7 +327,7 @@ TRIGGERS = (
         EXECUTE FUNCTION public.stepup_grant_spend_guard()""",
 )
 GUARDS = ("application_events_guard()", "streamer_name_changes_guard()", "stepup_grant_spend_guard()",
-          "stepup_grant_proves(text, text, text, jsonb)")
+          "stepup_grant_proves(text, text, text, jsonb)", "admin_session_hold(uuid)")
 
 # every column of public.users but its id
 ACCOUNT_ID_SQL = """
@@ -310,7 +384,7 @@ def upgrade() -> None:
     op.execute("ALTER TABLE public.stepup_actor_records ADD COLUMN xact xid8")  # then the default: no old row gets one
     op.execute("ALTER TABLE public.stepup_actor_records ALTER COLUMN xact SET DEFAULT pg_current_xact_id()")
     op.execute("CREATE INDEX stepup_actor_records_xact_idx ON public.stepup_actor_records (xact)")
-    for sql in (EVENT_GUARD_SQL, RENAME_GUARD_SQL, SPEND_GUARD_SQL, PROVES_SQL):
+    for sql in (HOLD_SQL, EVENT_GUARD_SQL, RENAME_GUARD_SQL, SPEND_GUARD_SQL, PROVES_SQL):
         op.execute(sql)
     op.execute(f"REVOKE ALL ON FUNCTION {', '.join(f'public.{f}' for f in GUARDS)} FROM {EVERYONE}")
     for sql in (ACTOR_SQL, *TRIGGERS, SIGNUPS_SQL):
