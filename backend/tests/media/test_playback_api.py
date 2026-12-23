@@ -11,7 +11,7 @@ from app.security.media_ids import MediaIds
 from app.storage.memory import InMemoryObjectStore
 from tests.integration import (ORIGIN, db, make_donation, make_streamer, requires_db, update_streamer)
 from tests.obs.test_obs_db import obs_token, played, queued
-from tests.soundboard.test_soundboard_api import browser, creator, custom_row
+from tests.soundboard.test_soundboard_api import browser, creator, custom_row, other_creator
 
 pytestmark = requires_db
 BASE = "https://media.example.test"
@@ -253,7 +253,7 @@ def test_a_preview_names_exactly_one_sound(media, body):
 def test_a_creator_previews_a_slot_by_its_id_and_never_another_creators(media):
     slug, other = "authtest-media-slot", "authtest-media-slot2"
     _, h = creator(media, slug)
-    creator(media, other)
+    other_creator(media, other)
     custom(media, slug, visible=False)
     custom(media, other)
     with db() as conn:
