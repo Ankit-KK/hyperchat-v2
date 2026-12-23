@@ -455,7 +455,7 @@ If a proof fails, leave the key out and the worker stopped.
      - `systemctl is-enabled hyperchat[-prod]-api.socket hyperchat[-prod]-api.service` prints `disabled` for both;
      - `ss -xlH | grep -F /run/hyperchat[-prod]-api.sock` prints nothing (the file itself may stay: only a listener counts);
      - `systemctl cat hyperchat[-prod]-api.socket hyperchat[-prod]-api.service | grep -c '^AssertPathExists=/nonexistent/database-restore'`
-       prints `2` (port layout: `1`), and `systemctl show -p NeedDaemonReload` with the same units prints `no` for each: the lock is on;
+       prints `2` (port layout: `1`), and `systemctl show -p NeedDaemonReload` with the same units prints `NeedDaemonReload=no` for each: the lock is on;
      - `journalctl -u hyperchat[-prod]-api.service --since "<the time written down>"` shows no `Started` line: this
        covers the time in between, not only the moment of the check. It counts only if the journal reaches back that far:
        the first line of `journalctl -o short-iso | head -n 1` must be older than that time. If not, this proof has failed.
@@ -514,15 +514,16 @@ If a proof fails, leave the key out and the worker stopped.
      2026-12-16: a restore never reactivates a revoked link):
      `sudo -u postgres <release>/venv/bin/python -B -m app.backup.obs_links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (`"still_usable": 0`); run it again
-     with `--check-only` just before the API starts. Creators then make new links. From 0121 on its answer also says
+     with `--check-only` just before the API starts. This step names no database in its answer: both times give it exactly the same `--dsn`
+     as the sessions step or check just before it, whose oid was the right one. Creators then make new links. From 0121 on its answer also says
      `"reveal_verified": true`: until the step has recorded that, the API shows no OBS link (Q-126 R3).
    - **Switch to the restored database [APPROVAL]**, only now that both steps have exited 0 on it: set `HYPERCHAT_DB_NAME`,
      or rename the databases after stopping every connection.
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
    - **Transcription [APPROVAL]:** "Transcription after a restore", above.
 6. **Start the services [APPROVAL]**, only after the sessions step **and** the OBS links step have exited 0, both
-   once more with `--check-only`, with the name and port in `api.env` and the restored database's oid in the answer: verifier
-   first, then take the lock off,
+   once more with `--check-only`, with the name and port in `api.env`; the sessions check shows the restored database's oid:
+   verifier first, then take the lock off,
    `rm /etc/systemd/system/hyperchat[-prod]-api.socket.d/restore-lock.conf /etc/systemd/system/hyperchat[-prod]-api.service.d/restore-lock.conf && systemctl daemon-reload`,
    then the API with
    `systemctl enable --now hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`, then
@@ -587,7 +588,8 @@ If a proof fails, leave the key out and the worker stopped.
      2026-12-16: a restore never reactivates a revoked link):
      `sudo -u postgres <release>/venv/bin/python -B -m app.backup.obs_links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (`"still_usable": 0`); run it again
-     with `--check-only` just before the API starts. Creators then make new links. From 0121 on its answer also says
+     with `--check-only` just before the API starts. This step names no database in its answer: both times give it exactly the same `--dsn`
+     as the sessions step or check just before it, whose oid was the right one. Creators then make new links. From 0121 on its answer also says
      `"reveal_verified": true`: until the step has recorded that, the API shows no OBS link (Q-126 R3).
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
    - **Transcription [APPROVAL]:** "Transcription after a restore", above. Leave `HYPERCHAT_SARVAM_API_KEY` out of the new `api.env` until its last step.

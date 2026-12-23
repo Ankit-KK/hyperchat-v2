@@ -63,7 +63,8 @@ def test_after_a_real_restore_the_step_ends_the_agency_sessions_too(portal, monk
                 assert sessions.main([*args, "--check-only"]) == 0
             done = json.loads([x for x in capsys.readouterr().out.splitlines() if x.startswith('{"absent"')][-1])
             assert done["still_open"] == {"agency_sessions": 0, "sessions": 0}
-            with fixture_db() as conn:  # 453-F3: the old database and its copy are told apart
+            # 453-F3: the old database and its copy are told apart
+            with psycopg.connect(host=PG_HOST, port=port, user=user, dbname=name, autocommit=True) as conn:
                 old = sessions.identity(conn)
             assert done["database"] == {"name": copy, "oid": done["database"]["oid"], "migration": old["migration"]}
             assert old["name"] == name and old["oid"] != done["database"]["oid"] and old["migration"]

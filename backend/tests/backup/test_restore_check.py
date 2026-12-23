@@ -470,7 +470,9 @@ def test_the_restore_runbooks_keep_the_api_and_its_socket_down_until_the_session
     at = [vps.index(step) for step in ("not enabled and not started before step 9", "**Leave out these commands",
                                        "**Lock both API units**", "**Proof for a new server:**",
                                        "-m app.backup.sessions --dsn", "-m app.backup.obs_links --dsn", UNLOCK, start)]
-    assert at == sorted(at) and not re.search(r"systemctl (?:start|restart|enable)[^`]*-api", vps[at[2]:at[-1]])
+    assert at == sorted(at)
+    # as above; only the list of commands to leave out may name them
+    assert not re.search(r"systemctl (?:start|restart|enable)[^`]*-api", vps[:at[1]] + vps[at[2]:at[-1]])
     # the commands to leave out are the ones deploy/README.md has, and none that starts these units is forgotten
     left_out, readme = vps[at[1]:at[2]], (REPO / "deploy/README.md").read_text(encoding="utf-8")
     named = re.findall(r"`(systemctl (?:enable --now|restart) [^`]+)`", left_out)
@@ -503,8 +505,10 @@ def test_the_restore_runbooks_prove_which_database_the_sessions_step_used():
                        "`HYPERCHAT_DB_PORT`", "on the database the API will open", "show the same oid",
                        "`--set-before-0063` only if"):
             assert needed in step, needed
+        links = runbook.split("**OBS links [APPROVAL]:**", 1)[1].split("**Authority [APPROVAL]:**", 1)[0]
+        assert "names no database in its answer" in links and "exactly the same `--dsn`" in links
     start = corruption.split("6. **Start the services [APPROVAL]**", 1)[1]
-    assert "with the name and port in `api.env` and the restored database's oid" in start
+    assert "with the name and port in `api.env`" in start and "shows the restored database's oid" in start
     damaged = corruption.split("**That is not harmless either:**", 1)[1].split("4. **Witness:**", 1)[0]
     for needed in ("Razorpay's and Stripe's own records", "Didit's", "`unknown_order`", "keep the old database"):
         assert needed in damaged, needed
