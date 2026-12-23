@@ -2,6 +2,7 @@
 (What the functions refuse: backend/tests/stepup/test_admin_session_functions_db.py.)"""
 
 import io
+import json
 import re
 from pathlib import Path
 
@@ -70,14 +71,31 @@ def test_9027_starts_from_the_newest_texts_and_changes_only_who_may_ask():
     assert "now()" not in module.SIGNED_IN and "live.revoked_at IS NULL" in module.SIGNED_IN
 
 
+def test_9029_only_restates_the_rights_of_six_functions():
+    """Nothing but REVOKE and GRANT, and nothing in its downgrade. (The catalogue before and after: test_migrations.py.)"""
+    cfg = Config(str(DATABASE / "alembic.ini"))
+    cfg.set_main_option("script_location", str(DATABASE / "migrations"))
+    revision = ScriptDirectory.from_config(cfg).get_revision("9029")
+    rights, everyone = revision.module.RIGHTS, revision.module._ROLES.everyone()
+    want = [line for f, roles in rights.items() for line in (
+        f"REVOKE ALL ON FUNCTION public.{f} FROM {everyone}",
+        *([f"GRANT EXECUTE ON FUNCTION public.{f} TO {roles}"] if roles else []))]
+    assert [line.strip() for line in rendered(revision, "upgrade").split(";") if line.strip()] == want
+    assert rendered(revision, "downgrade").strip() == "" and len(rights) == 6
+    register = json.loads((DATABASE / "security_definer_grants.json").read_text(encoding="utf-8"))["execute"]
+    recorded = {f.replace(", ", ","): sorted(roles.split(", "))
+                for f, roles in rights.items() if roles}
+    assert recorded == {f: sorted(register[f]) for f in recorded}
+
+
 ACCOUNT_FIRST = ("kyc_restrict_creator", "kyc_change_creator_status", "onboarding_issue_invite")
 
 
-def test_9029_starts_from_the_newest_texts_and_changes_only_locks_clock_and_isolation():
+def test_9030_starts_from_the_newest_texts_and_changes_only_locks_clock_and_isolation():
     """What it stores stays now() (other functions recognise their own transaction by it); no expiry is compared with it."""
     cfg = Config(str(DATABASE / "alembic.ini"))
     cfg.set_main_option("script_location", str(DATABASE / "migrations"))
-    chain = list(ScriptDirectory.from_config(cfg).iterate_revisions("9029", "base"))[::-1]
+    chain = list(ScriptDirectory.from_config(cfg).iterate_revisions("9030", "base"))[::-1]
     newest: dict[str, tuple[str, str]] = {}
     for revision in chain[:-1]:
         newest |= functions(rendered(revision, "upgrade"))

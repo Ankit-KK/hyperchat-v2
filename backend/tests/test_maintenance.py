@@ -178,7 +178,7 @@ def test_cleanup_dry_run_then_delete_only_expired(strict_scratch_db, env):
 
 
 def test_the_cleanup_skips_a_session_that_somebody_holds(strict_scratch_db, env):
-    """Pair 11 of the lock order (migration 0139): it neither waits for it nor fails; the next run deletes it."""
+    """Pair 11 of the lock order (migration 0140): it neither waits for it nor fails; the next run deletes it."""
     factory = connection_factory(Settings())
     asyncio.run(cleanup(factory, dry_run=False))
     _seed()

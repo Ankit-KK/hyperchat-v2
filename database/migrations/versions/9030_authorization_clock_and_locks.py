@@ -1,8 +1,8 @@
-"""An approval, its passkey and its session stay valid until the protected action is finished (owner 2026-12-23, 0139).
+"""An approval, its passkey and its session stay valid until the protected action is finished (owner 2026-12-23, 0140).
 Draft: deployment needs its own go.
 
-Revision ID: 9029 (placeholder; 0139 is allocated and is taken at the merge, after 0138)
-Revises: 9027 (0137) until 0138 is below it
+Revision ID: 9030 (placeholder; 0140 is allocated and is taken at the merge, after 0139)
+Revises: 9029 (0139), which put six of the nine under the payment verifier's watch
 
 Nine functions change their text. Names, arguments, results, owners and rights stay; no table, right or stored row changes.
 
@@ -35,8 +35,8 @@ import types
 
 from alembic import op
 
-revision = "9029"
-down_revision = "9027"
+revision = "9030"
+down_revision = "9029"
 branch_labels = None
 depends_on = None
 
@@ -44,7 +44,7 @@ HERE = pathlib.Path(__file__)
 
 
 def _load(name: str):
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9029", HERE.with_name(name))
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9030", HERE.with_name(name))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

@@ -234,7 +234,7 @@ class AuthService:
         return user, issued
 
     async def _sign_out(self, work):
-        """An action of the same person holds their session until it is finished (migration 0139). A sign-out that waited
+        """An action of the same person holds their session until it is finished (migration 0140). A sign-out that waited
         too long for it ended nothing and says so; the route then keeps the cookie."""
         try:
             return await work

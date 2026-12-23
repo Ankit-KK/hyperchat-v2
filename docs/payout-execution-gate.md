@@ -103,7 +103,7 @@ reconciler findings and ledger rows. So the fence is on the sources.
   unchanged.
 * **Payout actions:** `pyba` EXCLUSIVE is outermost: the first lock after those of `stepup_consume`: the request's
   own grant row, then, shared and until the commit, the approving administrator's account, passkey and session
-  (migration 0139; `9029` until its turn). No holder of `pyba` waits for a passkey or a session. After it they take only these locks:
+  (migration 0140; `9030` until its turn). No holder of `pyba` waits for a passkey or a session. After it they take only these locks:
   * rows of the payout-private tables (batches, lines, events, manifests, voids, exports, deliveries);
   * their own step-up grant (`stepup_authorize`);
   * the FOR KEY SHARE that the foreign keys of new lines and voids take on `streamers` and

@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "9029": "62fcf354954720f50972d6a026ab774e3e31178c5764a8f7fd469360ae368b69"
+  "9029": "a0a2d3671a5b9fe78e260b6f9b95401fd406603fbac33363eaad452215607107"
  },
  "behaviours": {
-  "62fcf354954720f50972d6a026ab774e3e31178c5764a8f7fd469360ae368b69": {
+  "a0a2d3671a5b9fe78e260b6f9b95401fd406603fbac33363eaad452215607107": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -6122,6 +6122,26 @@
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_stepup:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "exec:stepup_approve_credential": [
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):PUBLIC:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_alertdelivery:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_app:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_auth:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_history:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_invoice_scan:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_ledger:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_ledger_poster:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_lifecycle:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_migrator:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_paymonitor:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_payrecovery:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_rates:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_readonly:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_settle:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_stepup:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "exec:stepup_consume": [
       "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):PUBLIC:EXECUTE",
       "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_alertdelivery:EXECUTE",
@@ -7380,6 +7400,10 @@
       "function|set_updated_at|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "proisstrict:stepup_approve_credential": [
+      "function|stepup_approve_credential|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "proisstrict:stepup_consume": [
       "function|stepup_consume|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
@@ -7982,6 +8006,10 @@
      ],
      "prosecdef:set_updated_at": [
       "function|set_updated_at|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "prosecdef:stepup_approve_credential": [
+      "function|stepup_approve_credential|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "prosecdef:stepup_consume": [
@@ -24870,6 +24898,25 @@
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_settle:EXECUTE",
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_stepup:EXECUTE"
      ],
+     "exec:stepup_approve_credential": [
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):PUBLIC:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_alertdelivery:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_app:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_auth:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_history:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_invoice_scan:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_ledger:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_ledger_poster:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_lifecycle:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_migrator:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_paymonitor:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_payrecovery:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_rates:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_readonly:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_settle:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_stepup:EXECUTE",
+      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_worker:EXECUTE"
+     ],
      "exec:stepup_consume": [
       "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):PUBLIC:EXECUTE",
       "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_alertdelivery:EXECUTE",
@@ -25867,6 +25914,9 @@
      "proisstrict:set_updated_at": [
       "function|set_updated_at|function_attr:proisstrict"
      ],
+     "proisstrict:stepup_approve_credential": [
+      "function|stepup_approve_credential|function_attr:proisstrict"
+     ],
      "proisstrict:stepup_consume": [
       "function|stepup_consume|function_attr:proisstrict"
      ],
@@ -26319,6 +26369,9 @@
      ],
      "prosecdef:set_updated_at": [
       "function|set_updated_at|security"
+     ],
+     "prosecdef:stepup_approve_credential": [
+      "function|stepup_approve_credential|security"
      ],
      "prosecdef:stepup_consume": [
       "function|stepup_consume|security"
@@ -37159,10 +37212,10 @@
   }
  },
  "heads": {
-  "9029": "8719461b52c3fcfa9e1e2bd3aa03920456429f4ff503d896c470e15393e7e715"
+  "9029": "d2f52b372423dca714ca694ce90f76cf2c7497c04844a7fd0e03f0f00149079a"
  },
  "snapshots": {
-  "8719461b52c3fcfa9e1e2bd3aa03920456429f4ff503d896c470e15393e7e715": {
+  "d2f52b372423dca714ca694ce90f76cf2c7497c04844a7fd0e03f0f00149079a": {
    "column_acl": [
     [
      "donations",
@@ -37865,6 +37918,7 @@
      "hyperchat_app",
      "hyperchat_worker"
     ],
+    "stepup_approve_credential": [],
     "stepup_consume": [
      "hyperchat_app",
      "hyperchat_auth",
@@ -39252,6 +39306,16 @@
      "returns": "trigger",
      "strict": false
     },
+    "stepup_approve_credential": {
+     "args": "p_email text, p_fingerprint text, p_operator text, p_verified_by text",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, public"
+     ],
+     "provolatile": "v",
+     "returns": "text",
+     "strict": false
+    },
     "stepup_consume": {
      "args": "p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text",
      "lanname": "plpgsql",
@@ -39690,7 +39754,7 @@
     "admin_closed_history": "hyperchat_history"
    },
    "pins": {
-    "admin_account_record": "939768d2ef95e45ecaad8524939477ea",
+    "admin_account_record": "a3c7c024010f759c20cad06585635d72",
     "admin_closed_history": "4c1da4039dc2ab5e04a047c320b5ac7c",
     "admin_session_hold": "178a5c01b764ac49aa8ae9677286c0ed",
     "agency_commission_post": "a23d63a524eec4b1a8ff75a83956d4a3",
@@ -39698,7 +39762,7 @@
     "alert_channel_result": "eb12e8f4556e97b5c8127f83e0bde4f2",
     "alert_delivery_health": "9f1488bb5f0db792c473663364b66178",
     "alert_next_attempt_at": "62eea038c50cd1b0ff77e3e1b0bd12b3",
-    "auth_guard_sessions": "1bfbf3524817fb930e8d49a3a8b97907",
+    "auth_guard_sessions": "a2ad2afe7a8afcff674a9a2511d5af1c",
     "donation_accounting_apply": "5193c012c6ae5531d75200b5b60e8f2f",
     "donation_accounting_core": "e19f875a2e38ba98b0ae3d94b186a45e",
     "donation_audio_replay": "e81609626e8ff018d956da48b93bcd9c",
@@ -39824,9 +39888,10 @@
     "realtime_outbox_purge": "e622a8adc91405976fad7b518ffc729d",
     "realtime_outbox_state_guard": "f38605d7a38bcde8e7d52d12886a8813",
     "set_updated_at": "a09aad262b073272ea783771aa8e40de",
-    "stepup_consume": "252a909616746aaec5879f37c3920f5c",
-    "stepup_guard_challenges": "d9d2b777e34f608654fe75e536604466",
-    "stepup_session_aal": "f5cc2c8b560ee0c587d40af1c8bd9d3f",
+    "stepup_approve_credential": "0a138f5a8a82456bfd321d905e3f3616",
+    "stepup_consume": "416c9b810bcd3d84366ab78aaa6fb674",
+    "stepup_guard_challenges": "32f499f3c5f1b622676e6d1fa05bb5e1",
+    "stepup_session_aal": "11266f3ea4b5b1a43be1138044b17ef7",
     "stripe_charge_parse": "40413224e51677f7276899359f9d154c",
     "stripe_integrity_parse": "b99b9e73e317ef8babf1c9cd7eaf63ae",
     "stripe_webhook_receive": "70d2df004489e71b60f85093ce15fee7",

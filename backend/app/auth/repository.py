@@ -301,7 +301,7 @@ class AuthRepository:
         creation and last use, so a session issued before those limits existed is held to them too (post-S3 A4).
 
         Separate statements, never one: the row is locked first, because an update decides about the expiry before it
-        waits (for a revocation, or for an action that holds the session, 0139); if it then finds no row, only a NEW
+        waits (for a revocation, or for an action that holds the session, 0140); if it then finds no row, only a NEW
         read may answer. One combined statement would return the row from before the wait."""
         params = {"ai": admin_idle_hours, "idle": idle_days, "th": token_hash, "aa": admin_absolute_hours,
                   "touch": self._touch}

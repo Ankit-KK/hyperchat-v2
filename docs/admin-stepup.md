@@ -545,7 +545,10 @@ first DEV rehearsal, on the old PostgreSQL 15 cluster; do not run its commands a
    sessions become 2 h idle / 12 h absolute, existing ones included. Activation is a separate approval:
    "S3: activation prerequisites".
 
-## An approval holds until the action is finished (migration 0139; `9029` until its turn)
+## An approval holds until the action is finished (migrations 0139 and 0140; `9029` and `9030` until their turn)
+
+**Two migrations.** 0139 changes nothing that anybody can notice: it only puts six of the functions under the payment
+verifier's watch, with the text and the rights they have. 0140 has the changes described here.
 
 **What changed.** An approval was checked once, by the start time of the transaction. A passkey or a session withdrawn
 right after the check no longer stopped the action. Now `stepup_consume` holds what it checked until the caller's

@@ -9390,17 +9390,30 @@ def test_9026_changes_exactly_the_listed_objects_and_its_downgrade_restores_ever
         command.upgrade(cfg, "head")
     assert _version() == HEAD
 
-# ── 9029: an approval stays valid until the action is finished ──
-CHANGED_9029 = {"stepup_consume(uuid,uuid,uuid,text,text,text)", "stepup_session_aal(uuid)", "stepup_guard_challenges()",
-                "admin_account_record(text,uuid,uuid,uuid,uuid,text[],text,text,boolean,boolean,integer)",
-                "stepup_approve_credential(text,text,text,text)", "auth_guard_sessions()",
-                "kyc_restrict_creator(uuid,text,text,uuid)", "kyc_change_creator_status(uuid,text,text,uuid,text,text)",
-                "onboarding_issue_invite(uuid,text,integer,uuid,boolean)"}
+# ── 9029: six functions pinned as they are, before 9030 changes them ──
+def _verifier_view_9029(revision: str) -> None:
+    """The payment verifier's expectation of the six at this revision, compared with the catalogue itself."""
+    sys.path.insert(0, str(DATABASE.parent / "backend"))
+    try:
+        from app.payments import verify
+    finally:
+        sys.path.pop(0)
+    want, six = verify.head_expectations(revision), sorted(verify.HEAD_DELTAS["9029"]["adopted"])
+    with _owner() as conn:
+        got = {r[0]: (*r[1:5], sorted(r[5])) for r in conn.execute("""
+            SELECT p.proname::text, md5(p.prosrc), p.proowner::regrole::text, p.prosecdef, p.proconfig,
+                   ARRAY(SELECT CASE x.grantee WHEN 0 THEN 'PUBLIC' ELSE x.grantee::regrole::text END
+                         FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x
+                         WHERE x.grantee <> p.proowner AND x.privilege_type = 'EXECUTE')
+            FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = ANY(%s)""", (six,)).fetchall()}
+    assert len(six) == 6 and got == {n: (
+        want.pins[n], "hyperchat_owner", n in want.definers, list(want.functions[n]["proconfig"]),
+        sorted(want.fn_acls.get(n, ()))) for n in six}
 
 
-def test_9029_changes_exactly_the_listed_function_texts_and_no_right(monkeypatch):
-    """Owner, grants, every runtime right and everything else are the same; the downgrade restores the texts.
-    (What the texts do: backend/tests/stepup/test_authorization_locks_db.py.)"""
+def test_9029_changes_nothing_in_the_database_and_each_state_is_what_the_verifier_expects(monkeypatch):
+    """Texts, owners, settings, stored grants and every runtime right of the whole schema are equal before and after
+    9029, up and down. Then 9030 up and down: back at 9029, its fingerprints hold again."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
@@ -9409,21 +9422,58 @@ def test_9029_changes_exactly_the_listed_function_texts_and_no_right(monkeypatch
         command.downgrade(cfg, base)
         before = _whole_schema()
         command.upgrade(cfg, "9029")
+        assert _version() == "9029" and _whole_schema() == before
+        _verifier_view_9029("9029")
+        command.downgrade(cfg, base)
+        assert _version() == base and _whole_schema() == before
+        command.upgrade(cfg, "9030")
+        _verifier_view_9029("9030")
+        corrected = _whole_schema()
+        assert corrected != before
+        command.downgrade(cfg, "9029")
+        assert _version() == "9029" and _whole_schema() == before
+        _verifier_view_9029("9029")
+        command.upgrade(cfg, "9030")
+        assert _whole_schema() == corrected
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 9030: an approval stays valid until the action is finished ──
+CHANGED_9030 = {"stepup_consume(uuid,uuid,uuid,text,text,text)", "stepup_session_aal(uuid)", "stepup_guard_challenges()",
+                "admin_account_record(text,uuid,uuid,uuid,uuid,text[],text,text,boolean,boolean,integer)",
+                "stepup_approve_credential(text,text,text,text)", "auth_guard_sessions()",
+                "kyc_restrict_creator(uuid,text,text,uuid)", "kyc_change_creator_status(uuid,text,text,uuid,text,text)",
+                "onboarding_issue_invite(uuid,text,integer,uuid,boolean)"}
+
+
+def test_9030_changes_exactly_the_listed_function_texts_and_no_right(monkeypatch):
+    """Owner, grants, every runtime right and everything else are the same; the downgrade restores the texts.
+    (What the texts do: backend/tests/stepup/test_authorization_locks_db.py.)"""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("9030").down_revision
+    try:
+        command.downgrade(cfg, base)
+        before = _whole_schema()
+        command.upgrade(cfg, "9030")
         after = _whole_schema()
         assert {k for k in before if before[k] != after[k]} == {"functions"}
         lost, new = before["functions"] - after["functions"], after["functions"] - before["functions"]
-        assert {f[0] for f in lost} == {f[0] for f in new} == CHANGED_9029 and len(new) == len(CHANGED_9029)
+        assert {f[0] for f in lost} == {f[0] for f in new} == CHANGED_9030 and len(new) == len(CHANGED_9030)
         assert {(f[0], *f[2:]) for f in lost} == {(f[0], *f[2:]) for f in new}
         command.downgrade(cfg, base)
         assert _whole_schema() == before
-        command.upgrade(cfg, "9029")
+        command.upgrade(cfg, "9030")
         assert _whole_schema() == after
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
 
 
-ACCOUNT_FIRST_9029 = {  # who calls it, and the call with (creator, administrator, application)
+ACCOUNT_FIRST_9030 = {  # who calls it, and the call with (creator, administrator, application)
     "suspend": ("hyperchat_lifecycle",
                 "SELECT public.kyc_change_creator_status(%(creator)s, 'suspend', 'active', %(who)s, 'x', NULL)"),
     "restrict": ("hyperchat_app", "SELECT public.kyc_restrict_creator(%(creator)s, 'admin_hold', 'x', %(who)s)::text"),
@@ -9433,13 +9483,13 @@ ACCOUNT_FIRST_9029 = {  # who calls it, and the call with (creator, administrato
 
 
 @pytest.fixture(scope="module")
-def before_9029():
-    """The database as it is before 9029."""
+def before_9030():
+    """The database as it is before 9030."""
     with pytest.MonkeyPatch.context() as env:
         env.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
         cfg = _cfg()
         command.upgrade(cfg, "head")
-        command.downgrade(cfg, ScriptDirectory.from_config(cfg).get_revision("9029").down_revision)
+        command.downgrade(cfg, ScriptDirectory.from_config(cfg).get_revision("9030").down_revision)
         try:
             yield
         finally:
@@ -9447,26 +9497,26 @@ def before_9029():
 
 
 @pytest.mark.parametrize("first", ["transfer", "function"])
-@pytest.mark.parametrize("what", ACCOUNT_FIRST_9029)
-def test_before_9029_the_owner_transfer_and_these_three_do_not_cross(before_9029, what, first):
-    """Both sides take the creator before the account, so 9029 has to turn both at once. The transfer's statements are
+@pytest.mark.parametrize("what", ACCOUNT_FIRST_9030)
+def test_before_9030_the_owner_transfer_and_these_three_do_not_cross(before_9030, what, first):
+    """Both sides take the creator before the account, so 9030 has to turn both at once. The transfer's statements are
     those of the API of that time. Nothing here is committed except the rows of the test."""
     import threading
-    role, call = ACCOUNT_FIRST_9029[what]
+    role, call = ACCOUNT_FIRST_9030[what]
     with _owner() as conn:
         who, new = (conn.execute("INSERT INTO public.users (email, role) VALUES (%s, %s) RETURNING id",
-                                 (f"migtest9029-{n}@example.invalid", n)).fetchone()[0] for n in ("admin", "user"))
+                                 (f"migtest9030-{n}@example.invalid", n)).fetchone()[0] for n in ("admin", "user"))
         conn.execute("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, "
                      "absolute_expires_at) VALUES (%s, repeat('8', 64), 'x', now() + interval '1 hour', "
                      "now() + interval '1 hour')", (who,))
         creator = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, user_id) VALUES "
-                               "('migtest-9029', 'Migtest', %s) RETURNING id", (None if what == "invite" else who,)
+                               "('migtest-9030', 'Migtest', %s) RETURNING id", (None if what == "invite" else who,)
                                ).fetchone()[0]
         application = None
         if what == "invite":
             application = conn.execute(
                 "INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('M', "
-                "'migtest9029-app@example.invalid', '+91 90000 00009') RETURNING id").fetchone()[0]
+                "'migtest9030-app@example.invalid', '+91 90000 00009') RETURNING id").fetchone()[0]
             conn.execute("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s",
                          (creator, application))
     names = {"creator": creator, "who": who, "application": application}

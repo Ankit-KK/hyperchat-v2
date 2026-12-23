@@ -2852,31 +2852,48 @@ HEAD_DELTAS = {
               "ledger_admin_creator_rates": "212e8f4987ec246ffa7b07993b8460ed"},
     ),
     "9029": _delta(  # placeholder for 0139
-        "an approval, its passkey and its session stay valid until the protected action is finished (0139, owner "
-        "2026-12-23). The five existing functions that decide it change their text and are pinned from this head on: "
-        "stepup_consume and admin_account_record hold what they checked and need READ COMMITTED, all five compare an "
-        "expiry with the real clock. No payment object, table, right, amount or accounting time changes.",
+        "six existing functions that decide whether an approval, its passkey or its session is valid are pinned as they "
+        "are (0139, owner 2026-12-23), because 0140 changes them. The migration only restates the rights they have: no "
+        "body, owner, setting, right, table or row changes.",
         adopted={
             "stepup_consume": {
                 "expect": _fn("p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, "
                               "p_params_hash text", "text", "plpgsql", _SPT),
-                "pin": "252a909616746aaec5879f37c3920f5c",
+                "pin": "416c9b810bcd3d84366ab78aaa6fb674",
                 "acl": frozenset({"hyperchat_app", "hyperchat_auth", "hyperchat_lifecycle"})},
             "stepup_session_aal": {
                 "expect": _fn("p_session uuid", "smallint", "sql", _SPT, volatile="s"),
-                "pin": "f5cc2c8b560ee0c587d40af1c8bd9d3f",
+                "pin": "11266f3ea4b5b1a43be1138044b17ef7",
                 "acl": frozenset({"hyperchat_stepup", "hyperchat_app", "hyperchat_auth", "hyperchat_lifecycle"})},
             "stepup_guard_challenges": {"expect": _fn("", "trigger", "plpgsql", _SP),
-                                        "pin": "d9d2b777e34f608654fe75e536604466", "acl": frozenset()},
+                                        "pin": "32f499f3c5f1b622676e6d1fa05bb5e1", "acl": frozenset()},
+            "stepup_approve_credential": {
+                "expect": _fn("p_email text, p_fingerprint text, p_operator text, p_verified_by text", "text", "plpgsql",
+                              _SP),
+                "pin": "0a138f5a8a82456bfd321d905e3f3616", "acl": frozenset()},
             "admin_account_record": {
                 "expect": _fn("p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, "
                               "p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, "
                               "p_new_active boolean, p_sessions integer", "uuid", "plpgsql", _SPT_ONLY),
-                "pin": "939768d2ef95e45ecaad8524939477ea",
+                "pin": "a3c7c024010f759c20cad06585635d72",
                 "acl": frozenset({"hyperchat_app", "hyperchat_auth"})},
             "auth_guard_sessions": {"expect": _fn("", "trigger", "plpgsql", _SP),
-                                    "pin": "1bfbf3524817fb930e8d49a3a8b97907", "acl": frozenset()}},
+                                    "pin": "a2ad2afe7a8afcff674a9a2511d5af1c", "acl": frozenset()}},
         definers=frozenset({"stepup_consume", "stepup_session_aal", "admin_account_record"}),
+    ),
+    "9030": _delta(  # placeholder for 0140
+        "an approval, its passkey and its session stay valid until the protected action is finished (0140, owner "
+        "2026-12-23). The six functions of 0139 are re-pinned (same signatures, definers and ACLs): stepup_consume and "
+        "admin_account_record hold what they checked and need READ COMMITTED, these and three more compare an expiry with "
+        "the real clock, stepup_approve_credential locks the account first. Three functions outside I10's scope (creator "
+        "status, restriction, onboarding invitation) also lock the account first. No payment object, table, right, amount "
+        "or accounting time changes.",
+        pins={"stepup_consume": "252a909616746aaec5879f37c3920f5c",
+              "stepup_session_aal": "f5cc2c8b560ee0c587d40af1c8bd9d3f",
+              "stepup_guard_challenges": "d9d2b777e34f608654fe75e536604466",
+              "stepup_approve_credential": "c755446d8f2122f38d8fa9b6faab431f",
+              "admin_account_record": "939768d2ef95e45ecaad8524939477ea",
+              "auth_guard_sessions": "1bfbf3524817fb930e8d49a3a8b97907"},
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order

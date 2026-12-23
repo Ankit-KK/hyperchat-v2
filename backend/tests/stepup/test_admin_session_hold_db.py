@@ -315,7 +315,7 @@ def test_the_check_is_repeated_after_a_wait_for_the_functions_own_lock(env, name
                 write.run(c, who)
         second = Later(conn, late)
         second.blocked()  # its first check has passed
-        if change in ENDINGS and change != "session ended":  # 0139: it holds the account before its own row
+        if change in ENDINGS and change != "session ended":  # 0140: it holds the account before its own row
             with fixture_db() as other:
                 other.execute("SET lock_timeout = '500ms'")
                 with pytest.raises(psycopg.errors.LockNotAvailable):
@@ -347,7 +347,7 @@ def test_with_a_passkey_another_live_session_is_no_substitute(mode):  # noqa: F8
             try:
                 conn.execute("UPDATE public.sessions SET revoked_at = now() WHERE id = %s", (session,))
             except psycopg.errors.LockNotAvailable:
-                return  # the spending itself holds the session (0139): it cannot be ended in between at all
+                return  # the spending itself holds the session (0140): it cannot be ended in between at all
             with pytest.raises(REFUSED, match="who is signed in"), api.transaction():
                 api.execute(REOPEN, (who, app))
     assert grant_row(g["grant_id"]) == (False, None)
