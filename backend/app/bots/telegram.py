@@ -210,14 +210,14 @@ class TelegramBot:
                 total += len(donations)
                 await self._say(chat_id, f"📋 <b>{fmt.esc_html(m['streamer_name'])} - {len(donations)} Pending</b>")
             for d in donations:
-                actions = {}
+                actions, link_buttons = {}, fmt.links(d, self.public_base, self.frontend_url, self.store)
                 for action in BOT_ACTIONS:
-                    if (action != "hide_message" or d.get("message")) and can(m, action):
+                    if fmt.can_offer(action, d, link_buttons) and can(m, action):
                         actions[action] = await self.repo.create_callback(
                             "telegram", donation_id=d["id"], streamer_id=d["streamer_id"], action=action,
                             recipient_id=user_id, moderator_id=m["id"])
-                await self._say(chat_id, fmt.telegram_text(d), fmt.telegram_keyboard(
-                    actions, fmt.links(d, self.public_base, self.frontend_url, self.store)))
+                await self._say(chat_id, fmt.telegram_text(d, link_buttons),
+                                fmt.telegram_keyboard(actions, link_buttons))
         if total == 0:
             await self._say(chat_id, "✅ No pending donations to moderate.")
 

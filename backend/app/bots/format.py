@@ -6,6 +6,8 @@ text can never ping @everyone, a role or a user. Messages are cut to 200 (Telegr
 Link buttons use only allow-listed objects of this environment's bucket (app.obs.media rules / Phase 6 keys), as a
 signed GET valid LINK_SECONDS (never the stored URL, never logged), and the dashboard URL built from
 HYPERCHAT_FRONTEND_URL.
+A pending donation with a file that has no link says so and is sent without Approve (can_offer): nobody approves here what
+they cannot open. Only the message: a direct call to the moderation core is not checked.
 """
 
 import html
@@ -17,6 +19,7 @@ from urllib.parse import quote
 
 from app.core.errors import ApiError
 from app.core.timezones import IST
+from app.obs.media import choose
 from app.payments import rules as payment_rules
 from app.storage.r2 import LINK_SECONDS, ObjectStore, StorageError
 
@@ -54,18 +57,48 @@ def when(value: datetime) -> str:
     return value.astimezone(IST).strftime("%d/%m/%Y, %I:%M:%S %p")
 
 
+# kind -> (link button, column)
+FILES = {"voice": ("🎵 Listen Voice", "voice_message_url"), "media": ("📎 View Media", "media_url"),
+         "hypersound": ("🔊 Listen HyperSound", "hypersound_url")}
+AI_SOUND = {"sfx": "AI sound effect", "music": "AI music"}
+UNOPENED = "Could not be opened"
+NO_APPROVE = "A file could not be opened, so there is no Approve button here. Try the dashboard."
+
+
+def files(d: dict) -> list[str]:
+    """The kinds of file this donation carries. A HyperSound only while it is held (a banned donor's): otherwise it is
+    always auto-approved, and its message stays as it was."""
+    return [kind for kind, (_, column) in FILES.items()
+            if d.get(column) and (kind != "hypersound" or d["moderation_status"] == "pending")]
+
+
+def unopened(d: dict, link_buttons: list[tuple[str, str]]) -> list[str]:
+    labels = [label for label, _ in link_buttons]
+    return [kind for kind in files(d) if FILES[kind][0] not in labels]
+
+
+def can_offer(action: str, d: dict, link_buttons: list[tuple[str, str]]) -> bool:
+    """Whether the message may carry this button, whoever receives it (their permissions are checked besides)."""
+    if action == "hide_message":
+        return bool(d.get("message"))
+    return action != "approve" or not unopened(d, link_buttons)
+
+
 def links(d: dict, public_base: str | None, frontend_url: str,
           store: ObjectStore | None = None) -> list[tuple[str, str]]:
-    """(label, url) link buttons: voice / media only when they are this creator's uploads in this environment's
+    """(label, url) link buttons: a file only when it is this creator's (or a library HyperSound) in this environment's
     bucket and can be signed; the dashboard always."""
     out = []
-    for kind, label, column in (("voice", "🎵 Listen Voice", "voice_message_url"),
-                                ("media", "📎 View Media", "media_url")):
-        url = d.get(column)
-        if not (url and public_base and store):
+    for kind in files(d):
+        label, column = FILES[kind]
+        url = d[column]
+        if not (public_base and store):
             continue
         try:
-            payment_rules.upload_key(url, public_base, d["streamer_slug"], kind)
+            if kind != "hypersound":
+                payment_rules.upload_key(url, public_base, d["streamer_slug"], kind)
+            elif not choose({"id": d["id"], "streamer_id": d["streamer_id"], column: url}, public_base, d["streamer_slug"]):
+                continue
             signed = store.presign_get(url, expires_in=LINK_SECONDS)
         except ApiError:
             continue
@@ -79,17 +112,24 @@ def links(d: dict, public_base: str | None, frontend_url: str,
     return out
 
 
-def telegram_text(d: dict) -> str:
-    pending = d["moderation_status"] == "pending"
+def telegram_text(d: dict, link_buttons: list[tuple[str, str]] = ()) -> str:
+    pending, missing = d["moderation_status"] == "pending", unopened(d, link_buttons)
     lines = ["🎁 <b>New Donation - Needs Approval</b> 🎁" if pending else "🎁 <b>New Donation Received!</b> 🎁", "",
              f"💰 <b>Amount:</b> {esc_html(amount(d))}", f"👤 <b>From:</b> {esc_html(d['donor_name'])}",
              f"📅 <b>Time:</b> {esc_html(when(d['created_at']))}"]
     if d.get("message") and d.get("message_visible", True):
         lines.append(f"💬 <b>Message:</b> {esc_html(excerpt(d['message'], TELEGRAM_EXCERPT))}")
     if d.get("voice_message_url"):
-        lines.append("🎵 <b>Voice:</b> Available")
+        lines.append(f"🎵 <b>Voice:</b> {UNOPENED if 'voice' in missing else 'Available'}")
     if d.get("media_url"):
-        lines.append(f"📎 <b>Media:</b> {esc_html((d.get('media_type') or 'media').capitalize())} attached")
+        kind = esc_html((d.get("media_type") or "media").capitalize())
+        lines.append(f"📎 <b>Media:</b> {kind}: {UNOPENED}" if "media" in missing else f"📎 <b>Media:</b> {kind} attached")
+    if "hypersound" in files(d):
+        lines.append(f"🔊 <b>HyperSound:</b> {UNOPENED if 'hypersound' in missing else 'Available'}")
+    if pending and d.get("ai_kind"):  # whole (at most 500 characters): it is all there is to review before approval
+        lines.append(f"🤖 <b>{AI_SOUND[d['ai_kind']]}, prompt:</b> {esc_html(d['ai_prompt'])}")
+    if pending and missing:
+        lines += ["", f"⚠️ {NO_APPROVE}"]
     lines += ["", "⏳ <i>Pending Approval</i>" if pending else "✅ <i>Auto-Approved</i>"]
     return "\n".join(lines)
 
@@ -107,7 +147,7 @@ def telegram_keyboard(actions: dict[str, str], link_buttons: list[tuple[str, str
 
 def discord_payload(d: dict, actions: dict[str, str], link_buttons: list[tuple[str, str]],
                     mention_ids: list[str]) -> dict:
-    pending = d["moderation_status"] == "pending"
+    pending, missing = d["moderation_status"] == "pending", unopened(d, link_buttons)
     fields = [{"name": "💰 Amount", "value": esc_md(amount(d)), "inline": True},
               {"name": "👤 From", "value": esc_md(d["donor_name"])[:1024] or "-", "inline": True},
               {"name": "📅 Time", "value": when(d["created_at"]), "inline": True}]
@@ -115,10 +155,18 @@ def discord_payload(d: dict, actions: dict[str, str], link_buttons: list[tuple[s
         fields.append({"name": "💬 Message", "value": esc_md(excerpt(d["message"], 900))[:DISCORD_EXCERPT],
                        "inline": False})
     if d.get("voice_message_url"):
-        fields.append({"name": "🎵 Voice", "value": "Available", "inline": True})
+        fields.append({"name": "🎵 Voice", "value": UNOPENED if "voice" in missing else "Available", "inline": True})
     if d.get("media_url"):
-        fields.append({"name": "📎 Media", "value": f"{(d.get('media_type') or 'media').capitalize()} attached",
+        kind = (d.get("media_type") or "media").capitalize()
+        fields.append({"name": "📎 Media", "value": f"{kind}: {UNOPENED}" if "media" in missing else f"{kind} attached",
                        "inline": True})
+    if "hypersound" in files(d):
+        fields.append({"name": "🔊 HyperSound", "value": UNOPENED if "hypersound" in missing else "Available",
+                       "inline": True})
+    if pending and d.get("ai_kind"):  # whole: at most 500 characters, 1000 escaped
+        fields.append({"name": f"🤖 {AI_SOUND[d['ai_kind']]}, prompt", "value": esc_md(d["ai_prompt"]), "inline": False})
+    if pending and missing:
+        fields.append({"name": "⚠️ No Approve button", "value": NO_APPROVE, "inline": False})
     embed = {"title": "🎁 New Donation - Needs Approval" if pending else "🎁 New Donation Received!",
              "color": 0xFFA500 if pending else 0x00FF00, "fields": fields,
              "footer": {"text": "⏳ Pending Approval" if pending else "✅ Auto-Approved"}}

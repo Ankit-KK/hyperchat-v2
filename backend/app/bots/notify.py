@@ -132,14 +132,12 @@ class ModeratorNotifyHandler:
         return Done({"outcome": "notified", **counts}, self._notified(did))
 
     async def _actions(self, platform: str, d: dict, recipient_id: str, moderator_id: str | None,
-                       allowed_by) -> dict[str, str]:
+                       link_buttons: list, allowed_by) -> dict[str, str]:
         if d["moderation_status"] != "pending":
             return {}
         actions = {}
         for action in BOT_ACTIONS:
-            if action == "hide_message" and not d.get("message"):
-                continue
-            if allowed_by(action):
+            if fmt.can_offer(action, d, link_buttons) and allowed_by(action):
                 actions[action] = await self.repo.create_callback(
                     platform, donation_id=d["id"], streamer_id=d["streamer_id"], action=action,
                     recipient_id=recipient_id, moderator_id=moderator_id)
@@ -150,21 +148,22 @@ class ModeratorNotifyHandler:
         if row["platform"] == "telegram":
             if moderator is None:
                 raise Permanent("moderator_removed")
-            actions = await self._actions("telegram", d, row["target_id"], moderator["id"],
+            actions = await self._actions("telegram", d, row["target_id"], moderator["id"], link_buttons,
                                           lambda a: can(moderator, a))
-            return await self.telegram.send_message(row["target_id"], fmt.telegram_text(d),
+            return await self.telegram.send_message(row["target_id"], fmt.telegram_text(d, link_buttons),
                                                     fmt.telegram_keyboard(actions, link_buttons))
         discord_mods = [m for m in moderators if m["discord_user_id"]]
         if row["target_kind"] == "channel":
             # Channel buttons appear when any moderator may take the action (legacy); who clicked is checked then.
-            actions = await self._actions("discord", d, row["target_id"], None,
+            actions = await self._actions("discord", d, row["target_id"], None, link_buttons,
                                           lambda a: any(can(m, a) for m in discord_mods))
             mentions = [m["discord_user_id"].strip() for m in discord_mods]
             return await self.discord.create_message(row["target_id"], fmt.discord_payload(d, actions, link_buttons,
                                                                                             mentions))
         if moderator is None:
             raise Permanent("moderator_removed")
-        actions = await self._actions("discord", d, row["target_id"], moderator["id"], lambda a: can(moderator, a))
+        actions = await self._actions("discord", d, row["target_id"], moderator["id"], link_buttons,
+                                      lambda a: can(moderator, a))
         channel = await self.discord.open_dm(row["target_id"])
         return await self.discord.create_message(channel, fmt.discord_payload(d, actions, link_buttons, []))
 

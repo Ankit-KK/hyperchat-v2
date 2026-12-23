@@ -45,6 +45,7 @@ def donation(**kw):
     d = dict(id=DID, streamer_id=SID, streamer_slug="ankit", streamer_name="Ankit", donor_name=HOSTILE_NAME,
              amount=Decimal("150.00"), currency="INR", message=MESSAGE, message_visible=True, payment_status="success",
              moderation_status="pending", voice_message_url=None, media_url=None, media_type=None,
+             hypersound_url=None, ai_kind=None, ai_prompt=None,
              created_at=datetime(2026, 1, 1, 12, 0, tzinfo=UTC), mod_notified=False, too_old=False,
              telegram_enabled=True, discord_enabled=True, discord_moderation_channel_id=None,
              text_approval_required=True, voice_approval_required=True, media_approval_required=True)
@@ -137,6 +138,112 @@ def test_longest_real_r2_signed_url_fits_a_discord_button():
                         ("media_url", f"{BASE}/donation-media/{slug}_1800000000000_{'a' * 32}.webp")):
         buttons = fmt.links(donation(streamer_slug=slug, **{column: url}), BASE, FRONT, store)
         assert len(buttons) == 2 and "X-Amz-Expires=3600" in buttons[0][1] and len(buttons[0][1]) <= 512
+
+
+MEDIA_URL = f"{BASE}/donation-media/ankit_1800000000000_{'a' * 32}.png"
+LIBRARY_URL, OWN_SOUND_URL = f"{BASE}/hypersounds/air%20horn.mp3", f"{BASE}/soundboards/ankit/{uuid.uuid4()}.mp3"
+FILES = {"voice_message_url": VOICE_URL, "media_url": MEDIA_URL, "hypersound_url": LIBRARY_URL}
+CANNOT_OPEN = "Could not be opened"
+
+
+def telegram_message(d, store):
+    """What the job sends one Telegram moderator: (text, the action buttons, the links)."""
+    repo = FakeRepo(d, [moderator(can_ban=True)])
+    tg, sent = sends([])
+    assert finish(run(handler(repo, tg=tg, store=store).run(job())), repo)["sent"] == 1
+    buttons = [b for r in sent[0]["reply_markup"]["inline_keyboard"] for b in r]
+    assert len(repo.callbacks) == len([b for b in buttons if "callback_data" in b])  # no unused Approve row either
+    return sent[0]["text"], {b["text"] for b in buttons if "callback_data" in b}, [b["url"] for b in buttons if "url" in b]
+
+
+def pending_message(d, store):
+    """The same, from the /pending command."""
+    class Repo(BotRepo):
+        async def pending_donations(self, sid, limit=5):
+            return [d]
+    sent, repo = [], Repo(assignments=[moderator(can_ban=True)])
+    run(tbot(repo, sent=sent, store=store).handle(command("/pending")))
+    body = next(b for b in sent if b.get("reply_markup"))
+    buttons = [b for r in body["reply_markup"]["inline_keyboard"] for b in r]
+    assert len(repo.callbacks) == len([b for b in buttons if "callback_data" in b])
+    return body["text"], {b["text"] for b in buttons if "callback_data" in b}, [b["url"] for b in buttons if "url" in b]
+
+
+def discord_message(d, store, channel):
+    """The same, as a Discord direct message or a post in the moderation channel."""
+    sent = []
+
+    def answer(request):
+        if request.url.path.endswith("/messages"):
+            sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "888888888888888888"})
+    repo = FakeRepo({**d, "telegram_enabled": False, "discord_moderation_channel_id": channel}, [moderator(can_ban=True)])
+    dc = DiscordClient(TOKEN, httpx.MockTransport(answer))
+    assert finish(run(handler(repo, dc=dc, store=store).run(job())), repo)["sent"] == 1
+    buttons = [b for r in sent[0]["components"] for b in r["components"]]
+    text = "\n".join(f"{f['name']}: {f['value']}" for f in sent[0]["embeds"][0]["fields"])
+    return text, {b["label"] for b in buttons if "custom_id" in b}, [b["url"] for b in buttons if "url" in b]
+
+
+ROUTES = {"telegram": telegram_message, "pending_command": pending_message,
+          "discord_dm": lambda d, s: discord_message(d, s, None),
+          "discord_channel": lambda d, s: discord_message(d, s, "777777777777777777")}
+OTHERS = {"❌ Reject", "🚫 Ban"}
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("column", FILES)
+def test_a_file_with_a_link_can_be_opened_and_approved(route, column):
+    store = media_store()
+    text, actions, urls = ROUTES[route](donation(message=None, media_type="image", **{column: FILES[column]}), store)
+    assert actions == {"✅ Approve", *OTHERS} and CANNOT_OPEN not in text
+    assert urls == [store.presign_get(FILES[column], expires_in=3600), DASHBOARD[0][1]]
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("column", FILES)
+@pytest.mark.parametrize("case", [*NO_MEDIA, "not_this_creators"])
+def test_a_file_without_a_link_is_said_so_and_has_no_approve_button(route, column, case):
+    url = "https://evil.example/x.mp3" if case == "not_this_creators" else FILES[column]
+    store = media_store() if case == "not_this_creators" else NO_MEDIA[case]
+    text, actions, urls = ROUTES[route](donation(message=None, media_type="image", **{column: url}), store)
+    assert actions == OTHERS and urls == [DASHBOARD[0][1]]  # refusing content always works
+    assert CANNOT_OPEN in text and "Approve" in text and "Available" not in text and "attached" not in text
+    assert url not in text
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_one_missing_file_of_two_is_enough_to_withhold_approve(route):
+    d = donation(message=None, voice_message_url=VOICE_URL, media_url="https://evil.example/x.png")
+    text, actions, _ = ROUTES[route](d, media_store())
+    assert actions == OTHERS and "Available" in text and CANNOT_OPEN in text
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("kind, name", [("sfx", "AI sound effect"), ("music", "AI music")])
+def test_a_held_ai_sound_is_named_with_its_whole_prompt_escaped(route, kind, name):
+    prompt = "<b>*" + "x" * 492 + "</b>"  # 500 characters, the most checkout accepts
+    text, actions, _ = ROUTES[route](donation(message=None, ai_kind=kind, ai_prompt=prompt), None)
+    assert name in text and "x" * 492 in text and prompt not in text and "..." not in text
+    assert actions == {"✅ Approve", *OTHERS}  # no file exists yet: the prompt is what there is to review
+
+
+@pytest.mark.parametrize("url", [LIBRARY_URL, f"{BASE}/hypersounds/air horn.mp3", OWN_SOUND_URL])
+def test_a_held_hypersound_is_named_and_linked(url):
+    text, _, urls = telegram_message(donation(message=None, hypersound_url=url), media_store())
+    assert "HyperSound" in text and len(urls) == 2
+
+
+def test_another_creators_sound_is_never_linked():
+    url = OWN_SOUND_URL.replace("/ankit/", "/other/")
+    assert fmt.links(donation(hypersound_url=url), BASE, FRONT, media_store()) == DASHBOARD
+
+
+def test_an_auto_approved_sound_message_is_unchanged():
+    plain = donation(moderation_status="auto_approved", message=None)
+    for sound in ({"hypersound_url": LIBRARY_URL}, {"ai_kind": "sfx", "ai_prompt": "a loud horn"}):
+        for store in (media_store(), None):
+            assert telegram_message({**plain, **sound}, store) == telegram_message(plain, store)
 
 
 def test_keyboard_layout():
@@ -375,7 +482,8 @@ def test_job_sends_the_signed_url_or_no_media_button(case, caplog):
     urls = [b["url"] for b in buttons if "url" in b]
     expected = [store.presign_get(VOICE_URL, expires_in=3600)] if case == "signed" else []
     assert urls == [*expected, DASHBOARD[0][1]] and VOICE_URL not in json.dumps(sent)
-    assert len([b for b in buttons if "callback_data" in b]) == 3
+    labels = [b["text"] for b in buttons if "callback_data" in b]
+    assert labels == (["✅ Approve"] if case == "signed" else []) + ["❌ Reject", "🙈 Hide Msg"]
     assert "r2.example.test" not in "".join(r.getMessage() + str(r.__dict__) for r in caplog.records)
 
 

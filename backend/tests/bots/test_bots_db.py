@@ -181,6 +181,21 @@ def test_historical_backlog_is_never_sent(clean):
     assert platforms.sent == [] and deliveries(old) == [] and notified(old) is True  # too old: nothing sent
 
 
+def test_the_bots_read_what_a_held_donation_carries(clean):
+    sid = creator("authtest-p11-held")
+    sound = "https://media.example.test/hypersounds/horn.mp3"
+    held = [make_donation(sid, 100), make_donation(sid, 100)]
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.donations SET hypersound_url = %s WHERE id = %s", (sound, held[0]))
+        conn.execute("UPDATE public.donations SET ai_kind = 'sfx', ai_prompt = 'a loud horn', ai_seconds = 5 "
+                     "WHERE id = %s", (held[1],))
+    repo = BotRepository(factory())
+    expected = [(sound, None, None), (None, "sfx", "a loud horn")]
+    pending = {d["id"]: d for d in run(repo.pending_donations(sid))}
+    for rows in ([run(repo.notify_context(d)) for d in held], [pending[d] for d in held]):
+        assert [(d["hypersound_url"], d["ai_kind"], d["ai_prompt"]) for d in rows] == expected
+
+
 def test_job_end_to_end_retry_only_resends_what_failed(clean):
     sid = creator("authtest-p11-e2e", text_approval_required=True, discord_moderation_enabled=True,
                   discord_moderation_channel_id=DC_CHANNEL)
