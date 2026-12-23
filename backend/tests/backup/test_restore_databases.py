@@ -89,6 +89,7 @@ def test_the_databases_of_the_environment_as_postgresql_answers(monkeypatch, cap
     user, tag = os.environ.get("PGUSER", "postgres"), f"hc_restorecheck_{secrets.token_hex(4)}"
     new, old, apart, public, owned = (f"{tag}_{n}" for n in ("new", "old", "apart", "public", "owned"))
     names = (new, old, apart, public, owned)
+    kept = f"{tag}_kept"  # the old database's name after the switch
     visitor = f"{tag}_visitor"  # a login role that is not HyperChat's
 
     def connect(name, role=user):
@@ -122,7 +123,7 @@ def test_the_databases_of_the_environment_as_postgresql_answers(monkeypatch, cap
             assert visitor in listed[apart]["may_connect"] and visitor not in listed[new]["may_connect"]  # shown, not ours
             assert not any(listed[n]["closed"] for n in names)
 
-            only(monkeypatch, new, old, apart)
+            only(monkeypatch, new, old, apart, kept)
             with connect(old, "hyperchat_app") as service:
                 for module in (sessions, obs_links):
                     code, (out, err) = main(new, module)
@@ -157,16 +158,25 @@ def test_the_databases_of_the_environment_as_postgresql_answers(monkeypatch, cap
             assert code == 2 and "does not belong to the HyperChat environment" in err
 
             # the switch: a rename moves neither the oid nor the closing
-            admin.execute(f'ALTER DATABASE "{old}" RENAME TO "{owned}_was"')
+            admin.execute(f'ALTER DATABASE "{old}" RENAME TO "{kept}"')
             admin.execute(f'ALTER DATABASE "{new}" RENAME TO "{old}"')
             after = {d["name"]: d for d in databases.listing(admin)}
-            assert after[f"{owned}_was"]["oid"] == listed[old]["oid"] and after[f"{owned}_was"]["closed"]
+            assert set(after) == {old, apart, kept}
+            assert after[kept]["oid"] == listed[old]["oid"] and after[kept]["closed"] and after[kept]["belongs"]
             assert after[old]["oid"] == listed[new]["oid"] and not after[old]["closed"]
-            admin.execute(f'ALTER DATABASE "{owned}_was" CONNECTION LIMIT -1')  # giving up the restore opens it again
-            with connect(f"{owned}_was", "hyperchat_app") as service:
+            with pytest.raises(psycopg.OperationalError):
+                connect(kept, "hyperchat_app")
+            code, (out, err) = main(old)
+            assert code == 0 and f'"name": "{old}", "oid": {listed[new]["oid"]}' in out and f'"name": "{kept}"' in out, err
+            # giving up the restore opens it again: its new name does not hide it from the rule
+            admin.execute(f'ALTER DATABASE "{kept}" CONNECTION LIMIT -1')
+            for module in (sessions, obs_links):
+                code, (out, err) = main(old, module)
+                assert code == 2 and out == "" and f"{kept} (oid {listed[old]['oid']}) belongs" in err, err
+            with connect(kept, "hyperchat_app") as service:
                 assert service.execute("SELECT 1").fetchone() == (1,)
         finally:
-            for name in (*names, f"{owned}_was"):
+            for name in (*names, kept):
                 admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
             admin.execute(f'DROP ROLE IF EXISTS "{visitor}"')
 
