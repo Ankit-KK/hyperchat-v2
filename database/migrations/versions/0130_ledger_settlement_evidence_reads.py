@@ -19,8 +19,8 @@ reads fee_minor or tax_minor (the matcher, FX records and reconciliation use gro
 * ledger_settlement_import also checks the administrator and the approval's own session again directly before its first
   write (owner 2026-12-23): user row, then session row, FOR SHARE, after the settlement lock, then a new statement asks
   active, admin role, not revoked, neither expiry reached by the clock. A revocation at the same time is waited for and
-  seen, or waits itself. Only READ COMMITTED gives that, so another isolation level is an error. After the check only
-  time can pass: a session that expires after it, inside the same transaction, does not stop the write. A refusal is
+  seen, or waits itself. Only READ COMMITTED gives that, so another isolation level is an error. This change does not claim
+  complete protection against concurrent changes; the documented limits are in the internal design record. A refusal is
   not_authorized, as before, and the caller rolls back.
 * ledger_settlement_discrepancies + reported_currency, computed_currency (nullable), written when the row is made:
       total_mismatch          both amounts are in the settlement's currency (p_currency, checked against every line)
