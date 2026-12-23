@@ -129,9 +129,9 @@ _ACCEPT_UPSERT = _ACCEPT_INSERT + f"""
 
 # A live session under today's limits, and whether its last use is old enough to be written again (gate P-12).
 _LIVE = """u.id = s.user_id AND s.token_hash = %(th)s AND s.revoked_at IS NULL
-              AND s.idle_expires_at > now() AND s.absolute_expires_at > now()
-              AND (u.role <> 'admin' OR (s.created_at > now() - make_interval(hours => %(aa)s)
-                                         AND s.last_seen_at > now() - make_interval(hours => %(ai)s)))"""
+              AND s.idle_expires_at > clock_timestamp() AND s.absolute_expires_at > clock_timestamp()
+              AND (u.role <> 'admin' OR (s.created_at > clock_timestamp() - make_interval(hours => %(aa)s)
+                                         AND s.last_seen_at > clock_timestamp() - make_interval(hours => %(ai)s)))"""
 _DUE = ("s.last_seen_at < now() - make_interval(secs => CASE WHEN u.role = 'admin' THEN LEAST(%(touch)s, 60) "
         "ELSE %(touch)s END)")
 _SESSION_COLS = "s.id::text, s.user_id::text, s.idle_expires_at, s.absolute_expires_at"
@@ -299,14 +299,15 @@ class AuthRepository:
         administrator's session slides by the admin idle limit and also ends at the admin limits counted from its
         creation and last use, so a session issued before those limits existed is held to them too (post-S3 A4).
 
-        Three statements, never one: an update that waits for a revocation's lock finds no row afterwards, and then only
-        a NEW read may answer. One combined statement would return the row from before the revocation."""
+        Separate statements, never one: the row is locked first, because an update decides about the expiry before it
+        waits (for a revocation, or for an action that holds the session, 0139); if it then finds no row, only a NEW
+        read may answer. One combined statement would return the row from before the wait."""
         params = {"ai": admin_idle_hours, "idle": idle_days, "th": token_hash, "aa": admin_absolute_hours,
                   "touch": self._touch}
         read = f"SELECT {_SESSION_COLS}, {_DUE} AS due FROM public.sessions s, public.users u WHERE {_LIVE}"
         row = await self._one(read, params)
         if row and row["due"]:
-            row = await self._one(f"""
+            row = await self._touch_locked(f"""
                 UPDATE public.sessions s SET last_seen_at = now(),
                        idle_expires_at = LEAST(now() + CASE WHEN u.role = 'admin' THEN make_interval(hours => %(ai)s)
                                                             ELSE make_interval(days => %(idle)s) END,
@@ -318,15 +319,24 @@ class AuthRepository:
         row.pop("due", None)
         return Session(**row)
 
+    async def _touch_locked(self, update: str, params: dict) -> dict | None:
+        async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("SELECT 1 FROM public.sessions WHERE token_hash = %(th)s FOR NO KEY UPDATE", params)
+            await cur.execute(update, params)
+            return await cur.fetchone()
+
     async def revoke_session(self, session_id: str) -> None:
         await self._exec("UPDATE public.sessions SET revoked_at = now() WHERE id = %s AND revoked_at IS NULL",
                          (session_id,))
 
     async def revoke_all_sessions(self, user_id: str, except_session_id: str | None = None) -> int:
-        return await self._exec("""
-            UPDATE public.sessions SET revoked_at = now()
-            WHERE user_id = %s AND revoked_at IS NULL AND (%s::uuid IS NULL OR id <> %s::uuid)
-        """, (user_id, except_session_id, except_session_id))
+        async with self._auth() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute("SELECT 1 FROM public.users WHERE id = %s FOR UPDATE", (user_id,))  # users first
+            await cur.execute("""
+                UPDATE public.sessions SET revoked_at = now()
+                WHERE user_id = %s AND revoked_at IS NULL AND (%s::uuid IS NULL OR id <> %s::uuid)
+            """, (user_id, except_session_id, except_session_id))
+            return cur.rowcount
 
     # ── password reset ─────────────────────────────────────────────────────
     async def create_reset_token(self, user_id: str, email: str, token_hash: str, ttl_minutes: int) -> bool:

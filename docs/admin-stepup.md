@@ -544,3 +544,63 @@ first DEV rehearsal, on the old PostgreSQL 15 cluster; do not run its commands a
    `draft`), then 0028 (the rollback function and the reason column; no grants). With this release administrator
    sessions become 2 h idle / 12 h absolute, existing ones included. Activation is a separate approval:
    "S3: activation prerequisites".
+
+## An approval holds until the action is finished (migration 0139; `9029` until its turn)
+
+**What changed.** An approval was checked once, by the start time of the transaction. A passkey or a session withdrawn
+right after the check no longer stopped the action. Now `stepup_consume` holds what it checked until the caller's
+transaction ends.
+
+**Order of the locks** (one transaction, from first to last):
+
+1. the approval (`stepup_grants`, for update)
+2. the accounts: the caller's (shared), and for an account change also the changed ones (for update), in id order
+3. the approval's own passkey (shared)
+4. the approval's own session (shared)
+5. the rows of the action itself
+
+- **Each check is a new statement after its lock.** It sees everything committed before the lock was granted.
+- **An account change takes step 2 before step 1** (`app.admin.repository`: `_lock_accounts`). Two administrators who
+  change each other, or end each other's sessions, therefore queue. The second one is then refused, because the first
+  one ended their session. Taking only the sessions in id order would not be enough: the record of the change also
+  needs the caller's account.
+- **`transfer_owner` locks the creator first**, then the accounts, then the approval.
+- **Ending all of one's own sessions** locks the account first, too.
+
+**Which one wins.**
+
+| First | Then the other |
+|---|---|
+| Passkey withdrawn, signed out, account switched off, role removed or recovery | The action waits, and is refused with `credential_revoked`, `session_invalid` or `not_admin` |
+| The action | The withdrawal waits until the action is committed or rolled back |
+
+- **No substitute.** Only the passkey and the session that the approval names count, also when the administrator has
+  others.
+- **A refusal writes nothing.** The approval stays unspent; whether it can still be used depends on its own rules.
+- **There is no automatic retry.**
+
+**Expiry.** At `expires_at` it is over (`expires_at <= clock_timestamp()`), by the real time and not the start of the
+transaction. The same rule holds in `stepup_consume`, `admin_account_record`, `stepup_session_aal`, the two guards, the
+session check of every request (`app.auth.repository`) and the verifier (`app.stepup.verifier`: session and challenge). It
+is asked again after the locks, so time spent waiting counts. No duration changed. `consumed_at`, `used_at` and
+`created_at` are still the transaction's start: other functions recognise their own transaction by them.
+
+**Isolation.** `stepup_consume` and `admin_account_record` refuse REPEATABLE READ and SERIALIZABLE, whose old view would
+hide a withdrawal. Before a deployment, `SHOW default_transaction_isolation` as each runtime role must say
+`read committed`.
+
+**Database and API belong to one release.** Migration first with the older API is safe but not complete: the ordered
+account locks are in the API, so two administrators who change each other could still end in a deadlock, which PostgreSQL
+ends by rolling one of them back.
+
+**Not covered.**
+
+- An expiry between the last check and the commit does not stop the action.
+- A live session does not prove who asked: see `docs/admin-audit-log.md`.
+- Rare deadlocks remain where a creator or a passkey is locked before an account. PostgreSQL ends one of the two, whole;
+  that person tries again:
+  - an administrator who is also the old or new owner in a transfer acts on that same creator during the transfer
+  - somebody becomes an administrator in the instant between the reading of the list and the locks
+  - the operator approves a passkey and recovers the same administrator at the same moment (operator tools only)
+  - an account is linked to a creator while that creator is renamed
+  - the daily clean-up removes a session that ended days ago while another change of that account runs

@@ -2851,6 +2851,33 @@ HEAD_DELTAS = {
         pins={"ledger_creator_rate_set": "9967ba7b80cfb48426d1884ea9ee2a49",  # re-pinned; md5(prosrc) of the rendered bodies
               "ledger_admin_creator_rates": "212e8f4987ec246ffa7b07993b8460ed"},
     ),
+    "9029": _delta(  # placeholder for 0139
+        "an approval, its passkey and its session stay valid until the protected action is finished (0139, owner "
+        "2026-12-23). The five existing functions that decide it change their text and are pinned from this head on: "
+        "stepup_consume and admin_account_record hold what they checked and need READ COMMITTED, all five compare an "
+        "expiry with the real clock. No payment object, table, right, amount or accounting time changes.",
+        adopted={
+            "stepup_consume": {
+                "expect": _fn("p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, "
+                              "p_params_hash text", "text", "plpgsql", _SPT),
+                "pin": "252a909616746aaec5879f37c3920f5c",
+                "acl": frozenset({"hyperchat_app", "hyperchat_auth", "hyperchat_lifecycle"})},
+            "stepup_session_aal": {
+                "expect": _fn("p_session uuid", "smallint", "sql", _SPT, volatile="s"),
+                "pin": "f5cc2c8b560ee0c587d40af1c8bd9d3f",
+                "acl": frozenset({"hyperchat_stepup", "hyperchat_app", "hyperchat_auth", "hyperchat_lifecycle"})},
+            "stepup_guard_challenges": {"expect": _fn("", "trigger", "plpgsql", _SP),
+                                        "pin": "d9d2b777e34f608654fe75e536604466", "acl": frozenset()},
+            "admin_account_record": {
+                "expect": _fn("p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, "
+                              "p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, "
+                              "p_new_active boolean, p_sessions integer", "uuid", "plpgsql", _SPT_ONLY),
+                "pin": "939768d2ef95e45ecaad8524939477ea",
+                "acl": frozenset({"hyperchat_app", "hyperchat_auth"})},
+            "auth_guard_sessions": {"expect": _fn("", "trigger", "plpgsql", _SP),
+                                    "pin": "1bfbf3524817fb930e8d49a3a8b97907", "acl": frozenset()}},
+        definers=frozenset({"stepup_consume", "stepup_session_aal", "admin_account_record"}),
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
