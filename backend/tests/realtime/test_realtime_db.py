@@ -365,10 +365,14 @@ def test_publisher_end_to_end(only):
     update_streamer(sid, status="active", goal_is_active=True, goal_activated_at=datetime(2026, 1, 1, tzinfo=UTC),
                     goal_target_amount=Decimal("1000"), goal_name="Mic")
     did = make_donation(sid, 100, payment="success", moderation="pending", message=MESSAGE, name="Ravi")
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.donations SET media_url = 'https://media.example.test/donation-media/x.png' "
+                     "WHERE id = %s", (did,))
     run(DashboardRepository(factory()).moderate(sid, did, "approve", actor_user_id=None, actor_label="D", notes=None))
     sent = []
 
     def handler(request):
+        assert b"media.example.test" not in request.content and b"donation-media" not in request.content  # SRP-RAW-URLS
         body = json.loads(request.content)
         sent.append((body["channels"][0], body["name"], json.loads(body["data"])))
         return httpx.Response(200, json={})
@@ -381,6 +385,7 @@ def test_publisher_end_to_end(only):
                                             (own("private-authtest-p9-e2e-leaderboard", token), "leaderboard-updated")]
     dashboard, goal, board = (d for _, _, d in sent)
     assert dashboard["donation"]["id"] == did and dashboard["donation"]["message"] == MESSAGE
+    assert dashboard["donation"]["has_media"] is True and dashboard["donation"]["has_voice"] is False
     assert dashboard["action"] == "approve" and goal["progress_inr"] == 100.0 and goal["target_amount_inr"] == 1000.0
     assert board["top_donor"] == {"name": "Ravi", "total_amount": 100.0}
     assert MESSAGE not in json.dumps(goal) and MESSAGE not in json.dumps(board) and sid not in json.dumps(sent)

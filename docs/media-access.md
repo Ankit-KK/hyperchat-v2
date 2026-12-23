@@ -101,4 +101,4 @@ cannot show protected media and is not a rollback target once the bucket is clos
   `apps/web/lib/headers.ts` (and the admin policy if it plays media). The admin app's `img-src 'self' data:` shows no
   remote pictures, as before.
 * The alerts overlay shows a donor image by asking `POST /api/v1/obs/donations/{id}/picture` for the donation that
-  `audio-now-playing` names: the event keeps carrying identifiers only, and each request signs one item.
+  `audio-now-playing` names: the event says `has_media` and carries no address, and each request signs one item.
