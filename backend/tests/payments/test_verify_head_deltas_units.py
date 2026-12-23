@@ -2626,14 +2626,15 @@ def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_
 def test_an_administrator_read_without_its_full_check_is_body_drift(name, how):
     """Both texts come from the migration: its own body is the pinned one, the weakened one is flagged. No database;
     test_verify_db alters the real function."""
-    statements, _ = _head_inputs(FINAL_SHARES_HEAD)
-    (sql,) = [s for s in statements if f"FUNCTION public.{name}(" in s]
+    head = SESSION_READS[name]
+    statements, _ = _head_inputs(head)
+    (sql,) = [s for s in statements if f"FUNCTION public.{name}(" in s and "$$" in s]
 
     def verdict(text):
-        cat = at(FINAL_SHARES_HEAD)
+        cat = at(head)
         (row,) = [r for r in cat["functions"] if r["name"] == name]
         row["src"] = _statement_objects([text])[0][name]
-        return found(cat, FINAL_SHARES_HEAD)
+        return found(cat, head)
     assert verdict(sql) == []
     assert verdict(weaken_admin_check(sql, how)) == ["body_drift"]
 
@@ -2695,3 +2696,38 @@ def test_the_held_funds_head_adds_its_functions_and_repins_only_the_bodies_it_re
         assert {n: v for n, v in snap[k].items() if n not in HELD_FUNDS_ACLS} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(HELD_FUNDS_HEAD), HELD_FUNDS_HEAD) == []
+
+
+WINDOW_READ_HEAD = "0141"  # payout batches: the window's end and "are you the approver"
+FIXTURE_WINDOW_READ = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{WINDOW_READ_HEAD}.json"))
+                                 .read_text(encoding="utf-8"))
+
+
+def test_the_window_read_head_adds_one_reader_and_changes_nothing_else():
+    """Head 0141: ledger_admin_payout_windows joins as a STABLE, hyperchat_app-only definer; every other expectation is
+    the preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(WINDOW_READ_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(WINDOW_READ_HEAD))
+    assert list(FIXTURE_WINDOW_READ["heads"]) == [WINDOW_READ_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_WINDOW_READ["heads"][WINDOW_READ_HEAD]
+    assert snap == FIXTURE_WINDOW_READ["snapshots"][FIXTURE_WINDOW_READ["heads"][WINDOW_READ_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, WINDOW_READ_HEAD) == FIXTURE_WINDOW_READ["behaviours"][
+        FIXTURE_WINDOW_READ["behaviour_heads"][WINDOW_READ_HEAD]]
+    reader = "ledger_admin_payout_windows"
+    for k in ("functions", "pins", "fn_acls"):
+        assert set(snap[k]) - set(before[k]) == {reader}, k
+        assert {n for n in before[k] if snap[k][n] != before[k][n]} == set(), k
+    assert snap["fn_acls"][reader] == ["hyperchat_app"]
+    assert set(snap["definers"]) - set(before["definers"]) == {reader}
+    assert all(snap[k] == before[k] for k in ("triggers", "runtime_rights", "roles"))
+    assert found(at(WINDOW_READ_HEAD), WINDOW_READ_HEAD) == []
+
+
+@pytest.mark.parametrize("column, value, problem", [("provolatile", "v", "function_attr:provolatile"),
+                                                    ("prosecdef", False, "security")])
+def test_a_changed_label_of_the_window_read_is_detected(column, value, problem):
+    cat = at(WINDOW_READ_HEAD)
+    (row,) = [r for r in cat["functions"] if r["name"] == "ledger_admin_payout_windows"]
+    row[column] = value
+    assert found(cat, WINDOW_READ_HEAD) == [problem]

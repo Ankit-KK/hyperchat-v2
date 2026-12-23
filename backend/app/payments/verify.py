@@ -2982,6 +2982,18 @@ HEAD_DELTAS = {
         runtime_rights={"ledger_held_moves": frozenset(), "ledger_payout_instruction_donations": frozenset(),
                         "ledger_held_funds_switch": frozenset()},
     ),
+    "0141": _delta(
+        "payout window read (0141 on 0123; allocated by the owner 2026-12-23): ledger_admin_payout_windows is a new "
+        "read-only definer (an active admin with a live session, asked of 0122's admin_session_present; EXECUTE "
+        "hyperchat_app) giving per batch the end of its window and whether it has passed, whether an approver is recorded "
+        "and whether the caller is that approver, never who it is. No table, table grant, trigger, role, row, rule or "
+        "other function changes.",
+        functions={"ledger_admin_payout_windows": _fn("p_actor uuid, p_batches bigint[]", "record", "plpgsql", _SPT_ONLY,
+                                                      volatile="s")},
+        pins={"ledger_admin_payout_windows": "bd2d41e90088cd43432ddbe33425a16b"},  # md5(prosrc), PostgreSQL 17
+        definers=frozenset({"ledger_admin_payout_windows"}),
+        fn_acls={"ledger_admin_payout_windows": frozenset({"hyperchat_app"})},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

@@ -5,6 +5,9 @@ The database definers decide every rule (the owner-only approver, the live re-ch
 routes authenticate, consume the step-up grant in the definer's transaction and map results. A payout step-up is
 REQUIRED even while stepup_enforcement is 'draft' (the definer refuses without one as well). The approver is the
 grant's user, never a value the client sends (SEC-09).
+
+No answer carries another administrator's account id (owner 2026-12-23): `actor` is "you", "another administrator" or null
+(an expiry). The ids stay in the payout records; reading them: docs/operations/payout-identities.md.
 """
 
 import uuid
@@ -83,11 +86,27 @@ _BATCH = ("SELECT b.id, b.as_of, b.mode, b.line_count, b.total_inr_paise, b.excl
           "FROM public.ledger_payout_batches b LEFT JOIN public.ledger_payout_manifests m ON m.batch_id = b.id")
 
 
+async def _windows(cur, current: CurrentUser, batches: list[dict]) -> dict:
+    """Adds each batch's window (0141) and returns the two answers about the approver. window_has_passed is information
+    only: it is not the state 'expired' (closed_as), and every payout step checks the window itself."""
+    await cur.execute("SELECT o_result, o_data FROM public.ledger_admin_payout_windows(%s, %s::bigint[])",
+                      (current.user.id, [b["id"] for b in batches]))
+    row = await cur.fetchone()
+    if row["o_result"] != "ok":
+        raise AuthError(403, "Only a signed-in administrator can read payout batches", row["o_result"])
+    windows = {w.pop("id"): w for w in row["o_data"].pop("batches")}
+    for b in batches:
+        b.update(windows[b["id"]])
+    return row["o_data"]
+
+
 @admin_payouts_router.get("")
 async def list_batches(request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(_BATCH + " ORDER BY b.as_of DESC LIMIT 100")
-        return {"mode": "shadow", "batches": [_iso(r) for r in await cur.fetchall()]}
+        batches = [_iso(r) for r in await cur.fetchall()]
+        approver = await _windows(cur, current, batches)
+    return {"mode": "shadow", **approver, "batches": batches}
 
 
 @admin_payouts_router.get("/{batch_id}")
@@ -102,10 +121,14 @@ async def get_batch(batch_id: str, request: Request, current: CurrentUser = Depe
         await cur.execute("SELECT instruction_id, streamer_id, amount_inr_paise, account_last4, excluded_reason "
                           "FROM public.ledger_payout_batch_lines WHERE batch_id = %s ORDER BY streamer_id", (bid,))
         lines = [_iso(r) for r in await cur.fetchall()]
-        await cur.execute("SELECT event, actor_user_id, reason, recorded_at FROM public.ledger_payout_batch_events "
-                          "WHERE batch_id = %s ORDER BY id", (bid,))
+        await cur.execute("SELECT event, CASE WHEN actor_user_id = %s THEN 'you' WHEN actor_user_id IS NOT NULL "
+                          "THEN 'another administrator' END AS actor, reason, recorded_at "
+                          "FROM public.ledger_payout_batch_events WHERE batch_id = %s ORDER BY id",
+                          (current.user.id, bid))
         events = [_iso(r) for r in await cur.fetchall()]
-    return {"mode": "shadow", "batch": _iso(batch), "lines": lines, "events": events}
+        batch = _iso(batch)
+        approver = await _windows(cur, current, [batch])
+    return {"mode": "shadow", **approver, "batch": batch, "lines": lines, "events": events}
 
 
 async def _run(request: Request, stepup: StepUp, target: str, params: dict, sql: str, args: tuple,

@@ -87,6 +87,7 @@
     "ledger_admin_creator_rates(uuid,uuid,integer,integer)": ["hyperchat_app"],
     "ledger_admin_entries(uuid,uuid,text,timestamp with time zone,timestamp with time zone,integer,integer)": ["hyperchat_app"],
     "ledger_admin_fx(uuid,uuid,integer)": ["hyperchat_app"],
+    "ledger_admin_payout_windows(uuid,bigint[])": ["hyperchat_app"],
     "ledger_admin_summary(uuid,uuid)": ["hyperchat_app"],
     "ledger_creator_rate_set(uuid,integer,timestamp with time zone,text,uuid)": ["hyperchat_app"],
     "ledger_fx_shares_pending_gated(integer)": ["hyperchat_ledger_poster"],
