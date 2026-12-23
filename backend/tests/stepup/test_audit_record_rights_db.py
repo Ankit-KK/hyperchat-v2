@@ -551,10 +551,14 @@ def test_race_two_transactions_that_name_another_before_their_passkey(mode):  # 
 @pytest.mark.parametrize("end", ["UPDATE public.users SET is_active = false WHERE id = %s",
                                  "UPDATE public.sessions SET revoked_at = now() WHERE user_id = %s"])
 def test_race_an_administrator_who_stops_being_one_is_named_before_it_or_not_at_all(end):
+    """A write that meets the open change waits for it and is then refused. Both orders: test_admin_session_hold_db.py."""
     name = "rec-race7-" + ("off" if "is_active" in end else "out")
     app, a = signup(name), admin(name + "-a")[0]
+    done([event(app, "note", a, "before")])
     with fixture_db() as conn, conn.transaction():
         conn.execute(end, (a,))
-        done([event(app, "note", a, "before")])  # not committed yet: still an administrator
+        with db() as api, pytest.raises(psycopg.errors.LockNotAvailable):  # it waits: no write under an open change
+            api.execute("SET lock_timeout = '500ms'")
+            api.execute(*event(app, "note", a, "meanwhile"))
     refused([event(app, "note", a, "after")], "who is signed in")
     assert events(app) == [("note", a)]
