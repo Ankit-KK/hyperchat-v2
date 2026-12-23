@@ -188,7 +188,8 @@ def test_rule_10_a_hold_never_ends_because_a_settlement_stopped_counting(importe
     _synced(first, receipt=False)
     assert _blocks(sid) == unrelated and _alerts(did) == []
     _synced(again, receipt=False)
-    assert len(_blocks(sid)) == len(unrelated) + 1 and _alerts(did) == [answer]
+    assert len(_blocks(sid)) == len(unrelated) + 1
+    placed = _alerts(did)
 
     if drop == "on_hold":
         _synced([{**again[0], "on_hold": True}], receipt=False)
@@ -203,7 +204,8 @@ def test_rule_10_a_hold_never_ends_because_a_settlement_stopped_counting(importe
     _rematch_all()
     held = sorted([*unrelated, _unresolved(did)])
     assert sorted(_blocks(sid)) == held
-    assert _alerts(did) == [answer, "refused_unresolved_evidence"]  # the switch is still off
+    assert placed == [answer]  # when it was placed; the switch is still off
+    assert _alerts(did) == [answer, "refused_unresolved_evidence"]
 
     _unsettled(sid, did, before, "awaiting_evidence" if drop == "both_failed" else "refused_unresolved_evidence")
     _walk(), _walk(), _rematch_all()
@@ -253,8 +255,8 @@ def test_rule_10_a_settlement_that_failed_before_the_next_one_came_is_no_contrad
 
 
 def test_rule_10_a_contradiction_stored_before_0122_holds_from_its_installation_on():
-    """0094 classed a line without asking whether the provider confirmed its settlement. 0122's upgrade ends with this
-    rematch: the lines stop counting, the contradiction stays and is reported."""
+    """Two matches as the earlier class rule stored them. 0122's upgrade ends with this rematch: the lines are classed by the
+    new rule, the contradiction stays and is reported."""
     sid, did, pid, ref = _donation()
     for r in (ref, _ref("setl_TEST")):
         _synced([_row(r, pid)], status="created", receipt=False)
@@ -290,7 +292,7 @@ def test_rule_11_the_same_settlement_read_again_is_not_a_second_one():
 
 
 def test_rule_11_a_second_settlement_not_confirmed_by_the_provider_is_not_evidence_yet():
-    """Known limit: not sent yet, or with a total that is not its lines, it does not count until the provider confirms it."""
+    """Not sent yet, or with a total that is not its lines, it does not count until the provider confirms it."""
     sid, did, pid, _ = _settled()
     again = [_row(_ref("setl_TEST"), pid)]
     _synced(again, status="created", receipt=False)

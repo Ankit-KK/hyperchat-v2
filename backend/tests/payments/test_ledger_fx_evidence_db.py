@@ -125,7 +125,7 @@ def test_a_file_line_the_provider_never_reported_stops_its_settlement_from_count
     assert _preview(importer.uid, rows)["classes"] == {"unmatched": 1, "pending": 1}
     assert importer(rows)[0]["classes"] == {"unmatched": 1, "pending": 1}
     _withdrawn(sid, did)
-    # known limit, closed: the provider now reports that line too, but a read that changes nothing is not stored
+    # the provider now reports that line too; a read that changes nothing is not stored, so it stays unconfirmed
     assert _synced(rows, receipt=False)["result"] == "already_applied"
     assert _blocks(sid)[0][3] == "settlement evidence withdrawn"
 
