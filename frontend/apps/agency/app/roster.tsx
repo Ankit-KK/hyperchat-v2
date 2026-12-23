@@ -4,10 +4,12 @@ import type { ApiResult } from "@hyperchat/api-client";
 import { Button } from "@hyperchat/ui";
 import { useCallback, useState } from "react";
 import { agency, type Agreement, type RosterCreator } from "../lib/api";
+import { EndPartnership } from "./termination";
 import { day, message, useRead } from "./ui";
 
 /**
- * The agency's own creators (GET /agency/creators, 11.12) and agreements (GET /agency/agreements, 11.13), read only.
+ * The agency's own creators (GET /agency/creators, 11.12), with its requests to end a partnership (0120), and its
+ * agreements (GET /agency/agreements, 11.13), read only.
  * The API never gives a donation or money figure, a KYC detail or a reason, and nothing here infers one. A partnership
  * in review or refused comes with no name, and none is shown.
  */
@@ -69,6 +71,7 @@ export function Creators({ signedOut }: { signedOut: () => void }) {
   const [offset, setOffset] = useState(0);
   const load = useCallback(() => at(offset, agency.creators(PAGE, offset)), [offset]);
   const { data, failed, reload } = useRead(load, signedOut);
+  const requests = useRead(agency.terminationRequests, signedOut);
   return (
     <section aria-labelledby="creators-heading" className="space-y-3">
       <h2 id="creators-heading" className="text-lg font-semibold">
@@ -79,6 +82,14 @@ export function Creators({ signedOut }: { signedOut: () => void }) {
         <Button size="sm" variant="secondary" onClick={reload}>
           Try again
         </Button>
+      )}
+      {!failed && requests.failed && (
+        <div className="space-y-2">
+          <p>Your requests to end a partnership could not be loaded.</p>
+          <Button size="sm" variant="secondary" onClick={requests.reload}>
+            Load the requests again
+          </Button>
+        </div>
       )}
       {data && data.total === 0 && <p className="text-muted-foreground">No creator has joined yet.</p>}
       <ul className="divide-y divide-border rounded-md border border-border text-sm">
@@ -91,6 +102,18 @@ export function Creators({ signedOut }: { signedOut: () => void }) {
               {` · joined ${day(c.joined_at)}`}
               {c.ended_at ? ` · ended ${day(c.ended_at)}` : ""}
             </p>
+            {requests.data && (c.partnership === "pending" || c.partnership === "active") && (
+              <EndPartnership
+                invitationId={c.invitation_id}
+                who={c.display_name ?? `the creator who joined ${day(c.joined_at)}`}
+                latest={requests.data.requests.find((r) => r.invitation_id === c.invitation_id)}
+                onChanged={() => {
+                  requests.reload();
+                  reload();
+                }}
+                signedOut={signedOut}
+              />
+            )}
           </li>
         ))}
       </ul>
