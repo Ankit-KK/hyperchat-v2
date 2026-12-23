@@ -27,17 +27,17 @@ _INVITE_COLS = """id::text, email::text, role, streamer_id::text, invited_by::te
 # the platform without one.
 _SIGN_IN_ADMINS = ("SELECT u.id::text FROM public.users u WHERE u.role = 'admin' AND u.is_active "
                    "AND (u.password_hash IS NOT NULL OR EXISTS "
-                   "(SELECT 1 FROM public.user_identities i WHERE i.user_id = u.id)) ORDER BY u.id FOR SHARE OF u")
+                   "(SELECT 1 FROM public.user_identities i WHERE i.user_id = u.id))")
 
 
 async def _lock_accounts(cur, by: CurrentUser, *changed: str, may_remove_admin: bool = False,
-                         mode: str = "NO KEY UPDATE") -> None:
+                         mode: str = "NO KEY UPDATE") -> list[str]:
     """Every account an account change needs, in id order and before its approval is spent, so two administrators who
     change each other (or end each other's sessions) queue instead of crossing: the changed ones for the change, the
     caller's as stepup_consume and admin_account_record hold it. `may_remove_admin`: when the (only) changed account is
     an administrator, also the other administrators, who must stay for the last-administrator check. `mode`: "UPDATE"
     only for a change of the address, a unique key; the default lets the foreign key check of a transaction that already
-    holds the creator pass."""
+    holds the creator pass. Returns the accounts it locked."""
     locks = {by.user.id: "SHARE"}
     if may_remove_admin:
         await cur.execute("SELECT id::text FROM public.users WHERE role = 'admin' AND is_active AND EXISTS "
@@ -46,6 +46,16 @@ async def _lock_accounts(cur, by: CurrentUser, *changed: str, may_remove_admin: 
     locks |= dict.fromkeys(changed, mode)
     for user_id in sorted(locks):
         await cur.execute(f"SELECT 1 FROM public.users WHERE id = %s FOR {locks[user_id]}", (user_id,))
+    return list(locks)
+
+
+async def _keep_an_admin(cur, user_id: str, locked: list[str]) -> None:
+    """LastAdminError unless an administrator other than `user_id` can sign in. Only the `locked` ones count: somebody
+    promoted since then could only be locked out of order. In that instant the change is refused although one more
+    administrator exists; nothing is changed, and a repeated request sees them."""
+    await cur.execute(f"{_SIGN_IN_ADMINS} AND u.id = ANY(%s::uuid[]) AND u.id <> %s LIMIT 1", (locked, user_id))
+    if await cur.fetchone() is None:
+        raise LastAdminError()
 
 
 LEGAL_ACTIVATION_REFUSED = "HCL01"  # migration 0091: streamers_legal_activation
@@ -394,16 +404,16 @@ class AdminRepository:
                           grant: Grant | None = None) -> tuple[dict | None, list[str], int]:
         async with self._auth() as conn:
             async with conn.transaction() as tx, conn.cursor(row_factory=dict_row) as cur:
-                await _lock_accounts(cur, by, user_id, may_remove_admin=(
+                locked = await _lock_accounts(cur, by, user_id, may_remove_admin=(
                     changes.get("role", "admin") != "admin" or changes.get("is_active") is False))
                 await consume(cur, grant)
-                result = await self._update_user(cur, by, user_id, changes)
+                result = await self._update_user(cur, by, user_id, changes, locked)
                 if grant is not None and not result[1]:
                     raise psycopg.Rollback(tx)  # a refused operation never spends its grant
         return result
 
-    async def _update_user(self, cur, by: CurrentUser, user_id: str,
-                           changes: dict) -> tuple[dict | None, list[str], int]:
+    async def _update_user(self, cur, by: CurrentUser, user_id: str, changes: dict,
+                           locked: list[str]) -> tuple[dict | None, list[str], int]:
         """Apply role / is_active / streamer_id changes atomically.
 
         Returns (user, changed_fields, sessions_revoked). Any change revokes the user's sessions, so
@@ -423,9 +433,7 @@ class AdminRepository:
         loses_admin = (current["role"] == "admin" and current["is_active"] and current["can_sign_in"]
                        and (changes.get("role", "admin") != "admin" or changes.get("is_active", True) is False))
         if loses_admin:
-            await cur.execute(_SIGN_IN_ADMINS)
-            if not [r for r in await cur.fetchall() if r["id"] != user_id]:
-                raise LastAdminError()
+            await _keep_an_admin(cur, user_id, locked)
 
         sets = ", ".join(f"{k} = %({k})s" for k in changed)
         try:
@@ -455,9 +463,9 @@ class AdminRepository:
         try:
             async with self._auth() as conn:
                 async with conn.transaction() as tx, conn.cursor(row_factory=dict_row) as cur:
-                    await _lock_accounts(cur, by, user_id, may_remove_admin=True, mode="UPDATE")
+                    locked = await _lock_accounts(cur, by, user_id, may_remove_admin=True, mode="UPDATE")
                     await consume(cur, grant)
-                    result = await self._change_email(cur, user_id, email)
+                    result = await self._change_email(cur, user_id, email, locked)
                     if result[0] == "ok":
                         await record(cur, by, "account_email_changed", user_id, sessions=result[2]["sessions_revoked"])
                         if result[1]["role"] == "admin" and result[2]["identities_removed"]:
@@ -468,7 +476,7 @@ class AdminRepository:
         except pg_errors.UniqueViolation:
             return "email_taken", None, {}
 
-    async def _change_email(self, cur, user_id: str, email: str) -> tuple[str, dict | None, dict]:
+    async def _change_email(self, cur, user_id: str, email: str, locked: list[str]) -> tuple[str, dict | None, dict]:
         await cur.execute("SELECT u.role, u.is_active, u.password_hash IS NOT NULL AS has_password, "
                           "u.email = %s AS same FROM public.users u WHERE u.id = %s FOR UPDATE",
                           (email, user_id))
@@ -485,9 +493,7 @@ class AdminRepository:
         identities = (await cur.fetchone())["n"]
         if (identities and current["role"] == "admin" and current["is_active"]
                 and not current["has_password"]):  # Google was this admin's only way in
-            await cur.execute(_SIGN_IN_ADMINS)
-            if not [r for r in await cur.fetchall() if r["id"] != user_id]:
-                raise LastAdminError()
+            await _keep_an_admin(cur, user_id, locked)
         await cur.execute("UPDATE public.users SET email = %s, email_verified_at = NULL, email_verified_via = NULL "
                           "WHERE id = %s", (email, user_id))
         burned = await burn_reset_tokens(cur, user_id)
@@ -546,7 +552,7 @@ class AdminRepository:
         account with the address, including one inserted concurrently, is refused (account_exists), so no identity,
         reset link or session prepared on an existing row can come with the privilege."""
         async with self._auth() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(_SIGN_IN_ADMINS)
+            await cur.execute(f"{_SIGN_IN_ADMINS} ORDER BY u.id FOR SHARE OF u")
             if await cur.fetchall():
                 raise BootstrapRefused("admin_exists")
             await cur.execute("""
