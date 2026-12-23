@@ -1,6 +1,5 @@
 """A passkey for rejecting a creator application, rejecting an agency application, and an administrator's rename of a
-creator; the audit log says which records a passkey proves (owner 2026-12-22, SR-A1-2). Draft: deployment needs its own
-go.
+creator; the audit log says which records a passkey proves (owner 2026-12-22). Draft: deployment needs its own go.
 
 Revision ID: 9026 (placeholder; 0136 is allocated and is taken at the merge, after 0135)
 Revises: 9025 (0135)
@@ -12,18 +11,16 @@ Revises: 9025 (0135)
   reviewed_at_us: when the application was last decided (microseconds since 1970, or null), so an approval given before
   a reopening does not reject it again after. An agency application is decided once and never reopened; its state is its
   version. old_name is the creator's version: a rename in between makes the approval stale.
-* An application cannot be created already rejected either (0027 refused only 'approved'), and
-  a rejection's reason never changes afterwards.
+* An application is never created already decided, and a rejection's reason never changes afterwards.
 * 0078's own rejection (an agency invitation refused by an existing creator) names nobody and stays without one: only a
   trigger's statement can be that deep, and the API's roles can create none.
 * A creator's name changes only with its record: at commit, every change by the API's roles has a row in
-  streamer_name_changes from the same transaction with exactly the old and the new name. So a rename cannot skip its
-  record, and through it the passkey, and old_name is now true.
+  streamer_name_changes from the same transaction with exactly the old and the new name.
 * admin_record_proof(table, id): 'passkey', 'session' or NULL for one record of stepup_actor_records (0117, 9025), for
   the audit log. It says nothing else, and hyperchat_app still cannot read that table.
 
-What it cannot do: a rename says whether the owner or an administrator made it, and the API says which. A compromised
-API could rename a creator in its owner's name, as it can do anything else the owner may do without a passkey.
+This does not claim complete protection against concurrent changes; the documented limits are in the internal design
+record.
 
 No stored row changes. The downgrade restores every text and refuses while a challenge for one of the actions exists (it
 is audit history the older CHECK cannot hold).

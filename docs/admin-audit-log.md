@@ -13,8 +13,8 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 - **`accounts_since`:** from when the `accounts` area is complete. Earlier account changes are only in the server log,
   except invitations and Google links.
 - **`proof`:** how the named account was established. `passkey`: this administrator's passkey approved exactly this
-  change. `session`: the API said so; that is no proof of who it was. The records of migration 0135
-  (below) need an administrator who is signed in, the agency and most other records only an active one. Empty: not
+  change. `session`: the account the API named, without a passkey. The records of migration 0135
+  (below) need an administrator who is signed in. Empty: not
   an account, not recorded, or from before migration 0135 with a passkey whose purpose is not certain. It comes from
   `stepup_actor_records` through `admin_record_proof()` (migration 0136, `9026` until its turn), which the API may only
   ask about one record at a time. The admin site shows it beside the account.
@@ -95,7 +95,7 @@ The first three and the last are the ones the test finds. All: owner `hyperchat_
 | `kyc_change_creator_status` | `hyperchat_lifecycle` | creator, change, expected status, administrator, reason, expected payment account | Changes a creator's status, which no API role may do. The name is an administrator who is signed in; activating and reactivating need the passkey once enforcement is active |
 | `onboarding_auto_activate` | `hyperchat_lifecycle` | creator, expected payment account | The automatic activation. It takes no name and records nobody |
 | `onboarding_issue_invite` | `hyperchat_lifecycle` | application, hash of the link, days valid, administrator, automatic or not | An approved application's invitation without a passkey (migration 0038). The name is an administrator who is signed in, or nobody when automatic |
-| `agency_application_reject`, `agency_application_approve` | `hyperchat_app` | application, administrator (and the reason) | The only writers of an agency application's decision. Both need the administrator's passkey, a rejection in draft too (0136). An approval in draft takes any active administrator, signed in or not |
+| `agency_application_reject`, `agency_application_approve` | `hyperchat_app` | application, administrator (and the reason) | The only writers of an agency application's decision. Both need the administrator's passkey, a rejection in draft too (0136) |
 | `agency_affiliation_refused_rejects_application` | nobody (a trigger) | none: the refused partnership's row | Rejects the application of an existing creator who used an agency invitation. It records nobody |
 
 0136 adds three functions with the same owner and search path. Two are triggers nobody may run:

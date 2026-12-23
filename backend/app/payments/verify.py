@@ -2836,8 +2836,8 @@ HEAD_DELTAS = {
         fn_acls={"admin_session_hold": frozenset()},
     ),
     "9026": no_payment_delta("a passkey for rejecting a creator's or an agency's application and for an administrator's "
-                             "rename, a creator's name only with its record, and which records a passkey proves "
-                             "(SR-A1-2). No PAY-15 payment object, role or grant on one changes"),
+                             "rename, a creator's name only with its record, and which records a passkey "
+                             "proves. No PAY-15 payment object, role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
