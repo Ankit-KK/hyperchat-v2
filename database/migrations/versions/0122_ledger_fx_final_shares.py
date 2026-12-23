@@ -38,8 +38,13 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   (0098's own CHECKs refuse the record), so none of them can become final before the migration that brings it.
 * The administrators' entry list (0093) accepts the new kind as a filter.
 * The three administrator reads replaced here (summary, entry list, import preview) also need a live session of the
-  administrator they name: not revoked, neither idle nor absolute expiry reached. Their refusal is the one they had. It
-  shows that this administrator is signed in, not that they asked for the read.
+  administrator they name: not revoked, neither idle nor absolute expiry reached by the clock, not by the start of the
+  transaction. admin_session_present(actor) answers that, and is VOLATILE because the reads are STABLE: a STABLE function
+  sees the database as it was when its statement began or its cursor was declared. Their refusal is the one they had;
+  above READ COMMITTED, where a session ended meanwhile would not be seen, they are an error. It shows that this
+  administrator is signed in, not that they asked for the read. Not complete protection: a session that ends after the
+  check does not stop that read, its answer can still be handed out later in the same statement or cursor (nothing the
+  caller could not have fetched at once), and a change committed while the check's own query runs is not seen.
 * Which evidence counts (Q-115: "If settlement evidence is missing, incomplete or inconsistent, the affected donation
   remains unsettled."). ledger_settlement_confirmed(settlement): the provider's newest status says it was sent (processed
   / paid), the sync's newest stored read covers every stored line (an imported file alone settles nothing), and no report of
@@ -360,11 +365,37 @@ REMATCH_SQL = _once(_replace_fn(_RECORDS.REMATCH_SQL), """\
 REMATCH_SQL = _once(REMATCH_SQL, "public.ledger_settlement_ready(s.provider, st.settled, st.on_hold, st.provider_status)) c",
                     "public.ledger_settlement_ready(s.provider, st.settled, st.on_hold, st.provider_status)\n"
                     "                AND s.id IN (SELECT ok.id FROM ok)) c")
-# p_actor of the three administrator reads replaced here: an active administrator with a live session (owner 2026-12-23)
+# The three administrator reads replaced here (owner 2026-12-23): p_actor is an active administrator with a session that is
+# live now, not when the transaction, the statement or the cursor began; only READ COMMITTED sees one ended since then.
 _ACTIVE_ADMIN = "SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active"
-_SIGNED_IN = """SELECT 1 FROM public.users u JOIN public.sessions live ON live.user_id = u.id
-                       WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active AND live.revoked_at IS NULL
-                         AND live.idle_expires_at > now() AND live.absolute_expires_at > now()"""
+_SIGNED_IN = """SELECT 1 FROM public.sessions live JOIN public.users person ON person.id = live.user_id
+                       WHERE person.id = p_actor AND person.role = 'admin' AND person.is_active
+                         AND live.revoked_at IS NULL AND live.idle_expires_at > clock_timestamp()
+                         AND live.absolute_expires_at > clock_timestamp()"""
+_READ_COMMITTED = """
+    BEGIN
+        IF current_setting('transaction_isolation') <> 'read committed' THEN
+            RAISE EXCEPTION 'an administrator read runs at READ COMMITTED only' USING ERRCODE = 'invalid_transaction_state';
+        END IF;
+"""
+
+
+PRESENT = "public.admin_session_present(uuid)"
+PRESENT_SQL = f"""
+    CREATE FUNCTION public.admin_session_present(p_actor uuid) RETURNS boolean
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    -- For reads only: it holds nothing. A write needs the check that a later migration (0135) adds. VOLATILE, or a STABLE
+    -- read, a long statement or an open cursor would be answered with the sessions as they were when it began.{_READ_COMMITTED}
+        RETURN EXISTS ({_SIGNED_IN});
+    END $$
+"""
+
+
+def _signed_in(sql: str, active_admin: str) -> str:
+    return _once(_once(sql, f"EXISTS ({active_admin})", "public.admin_session_present(p_actor)"), "\n    BEGIN\n",
+                 _READ_COMMITTED)
+
+
 # the preview: as the import will class it, so a line this file would add to a confirmed settlement undoes it here too
 PREVIEW_SQL = _once(_replace_fn(_RECORDS.PREVIEW_SQL), """\
                                  FROM (SELECT c.o_class AS c, count(*) AS n
@@ -387,8 +418,7 @@ PREVIEW_SQL = _once(_replace_fn(_RECORDS.PREVIEW_SQL), """\
 PREVIEW_SQL = _once(PREVIEW_SQL, "x.e ->> 'provider_status')) c\n",
                     "x.e ->> 'provider_status')\n"
                     "                                           AND x.e ->> 'settlement_ref' IN (SELECT ok.provider_ref FROM ok)) c\n")
-PREVIEW_SQL = _once(PREVIEW_SQL, "SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.is_active AND u.role = 'admin'",
-                    _SIGNED_IN)
+PREVIEW_SQL = _signed_in(PREVIEW_SQL, "SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.is_active AND u.role = 'admin'")
 
 
 def _alert(message: str, indent: int) -> str:
@@ -550,9 +580,9 @@ def _account_hold(sql: str) -> str:
 
 
 CLOSE_SQL = _account_hold(_EXPORT.CLOSE_SQL)
-SUMMARY_SQL = _once(_account_hold(_SUMMARY.SUMMARY_SQL), _ACTIVE_ADMIN, _SIGNED_IN)
+SUMMARY_SQL = _signed_in(_account_hold(_SUMMARY.SUMMARY_SQL), _ACTIVE_ADMIN)
 ENTRIES_SQL = _once(_replace_fn(_READS.ENTRIES_SQL), f"({_READS.KINDS_SQL})", f"({_READS.KINDS_SQL}, '{KIND}', '{REFUND_KIND}')")
-ENTRIES_SQL = _once(ENTRIES_SQL, _ACTIVE_ADMIN, _SIGNED_IN)
+ENTRIES_SQL = _signed_in(ENTRIES_SQL, _ACTIVE_ADMIN)
 
 # ── the settlement of the shares ─────────────────────────────────────────────────
 APPLY_SQL = f"""
@@ -882,6 +912,8 @@ def upgrade() -> None:
             op.execute(f"ALTER TABLE public.ledger_entries DROP CONSTRAINT {name}")
         op.execute(f"ALTER TABLE public.ledger_entries ADD CONSTRAINT {name} CHECK ({after})")
     _accrual_check(_APPLIED.format("<=") + " AND applied_bp > 0")
+    op.execute(PRESENT_SQL)
+    op.execute(f"REVOKE ALL ON FUNCTION {PRESENT} FROM {EVERYONE}")
     for sql in (POST_SQL, POST_STRIPE_SQL, STATE_SQL, COMMISSION_SQL, MARGIN_SQL, CONFIRMED_SQL,
                 USABLE_SQL, READY_SQL, LINE_USABLE_SQL, RATE_STATE_SQL, REMATCH_SQL, PREVIEW_SQL, EVIDENCE_SQL,
                 FIGURES_SQL, BUILD_SQL, HOLDS_SQL,
@@ -914,6 +946,7 @@ def downgrade() -> None:
                 _SUMMARY.SUMMARY_SQL, _READS.ENTRIES_SQL):
         op.execute(_replace_fn(sql))
     op.execute(f"DROP FUNCTION {HOLDS}, {EVIDENCE}, {', '.join(RULES)}")
+    op.execute(f"DROP FUNCTION {PRESENT}")  # after the reads that call it are restored
     op.execute(f"SELECT {_RECORDS.REMATCH.replace('(bigint, bigint[])', '(NULL, NULL)')}")  # and by 0094's again
     for table in FENCED[1:]:
         op.execute(f"DROP TRIGGER {table.removeprefix('public.')}_payout_fence ON {table}")

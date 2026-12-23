@@ -168,6 +168,44 @@ The `Origin` must be absent, allow-listed, or the API's own origin (the player i
   - replay: 30 per hour per creator, and one per donation every 10 seconds (REQ-P3): a repeated or simultaneous request
     gets 409 and changes nothing; it still counts towards the API's 30 requests
 
+## Invalid tokens (SR-C1-2, gate P-12)
+`app/obs/gate.py`, before any connection is taken, for `/api/v1/obs/*` and for `/api/v1/realtime/pusher/auth` with a token.
+Always on; there is no setting.
+
+- Each API process keeps the SHA-256 of every usable link in memory, never a token: about 12 MB at the limit of 100,000.
+  With more links than that, unknown tokens go to the database again and an error is logged.
+- **The list only refuses. PostgreSQL still checks every request that passes,** so a revoked link stops at once.
+- An unknown token waits for one query that all such requests share: at most one a second per process. It therefore
+  finds a link made a moment ago.
+
+| Answer | When | The player |
+|---|---|---|
+| 401 | no token, not 16 to 200 letters, digits, `_` or `-` (what the player accepts), or not found by a query that began after the request came | stops for good |
+| 429, `Retry-After: 5` | 20 wrong tokens from this address (then one every 10 s; IPv6 per /64), or 1,000 requests already waiting | tries again |
+| 429 | more than 10 requests a second (300 at once) with one usable link, whatever the address | tries again |
+| 503, `Retry-After: 5` | the links could not be read within 5 s | tries again |
+
+- A usable link never counts as a failure and is never refused because of its address or of other links. Only a link this process does not
+  know yet can get a 429 during an attack; its next try passes.
+- These limits count per API process. Two processes together: 600 at once and 20 a second for one link, 40 wrong tokens
+  per address (`docs/operations/request-limits.md`, "OBS links and wrong OBS tokens"). The limits per link in PostgreSQL
+  are shared by all processes and decide first for a normal source.
+- **A usable link never gets a 401 from the gate.** The 429s it can get, and when it recovers by itself:
+
+  | When | How long |
+  |---|---|
+  | more requests than its limits in PostgreSQL allow (as before) | the next minute; the player claims again after 30 s |
+  | a link this process does not know yet, behind an address that used up its wrong tokens | the list is read within about 2 s, so the next try passes |
+  | more than 1,000 requests waiting at once, at most for a moment after a restart | the same |
+
+  The next try: the player and the overlays read their session again after 30 s. An overlay's channel sign-in is tried
+  again after 5, 10, 30, then every 60 s. The player does not repeat a refused sign-in until Pusher's connection drops;
+  until then it claims every 30 s, so alerts play up to 30 s late. An overlay's settings are read again at its next
+  subscription; a refused picture leaves that alert with its text.
+- Refusals are the security event `obs_request_refused` with the reason, limited as in `app/security/refusals.py`, and
+  write no access line. The other refusals of these routes (`request_rejected`) are limited too.
+- Tests: `backend/tests/security/test_obs_gate.py`, `test_obs_gate_limits.py`, `test_obs_gate_db.py`. nginx has no limit for these paths yet.
+
 ## Player
 
 `/obs/player` is static HTML with `/obs/player.js` and `/obs/player.css`. It has no third-party code, a strict CSP

@@ -13,6 +13,7 @@ from decimal import Decimal
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_donation, make_streamer, make_user, new_browser, \
     requires_db, signed_in
@@ -27,6 +28,8 @@ from tests.payments.test_ledger_stripe_db import _stripe_paid
 from tests.payments.test_payout_batches_db import CLOSE, _creator as _payout_creator, _earn, gate_open  # noqa: F401
 from tests.payments.test_payout_fence_db import _dispute
 from tests.payments.test_reversals_b_db import _monitor_ran
+from tests.payments.verify_helpers import weaken_admin_check
+from tests.stepup import session_read_check
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env")]
 ROOT = "/api/v1/admin/ledger"
@@ -40,7 +43,8 @@ SIGNATURES = (
 )
 ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
          "hyperchat_readonly", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery",
-         "hyperchat_rates", "hyperchat_invoice_scan", "hyperchat_ledger", "hyperchat_ledger_poster", "public")
+         "hyperchat_rates", "hyperchat_invoice_scan", "hyperchat_ledger", "hyperchat_ledger_poster",
+         "hyperchat_settle", "hyperchat_history", "public")
 NOT_RUNTIME = ("hyperchat_owner", "hyperchat_migrator")  # the functions' owner, and the migrator (NOINHERIT)
 RATE_COLUMNS = ("usd", "eur", "gbp", "aed", "aud", "cad", "php")
 
@@ -145,6 +149,73 @@ def test_the_replaced_reads_serve_an_administrator_only_while_signed_in(why):
         assert conn.execute(ENDED[why], (root,)).rowcount == 1
     assert _three_reads(root, sid) == REFUSED_READS
     assert _three_reads(other, sid)[0][0] == "ok"
+
+
+@pytest.mark.parametrize("case", session_read_check.CASES)
+@pytest.mark.parametrize("which", ("summary", "entries", "preview"))
+def test_the_replaced_reads_check_the_session_as_it_is_now(which, case):
+    session_read_check.CASES[case](_reader(which))
+
+
+# The three reads with the check written into the read itself, as before admin_session_present: md5(prosrc) then
+# (the entry list: that text with 0123's new kind).
+INLINE = {"summary": ("ledger_admin_summary", "94bafe381b252e5aa39350fa96f1700b"),
+          "entries": ("ledger_admin_entries", "af83023b72ef45c352c444f6835b3d8b"),
+          "preview": ("ledger_settlement_preview", "f603f56257d56cd1cc458c933ce38f29")}
+
+
+@pytest.mark.parametrize("why", session_read_check.ENDED)
+@pytest.mark.parametrize("how", session_read_check.STARTED_BEFORE)
+@pytest.mark.parametrize("which", INLINE)
+def test_the_same_check_inside_a_stable_read_would_answer_from_before_the_session_ended(which, how, why):
+    """Why the check is a function of its own. The earlier text of the read, byte for byte, under another name: it still
+    serves the ended session, and refuses it only in the next statement. The read itself refuses both (CASES)."""
+    name, body = INLINE[which]
+    copy = f"authtest_{name}"
+    with fixture_db() as conn:
+        signature, definition = conn.execute(
+            "SELECT pg_get_function_identity_arguments(oid), pg_get_functiondef(oid) FROM pg_proc "
+            "WHERE pronamespace = 'public'::regnamespace AND proname = %s", (name,)).fetchone()
+        conn.execute(weaken_admin_check(definition, "in the read").replace(f"public.{name}(", f"public.{copy}(", 1))
+        try:
+            conn.execute(f"GRANT EXECUTE ON FUNCTION public.{copy}({signature}) TO hyperchat_app")
+            assert conn.execute("SELECT md5(prosrc), provolatile FROM pg_proc WHERE proname = %s", (copy,)
+                                ).fetchone() == (body, "s")
+            answers = session_read_check.STARTED_BEFORE[how](why, _reader(which, copy))
+        finally:
+            conn.execute(f"DROP FUNCTION public.{copy}({signature})")
+    assert answers == ["ok", "not_authorized"]
+
+
+def _reader(which: str, name: str | None = None):
+    """session_read_check's read(conn, administrator) for one of the three; `name`: the same call on another function."""
+    sid, _ = _seed("lr-now", 1)
+    sql, args = {"summary": (SUMMARY, (sid,)), "entries": (ENTRIES, (sid, None, None, None, 50, 0)),
+                 "preview": ("SELECT public.ledger_settlement_preview(%s, 'razorpay', %s, %s) ->> 'result'",
+                             (uuid.uuid4().hex * 2, Jsonb([_line("pay_TESTSESSION2", "pay_TESTSESSION2", 10000)])))}[which]
+    sql = sql.replace(INLINE[which][0], name or INLINE[which][0])
+
+    def read(conn, who):
+        result = conn.execute(sql, (who, *args)).fetchone()[0]
+        return "ok" if result == "preview" else result
+    return read
+
+
+def test_nobody_but_the_owner_runs_the_session_check_of_the_reads():
+    with fixture_db() as conn:
+        assert conn.execute("SELECT prosecdef, provolatile, proconfig, pg_get_userbyid(proowner), "
+                            "proacl::text FROM pg_proc WHERE oid = 'public.admin_session_present(uuid)'::regprocedure"
+                            ).fetchone() == (True, "v", ["search_path=pg_catalog, pg_temp"], "hyperchat_owner",
+                                             "{hyperchat_owner=X/hyperchat_owner}")
+        for role in ROLES:
+            assert not conn.execute("SELECT has_function_privilege(%s, 'public.admin_session_present(uuid)', 'EXECUTE')",
+                                    (role,)).fetchone()[0], role
+        assert conn.execute("SELECT public.admin_session_present(NULL), public.admin_session_present(%s), "
+                            "public.admin_session_present(%s)", (acting_admin().user.id, str(uuid.uuid4()))
+                            ).fetchone() == (False, True, False)
+        conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+        with pytest.raises(psycopg.errors.InvalidTransactionState), conn.transaction():
+            conn.execute("SELECT public.admin_session_present(NULL)")
 
 
 def test_the_replaced_reads_refuse_whoever_never_signed_in_as_an_administrator():

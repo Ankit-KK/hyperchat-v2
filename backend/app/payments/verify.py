@@ -2368,10 +2368,22 @@ HEAD_DELTAS = {
                   ("donation_intents_viewer_terms_guard", "BEFORE", "ROW", frozenset({"INSERT", "UPDATE"}))},
         fn_acls={"donation_intents_viewer_terms_guard": frozenset()},
     ),
-    "0093": no_payment_delta("admin ledger reads (read only): three STABLE SECURITY DEFINER readers over the shadow "
-                             "ledger (summary with the payout blocks in force and 0090's exclusion, entries, FX "
-                             "records), each refusing a non-admin actor, EXECUTE hyperchat_app only; no table, grant, "
-                             "trigger or role changes, no write, and no existing ledger or payment object is replaced"),
+    "0093": _delta(
+        "admin ledger reads (read only): three STABLE SECURITY DEFINER readers over the shadow "
+        "ledger (summary with the payout blocks in force and 0090's exclusion, entries, FX "
+        "records), each refusing a non-admin actor, EXECUTE hyperchat_app only; no table, grant, "
+        "trigger or role changes, no write, and no existing ledger or payment object is replaced. The summary and the "
+        "entries are pinned, their administrator check included (owner decision 2026-12-23)",
+        functions={"ledger_admin_summary": _fn("p_actor uuid, p_streamer uuid", "record", "plpgsql", _SPT_ONLY,
+                                               volatile="s"),
+                   "ledger_admin_entries": _fn("p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time "
+                                               "zone, p_to timestamp with time zone, p_limit integer, p_offset integer",
+                                               "record", "plpgsql", _SPT_ONLY, volatile="s")},
+        pins={"ledger_admin_summary": "3a1e63c77382da4f73d30608ccf273de",  # md5(prosrc) of the rendered bodies
+              "ledger_admin_entries": "aef55b327eed8709ca236875f9b264bd"},
+        definers=frozenset({"ledger_admin_summary", "ledger_admin_entries"}),
+        fn_acls={n: frozenset({"hyperchat_app"}) for n in ("ledger_admin_summary", "ledger_admin_entries")},
+    ),
     "0094": _delta(
         "shared ledger item 5 PR 1, settlement records (migration 0094; coordinator-approved design r2 2026-12-09): "
         "SHADOW EVIDENCE ONLY. Eight append-only owner-owned tables (0067's ledger_entries_append_only, the owner too) and "
@@ -2627,10 +2639,14 @@ HEAD_DELTAS = {
         roles={"hyperchat_settle": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_settle"}),
     ),
-    "0100": no_payment_delta("two of 0093's read-only admin readers re-rendered (same signatures and ACL, EXECUTE "
-                             "hyperchat_app only): ledger_admin_summary names the batch close's own exclusion (0097's "
-                             "text) and 0084's gate per provider, and both readers take 0098's settlement record as the "
-                             "settled marker; no table, grant, trigger or role changes and no write"),
+    "0100": _delta(
+        "two of 0093's read-only admin readers re-rendered (same signatures and ACL, EXECUTE "
+        "hyperchat_app only): ledger_admin_summary names the batch close's own exclusion (0097's "
+        "text) and 0084's gate per provider, and both readers take 0098's settlement record as the "
+        "settled marker; no table, grant, trigger or role changes and no write",
+        pins={"ledger_admin_summary": "832f8fdea60f673c7af8a4fbbb29df13"},  # md5(prosrc) of the rendered body
+        fn_acls={"ledger_admin_summary": frozenset({"hyperchat_app"})},
+    ),
     "0101": _delta(
         "platform reserve records (row 7.8, 0101 on 0100; owner decision A8 C 2026-12-13): RECORDS ONLY. Two append-only "
         "owner-owned tables (0067's ledger_entries_append_only, the owner too; hyperchat_readonly SELECT only; the "
@@ -2838,8 +2854,10 @@ HEAD_DELTAS = {
         "payout fence joins the ten tables they read. Same signatures, owners and ACLs. Settlement evidence counts only "
         "when it is complete and consistent (Q-115): four owner-only rules (no definers), read by 0094's ready, rematch "
         "and preview and by 0098's settle and walker, whose bodies are replaced; the switch row carries the owner's "
-        "limit for the rate.",
-        functions={"ledger_fx_shares_settle": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
+        "limit for the rate. The three administrator reads replaced here ask admin_session_present, which nobody may "
+        "run and which is VOLATILE so that a STABLE read sees the sessions as they are now.",
+        functions={"admin_session_present": _fn("p_actor uuid", "boolean", "plpgsql", _SPT_ONLY),
+                   "ledger_fx_shares_settle": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
                    "ledger_fx_shares_settle_pending": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY),
                    "ledger_fx_refund_settle": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
                    "ledger_fx_evidence_state": _fn("p_donation uuid", "text", "sql", _SPT_ONLY, volatile="s"),
@@ -2853,7 +2871,8 @@ HEAD_DELTAS = {
                    "ledger_fx_rate_state": _fn("p_expected bigint, p_actual bigint", "text", "sql", _SPT_ONLY,
                                                volatile="s"),
                    "ledger_fx_shares_pending_gated": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
-        pins={"ledger_fx_shares_settle": "7e659a02b6c1395892da0583066216be",  # md5(prosrc), PostgreSQL 17
+        pins={"admin_session_present": "71d25a9f4dce00ae1156e194ba974c49",
+              "ledger_fx_shares_settle": "7e659a02b6c1395892da0583066216be",  # md5(prosrc), PostgreSQL 17
               "ledger_fx_shares_settle_pending": "7178f2259dee8bc6f97c53250c8cab84",
               "ledger_fx_refund_settle": "b4d380f4888326e5d830e8c5e4fdcb04",
               "ledger_fx_evidence_state": "b29f5c3afafc37cdc300fd7ae43087ef",
@@ -2877,7 +2896,9 @@ HEAD_DELTAS = {
               "ledger_fx_settle_pending": "fa0295f748a8f9bd89bf06d7e74df0be",
               "ledger_settlement_ready": "1a97917abecfe782f260adb3aed75bfd",
               "ledger_settlement_rematch": "4f60f962e33b1e991b6ef65775e1fcbe",
-              "ledger_settlement_preview": "a2c03b0b107521ad565e4d5851973582"},
+              "ledger_settlement_preview": "ede229fa7d9d5c88680b9485bd0eee92",
+              "ledger_admin_summary": "49bdfd88b808bb807b606ba29babc2f3",
+              "ledger_admin_entries": "a6bce77b25c170f8c8573d9d55307c24"},
         triggers={**{(t, f"{t}_{suffix}"): spec
                      for t in ("ledger_fx_share_settlements", "ledger_fx_refund_settlements", "ledger_fx_shares_switch")
                      for suffix, spec in (
@@ -2890,10 +2911,11 @@ HEAD_DELTAS = {
                                "ledger_settlement_matches", "ledger_settlement_batches", "ledger_settlements",
                                "ledger_settlement_states", "ledger_settlement_line_states",
                                "ledger_settlement_discrepancies", "ledger_settlement_reconciliations")}},
-        definers=frozenset({"ledger_fx_shares_settle", "ledger_fx_shares_settle_pending", "ledger_fx_refund_settle",
+        definers=frozenset({"admin_session_present", "ledger_fx_shares_settle", "ledger_fx_shares_settle_pending",
+                            "ledger_fx_refund_settle",
                             "ledger_fx_evidence_state", "ledger_fx_account_holds", "ledger_set_fx_shares",
                             "ledger_fx_shares_pending_gated"}),
-        fn_acls={"ledger_fx_shares_settle": frozenset(), "ledger_fx_shares_settle_pending": frozenset(),
+        fn_acls={"admin_session_present": frozenset(), "ledger_fx_shares_settle": frozenset(), "ledger_fx_shares_settle_pending": frozenset(),
                  "ledger_fx_refund_settle": frozenset(), "ledger_fx_evidence_state": frozenset(),
                  "ledger_fx_account_holds": frozenset(), "ledger_set_fx_shares": frozenset(),
                  "ledger_settlement_confirmed": frozenset(), "ledger_fx_settlement_usable": frozenset(),
@@ -2915,7 +2937,8 @@ HEAD_DELTAS = {
         "hyperchat_readonly may execute with them; the shadow build records what it includes. ledger_held_sync (owner "
         "only) moves a rejected donation's shares to the held account and back by added held_move entries; the poster's "
         "gated walker over it is off until the owner's switch. The final-share settlement, the account hold and the "
-        "commission poster are replaced to leave held money and unapproved donations out. No function releases held "
+        "commission poster are replaced to leave held money and unapproved donations out; the administrators' entry list knows "
+        "the new kind and keeps 0122's session check. No function releases held "
         "money. 0097's payout fence joins three tables. Same signatures, owners and ACLs of every replaced function.",
         functions={"ledger_payout_exported": _fn("p_donation uuid, p_as_of timestamp with time zone", "boolean", "sql",
                                              _SPT_ONLY, volatile="s"),
@@ -2934,7 +2957,8 @@ HEAD_DELTAS = {
               "ledger_payout_shadow_build": "f7d335327104159e1311481c9fa125e3",
               "ledger_fx_shares_settle": "ba9f0d98edd55734d3e00ead7700e2d9",
               "ledger_fx_account_holds": "c6cdf69e911acb5edb139a74baf480d8",
-              "agency_commission_post": "f2aa601bbaf903b362a9cf47f34ca95a"},
+              "agency_commission_post": "f2aa601bbaf903b362a9cf47f34ca95a",
+              "ledger_admin_entries": "580199c0981e5fef88769a84da63a334"},
         triggers={**{(t, f"{t}_{suffix}"): spec
                      for t in ("ledger_held_moves", "ledger_payout_instruction_donations", "ledger_held_funds_switch")
                      for suffix, spec in (
@@ -2957,7 +2981,8 @@ HEAD_DELTAS = {
                     "ledger_held_funds_switch": OWNER_ONLY},
         runtime_rights={"ledger_held_moves": frozenset(), "ledger_payout_instruction_donations": frozenset(),
                         "ledger_held_funds_switch": frozenset()},
-    ),    "0134": _delta(
+    ),
+    "0134": _delta(
         "passkeys for confirming a refund and resolving a captured payment (Q-111, SR-C1-8): payment_refund_confirm loses "
         "its administrator argument and takes the administrator from the step-up grant; the new payment_capture_resolve "
         "(EXECUTE app only) is the one writer of a resolution, and system_alert_record no longer accepts that kind; "

@@ -465,6 +465,7 @@ describe("operations review fixes", () => {
       });
     render(<Operations ctx={ctx} />);
     expect(await screen.findByText("Asha & Co")).toBeTruthy();
+    expect(screen.getByText(/50 INR \(₹50 after refunds\)/)).toBeTruthy(); // not "net": it is not the creator's credit
     expect(screen.getByText(/"I <3 this 'show' &lt;b&gt;"/)).toBeTruthy(); // &amp; last: never turned into markup
     expect(document.querySelector("b")).toBeNull();
   });
