@@ -52,9 +52,9 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   0094's rematch and import preview class every other line of a CONVERTED donation (foreign, or paid through Stripe)
   `pending`; 0094's ready answers false for an unknown hold. A rupee donation through Razorpay keeps 0094's classes
   exactly (owner 2026-12-23: "Preserve [...] all existing Razorpay INR behaviour"): its INR is final when it is paid, and
-  no money decision reads its class. ledger_fx_settlement_usable adds the owner's bank receipt of exactly the settlement's
-  net, EVERY receipt counted for it verified (owner 2026-12-23), and the
-  recorded limit (max_rate_change_bp of the switch row, newest one given) bounds the final rate and the cost of a refund
+  no money decision reads its class. ledger_fx_settlement_usable adds the owner's bank receipts: at least one that
+  counts now, together exactly the settlement's net in its currency, EVERY one verified (owner 2026-12-23), added up at
+  every read and never taken from 0094's stored comparison. The recorded limit (max_rate_change_bp of the switch row, newest one given) bounds the final rate and the cost of a refund
   around the donation's recorded rate; without a recorded limit nothing is settled (awaiting_limit). The FX readers ask at
   every read, before 0098's permanent record is written; evidence that stops counting later holds the account at once, and
   the walker alerts it daily (evidence_withdrawn) and undoes nothing.
@@ -68,8 +68,10 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   can be verified yet, so no such hold ends under this migration. It is read from the matches, which are never changed;
   two settlements that never counted at the same time (one failed, then the next one came) are no contradiction. Matches
   from before this migration count as they were classed then, so an account can be held from its installation on.
-* The critical alert of an evidence hold is written by ledger_settlement_rematch, which every import and every sync ends
-  with, in the same transaction, with the switch off too. The walkers repeat it daily while they run (`unresolved` is
+* The critical alert of an evidence hold is written by ledger_settlement_rematch, which every import, every sync that
+  stores something and every recorded receipt or correction (0094's function, replaced here) ends with, in the same
+  transaction, with the switch off too. A sync that only finds a disagreement writes 0099's settlement_discrepancy.
+  The walkers repeat it daily while they run (`unresolved` is
   repeated by the next change only). Not a second alert channel: the kind, the reasons and the once-a-day rule are 0098's.
 * ledger_settlement_receipt_verified(receipt) answers NO for every receipt, so after this migration alone no converted
   donation becomes final. No table, setting or grant changes that answer. The migration that brings what the owner requires
@@ -346,22 +348,26 @@ VERIFIED_SQL = """
     $$
 """
 
-# confirmed, the owner recorded bank receipts of exactly its net (0094's reconciliation; no runtime role writes one), and
-# every receipt that reconciliation counts is verified
+# confirmed, and the bank receipts that count now (the owner's; no runtime role writes one) are of exactly its net, in its
+# currency, and each one verified. Added up at every read, by 0094's rule for `matched`; its stored class is for review only
 USABLE_SQL = f"""
     CREATE FUNCTION public.ledger_fx_settlement_usable(p_settlement bigint) RETURNS boolean
     LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
         SELECT {CONFIRMED.replace("(bigint)", "(p_settlement)")} AND COALESCE((
-            SELECT q.class = 'matched' FROM public.ledger_settlement_reconciliations q
-            JOIN public.ledger_settlements s ON s.provider = q.provider AND s.provider_ref = q.settlement_ref
-            WHERE s.id = p_settlement AND q.stage = 'bank_credit' AND q.receipt_id IS NULL
-            ORDER BY q.id DESC LIMIT 1), false)
-        AND NOT EXISTS (
-            SELECT 1 FROM public.ledger_settlement_receipts c
-            JOIN public.ledger_settlements s ON s.provider = c.provider AND s.provider_ref = c.settlement_ref
-            WHERE s.id = p_settlement AND c.stage = 'bank_credit' AND c.amount_minor > 0
-              AND NOT EXISTS (SELECT 1 FROM public.ledger_settlement_receipts x WHERE x.supersedes_id = c.id)
-              AND {VERIFIED.replace("(bigint)", "(c.id)")} IS NOT TRUE)
+            SELECT r.total = n.net AND r.verified  -- no receipt: no total, so no
+                   AND n.lowest = n.highest AND r.lowest = n.lowest AND r.highest = n.lowest  -- one currency, the same
+            FROM public.ledger_settlements s
+            CROSS JOIN LATERAL (SELECT sum(l.net_minor) AS net, min(l.currency::text) AS lowest,
+                                       max(l.currency::text) AS highest
+                                FROM public.ledger_settlement_lines l WHERE l.settlement_id = s.id) n
+            CROSS JOIN LATERAL (
+                SELECT sum(c.amount_minor) AS total, min(c.currency::text) AS lowest, max(c.currency::text) AS highest,
+                       bool_and({VERIFIED.replace("(bigint)", "(c.id)")} IS TRUE) AS verified
+                FROM public.ledger_settlement_receipts c
+                WHERE c.provider = s.provider AND c.settlement_ref = s.provider_ref AND c.stage = 'bank_credit'
+                  AND c.amount_minor > 0
+                  AND NOT EXISTS (SELECT 1 FROM public.ledger_settlement_receipts x WHERE x.supersedes_id = c.id)) r
+            WHERE s.id = p_settlement), false)
     $$
 """
 
@@ -417,7 +423,8 @@ REMATCH_SQL = _once(REMATCH_SQL, "public.ledger_settlement_ready(s.provider, st.
                     "public.ledger_settlement_ready(s.provider, st.settled,\n"
                     "                    CASE WHEN k.rupee THEN COALESCE(st.on_hold, false) ELSE st.on_hold END, st.provider_status)\n"
                     "                AND (k.rupee OR s.id IN (SELECT ok.id FROM ok))) c")
-# Every import, every sync and the owner's own call end here, so a contradiction is reported when it is stored: no job, no
+# Every import, every sync that stores something, every receipt and the owner's own call end here, so a
+# contradiction is reported when it is stored: no job, no
 # switch (owner 2026-12-24). The same reasons, and once a day, as settle and the walkers give them.
 # shortcut: matches have no index on donation_id; add one if a settlement with many final donations is stored slowly
 REMATCH_SQL = _once(REMATCH_SQL, "        RETURN v;\n", f"""\
@@ -447,6 +454,22 @@ REMATCH_SQL = _once(REMATCH_SQL, "        RETURN v;\n", f"""\
             AND x.created_at > now() - interval '1 day');
         RETURN v;
 """)
+# 0094: a correction can name another settlement than the receipt it replaces. Both are reconciled again, and both end with
+# the rematch, whose alert is the only one a changed receipt gets: no import and no sync follows it.
+RECEIPT_SQL = _once(_replace_fn(_RECORDS.RECEIPT_SQL), "v_recon integer;\n", "v_recon integer; v_old text;\n")
+RECEIPT_SQL = _once(RECEIPT_SQL, "                RETURN jsonb_build_object('result', 'already_superseded');\n            END IF;\n",
+                    "                RETURN jsonb_build_object('result', 'already_superseded');\n            END IF;\n"
+                    "            v_old := v_prev.settlement_ref;\n")
+RECEIPT_SQL = _once(RECEIPT_SQL, "        v_recon := public.ledger_settlement_reconcile(p_provider, p_settlement_ref);\n", """\
+        v_recon := public.ledger_settlement_reconcile(p_provider, p_settlement_ref);
+        IF p_supersedes IS NOT NULL AND v_old IS DISTINCT FROM p_settlement_ref THEN
+            v_recon := v_recon + public.ledger_settlement_reconcile(p_provider, v_old);
+        END IF;
+        PERFORM public.ledger_settlement_rematch(NULL, ARRAY(
+            SELECT s.id FROM public.ledger_settlements s
+            WHERE s.provider = p_provider AND s.provider_ref IN (p_settlement_ref, v_old)));
+""")
+
 # The three administrator reads replaced here (owner 2026-12-23): p_actor is an active administrator with a session that is
 # live now, not when the transaction, the statement or the cursor began; only READ COMMITTED sees one ended since then.
 _ACTIVE_ADMIN = "SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active"
@@ -1055,7 +1078,7 @@ def upgrade() -> None:
     op.execute(PRESENT_SQL)
     op.execute(f"REVOKE ALL ON FUNCTION {PRESENT} FROM {EVERYONE}")
     for sql in (POST_SQL, POST_STRIPE_SQL, STATE_SQL, COMMISSION_SQL, MARGIN_SQL, CONFIRMED_SQL,
-                VERIFIED_SQL, USABLE_SQL, READY_SQL, LINE_USABLE_SQL, RATE_STATE_SQL, REMATCH_SQL, PREVIEW_SQL, EVIDENCE_SQL,
+                VERIFIED_SQL, USABLE_SQL, READY_SQL, LINE_USABLE_SQL, RATE_STATE_SQL, REMATCH_SQL, RECEIPT_SQL, PREVIEW_SQL, EVIDENCE_SQL,
                 FIGURES_SQL, BUILD_SQL, HOLDS_SQL,
                 RATE_SQL, RATES_SQL, UNSETTLED_SQL,
                 BLOCKS_SQL, CLOSE_SQL, SUMMARY_SQL, ENTRIES_SQL, APPLY_SQL, REFUND_SQL, PENDING_SQL, SETTER_SQL,
@@ -1081,7 +1104,7 @@ def downgrade() -> None:
     op.execute(f"DROP FUNCTION {GATED}, {SETTER}, {PENDING}, {REFUND}, {APPLY}")
     for sql in (_LEDGER.POST_SQL, _STRIPE.POST_SQL, _SEAMS.STATE_SQL, _COMMISSION.POST_SQL, _MARGINS.MARGIN_VIEW_SQL,
                 _FIGURES.FIGURES_SQL, _FIGURES.BUILD_SQL, _SETTLE.SETTLE_SQL, _SETTLE.PENDING_SQL,
-                _SETTLE.UNSETTLED_SQL, _RECORDS.READY_SQL, _RECORDS.REMATCH_SQL, _RECORDS.PREVIEW_SQL,
+                _SETTLE.UNSETTLED_SQL, _RECORDS.READY_SQL, _RECORDS.REMATCH_SQL, _RECORDS.RECEIPT_SQL, _RECORDS.PREVIEW_SQL,
                 _BLOCKS.IN_FORCE_SQL, _EXPORT.CLOSE_SQL,
                 _SUMMARY.SUMMARY_SQL, _READS.ENTRIES_SQL):
         op.execute(_replace_fn(sql))
