@@ -90,11 +90,13 @@ sudo -u postgres psql -X -d <database> -c "SELECT public.ledger_settlement_recei
 Arguments: provider, stage, settlement reference, bank reference (unique per provider and stage), currency, amount (minor units),
 value date, last four, note, and the id of the receipt it corrects (NULL for a new one; an amount of 0 withdraws the corrected
 one). The answer is `recorded`, `duplicate_reference`, `already_superseded`, `not_found` or `bad_request`. The row records the
-database login that entered it (`entered_by`).
+database login that entered it (`entered_by`). A correction may name another settlement than the receipt it replaces: both are
+reconciled again (0122), and a donation whose evidence hold it causes is alerted in the same step.
 
 **A recorded receipt is not a verified one** (0122, owner 2026-12-23). `ledger_settlement_receipt_verified(receipt)` answers **no**
 for every receipt, and no table, setting, role or administrator can change that. A foreign donation, or one through Stripe,
-becomes final only when every receipt counted for its settlement is verified, so today none can. A later migration replaces that
+becomes final only when its settlement has a receipt, the receipts that count now are together exactly its net in its currency,
+and every one of them is verified, so today none can. They are added up at every read; the stored `matched` below is for review only. A later migration replaces that
 one function. It must bring what the owner requires: private stored evidence with its reference and fingerprint, a single-use
 passkey approval of exactly those facts, refusal of missing or contradictory evidence, no silent replacement, and a permanent
 record. The tables it reads must join 0097's payout fence. Rupee donations through Razorpay do not depend on any of this.
