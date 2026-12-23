@@ -207,6 +207,53 @@ def test_an_administrator_who_is_not_signed_in_is_refused_by_the_database_itself
     assert direct(RANGE, signed_in, other_day, other_day)[0][0] == "created"  # the same call, by one who is signed in
 
 
+@pytest.mark.parametrize("expiry", ["idle_expires_at", "absolute_expires_at"])
+def test_a_session_that_ends_while_the_transaction_is_open_is_refused(portal, expiry):  # noqa: F811
+    """The clock decides, not the start of the transaction: by now() this session would still be live."""
+    switch_on()
+    by, day = acting_admin(), today_ist() - timedelta(days=10)
+    [(_, report, _)] = direct(RANGE, by.user.id, day, day)
+    other_day = day - timedelta(days=1)
+    calls = ((RANGE, (by.user.id, other_day, other_day)), (LIST, (by.user.id,)), (GET, (by.user.id, report)))
+    with db() as conn:
+        conn.execute("BEGIN")
+        assert conn.execute(LIST, (by.user.id,)).fetchone()[0] == "ok"  # it starts while the session is live
+        change_session(by.session.id, f"{expiry} = clock_timestamp()")
+        with fixture_db() as owner_conn:
+            ended = owner_conn.execute(f"SELECT {expiry} FROM public.sessions WHERE id = %s",
+                                       (by.session.id,)).fetchone()[0]
+        assert conn.execute("SELECT now() < %s AND %s < clock_timestamp()", (ended, ended)).fetchone()[0]
+        for sql, args in calls:
+            rows = conn.execute(sql, args).fetchall()
+            assert len(rows) == 1 and rows[0][0] == "not_authorized" and set(rows[0][1:]) == {None}, rows
+        conn.execute("COMMIT")
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.report_versions").fetchone()[0] == 1
+
+
+def test_the_three_functions_work_in_a_read_committed_transaction_only(portal):  # noqa: F811
+    switch_on()
+    by, day = acting_admin().user.id, today_ist() - timedelta(days=10)
+    [(_, report, _)] = direct(RANGE, by, day, day)
+    other_day = day - timedelta(days=1)
+    calls = ((RANGE, (by, other_day, other_day)), (LIST, (by,)), (GET, (by, report)),
+             (LIST, (None,)))  # nobody: the level is refused before the name is looked at
+    for level in ("REPEATABLE READ", "SERIALIZABLE"):
+        for sql, args in calls:
+            with db() as conn:
+                conn.execute(f"BEGIN ISOLATION LEVEL {level}")
+                with pytest.raises(psycopg.errors.InvalidTransactionState, match="READ COMMITTED transaction only"):
+                    conn.execute(sql, args)
+                conn.execute("ROLLBACK")
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.report_versions").fetchone()[0] == 1
+    with db() as conn:
+        conn.execute("BEGIN ISOLATION LEVEL READ COMMITTED")
+        assert [conn.execute(sql, args).fetchone()[0] for sql, args in calls] == [
+            "created", "ok", "ok", "not_authorized"]
+        conn.execute("COMMIT")
+
+
 def test_a_signed_in_administrator_keeps_every_door_and_one_live_session_is_enough(portal):  # noqa: F811
     switch_on()
     by = acting_admin()

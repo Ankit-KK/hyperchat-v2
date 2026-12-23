@@ -38,8 +38,11 @@ Objects
   before the closure, none = the same answer as not found.
 
 The administrator named to report_request_range, report_admin_list and report_admin_get must be active, still an
-administrator and hold a live session (owner decision 2026-12-23). Remaining risk: a taken-over API can still name another
-administrator who is signed in at that moment; nothing here proves that this administrator asked for the report.
+administrator and hold a live session (owner decision 2026-12-23), read against the actual clock: a session that ended
+while the calling transaction was open does not count. The three refuse any transaction that is not READ COMMITTED (an
+older snapshot could miss a session that was ended). Every time a report stores or counts by stays as it was.
+Remaining risk: a taken-over API can still name another administrator who is signed in at that moment; nothing here
+proves that this administrator asked for the report.
 
 Agency payments count in the month they were RECORDED, a void in the month it was recorded (both tables are append-only),
 so neither changes an older month. Test accounts are inside these figures and are not split out: the real/test marks
@@ -131,8 +134,16 @@ def _action_check(actions, valid: bool = True) -> None:  # this module's own op 
                f"CHECK (action IN ({_q(actions)})){'' if valid else ' NOT VALID'}")
 
 
+# the first statement of the three functions that name an administrator
+READ_COMMITTED = """IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
+            RAISE EXCEPTION 'an administrator session is checked in a READ COMMITTED transaction only'
+                USING ERRCODE = 'invalid_transaction_state';
+        END IF;"""
+
+
 def _sql(text: str) -> str:
-    return text.replace("@@DEFINER@@", DEFINER).replace("@@POLICY_NOW@@", POLICY_NOW).replace("@@GRACE@@", GRACE)
+    return (text.replace("@@READ_COMMITTED@@", READ_COMMITTED).replace("@@DEFINER@@", DEFINER)
+            .replace("@@POLICY_NOW@@", POLICY_NOW).replace("@@GRACE@@", GRACE))
 
 
 TABLES_SQL = f"""
@@ -199,9 +210,11 @@ HELPERS_SQL = r"""
     -- The timer never comes here (it names nobody) and neither does an agency.
     CREATE FUNCTION public.report_actor_ok(p_actor uuid) RETURNS boolean LANGUAGE sql STABLE @@DEFINER@@ AS $$
         SELECT p_actor IS NOT NULL AND EXISTS (
-            SELECT 1 FROM public.users u JOIN public.sessions s ON s.user_id = u.id
-            WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active
-              AND s.revoked_at IS NULL AND s.idle_expires_at > now() AND s.absolute_expires_at > now())
+            SELECT 1 FROM public.sessions live JOIN public.users person ON person.id = live.user_id
+            WHERE person.id = p_actor AND person.role = 'admin' AND person.is_active
+              AND live.revoked_at IS NULL
+              AND live.idle_expires_at > clock_timestamp()
+              AND live.absolute_expires_at > clock_timestamp())
     $$;
     -- CSV cell of free text: line breaks to a space, a leading = + - @ tab becomes text (apostrophe), always quoted
     CREATE FUNCTION public.report_csv_cell(p_text text) RETURNS text LANGUAGE sql IMMUTABLE @@DEFINER@@ AS $$
@@ -673,6 +686,7 @@ DOORS_SQL = r"""
     CREATE FUNCTION public.report_request_range(p_actor uuid, p_kind text, p_agency uuid, p_from date, p_to date)
     RETURNS TABLE (o_result text, o_report uuid, o_version integer) LANGUAGE plpgsql @@DEFINER@@ AS $$
     BEGIN
+        @@READ_COMMITTED@@
         IF NOT public.report_actor_ok(p_actor) THEN
             RETURN QUERY SELECT 'not_authorized'::text, NULL::uuid, NULL::integer; RETURN;
         END IF;
@@ -695,6 +709,7 @@ ACCESS_SQL = r"""
                    o_period_kind text, o_generated_at timestamptz, o_by text, o_data_sha256 text, o_csv_sha256 text)
     LANGUAGE plpgsql STABLE @@DEFINER@@ AS $$
     BEGIN
+        @@READ_COMMITTED@@
         IF NOT public.report_actor_ok(p_actor) THEN
             RETURN QUERY SELECT 'not_authorized'::text, NULL::uuid, NULL::text, NULL::uuid, NULL::date, NULL::date,
                                 NULL::integer, NULL::text, NULL::timestamptz, NULL::text, NULL::text, NULL::text; RETURN;
@@ -715,6 +730,7 @@ ACCESS_SQL = r"""
                    o_generated_at timestamptz, o_reason text, o_data text, o_data_sha256 text, o_csv text, o_csv_sha256 text)
     LANGUAGE plpgsql STABLE @@DEFINER@@ AS $$
     BEGIN
+        @@READ_COMMITTED@@
         IF NOT public.report_actor_ok(p_actor) THEN
             RETURN QUERY SELECT 'not_authorized'::text, NULL::uuid, NULL::text, NULL::uuid, NULL::date, NULL::date,
                 NULL::integer, NULL::timestamptz, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text; RETURN;
