@@ -3,7 +3,7 @@
 Revision ID: 0123 (reserved by the owner 2026-12-20)
 Revises: 0122
 
-The ledger books a paid donation whatever its moderation says, so until now a pending or rejected donation was payable.
+The payout figures follow the moderation status of each donation, and the money of a rejected one is held apart.
 
 * Payable needs approval. ledger_payout_figures withholds every donation that is not approved, by its status at that moment
   and without a switch: it can only block. Approval releases nothing else: every other gate stays (Q-132). The retained

@@ -10,6 +10,7 @@ from tests.agency.test_agency_commission_accrual_db import accrue, seed_rate
 from tests.agency.test_agency_commission_rates_db import affiliation
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
 from tests.integration import db, fixture_db, requires_db
+from tests.payments.receipt_standin import test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
 from tests.payments.test_accounting_db import _apply, _paid
 from tests.payments.test_ledger_db import ROLES, _check, _post, _refund, as_role
 from tests.payments.test_ledger_fx_settlement_db import _clean_fx, _rzp_usd, _settled_line  # noqa: F401
@@ -21,7 +22,8 @@ from tests.payments.test_payout_fence_db import _staged
 from tests.stepup.test_sec_a_f_db import api  # noqa: F401 (the fixture)
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
-pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
+pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active",
+                                                   "test_only_receipts_count_as_verified")]
 SYNC = "SELECT public.ledger_held_sync(%s)"
 GATED = "SELECT public.ledger_held_pending_gated(%s)"
 SWITCH = "SELECT public.ledger_set_held_funds(%s, 'authtest-operator', 'authtest-reference', 'test only: switch')"
