@@ -69,16 +69,17 @@ def mark_verified(via: str) -> str:
 
 
 async def burn_reset_tokens(cur, user_id: str) -> int:
-    """Invalidate every open password-reset link of the user (inside the caller's transaction); returns how many."""
-    await cur.execute("UPDATE public.password_reset_tokens SET used_at = now() WHERE user_id = %s AND used_at IS NULL",
-                      (user_id,))
+    """Invalidate every open password-reset link of the user (inside the caller's transaction); returns how many. An
+    expired one opens nothing and stays untouched: the daily clean-up may hold it (it deletes those a day later)."""
+    await cur.execute("UPDATE public.password_reset_tokens SET used_at = now() WHERE user_id = %s AND used_at IS NULL "
+                      "AND expires_at > now()", (user_id,))
     return cur.rowcount
 
 
 async def burn_email_tokens(cur, user_id: str) -> int:
-    """Invalidate every open email-verification link of the user (inside the caller's transaction)."""
-    await cur.execute("UPDATE public.user_email_tokens SET used_at = now() WHERE user_id = %s AND used_at IS NULL",
-                      (user_id,))
+    """Invalidate every open email-verification link of the user, as burn_reset_tokens."""
+    await cur.execute("UPDATE public.user_email_tokens SET used_at = now() WHERE user_id = %s AND used_at IS NULL "
+                      "AND expires_at > now()", (user_id,))
     return cur.rowcount
 
 
