@@ -33,6 +33,7 @@ ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifec
          "hyperchat_readonly", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery",
          "hyperchat_rates", "hyperchat_invoice_scan", LEDGER, POSTER,  # 0077 (D2): invoice scanner; 0087: poster
          "public")
+NOLOGIN = (LEDGER, "hyperchat_history")  # hyperchat_history: 0114, the administrators' history reader
 TABLE_PRIVS = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 TABLES = ("ledger_entries", "ledger_creator_rates")
 RATE_INSERT = ("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, previous_fee_bp, "
@@ -71,15 +72,15 @@ FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_
 # ── fixtures ────────────────────────────────────────────────────────────────────
 
 def as_role(role: str) -> psycopg.Connection:
-    """An autocommit connection acting as `role`. hyperchat_ledger is NOLOGIN in shadow mode (coordinator 2026-12-02):
-    it is reached as the test cluster's admin (HYPERCHAT_TEST_VERIFY_ADMIN, the CI superuser) plus SET ROLE, which a
+    """An autocommit connection acting as `role`. hyperchat_ledger is NOLOGIN in shadow mode (coordinator 2026-12-02),
+    as is hyperchat_history: it is reached as the test cluster's admin (HYPERCHAT_TEST_VERIFY_ADMIN, the CI superuser) plus SET ROLE, which a
     superuser may do without any membership, so the role keeps none. Every other role logs in as itself."""
-    if role != LEDGER:
+    if role not in NOLOGIN:
         return db(role)
     name, _ = target()
     conn = psycopg.connect(make_conninfo(os.environ["HYPERCHAT_TEST_VERIFY_ADMIN"], dbname=name), autocommit=True)
-    conn.execute(f"SET ROLE {LEDGER}")
-    assert conn.execute("SELECT current_user, current_database()").fetchone() == (LEDGER, name)
+    conn.execute(f"SET ROLE {role}")
+    assert conn.execute("SELECT current_user, current_database()").fetchone() == (role, name)
     return conn
 
 
