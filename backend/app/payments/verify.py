@@ -2853,8 +2853,8 @@ HEAD_DELTAS = {
         "alerts for PAY-15 holds only. 0097's "
         "payout fence joins the eleven tables they read. Same signatures, owners and ACLs. Settlement evidence counts only "
         "when it is complete and consistent (Q-115): five owner-only rules (no definers; the one that says whether a bank "
-        "receipt is verified answers no for every receipt), read by 0094's ready, rematch "
-        "and preview and by 0098's settle and walker, whose bodies are replaced; the switch row carries the owner's "
+        "receipt is verified answers no for every receipt), read by 0094's ready, rematch, "
+        "receipt record and preview and by 0098's settle and walker, whose bodies are replaced; the switch row carries the owner's "
         "limit for the rate. The three administrator reads replaced here ask admin_session_present, which nobody may "
         "run and which is VOLATILE so that a STABLE read sees the sessions as they are now.",
         functions={"admin_session_present": _fn("p_actor uuid", "boolean", "plpgsql", _SPT_ONLY),
@@ -2884,7 +2884,7 @@ HEAD_DELTAS = {
               "ledger_fx_shares_pending_gated": "de0ad97622fb9ae39d739bdbd27a4aab",
               "ledger_settlement_confirmed": "558d3f5a55f6969b3ead5dc7be49ee7e",
               "ledger_settlement_receipt_verified": "ad050583cbed71a40ce7b7aab54337d0",
-              "ledger_fx_settlement_usable": "92143019edba8ed160593f451320eb78",
+              "ledger_fx_settlement_usable": "d808384f1129d7d2476807fc4eec223d",
               "ledger_fx_line_usable": "0385e6a24170ee53d4ffe95a873f2050",
               "ledger_fx_rate_state": "b186784c714dfa14943bdcd6511e7f09",
               "ledger_post_donation": "46e58a110844d70cda54e1fd2bdb282a",  # from here on: replaced bodies
@@ -2900,6 +2900,7 @@ HEAD_DELTAS = {
               "ledger_fx_settle_pending": "781cfacfde515fce2cb59cbee20af41b",
               "ledger_settlement_ready": "1a97917abecfe782f260adb3aed75bfd",
               "ledger_settlement_rematch": "1d37bb3ae7a8ffaebc6f91d394c8d11f",
+              "ledger_settlement_receipt_record": "730f5165853cacdebb190f2e2cce8f4b",
               "ledger_settlement_preview": "be36c04536873fd48b9544e7229c3e81",
               "ledger_admin_summary": "49bdfd88b808bb807b606ba29babc2f3",
               "ledger_admin_entries": "a6bce77b25c170f8c8573d9d55307c24"},
