@@ -83,8 +83,16 @@ All four: owner `hyperchat_owner`, `SECURITY DEFINER`, no execute right for `PUB
 
 No runtime role owns a table, may become another role, or may switch a trigger off. The API's Linux account may log in as
 `hyperchat_app`, `hyperchat_worker`, `hyperchat_lifecycle` and `hyperchat_auth` (`deploy/postgres/pg_ident*.conf`), so a
-taken-over API has all four and can also call the functions above: with the name of an administrator who is
-signed in, never of another one. It cannot log in as the owner, for migrations or as `hyperchat_stepup`, which makes the passkey grants.
+taken-over API has all four and can also call the functions above with the name of any administrator who is signed in,
+also one who did not ask. It cannot log in as the owner, for migrations or as `hyperchat_stepup`, which makes the
+passkey grants.
+
+**This does not fully prevent impersonation.** Two gaps stay open in the defect tracker:
+
+- **`ADM-IMPERSONATE-RESIDUAL`:** the database gets a name, not the session of the person asking. Being signed in is not
+  proof that this administrator asked. Only a passkey ties an action to a person.
+- **`ADM-SESSION-FORGE`:** `hyperchat_auth` signs people in, so it can also create a session for any active
+  administrator. A taken-over API can therefore first create the session that these checks ask for.
 
 **A former or deleted administrator.**
 
