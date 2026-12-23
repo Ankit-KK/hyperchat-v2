@@ -4,7 +4,7 @@ real webhook routes, receive definers, PAY-15, the monitors, the recovery tools 
 no provider is ever called. A "redelivery" is the same event id and body (Stripe signs each attempt with a new time).
 
 A known gap is an imperative xfail at the END of its test: everything before it must pass, and once something flags the
-lost event the test passes by itself. Each carries its number (Q92-G3 to Q92-G6), which must stand under "Open gaps" in
+lost event the test passes by itself. Each carries its number (Q92-G4 to Q92-G6), which must stand under "Open gaps" in
 docs/operations/lost-payment-webhooks.md: a green run with expected failures does NOT mean that the gaps are closed. The
 measure is always the same: what the provider holds for the donation equals
 what the ledger holds, or a payout block or an alert says why not."""
@@ -223,6 +223,9 @@ def _noting(failures: list, call):
 
 # ── the lock ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
+SLOTS = Settings().db_pool_payments or Settings().db_pool_general  # gate P-12: connections webhooks share per process
+
+
 @contextmanager
 def locked(table: str = EVENTS):
     with fixture_db() as conn, conn.transaction():
@@ -368,8 +371,9 @@ def corrected(p, o, kind: str) -> None:
 # ── 1. a delivery that fails writes nothing ────────────────────────────────────────────────────────────────────────
 
 def test_deliveries_stuck_on_the_locked_table_fail_with_500_and_write_nothing(provider):
-    """The role's real 15 s statement timeout, and the second way to fail: the four pooled connections all wait, so a
-    fifth delivery gets none. Then the lock goes and the same five events are each processed once."""
+    """The role's real 15 s statement timeout, and the second way to fail: every connection of the payments pool waits
+    on the lock, so the other deliveries get none. Then the lock goes and the same five events are each processed
+    once."""
     p = provider
     with db() as conn:
         assert conn.execute("SHOW statement_timeout").fetchone()[0] == "15s"
@@ -379,11 +383,11 @@ def test_deliveries_stuck_on_the_locked_table_fail_with_500_and_write_nothing(pr
                   lost_event(p, disputed, "dispute", p.ref("dispute")), *(p.capture(o) for o in pending)]
     before = world(*orders)
     with locked(), ThreadPoolExecutor(5) as pool:
-        answers = [pool.submit(p.deliver, d) for d in deliveries[:4]]
-        waiting(4)
-        answers.append(pool.submit(p.deliver, deliveries[4]))
+        answers = [pool.submit(p.deliver, d) for d in deliveries[:SLOTS]]
+        waiting(SLOTS)
+        answers += [pool.submit(p.deliver, d) for d in deliveries[SLOTS:]]
         assert [a.result(60).status_code for a in answers] == [500] * 5
-    assert Counter(p.failures) == {"QueryCanceled": 4, "PoolTimeout": 1}
+    assert Counter(p.failures) == {"QueryCanceled": SLOTS, "PoolTimeout": 5 - SLOTS}
     assert world(*orders) == before
     for d, status in zip(deliveries, ["integrity_recorded"] * 2 + ["completed"] * 3):
         redeliver(p, d, status)
@@ -453,14 +457,15 @@ def test_a_committed_delivery_the_provider_saw_fail_is_a_duplicate_when_redelive
 
 @pytest.mark.parametrize("kind", ["capture", "refund", "dispute"])
 def test_redeliveries_at_the_same_time_are_processed_once(provider, kind):
-    """Four deliveries of one event wait on the lock together and race when it goes."""
+    """Four deliveries of one event race when the lock goes: as many as the payments pool has connections wait on the
+    lock together, the others for a connection."""
     p = provider
     o = p.order() if kind == "capture" else paid(p)
     delivery = p.capture(o) if kind == "capture" else lost_event(p, o, kind, p.ref(kind))
     with ThreadPoolExecutor(4) as pool:
         with locked():
             answers = [pool.submit(p.deliver, delivery) for _ in range(4)]
-            waiting(4)
+            waiting(min(4, SLOTS))
         answers = [a.result(60) for a in answers]
     assert [a.status_code for a in answers] == [200] * 4
     assert Counter(a.json()["status"] for a in answers) == {
@@ -730,15 +735,12 @@ def test_recovery_of_a_payment_whose_partial_refund_was_lost_too(provider):
     p.refunded_at_the_provider(o)
     outcome = p.recover(o)
     post_twice(p, o)
-    credited_in_full = bool(_entries(o.did)) and in_ledger(o) == PAID and not reasons(o)
-    if outcome[0] != 0:
-        assert outcome in ((1, "refused", "charge_refunded_or_disputed"), (2, "stopped", "payment_refunded"))
-        assert _entries(o.did) == []
-        redeliver(p, capture, "completed")
+    # Q92-G3 (closed by PR 406): it never credits the full amount of a payment that was partly refunded
+    assert outcome in ((1, "refused", "charge_refunded_or_disputed"), (2, "stopped", "payment_refunded"))
+    assert _entries(o.did) == []
+    redeliver(p, capture, "completed")
     redeliver(p, refund, "integrity_recorded")
     corrected(p, o, "refund")
-    if credited_in_full:
-        gap("Q92-G3", "the Razorpay recovery does not read amount_refunded and credits the full amount")
 
 
 # ── 6. the provider's books against the ledger ─────────────────────────────────────────────────────────────────────
