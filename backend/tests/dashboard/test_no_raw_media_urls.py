@@ -1,4 +1,4 @@
-"""SRP-RAW-URLS: the donation lists, the moderation queue and the moderation result say that media exists (has_*), never
+"""The donation lists, the moderation queue and the moderation result say that media exists (has_*), never
 where it is stored. The four old names carry only the word "stored" or null, for pages opened before has_*."""
 
 from typing import Literal

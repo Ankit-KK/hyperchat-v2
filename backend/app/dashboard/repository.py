@@ -73,7 +73,7 @@ _AI_BLOCKED = ("(d.ai_kind IS NOT NULL AND EXISTS (SELECT 1 FROM public.tts_mode
                "WHERE a.donation_id = d.id AND a.blocked))")
 # PAY-15 stage 5 (S5-D1): reversed_inr / net_inr (stage 4 figures) and the coarse reversal_flag, from the donation's
 # accounting state; every query selecting these columns joins it (figures.REVERSAL_JOIN) inside its creator scope.
-# SRP-RAW-URLS: a stored media address never leaves in a list, only whether there is one (has_*). An empty address counts
+# A stored media address never leaves in a list, only whether there is one (has_*). An empty address counts
 # as none, and an AI sound is ai_kind, not has_hypersound. POST .../donations/{id}/media signs one donation's media.
 # The four old names carry the word 'stored' or null, for pages opened before has_* existed.
 _MEDIA_COLS = ", ".join(

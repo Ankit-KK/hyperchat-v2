@@ -188,12 +188,12 @@ class DonationItem(_Model):  # D-R2 row (hidden messages included: the creator m
     amount_inr: float
     message: str | None
     message_visible: bool
-    has_voice: bool  # is a file stored; never its address (SRP-RAW-URLS). To play or show it: POST .../{id}/media
+    has_voice: bool  # is a file stored; never its address. To play or show it: POST .../{id}/media
     has_tts: bool
     has_hypersound: bool  # a stored HyperSound only; an AI sound is ai_kind
     has_media: bool
     # For pages opened before has_* existed: they only test whether these are set. The fixed word, never an address.
-    # To be removed in its own PR, once the server itself checks approvals of media (docs/dashboard-api.md).
+    # To be removed in a later PR; its precondition is in the internal design record.
     voice_message_url: Literal["stored"] | None
     tts_audio_url: Literal["stored"] | None
     hypersound_url: Literal["stored"] | None

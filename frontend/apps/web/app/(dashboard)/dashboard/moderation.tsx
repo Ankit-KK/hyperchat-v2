@@ -193,7 +193,7 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
   const heldId = useId();
   const files = filesOf(item);
   const [unopened, setUnopened] = useState({ sound: false, picture: false }); // tried, and it did not open
-  // A usability aid, not protection: the API accepts an approval whatever this page shows.
+  // Helps the moderator to look first; this page does not decide what the API accepts.
   const held = !files
     ? "This page cannot tell whether a voice message, sound or picture is attached, so it cannot be approved here. Reload the page."
     : unopened.sound || unopened.picture
