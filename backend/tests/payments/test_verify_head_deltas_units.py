@@ -2594,8 +2594,8 @@ FINAL_SHARES_REPLACED = {"ledger_post_donation", "ledger_post_stripe_donation", 
                          "agency_commission_post", "payout_blocks_in_force", "ledger_payout_figures",
                          "ledger_payout_shadow_build", "ledger_payout_batch_close", "ledger_fx_settle",
                          "ledger_fx_unsettled", "ledger_fx_settle_pending", "ledger_settlement_ready",
-                         "ledger_settlement_rematch", "ledger_settlement_preview", "ledger_admin_summary",
-                         "ledger_admin_entries"}
+                         "ledger_settlement_rematch", "ledger_settlement_receipt_record",
+                         "ledger_settlement_preview", "ledger_admin_summary", "ledger_admin_entries"}
 
 
 def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_bodies_it_replaces():
