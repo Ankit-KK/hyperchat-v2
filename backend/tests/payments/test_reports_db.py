@@ -593,8 +593,10 @@ def test_two_runs_at_once_store_one_report(portal):  # noqa: F811
             assert first[0] == "created"
             worker.start()
             deadline = time.monotonic() + 20
-            while not watch.execute("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND "
-                                    "wait_event = 'advisory' AND query LIKE '%report_generate_month%')").fetchone()[0]:
+            # pg_locks, not pg_stat_activity: the owner may not see another role's query or wait there
+            while not watch.execute("SELECT EXISTS (SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' AND NOT "
+                                    "l.granted AND %s = ANY(pg_blocking_pids(l.pid)))",
+                                    (conn.info.backend_pid,)).fetchone()[0]:
                 assert time.monotonic() < deadline and not second, "the second run did not wait for the first"
                 time.sleep(0.05)
         worker.join(20)
