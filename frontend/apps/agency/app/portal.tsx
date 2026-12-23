@@ -220,8 +220,8 @@ function Overview({ signedOut }: { signedOut: () => void }) {
         </section>
       )}
       <Alert>
-        Counts only. The portal never shows a creator&apos;s identity, donations or earnings, and no
-        partnership can become active until HyperChat&apos;s identity check is built.
+        Counts only. The portal shows creators&apos; display names under Creators and Agreements, and never
+        their identity documents or donations.
       </Alert>
     </div>
   );
