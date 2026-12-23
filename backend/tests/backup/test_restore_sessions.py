@@ -61,11 +61,16 @@ def test_after_a_real_restore_the_step_ends_the_agency_sessions_too(portal, monk
                 assert sessions.main(args) == 0
                 assert restored.get(ME, headers=AGENCY).status_code == 401
                 assert sessions.main([*args, "--check-only"]) == 0
-            assert '"still_open": {"agency_sessions": 0, "sessions": 0}' in capsys.readouterr().out
+            done = json.loads([x for x in capsys.readouterr().out.splitlines() if x.startswith('{"absent"')][-1])
+            assert done["still_open"] == {"agency_sessions": 0, "sessions": 0}
+            with fixture_db() as conn:  # 453-F3: the old database and its copy are told apart
+                old = sessions.identity(conn)
+            assert done["database"] == {"name": copy, "oid": done["database"]["oid"], "migration": old["migration"]}
+            assert old["name"] == name and old["oid"] != done["database"]["oid"] and old["migration"]
             with psycopg.connect(dsn, autocommit=True) as conn:  # a set from before the agency portal
                 conn.execute("DROP TABLE public.agency_sessions CASCADE")
-                assert sessions.run(conn, check_only=False) == {"ended": {"sessions": 0}, "still_open": {"sessions": 0},
-                                                                "absent": ["agency_sessions"]}
+                assert sessions.run(conn, check_only=False, before_0063=True) == {
+                    "ended": {"sessions": 0}, "still_open": {"sessions": 0}, "absent": ["agency_sessions"]}
         finally:
             admin.execute(f'DROP DATABASE IF EXISTS "{copy}" WITH (FORCE)')
 
@@ -87,11 +92,12 @@ def test_a_database_without_the_sessions_table_is_refused_and_an_older_set_says_
     dsn = f"host={PG_HOST} port={port} user={user} dbname={copy}"
     args = ["--dsn", dsn, "--confirm-database", copy]
 
-    def refused() -> None:
+    def refused(missing: str = "public.sessions", flags: tuple = ((), ("--set-before-0063",))) -> None:
         for extra in (["--check-only"], []):
-            assert sessions.main([*args, *extra]) == 2, extra
-            out, err = capsys.readouterr()
-            assert out == "" and "public.sessions" in err, (out, err)
+            for flag in flags:
+                assert sessions.main([*args, *extra, *flag]) == 2, (extra, flag)
+                out, err = capsys.readouterr()
+                assert out == "" and missing in err, (out, err)
 
     with psycopg.connect(host=PG_HOST, port=port, user=user, dbname="postgres", autocommit=True) as admin:
         admin.execute(f'CREATE DATABASE "{copy}"')
@@ -101,13 +107,22 @@ def test_a_database_without_the_sessions_table_is_refused_and_an_older_set_says_
                 conn.execute("CREATE TABLE public.agency_sessions (revoked_at timestamptz)")
                 conn.execute("INSERT INTO public.agency_sessions VALUES (NULL)")
                 refused()  # the other table alone is no HyperChat database either
-                assert conn.execute("SELECT revoked_at FROM public.agency_sessions").fetchall() == [(None,)]  # untouched
-                conn.execute("ALTER TABLE public.agency_sessions RENAME TO sessions")  # a set from before 0063
+                assert conn.execute("SELECT revoked_at FROM public.agency_sessions").fetchall() == [(None,)]
+                conn.execute("ALTER TABLE public.agency_sessions RENAME TO sessions")
+                refused("public.agency_sessions", flags=((),))  # never a pass unless the operator says it is an old set
+                assert conn.execute("SELECT revoked_at FROM public.sessions").fetchall() == [(None,)]
+                conn.execute("CREATE TABLE public.alembic_version AS SELECT '0062'::text AS version_num")
+                oid = conn.execute("SELECT oid::bigint FROM pg_database WHERE datname = %s", (copy,)).fetchone()[0]
             for extra, code, ended, still_open in ((["--check-only"], 1, {}, 1), ([], 0, {"sessions": 1}, 0),
                                                    (["--check-only"], 0, {}, 0)):
-                assert sessions.main([*args, *extra]) == code
-                assert json.loads(capsys.readouterr().out) == {"absent": ["agency_sessions"], "ended": ended,
-                                                               "still_open": {"sessions": still_open}}
+                assert sessions.main([*args, *extra, "--set-before-0063"]) == code
+                assert json.loads(capsys.readouterr().out) == {
+                    "absent": ["agency_sessions"], "ended": ended, "still_open": {"sessions": still_open},
+                    "database": {"name": copy, "oid": oid, "migration": "0062"}}
+            admin.execute(f'ALTER DATABASE "{copy}" RENAME TO "{copy}_now"')  # the switch: another name, the same oid
+            copy += "_now"
+            with psycopg.connect(host=PG_HOST, port=port, user=user, dbname=copy, autocommit=True) as conn:
+                assert sessions.identity(conn) == {"name": copy, "oid": oid, "migration": "0062"}
         finally:
             admin.execute(f'DROP DATABASE IF EXISTS "{copy}" WITH (FORCE)')
 

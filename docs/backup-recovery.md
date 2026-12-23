@@ -433,21 +433,40 @@ If a proof fails, leave the key out and the worker stopped.
 
 ### Database corruption (server alive)
 1. **Contain:**
+   - **Which listener?** `systemctl cat hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`. This procedure is written
+     for the API on its socket: the first shows `ListenStream=/run/hyperchat[-prod]-api.sock`, the second `--fd 3`.
+     If the socket unit does not exist and the service shows `--port` (a host put back with
+     `deploy/tools/api-socket-rollback.sh`), leave the socket unit out of every command below, step 6 included, and use
+     the port in place of the socket in the proof: `ss -Hltn 'sport = :8001'` (DEV: `:8000`) prints nothing. If it shows anything else, stop and ask.
    - `systemctl disable --now hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`, then
      `systemctl disable --now hyperchat[-prod]-worker.service` **[APPROVAL]** (the worker only where it is installed).
      **The socket too:** while `hyperchat[-prod]-api.socket` listens, the next request that nginx passes on starts the
      API again, and on a restored database it would accept every session of the backup, the ended ones included.
      `disable` as well as stop: the service requires the socket, so after a reboot either enabled unit brings both back.
      Write down the time. Nothing below starts them before step 6; visitors get an error from nginx until then.
+   - **Lock both units [APPROVAL]:** a disabled unit still obeys a typed `systemctl start` or `restart` (a release switch types
+     one), and the service then brings its socket back. This lock makes every start fail with an error, after a reboot too:
+     `for u in hyperchat[-prod]-api.socket hyperchat[-prod]-api.service; do install -d -m 755 /etc/systemd/system/$u.d && printf '[Unit]\nAssertPathExists=/nonexistent/database-restore\n' > /etc/systemd/system/$u.d/restore-lock.conf; done; systemctl daemon-reload`
+     (Not `systemctl mask`: it fails for units whose files are in `/etc/systemd/system`, as ours are.) Only step 6 takes
+     it off. If the restore is given up and the old database stays in use, take it off in the same way.
    - **Proof that the API is down:** run it now, again just before the restore (step 3), and again just before and just
-     after the sessions step (step 5). All four must hold:
+     after the sessions step (step 5). All five must hold:
      - `systemctl is-active hyperchat[-prod]-api.socket hyperchat[-prod]-api.service` prints `inactive` (or `failed`) for both;
      - `systemctl is-enabled hyperchat[-prod]-api.socket hyperchat[-prod]-api.service` prints `disabled` for both;
      - `ss -xlH | grep -F /run/hyperchat[-prod]-api.sock` prints nothing (the file itself may stay: only a listener counts);
+     - `systemctl cat hyperchat[-prod]-api.socket hyperchat[-prod]-api.service | grep -c '^AssertPathExists=/nonexistent/database-restore'`
+       prints `2` (port layout: `1`), and `systemctl show -p NeedDaemonReload` with the same units prints `no` for each: the lock is on;
      - `journalctl -u hyperchat[-prod]-api.service --since "<the time written down>"` shows no `Started` line: this
-       covers the time in between, not only the moment of the check.
+       covers the time in between, not only the moment of the check. It counts only if the journal reaches back that far:
+       the first line of `journalctl -o short-iso | head -n 1` must be older than that time. If not, this proof has failed.
+   - **What these proofs cannot see:** they look only at the units that were named, not at the other environment on a
+     shared host or at an API that somebody started by hand. So, at the same moments:
+     - `grep -H '^HYPERCHAT_DB_\(NAME\|PORT\)=' /etc/hyperchat*/*.env` shows which database every service opens. No line
+       may name the restored database before the switch, and after it no line of the other environment;
+     - once the restored database exists, nobody else may be connected to it. This prints no line (it shows only that moment):
+       `sudo -u postgres psql -p <cluster port> -Atc "SELECT pid, usename, backend_start FROM pg_stat_activity WHERE datname = '<restored database>'"`.
 
-     If one fails before the sessions step has exited 0, stop both units again and tell the owner. If the API could reach
+     If one of these checks or proofs fails before the sessions step has exited 0, stop both units again and tell the owner. If the API could reach
      the restored database, it may have served sessions of the backup: the sessions step ends them, but not what was
      done with them, so read the security log for that time.
    - Keep the damaged cluster: never delete it before the restore is verified.
@@ -457,19 +476,37 @@ If a proof fails, leave the key out and the worker stopped.
    - If it is not valid, use the next one.
 3. **Restore [APPROVAL]:**
    - Into a **new** database on the environment's cluster, using that cluster's tools: `pg_restore --exit-on-error --single-transaction`, roles from `deploy/postgres/roles.sql`.
+   - **Write down the oid of the restored and of the old database:**
+     `sudo -u postgres psql -p <cluster port> -Atc "SELECT oid, datname FROM pg_database ORDER BY datname"`. Both have the same
+     tables, and renaming swaps their names, but an oid never changes: it is how the later steps prove which one they used.
    - **Do not switch to it yet:** `HYPERCHAT_DB_NAME` and the databases' names stay as they are until step 5 says so. An API
      started by mistake then reaches the old database, not the restored sessions.
+   - **That is not harmless either:** such an API takes sign-ins, donations and provider notifications into the old, damaged
+     database, the providers count them as delivered, and the switch discards them. If a proof shows that it ran: stop it,
+     write down from when to when, and keep the old database until all of this is done:
+     - list the payments, refunds and disputes of that time from Razorpay's and Stripe's own records, and the identity checks
+       from Didit's. For a donation that is also in the restored database, follow `docs/payments-api.md` (sections 6 and
+       6a) once the API is up. A donation begun in that time is **not** in it: sending its notification again only gives
+       `unknown_order`. Give the owner those payments with what the old database says about them; the owner decides each;
+     - read in the old database, changing nothing, what else was made in that time (sign-ups, passwords, settings), and give
+       the owner the list: it is lost unless it is entered again.
 4. **Witness:**
    - `witness select` over the live file and every copy.
    - Keep the newest; never replace the live file with an older one.
-5. **Reconcile external state:** Razorpay payments after the set's time, KYC changes (above).
+5. **Reconcile external state:** Razorpay and Stripe payments after the set's time, those an API started by mistake took
+   included (step 3), KYC changes (above).
    - **Sessions [APPROVAL]:** before any service starts, end every restored session, the agency owners' too, then
      prove it:
      `sudo -u postgres <release>/venv/bin/python -B -m app.backup.sessions --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (both counts under `"still_open"` are
-     0). Exit 2 is a refusal, never a pass; `"absent": ["agency_sessions"]` is right only for a set from before migration
-     0063. Run it again with `--check-only` just before the API starts. Ending `public.sessions` alone is not enough:
-     agency owners sign in through `public.agency_sessions`.
+     0). Exit 2 is a refusal, never a pass. It also refuses without `public.agency_sessions`: add `--set-before-0063` only if
+     the set's manifest names a migration older than 0063. Ending `public.sessions` alone is not enough: agency owners
+     sign in through `public.agency_sessions`.
+     **Which database was it?** Exit 0 on another database proves nothing, and `--confirm-database` only repeats `--dsn`.
+     The output's `"database"` must show the oid written down for the restored database, and the set's migration.
+     **Run it again with `--check-only` just before the API starts, on the database the API will open:** take the name and
+     the port from `HYPERCHAT_DB_NAME` and `HYPERCHAT_DB_PORT` in the environment's `api.env`, not from this page or from memory.
+     It must exit 0 and show the same oid. If the oid is another one, start nothing: the API would open the wrong database.
      The set's session rows are as they were at its time, so a session revoked after it (logout, password reset,
      admin revoke, deactivation) is live again otherwise. Rotating `HYPERCHAT_AUTH_SECRET` does **not** end sessions:
      sessions are found by the hash of their token, and the secret only signs CSRF tokens and the OAuth state.
@@ -484,7 +521,10 @@ If a proof fails, leave the key out and the worker stopped.
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
    - **Transcription [APPROVAL]:** "Transcription after a restore", above.
 6. **Start the services [APPROVAL]**, only after the sessions step **and** the OBS links step have exited 0, both
-   once more with `--check-only`: verifier first, then the API with
+   once more with `--check-only`, with the name and port in `api.env` and the restored database's oid in the answer: verifier
+   first, then take the lock off,
+   `rm /etc/systemd/system/hyperchat[-prod]-api.socket.d/restore-lock.conf /etc/systemd/system/hyperchat[-prod]-api.service.d/restore-lock.conf && systemctl daemon-reload`,
+   then the API with
    `systemctl enable --now hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`, then
    `systemctl enable --now hyperchat[-prod]-worker.service` (where it was enabled before), then cleanup. **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run: a restored database may not name files that exist in the bucket, and media has no backup. Clear it only after the data is checked.
 7. **Check:** `/health`, `check_isolation.sh`, the KYC admin view `witness.problem`, a test donation path (DEV first).
@@ -494,9 +534,20 @@ If a proof fails, leave the key out and the worker stopped.
    - A new Ubuntu VPS, PostgreSQL 17 clusters (production and DEV; PostgreSQL 17 is the only application version).
    - `deploy/postgres/setup_cluster.sh`, `roles.sql`, pg_hba / pg_ident (`deploy/README.md`).
    - OS users `hyperchat`, `hyperchat-prod`, `hyperchat-[prod-]stepup`.
-2. **Releases:** deploy the same commit the old server ran; never an unreviewed one. The API's socket, the API and the
-   worker are installed but not enabled and not started before step 9 (`deploy/README.md` starts them at once: leave
-   that command out here). Prove it as in "Database corruption", step 1, before the restore and around the sessions step.
+2. **Releases:** deploy the same commit the old server ran; never an unreviewed one. The API's socket, the API, the
+   worker and the cleanup timer are installed but not enabled and not started before step 9.
+   - **Leave out these commands of `deploy/README.md`**, and the checks there that need a running API, until step 9:
+     - DEV, "Deploy a commit", step 5: `systemctl restart hyperchat-api`, `systemctl enable --now hyperchat-worker` and
+       `systemctl restart hyperchat-worker`; and later `systemctl enable --now hyperchat-cleanup.timer`;
+     - production, step 10: `systemctl enable --now hyperchat-prod-api.socket hyperchat-prod-api hyperchat-prod-cleanup.timer`;
+       the `systemctl daemon-reload` before it is still needed;
+     - production worker, step 5: `systemctl enable --now hyperchat-prod-worker`.
+   - **Lock both API units** as soon as their files are installed, with the command of "Database corruption", step 1.
+   - **Proof for a new server:** right after the lock, just before the restore (step 5), and just before and just after the
+     sessions step (step 7). It has no stop time, so the journal proof is another one:
+     - the first four proofs of "Database corruption", step 1, hold (`is-active`, `is-enabled`, the listener, the lock);
+     - `journalctl -u hyperchat[-prod]-api.service` **without** `--since` prints `-- No entries --`: here the API has never
+       run. If it shows anything, the API was started: tell the owner before going on.
 3. **Fetch the newest off-site set [APPROVAL]:**
    - **First, the allowed-signers file:** put the environment's allowed-signers line **from the owner's own records** into `/etc/hyperchat-backup/offsite-sign-<env>.allowed` (root, 0644). Never take it from the bucket, a backup or the lost server.
    - `offsite list` / `verify`: only sets signed by that key are listed; anything else is under `refused`.
@@ -508,8 +559,9 @@ If a proof fails, leave the key out and the worker stopped.
    - Decrypt them **offline with the owner's private key**.
    - Check each file against the signed `COMPLETE.json` (`plain_sha256`) and the set's manifest.
 4. **Verify:** `restore_check --scratch` on the decrypted set.
-5. **Restore [APPROVAL]:** into the empty cluster, with the tools and roles of "Database corruption" step 3. There is no old database
-   and so no later switch: only step 2 (nothing enabled or started before step 9) keeps the restored sessions out of reach.
+5. **Restore [APPROVAL]:** into the empty cluster, with the tools and roles of "Database corruption" step 3; write down its oid as there.
+   There is no old database and so no later switch: only step 2 (nothing enabled or started before step 9, and the lock)
+   keeps the restored sessions out of reach.
 6. **Witness:**
    - `witness select` over every surviving copy, from all off-site sets of this environment.
    - Install the newest as `/var/lib/hyperchat-kyc/<env>.witness`, owned by the service user, mode 0600, then `chattr +a`.
@@ -520,9 +572,14 @@ If a proof fails, leave the key out and the worker stopped.
      prove it:
      `sudo -u postgres <release>/venv/bin/python -B -m app.backup.sessions --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (both counts under `"still_open"` are
-     0). Exit 2 is a refusal, never a pass; `"absent": ["agency_sessions"]` is right only for a set from before migration
-     0063. Run it again with `--check-only` just before the API starts. Ending `public.sessions` alone is not enough:
-     agency owners sign in through `public.agency_sessions`.
+     0). Exit 2 is a refusal, never a pass. It also refuses without `public.agency_sessions`: add `--set-before-0063` only if
+     the set's manifest names a migration older than 0063. Ending `public.sessions` alone is not enough: agency owners
+     sign in through `public.agency_sessions`.
+     **Which database was it?** Exit 0 on another database proves nothing, and `--confirm-database` only repeats `--dsn`.
+     The output's `"database"` must show the oid written down for the restored database, and the set's migration.
+     **Run it again with `--check-only` just before the API starts, on the database the API will open:** take the name and
+     the port from `HYPERCHAT_DB_NAME` and `HYPERCHAT_DB_PORT` in the environment's `api.env`, not from this page or from memory.
+     It must exit 0 and show the same oid. If the oid is another one, start nothing: the API would open the wrong database.
      The set's session rows are as they were at its time, so a session revoked after it (logout, password reset,
      admin revoke, deactivation) is live again otherwise. Rotating `HYPERCHAT_AUTH_SECRET` does **not** end sessions:
      sessions are found by the hash of their token, and the secret only signs CSRF tokens and the OAuth state.
@@ -535,8 +592,10 @@ If a proof fails, leave the key out and the worker stopped.
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
    - **Transcription [APPROVAL]:** "Transcription after a restore", above. Leave `HYPERCHAT_SARVAM_API_KEY` out of the new `api.env` until its last step.
 8. **DNS:** TLS (certbot), DNS to the new IP.
-9. **Services [APPROVAL]**, only after the sessions step **and** the OBS links step have exited 0: verifier socket, then the
-   API with `systemctl enable --now hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`, then worker, cleanup
+9. **Services [APPROVAL]**, only after the sessions step **and** the OBS links step have exited 0, both once more with `--check-only` as they
+   say: verifier socket, then take the lock off,
+   `rm /etc/systemd/system/hyperchat[-prod]-api.socket.d/restore-lock.conf /etc/systemd/system/hyperchat[-prod]-api.service.d/restore-lock.conf && systemctl daemon-reload`,
+   then the API with `systemctl enable --now hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`, then worker, cleanup
    and backup timers.
 10. **Checks:** `check_isolation.sh`, smoke tests (`deploy/README.md`).
 11. **Reconcile:** Razorpay and Didit.
@@ -564,7 +623,7 @@ If a proof fails, leave the key out and the worker stopped.
 3. If a migration completed but the release must go back:
    - code rollback first;
    - `alembic downgrade` only by explicit decision (several downgrades refuse once data depends on them, e.g. 0023 after enforcement left draft);
-   - otherwise restore the pre-deploy set **[APPROVAL]**, with the API and its socket down as in "Database corruption"
+   - otherwise restore the pre-deploy set **[APPROVAL]**, with the API and its socket down and locked as in "Database corruption"
      steps 1 and 6, into a new database that is switched to only after both steps have exited 0 (steps 3 and 5 there: the sessions
      step and the OBS links step), and handle the witness, the sessions step, the authority step and reconciliation as above, and transcription.
 
