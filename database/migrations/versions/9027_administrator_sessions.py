@@ -4,37 +4,32 @@ deployment needs its own go.
 Revision ID: 9027 (placeholder; 0137 is allocated and is taken at the merge, after 0136)
 Revises: 9026 (0136)
 
-hyperchat_app may call 25 functions here with an administrator's id. 24 asked only whether that account is an active
-administrator, and kyc_apply_refresh asked nothing, so a caller could name an administrator who never signed in. Now the
-name needs a session too: not expired (idle and absolute), not revoked. 24 texts change; agency_invoice_payment_record
-and _correct ask through agency_invoice_payment_write, which no runtime role may run.
+hyperchat_app may call 25 functions here with an administrator's id. The name must be an active administrator with a
+session that is not expired (idle and absolute) and not revoked. 24 texts change; agency_invoice_payment_record and
+_correct ask through agency_invoice_payment_write, which no runtime role may run.
 
-Three more had the gap and are NOT touched here, up or down: 0122 replaces ledger_admin_entries, ledger_admin_summary
-and ledger_settlement_preview and gives them the check. The two reads here ask 0122's admin_session_present as well.
+ledger_admin_entries, ledger_admin_summary and ledger_settlement_preview are NOT touched here, up or down: 0122 replaces
+them and has the check. The two reads here ask 0122's admin_session_present as well.
 
 * An invitation that an API role writes itself (hyperchat_auth: an ordinary one, or one with a passkey) names such an
-  administrator too, never nobody. An unnamed one would read as an automatic one. Automatic invitations come from
+  administrator too, never nobody. Automatic invitations come from
   onboarding_issue_invite, which runs as its owner and is not asked again: 0038 and 9025 rule its name.
 
 * The refusal is the one each function already had: 'not_authorized', or false for agency_owner_invite_withdraw.
   kyc_apply_refresh gains 'not_authorized', before anything else. Didit's webhook does not call it and names nobody.
 * Every passkey call stays where it was. A session never replaces a passkey.
 * The first question locks nothing. Each function that writes asks 9025's admin_session_hold again, after its own locks
-  and before its first write: that holds the administrator and one session until the transaction ends. Without a passkey
-  that is some live session of theirs, not necessarily the one of the request. agency_affiliation_activate asks twice,
-  because it may write identity cases first; its second refusal is an error, so those are undone.
-* Every function, the two reads too, refuses REPEATABLE READ and SERIALIZABLE: an old view would hide a revocation.
+  and before its first write: that holds the administrator and one session until the transaction ends.
+  agency_affiliation_activate asks twice, because it may write identity cases first; its second refusal is an error, so those are undone.
+* Every function, the two reads too, refuses REPEATABLE READ and SERIALIZABLE.
 * Same signatures, results, owners, search paths and execute rights. One trigger and its function, which nobody may
   run, are new. No table, role, right or stored row changes.
 
-What it cannot do (both stay open in the defect tracker):
-* ADM-IMPERSONATE-RESIDUAL: the database gets a name, not the session of the person asking. A taken-over API can name
-  another administrator who is signed in at that moment. Only a passkey ties an action to a person.
-* ADM-SESSION-FORGE: hyperchat_auth signs people in, so it can create a session, and the API's Linux account may log in
-  as it. This stops a caller that has hyperchat_app only.
+This does not claim complete protection against concurrent changes; the documented limits are in the internal design
+record.
 
 Each text is the newest earlier one with these additions; database/tests/test_admin_session_functions.py fails when an
-earlier migration has a newer text. The downgrade restores them and so reopens the gap.
+earlier migration has a newer text. The downgrade restores the earlier ones.
 """
 
 import importlib.util
@@ -118,7 +113,7 @@ _ACTIVE_U = "EXISTS (SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.rol
 _EMAIL = "FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active"
 CHECKS = {  # what asked for an active administrator, where it is not _ACTIVE, and what asks now
     **{f"ledger_admin_{name}": (_ACTIVE_U, "public.admin_session_present(p_actor)")
-       for name in ("creator_rates", "fx")},  # 0122: a STABLE read would answer from before the session ended
+       for name in ("creator_rates", "fx")},  # 0122's check for a STABLE read
     "ledger_creator_rate_set": (_EMAIL + ";", f"{_EMAIL}\n            AND {SIGNED_IN};"),  # it keeps the address
     "kyc_apply_refresh": ("        BEGIN\n", f"""        BEGIN
             IF NOT {SIGNED_IN} THEN

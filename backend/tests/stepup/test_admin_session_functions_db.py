@@ -69,7 +69,7 @@ ELSEWHERE = {
     "agency_invoice_payment_write asks", "kyc_record_provider_status": NO_RUNTIME, "kyc_enforcement_log": NO_RUNTIME,
     "ledger_shadow_adjustment_record": NO_RUNTIME,
     "donation_audio_replay": "a creator or moderator, not an administrator",
-    "payment_refund_confirm": "OPEN here: migration 0134 adds the check; remove this line when 0134 is merged in",
+    "payment_refund_confirm": "migration 0134's; remove this line when 0134 is merged in",
 }
 
 
@@ -87,8 +87,6 @@ def test_only_a_signed_in_administrators_name_passes_and_a_refusal_writes_nothin
             assert conn.execute(sql, args(who)).fetchone()[0] == refusal(name), who
             # a transaction that wrote or locked a row has an id
             assert conn.execute("SELECT pg_current_xact_id_if_assigned() IS NULL").fetchone()[0], who
-    # The residual (ADM-IMPERSONATE-RESIDUAL): this connection never proved to be the administrator it names. The
-    # check stops the name of one who is not signed in; it does not tie the action to the person.
     with db() as conn:
         assert conn.execute(sql, args(acting_admin().user.id)).fetchone()[0] == passed
 

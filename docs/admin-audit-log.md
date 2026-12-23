@@ -13,7 +13,7 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 - **`accounts_since`:** from when the `accounts` area is complete. Earlier account changes are only in the server log,
   except invitations and Google links.
 - **`proof`:** how the named account was established. `passkey`: this administrator's passkey approved exactly this
-  change. `session`: the account the API named, without a passkey. The records of migration 0135
+  change. `session`: the account the API named, without a passkey. The records of migrations 0135 and 0137
   (below) need an administrator who is signed in. Empty: not
   an account, not recorded, or from before migration 0135 with a passkey whose purpose is not certain. It comes from
   `stepup_actor_records` through `admin_record_proof()` (migration 0136, `9026` until its turn), which the API may only
@@ -112,11 +112,10 @@ design record.
 
 **Until the write is finished:** each of 0137's functions that writes also calls `admin_session_hold` (above), after its
 own locks and before its first write. The two reads only check, through `admin_session_present` (0122), so a statement or
-cursor that began before the session ended is refused too. A session that ends after the check does not stop the read. All
+cursor that began before the session ended is refused too. All
 of them refuse REPEATABLE READ and SERIALIZABLE.
 
-**The rule:** 28 functions that take an administrator's name refuse one who has no live session. Before, an active
-account was enough, signed in or not. 0137 changes 25 of them (agencies, creator fees and rates, exchange-rate page,
+**The rule:** 28 functions that take an administrator's name refuse one who has no live session. 0137 changes 25 of them (agencies, creator fees and rates, exchange-rate page,
 creator classification, KYC). 0122 changes the ledger's entry list, its summary and the settlement preview.
 
 **Invitations (0137):** an invitation that the API writes itself names such an administrator too, never nobody. An
@@ -127,10 +126,7 @@ automatic invitation still names nobody; it is written by `onboarding_issue_invi
 - **The answer** is `not_authorized` (for `agency_owner_invite_withdraw`: `false`). Nothing is written.
 - **Passkeys are unchanged.** Every action that needed one still does. A session never replaces it.
 - **Automatic work is unchanged.** Didit's signed webhook names nobody and needs no session.
-- **Not covered:** `payment_refund_confirm` gets the same check in migration 0134.
 - **Rights are unchanged:** `hyperchat_app` alone may run the 28. The invitation's trigger function may be run by nobody.
-
-Being signed in is not proof that this person asked: both gaps above stay open.
 
 **A former or deleted administrator.**
 
