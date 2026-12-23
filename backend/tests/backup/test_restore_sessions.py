@@ -1,4 +1,4 @@
-"""SR-A1-1: after a real restore no session of the backup works, an agency owner's included (app.backup.sessions)."""
+"""After a real restore no session of the backup works, an agency owner's included (app.backup.sessions)."""
 
 import asyncio
 import json
@@ -21,7 +21,7 @@ from tests.jobs.test_jobs_db import factory
 
 pytestmark = requires_db
 ME = "/api/v1/agency/me"
-OLD_STEP = "UPDATE public.sessions SET revoked_at = now() WHERE revoked_at IS NULL"  # the runbook's step until SR-A1-1
+OLD_STEP = "UPDATE public.sessions SET revoked_at = now() WHERE revoked_at IS NULL"  # creators' and administrators' sessions alone
 UNUSABLE = "UPDATE public.agency_accounts SET password_hash = 'unusable: reset after a restore'"  # the runbook's text
 
 
@@ -56,7 +56,7 @@ def test_after_a_real_restore_the_step_ends_the_agency_sessions_too(portal, monk
                 restored.cookies.set(cookie, token)
                 with psycopg.connect(dsn, autocommit=True) as conn:
                     assert conn.execute(OLD_STEP).rowcount >= 1
-                assert restored.get(ME, headers=AGENCY).status_code == 200  # the defect: the old step leaves it working
+                assert restored.get(ME, headers=AGENCY).status_code == 200  # the step must end both kinds
                 assert sessions.main([*args, "--check-only"]) == 1  # the restore is not finished
                 assert sessions.main(["--dsn", dsn, "--confirm-database", "another"]) == 2
                 assert restored.get(ME, headers=AGENCY).status_code == 200  # neither changed anything
@@ -65,7 +65,7 @@ def test_after_a_real_restore_the_step_ends_the_agency_sessions_too(portal, monk
                 assert sessions.main([*args, "--check-only"]) == 0
             done = json.loads([x for x in capsys.readouterr().out.splitlines() if x.startswith('{"absent"')][-1])
             assert done["still_open"] == {"agency_sessions": 0, "sessions": 0}
-            # 453-F3: the old database and its copy are told apart
+            # the old database and its copy are told apart
             with psycopg.connect(host=PG_HOST, port=port, user=user, dbname=name, autocommit=True) as conn:
                 old = sessions.identity(conn)
             assert done["database"] == {"name": copy, "oid": done["database"]["oid"], "migration": old["migration"]}
@@ -93,7 +93,7 @@ def test_one_step_ends_creator_and_agency_sessions(portal):  # noqa: F811
 
 def test_a_database_without_the_sessions_table_is_refused_and_an_older_set_says_what_it_lacks(monkeypatch,
                                                                                                     capsys):
-    """453-F1: a restore that failed, or another cluster's port: an empty database of the right name proves nothing."""
+    """An empty database of the right name proves nothing: the step refuses it."""
     _, port = target()
     user, copy = os.environ.get("PGUSER", "postgres"), f"hc_restorecheck_{secrets.token_hex(6)}"
     dsn = f"host={PG_HOST} port={port} user={user} dbname={copy}"

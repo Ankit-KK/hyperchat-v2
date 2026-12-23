@@ -13,11 +13,12 @@ from psycopg.rows import dict_row
 # Below 16384 are the databases PostgreSQL itself makes (postgres, template0, template1); it gives no other database such
 # a number, whatever its name. Limit -2: the remains of an interrupted DROP DATABASE, which nobody can open.
 LISTING = """\
-SELECT s.*, s.owner LIKE 'hyperchat%' OR cardinality(s.may_connect) > 0 AS belongs
+SELECT s.*, s.owner LIKE 'hyperchat%'
+            OR EXISTS (SELECT FROM unnest(s.may_connect) AS r WHERE r LIKE 'hyperchat%') AS belongs
 FROM (SELECT d.datname::text AS name, d.oid::bigint AS oid, pg_get_userbyid(d.datdba)::text AS owner,
              d.datconnlimit AS connection_limit, d.datconnlimit IN (0, -2) OR NOT d.datallowconn AS closed,
-             ARRAY(SELECT r.rolname::text FROM pg_roles r WHERE r.rolname LIKE 'hyperchat%' AND r.rolcanlogin
-                   AND has_database_privilege(r.oid, d.oid, 'CONNECT') ORDER BY 1) AS may_connect,
+             ARRAY(SELECT r.rolname::text FROM pg_roles r
+                   WHERE r.rolcanlogin AND has_database_privilege(r.oid, d.oid, 'CONNECT') ORDER BY 1) AS may_connect,
              ARRAY(SELECT DISTINCT a.usename::text FROM pg_stat_activity a
                    WHERE a.datid = d.oid AND a.usename LIKE 'hyperchat%' ORDER BY 1) AS connected
       FROM pg_database d WHERE d.oid >= 16384) s

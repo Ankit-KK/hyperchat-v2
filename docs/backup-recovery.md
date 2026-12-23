@@ -440,11 +440,12 @@ change nothing when they refuse (exit 2). To see the same answer without them (r
 `sudo -u postgres psql -X -p <cluster port> -d postgres` and give it:
 
 ```sql
-SELECT s.*, s.owner LIKE 'hyperchat%' OR cardinality(s.may_connect) > 0 AS belongs
+SELECT s.*, s.owner LIKE 'hyperchat%'
+            OR EXISTS (SELECT FROM unnest(s.may_connect) AS r WHERE r LIKE 'hyperchat%') AS belongs
 FROM (SELECT d.datname::text AS name, d.oid::bigint AS oid, pg_get_userbyid(d.datdba)::text AS owner,
              d.datconnlimit AS connection_limit, d.datconnlimit IN (0, -2) OR NOT d.datallowconn AS closed,
-             ARRAY(SELECT r.rolname::text FROM pg_roles r WHERE r.rolname LIKE 'hyperchat%' AND r.rolcanlogin
-                   AND has_database_privilege(r.oid, d.oid, 'CONNECT') ORDER BY 1) AS may_connect,
+             ARRAY(SELECT r.rolname::text FROM pg_roles r
+                   WHERE r.rolcanlogin AND has_database_privilege(r.oid, d.oid, 'CONNECT') ORDER BY 1) AS may_connect,
              ARRAY(SELECT DISTINCT a.usename::text FROM pg_stat_activity a
                    WHERE a.datid = d.oid AND a.usename LIKE 'hyperchat%' ORDER BY 1) AS connected
       FROM pg_database d WHERE d.oid >= 16384) s
@@ -462,27 +463,34 @@ ORDER BY s.name;
   owner. Never close it for this restore.
 - **An unrelated database that every role may connect to** (`PUBLIC`) belongs as well, because the services could open it.
   Its owner withdraws that right (`REVOKE CONNECT ON DATABASE "<name>" FROM PUBLIC`) **[APPROVAL]**.
+- **`may_connect` shows every login role that can connect,** not only HyperChat's. Superusers (`postgres`) are in every
+  line. A name you do not expect: stop and ask the owner before going on.
 - **What the closing covers:** every login of the services, `hyperchat_migrator` included. A superuser (`postgres`) is not
   held by it: during a restore use `postgres` only for the commands of this page.
 
 ### Database corruption (server alive)
 1. **Contain:**
-   - **Which listener?** `systemctl cat hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`. This procedure is written
-     for the API on its socket: the first shows `ListenStream=/run/hyperchat[-prod]-api.sock`, the second `--fd 3`.
-     If the socket unit does not exist and the service shows `--port` (a host put back with
-     `deploy/tools/api-socket-rollback.sh`), leave the socket unit out of every command below, step 6 included, and use
-     the port in place of the socket in the proof: `ss -Hltn 'sport = :8001'` (DEV: `:8000`) prints nothing. If it shows anything else, stop and ask.
-   - `systemctl disable --now hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`, then
-     `systemctl disable --now hyperchat[-prod]-worker.service` **[APPROVAL]** (the worker only where it is installed).
+   - **Stop and lock [APPROVAL]:** as root, from a checkout of the deployed commit (`<checkout>` below), and keep the output:
+     `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> stop`.
+     It locks the API's socket and service, stops and disables every unit that opens the database (sockets and timers too), writes down which
+     were enabled, and checks the result. Only exit 0 with the last line `LOCKED` lets you go on. It prints each command with its result.
+     - `NOT LOCKED` (exit 1): the `FAIL` lines say why. The units are stopped as far as that was possible. Repair it and run `stop` again.
+     - `REFUSED` (exit 2): nothing was changed, for example because the API listens in a way the script does not know. Stop and ask.
+     - Only if the checkout cannot be used on this host: "Stopping and starting without the script (fallback)", below.
+
      **The socket too:** while `hyperchat[-prod]-api.socket` listens, the next request that nginx passes on starts the
-     API again, and on a restored database it would accept every session of the backup, the ended ones included.
-     `disable` as well as stop: the service requires the socket, so after a reboot either enabled unit brings both back.
-     Write down the time. Nothing below starts them before step 6; visitors get an error from nginx until then.
-   - **Lock both units [APPROVAL]:** a disabled unit still obeys a typed `systemctl start` or `restart` (a release switch types
-     one), and the service then brings its socket back. This lock makes every start fail with an error, after a reboot too:
-     `for u in hyperchat[-prod]-api.socket hyperchat[-prod]-api.service; do install -d -m 755 /etc/systemd/system/$u.d && printf '[Unit]\nAssertPathExists=/nonexistent/database-restore\n' > /etc/systemd/system/$u.d/restore-lock.conf; done; systemctl daemon-reload`
-     (Not `systemctl mask`: it fails for units whose files are in `/etc/systemd/system`, as ours are.) Only step 6 takes
-     it off. If the restore is given up and the old database stays in use, take it off in the same way.
+     API again, and on a restored database it would accept every session of the backup, the ended ones included. Visitors
+     get an error from nginx until step 6. Nothing below starts a unit before that.
+   - **The check stands in front of every restore command:** `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && <command>`.
+     It changes nothing and can run at any time. The command after `&&` runs only while the lock is loaded, every unit is stopped and
+     disabled, nothing listens for the API, and the journal shows no start of the API since the stop. Never type the command
+     without it. If the check fails, run `stop` again and tell the owner before going on.
+   - **Worker, verifier, monitors and timers** are stopped and disabled; the lock is on the API's two units. No unit brings up
+     another one except its own socket, and a disabled one does not start at boot. Start none of them before step 6:
+     - until the switch (step 5) their environment files name the old database, which is closed (next point), so one that is
+       started gets no connection;
+     - from the switch on the same name is the restored database: step 6 starts them after the API, one at a time;
+     - the check fails while one of them runs. Then run `stop` again and tell the owner.
    - **Close the old database [APPROVAL]:** the services can then no longer open it, however they are started. `<old database>`
      is `HYPERCHAT_DB_NAME` in the environment's `api.env`. First write down its limit, then close it:
      `sudo -u postgres psql -X -p <cluster port> -d postgres -Atc "SELECT oid, datname, datconnlimit FROM pg_database WHERE datname = '<old database>'"`,
@@ -490,27 +498,20 @@ ORDER BY s.name;
      The first command again must now show `0`. Connections that were already open stay open, so nobody may be connected any more; this prints no line:
      `sudo -u postgres psql -X -p <cluster port> -d postgres -Atc "SELECT pid, usename, backend_start FROM pg_stat_activity WHERE datname = '<old database>' AND usename LIKE 'hyperchat%'"`.
      If it prints one, a service is still running: find and stop it, do not go on. Close every other database of the environment too
-     ("Which databases belong to the environment", above).
+     ("Which databases belong to the environment", above). Such a database may have a limit of its own (`hyperchat_restore_test` on
+     DEV, for example): write that down too and put it back at the end.
      **If the restore is given up** and the old database stays in use: put the limit that was written down back
-     (`CONNECTION LIMIT -1` if it was `-1`), close the restored database or delete it, and only then start the services as in step 6.
-   - **Proof that the API is down:** run it now, again just before the restore (step 3), and again just before and just
-     after the sessions step (step 5). All five must hold:
-     - `systemctl is-active hyperchat[-prod]-api.socket hyperchat[-prod]-api.service` prints `inactive` (or `failed`) for both;
-     - `systemctl is-enabled hyperchat[-prod]-api.socket hyperchat[-prod]-api.service` prints `disabled` for both;
-     - `ss -xlH | grep -F /run/hyperchat[-prod]-api.sock` prints nothing (the file itself may stay: only a listener counts);
-     - `systemctl cat hyperchat[-prod]-api.socket hyperchat[-prod]-api.service | grep -c '^AssertPathExists=/nonexistent/database-restore'`
-       prints `2` (port layout: `1`), and `systemctl show -p NeedDaemonReload` with the same units prints `NeedDaemonReload=no` for each: the lock is on;
-     - `journalctl -u hyperchat[-prod]-api.service --since "<the time written down>"` shows no `Started` line: this
-       covers the time in between, not only the moment of the check. It counts only if the journal reaches back that far:
-       the first line of `journalctl -o short-iso | head -n 1` must be older than that time. If not, this proof has failed.
-   - **What these proofs cannot see:** they look only at the units that were named, not at the other environment on a
-     shared host or at an API that somebody started by hand. So, at the same moments:
+     (`CONNECTION LIMIT -1` if it was `-1`), close the restored database or delete it, and only then start the services
+     with the script's `start`, as in step 6.
+   - **Two more checks, by hand:** the script looks at the units of its own environment, not at the other environment on a
+     shared host or at an API that somebody started without its unit. So, just before the restore (step 3) and just before and
+     just after the sessions step (step 5):
      - `grep -H '^HYPERCHAT_DB_\(NAME\|PORT\)=' /etc/hyperchat*/*.env` shows which database every service opens. No line
        may name the restored database before the switch, and after it no line of the other environment;
      - once the restored database exists, nobody else may be connected to it. This prints no line (it shows only that moment):
        `sudo -u postgres psql -p <cluster port> -Atc "SELECT pid, usename, backend_start FROM pg_stat_activity WHERE datname = '<restored database>'"`.
 
-     If one of these checks or proofs fails before the sessions step has exited 0, stop both units again and tell the owner. If the API could reach
+     If one of these checks fails before the sessions step has exited 0, run `stop` again and tell the owner. If the API could reach
      the restored database, it may have served sessions of the backup: the sessions step ends them, but not what was
      done with them, so read the security log for that time.
    - Keep the damaged cluster: never delete it before the restore is verified.
@@ -519,10 +520,11 @@ ORDER BY s.name;
    - Run `restore_check` on the newest set (read-only, scratch).
    - If it is not valid, use the next one.
 3. **Restore [APPROVAL]:**
-   - Into a **new** database on the environment's cluster, using that cluster's tools: `pg_restore --exit-on-error --single-transaction`, roles from `deploy/postgres/roles.sql`.
-     Create it with `deploy/postgres/setup_cluster.sh <version> <cluster> <cluster port> <restored database>`: it sets the
-     owner and lets only the service roles connect. The set does not hold these rights. A restore that failed leaves a
-     database that counts as open: close or delete it **[APPROVAL]** before the next attempt.
+   - Into a **new** database on the environment's cluster, with that cluster's own tools and the roles of `deploy/postgres/roles.sql`. Create it:
+     `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && bash <checkout>/deploy/postgres/setup_cluster.sh <version> <cluster> <cluster port> <restored database>`.
+     This sets the owner and lets only the service roles connect; the set does not hold these rights. Then restore (root opens the file, `postgres` cannot read it):
+     `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && sudo -u postgres /usr/lib/postgresql/<version>/bin/pg_restore --exit-on-error --single-transaction -h /var/run/postgresql -p <cluster port> -d "<restored database>" < <set>.dump`.
+     A restore that failed leaves a database that counts as open: close or delete it **[APPROVAL]** before the next attempt.
    - **Write down the oid of the restored and of the old database:**
      `sudo -u postgres psql -p <cluster port> -Atc "SELECT oid, datname FROM pg_database ORDER BY datname"`. Both have the same
      tables, and renaming swaps their names, but an oid never changes: it is how the later steps prove which one they used.
@@ -544,7 +546,7 @@ ORDER BY s.name;
    included (step 3), KYC changes (above).
    - **Sessions [APPROVAL]:** before any service starts, end every restored session, the agency owners' too, then
      prove it:
-     `sudo -u postgres <release>/venv/bin/python -B -m app.backup.sessions --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
+     `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && sudo -u postgres <release>/venv/bin/python -B -m app.backup.sessions --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (both counts under `"still_open"` are
      0). Exit 2 is a refusal, never a pass: nothing was changed, and the message names what is in the way. It refuses a database
      that is closed or does not belong to the environment, and it refuses while another database of the environment is open or
@@ -553,7 +555,7 @@ ORDER BY s.name;
      sign in through `public.agency_sessions`.
      **Which database was it?** Exit 0 on another database proves nothing, and `--confirm-database` only repeats `--dsn`.
      The output's `"database"` must show the oid written down for the restored database, and the set's migration.
-     **Run it again with `--check-only` just before the API starts, on the database the API will open:** take the name and
+     **Run it again with `--check-only`, behind the same check, just before the API starts, on the database the API will open:** take the name and
      the port from `HYPERCHAT_DB_NAME` and `HYPERCHAT_DB_PORT` in the environment's `api.env`, not from this page or from memory.
      It must exit 0 and show the same oid. If the oid is another one, start nothing: the API would open the wrong database.
      The set's session rows are as they were at its time, so a session revoked after it (logout, password reset,
@@ -561,7 +563,7 @@ ORDER BY s.name;
      sessions are found by the hash of their token, and the secret only signs CSRF tokens and the OAuth state.
    - **OBS links [APPROVAL]:** before the API starts, end every restored OBS link, then prove it (owner decision
      2026-12-16: a restore never reactivates a revoked link):
-     `sudo -u postgres <release>/venv/bin/python -B -m app.backup.obs_links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
+     `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && sudo -u postgres <release>/venv/bin/python -B -m app.backup.obs_links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (`"still_usable": 0`); run it again
      with `--check-only` just before the API starts. It refuses as the sessions step does, and both times
      its `"database"` must show the same oid as the sessions step or check just before it. Creators then make new links. From 0121 on its answer also says
@@ -569,7 +571,7 @@ ORDER BY s.name;
    - **Switch to the restored database [APPROVAL]**, only now that both steps have exited 0 on it, by renaming, never by
      another `HYPERCHAT_DB_NAME`: the nightly backup accepts only the environment's own database name, and every service's
      environment file names it. With nobody connected to either:
-     `sudo -u postgres psql -X -p <cluster port> -d postgres -v ON_ERROR_STOP=1 -c 'ALTER DATABASE "<old database>" RENAME TO "<old database>_before_restore"' -c 'ALTER DATABASE "<restored database>" RENAME TO "<old database>"'`.
+     `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && sudo -u postgres psql -X -p <cluster port> -d postgres -v ON_ERROR_STOP=1 -c 'ALTER DATABASE "<old database>" RENAME TO "<old database>_before_restore"' -c 'ALTER DATABASE "<restored database>" RENAME TO "<old database>"'`.
      Then the query of "Which databases belong to the environment" must show the restored oid under the environment's name and
      open, and the old oid under the new name and closed. If only the first rename was done, no service can start: run the second one alone.
      **Back again:** rename both the other way round, close the restored one and put the old limit back, all before step 6.
@@ -578,13 +580,62 @@ ORDER BY s.name;
    - **Transcription [APPROVAL]:** "Transcription after a restore", above.
 6. **Start the services [APPROVAL]**, only after the sessions step **and** the OBS links step have exited 0, both
    once more with `--check-only`, with the name and port in `api.env`; the sessions check shows the restored database's oid:
-   verifier first, then take the lock off,
-   `rm /etc/systemd/system/hyperchat[-prod]-api.socket.d/restore-lock.conf /etc/systemd/system/hyperchat[-prod]-api.service.d/restore-lock.conf && systemctl daemon-reload`,
-   then the API with
-   `systemctl enable --now hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`, then
-   `systemctl enable --now hyperchat[-prod]-worker.service` (where it was enabled before), then cleanup. **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run: a restored database may not name files that exist in the bucket, and media has no backup. Clear it only after the data is checked.
+   `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> start`.
+   It starts the verifier first (where it was enabled), takes the lock off and proves that, starts the API, asks it whether its database
+   answers, and only then enables them. Only exit 0 with `STARTED` counts. If anything fails it locks and stops everything again
+   (`NOT STARTED`): find the cause, then run `start` again.
+   Then start the units it lists as still down, one at a time and in its order: the worker, then cleanup, then the others. **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run: a restored database may not name files that exist in the bucket, and media has no backup. Clear it only after the data is checked.
 7. **Check:** `/health`, `check_isolation.sh` (it looks at the right to connect, not at the closing: its line about the kept
    old database is expected until that is deleted, any other line is not), the KYC admin view `witness.problem`, a test donation path (DEV first).
+
+### Stopping and starting without the script (fallback)
+Only for a host where no checkout can be used. These are the plain commands of `deploy/tools/restore-services.sh`; the script
+is the normal way, because it checks each result by itself. `[-prod]`: with it for production, without it for DEV.
+
+1. **Which listener?** `systemctl cat hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`. The first shows
+   `ListenStream=/run/hyperchat[-prod]-api.sock`, the second `--fd 3`. If the socket unit does not exist and the service shows
+   `--port` (a host put back with `deploy/tools/api-socket-rollback.sh`), leave the socket unit out of every command below: the
+   lock count is then `1`, and `ss -Hltn 'sport = :8001'` (DEV: `:8000`) replaces the socket's proof. If it shows anything else, stop and ask.
+2. **Write down what is enabled:** `systemctl list-unit-files --state=enabled 'hyperchat*'`.
+3. **Lock:** this must print `LOCKED`:
+
+   ```bash
+   ( for u in hyperchat[-prod]-api.socket hyperchat[-prod]-api.service; do
+       install -d -m 755 /etc/systemd/system/$u.d &&
+       printf '[Unit]\nAssertPathExists=/nonexistent/database-restore\n' > /etc/systemd/system/$u.d/restore-lock.conf || exit 1
+     done
+     systemctl daemon-reload &&
+     [ "$(systemctl cat hyperchat[-prod]-api.socket hyperchat[-prod]-api.service | grep -c '^AssertPathExists=/nonexistent/database-restore')" = 2 ]
+   ) && echo LOCKED || { echo 'NOT LOCKED: do not go on'; false; }
+   ```
+
+   A start of either unit now fails, after a reboot too. (Not `systemctl mask`: it fails for units whose files are in
+   `/etc/systemd/system`, as ours are.) If it prints `NOT LOCKED`, still do step 4, then repair and lock again; do not go on before.
+4. **Stop and disable every unit that opens the database** (leave out what is not installed), first with `systemctl stop`, then with `systemctl disable`:
+   `hyperchat[-prod]-{api,stepup}.{socket,service} hyperchat[-prod]-{worker,alert-delivery}.service
+   hyperchat[-prod]-{cleanup,paymonitor,paymonitor-stripe,rates,invscan,ledger-poster,settlement-sync}.{timer,service}`.
+   Write down the time.
+5. **Proof,** now and again just before each restore command. All must hold:
+   - `systemctl is-active` with the units of step 4 prints `inactive` for each (`failed` only for one that was `failed` right after the stop);
+   - `systemctl is-enabled` with the same units prints `disabled` or `static` for each;
+   - `ss -xlH | grep -F /run/hyperchat[-prod]-api.sock` prints nothing (the file itself may stay: only a listener counts);
+   - the count of step 3 is still `2`, and `systemctl show -p NeedDaemonReload` with both API units prints `NeedDaemonReload=no` for each;
+   - `journalctl -u hyperchat[-prod]-api.service --since "<the time written down>"` shows no `Started` line. It counts only if the
+     journal reaches back that far: the first line of `journalctl -o short-iso | head -n 1` must be older than that time.
+6. **Start** (step 6 of "Database corruption", step 9 of "VPS failure"): the verifier (`systemctl enable --now hyperchat[-prod]-stepup.socket hyperchat[-prod]-stepup.service`,
+   where it was enabled), then unlock; this must print `UNLOCKED`:
+
+   ```bash
+   rm /etc/systemd/system/hyperchat[-prod]-api.socket.d/restore-lock.conf /etc/systemd/system/hyperchat[-prod]-api.service.d/restore-lock.conf &&
+   systemctl daemon-reload &&
+   [ "$(systemctl cat hyperchat[-prod]-api.socket hyperchat[-prod]-api.service | grep -c '^AssertPathExists=/nonexistent/database-restore')" = 0 ] &&
+   echo UNLOCKED || { echo 'STILL LOCKED: do not go on'; false; }
+   ```
+
+   Then `systemctl start hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`, and
+   `curl -fsS --unix-socket /run/hyperchat[-prod]-api.sock http://localhost/health` must show `"status":"ok"` for the API **and** under
+   `"database"`. Only then `systemctl enable` with both units; `systemctl is-active` must print `active` and `is-enabled`
+   `enabled` for both. If one of these fails, do steps 3 to 5 again. The other units after that, in the order of "Database corruption", step 6.
 
 ### VPS failure / restoration to a new VPS
 1. **Provision [APPROVAL]:**
@@ -599,12 +650,11 @@ ORDER BY s.name;
      - production, step 10: `systemctl enable --now hyperchat-prod-api.socket hyperchat-prod-api hyperchat-prod-cleanup.timer`;
        the `systemctl daemon-reload` before it is still needed;
      - production worker, step 5: `systemctl enable --now hyperchat-prod-worker`.
-   - **Lock both API units** as soon as their files are installed, with the command of "Database corruption", step 1.
-   - **Proof for a new server:** right after the lock, just before the restore (step 5), and just before and just after the
-     sessions step (step 7). It has no stop time, so the journal proof is another one:
-     - the first four proofs of "Database corruption", step 1, hold (`is-active`, `is-enabled`, the listener, the lock);
-     - `journalctl -u hyperchat[-prod]-api.service` **without** `--since` prints `-- No entries --`: here the API has never
-       run. If it shows anything, the API was started: tell the owner before going on.
+   - **Stop and lock** as soon as the unit files are installed: `restore-services.sh <dev|prod> stop`, as in "Database corruption", step 1.
+     Nothing runs yet; it locks the API's units and records the time. The same `check` stands in front of every restore command here too.
+   - **Proof for a new server:** right after the lock, and just before the restore (step 5), run the check, and
+     `journalctl -u hyperchat[-prod]-api.service` **without** `--since`: it prints `-- No entries --`, because here the API has never
+     run. If it shows anything, the API was started: tell the owner before going on.
 3. **Fetch the newest off-site set [APPROVAL]:**
    - **First, the allowed-signers file:** put the environment's allowed-signers line **from the owner's own records** into `/etc/hyperchat-backup/offsite-sign-<env>.allowed` (root, 0644). Never take it from the bucket, a backup or the lost server.
    - `offsite list` / `verify`: only sets signed by that key are listed; anything else is under `refused`.
@@ -616,7 +666,7 @@ ORDER BY s.name;
    - Decrypt them **offline with the owner's private key**.
    - Check each file against the signed `COMPLETE.json` (`plain_sha256`) and the set's manifest.
 4. **Verify:** `restore_check --scratch` on the decrypted set.
-5. **Restore [APPROVAL]:** into the empty cluster, with the tools and roles of "Database corruption" step 3; write down its oid as there.
+5. **Restore [APPROVAL]:** into the empty cluster, with the commands and roles of "Database corruption" step 3; write down its oid as there.
    There is no old database and so no later switch: only step 2 (nothing enabled or started before step 9, and the lock)
    keeps the restored sessions out of reach.
 6. **Witness:**
@@ -627,7 +677,7 @@ ORDER BY s.name;
    (this ends in-flight Google sign-ins and the CSRF tokens clients hold, not sessions).
    - **Sessions [APPROVAL]:** before any service starts, end every restored session, the agency owners' too, then
      prove it:
-     `sudo -u postgres <release>/venv/bin/python -B -m app.backup.sessions --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
+     `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && sudo -u postgres <release>/venv/bin/python -B -m app.backup.sessions --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (both counts under `"still_open"` are
      0). Exit 2 is a refusal, never a pass: nothing was changed, and the message names what is in the way. It refuses a database
      that is closed or does not belong to the environment, and it refuses while another database of the environment is open or
@@ -636,7 +686,7 @@ ORDER BY s.name;
      sign in through `public.agency_sessions`.
      **Which database was it?** Exit 0 on another database proves nothing, and `--confirm-database` only repeats `--dsn`.
      The output's `"database"` must show the oid written down for the restored database, and the set's migration.
-     **Run it again with `--check-only` just before the API starts, on the database the API will open:** take the name and
+     **Run it again with `--check-only`, behind the same check, just before the API starts, on the database the API will open:** take the name and
      the port from `HYPERCHAT_DB_NAME` and `HYPERCHAT_DB_PORT` in the environment's `api.env`, not from this page or from memory.
      It must exit 0 and show the same oid. If the oid is another one, start nothing: the API would open the wrong database.
      The set's session rows are as they were at its time, so a session revoked after it (logout, password reset,
@@ -644,7 +694,7 @@ ORDER BY s.name;
      sessions are found by the hash of their token, and the secret only signs CSRF tokens and the OAuth state.
    - **OBS links [APPROVAL]:** before the API starts, end every restored OBS link, then prove it (owner decision
      2026-12-16: a restore never reactivates a revoked link):
-     `sudo -u postgres <release>/venv/bin/python -B -m app.backup.obs_links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
+     `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && sudo -u postgres <release>/venv/bin/python -B -m app.backup.obs_links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (`"still_usable": 0`); run it again
      with `--check-only` just before the API starts. It refuses as the sessions step does, and both times
      its `"database"` must show the same oid as the sessions step or check just before it. Creators then make new links. From 0121 on its answer also says
@@ -653,10 +703,9 @@ ORDER BY s.name;
    - **Transcription [APPROVAL]:** "Transcription after a restore", above. Leave `HYPERCHAT_SARVAM_API_KEY` out of the new `api.env` until its last step.
 8. **DNS:** TLS (certbot), DNS to the new IP.
 9. **Services [APPROVAL]**, only after the sessions step **and** the OBS links step have exited 0, both once more with `--check-only` as they
-   say: verifier socket, then take the lock off,
-   `rm /etc/systemd/system/hyperchat[-prod]-api.socket.d/restore-lock.conf /etc/systemd/system/hyperchat[-prod]-api.service.d/restore-lock.conf && systemctl daemon-reload`,
-   then the API with `systemctl enable --now hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`, then worker, cleanup
-   and backup timers.
+   say: `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> start`, as in "Database corruption", step 6. It starts the verifier's
+   socket and service first; nothing was enabled before, so it lists no other unit. Then the worker, cleanup (hold media deletion first: "Service
+   recovery order", step 5), the other units of `deploy/README.md` and the backup timers.
 10. **Checks:** `check_isolation.sh`, smoke tests (`deploy/README.md`).
 11. **Reconcile:** Razorpay and Didit.
 

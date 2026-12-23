@@ -55,10 +55,24 @@ def test_the_rule_for_the_connected_database(monkeypatch, listed, refusal):
         databases.require_only_open(SimpleNamespace(info=SimpleNamespace(dbname="here")))
 
 
-def test_every_role_of_the_environment_is_recognised_by_the_listing():
+def test_every_role_the_repository_makes_is_recognised_by_the_listing():
+    """The rule goes by the prefix. A role with another one, made by roles.sql, a migration, a deploy script or the
+    application, must fail here."""
     roles = (REPO / "deploy/postgres/roles.sql").read_text(encoding="utf-8")
-    names = re.findall(r"^\s+\('(\w+)',\s+(?:true|false)\)", roles, re.M)
-    assert len(names) >= 17 and all(n.startswith("hyperchat") for n in names)
+    listed = re.findall(r"^\s+\('([^']+)',\s+(?:true|false)\)", roles, re.M)
+    assert len(listed) >= 17 and all(n.startswith("hyperchat") for n in listed)
+    assert roles.count("CREATE ROLE") == 1 and "format('CREATE ROLE %I" in roles  # the names of that list, no others
+    made = re.compile(r"\b(?:create|alter)\s+(?:role|user|group)\s+(?:if\s+not\s+exists\s+)?[\"']?([^\s\"';]+)|(createuser)", re.I)
+    allowed = {("roles.sql", "%I"), ("0008_auth_invites.py", "in")}  # the list above; a sentence in a docstring
+    seen = 0
+    for top in ("database", "deploy", "backend/app"):
+        for f in (REPO / top).rglob("*"):
+            if f.suffix not in (".sql", ".py", ".sh") or "tests" in f.parts:
+                continue
+            for name, tool in made.findall(f.read_text(encoding="utf-8")):
+                seen += 1
+                assert (f.name, name) in allowed or name.startswith("hyperchat"), f"{f.name}: {name or tool}"
+    assert seen >= 30
 
 
 def test_no_option_or_setting_can_wave_a_database_through():
@@ -75,6 +89,7 @@ def test_the_databases_of_the_environment_as_postgresql_answers(monkeypatch, cap
     user, tag = os.environ.get("PGUSER", "postgres"), f"hc_restorecheck_{secrets.token_hex(4)}"
     new, old, apart, public, owned = (f"{tag}_{n}" for n in ("new", "old", "apart", "public", "owned"))
     names = (new, old, apart, public, owned)
+    visitor = f"{tag}_visitor"  # a login role that is not HyperChat's
 
     def connect(name, role=user):
         return psycopg.connect(host=PG_HOST, port=port, user=role, dbname=name, autocommit=True)
@@ -93,12 +108,19 @@ def test_the_databases_of_the_environment_as_postgresql_answers(monkeypatch, cap
             for name in (new, old):
                 admin.execute(f'GRANT CONNECT ON DATABASE "{name}" TO hyperchat_app')
 
+            admin.execute(f'CREATE ROLE "{visitor}" LOGIN')
+            admin.execute(f'GRANT CONNECT ON DATABASE "{apart}" TO "{visitor}"')
+
+            def hyperchat(name):
+                return [r for r in listed[name]["may_connect"] if r.startswith("hyperchat")]
+
             listed = {d["name"]: d for d in databases.listing(admin)}
             assert not {"postgres", "template0", "template1"} & set(listed)  # by number, not by name
             assert {n: listed[n]["belongs"] for n in names} == {new: True, old: True, apart: False, public: True,
                                                                 owned: True}
-            assert listed[new]["may_connect"] == ["hyperchat_app"] and listed[owned]["may_connect"] == []
-            assert "hyperchat_app" in listed[public]["may_connect"] and not any(listed[n]["closed"] for n in names)
+            assert hyperchat(new) == ["hyperchat_app"] and hyperchat(owned) == [] and "hyperchat_app" in hyperchat(public)
+            assert visitor in listed[apart]["may_connect"] and visitor not in listed[new]["may_connect"]  # shown, not ours
+            assert not any(listed[n]["closed"] for n in names)
 
             only(monkeypatch, new, old, apart)
             with connect(old, "hyperchat_app") as service:
@@ -146,6 +168,7 @@ def test_the_databases_of_the_environment_as_postgresql_answers(monkeypatch, cap
         finally:
             for name in (*names, f"{owned}_was"):
                 admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+            admin.execute(f'DROP ROLE IF EXISTS "{visitor}"')
 
 
 @requires_db
