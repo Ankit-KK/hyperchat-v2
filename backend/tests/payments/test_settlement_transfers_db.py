@@ -461,14 +461,16 @@ def test_even_an_opened_record_never_makes_earnings_payable_or_builds_a_payout(i
                 conn.execute("SELECT * FROM public.ledger_payout_figures(%s, %s)", (s, as_of)).fetchall()
                 for s in (sid, domestic)] + [
                 conn.execute("SELECT o_donation_id FROM public.ledger_fx_unsettled(%s, %s)", (sid, as_of)).fetchall()]
+    assert _build(sid, as_of)[0] == "nothing_payable"  # keeps one evaluation for this moment, so before the count
     before = state()
-    assert before[-1] and _build(sid, as_of)[0] == "nothing_payable"
+    assert before[-1]
     got = _record(importer, _transfer((payout, 10_000), received_inr_paise=890_740, rate="89.074"))
     assert got["result"] == "recorded" and state() == before
     assert _build(sid, as_of)[0] == "nothing_payable" and state() == before
     with fixture_db() as conn, conn.transaction():  # the shapes no rule is approved for, around their refusals
         _raw_shapes(conn, payout, second)
     assert state() == before and _build(sid, as_of)[0] == "nothing_payable" and state() == before
+    assert _build(sid)[0] == "nothing_payable"  # also evaluated anew, at a later moment
 
 
 @pytest.mark.parametrize("correction, want", [(False, "over_allocated"), (True, "already_superseded")])

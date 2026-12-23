@@ -41940,10 +41940,10 @@
   }
  },
  "heads": {
-  "9018": "4401a6cd99344b56e76a85fee7f7e066488ac89ebe2cf7eeb7ab2c8f5f855b9f"
+  "9018": "5eeef61349389155f891875f73265958ae896033870c72e85adbfaac425c6551"
  },
  "snapshots": {
-  "4401a6cd99344b56e76a85fee7f7e066488ac89ebe2cf7eeb7ab2c8f5f855b9f": {
+  "5eeef61349389155f891875f73265958ae896033870c72e85adbfaac425c6551": {
    "column_acl": [
     [
      "donations",
@@ -43763,7 +43763,7 @@
       "search_path=pg_catalog, pg_temp"
      ],
      "provolatile": "s",
-     "returns": "TABLE(o_id bigint, o_source_currency text, o_sent_minor bigint, o_received_inr_paise bigint, o_rate text, o_reference text, o_sent_on date, o_received_on date, o_note text, o_supersedes_id bigint, o_current boolean, o_recorded_at timestamp with time zone, o_payouts jsonb, o_deductions jsonb, o_retentions jsonb, o_documents jsonb)",
+     "returns": "record",
      "strict": false
     },
     "ledger_settlement_validate": {

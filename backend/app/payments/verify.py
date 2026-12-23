@@ -2951,12 +2951,7 @@ HEAD_DELTAS = {
                    "ledger_settlement_transfer_preview": _fn("p_actor uuid, p_transfer jsonb", "jsonb", "plpgsql",
                                                              _SPT_ONLY, "s"),
                    "ledger_settlement_transfer_record": _fn("p_transfer jsonb", "jsonb", "plpgsql", _SPT_ONLY),
-                   "ledger_settlement_transfers_list": _fn(
-                       "", "TABLE(o_id bigint, o_source_currency text, o_sent_minor bigint, o_received_inr_paise bigint, "
-                       "o_rate text, o_reference text, o_sent_on date, o_received_on date, o_note text, "
-                       "o_supersedes_id bigint, o_current boolean, o_recorded_at timestamp with time zone, "
-                       "o_payouts jsonb, o_deductions jsonb, o_retentions jsonb, o_documents jsonb)",
-                       "sql", _SPT_ONLY, "s")},
+                   "ledger_settlement_transfers_list": _fn("", "record", "sql", _SPT_ONLY, "s")},
         pins={"ledger_settlement_import": "9846dbdc0510595e3031ec66d5dc3dd1",  # md5(prosrc)
               "ledger_settlement_preview": "c4d54c62a7332c2295b96d0956922a67",
               "ledger_settlement_receipt_record": "249d87480aa343dc177355abe7cfb294",
