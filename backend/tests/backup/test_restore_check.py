@@ -433,6 +433,38 @@ def test_restore_runbooks_end_every_session_instead_of_relying_on_the_secret():
     assert "the sessions step" in text  # the failed-migration restore points to it
 
 
+API_UNITS = "hyperchat[-prod]-api.socket hyperchat[-prod]-api.service"
+
+
+def test_the_restore_runbooks_keep_the_api_and_its_socket_down_until_the_sessions_and_links_are_ended():
+    """453-F2: the API is socket-activated. With its socket up, the next request nginx passes on starts it again, on a
+    database in which every session of the backup still works."""
+    for unit in API_UNITS.split():
+        for name in ("hyperchat-api", "hyperchat-prod-api"):
+            unit_file = REPO / "deploy/systemd" / unit.replace("hyperchat[-prod]-api", name)
+            assert unit_file.is_file()
+        assert "[Install]" in unit_file.read_text(encoding="utf-8")  # both start at boot: both are disabled
+    text = (REPO / "docs/backup-recovery.md").read_text(encoding="utf-8")
+    corruption, vps = text.split("### Database corruption", 1)[1].split("### VPS failure", 1)
+    vps, failed = vps.split("### Lost storage credentials", 1)[0], text.split("### Failed migration", 1)[1]
+    stop, start = f"systemctl disable --now {API_UNITS}", f"systemctl enable --now {API_UNITS}"
+    order = (stop, "**Proof that the API is down:**", "pg_restore --exit-on-error", "**Do not switch to it yet:**",
+             "-m app.backup.sessions --dsn", "-m app.backup.obs_links --dsn", "**Switch to the restored database", start)
+    at = [corruption.index(step) for step in order]
+    assert at == sorted(at) and corruption.count(stop) == corruption.count(start) == 1
+    proof = corruption[at[1]:at[2]]
+    for command in (f"systemctl is-active {API_UNITS}", f"systemctl is-enabled {API_UNITS}", "ss -xlH",
+                    "journalctl -u hyperchat[-prod]-api.service --since"):
+        assert command in proof, command
+    # no step before the start step starts or enables an API unit, by whatever verb
+    assert not re.search(r"systemctl (?:start|restart|enable)[^`]*-api", corruption[:at[-1]])
+    at = [vps.index(step) for step in ("not enabled and not started before step 9", "-m app.backup.sessions --dsn",
+                                       "-m app.backup.obs_links --dsn", start)]
+    assert at == sorted(at) and not re.search(r"systemctl (?:start|restart|enable)[^`]*-api", vps[:at[-1]])
+    assert "the API and its socket down as in" in failed.split("###", 1)[0]
+    assert "systemctl stop hyperchat[-prod]-api" not in text  # the service alone: its socket starts it again
+
+
 def test_authority_blockers_name_the_reapply_step_and_an_unconfirmed_or_behind_stepup_state():
     # Security audit run-4 NV4-2 (owner decision 2026-11-28): a restore re-applies or rotates authority changes made
     # after the set, and the restored step-up state is confirmed against the newest record.

@@ -1,6 +1,7 @@
 """SR-A1-1: after a real restore no session of the backup works, an agency owner's included (app.backup.sessions)."""
 
 import asyncio
+import json
 import os
 import secrets
 import subprocess
@@ -63,7 +64,8 @@ def test_after_a_real_restore_the_step_ends_the_agency_sessions_too(portal, monk
             assert '"still_open": {"agency_sessions": 0, "sessions": 0}' in capsys.readouterr().out
             with psycopg.connect(dsn, autocommit=True) as conn:  # a set from before the agency portal
                 conn.execute("DROP TABLE public.agency_sessions CASCADE")
-                assert sessions.run(conn, check_only=False) == {"ended": {"sessions": 0}, "still_open": {"sessions": 0}}
+                assert sessions.run(conn, check_only=False) == {"ended": {"sessions": 0}, "still_open": {"sessions": 0},
+                                                                "absent": ["agency_sessions"]}
         finally:
             admin.execute(f'DROP DATABASE IF EXISTS "{copy}" WITH (FORCE)')
 
@@ -74,8 +76,40 @@ def test_one_step_ends_creator_and_agency_sessions(portal):  # noqa: F811
     with fixture_db() as conn, conn.transaction(force_rollback=True):
         before = sessions.run(conn, check_only=True)
         assert before["ended"] == {} and all(before["still_open"][t] >= 1 for t in sessions.TABLES)
-        assert sessions.run(conn, check_only=False) == {"ended": before["still_open"],
+        assert sessions.run(conn, check_only=False) == {"ended": before["still_open"], "absent": [],
                                                         "still_open": {"sessions": 0, "agency_sessions": 0}}
+
+
+def test_a_database_without_the_sessions_table_is_refused_and_an_older_set_says_what_it_lacks(capsys):
+    """453-F1: a restore that failed, or another cluster's port: an empty database of the right name proves nothing."""
+    _, port = target()
+    user, copy = os.environ.get("PGUSER", "postgres"), f"hc_restorecheck_{secrets.token_hex(6)}"
+    dsn = f"host={PG_HOST} port={port} user={user} dbname={copy}"
+    args = ["--dsn", dsn, "--confirm-database", copy]
+
+    def refused() -> None:
+        for extra in (["--check-only"], []):
+            assert sessions.main([*args, *extra]) == 2, extra
+            out, err = capsys.readouterr()
+            assert out == "" and "public.sessions" in err, (out, err)
+
+    with psycopg.connect(host=PG_HOST, port=port, user=user, dbname="postgres", autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{copy}"')
+        try:
+            refused()
+            with psycopg.connect(dsn, autocommit=True) as conn:
+                conn.execute("CREATE TABLE public.agency_sessions (revoked_at timestamptz)")
+                conn.execute("INSERT INTO public.agency_sessions VALUES (NULL)")
+                refused()  # the other table alone is no HyperChat database either
+                assert conn.execute("SELECT revoked_at FROM public.agency_sessions").fetchall() == [(None,)]  # untouched
+                conn.execute("ALTER TABLE public.agency_sessions RENAME TO sessions")  # a set from before 0063
+            for extra, code, ended, still_open in ((["--check-only"], 1, {}, 1), ([], 0, {"sessions": 1}, 0),
+                                                   (["--check-only"], 0, {}, 0)):
+                assert sessions.main([*args, *extra]) == code
+                assert json.loads(capsys.readouterr().out) == {"absent": ["agency_sessions"], "ended": ended,
+                                                               "still_open": {"sessions": still_open}}
+        finally:
+            admin.execute(f'DROP DATABASE IF EXISTS "{copy}" WITH (FORCE)')
 
 
 def test_the_runbooks_unusable_agency_password_refuses_sign_in_and_still_allows_a_reset(portal):  # noqa: F811

@@ -417,11 +417,11 @@ If a proof fails, leave the key out and the worker stopped.
 
 | Step | What | Proof |
 |---|---|---|
-| 1 | Before the restore: stop API and worker, and take `HYPERCHAT_SARVAM_API_KEY` out of the environment file **[APPROVAL]** | Both units are inactive; `grep -c '^HYPERCHAT_SARVAM_API_KEY=.' <file>` prints 0 (never print the value) |
+| 1 | Before the restore: stop the API with its socket, and the worker, and take `HYPERCHAT_SARVAM_API_KEY` out of the environment file **[APPROVAL]** | All three units are inactive; `grep -c '^HYPERCHAT_SARVAM_API_KEY=.' <file>` prints 0 (never print the value) |
 | 2 | Restore the set. If it is older than 0116, upgrade it to the release's revision | `alembic current` shows that revision |
 | 3 | As the owner role: `SELECT public.transcription_state()` | `stopped` is true. If it is false, the restore was not noticed (a snapshot): record it and go on |
 | 4 | As the owner role: `SELECT public.transcription_restart()` **[APPROVAL]** | `transcription_state()`: `restarted_at` is later than the restore, `stopped` is false and `donations_after` is 0 |
-| 5 | Start API and worker, still without the key | A transcription request answers 503 |
+| 5 | Start API and worker, still without the key; after a database restore only once the sessions and OBS links steps have exited 0 | A transcription request answers 503 |
 | 6 | Put the key back only with a separate approval **[APPROVAL]** | The written approval |
 
 - **First activation:** steps 3 to 6. All voice messages received before it are excluded for good.
@@ -433,7 +433,23 @@ If a proof fails, leave the key out and the worker stopped.
 
 ### Database corruption (server alive)
 1. **Contain:**
-   - `systemctl stop hyperchat[-prod]-api hyperchat[-prod]-worker` **[APPROVAL]**.
+   - `systemctl disable --now hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`, then
+     `systemctl disable --now hyperchat[-prod]-worker.service` **[APPROVAL]** (the worker only where it is installed).
+     **The socket too:** while `hyperchat[-prod]-api.socket` listens, the next request that nginx passes on starts the
+     API again, and on a restored database it would accept every session of the backup, the ended ones included.
+     `disable` as well as stop: the service requires the socket, so after a reboot either enabled unit brings both back.
+     Write down the time. Nothing below starts them before step 6; visitors get an error from nginx until then.
+   - **Proof that the API is down:** run it now, again just before the restore (step 3), and again just before and just
+     after the sessions step (step 5). All four must hold:
+     - `systemctl is-active hyperchat[-prod]-api.socket hyperchat[-prod]-api.service` prints `inactive` (or `failed`) for both;
+     - `systemctl is-enabled hyperchat[-prod]-api.socket hyperchat[-prod]-api.service` prints `disabled` for both;
+     - `ss -xlH | grep -F /run/hyperchat[-prod]-api.sock` prints nothing (the file itself may stay: only a listener counts);
+     - `journalctl -u hyperchat[-prod]-api.service --since "<the time written down>"` shows no `Started` line: this
+       covers the time in between, not only the moment of the check.
+
+     If one fails before the sessions step has exited 0, stop both units again and tell the owner. If the API could reach
+     the restored database, it may have served sessions of the backup: the sessions step ends them, but not what was
+     done with them, so read the security log for that time.
    - Keep the damaged cluster: never delete it before the restore is verified.
    - Take a dump of what is readable, if possible.
 2. **Choose a set:**
@@ -441,7 +457,8 @@ If a proof fails, leave the key out and the worker stopped.
    - If it is not valid, use the next one.
 3. **Restore [APPROVAL]:**
    - Into a **new** database on the environment's cluster, using that cluster's tools: `pg_restore --exit-on-error --single-transaction`, roles from `deploy/postgres/roles.sql`.
-   - Then switch `HYPERCHAT_DB_NAME`, or rename the databases after stopping every connection.
+   - **Do not switch to it yet:** `HYPERCHAT_DB_NAME` and the databases' names stay as they are until step 5 says so. An API
+     started by mistake then reaches the old database, not the restored sessions.
 4. **Witness:**
    - `witness select` over the live file and every copy.
    - Keep the newest; never replace the live file with an older one.
@@ -450,7 +467,8 @@ If a proof fails, leave the key out and the worker stopped.
      prove it:
      `sudo -u postgres <release>/venv/bin/python -B -m app.backup.sessions --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (both counts under `"still_open"` are
-     0); run it again with `--check-only` just before the API starts. Ending `public.sessions` alone is not enough:
+     0). Exit 2 is a refusal, never a pass; `"absent": ["agency_sessions"]` is right only for a set from before migration
+     0063. Run it again with `--check-only` just before the API starts. Ending `public.sessions` alone is not enough:
      agency owners sign in through `public.agency_sessions`.
      The set's session rows are as they were at its time, so a session revoked after it (logout, password reset,
      admin revoke, deactivation) is live again otherwise. Rotating `HYPERCHAT_AUTH_SECRET` does **not** end sessions:
@@ -461,9 +479,14 @@ If a proof fails, leave the key out and the worker stopped.
      (from `<release>/backend`). **The restore is not finished until it exits 0** (`"still_usable": 0`); run it again
      with `--check-only` just before the API starts. Creators then make new links. From 0121 on its answer also says
      `"reveal_verified": true`: until the step has recorded that, the API shows no OBS link (Q-126 R3).
+   - **Switch to the restored database [APPROVAL]**, only now that both steps have exited 0 on it: set `HYPERCHAT_DB_NAME`,
+     or rename the databases after stopping every connection.
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
    - **Transcription [APPROVAL]:** "Transcription after a restore", above.
-6. **Start the services [APPROVAL]:** verifier first, then API, worker, cleanup. **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run: a restored database may not name files that exist in the bucket, and media has no backup. Clear it only after the data is checked.
+6. **Start the services [APPROVAL]**, only after the sessions step **and** the OBS links step have exited 0, both
+   once more with `--check-only`: verifier first, then the API with
+   `systemctl enable --now hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`, then
+   `systemctl enable --now hyperchat[-prod]-worker.service` (where it was enabled before), then cleanup. **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run: a restored database may not name files that exist in the bucket, and media has no backup. Clear it only after the data is checked.
 7. **Check:** `/health`, `check_isolation.sh`, the KYC admin view `witness.problem`, a test donation path (DEV first).
 
 ### VPS failure / restoration to a new VPS
@@ -471,7 +494,9 @@ If a proof fails, leave the key out and the worker stopped.
    - A new Ubuntu VPS, PostgreSQL 17 clusters (production and DEV; PostgreSQL 17 is the only application version).
    - `deploy/postgres/setup_cluster.sh`, `roles.sql`, pg_hba / pg_ident (`deploy/README.md`).
    - OS users `hyperchat`, `hyperchat-prod`, `hyperchat-[prod-]stepup`.
-2. **Releases:** deploy the same commit the old server ran; never an unreviewed one.
+2. **Releases:** deploy the same commit the old server ran; never an unreviewed one. The API's socket, the API and the
+   worker are installed but not enabled and not started before step 9 (`deploy/README.md` starts them at once: leave
+   that command out here). Prove it as in "Database corruption", step 1, before the restore and around the sessions step.
 3. **Fetch the newest off-site set [APPROVAL]:**
    - **First, the allowed-signers file:** put the environment's allowed-signers line **from the owner's own records** into `/etc/hyperchat-backup/offsite-sign-<env>.allowed` (root, 0644). Never take it from the bucket, a backup or the lost server.
    - `offsite list` / `verify`: only sets signed by that key are listed; anything else is under `refused`.
@@ -494,7 +519,8 @@ If a proof fails, leave the key out and the worker stopped.
      prove it:
      `sudo -u postgres <release>/venv/bin/python -B -m app.backup.sessions --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (both counts under `"still_open"` are
-     0); run it again with `--check-only` just before the API starts. Ending `public.sessions` alone is not enough:
+     0). Exit 2 is a refusal, never a pass; `"absent": ["agency_sessions"]` is right only for a set from before migration
+     0063. Run it again with `--check-only` just before the API starts. Ending `public.sessions` alone is not enough:
      agency owners sign in through `public.agency_sessions`.
      The set's session rows are as they were at its time, so a session revoked after it (logout, password reset,
      admin revoke, deactivation) is live again otherwise. Rotating `HYPERCHAT_AUTH_SECRET` does **not** end sessions:
@@ -508,7 +534,9 @@ If a proof fails, leave the key out and the worker stopped.
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
    - **Transcription [APPROVAL]:** "Transcription after a restore", above. Leave `HYPERCHAT_SARVAM_API_KEY` out of the new `api.env` until its last step.
 8. **DNS:** TLS (certbot), DNS to the new IP.
-9. **Services [APPROVAL]:** verifier socket, API, worker, cleanup and backup timers.
+9. **Services [APPROVAL]**, only after the sessions step **and** the OBS links step have exited 0: verifier socket, then the
+   API with `systemctl enable --now hyperchat[-prod]-api.socket hyperchat[-prod]-api.service`, then worker, cleanup
+   and backup timers.
 10. **Checks:** `check_isolation.sh`, smoke tests (`deploy/README.md`).
 11. **Reconcile:** Razorpay and Didit.
 
@@ -535,7 +563,8 @@ If a proof fails, leave the key out and the worker stopped.
 3. If a migration completed but the release must go back:
    - code rollback first;
    - `alembic downgrade` only by explicit decision (several downgrades refuse once data depends on them, e.g. 0023 after enforcement left draft);
-   - otherwise restore the pre-deploy set **[APPROVAL]** and handle the witness, the sessions step, the authority step and reconciliation as above, and transcription.
+   - otherwise restore the pre-deploy set **[APPROVAL]**, with the API and its socket down as in "Database corruption"
+     steps 1 and 6, and handle the witness, the sessions step, the authority step and reconciliation as above, and transcription.
 
 ### KYC witness mismatch
 `kyc_enforcement_witness_mismatch` (critical) or `witness.problem` in the admin view:
@@ -546,12 +575,14 @@ If a proof fails, leave the key out and the worker stopped.
 ### Service recovery order
 1. PostgreSQL.
 2. Verifier socket (`hyperchat[-prod]-stepup.socket`; admins need it only once MFA is active).
-3. API.
+3. API: `hyperchat[-prod]-api.socket` and its service. After a restore only once the sessions and OBS links steps have
+   exited 0.
 4. Worker: realtime events older than 10 minutes expire, see `deploy/README.md`.
 5. Cleanup timer. **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run after any restore or rebuild (`docs/uploads-api.md`).
 6. Backup and off-site timers.
 
-Stop order is the reverse. The worker can stop at any time.
+Stop order is the reverse. The worker can stop at any time. Stop the API together with its socket: the service alone is
+started again by the next request.
 
 ## Installation (later; each step [APPROVAL])
 - **Script:** `install -o root -g root -m 750 deploy/backup/hyperchat-pgbackup.sh /usr/local/sbin/hyperchat-pgbackup`. The same script serves both environments.
