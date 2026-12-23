@@ -448,7 +448,12 @@ describe("the queue", () => {
     answers.queue = () =>
       ok({
         donations: [
-          item({ moderation_status: "approved", message: null, voice_message_url: "https://b/v.webm" }),
+          item({
+            moderation_status: "approved",
+            message: null,
+            has_voice: true,
+            voice_message_url: "stored",
+          }),
         ],
         pending_count: 0,
         next_cursor: null,
