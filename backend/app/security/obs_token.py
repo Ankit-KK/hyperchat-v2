@@ -27,6 +27,9 @@ class ObsTokenStore(Protocol):
     async def validate(self, token_hash: str) -> ObsTokenInfo | None:
         """Active, unrevoked, unexpired token -> its streamer."""
 
+    async def usable_hashes(self, limit: int) -> list[str]:
+        """The hashes of at most `limit` tokens validate() would accept now. Records nothing."""
+
     async def channel_scope(self, token_hash: str, streamer_id: str) -> list[str] | None:
         """Explicit channel scope of the token, or None for the default scope."""
 

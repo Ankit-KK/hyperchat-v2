@@ -35,6 +35,17 @@ PaymentIntent `pi_...`). A payment line is compared **only when the provider say
 on hold) **or available** (Stripe); anything else, **including unknown** (since 0122 an unknown hold too), is `pending` and
 nothing is compared.
 
+**Who may read** (0122, owner 2026-12-23). The import preview, like the administrators' ledger summary and entry list, asks
+`admin_session_present(actor)`: this active administrator has a session that is live at that moment. The reads are STABLE and
+the check is VOLATILE on purpose, so a statement or a cursor that began earlier is not answered from before the session
+ended. The function is for reads only and holds nothing; a write needs the check that a later migration (0135) adds. No runtime role
+may run it. **This is not complete protection against stale authorization:**
+- a session that ends after the check, while the read is still computing, does not stop that read;
+- a read that passed its check can still hand out its answer afterwards, in the same statement or cursor: PostgreSQL may
+  compute a read once and reuse it for later rows. That is nothing the caller could not have fetched at once; a read that is
+  computed again is checked again;
+- a change committed while the check's own small query runs is not seen.
+
 **Its settlement must be confirmed too** (0122, owner Q-115: "If settlement evidence is missing, incomplete or inconsistent,
 the affected donation remains unsettled."). `ledger_settlement_confirmed(settlement)` is true only when:
 - the provider's newest status for it is `processed` (Razorpay) or `paid` (Stripe);

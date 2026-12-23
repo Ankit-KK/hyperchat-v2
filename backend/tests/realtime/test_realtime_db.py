@@ -747,9 +747,12 @@ def test_rate_limits(rt):
     assert statuses[:30] == [200] * 30 and statuses[30:] == [429, 429]  # 30/min per credential
     with db() as conn:
         conn.execute("DELETE FROM public.rate_limits WHERE endpoint = 'realtime:auth:credential'")
-    statuses = [auth(rt, own("private-authtest-p9-rate-alerts", t), {"x-obs-token": t}).status_code
-                for t in (obs_token(sid) for _ in range(30))]
-    assert 429 in statuses  # 60/min per IP across tokens
+    # SR-C1-2: usable tokens no longer count per address (many overlays behind one reconnect together) ...
+    many = [obs_token(sid) for _ in range(70)]
+    assert {auth(rt, own("private-authtest-p9-rate-alerts", t), {"x-obs-token": t}).status_code for t in many} == {200}
+    # ... and everybody without a token still does: 60 a minute
+    statuses = [auth(rt, "private-authtest-p9-rate-dashboard", {}).status_code for _ in range(62)]
+    assert statuses == [401] * 60 + [429] * 2
 
 
 def test_config_endpoint(rt):

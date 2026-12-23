@@ -18,6 +18,7 @@ from app.authz.dependencies import StreamerAccess, require_streamer_access
 from app.legal.access import require_legal_acceptance
 from app.realtime.auth import RATE_CONFIG, RATE_IP, RealtimeService
 from app.security.dependencies import SecurityError
+from app.security.request_limits import obs_token_refused
 from app.security.obs_token import is_obs_origin_allowed, own_origin, validate_obs_token
 
 router = APIRouter(prefix="/api/v1/realtime", tags=["realtime"])
@@ -63,9 +64,10 @@ async def _fields(request: Request) -> tuple[str, str]:
 async def pusher_auth(request: Request):
     svc = _service(request)
     svc.require_available()
-    await svc.limit(f"ip:{client_ip(request)}", RATE_IP)
-    socket_id, channel = await _fields(request)
     token = request.headers.get("x-obs-token") or request.query_params.get("token") or ""
+    if not token:  # one with a token already passed app.obs.gate, and has a limit of its own in authorize_obs: many
+        await svc.limit(f"ip:{client_ip(request)}", RATE_IP)  # overlays behind one address may reconnect together
+    socket_id, channel = await _fields(request)
     has_session = bool(request.cookies.get(request.app.state.settings.session_cookie_name))
     if token and has_session:
         raise SecurityError(400, "Use one credential", "two_credentials")
@@ -76,6 +78,7 @@ async def pusher_auth(request: Request):
             raise SecurityError(403, "Request origin not allowed", "bad_origin")
         result = await validate_obs_token(svc.obs_tokens, token)
         if not result.ok:
+            obs_token_refused()
             raise SecurityError(401, "Invalid or missing OBS token", result.error or "invalid_token")
         body = await svc.authorize_obs(token, result.token_info, socket_id, channel, slug, suffix, tag)
     else:

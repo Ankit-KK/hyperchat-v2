@@ -162,11 +162,17 @@ def test_only_the_named_refusals_are_bounded():
                 if isinstance(c, ast.Call) and getattr(c.func, "id", getattr(c.func, "attr", None)) == name]
 
     anonymous = [(where, c.args[0].value) for where, c in calls("anonymous_refusal")]
-    assert len(anonymous) == 10 and {event for _, event in anonymous} == GUARDS.keys() | {"request_limited"}
+    # 12 calls: 9 guards, request_limited (P-12), and SR-C1-2's two: a token refused by app.obs.gate, and every other
+    # refusal of the OBS and realtime routes, which anybody can cause without end
+    assert len(anonymous) == 12 and {event for _, event in anonymous} == GUARDS.keys() | {
+        "request_limited", "obs_request_refused", "request_rejected"}
+    assert [where for where, event in anonymous if event in ("obs_request_refused", "request_rejected")] == [
+        "security/dependencies.py", "security/request_limits.py"]
     assert [where for where, event in anonymous if event == "request_limited"] == ["security/request_limits.py"]  # P-12
     # the only ways into the bound: the anonymous refusals above, and refused creator image uploads
     assert [(where, ast.unparse(c.args[0])) for where, c in calls("_bounded")] == [
         ("security/refusals.py", "event"), ("security/refusals.py", "'creator_image_rejected'")]
     assert [where for where, _ in calls("creator_image_refusal")] == ["onboarding/images.py",
                                                                       "routers/creator_images.py"]
-    assert not (GUARDS.keys() | {"creator_image_rejected", "request_limited"}) & RECOVERY.keys()
+    assert not (GUARDS.keys() | {"creator_image_rejected", "request_limited", "obs_request_refused",
+                               "request_rejected"}) & RECOVERY.keys()
