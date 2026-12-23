@@ -19,7 +19,7 @@ import {
 } from "../lib/admin";
 import { sha256Hex } from "../lib/canonical";
 import { when } from "./applications";
-import { AgencyMargins, AgencyStatus, MarginWarnings } from "./agency-detail";
+import { AgencyMargins, AgencyProfile, AgencyStatus, MarginWarnings } from "./agency-detail";
 import { SecretLink, useGuard } from "./approval";
 import { useRun } from "./kyc";
 import { Pager, useList } from "./paging";
@@ -519,6 +519,7 @@ function AgencyPanel({
           ))}
       </div>
       <AgencyStatus agency={a} guard={guard} busy={busy} run={run} who={who} />
+      <AgencyProfile agencyId={a.id} ctx={ctx} />
       <AgencyMargins agencyId={a.id} ctx={ctx} />
       {a.status !== "closed" && (
         <form

@@ -887,7 +887,21 @@ export type AgencyMarginRow = {
   margin_minor: number;
 };
 const agencyPath = (id: string) => ({ params: { agency_id: id } });
+/** 0119: what the agency's owner sees, and which fields changed when (never a value). */
+export type AgencyProfile = {
+  profile: {
+    website: string | null;
+    social_links: string[];
+    description: string;
+    contact: { name: string; email: string; phone: string | null };
+    logo: { url: string; width: number; height: number; expires_in: number } | null;
+    updated_at: string;
+  };
+  changes: { at: string; fields: string[] }[];
+};
 export const agencyDetail = {
+  profile: async (id: string) =>
+    cast<AgencyProfile>(await adminApi.get("/api/v1/admin/agencies/{agency_id}/profile", agencyPath(id))),
   suspend: async (id: string, body: { cause: string; note: string }, grant: string | null) =>
     cast<{ agency: Agency }>(
       await adminApi.post("/api/v1/admin/agencies/{agency_id}/suspend", body as never, {
