@@ -933,6 +933,43 @@ export const agencyDetail = {
     ),
 };
 
+/** 0120: one side's request to end a partnership. The requester never sees `decision_note`. */
+export type TerminationRequest = {
+  id: string;
+  affiliation_id: string;
+  side: "agency" | "creator";
+  state: string; // open, withdrawn, approved, refused, closed
+  reason: string | null;
+  created_at: string;
+  closed_at: string | null;
+  decision_note: string | null;
+  agency_name: string;
+  applicant_name: string;
+  affiliation_state: string;
+};
+export const terminationRequests = {
+  list: async (state: string, offset: number) =>
+    cast<{ requests: TerminationRequest[] }>(
+      await adminApi.get("/api/v1/admin/agency-termination-requests", page(offset, { state })),
+    ),
+  approve: async (id: string, note: string, grant: string | null) =>
+    cast<{ request: TerminationRequest }>(
+      await adminApi.post(
+        "/api/v1/admin/agency-termination-requests/{request_id}/approve",
+        { note },
+        { params: { request_id: id }, init: grantHeaders(grant) },
+      ),
+    ),
+  refuse: async (id: string, note: string, grant: string | null) =>
+    cast<{ request: TerminationRequest }>(
+      await adminApi.post(
+        "/api/v1/admin/agency-termination-requests/{request_id}/refuse",
+        { note },
+        { params: { request_id: id }, init: grantHeaders(grant) },
+      ),
+    ),
+};
+
 export const partners = {
   keys: async () => cast<{ keys: PartnerKey[] }>(await adminApi.get("/api/v1/admin/partner-keys")),
   createKey: async (partner_slug: string, grant: string | null) =>
@@ -1246,7 +1283,9 @@ export type LedgerKind =
   | "tds_withheld"
   | "agency_commission_accrued"
   | "component_reversal"
-  | "fx_settlement_adjustment";
+  | "fx_settlement_adjustment"
+  | "fx_final_share"
+  | "fx_refund_difference";
 export type LedgerTotal = {
   entry_kind: string;
   component: string;

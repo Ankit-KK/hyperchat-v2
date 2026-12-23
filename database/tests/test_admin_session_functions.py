@@ -44,9 +44,9 @@ def test_9027_starts_from_the_newest_texts_and_changes_only_who_may_ask():
     for revision in chain[:-1]:
         newest |= functions(rendered(revision, "upgrade"))
     # 0122 gives its three functions the check; nothing at or after it may take that away (0137 leaves them alone)
-    if any(revision.revision == "0122" for revision in chain):
-        for name in FROM_0122:
-            assert "public.sessions live" in newest[name][1], name
+    present = "NOT public.admin_session_present(p_actor)"
+    for name in FROM_0122:
+        assert newest[name][1].count(present) == 1, name
     module = chain[-1].module
     assert not set(FROM_0122) & set(module.OLD_SQL)
     up, down = functions(rendered(chain[-1], "upgrade")), functions(rendered(chain[-1], "downgrade"))
@@ -65,6 +65,7 @@ def test_9027_starts_from_the_newest_texts_and_changes_only_who_may_ask():
         writes = re.search(r"^ *(?:INSERT INTO|UPDATE|DELETE FROM|PERFORM public\.kyc_identity_match_cases_open"
                            r"|(?:RETURN|res :=) public\.\w+)\b", body, re.M)
         assert name in module.READS or body.index("public.admin_session_hold(") < writes.start(), name
-        assert body.count(module.SIGNED_IN) == 1 and body.count("stepup_authorize") == newest[name][1].count(
+        assert (body.count(module.SIGNED_IN), body.count(present)) == ((0, 1) if name in module.READS else (1, 0)), name
+        assert body.count("stepup_authorize") == newest[name][1].count(
             "stepup_authorize"), name
     assert "now()" not in module.SIGNED_IN and "live.revoked_at IS NULL" in module.SIGNED_IN
