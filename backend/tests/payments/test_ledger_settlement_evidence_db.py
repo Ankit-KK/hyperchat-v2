@@ -7,7 +7,6 @@ evidence; nothing historical is rewritten. Every row is TEST-ONLY (synthetic fak
 removed after each test."""
 
 import copy
-import uuid
 
 import pytest
 import psycopg
@@ -16,7 +15,7 @@ from psycopg.types.json import Jsonb
 from tests.integration import db, fixture_db, requires_db
 from tests.payments.settlement_sync_fakes import FakeProvider, load
 from tests.payments.test_accounting_db import _creator
-from tests.payments.test_ledger_db import _admin
+from tests.payments.test_ledger_creator_fee_read_db import _not_signed_in_administrators, _signed_in_admin
 from tests.payments.test_ledger_settlement_db import _inr_donation, _line, _ref, importer  # noqa: F401
 from tests.payments.test_settlement_sync_db import _age_runs, _clean, _rows, _small_pages, _switched_on, _sync  # noqa: F401
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (the fixture)
@@ -29,7 +28,7 @@ LIST = ("SELECT o_code, o_reported_minor, o_computed_minor, o_reported_currency,
 
 def _read(provider: str, ref: str, limit: int = 200, offset: int = 0, actor=None):
     with db() as conn:
-        return conn.execute(READ, (actor or _admin(), provider, ref, limit, offset)).fetchone()
+        return conn.execute(READ, (actor or _signed_in_admin(), provider, ref, limit, offset)).fetchone()
 
 
 def _lines(provider: str, ref: str) -> dict:
@@ -195,9 +194,11 @@ def test_a_newer_state_that_omits_the_hold_does_not_erase_it(importer):  # noqa:
     assert _lines("razorpay", "setl_TEST1")[ref]["provider_hold"]["status"] == "on_hold"
 
 
-def test_the_read_is_for_an_active_admin_only_and_refuses_bad_input():
+def test_the_read_is_for_a_signed_in_admin_only_and_refuses_bad_input():
     assert _read("razorpay", "setl_NONE")[0] == "not_found"
-    assert _read("razorpay", "setl_NONE", actor=str(uuid.uuid4()))[0] == "not_authorized"
+    with db("hyperchat_app") as conn:  # a direct call, past the route's own checks
+        for why, actor in _not_signed_in_administrators().items():
+            assert conn.execute(READ, (actor, "razorpay", "setl_NONE", 200, 0)).fetchone() == ("not_authorized", None), why
     for provider, ref, limit, offset in (("paypal", "setl_1", 10, 0), ("razorpay", "setl-1", 10, 0),
                                          ("razorpay", "setl_1", 0, 0), ("razorpay", "setl_1", 201, 0),
                                          ("razorpay", "setl_1", 10, -1)):

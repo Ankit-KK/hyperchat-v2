@@ -34,7 +34,7 @@ tests/                     migration round trip, role privileges, ETL mapping ru
 | 0014 | moderation bots: `jobs.kind` + `moderator_notify`, `moderation_actions` source `discord`, `moderator_notifications`, callback-table columns |
 | 0015 | bot audit: drops the UNIQUE `moderation_actions_unique_bot` index so a decision repeated after a reversal is recorded (no data change; downgrade does not rebuild it) |
 | 0016 | donor unban audit: nullable `banned_donors.unbanned_at`, `unbanned_by_label`, `unbanned_by_user_id` (FK `users`, ON DELETE SET NULL) |
-| 0017 | D1 import ledger `d1_hash_import_ledger` (run id, user id, SHA-256 of the imported hash, source fingerprint; written by the importer in the same transaction as the hashes); append-only for `hyperchat_app` (SELECT, INSERT), nothing for the worker, SELECT for `hyperchat_readonly` |
+| 0017 | D1 import ledger `d1_hash_import_ledger` (run id, user id, SHA-256 of the imported hash, source fingerprint; written by the importer in the same transaction as the hashes); append-only for `hyperchat_app` (SELECT, INSERT; since 0118 `hyperchat_auth` instead), nothing for the worker, SELECT for `hyperchat_readonly` |
 | 0019 | D13: Custom Soundboard terms acceptance is owner-specific: `soundboard_tnc_acceptances` unique key `(streamer_id, terms_version)` → `(streamer_id, terms_version, user_id)`; existing rows kept; migrate and switch the release in one deploy (the previous release's acceptance insert targets the old key); downgrade stops without changes when a creator holds one version's acceptances by more than one owner; applied on DEV 2026-10-15 (43 existing rows kept) |
 | 0018 | D6: retires the `secondary` Razorpay account: `streamers.razorpay_account` `secondary` → `primary`, both account CHECK constraints narrowed to `primary` (NULL still allowed: legacy orders); stops without changes if any donation was created on `secondary` (manual review); downgrade widens the constraints and remaps nothing |
 | 0020 | Creator lifecycle (manual approval + mandatory KYC, PR1): `streamers.status` gains `suspended`, default `pending`; `kyc_track` (`standard` default, every existing creator `legacy`) and `kyc_baseline_owner_id` (existing owner; no FK so a deleted owner fails closed), written only by migrations and the legacy import (trigger refuses the runtime roles); append-only `creator_status_events`; `creator_donation_block()` and the `donations` insert trigger. No status, owner, donation or `updated_at` changes; downgrade stops while a creator is suspended or an audit row exists |
@@ -48,6 +48,12 @@ tests/                     migration round trip, role privileges, ETL mapping ru
 `deploy/postgres/roles.sql`, when a migration's `EVERYONE` misses a role, or when the functions a role may execute
 differ from `security_definer_grants.json`. A new migration takes its lists from the register; adding a role changes
 `roles.sql`, the register and the migration in one pull request.
+
+## How migration files load each other
+Many migrations take text or constants from an earlier file. `migrations/env.py` runs every command inside
+`migrations/load_once.py`, so each file is executed once per command (before: 18,000 executions, about 40 s). A
+migration treats what it loads as constants, or replaces `op` on its own copy to collect SQL;
+`tests/test_load_once.py` fails for anything else and when files are executed repeatedly again.
 
 ## Databases
 | Database | Cluster | Purpose |
@@ -123,11 +129,14 @@ digests computed by each server and kept in memory for the run only.
 **Run (on the VPS, as root, in a separate SSH terminal):**
 ```
 cd /opt/hyperchat/current/database      # a release that contains etl/auth_readonly_report.py
-../venv/bin/python -m etl.auth_readonly_report
+../venv/bin/python -m etl.auth_readonly_report --accept-writable-target-role
 ```
+Since migration 0118 only `hyperchat_auth` can see whether an account has a password, so the report's target role is
+`hyperchat_auth`. That role can write, hence the flag: the report relies on its `READ ONLY` transaction.
+
 It prompts for the Supabase host, CA file path, port (5432), database (`postgres`), role and password (not
 echoed), then for the target (defaults: socket `/var/run/postgresql`, port `5433`, `hyperchat_dev`,
-`hyperchat_readonly`, empty password = peer authentication). The target must be a local socket or loopback.
+`hyperchat_auth`, empty password = peer authentication). The target must be a local socket or loopback.
 Nothing is passed on the command line, written to a file or logged; errors print only the error class and
 SQLSTATE. Exit codes: 0 report printed, 2 refused by a safety check, 1 database error, 130 cancelled.
 
@@ -177,9 +186,9 @@ their passwords. **Dry run by default.** Nothing is ever written to a file, log 
 - Excluded rows are counted by reason: orphaned target ids, target email belonging to another Supabase id, email
   mismatch, deleted, banned, administrator account (`target_admin_account`), already has a password, no source
   hash, unsupported format.
-- **Administrators are never imported (2026-11-27):** the apply role is `hyperchat_app`, and migration 0024 refuses it
-  every write to an admin row (the ETL makes every `admin_emails` address an admin), so one planned admin would roll
-  the whole run back. Admins set their password by the admin path. The read-only report (phase 1) does not know
+- **Administrators are never imported (2026-11-27):** the ETL makes every `admin_emails` address an admin, and admins
+  set their password by the admin path. Since migration 0118 the tool runs as `hyperchat_auth`, which may write an
+  admin row, so the tool itself refuses: in the plan, again under the row lock, and in the `UPDATE`. The read-only report (phase 1) does not know
   this rule: its exact-match counts exceed the dry run's `eligible` by `target_admin_account` (and by the deleted /
   banned accounts), which the owner's count review must expect.
 - **Accounts excluded pending identity resolution are held (NV4-3, 2026-11-28):** the exclusion policy above keeps
@@ -238,7 +247,8 @@ pooler host from an IPv4-only VPS; the code in a private directory such as `/roo
 refuses to start: `git archive <commit> database/etl backend/app/__init__.py backend/app/auth/__init__.py
 backend/app/auth/bcrypt_format.py`). The target role for
 `--apply` needs `UPDATE` on `public.users.password_hash` and `INSERT` on `public.d1_hash_import_ledger` (migration 0017
-must be deployed first), and must not be a superuser (default `hyperchat_app`).
+must be deployed first), and must not be a superuser (default `hyperchat_auth`, since migration 0118 the only runtime role with both; the dry run uses
+it too, in a `READ ONLY` transaction).
 
 **Run (as root on the VPS, in your own SSH terminal):**
 ```

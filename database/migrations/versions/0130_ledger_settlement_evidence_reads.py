@@ -25,8 +25,9 @@ reads fee_minor or tax_minor (the matcher, FX records and reconciliation use gro
 * ledger_settlement_discrepancies_list (0099): DROP and CREATE (new result columns), same grant (hyperchat_app):
   + reported_currency, computed_currency, amount_kind (money, count, none), currency_status (recorded, unknown,
   not_applicable).
-* ledger_admin_settlement_lines(actor, provider, settlement_ref, limit, offset): new, 0093's style (STABLE definer, an
-  active admin or nothing, EXECUTE hyperchat_app). Per line, by id: gross, net, and fee and tax each as
+* ledger_admin_settlement_lines(actor, provider, settlement_ref, limit, offset): new, 0093's style (STABLE definer,
+  EXECUTE hyperchat_app). Nothing is read unless p_actor is an active administrator with a session that is not revoked and
+  whose idle and absolute expiry both lie ahead (as 0129). Per line, by id: gross, net, and fee and tax each as
   {minor, status}:
       reported                  the provider's value (0 included)
       not_reported_by_provider  minor null; also Stripe's tax on every line, old or new: never assumed 0
@@ -76,7 +77,10 @@ _HERE = pathlib.Path(__file__).parent
 _S = _load(_HERE / "0094_ledger_settlement_records.py")
 _SYNC = _load(_HERE / "0099_settlement_sync.py")
 _ROLES = _load(_HERE.parent / "runtime_roles.py")
-ADMIN = _load(_HERE / "0093_ledger_admin_reads.py").ADMIN
+# p_actor: an active administrator with a live session (owner 2026-12-23)
+SIGNED_IN = """EXISTS (SELECT 1 FROM public.users u JOIN public.sessions live ON live.user_id = u.id
+                       WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active AND live.revoked_at IS NULL
+                         AND live.idle_expires_at > now() AND live.absolute_expires_at > now())"""
 EVERYONE = _ROLES.everyone()
 ROLES_SQL = ", ".join(f"'{r}'" for r in (*_ROLES.ALL_RUNTIME, "public"))
 READER = "public.ledger_admin_settlement_lines(uuid, text, text, integer, integer)"
@@ -186,7 +190,7 @@ READER_SQL = f"""
     DECLARE
         v_sid bigint;
     BEGIN
-        IF NOT {ADMIN} THEN
+        IF NOT {SIGNED_IN} THEN
             RETURN QUERY SELECT 'not_authorized'::text, NULL::jsonb; RETURN;
         END IF;
         IF p_provider IS NULL OR p_provider NOT IN ('razorpay', 'stripe') OR p_ref IS NULL

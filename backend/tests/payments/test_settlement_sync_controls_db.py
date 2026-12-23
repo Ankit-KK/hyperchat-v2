@@ -16,7 +16,8 @@ from tests.integration import db, fixture_db, requires_db
 from tests.payments.settlement_sync_fakes import FakeProvider
 from tests.payments.test_payout_batches_db import policy  # noqa: F401 (the fixture)
 from tests.payments.test_settlement_sync_db import (  # noqa: F401 (autouse fixtures)
-    NOW, SETTLE, _age_runs, _clean, _client, _rows, _settle_factory, _small_pages, _switch, _switched_on, _sync)
+    NOW, SETTLE, _age_runs, _clean, _client, _rows, _settle_factory, _small_pages, _switch, _switched_on, _sync,
+    _watch)
 from tests.stepup.test_stepup_db import enrolled, grant, verifier  # noqa: F401 (verifier: the fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env")]
@@ -185,8 +186,7 @@ def test_the_overview_reports_each_state_separately():
     assert (_overview()["razorpay"]["o_stale"], _overview()["stripe"]["o_stale"]) == (True, True)
     _switch("stripe", False)
     assert _overview()["stripe"]["o_stale"] is False
-    with db("hyperchat_worker") as conn:
-        assert conn.execute("SELECT public.ledger_settlement_sync_check_stale()").fetchone()[0] == 1
+    assert _watch() == 1
     assert _rows("SELECT message, context->>'provider' FROM public.system_alerts WHERE source = 'settlement_sync' "
                  "AND context->>'kind' = 'settlement_sync_stale'") == [("never_succeeded", "razorpay")]
     _switch("razorpay", True)  # switched on again now: the window starts again

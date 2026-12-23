@@ -3,6 +3,8 @@ SHA-256 of the key plus a 12-character display prefix; the key itself is shown o
 
 from psycopg.rows import dict_row
 
+from app.admin.account_history import record
+from app.auth.dependencies import CurrentUser
 from app.stepup.grants import Grant, consume
 
 _KEY_COLS = "id::text, partner_slug, key_prefix, revoked, last_used_at, created_at"
@@ -35,20 +37,23 @@ class PartnerRepository:
             return row[0] if row else None
 
     # ── key management (admin) ─────────────────────────────────────────────
-    async def create_key(self, partner_slug: str, key_hash: str, key_prefix: str, grant: Grant | None = None) -> dict:
+    async def create_key(self, by: CurrentUser, partner_slug: str, key_hash: str, key_prefix: str,
+                         grant: Grant | None = None) -> dict:
         """A step-up grant (S2) is consumed in the same transaction as the insert."""
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             await consume(cur, grant)
             await cur.execute(f"INSERT INTO public.partner_api_keys (partner_slug, key_hash, key_prefix) "
                               f"VALUES (%s, %s, %s) RETURNING {_KEY_COLS}", (partner_slug, key_hash, key_prefix))
-            return await cur.fetchone()
+            key = await cur.fetchone()
+            await record(cur, by, "partner_key_created", key["id"])
+            return key
 
     async def list_keys(self) -> list[dict]:
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(f"SELECT {_KEY_COLS} FROM public.partner_api_keys ORDER BY created_at DESC LIMIT 200")
             return await cur.fetchall()
 
-    async def revoke_key(self, key_id: str) -> tuple[str, dict | None]:
+    async def revoke_key(self, by: CurrentUser, key_id: str) -> tuple[str, dict | None]:
         """("revoked" | "already" | "not_found", the key row). Revocation is permanent; nothing else changes."""
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(f"SELECT {_KEY_COLS} FROM public.partner_api_keys WHERE id = %s FOR UPDATE", (key_id,))
@@ -59,4 +64,6 @@ class PartnerRepository:
                 return "already", row
             await cur.execute(f"UPDATE public.partner_api_keys SET revoked = true WHERE id = %s RETURNING {_KEY_COLS}",
                               (key_id,))
-            return "revoked", await cur.fetchone()
+            row = await cur.fetchone()
+            await record(cur, by, "partner_key_withdrawn", key_id)
+            return "revoked", row

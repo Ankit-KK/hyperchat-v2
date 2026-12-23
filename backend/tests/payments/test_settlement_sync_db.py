@@ -19,6 +19,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from app.core.config import Settings
 from app.ledger import settlement_import, settlement_sync, settlement_sync_clients as clients
 from app.ledger.settlement_sync import SettlementSync
 from tests.integration import PG_HOST, db, fixture_db, requires_db, target
@@ -75,13 +76,13 @@ def _clean():
         conn.execute("DELETE FROM public.system_alerts WHERE source = 'settlement_sync'")
 
 
-def _settle_factory():
+def _settle_factory(role: str = SETTLE):
     name, port = target()
 
     @asynccontextmanager
     async def connect():
         async with await psycopg.AsyncConnection.connect(
-                f"host={PG_HOST} port={port} dbname={name} user={SETTLE}", autocommit=True) as conn:
+                f"host={PG_HOST} port={port} dbname={name} user={role}", autocommit=True) as conn:
             yield conn
     return connect
 
@@ -395,15 +396,38 @@ def test_a_manual_request_needs_a_step_up_grant_and_makes_the_next_pass_due(veri
     assert overview == [("razorpay", False, "succeeded"), ("stripe", False, None)]
 
 
+def _watch() -> int:
+    """One pass of the worker's own hourly watch, logged in as the worker process is: the API's role, the default of
+    HYPERCHAT_DB_USER (app.worker opens its database with it; SR-A3-16). Returns the number of alerts it wrote."""
+    alerts = "SELECT count(*) FROM public.system_alerts WHERE context->>'kind' = 'settlement_sync_stale'"
+    before = _rows(alerts)[0][0]
+    refused: list = []
+
+    async def once():
+        stop = asyncio.Event()
+
+        @asynccontextmanager
+        async def connect():
+            try:
+                async with _settle_factory(Settings.model_fields["db_user"].default)() as conn:
+                    yield conn
+            except psycopg.Error as exc:  # the watch only logs it, which is how the refusal stayed unseen
+                refused.append(type(exc).__name__)
+                raise
+            finally:
+                stop.set()
+        await settlement_sync.stale_watch(connect, stop)
+    asyncio.run(once())
+    assert refused == []
+    return _rows(alerts)[0][0] - before
+
+
 def test_staleness_alerts_only_an_enabled_provider():
     _switch("stripe", False)  # 0131: off, so never stale, however long ago it last ran
-    with db("hyperchat_worker") as conn:
-        assert conn.execute("SELECT public.ledger_settlement_sync_check_stale()").fetchone()[0] == 0  # just enabled
+    assert _watch() == 0  # just enabled
     assert _sync("razorpay", FakeProvider("razorpay")) == "succeeded"
     _age_runs(25)
-    with db("hyperchat_worker") as conn:
-        assert conn.execute("SELECT public.ledger_settlement_sync_check_stale()").fetchone()[0] == 1
-        assert conn.execute("SELECT public.ledger_settlement_sync_check_stale()").fetchone()[0] == 0  # once a day
+    assert (_watch(), _watch()) == (1, 0)  # once a day
     assert _rows("SELECT message, context->>'provider' FROM public.system_alerts WHERE source = 'settlement_sync' "
                  "AND context->>'kind' = 'settlement_sync_stale'") == [("not_current", "razorpay")]
 
@@ -447,7 +471,7 @@ def test_apply_refuses_a_closed_or_unknown_run():
 
 SYNC_EXECUTE = {  # function -> exactly the roles (PUBLIC included) that may EXECUTE it
     **{fn: {SETTLE} for fn in SETTLE_FUNCTIONS - {"ledger_settlement_sync_check_stale()"}},
-    "ledger_settlement_sync_check_stale()": {SETTLE, "hyperchat_worker"},
+    "ledger_settlement_sync_check_stale()": {SETTLE, "hyperchat_app"},  # 0131: the worker process logs in as the API role
     "ledger_settlement_sync_request(text)": {"hyperchat_app"},
     "ledger_settlement_sync_switch_set(text,boolean,text)": {"hyperchat_app"},  # 0131: the owner's switch
     "ledger_settlement_sync_overview()": {"hyperchat_app"},

@@ -38,7 +38,9 @@ Functions:
                                  request for the enabled providers only.
 * ledger_settlement_sync_check_stale  only an enabled provider can be stale, counted from the later of its last
                                  success and the time it was last enabled (a provider re-enabled after months is not
-                                 stale at once; one enabled and never succeeding is).
+                                 stale at once; one enabled and never succeeding is). Its EXECUTE moves from
+                                 hyperchat_worker to hyperchat_app (SR-A3-16): the worker process logs in as the
+                                 API role, so the hourly call was refused and no alert was ever written.
 * ledger_settlement_sync_overview  re-created with the states as separate fields (several can hold at once):
       enabled, enabled_changed_at       the switch (false and null with no row)
       credentials, credentials_reported_at   present | missing | unknown (from the unit's newest report)
@@ -350,7 +352,7 @@ SELF_CHECK_SQL = f"""
             END LOOP;
             FOREACH f IN ARRAY ARRAY[{", ".join(f"'{x}'" for x in SETTLE_FUNCTIONS)}] LOOP
                 IF has_function_privilege(g, f, 'EXECUTE')
-                   <> (g = '{SETTLE}' OR (g = 'hyperchat_worker' AND f = '{_SYNC.STALE}')) THEN
+                   <> (g = '{SETTLE}' OR (g = 'hyperchat_app' AND f = '{_SYNC.STALE}')) THEN
                     bad := bad || format('%s EXECUTE %s', g, f);
                 END IF;
             END LOOP;
@@ -403,6 +405,8 @@ def upgrade() -> None:
     op.execute(f"REVOKE ALL ON FUNCTION {SWITCH_SET}, {CONFIG_REPORT} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {SWITCH_SET} TO hyperchat_app")
     op.execute(f"GRANT EXECUTE ON FUNCTION {CONFIG_REPORT} TO {SETTLE}")
+    op.execute(f"REVOKE EXECUTE ON FUNCTION {_SYNC.STALE} FROM hyperchat_worker")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {_SYNC.STALE} TO hyperchat_app")  # the role the worker logs in as
     op.execute(SELF_CHECK_SQL)
 
 
@@ -423,6 +427,8 @@ def downgrade() -> None:
     _overview_grants()
     for sql in (OLD_STALE, OLD_REQUEST, OLD_REPORT, OLD_APPLY, OLD_START):
         op.execute(sql)
+    op.execute(f"REVOKE EXECUTE ON FUNCTION {_SYNC.STALE} FROM hyperchat_app")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {_SYNC.STALE} TO hyperchat_worker")
     op.execute(f"DROP FUNCTION {SWITCH_SET}, {CONFIG_REPORT}")
     for t in reversed(TABLES):
         op.execute(f"DROP TABLE public.{t}")

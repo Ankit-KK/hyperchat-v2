@@ -9,7 +9,8 @@ from types import SimpleNamespace
 from app.admin.service import AdminService
 from app.alerts import KINDS, discord_message
 
-ADMIN = SimpleNamespace(id="00000000-0000-0000-0000-00000000000a")
+ADMIN = SimpleNamespace(user=SimpleNamespace(id="00000000-0000-0000-0000-00000000000a"),
+                        session=SimpleNamespace(id="00000000-0000-0000-0000-00000000000b"))
 TARGET = "00000000-0000-0000-0000-0000000000b1"
 CREATOR = "00000000-0000-0000-0000-0000000000c1"
 NOW = datetime(2026, 11, 29, tzinfo=timezone.utc)
@@ -27,13 +28,13 @@ class FakeRepo:
     async def user(self, user_id):
         return self.row
 
-    async def update_user(self, user_id, changes, grant):
+    async def update_user(self, by, user_id, changes, grant):
         return self.row, self.changed, 2
 
-    async def change_email(self, user_id, email, grant):
+    async def change_email(self, by, user_id, email, grant):
         return "ok", self.row, {"sessions_revoked": 1, "reset_tokens_burned": 1, "identities_removed": 1}
 
-    async def set_soundboard_eligibility(self, streamer_id, enabled, grant):
+    async def set_soundboard_eligibility(self, by, streamer_id, enabled, grant):
         return self.row.get("soundboard_enabled", True)  # the previous value
 
 

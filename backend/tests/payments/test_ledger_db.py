@@ -40,7 +40,7 @@ RATE_INSERT = ("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, td
                "gen_random_uuid(), 'x@authtest.invalid', 'a runtime rate change')")
 FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_pending(integer)": {LEDGER, POSTER},
              "public.ledger_rule_creator(bigint, integer, integer)": set(),
-             "public.ledger_rule_tds(bigint, integer)": set(),
+             "public.ledger_rule_tds(bigint, integer)": {"hyperchat_readonly"},  # 0111
              "public.ledger_entries_append_only()": set(),
              "public.ledger_creator_rates_guard()": set(),
              "public.ledger_creator_rate_set(uuid, integer, timestamp with time zone, text, uuid)": {"hyperchat_app"},

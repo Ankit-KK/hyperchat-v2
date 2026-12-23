@@ -1,12 +1,14 @@
 """Creator fee: one read with the fee in force, since when, and the changes scheduled after it (for #418).
 
 Revision ID: 0129 (allocated by the owner 2026-12-20, round 13)
-Revises: 0102
+Revises: 0121
 
 No table, role, trigger, grant on a table or stored row changes; 0102's two functions are not touched.
 
-* ledger_admin_creator_fee(actor, streamer): new, in 0093's and 0102's style (STABLE, read only, an active admin or
-  nothing is read, EXECUTE hyperchat_app only). Everything is read at one database time, returned as `as_of`:
+* ledger_admin_creator_fee(actor, streamer): new, in 0093's and 0102's style (STABLE, read only, EXECUTE hyperchat_app
+  only). Nothing is read unless p_actor is an active administrator with a session that is not revoked and whose idle
+  and absolute expiry both lie ahead: the check is in the function, so a direct call is held to it too.
+  Everything is read at one database time, returned as `as_of`:
       current      the rate the poster would take for a donation made at as_of (0067: the newest row with
                    effective_from <= the time, effective_from DESC then id DESC). No such row = the OD-L1 default,
                    returned as current_source 'default' with current_effective_from and current_rate_id null: the
@@ -27,7 +29,7 @@ import pathlib
 from alembic import op
 
 revision = "0129"
-down_revision = "0102"
+down_revision = "0121"
 branch_labels = None
 depends_on = None
 
@@ -42,7 +44,10 @@ def _load(path: pathlib.Path):
 _HERE = pathlib.Path(__file__).parent
 _LEDGER = _load(_HERE / "0067_ledger_foundation.py")
 _ROLES = _load(_HERE.parent / "runtime_roles.py")
-ADMIN = _load(_HERE / "0093_ledger_admin_reads.py").ADMIN
+# p_actor: an active administrator with a live session (owner 2026-12-23)
+SIGNED_IN = """EXISTS (SELECT 1 FROM public.users u JOIN public.sessions live ON live.user_id = u.id
+                       WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active AND live.revoked_at IS NULL
+                         AND live.idle_expires_at > now() AND live.absolute_expires_at > now())"""
 EVERYONE = _ROLES.everyone()
 ROLES_SQL = ", ".join(f"'{r}'" for r in (*_ROLES.ALL_RUNTIME, "public"))
 READER = "public.ledger_admin_creator_fee(uuid, uuid)"
@@ -56,7 +61,7 @@ READER_SQL = f"""
         v_at timestamptz := now();  -- one time for the current fee and the schedule
         c record;
     BEGIN
-        IF NOT {ADMIN} THEN
+        IF NOT {SIGNED_IN} THEN
             RETURN QUERY SELECT 'not_authorized'::text, NULL::jsonb; RETURN;
         END IF;
         IF p_streamer IS NULL THEN
