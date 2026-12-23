@@ -182,7 +182,7 @@ Phase 10 adds:
 - `audio-now-playing` on `private-{slug}-alerts`, written by the claim transaction through this outbox
   (migration: add the `alerts` channel and the event to the CHECK constraints). Proposed payload:
   `{event_id, v, donation: {id, name, amount, currency, message (only when visible), kind,
-  has_media, media_type, ai_kind, created_at}}`.
+  has_media, media_url (`"stored"` or `null`: docs/obs-audio.md), media_type, ai_kind, created_at}}`.
 - `vaani-celebration` (deferred from Phase 9, D4).
 - OBS-token management, replay, the overlay pages.
 

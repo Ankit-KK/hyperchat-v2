@@ -73,9 +73,12 @@ AUDIO_KINDS = ("hypersound", "voice", "tts", "silence")
 def now_playing(d: dict, kind: str) -> dict:
     """The donation as the alerts overlay shows it while its audio plays (claim response and audio-now-playing).
     A hidden message is null."""
+    # media_url: a marker, never an address. An OBS source still on the overlay page from before has_media only checks
+    # that it is a string, then asks the picture route. Remove it once those sources have been reloaded.
     return {"id": d["id"], "name": d["name"], "amount": _number(d["amount"]), "currency": d["currency"],
             "message": d["message"] if d["message_visible"] else None,
-            "kind": kind, "has_media": bool(d["media_url"]), "media_type": d["media_type"],
+            "kind": kind, "has_media": bool(d["media_url"]),
+            "media_url": "stored" if d["media_url"] else None, "media_type": d["media_type"],
             "ai_kind": d["ai_kind"], "created_at": _time(d["created_at"])}
 
 

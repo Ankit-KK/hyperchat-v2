@@ -92,7 +92,7 @@ UPDATE donations SET audio_played_at = now() WHERE id = <it> AND NOT <fully reve
 
 | Event | Channel | Written | Payload |
 |---|---|---|---|
-| `audio-now-playing` | `private-{slug}-alerts` | in the claim transaction | `{event_id, v, donation: {id, name, amount, currency, message (null when hidden), kind, has_media, media_type, ai_kind, created_at}}` |
+| `audio-now-playing` | `private-{slug}-alerts` | in the claim transaction | `{event_id, v, donation: {id, name, amount, currency, message (null when hidden), kind, has_media, media_url (`"stored"` or null), media_type, ai_kind, created_at}}` |
 | `vaani-celebration` | `private-{slug}-alerts` | in the payment-completion transaction | `{event_id, v, donation_id, name, amount, currency, created_at}` |
 | `audio-ready` | `private-{slug}-audio` | audio job completion (Phase 9) and replay | `{event_id, v, donation_id}` |
 
@@ -100,6 +100,9 @@ UPDATE donations SET audio_played_at = now() WHERE id = <it> AND NOT <fully reve
 what plays (`kind`) and whether a donor picture is stored (`has_media`, always a boolean), never where a file is stored:
 the player gets its audio from the claim, the overlay its picture from the picture route. `has_media` does not promise a
 picture: that route answers 404 for one that is not this creator's own upload.
+`media_url` is a transition marker, never an address: the word `"stored"` when `has_media` is true, else null. An OBS
+source keeps the overlay page it loaded, and the page from before `has_media` asks for the picture only when `media_url`
+is a string. A later change removes the field, once such sources have been reloaded.
 
 ## Overlay contract (for the frontend)
 

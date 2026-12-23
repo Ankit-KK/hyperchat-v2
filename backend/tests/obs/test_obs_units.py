@@ -174,7 +174,8 @@ def donation(**kw):
     return d
 
 
-DISPLAY_KEYS = {"id", "name", "amount", "currency", "message", "kind", "has_media", "media_type", "ai_kind", "created_at"}
+DISPLAY_KEYS = {"id", "name", "amount", "currency", "message", "kind", "has_media", "media_url", "media_type",
+                "ai_kind", "created_at"}
 
 
 def test_now_playing_display():
@@ -271,8 +272,20 @@ def test_the_flags_are_booleans_that_say_a_file_is_stored(flag, column, stored):
         shown = render(event(name), donation(**columns, ai_kind="sfx")).data["donation"]
         assert {f: shown[f] for f in HAS} == {f: f == flag and bool(stored) for f in HAS}
         assert all(type(shown[f]) is bool for f in HAS)
+        assert "media_url" not in shown
     playing = now_playing(donation(**columns, ai_kind="sfx"), "tts")
     assert playing["has_media"] is (flag == "has_media" and bool(stored))
+
+
+@pytest.mark.parametrize("stored, marker", [(None, None), ("", None), (STORED["media_url"], "stored"),
+                                            ("https://elsewhere.example/x.png", "stored")])
+def test_media_url_is_only_a_marker_for_overlay_pages_from_before_has_media(stored, marker):
+    """The event (GET /obs/alerts/current renders the same one) and the claim's display: "stored" or null, whatever the
+    row holds. An OBS source left open on the old page only checks that it is a string."""
+    d = donation(media_url=stored, media_type="image")
+    sent = render(event("audio-now-playing", {"kind": "tts"}), d).data["donation"]
+    assert sent["media_url"] == marker and sent["has_media"] is (marker is not None)
+    assert now_playing(d, "tts")["media_url"] == marker
 
 
 def test_vaani_payload():
