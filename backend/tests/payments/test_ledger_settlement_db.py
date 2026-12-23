@@ -666,21 +666,29 @@ def test_an_import_and_a_receipt_change_no_ledger_entry_payout_rule_instruction_
 FX_SETTLEMENT_READERS = ("ledger_fx_settle(uuid)", "ledger_fx_settle_pending(integer)")
 # 0130: the admin's read-only view of a settlement's lines; it returns them and writes or authorizes nothing
 ADMIN_SETTLEMENT_READERS = ("ledger_admin_settlement_lines(uuid, text, text, integer, integer)",)
+HISTORY_READER = "admin_closed_history(timestamp with time zone, timestamp with time zone)"
 
 
 def test_no_function_outside_the_settlement_family_reads_the_settlement_tables():
     """A settlement, a receipt or a reconciliation never authorizes a creator or agency payout. Nothing reads them today
     (0075's eligibility is its own rules); a later payout PR may add a BLOCK on them, never an authorization, and edits
     this guard in the same reviewed change. 0098 (A1) did so for its two FX settlement writers only: they record the
-    actual settlement rate and authorize nothing; 0130 for its admin read, which only returns them. Any other reader
-    still fails here."""
+    actual settlement rate and authorize nothing. 0114 adds the administrators' history: it answers when and by whom
+    something was recorded, has no column for an amount or a reference, and no database function may use it, so no
+    payout decision can rest on it. 0130 adds the admin's read of the lines, which only returns them. Any other
+    reader still fails here."""
     with fixture_db() as conn:
         readers = conn.execute("SELECT p.proname || '(' || oidvectortypes(p.proargtypes) || ')' FROM pg_proc p "
                                "WHERE p.pronamespace = 'public'::regnamespace "
                                "AND p.proname NOT LIKE 'ledger\\_settlement\\_%%' "
                                "AND p.prosrc ~* 'ledger_settlement_(batches|states|lines|line_states|matches|receipts|"
-                               "reconciliations|policy)\\M'").fetchall()
-    assert sorted(r[0] for r in readers) == sorted(FX_SETTLEMENT_READERS + ADMIN_SETTLEMENT_READERS)
+                               "reconciliations|policy|sync_requests)\\M'").fetchall()
+        history = conn.execute("SELECT pg_get_function_result(%s::regprocedure), provolatile::text, (SELECT count(*) "
+                               "FROM pg_proc WHERE prosrc ~* 'admin_closed_history') FROM pg_proc WHERE oid = "
+                               "%s::regprocedure", (f"public.{HISTORY_READER}",) * 2).fetchone()
+    assert sorted(r[0] for r in readers) == sorted((*FX_SETTLEMENT_READERS, *ADMIN_SETTLEMENT_READERS, HISTORY_READER))
+    assert history == ("TABLE(created_at timestamp with time zone, action text, actor_user_id uuid, actor_type text, "
+                       "creator_id uuid)", "s", 0)
 
 
 def test_checker_l8_catches_a_match_that_names_no_real_recognition(importer):

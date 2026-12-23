@@ -22,7 +22,7 @@ OBS Media Source (compatibility):  GET /api/v1/obs/audio/next?token=obs_…  →
 
 | # | Decision |
 |---|---|
-| D1 | Dashboard token management: create (shown once, inside the OBS URLs), list (never the token), revoke. |
+| D1 | Dashboard token management: create (the OBS URLs), list (never the token), revoke; the owner can see the URLs again (Q-42, below). |
 | D2 | Rotation grace (legacy): creating a token revokes the creator's other tokens 60 s later; the validator accepts `revoked_at > now()`. |
 | D3 | Default channel scope only (no custom scopes at creation). Migrated legacy tokens keep working (the ETL stored their hashes) but cannot be displayed. |
 | D4 | An item counts as played when claimed (legacy). Replay is the recovery. |
@@ -123,8 +123,33 @@ creator id (`tts-audio/<creator id>/…`, Phase 8 key layout); they are sent on 
   - schedules the creator's other tokens for revocation in 60 s
   - returns the token once, inside `player_url` (`…/obs/player#token=…`) and `media_source_url` (`…/api/v1/obs/audio/next?token=…`)
   - limited to 10 per hour per creator
+  - refused with 409 (nothing made, nothing replaced) when the creator's owner changed after the request's access check:
+    the check is repeated in the transaction that makes the link, under the creator's row lock
 - **`GET`:** id, state (`active | revoking | revoked | expired | inactive`), times, usage count.
 - **`DELETE /{id}`:** revokes immediately.
+
+### Showing a link again (Q-42, migration 0121; off by default)
+`POST …/obs-tokens/{token_id}/reveal` answers the same two URLs. It replaces nothing.
+- **Who:** the creator's present owner only (`streamers.user_id`), with a session that signed in within the last 15
+  minutes. Never a linked account, a moderator or an administrator. Copying without showing counts as showing.
+- **Limits:** 10 per hour per creator, 30 per day per account. Every showing is a row in `obs_link_reveals`
+  (append-only) and an `obs_link_revealed` event (ids only).
+- **Refusals:** `obs_link_owner_only` and `sign_in_again` (403), `obs_token_not_found` (404), `obs_link_not_stored`
+  (409: made before the feature), `obs_link_ended` (410: replaced, revoked or expired, also
+  during the 60 seconds), `obs_link_reveal_unavailable` (503: no key, or the value does not open),
+  `obs_link_restore_unverified` (503: a restored database before `python -m app.backup.obs_links` verified it).
+- **Stored:** AES-256-GCM, bound to the link, its creator and the key id; only while the link is usable. The database
+  clears it when the link ends or `streamers.user_id` changes. Checking a link still uses `token_hash` only.
+- **After an owner change** every link of the creator has ended, in the change's own transaction (Q-126 R2): the new
+  owner makes new links. This replaces D13's "OBS tokens are kept on a transfer".
+- **After a restore** no link is shown until the restore step has ended every restored link and recorded the database
+  as verified (`obs_link_restore_checks`, Q-126 R3).
+- **Switching it on [APPROVAL]:** the API unit gets the systemd credential `obs-link-keys`: one `<id>:<base64 of 32
+  random bytes>` per line, the highest id seals, root-only file, never in `api.env`, the database or a backup. Without it
+  links are made and work, and cannot be shown. A lost key only stops showing. To replace a key add a line with a higher
+  id and keep the old line until no row names it (`obs_tokens.token_key_id`).
+- **After a restore** every link is ended (`docs/backup-recovery.md`, "OBS links"); a link made in another database is
+  refused by the API itself.
 
 **Donor picture** (`POST /api/v1/obs/donations/{donation_id}/picture`, `x-obs-token`): `{media_url, expires_in: 120}`,
 `no-store`. The alerts overlay asks for it when `audio-now-playing` names a donation (events carry identifiers only).
@@ -142,6 +167,44 @@ The `Origin` must be absent, allow-listed, or the API's own origin (the player i
   - donor picture: 30 per minute per token
   - replay: 30 per hour per creator, and one per donation every 10 seconds (REQ-P3): a repeated or simultaneous request
     gets 409 and changes nothing; it still counts towards the API's 30 requests
+
+## Invalid tokens (SR-C1-2, gate P-12)
+`app/obs/gate.py`, before any connection is taken, for `/api/v1/obs/*` and for `/api/v1/realtime/pusher/auth` with a token.
+Always on; there is no setting.
+
+- Each API process keeps the SHA-256 of every usable link in memory, never a token: about 12 MB at the limit of 100,000.
+  With more links than that, unknown tokens go to the database again and an error is logged.
+- **The list only refuses. PostgreSQL still checks every request that passes,** so a revoked link stops at once.
+- An unknown token waits for one query that all such requests share: at most one a second per process. It therefore
+  finds a link made a moment ago.
+
+| Answer | When | The player |
+|---|---|---|
+| 401 | no token, not 16 to 200 letters, digits, `_` or `-` (what the player accepts), or not found by a query that began after the request came | stops for good |
+| 429, `Retry-After: 5` | 20 wrong tokens from this address (then one every 10 s; IPv6 per /64), or 1,000 requests already waiting | tries again |
+| 429 | more than 10 requests a second (300 at once) with one usable link, whatever the address | tries again |
+| 503, `Retry-After: 5` | the links could not be read within 5 s | tries again |
+
+- A usable link never counts as a failure and is never refused because of its address or of other links. Only a link this process does not
+  know yet can get a 429 during an attack; its next try passes.
+- These limits count per API process. Two processes together: 600 at once and 20 a second for one link, 40 wrong tokens
+  per address (`docs/operations/request-limits.md`, "OBS links and wrong OBS tokens"). The limits per link in PostgreSQL
+  are shared by all processes and decide first for a normal source.
+- **A usable link never gets a 401 from the gate.** The 429s it can get, and when it recovers by itself:
+
+  | When | How long |
+  |---|---|
+  | more requests than its limits in PostgreSQL allow (as before) | the next minute; the player claims again after 30 s |
+  | a link this process does not know yet, behind an address that used up its wrong tokens | the list is read within about 2 s, so the next try passes |
+  | more than 1,000 requests waiting at once, at most for a moment after a restart | the same |
+
+  The next try: the player and the overlays read their session again after 30 s. An overlay's channel sign-in is tried
+  again after 5, 10, 30, then every 60 s. The player does not repeat a refused sign-in until Pusher's connection drops;
+  until then it claims every 30 s, so alerts play up to 30 s late. An overlay's settings are read again at its next
+  subscription; a refused picture leaves that alert with its text.
+- Refusals are the security event `obs_request_refused` with the reason, limited as in `app/security/refusals.py`, and
+  write no access line. The other refusals of these routes (`request_rejected`) are limited too.
+- Tests: `backend/tests/security/test_obs_gate.py`, `test_obs_gate_limits.py`, `test_obs_gate_db.py`. nginx has no limit for these paths yet.
 
 ## Player
 

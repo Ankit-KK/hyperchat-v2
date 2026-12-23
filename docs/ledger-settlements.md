@@ -181,6 +181,16 @@ creator, fee, start and reason. That holds while step-up enforcement is `draft` 
 - A donation keeps the fee in force at its checkout. Nothing already posted is recalculated.
 - L-FEE-2 (the owner's list of creators with a fee other than the default) is still required before activation.
 
+## The payable balance, read only (0111)
+`hyperchat_readonly` may run `ledger_payout_figures(creator, as_of)`, the one calculation of a creator's payable balance
+(0075), and the rounding rule it calls (`ledger_rule_tds`). So V2's own figure can be compared with V1's without a second
+copy of the calculation.
+
+- Both run with the caller's rights and cannot write. The role sees nothing that its own SELECT rights do not already
+  give it, and it gets no build, batch, approval or export function.
+- The figure is a calculation, not a decision to pay. It knows no V1 payout: a donation that V2 processed and V1 paid is
+  still in it. V2 pays nothing before the payout cutover gate (P-11) has passed.
+
 ## The creator fee now (0129)
 `GET /api/v1/admin/ledger/creators/{streamer_id}/fee` gives an administrator the fee in force and the changes after it,
 all read at one database time (`as_of`). Read-only, `no-store`, for a signed-in active administrator only: the
