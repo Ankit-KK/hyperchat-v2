@@ -2671,7 +2671,7 @@ def test_a_verified_receipt_rule_that_says_yes_is_body_drift(answer):
 
 def test_nothing_the_product_ships_knows_the_receipt_stand_in_or_changes_the_rule():
     """The stand-in is a test's. The application names the rule only where it is pinned and protected, and one migration
-    writes its text; the migration that brings the real verification edits this test."""
+    writes its text (0145 records its answer); the migration that brings the real verification edits this test."""
     root = Path(__file__).resolve().parents[3]
     texts = {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8", errors="replace")
              for top in ("backend/app", "database", "deploy") for p in (root / top).rglob("*")
@@ -2682,7 +2682,10 @@ def test_nothing_the_product_ships_knows_the_receipt_stand_in_or_changes_the_rul
         assert [p for p, t in texts.items() if word in t] == [], word
     named = {p for p, t in texts.items() if receipt_standin.FUNCTION in t}
     assert named == {"backend/app/payments/verify.py", "backend/app/backup/protected_objects.json",
-                     "database/migrations/versions/0122_ledger_fx_final_shares.py", "database/tests/test_migrations.py"}
+                     "database/migrations/versions/0122_ledger_fx_final_shares.py", "database/tests/test_migrations.py",
+                     "database/migrations/versions/0145_ledger_fx_hold_history.py"}
+    calls = texts["database/migrations/versions/0145_ledger_fx_hold_history.py"]
+    assert calls.count(receipt_standin.FUNCTION) == calls.count(f"'verified', public.{receipt_standin.FUNCTION}(c.id)") == 1
 
 @pytest.mark.parametrize("column, value, problem", [("provolatile", "s", "function_attr:provolatile"),
                                                     ("prosecdef", False, "security")])

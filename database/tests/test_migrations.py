@@ -6165,6 +6165,7 @@ def _ledger_state() -> tuple:
                        AND to_regprocedure('public.ledger_rule_tds(bigint, integer)') IS NOT NULL,
                    (SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'ledger%' AND NOT tgisinternal
                        AND tgname NOT LIKE '%\\_payout\\_fence'  -- 0097's L2 fence: counted by _export_state
+                       AND tgname <> 'ledger_entries_hold_note'  -- 0145's: counted by its own round trip
                        AND tgrelid::regclass::text IN ('ledger_entries', 'ledger_creator_rates')),
                    has_schema_privilege('hyperchat_ledger', 'public', 'USAGE'),
                    to_regprocedure('public.ledger_post_donation(uuid)') IS NOT NULL
