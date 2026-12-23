@@ -12,10 +12,12 @@ No money moves in either action, before or after. Both record what an administra
   outcome is bound too: reference and reason, or resolution and refund_id.
 * payment_refund_confirm(payment, reason, reference): 0076's checks without its administrator argument. The administrator
   is the grant's user, active in this transaction. The four-argument function is dropped.
-* Both read the administrator and the session of the grant again right before the write (owner 2026-12-23): active, admin
-  role, not revoked, neither idle nor absolute expiry reached, both rows locked, so a revocation at the same time waits
-  or is seen. stepup_consume asked the same earlier in the transaction. No exception for a session this transaction ends:
-  neither action ends one.
+* Both check the administrator and the approval's own session again directly before the write (owner 2026-12-23), after
+  every other lock: user row, then session row, FOR SHARE, then a new statement asks active, admin role, not revoked,
+  neither expiry reached by the clock. A revocation at the same time is waited for and seen, or waits itself. Only READ
+  COMMITTED gives that, so another isolation level is an error. After the check only time can pass: a session that
+  expires after it, inside the same transaction, does not stop the write. No exception for a session this transaction
+  ends: neither action ends one.
 * payment_capture_resolve(payment, resolution, refund_id): the resolution's own writer, hyperchat_app only. It writes the
   same append-only alert row as before, plus grant_id, and keeps the hourly limit (now a refusal of its own, since a
   refused call is rolled back whole).
@@ -93,21 +95,37 @@ _LOCKS = """PERFORM pg_advisory_xact_lock(hashtextextended('hyperchat:refund:' |
         ORDER BY alerted_at, alert_id LIMIT 1;"""
 
 
-def _administrator(action: str, outcome: str, anchor: str, refuse) -> str:
+# Both for a function that writes on a passkey approval (owner 2026-12-23): the first at its start, the second directly
+# before its first write, after every other lock and check. The session is the approval's own, never another one of the
+# same administrator. The two share locks conflict with every revocation, role change and deactivation, and the check is
+# a statement of its own, so it reads what was committed while they were waited for. clock_timestamp(): an expiry during
+# such a wait counts too.
+READ_COMMITTED = """IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
+            RAISE EXCEPTION 'an action approved with a passkey runs at READ COMMITTED only'
+                USING ERRCODE = 'invalid_transaction_state';
+        END IF;"""
+
+
+def same_session(refuse: str) -> str:
+    """Needs v_actor and v_session, the user and session of the claimed grant."""
+    return f"""PERFORM 1 FROM public.users u WHERE u.id = v_actor FOR SHARE;
+        PERFORM 1 FROM public.sessions live WHERE live.id = v_session FOR SHARE;
+        IF NOT EXISTS (SELECT 1 FROM public.users u JOIN public.sessions live ON live.user_id = u.id
+                       WHERE u.id = v_actor AND live.id = v_session AND u.role = 'admin' AND u.is_active
+                         AND live.revoked_at IS NULL AND live.idle_expires_at > pg_catalog.clock_timestamp()
+                         AND live.absolute_expires_at > pg_catalog.clock_timestamp()) THEN
+            {refuse}
+        END IF;"""
+
+
+def _approval(action: str, outcome: str, anchor: str) -> str:
     return f"""v_grant := public.stepup_authorize('{action}', 'payment:' || p_payment_id, jsonb_build_object(
             {_CASE},
             {outcome}), '{anchor}');
         IF v_grant IS NULL THEN  -- draft enforcement, no grant: never the legacy path here
-            {refuse("step_up_required")}
+            {_refuse_row("step_up_required")}
         END IF;
-        -- once more, right before the write: the session the passkey was given in may have ended since it was consumed
-        SELECT u.id INTO v_actor FROM public.stepup_grants s JOIN public.users u ON u.id = s.user_id
-        JOIN public.sessions live ON live.id = s.session_id AND live.user_id = u.id
-        WHERE s.id = v_grant AND u.role = 'admin' AND u.is_active AND live.revoked_at IS NULL
-          AND live.idle_expires_at > now() AND live.absolute_expires_at > now() FOR SHARE OF u, live;
-        IF NOT FOUND THEN
-            {refuse("not_authorized")}
-        END IF;"""
+        SELECT g.user_id, g.session_id INTO v_actor, v_session FROM public.stepup_grants g WHERE g.id = v_grant;"""
 
 
 def _refuse_row(result: str) -> str:
@@ -120,8 +138,9 @@ CONFIRM_SQL = f"""
     CREATE FUNCTION public.payment_refund_confirm(p_payment_id text, p_reason text, p_reference text)
     {_RETURNS.format("o_confirmation_id")}
     LANGUAGE plpgsql {SEC} AS $$
-    DECLARE q record; v_reason text := btrim(p_reason); v_grant uuid; v_actor uuid; v_id uuid; v_at timestamptz;
+    DECLARE q record; v_reason text := btrim(p_reason); v_grant uuid; v_actor uuid; v_session uuid; v_id uuid; v_at timestamptz;
     BEGIN
+        {READ_COMMITTED}
         IF COALESCE(char_length(v_reason), 0) NOT BETWEEN 1 AND 500 OR p_payment_id IS NULL
            OR NOT (p_payment_id ~ '{_M76.PAY_ID["razorpay"]}' OR p_payment_id ~ '{_M76.PAY_ID["stripe"]}') THEN
             {_refuse_row("bad_request")}
@@ -138,8 +157,9 @@ CONFIRM_SQL = f"""
                             AND p_reference ~ '{_M76.REFUND_REF["stripe"]}'), false) THEN
             {_refuse_row("bad_reference")}
         END IF;
-        {_administrator(CONFIRM_ACTION, "'reason', v_reason, 'reference', p_reference",
-                        "payment_refund_confirmations.insert", _refuse_row)}
+        {_approval(CONFIRM_ACTION, "'reason', v_reason, 'reference', p_reference",
+                   "payment_refund_confirmations.insert")}
+        {same_session(_refuse_row("not_authorized"))}
         INSERT INTO public.payment_refund_confirmations (alert_id, provider, payment_id, refund_reference, reason,
                                                          actor_user_id, grant_id)
         VALUES (q.alert_id, q.provider, p_payment_id, p_reference, v_reason, v_actor, v_grant)
@@ -152,8 +172,9 @@ RESOLVE_SQL = f"""
     CREATE FUNCTION public.payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text)
     {_RETURNS.format("o_resolution_id")}
     LANGUAGE plpgsql {SEC} AS $$
-    DECLARE q record; v_grant uuid; v_actor uuid; v_id uuid; v_at timestamptz;
+    DECLARE q record; v_grant uuid; v_actor uuid; v_session uuid; v_id uuid; v_at timestamptz;
     BEGIN
+        {READ_COMMITTED}
         IF COALESCE(p_payment_id !~ '{_M76.PAY_ID["razorpay"]}' OR p_resolution NOT IN {_M54._lit(RESOLUTIONS)}, true)
            OR (p_resolution = 'refunded') <> (p_refund_id IS NOT NULL)
            OR p_refund_id !~ '{_M76.REFUND_REF["razorpay"]}' THEN
@@ -165,14 +186,15 @@ RESOLVE_SQL = f"""
         ELSIF q.operator_confirmed_at IS NOT NULL THEN  -- its refund is confirmed: no second, possibly contrary record
             {_refuse_row("already_confirmed")}
         END IF;
-        {_administrator(RESOLVE_ACTION, "'refund_id', p_refund_id, 'resolution', p_resolution",
-                        "system_alerts.capture_resolved", _refuse_row)}
+        {_approval(RESOLVE_ACTION, "'refund_id', p_refund_id, 'resolution', p_resolution",
+                   "system_alerts.capture_resolved")}
         PERFORM pg_advisory_xact_lock(hashtextextended('hyperchat:alert-rate:{KIND}', 0));
         IF (SELECT count(*) FROM public.system_alerts a WHERE a.source = '{SOURCE}'
             AND a.created_at > now() - interval '1 hour' AND a.context ->> 'kind' = '{KIND}')
            >= {_M54.CAPTURE_RATE_PER_HOUR} THEN
             {_refuse_row("rate_limited")}
         END IF;
+        {same_session(_refuse_row("not_authorized"))}
         INSERT INTO public.system_alerts (source, severity, message, context)
         VALUES ('{SOURCE}', '{SEVERITY}', p_resolution, jsonb_strip_nulls(jsonb_build_object('kind', '{KIND}',
             'payment_id', p_payment_id, 'reason', p_resolution, 'actor_user_id', v_actor, 'refund_id', p_refund_id,

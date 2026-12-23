@@ -40478,10 +40478,10 @@
   }
  },
  "heads": {
-  "0134": "c7b5fa1b7fa6bd505e20bad3e5e7d2293e62241f8c33ddcd88575407a148d586"
+  "0134": "28de739e2fd5dc4fe901db062fb15beb52f8ca2c9e3c5243ceff181d684d5040"
  },
  "snapshots": {
-  "c7b5fa1b7fa6bd505e20bad3e5e7d2293e62241f8c33ddcd88575407a148d586": {
+  "28de739e2fd5dc4fe901db062fb15beb52f8ca2c9e3c5243ceff181d684d5040": {
    "column_acl": [
     [
      "donations",
@@ -43267,7 +43267,7 @@
     "payment_accounting_settle_failed": "f890f38f126c895a3ad371367797cdcd",
     "payment_accounting_state_guard": "cfe45cfb93b783eb743ab686f7a75e0a",
     "payment_attempt_mark_final": "98a0c1e5835e6405c02958ab5684e812",
-    "payment_capture_resolve": "e3f1fe581d7ffcbb85a7ad4adc1e764d",
+    "payment_capture_resolve": "1b6afdc8b80970b19658439caff43d27",
     "payment_evidence_fp": "b77b0165a8bb101cd87d8d1d68ea87dd",
     "payment_evidence_guard": "c3612b809be594eec6a03f210ca2aee2",
     "payment_launch_readiness": "3a82ba51710a7e3f946229ecaf405cb6",
@@ -43281,7 +43281,7 @@
     "payment_reconciler_record": "2627169aad48fd26c7841c19c3072f5c",
     "payment_recover_captured": "c0e60ef5751916406bacd8a85ca7af2c",
     "payment_recover_captured_stripe": "6c23230629dc7977ee627643a40851f4",
-    "payment_refund_confirm": "381453f1729e4b0780dccfff984293e1",
+    "payment_refund_confirm": "ce71e7fce00b9ad64cb4b62940f23e9d",
     "payment_reversal_monitor": "9d9e84d6585e248f7da05dd7f3bf9cdd",
     "payment_reversal_monitor_failed": "e529c363916b870356a36b5ff3b7fb1d",
     "payment_stripe_coverage": "57840401b6da46409aaa81b7f96f7da7",

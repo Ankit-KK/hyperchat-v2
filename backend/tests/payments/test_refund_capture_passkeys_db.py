@@ -3,7 +3,6 @@ approval of exactly that case, amount and outcome, through the real API, verifie
 
 import secrets
 import threading
-import time
 import uuid
 
 import psycopg
@@ -15,13 +14,13 @@ from tests.integration import (
     db,
     drop_synthetic_refund_confirmations,
     fixture_db,
-    make_user,
     new_browser,
     requires_db,
     signed_in,
     wipe_alerts,
 )
 from tests.payments.test_accounting_db import _evidence
+from tests.stepup.session_recheck import CASES, ENDED, Op
 from tests.stepup.test_mfa_api import ceremony, consumed, enroll
 from tests.stepup.test_stepup_enforcement_db import set_enforcement
 
@@ -401,141 +400,40 @@ def test_the_hourly_limit_of_resolutions_stays_and_returns_the_approval(app):
 
 DIRECT = {CONFIRM: "SELECT o_result FROM public.payment_refund_confirm(%s, 'refunded in the dashboard', 'rfnd_TEST134')",
           RESOLVE: "SELECT o_result FROM public.payment_capture_resolve(%s, 'refunded', 'rfnd_TEST134')"}
-DONE = {CONFIRM: "confirmed", RESOLVE: "resolved"}
-session_ends = pytest.mark.parametrize("ended", ["revoked_at = now()", "idle_expires_at = now() - interval '1 hour'",
-                                                 "absolute_expires_at = now() - interval '1 hour'"],
-                                       ids=["revoked", "idle", "absolute"])
 
 
-def _grant_row(grant: str) -> dict:
-    with fixture_db() as conn:
-        row = conn.execute("SELECT user_id::text, session_id::text, action, target, params_hash FROM public.stepup_grants "
-                           "WHERE id = %s", (grant,)).fetchone()
-    return dict(zip(("user", "session", "action", "target", "hash"), row, strict=True))
-
-
-def _consume(conn, grant: str, **other) -> str:
-    """What the API's role does itself, here by a direct call."""
-    g = {**_grant_row(grant), **other}
-    return conn.execute("SELECT public.stepup_consume(%s, %s, %s, %s, %s, %s)",
-                        (grant, g["user"], g["session"], g["action"], g["target"], g["hash"])).fetchone()[0]
-
-
-def _end(session: str, ended: str) -> None:
-    with fixture_db() as conn:
-        assert conn.execute(f"UPDATE public.sessions SET {ended} WHERE id = %s", (session,)).rowcount == 1
-
-
-def _wait_until_blocked(pid: int) -> None:
-    deadline = time.monotonic() + 20
-    with fixture_db() as conn:
-        while not conn.execute("SELECT cardinality(pg_blocking_pids(%s)) > 0", (pid,)).fetchone()[0]:
-            assert time.monotonic() < deadline, "never waited for the other connection"
-            time.sleep(0.05)
+def _op(app, action: str) -> Op:
+    admin, case = Admin(app), Case()
+    lock = f"'hyperchat:refund:{case.pid}'" if action == CONFIRM else f"'hyperchat:alert-rate:{KIND}'"
+    return Op(admin.grant(action, case), lambda conn: conn.execute(DIRECT[action], (case.pid,)).fetchone()[0],
+              lambda: sum(map(len, case.written())), "confirmed" if action == CONFIRM else "resolved",
+              "not_queued" if action == CONFIRM else "not_found",
+              lock=f"pg_advisory_xact_lock(hashtextextended({lock}, 0))")
 
 
 @both_actions
-@session_ends
-def test_an_approval_of_a_session_that_has_ended_is_refused(app, action, ended):
+@pytest.mark.parametrize("case", CASES)
+def test_the_session_of_the_approval_is_checked_again_right_before_the_write(app, action, case):
+    CASES[case](_op(app, action))
+
+
+@both_actions
+@pytest.mark.parametrize("ended", ENDED)
+def test_the_api_refuses_an_administrator_whose_session_has_ended(app, action, ended):
     admin, case = Admin(app), Case()
     grant = admin.grant(action, case)
-    _end(_grant_row(grant)["session"], ended)
+    with fixture_db() as conn:
+        conn.execute(f"UPDATE public.sessions SET {ENDED[ended]} WHERE user_id = %s", (admin.id,))
     assert admin.post(action, case, grant).status_code == 401
-    with db() as conn, conn.transaction():
-        assert _consume(conn, grant) == "session_invalid"
-        assert conn.execute(DIRECT[action], (case.pid,)).fetchone()[0] == "step_up_required"
     assert case.written() == ([], []) and not consumed(grant)
 
 
 @both_actions
-@session_ends
-def test_a_session_ended_by_another_connection_after_the_approval_was_consumed_is_refused(app, action, ended):
+def test_an_approval_consumed_earlier_is_refused_by_the_api(app, action):
     admin, case = Admin(app), Case()
     grant = admin.grant(action, case)
-    session = _grant_row(grant)["session"]
-    with db() as conn, conn.transaction():
-        assert _consume(conn, grant) == "ok"
-        _end(session, ended)  # committed on its own connection
-        assert conn.execute(DIRECT[action], (case.pid,)).fetchone()[0] == "not_authorized"
-        raise psycopg.Rollback
-    assert case.written() == ([], []) and not consumed(grant)
-
-
-@both_actions
-def test_a_revocation_in_progress_is_waited_for_and_wins(app, action):
-    admin, case, got = Admin(app), Case(), []
-    grant = admin.grant(action, case)
-    with fixture_db() as other, db() as conn, conn.transaction():
-        assert _consume(conn, grant) == "ok"
-        with other.transaction():
-            other.execute("UPDATE public.sessions SET revoked_at = now() WHERE id = %s", (_grant_row(grant)["session"],))
-            call = threading.Thread(target=lambda: got.append(conn.execute(DIRECT[action], (case.pid,)).fetchone()[0]))
-            call.start()
-            _wait_until_blocked(conn.info.backend_pid)
-        call.join(30)
-        assert got == ["not_authorized"]
-        raise psycopg.Rollback
-    assert case.written() == ([], []) and not consumed(grant)
-
-
-@both_actions
-def test_a_revocation_after_the_write_waits_for_it_and_the_record_stands(app, action):
-    admin, case, ended = Admin(app), Case(), []
-    grant = admin.grant(action, case)
-    session = _grant_row(grant)["session"]
-    with fixture_db() as other, db() as conn:
-        with conn.transaction():
-            assert _consume(conn, grant) == "ok"
-            assert conn.execute(DIRECT[action], (case.pid,)).fetchone()[0] == DONE[action]
-            call = threading.Thread(target=lambda: ended.append(other.execute(
-                "UPDATE public.sessions SET revoked_at = now() WHERE id = %s", (session,)).rowcount))
-            call.start()
-            _wait_until_blocked(other.info.backend_pid)
-        call.join(30)
-    assert ended == [1] and consumed(grant)
-    assert case.written() == (([(admin.id, grant)], []) if action == CONFIRM else ([], [(admin.id, grant)]))
-
-
-@both_actions
-def test_an_approval_is_not_used_under_another_identity_or_session(app, action):
-    admin, other, case = Admin(app), Admin(app, "other"), Case()
-    grant = admin.grant(action, case)
-    theirs = _grant_row(other.grant(action, case))
-    never_signed_in = make_user(f"q111-never-{secrets.token_hex(3)}{DOMAIN}", role="admin")
-    for wrong in ({"user": theirs["user"]}, {"session": theirs["session"]},
-                  {"user": theirs["user"], "session": theirs["session"]}, {"user": never_signed_in},
-                  {"user": str(uuid.uuid4())}, {"user": None}, {"session": None}):
-        with db() as conn, conn.transaction():
-            assert _consume(conn, grant, **wrong) == "mismatch", wrong
-            assert conn.execute(DIRECT[action], (case.pid,)).fetchone()[0] == "step_up_required", wrong
-    assert case.written() == ([], []) and not consumed(grant)
-
-
-@both_actions
-def test_a_used_approval_is_refused_when_it_is_used_again_directly(app, action):
-    admin, case = Admin(app), Case()
-    grant = admin.grant(action, case)
+    op = Op(grant, lambda conn: "", lambda: 0, "", "")
     with db() as conn:
-        with conn.transaction():
-            assert _consume(conn, grant) == "ok"
-            assert conn.execute(DIRECT[action], (case.pid,)).fetchone()[0] == DONE[action]
-            again = conn.execute(DIRECT[action], (case.pid,)).fetchone()[0]  # in the same transaction
-        with conn.transaction():
-            assert _consume(conn, grant) == "consumed"
-            later = conn.execute(DIRECT[action], (case.pid,)).fetchone()[0]
-    assert again == later == ("not_queued" if action == CONFIRM else "not_found")
-    assert sum(map(len, case.written())) == 1
-
-
-@both_actions
-def test_an_approval_consumed_earlier_records_nothing_in_a_later_transaction(app, action):
-    """The case is still open, so it is the used approval that is refused."""
-    admin, case = Admin(app), Case()
-    grant = admin.grant(action, case)
-    with db() as conn:
-        assert _consume(conn, grant) == "ok"  # committed alone
-        with conn.transaction():
-            assert _consume(conn, grant) == "consumed"
-            assert conn.execute(DIRECT[action], (case.pid,)).fetchone()[0] == "step_up_required"
+        assert op.consume(conn) == "ok"  # committed alone
     assert admin.post(action, case, grant).status_code == 403
     assert case.written() == ([], [])
