@@ -27,7 +27,8 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
 * Payouts (Q-135): ledger_payout_figures withholds the foreign donation whose shares are not final. The WHOLE account is
   held (creator-scope row fx_unreconciled of payout_blocks_in_force, which the batch close, approval, manifest, export and
   re-delivery all read) while a foreign donation cannot be trusted (ledger_fx_account_holds): its settlement evidence
-  disagrees with itself or with the record, comes twice, or is gone (ledger_fx_evidence_state), or its booked shares are not the
+  disagrees with itself or with the record, comes twice, is gone, or once contradicted itself and is not verified since
+  (ledger_fx_evidence_state), or its booked shares are not the
   approved rule on what is left. Both are read from the evidence and the ledger as they are at that moment, never from a
   marker some job must have written first; the evidence tables join 0097's payout fence. 0090's blanket exclusion of every
   creator with a foreign donation ends; the line reason fx_unreconciled now means that account hold. The shadow build
@@ -61,8 +62,17 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   the walker alerts it daily (evidence_withdrawn) and undoes nothing.
 * One donation in two settlements (owner 2026-12-23): refused, alerted and the account held, also when both state the same
   amount (refused_duplicate_evidence; 0098 counted such lines as one). It counts as soon as the provider confirms both
-  settlements, before any bank receipt. The same settlement read again is the same line and changes nothing. A settlement
-  the provider reports as failed no longer counts. Nothing here corrects or sets aside a line: that design is open.
+  settlements, before any bank receipt. The same settlement read again is the same line and changes nothing. Nothing here
+  corrects or sets aside a line: that design is open.
+* A contradiction ends with verified evidence only (owner 2026-12-24). A settlement the provider later reports as failed,
+  puts on hold or contradicts no longer counts, but the donation stays `unresolved` and the account held until exactly one
+  line is left, its bank receipt is verified and no bank receipt stands for the settlement that dropped out. No receipt
+  can be verified yet, so no such hold ends under this migration. It is read from the matches, which are never changed;
+  two settlements that never counted at the same time (one failed, then the next one came) are no contradiction. Matches
+  from before this migration count as they were classed then, so an account can be held from its installation on.
+* The critical alert of an evidence hold is written by ledger_settlement_rematch, which every import and every sync ends
+  with, in the same transaction, with the switch off too. The walkers repeat it daily while they run (`unresolved` is
+  repeated by the next change only). Not a second alert channel: the kind, the reasons and the once-a-day rule are 0098's.
 * ledger_settlement_receipt_verified(receipt) answers NO for every receipt, so after this migration alone no converted
   donation becomes final. No table, setting or grant changes that answer. The migration that brings what the owner requires
   of a verification (stored private evidence, its reference and fingerprint, a passkey approval bound to the facts, a
@@ -409,6 +419,36 @@ REMATCH_SQL = _once(REMATCH_SQL, "public.ledger_settlement_ready(s.provider, st.
                     "public.ledger_settlement_ready(s.provider, st.settled,\n"
                     "                    CASE WHEN k.rupee THEN COALESCE(st.on_hold, false) ELSE st.on_hold END, st.provider_status)\n"
                     "                AND (k.rupee OR s.id IN (SELECT ok.id FROM ok))) c")
+# Every import, every sync and the owner's own call end here, so a contradiction is reported when it is stored: no job, no
+# switch (owner 2026-12-24). The same reasons, and once a day, as settle and the walkers give them.
+# shortcut: matches have no index on donation_id; add one if a settlement with many final donations is stored slowly
+REMATCH_SQL = _once(REMATCH_SQL, "        RETURN v;\n", f"""\
+        INSERT INTO public.system_alerts (source, severity, message, context)
+        SELECT 'ledger', 'critical', a.message, jsonb_strip_nulls(jsonb_build_object(
+                   'kind', '{_SETTLE.ALERT_KIND}', 'donation_id', a.donation_id::text, 'record_id', a.record_id::text))
+        FROM (SELECT h.donation_id, f.id AS record_id, CASE public.ledger_fx_evidence_state(h.donation_id)
+                         WHEN 'conflict' THEN CASE WHEN f.id IS NULL THEN 'refused_evidence_conflict'
+                                                   ELSE 'refused_conflict' END
+                         WHEN 'duplicate' THEN 'refused_duplicate_evidence'
+                         WHEN 'unresolved' THEN 'refused_unresolved_evidence'
+                         WHEN 'withdrawn' THEN 'evidence_withdrawn' END AS message
+              FROM (SELECT o.donation_id FROM public.ledger_settlement_matches o
+                    WHERE o.donation_id IN (
+                        SELECT m.donation_id FROM public.ledger_settlement_matches m
+                        JOIN public.ledger_settlement_lines l ON l.id = m.line_id
+                        JOIN public.ledger_entries g ON g.id = m.ledger_entry_id AND {CONVERTED.format('g')}
+                        WHERE p_batch IS NULL AND p_settlements IS NULL OR l.batch_id = p_batch
+                              OR l.settlement_id = ANY(p_settlements))
+                    GROUP BY o.donation_id
+                    HAVING count(DISTINCT o.line_id) > 1 OR EXISTS (  -- one line and no record: nothing to contradict
+                        SELECT 1 FROM public.ledger_fx_settlements r WHERE r.donation_id = o.donation_id)) h
+              LEFT JOIN public.ledger_fx_settlements f ON f.donation_id = h.donation_id) a
+        WHERE a.message IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM public.system_alerts x WHERE x.context ->> 'kind' = '{_SETTLE.ALERT_KIND}'
+            AND x.context ->> 'donation_id' = a.donation_id::text AND x.message = a.message
+            AND x.created_at > now() - interval '1 day');
+        RETURN v;
+""")
 # The three administrator reads replaced here (owner 2026-12-23): p_actor is an active administrator with a session that is
 # live now, not when the transaction, the statement or the cursor began; only READ COMMITTED sees one ended since then.
 _ACTIVE_ADMIN = "SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active"
@@ -506,24 +546,40 @@ EVIDENCE_SQL = """
     CREATE FUNCTION public.ledger_fx_evidence_state(p_donation uuid) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
         -- counted before any bank receipt is asked for: the provider alone can already contradict or repeat itself
+        WITH m AS (  -- every match of a line that was ever this donation's; it holds until the line's next one
+            SELECT t.id, t.line_id, sl.settlement_id, sl.gross_minor,
+                   lead(t.id) OVER (PARTITION BY t.line_id ORDER BY t.id) AS next_id,
+                   COALESCE(t.donation_id = p_donation AND t.class IN ('exact', 'fx_difference') AND sl.kind = 'payment'
+                            AND sl.currency = 'INR' AND t.ledger_entry_id = (
+                                SELECT l.id FROM public.ledger_entries l WHERE l.donation_id = p_donation
+                                AND l.entry_kind = 'gross_recognized'), false) AS counts
+            FROM public.ledger_settlement_matches t JOIN public.ledger_settlement_lines sl ON sl.id = t.line_id
+            WHERE t.line_id IN (SELECT o.line_id FROM public.ledger_settlement_matches o
+                                WHERE o.donation_id = p_donation)),
+        e AS (SELECT count(*) AS n_lines, count(DISTINCT m.gross_minor) AS n_values, min(m.gross_minor) AS gross,
+                     count(*) FILTER (WHERE public.ledger_fx_line_usable(m.line_id)) AS usable
+              FROM m WHERE m.counts AND m.next_id IS NULL),
+        c AS (SELECT
+                  -- two lines counted at the same time once. One that dropped out before the other came is no contradiction
+                  EXISTS (SELECT 1 FROM m x JOIN m y ON y.line_id <> x.line_id AND y.id > x.id
+                                                    AND (x.next_id IS NULL OR y.id < x.next_id)
+                          WHERE x.counts AND y.counts) AS contradicted,
+                  -- the bank's credit stands for a settlement that dropped out: it still speaks against the one left
+                  EXISTS (SELECT 1 FROM m JOIN public.ledger_settlements s ON s.id = m.settlement_id
+                          JOIN public.ledger_settlement_receipts b ON b.provider = s.provider
+                               AND b.settlement_ref = s.provider_ref AND b.stage = 'bank_credit' AND b.amount_minor > 0
+                          WHERE m.counts
+                            AND NOT EXISTS (SELECT 1 FROM public.ledger_settlement_receipts w WHERE w.supersedes_id = b.id)
+                            AND NOT EXISTS (SELECT 1 FROM m n WHERE n.settlement_id = m.settlement_id
+                                            AND n.counts AND n.next_id IS NULL)) AS banked)
         SELECT CASE WHEN e.n_values > 1 OR e.gross <> f.settled_inr_paise THEN 'conflict'
                     WHEN e.n_lines > 1 THEN 'duplicate'  -- the same amount in two settlements (owner 2026-12-23)
-                    WHEN e.usable = 1 THEN 'agrees'
+                    WHEN e.usable = 1 AND NOT (c.contradicted AND c.banked) THEN 'agrees'
                     WHEN f.id IS NOT NULL THEN 'withdrawn'
+                    -- owner 2026-12-24: a contradiction ends with verified evidence, never because a line stopped counting
+                    WHEN c.contradicted THEN 'unresolved'
                     ELSE 'none' END
-        FROM (SELECT count(*) AS n_lines, count(DISTINCT x.gross_minor) AS n_values, min(x.gross_minor) AS gross,
-                     count(*) FILTER (WHERE public.ledger_fx_line_usable(x.line_id)) AS usable FROM (
-                  SELECT DISTINCT ON (m.line_id) m.line_id, m.donation_id, m.class, m.ledger_entry_id, sl.gross_minor,
-                         sl.currency, sl.kind
-                  FROM public.ledger_settlement_matches m JOIN public.ledger_settlement_lines sl ON sl.id = m.line_id
-                  WHERE m.line_id IN (SELECT o.line_id FROM public.ledger_settlement_matches o
-                                      WHERE o.donation_id = p_donation)
-                  ORDER BY m.line_id, m.id DESC) x
-              WHERE x.donation_id = p_donation AND x.kind = 'payment' AND x.currency = 'INR'
-                AND x.class IN ('exact', 'fx_difference')
-                AND x.ledger_entry_id = (SELECT l.id FROM public.ledger_entries l WHERE l.donation_id = p_donation
-                                         AND l.entry_kind = 'gross_recognized')) e
-        LEFT JOIN public.ledger_fx_settlements f ON f.donation_id = p_donation
+        FROM e CROSS JOIN c LEFT JOIN public.ledger_fx_settlements f ON f.donation_id = p_donation
     $$
 """
 
@@ -567,6 +623,9 @@ RATE_SQL = _once(RATE_SQL, "            RETURN 'refused_evidence_conflict';\n   
         ELSIF v_n > 1 THEN
 {_alert('refused_duplicate_evidence', 12)}\
             RETURN 'refused_duplicate_evidence';
+        ELSIF public.ledger_fx_evidence_state(p_donation) = 'unresolved' THEN
+{_alert('refused_unresolved_evidence', 12)}\
+            RETURN 'refused_unresolved_evidence';
         ELSIF v_usable = 0 THEN
             RETURN 'awaiting_evidence';
         END IF;
@@ -596,6 +655,7 @@ f.settled_inr_paise AS recorded,
 """)
 RATES_SQL = _once(RATES_SQL, "WHERE c.record_id IS NULL AND c.n_values = 1 ORDER BY",
                   "WHERE c.record_id IS NULL AND c.n_lines = 1 AND c.usable = 1 AND c.outside IS NOT TRUE\n"
+                  "               AND public.ledger_fx_evidence_state(c.donation_id) = 'agrees'\n"
                   "             ORDER BY")
 RATES_SQL = _once(RATES_SQL, "(c.n_values > 1 OR (c.record_id",
                   "(c.n_lines > 1 OR (c.record_id IS NULL AND c.outside) OR (c.record_id")
@@ -629,10 +689,11 @@ HOLDS_SQL = f"""
                          - div(COALESCE(f.final_gross_inr_paise, d.booked)::numeric * d.reversed, d.minor))::bigint AS rest
             FROM d LEFT JOIN {SHARES} f ON f.donation_id = d.donation_id)
         SELECT x.donation_id, x.since,
-               CASE WHEN o.evidence IN ('conflict', 'duplicate', 'withdrawn') THEN 'settlement evidence ' || o.evidence
+               CASE WHEN o.evidence IN ('conflict', 'duplicate', 'withdrawn', 'unresolved')
+                         THEN 'settlement evidence ' || o.evidence
                     ELSE 'the booked shares are not the approved split of what is left' END
         FROM x CROSS JOIN LATERAL (SELECT public.ledger_fx_evidence_state(x.donation_id) AS evidence) o
-        WHERE o.evidence IN ('conflict', 'duplicate', 'withdrawn')
+        WHERE o.evidence IN ('conflict', 'duplicate', 'withdrawn', 'unresolved')
            OR (x.g = x.rest AND x.c = public.ledger_rule_creator(x.rest, x.fee_bp, x.tds_bp)
                AND x.t = public.ledger_rule_tds(x.rest, x.tds_bp) AND x.p = x.g - x.c - x.t
                AND x.k BETWEEN 0 AND x.p) IS NOT TRUE  -- unknown (no recognition) is not trusted either

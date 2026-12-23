@@ -103,6 +103,14 @@ def _alerts(did: str) -> list[str]:
                                            "ORDER BY id", (did,))]
 
 
+def _a_day_later(did: str) -> None:
+    """As if a day had passed since this donation's alert: 0122 writes it when the evidence is stored, so the walker, which
+    skips a donation alerted in the last day, has nothing left to say on the same day."""
+    with fixture_db() as conn:
+        conn.execute("DELETE FROM public.system_alerts WHERE context ->> 'kind' = 'fx_settlement_conflict' "
+                     "AND context ->> 'donation_id' = %s", (did,))
+
+
 def _figures(sid: str) -> tuple:
     with fixture_db() as conn:
         return conn.execute("SELECT * FROM public.ledger_payout_figures(%s, now() + interval '1 minute')",
@@ -401,12 +409,16 @@ def test_the_walker_is_not_starved_by_donations_that_cannot_settle(importer):  #
     _settled_line(importer, pp, 891500)
     _rematch(pending, "pending")
     _settled_line(importer, po, 891500)
+    assert _alerts(stuck) == ["refused_evidence_conflict"]  # already, by the import itself
+    _a_day_later(stuck)
     assert _walk(1) == {"settled": 1, "refused_evidence_conflict": 1}
     assert _record(ok) is not None and _record(stuck) is None and _record(pending) is None
     assert _alerts(stuck) == ["refused_evidence_conflict"] and _alerts(pending) == []
     assert _walk(1) == {}  # nothing left to settle; the alerted conflict waits for its next day
     for _ in range(2):
         _settled_line(importer, pt, 891500)
+    assert _alerts(twice) == ["refused_duplicate_evidence"]
+    _a_day_later(twice)
     assert _walk(1) == {"refused_duplicate_evidence": 1} and _walk(1) == {}  # reported once a day as well
     assert _alerts(twice) == ["refused_duplicate_evidence"]
     assert sorted(_unsettled(sid)) == sorted([stuck, pending, twice])
@@ -436,6 +448,8 @@ def test_drift_after_settlement_is_alerted_by_the_walker_and_never_overwrites(im
     assert _walk(1000).get("settled", 0) >= 1
     before, entries = _record(did), _fx_entries(did)
     _settled_line(importer, pid, 891000)  # a later settlement file settles the same payment at a different gross
+    assert _alerts(did) == ["refused_conflict"]  # already, by the import itself
+    _a_day_later(did)
     assert _walk(1000).get("refused_conflict") == 1
     assert _alerts(did) == ["refused_conflict"] and _record(did) == before and _fx_entries(did) == entries
     assert "refused_conflict" not in _walk(1000) and _alerts(did) == ["refused_conflict"]  # once per day

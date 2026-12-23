@@ -85,6 +85,21 @@ def test_a_donation_in_two_settlements_holds_the_account_before_any_receipt_is_v
     assert _alerts(did) == [answer]
 
 
+def test_under_0122_alone_a_hold_that_began_does_not_end():
+    """No receipt can be verified yet, so nothing the provider reports and no recorded receipt ends it."""
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    again = [_row(_ref("setl_TEST"), pid)]
+    _synced([_row(ref, pid)])
+    _synced(again, receipt=False)
+    _synced(again, status="failed", receipt=False)
+    for _ in range(2):
+        assert _blocks(sid) == [("creator", did, "fx_unreconciled", "settlement evidence unresolved")]
+        _unsettled(sid, did, before, "refused_unresolved_evidence")
+        _walk()
+    assert _alerts(did) == ["refused_duplicate_evidence", "refused_unresolved_evidence"]
+
+
 def test_the_bank_credit_in_two_parts_of_which_one_is_verified(test_only_receipts_count_as_verified):  # noqa: F811
     """The figures of the owner's rule 6: a net of 8,599.41 INR arrives as 5,000.00 and 3,599.41."""
     sid, did, pid, ref = _donation()

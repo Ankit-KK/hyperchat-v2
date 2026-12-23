@@ -770,8 +770,12 @@ Shadow only: nothing here pays or settles (P-8).
     (`payout_blocks_in_force`, creator scope, reason `fx_unreconciled`) while a foreign donation's settlement evidence
     disagrees, comes from two settlements, or was withdrawn, or its booked shares are not the approved split of what is left. That is read live at the
     batch close, approval, manifest, export and re-delivery, and it ends only when evidence, record and shares agree
-    again. It ends no other hold. It is calculated at each read: its start and end are not recorded. No function corrects a
-    settlement line or sets one aside; that design is open. Disputes, pending refunds, holds and reserves act as before.
+    again. **A contradiction ends with verified evidence only (owner 2026-12-24):** a settlement that later fails, goes on
+    hold or stops counting in any other way leaves the donation `unresolved` and the account held, until exactly one line
+    is left, its bank receipt is verified and no bank receipt stands for the settlement that dropped out. No receipt can
+    be verified yet, so no such hold ends under 0122. The alert is written when the evidence is stored and needs no switch.
+    It ends no other hold. It is calculated at each read. What is required before any payout is in
+    `docs/payout-execution-gate.md`. Disputes, pending refunds, holds and reserves act as before.
   - *INR donations through Stripe (owner Q-115):* Stripe pays them out converted, so they follow the rules above like a
     foreign donation: withheld, listed by `ledger_fx_unsettled`, and `awaiting_settlement_record` from
     `ledger_fx_settle`. No Stripe settlement evidence can be recorded yet, so no Stripe donation can become final before the

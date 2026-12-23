@@ -39012,10 +39012,10 @@
   }
  },
  "heads": {
-  "0122": "09823de36f74e2befd38f7028ca87da1ad9140ff59aa61ef6fa3d36e7a9a9c0d"
+  "0122": "1efa69600b4d18bdb184cafdc7fac3dbf4098fed4e0c6c5ce87529a6cc96afad"
  },
  "snapshots": {
-  "09823de36f74e2befd38f7028ca87da1ad9140ff59aa61ef6fa3d36e7a9a9c0d": {
+  "1efa69600b4d18bdb184cafdc7fac3dbf4098fed4e0c6c5ce87529a6cc96afad": {
    "column_acl": [
     [
      "donations",
@@ -41684,13 +41684,13 @@
     "ledger_creator_rate_set": "4d0503bef56c52b49c6e4bfa7c0ad03a",
     "ledger_creator_rates_guard": "68e43dcb41c021cd96135e58a13d28b6",
     "ledger_entries_append_only": "505d4775cc4212b3465dada2ac70fd95",
-    "ledger_fx_account_holds": "814cfb66ad9d18cae7c2789e0972a1ed",
-    "ledger_fx_evidence_state": "2623c01bd5d6c5ea197104659d450133",
+    "ledger_fx_account_holds": "24bc3f5b2eb69c7308a8b2e63c0142a3",
+    "ledger_fx_evidence_state": "cd53055a0702d5078c451503d0d4517a",
     "ledger_fx_line_usable": "0385e6a24170ee53d4ffe95a873f2050",
     "ledger_fx_rate_state": "b186784c714dfa14943bdcd6511e7f09",
     "ledger_fx_refund_settle": "b4d380f4888326e5d830e8c5e4fdcb04",
-    "ledger_fx_settle": "6f26e4dbd72d0079d7fd3b6141151e44",
-    "ledger_fx_settle_pending": "352d6619ae9f849ba89c6990952fa051",
+    "ledger_fx_settle": "680d94874e62ac9edb233afb78f81a28",
+    "ledger_fx_settle_pending": "781cfacfde515fce2cb59cbee20af41b",
     "ledger_fx_settlement_usable": "92143019edba8ed160593f451320eb78",
     "ledger_fx_shares_pending_gated": "de0ad97622fb9ae39d739bdbd27a4aab",
     "ledger_fx_shares_settle": "7e659a02b6c1395892da0583066216be",
@@ -41738,7 +41738,7 @@
     "ledger_settlement_reconcile": "8a778a05d65b1155974a351f9c9a7db3",
     "ledger_settlement_reconciliations_list": "ed01b08c698d75e561be8e75941c1bee",
     "ledger_settlement_record": "90bc8ab452def5d3135b7df7c83a6948",
-    "ledger_settlement_rematch": "d588996d5729193c86cf711f020105e5",
+    "ledger_settlement_rematch": "1d37bb3ae7a8ffaebc6f91d394c8d11f",
     "ledger_settlement_row_ok": "91861d802cc5f77204389319652a8185",
     "ledger_settlement_status": "05ae9a5d9d3c589064d6284e423f38f7",
     "ledger_settlement_sync_alert": "3da56a7c862c82de4b0204fd4b236bfb",

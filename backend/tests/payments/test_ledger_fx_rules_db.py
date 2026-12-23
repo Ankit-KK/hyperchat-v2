@@ -2,19 +2,22 @@
 8,907.40 INR. The other cases are in test_ledger_fx_evidence_db (rules 2, 3, 8), test_ledger_fx_receipt_verified_db (6)
 and test_ledger_fx_shares_db (9 to 11). The limits are test values: the owner has recorded none."""
 
+import secrets
+
 import psycopg
 import pytest
 
 from tests.integration import fixture_db, requires_db
 from tests.payments.receipt_standin import test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
 from tests.payments.test_accounting_db import _paid
-from tests.payments.test_ledger_db import ROLES, _check, _post, _refund, as_role
+from tests.payments.test_ledger_db import ROLES, _check, _creator, _post, _refund, as_role
 from tests.payments.test_ledger_fx_evidence_db import (INR, WHEN, _donation, _refund_of_half, _refund_settlement, _row,
-                                                       _settled, _unsettled)
+                                                       _settled, _unsettled, _walk)
 from tests.payments.test_ledger_fx_settlement_db import _alerts, _clean_fx, _record  # noqa: F401 (autouse fixture)
 from tests.payments.test_ledger_fx_shares_db import (SWITCH, _blocks, _clean_shares, _final, _marker, _net,  # noqa: F401
                                                      _payable, _refund_rows, _refunded, _shares)
-from tests.payments.test_ledger_settlement_db import _clean, _line, _receipt_call, _recon, _ref, _synced  # noqa: F401
+from tests.payments.test_ledger_settlement_db import (_clean, _line, _receipt_call, _recon, _ref, _synced,  # noqa: F401
+                                                      importer)
 from tests.payments.test_payout_batches_db import gate_open  # noqa: F401 (autouse fixture)
 from tests.payments.test_payout_fence_db import _dispute
 
@@ -135,8 +138,9 @@ def test_rule_9_a_refund_reverses_the_creators_share_while_its_cost_is_unknown(m
 @pytest.mark.parametrize("final", [False, True], ids=["not_final", "final"])
 @pytest.mark.parametrize("second, held", [(INR, "duplicate"), (INR + 1, "conflict")], ids=["same_amount", "one_paisa_more"])
 def test_rules_10_and_11_the_hold_ends_when_one_settlement_never_arrived_and_only_that_hold(second, held, final):
-    """A second settlement of the donation holds the account. The provider then reports that one as failed: the evidence is
-    one line again and the hold ends by itself. A dispute of another donation stays in force throughout."""
+    """A second settlement of the donation holds the account. The provider then reports that one as failed, and the bank
+    never credited it: the one line left has its verified receipt, so the evidence is reconciled and the hold ends by
+    itself. A dispute of another donation stays in force throughout."""
     sid, did, pid, ref = _donation()
     _synced([_row(ref, pid)])
     if final:
@@ -147,7 +151,7 @@ def test_rules_10_and_11_the_hold_ends_when_one_settlement_never_arrived_and_onl
     unrelated = _blocks(sid)
     assert "chargeback_open" in {b[2] for b in unrelated} and "fx_unreconciled" not in {b[2] for b in unrelated}
     again = [_row(_ref("setl_TEST"), pid, second)]
-    _synced(again)
+    _synced(again, receipt=False)
     hold = ("creator", did, "fx_unreconciled", f"settlement evidence {held}")
     assert sorted(_blocks(sid)) == sorted([*unrelated, hold])
     marker, net = _marker(did), _net(did)
@@ -155,6 +159,124 @@ def test_rules_10_and_11_the_hold_ends_when_one_settlement_never_arrived_and_onl
     _synced(again, status="failed", receipt=False)
     assert _blocks(sid) == unrelated
     assert _final(did) == ("already_final" if final else "final") and _net(did) == _shares(INR)
+
+
+def _rematch_all() -> None:
+    with fixture_db() as conn:
+        conn.execute("SELECT public.ledger_settlement_rematch(NULL, NULL)")
+
+
+def _unresolved(did: str) -> tuple:
+    return "creator", did, "fx_unreconciled", "settlement evidence unresolved"
+
+
+@pytest.mark.parametrize("drop", ["failed", "both_failed", "on_hold", "total", "file_line"])
+@pytest.mark.parametrize("second, answer", [(INR, "refused_duplicate_evidence"), (INR + 1, "refused_evidence_conflict")],
+                         ids=["same_amount", "one_paisa_more"])
+def test_rule_10_a_hold_never_ends_because_a_settlement_stopped_counting(importer, second, answer, drop):  # noqa: F811
+    """Owner 2026-12-24: a later provider status "must not, by itself, release an existing settlement-evidence hold".
+    Nor does anything else that takes a line out of the evidence. Placement and every change are alerted with the
+    final-shares switch off; another hold stays as it is; only a verified receipt of the one line left ends this one."""
+    sid, did, pid, ref = _donation()
+    disputed, other = _paid(sid, 50)
+    with fixture_db() as conn:
+        _dispute(conn, disputed, other)
+    unrelated, before = _blocks(sid), _net(did)
+    second_ref = _ref("setl_TEST")
+    first, again = [_row(ref, pid)], [_row(second_ref, pid, second)]
+    _synced(first, receipt=False)
+    assert _blocks(sid) == unrelated and _alerts(did) == []
+    _synced(again, receipt=False)
+    assert len(_blocks(sid)) == len(unrelated) + 1 and _alerts(did) == [answer]
+
+    if drop == "on_hold":
+        _synced([{**again[0], "on_hold": True}], receipt=False)
+    elif drop == "total":
+        _synced(again, reported=1, receipt=False)
+    elif drop == "file_line":
+        importer([_row(second_ref, "pay_TESTledg" + secrets.token_hex(5), 100000), again[0]])
+    else:
+        _synced(again, status="failed", receipt=False)
+        if drop == "both_failed":
+            _synced(first, status="failed", receipt=False)
+    _rematch_all()
+    held = sorted([*unrelated, _unresolved(did)])
+    assert sorted(_blocks(sid)) == held
+    assert _alerts(did) == [answer, "refused_unresolved_evidence"]  # the switch is still off
+
+    _unsettled(sid, did, before, "awaiting_evidence" if drop == "both_failed" else "refused_unresolved_evidence")
+    _walk(), _walk(), _rematch_all()
+    _synced(first, receipt=False)  # the provider reports the first one again, as sent
+    assert sorted(_blocks(sid)) == held and _record(did) is None and _net(did) == before
+    assert _alerts(did) == [answer, "refused_unresolved_evidence"]
+
+    assert _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=NET)["result"] == "recorded"
+    assert _blocks(sid) == unrelated and _final(did) == "final" and _net(did) == _shares(INR)
+
+
+@pytest.mark.parametrize("final", [False, True], ids=["not_final", "final"])
+def test_rule_10_a_bank_credit_for_the_settlement_that_dropped_out_keeps_the_hold(final):
+    """The provider says that settlement failed, the bank says its money came: contradictory evidence, not a reconciled one."""
+    sid, did, pid, ref = _donation()
+    _synced([_row(ref, pid)])
+    if final:
+        assert _final(did) == "final"
+    second_ref = _ref("setl_TEST")
+    again = [_row(second_ref, pid)]
+    _synced(again)
+    _synced(again, status="failed", receipt=False)
+    marker, net = _marker(did), _net(did)
+    state, answer = ("withdrawn", "evidence_withdrawn") if final else ("unresolved", "refused_unresolved_evidence")
+    for _ in range(2):
+        assert _blocks(sid) == [("creator", did, "fx_unreconciled", f"settlement evidence {state}")]
+        assert _final(did) == answer and (_marker(did), _net(did)) == (marker, net)
+        _walk()
+    assert _alerts(did) == ["refused_duplicate_evidence", answer]
+    with fixture_db() as conn:
+        receipt, = conn.execute("SELECT id FROM public.ledger_settlement_receipts WHERE settlement_ref = %s",
+                                (second_ref,)).fetchone()
+    # 0094's own correction of a receipt that was entered wrongly: nothing speaks for the failed settlement any more
+    assert _receipt_call(settlement_ref=second_ref, reference=_ref("BANK"), amount=0,
+                         supersedes=receipt)["result"] == "recorded"
+    assert _blocks(sid) == [] and _final(did) == ("already_final" if final else "final")
+
+
+def test_rule_10_a_settlement_that_failed_before_the_next_one_came_is_no_contradiction():
+    sid, did, pid, ref = _donation()
+    failed = [_row(ref, pid)]
+    _synced(failed, receipt=False)
+    _synced(failed, status="failed", receipt=False)
+    _synced([_row(_ref("setl_TEST"), pid, INR + 1)], receipt=False)
+    _rematch_all()
+    assert _blocks(sid) == [] and _alerts(did) == [] and _final(did) == "awaiting_evidence"
+
+
+def test_rule_10_a_contradiction_stored_before_0122_holds_from_its_installation_on():
+    """0094 classed a line without asking whether the provider confirmed its settlement. 0122's upgrade ends with this
+    rematch: the lines stop counting, the contradiction stays and is reported."""
+    sid, did, pid, ref = _donation()
+    for r in (ref, _ref("setl_TEST")):
+        _synced([_row(r, pid)], status="created", receipt=False)
+    assert _blocks(sid) == [] and _alerts(did) == []
+    with fixture_db() as conn:
+        assert conn.execute(
+            "INSERT INTO public.ledger_settlement_matches (line_id, class, donation_id, ledger_entry_id, "
+            "expected_inr_paise, settled_inr_paise, diff_paise) SELECT DISTINCT line_id, 'exact', donation_id, "
+            "ledger_entry_id, %s::bigint, %s::bigint, 0 FROM public.ledger_settlement_matches WHERE donation_id = %s",
+            (INR, INR, did)).rowcount == 2
+    _rematch_all()
+    assert _blocks(sid) == [_unresolved(did)] and _alerts(did) == ["refused_unresolved_evidence"]
+
+
+def test_rule_11_leaves_a_rupee_donation_through_razorpay_unchanged():
+    """Unchanged (owner 2026-12-23: "Preserve [...] all existing Razorpay INR behaviour")."""
+    sid = _creator()
+    did, pid = _paid(sid)
+    assert _post(did) == "recognized"
+    for gross in (10000, 10000, 10001):
+        _synced([_row(_ref("setl_TEST"), pid, gross)], receipt=False)
+    _rematch_all()
+    assert _blocks(sid) == [] and _alerts(did) == []
 
 
 def test_rule_11_the_same_settlement_read_again_is_not_a_second_one():
