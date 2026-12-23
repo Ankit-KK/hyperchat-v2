@@ -5,6 +5,7 @@ import { Button } from "@hyperchat/ui";
 import { useCallback, useRef, useState } from "react";
 import { major, type Ctx } from "../lib/admin";
 import { adminApi } from "../lib/api";
+import { VERIFICATION_FIELDS } from "../lib/funds";
 import { withStepUp, type Expected } from "../lib/stepup";
 
 /**
@@ -132,8 +133,14 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Record again that the invoice ${who} was paid by ${s("method")} (reference ${s("reference")}), correcting the voided record. The voided record stays; this changes the record only and moves no money.`;
     case "agency.verification.record":
       return s("action") === "revoke"
-        ? `Revoke the verification of ${who}: approving and paying its invoices stops at once.`
-        : `Record that the identity and payment details of ${who} are verified (masked details only). It lets its invoices be approved and, once agency payments are switched on, paid. It pays nothing.`;
+        ? `Revoke the verification of ${who}: approving and paying its invoices stops at once. Reason: ${s("reason")}. The approval covers exactly this verification (${s("verification_id")}), this reason and the evidence recorded with it (fingerprint ${s("evidence_sha256").slice(0, 12)}…).`
+        : `Record that ${who} is verified in ${s("country_code")} with these identity and payment details: ${VERIFICATION_FIELDS.filter(
+            ([key]) => p[key] != null,
+          )
+            .map(([key, label]) => `${label}: ${s(key)}`)
+            .join(
+              "; ",
+            )}.${p.reason == null ? "" : ` Reason: ${s("reason")}.`} The approval covers exactly these details and the evidence you entered (fingerprint ${s("evidence_sha256").slice(0, 12)}…): change anything and it must be approved again. It lets its invoices be approved and, once agency payments are switched on, paid. It pays nothing.`;
     case "agency.affiliation.activate":
       return `Activate the partnership ${who}: it becomes effective from now. No commission is earned for anything before now and no money moves. It is refused while the identity check against existing creators is unavailable or finds a match.`;
     case "payments.refund.confirm":

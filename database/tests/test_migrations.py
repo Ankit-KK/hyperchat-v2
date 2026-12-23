@@ -9115,6 +9115,39 @@ def test_obs_links_round_trip_keeps_existing_links_and_refuses_while_a_reveal_is
     assert _version() == HEAD
 
 
+# ── SR-C1-1: the payee verification's passkey covers exactly what is recorded (migration 9024) ──
+PAYEE_BINDING = "9024"
+
+
+def _verification_function() -> tuple:
+    with _owner() as conn:
+        return conn.execute("SELECT p.prosrc, p.proowner::regrole::text, p.proacl::text, p.proconfig, p.prosecdef, "
+                            "p.provolatile, pg_get_function_result(p.oid) FROM pg_proc p WHERE p.oid = "
+                            "'public.agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)'::regprocedure"
+                            ).fetchone()
+
+
+def test_9024_changes_one_body_and_nothing_else_and_its_downgrade_restores_0104s(monkeypatch):
+    """Same owner, rights, settings and result; both approvals are refused without a grant; the round trip gives the
+    same text again. (What it refuses: backend/tests/agency/test_payee_approval_binding_db.py.) Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(PAYEE_BINDING).down_revision
+    try:
+        command.downgrade(cfg, base)
+        before = _verification_function()
+        assert "step_up_required" not in before[0]
+        command.upgrade(cfg, PAYEE_BINDING)
+        after = _verification_function()
+        assert after[1:] == before[1:] and after[0].count("step_up_required") == 2
+        assert "PERFORM public.stepup_authorize" not in after[0]  # its answer is never discarded
+        command.downgrade(cfg, base)
+        assert _verification_function() == before
+    finally:
+        command.upgrade(cfg, "head")
+
+
 # ── 9025: audit records only as the API's own transaction made them ──
 RECORDS_9025 = "9025"
 EVENT_COLUMNS_9025 = {"signup_id", "action", "actor_user_id", "note", "streamer_id", "invite_id"}
