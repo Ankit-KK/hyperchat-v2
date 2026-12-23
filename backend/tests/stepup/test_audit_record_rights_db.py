@@ -284,12 +284,12 @@ def test_the_trusted_writers_are_exactly_the_documented_ones():
             "SELECT p.proname, p.prosecdef, pg_get_userbyid(p.proowner), p.proconfig FROM pg_proc p WHERE p.proname IN "
             "('application_events_guard', 'streamer_name_changes_guard', 'stepup_grant_spend_guard', "
             "'stepup_grant_proves', 'stepup_guard_application_reject', 'streamer_rename_recorded', "
-            "'admin_record_proof')").fetchall()
+            "'admin_record_proof', 'admin_session_hold')").fetchall()
     assert {name: row[2] for name, row in found.items()} == TRUSTED
     for name, (owner, config, _, public) in found.items():
         path = [c for c in config or [] if c.startswith("search_path=")]
         assert owner == "hyperchat_owner" and not public and path and path[0].endswith("pg_temp"), (name, config)
-    assert len(guards) == 7
+    assert len(guards) == 8
     for _, definer, owner, config in guards:
         assert definer and owner == "hyperchat_owner" and config == ["search_path=pg_catalog, pg_temp"]
 
@@ -569,10 +569,14 @@ def test_race_two_transactions_that_name_another_before_their_passkey(mode):  # 
 @pytest.mark.parametrize("end", ["UPDATE public.users SET is_active = false WHERE id = %s",
                                  "UPDATE public.sessions SET revoked_at = now() WHERE user_id = %s"])
 def test_race_an_administrator_who_stops_being_one_is_named_before_it_or_not_at_all(end):
+    """A write that meets the open change waits for it and is then refused. Both orders: test_admin_session_hold_db.py."""
     name = "rec-race7-" + ("off" if "is_active" in end else "out")
     app, a = signup(name), admin(name + "-a")[0]
+    done([event(app, "note", a, "before")])
     with fixture_db() as conn, conn.transaction():
         conn.execute(end, (a,))
-        done([event(app, "note", a, "before")])  # not committed yet: still an administrator
+        with db() as api, pytest.raises(psycopg.errors.LockNotAvailable):  # it waits: no write under an open change
+            api.execute("SET lock_timeout = '500ms'")
+            api.execute(*event(app, "note", a, "meanwhile"))
     refused([event(app, "note", a, "after")], "who is signed in")
     assert events(app) == [("note", a)]

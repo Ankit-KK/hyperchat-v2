@@ -9200,7 +9200,7 @@ def test_9025_changes_exactly_the_listed_rights_and_its_downgrade_restores_every
                   "kyc_change_creator_status(uuid,text,text,uuid,text,text)",
                   "onboarding_issue_invite(uuid,text,integer,uuid,boolean)"}
         added = {"application_events_guard()", "streamer_name_changes_guard()", "stepup_grant_spend_guard()",
-                 "stepup_grant_proves(text,text,text,jsonb)"}
+                 "stepup_grant_proves(text,text,text,jsonb)", "admin_session_hold(uuid)"}
         assert {f[0] for f in lost["functions"]} == bodies and {f[0] for f in new["functions"]} == bodies | added
         assert {f[0::2] for f in new["functions"]} >= {f[0::2] for f in lost["functions"]}  # same owners
         assert {f[0::3] for f in new["functions"]} >= {f[0::3] for f in lost["functions"]}  # and same rights
