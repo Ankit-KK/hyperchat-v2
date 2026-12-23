@@ -15,7 +15,7 @@ import pytest
 from app.payments import verify
 from tests.integration import acting_admin, db, fixture_db, make_streamer, requires_db
 from tests.stepup.test_actor_guard_db import REFUSED
-from tests.stepup.test_audit_record_rights_db import REJECT, RENAME, RENAMED, REOPEN, RUNTIME, event, refused
+from tests.stepup.test_audit_record_rights_db import REOPEN, RUNTIME, event, refused
 from tests.stepup.test_sec_a_f_db import rejected_application
 from tests.stepup.test_stepup_db import CONSUME, verifier  # noqa: F401
 from tests.stepup.test_stepup_enforcement_db import approved, grant_row, key_hash, mode, signup  # noqa: F401
@@ -52,21 +52,11 @@ def _rows(sql: str, args: tuple) -> Callable[[], tuple]:
     return rows
 
 
-def _application(name: str, role: str, statement: Callable[[str, str], tuple]) -> Write:
-    app = signup(name)
+def _application(name: str, role: str, statement: Callable[[str, str], tuple], new=signup) -> Write:
+    app = new(name)
     return Write(role, lambda conn, who: conn.execute(*statement(app, who)), _rows(
         "SELECT review_status, reviewed_by, reviewed_at, (SELECT count(*) FROM public.application_events e WHERE "
         "e.signup_id = a.id) FROM public.user_signups a WHERE a.id = %s", (app,)))
-
-
-def _rename(name: str) -> Write:
-    sid = make_streamer("authtest-" + name)
-
-    def run(conn, who):
-        conn.execute(RENAME, ("Held", sid))
-        conn.execute(RENAMED, (sid, "Auth Test", "Held", who, "admin"))
-    return Write("hyperchat_app", run, _rows("SELECT streamer_name, (SELECT count(*) FROM public.streamer_name_changes n "
-                                             "WHERE n.streamer_id = s.id) FROM public.streamers s WHERE s.id = %s", (sid,)))
 
 
 def _creator(name: str, role: str, sql: str, answers: bool, waits: bool) -> Write:
@@ -97,8 +87,8 @@ def _invite(name: str) -> Write:
 WRITES: dict[str, Callable[[str], Write]] = {
     "event": lambda n: _application(n, "hyperchat_app", lambda app, who: event(app, "note", who, "held")),
     "event, sign-in role": lambda n: _application(n, "hyperchat_auth", lambda app, who: event(app, "note", who, "held")),
-    "decision": lambda n: _application(n, "hyperchat_app", lambda app, who: (REJECT, ("held", who, app))),
-    "rename": _rename,
+    "decision": lambda n: _application(n, "hyperchat_app", lambda app, who: (REOPEN, (who, app)), rejected_application),
+    # a rename needs its passkey since 9026: test_decision_passkeys_db.py
     "restrict": lambda n: _creator(n, "hyperchat_app", "SELECT public.kyc_restrict_creator(%s, 'admin_hold', 'x', %s)",
                                    answers=False, waits=True),
     "end grace": lambda n: _creator(n, "hyperchat_auth", "SELECT public.kyc_revoke_grace(%s, 'x', %s)",
@@ -111,8 +101,8 @@ WAITING = ("restrict", "suspend", "invite")
 
 
 @pytest.fixture(params=WRITES)
-def write(request) -> Write:
-    return WRITES[request.param]("hold-" + request.param.replace(", ", "-").replace(" ", "-"))
+def write(request, env) -> Write:
+    return WRITES[request.param]("hold-write")
 
 
 class Later:
@@ -190,7 +180,7 @@ def test_a_change_during_the_open_transaction_counts(write, ending):
     assert write.rows() == before
 
 
-def test_a_session_ended_by_the_same_transaction_is_no_session():
+def test_a_session_ended_by_the_same_transaction_is_no_session(env):
     app, who = signup("hold-own"), acting_admin().user.id
     refused([(ENDINGS["session ended"], (who,)), event(app, "note", who)], "who is signed in")
 
@@ -241,7 +231,7 @@ def test_a_revocation_that_comes_second_waits_for_the_write(write, ending):
                             (who,)).fetchone()[0]
 
 
-def test_a_committed_write_keeps_its_name_when_the_revocation_waited():
+def test_a_committed_write_keeps_its_name_when_the_revocation_waited(env):
     app, who = signup("hold-kept"), acting_admin().user.id
     with fixture_db() as conn:
         with db() as first, first.transaction():
@@ -256,8 +246,8 @@ def test_a_committed_write_keeps_its_name_when_the_revocation_waited():
 
 @pytest.mark.parametrize("change", [*ENDINGS, "idle_expires_at", "absolute_expires_at"])
 @pytest.mark.parametrize("name", WAITING)
-def test_the_check_is_repeated_after_a_wait_for_the_functions_own_lock(name, change):
-    write, who = WRITES[name]("hold-wait-" + name), acting_admin().user.id
+def test_the_check_is_repeated_after_a_wait_for_the_functions_own_lock(env, name, change):
+    write, who = WRITES[name]("hold-wait"), acting_admin().user.id
     before = write.rows()
     with fixture_db() as first, db(write.role) as conn:
         first.execute("BEGIN")
