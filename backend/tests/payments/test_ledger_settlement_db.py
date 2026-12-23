@@ -701,7 +701,7 @@ def test_no_function_outside_the_settlement_family_reads_the_settlement_tables()
                                "%s::regprocedure", (f"public.{HISTORY_READER}",) * 2).fetchone()
     assert sorted(r[0] for r in readers) == sorted((*FX_SETTLEMENT_READERS, *ADMIN_SETTLEMENT_READERS, HISTORY_READER))
     assert history == ("TABLE(created_at timestamp with time zone, action text, actor_user_id uuid, actor_type text, "
-                       "creator_id uuid)", "s", 0)
+                       "creator_id uuid, proof text)", "s", 0)  # 0131: proof is a fixed code
 
 
 def test_checker_l8_catches_a_match_that_names_no_real_recognition(importer):
