@@ -10,6 +10,7 @@ Failures raise RazorpayError whose str() is one secret-free reason:
     rejected      400: Razorpay refused the request (e.g. an amount it does not accept)
     network       timeout, connection error, 429 or 5xx: worth retrying later
     bad_response  any other status, or a body that is not the expected JSON
+    refused       ReadOnlyRazorpayClient only: not a GET of an allow-listed path; nothing was sent
 
 Ids are checked against Razorpay's formats before they become part of a URL path.
 """
@@ -28,6 +29,8 @@ TIMEOUT_SECONDS = 10.0
 # \Z, never $: Python's $ also matches before a trailing "\n" (migration 0052's SQL parser anchors strictly)
 ORDER_ID = re.compile(r"^order_[A-Za-z0-9]{1,40}\Z")
 PAYMENT_ID = re.compile(r"^pay_[A-Za-z0-9]{1,40}\Z")
+REFUND_ID = re.compile(r"^rfnd_[A-Za-z0-9]{1,40}\Z")
+DISPUTE_ID = re.compile(r"^disp_[A-Za-z0-9]{1,40}\Z")
 CURRENCY = re.compile(r"^[A-Z]{3}\Z")
 _HEX_SHA256 = re.compile(r"^[0-9a-fA-F]{64}\Z")
 _SURROGATE = re.compile("[\ud800-\udfff]")  # a JSON \u escape left unpaired
@@ -181,6 +184,28 @@ class RazorpayClient:
         except RazorpayError as exc:
             return "invalid_key" if exc.reason == "auth" else "network_error"
         return "ok"
+
+
+# Q-106 condition 1: the reading processes (the payment monitor, the reversal monitor and the owner's record) use a
+# client that sends nothing but a GET of these exact paths. Anchored, ids in Razorpay's
+# formats: no other method, path, query-in-path or encoded segment ever reaches the network.
+READ_ONLY_PATHS = tuple(re.compile(p) for p in (
+    r"/payments", r"/payments/pay_[A-Za-z0-9]{1,40}", r"/payments/pay_[A-Za-z0-9]{1,40}/refunds",
+    r"/orders/order_[A-Za-z0-9]{1,40}", r"/orders/order_[A-Za-z0-9]{1,40}/payments",
+    r"/refunds", r"/refunds/rfnd_[A-Za-z0-9]{1,40}",
+    r"/disputes", r"/disputes/disp_[A-Za-z0-9]{1,40}",
+))
+
+
+class ReadOnlyRazorpayClient(RazorpayClient):
+    """RazorpayClient that refuses (RazorpayError("refused"), before any request) everything but a GET of
+    READ_ONLY_PATHS. For the processes that only read."""
+
+    async def _exchange(self, account: RazorpayAccount, method: str, path: str, *, json: dict | None = None,
+                        params: dict | None = None):
+        if method != "GET" or json is not None or not any(p.fullmatch(path or "") for p in READ_ONLY_PATHS):
+            raise RazorpayError("refused")
+        return await super()._exchange(account, method, path, params=params)
 
 
 def _no_constant(name: str):

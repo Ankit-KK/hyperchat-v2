@@ -114,6 +114,7 @@ EXPECTED_TABLES = {
     "agency_profiles", "agency_profile_events",  # 0119 (agency profile and contacts)
     "agency_termination_requests",  # 0120 (termination requests)
     "obs_link_reveals", "obs_link_restore_checks",  # 0121 (own OBS links)
+    "stripe_reconciler_last_seen",  # 0128 (Q92-G6)
 }
 
 
@@ -1038,7 +1039,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_termination_request_withdraw(uuid,uuid,uuid)",
                 "agency_termination_request_decide(uuid,uuid,text,text)",
                 # 0121 (own OBS links): the reveal records, the restore checks and the link's home; test_0121 pins them
-                "obs_link_reveals", "obs_link_restore_checks", "obs_link_home()")
+                "obs_link_reveals", "obs_link_restore_checks", "obs_link_home()",
+                # 0128 (Q92-G6): readonly SELECT on its table, written only by payment_reconciler_record; test_0128
+                "stripe_reconciler_last_seen")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -9106,5 +9109,50 @@ def test_obs_links_round_trip_keeps_existing_links_and_refuses_while_a_reveal_is
                                 ).fetchone() == (True,)
             conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
     finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0128: Q92-G6 reconciler state ──
+_G6_PINS_0088 = {"payment_reconciler_record": "2627169aad48fd26c7841c19c3072f5c",
+                 "payment_payout_block_rows": "4f371dd7fe8a03f61d1cf232468d4202"}
+_G6_PINS_0128 = {"payment_reconciler_record": "3ce3edc48159aa51e67db37ebf9828d7",
+                 "payment_payout_block_rows": "aa83a4bdbe16c10131a5f59b15ccb8fd"}
+
+
+def _g6_state() -> tuple:
+    with _owner() as conn:
+        pins = dict(conn.execute("SELECT proname, md5(prosrc) FROM pg_proc WHERE pronamespace = 'public'::regnamespace "
+                                 "AND proname = ANY(%s)", (list(_G6_PINS_0088),)).fetchall())
+        return conn.execute("SELECT to_regclass('public.stripe_reconciler_last_seen') IS NOT NULL").fetchone()[0], pins
+
+
+def _clear_last_seen() -> None:
+    with _owner() as conn:
+        if conn.execute("SELECT to_regclass('public.stripe_reconciler_last_seen') IS NOT NULL").fetchone()[0]:
+            conn.execute("DELETE FROM public.stripe_reconciler_last_seen")
+
+
+def test_0128_round_trip_restores_0088_and_the_downgrade_refuses_while_a_listing_is_recorded(monkeypatch):
+    """0128 adds stripe_reconciler_last_seen and re-renders two 0088 definers (the pins are read on PostgreSQL 17 here);
+    the downgrade refuses while a listed state is recorded and otherwise restores 0088's bodies exactly."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0128").down_revision
+    try:
+        assert _g6_state() == (True, _G6_PINS_0128)
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.stripe_reconciler_last_seen (provider_ref, kind, provider_payment_id, "
+                         "provider_status, amount, currency) VALUES ('re_MIGTEST0128', 'refund', 'pi_MIGTEST0128', "
+                         "'failed', 100, 'INR')")
+        with pytest.raises(Exception, match="downgrade of 0128 stopped"):
+            command.downgrade(cfg, base)
+        assert _version() == "0128" and _g6_state() == (True, _G6_PINS_0128)
+        _clear_last_seen()
+        command.downgrade(cfg, base)
+        assert _g6_state() == (False, _G6_PINS_0088)
+    finally:
+        _clear_last_seen()
         command.upgrade(cfg, "head")
     assert _version() == HEAD

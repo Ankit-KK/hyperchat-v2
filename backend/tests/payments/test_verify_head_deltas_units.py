@@ -2567,3 +2567,33 @@ def test_the_obs_links_head_moves_no_payment_expectation():
         FIXTURE_OBS_LINKS["behaviour_heads"][OBS_LINKS_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(OBS_LINKS_HEAD) - 1]))
     assert found(at(OBS_LINKS_HEAD), OBS_LINKS_HEAD) == []
+
+
+G6_HEAD = "0128"  # Q92-G6: the Stripe reconciler compares the listed state
+FIXTURE_G6 = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{G6_HEAD}.json")).read_text(encoding="utf-8"))
+G6_FNS = {"payment_reconciler_record": "3ce3edc48159aa51e67db37ebf9828d7",
+          "payment_payout_block_rows": "aa83a4bdbe16c10131a5f59b15ccb8fd"}
+
+
+def test_the_reconciler_state_head_repins_two_definers_and_adds_one_readonly_table_and_changes_nothing_else():
+    """Head 0128: the two 0088 bodies re-pinned (signatures, definers and EXECUTE unchanged), one table with
+    hyperchat_readonly SELECT and no runtime right; every other expectation is the preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(G6_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(G6_HEAD))
+    assert list(FIXTURE_G6["heads"]) == [G6_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_G6["heads"][G6_HEAD]
+    assert snap == FIXTURE_G6["snapshots"][FIXTURE_G6["heads"][G6_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, G6_HEAD) == FIXTURE_G6["behaviours"][
+        FIXTURE_G6["behaviour_heads"][G6_HEAD]]
+    assert {n: snap["pins"][n] for n in G6_FNS} == G6_FNS
+    assert {n: v for n, v in snap["pins"].items() if n not in G6_FNS} == {n: v for n, v in before["pins"].items()
+                                                                          if n not in G6_FNS}
+    for k in ("functions", "fn_acls", "definers", "roles"):
+        assert snap[k] == before[k], k
+    fence = "stripe_reconciler_last_seen.stripe_reconciler_last_seen_payout_fence"  # 0097 L2: the block reads it
+    assert {t: v for t, v in snap["triggers"].items() if t != fence} == before["triggers"]
+    assert snap["triggers"][fence] == ["payout_source_fence", "AFTER", "STATEMENT", ["DELETE", "INSERT", "TRUNCATE",
+                                                                                      "UPDATE"]]
+    assert snap["runtime_rights"]["stripe_reconciler_last_seen"] == []
+    assert found(at(G6_HEAD), G6_HEAD) == []

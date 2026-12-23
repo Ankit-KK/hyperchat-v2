@@ -13,7 +13,11 @@ Each run:
   4. reconciles (OD-9 (b)): lists the refunds and disputes created in its coverage span and records every one no signed
      evidence of the same id covers (payment_reconciler_record: a finding blocks its donation's payout at once and is
      alerted when it is still unmatched at the next run). The span starts at the database's contiguous watermark (or
-     the first paid V2 Stripe donation) minus OVERLAP and covers at most SPAN, up to THRESHOLD ago (D2);
+     the first paid V2 Stripe donation) minus OVERLAP and covers at most SPAN, up to THRESHOLD ago (D2). Q92-G6
+     (0128): it also lists again the refunds created in the AGAIN window before the span, and the disputes in theirs,
+     so a later change of an older object (a refund that fails after it succeeded, a dispute that is lost) whose
+     event was lost is compared with the evidence too. The again listing is not coverage; a failure of it fails the
+     run all the same;
   5. records the run with its coverage (payment_monitor_heartbeat('stripe', ...)). A failed or incomplete listing is a
      failed run: it covers nothing, so the payout gate stays closed over the hole until a later run lists it.
 It never completes, credits, records evidence or calls a write endpoint. Logs carry counts and ids only.
@@ -32,6 +36,9 @@ THRESHOLD_SECONDS = 15 * 60
 LOOKBACK_SECONDS = 3 * 86400  # the capture listing (a session can be paid up to its 24 h expiry after creation)
 OVERLAP_SECONDS = 3600  # the reconciler re-lists the last hour before its watermark
 SPAN_SECONDS = 86400  # at most one day of refunds and disputes per run: a long backlog is caught up run by run
+# Q92-G6: how far back an object is listed again. shortcut: every run, bounded by the page cap (a cap failure fails the
+# run); calibrate against measured volume before Stripe goes live (Q-106 read volume)
+AGAIN_SECONDS = {"refunds": 50 * 86400, "disputes": 180 * 86400}
 MAX_SESSION_LOOKUPS = 50
 LOCAL = ("SELECT provider_order_id, provider_payment_id FROM public.donations WHERE payment_account = 'stripe' "
          "AND provider_order_id = ANY(%s) AND payment_status = 'success'")
@@ -147,9 +154,12 @@ class StripeMonitor:
             await cur.execute("SELECT anchor, watermark FROM public.payment_stripe_coverage()")
             anchor, watermark = await cur.fetchone()
         start, through = coverage_span(now, _epoch(anchor), _epoch(watermark))
-        refunds = await self.client.list_created("refunds", start, through)
-        disputes = await self.client.list_created("disputes", start, through)
-        items, summary["skipped"] = reconciler_items(refunds, disputes)
+        listed = {}
+        for kind in ("refunds", "disputes"):
+            listed[kind] = await self.client.list_created(kind, start, through)
+            if start - 1 >= now - AGAIN_SECONDS[kind]:  # never the same object twice in one call
+                listed[kind] += await self.client.list_created(kind, now - AGAIN_SECONDS[kind], start - 1)
+        items, summary["skipped"] = reconciler_items(listed["refunds"], listed["disputes"])
         async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
             await cur.execute("SELECT public.payment_reconciler_record(%s)", (Jsonb(items),))
             summary["findings_alerted"] = (await cur.fetchone())[0]

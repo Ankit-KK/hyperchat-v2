@@ -3506,6 +3506,51 @@ def test_i20_the_blocks_view_equals_its_replica_for_every_reason_and_a_drift_is_
     assert f["entity_id"] == rows[1]
 
 
+def test_i20_follows_the_listed_state_rule_of_0128_in_both_directions(vdb):
+    """0128: Stripe lists a state the evidence is not in, and a finding that Stripe no longer shows. View and replica agree
+    on both."""
+    vdb.go("active", "apply")
+    sid = vdb.creator()
+
+    def list_state(ref, pi, status, kind="refund", amount=2500):
+        with vdb.owner() as c:
+            c.execute("SELECT public.payment_reconciler_record(%s::jsonb)", (json.dumps([
+                {"kind": kind, "provider_ref": ref, "payment_id": pi, "status": status, "amount": amount,
+                 "currency": "inr"}]),))
+
+    def blocked(did) -> bool:
+        with vdb.owner() as c:
+            return c.execute("SELECT EXISTS (SELECT 1 FROM public.payment_payout_blocks WHERE donation_id = %s AND "
+                             "reason = 'reconciler_unmatched')", (did,)).fetchone()[0]
+
+    failed, pi = _stripe_donation(vdb, sid)  # the refund failed after it succeeded, and that event was lost
+    ref = "re_TESTvrf" + secrets.token_hex(4)
+    _stripe_evidence(vdb, failed, pi, "refund", ref, "succeeded")
+    list_state(ref, pi, "failed")
+    lost, pi = _stripe_donation(vdb, sid)  # a dispute: the opening event arrived, the loss did not
+    ref = "du_TESTvrf" + secrets.token_hex(4)
+    _stripe_evidence(vdb, lost, pi, "dispute", ref, "needs_response", 4000)
+    list_state(ref, pi, "lost", "dispute", 4000)
+    unknown, pi = _stripe_donation(vdb, sid)  # a status nobody knows never agrees
+    ref = "re_TESTvrf" + secrets.token_hex(4)
+    _stripe_evidence(vdb, unknown, pi, "refund", ref, "succeeded")
+    list_state(ref, pi, "a_new_status")
+    moved, pi = _stripe_donation(vdb, sid)  # listed pending with no evidence, then succeeded, and that event arrived
+    ref = "re_TESTvrf" + secrets.token_hex(4)
+    list_state(ref, pi, "pending", amount=3000)
+    assert blocked(moved)
+    _stripe_evidence(vdb, moved, pi, "refund", ref, "succeeded")
+    list_state(ref, pi, "succeeded")
+    arrived, pi = _stripe_donation(vdb, sid)  # S2: released only by agreement: the event came, no listing after it
+    ref = "re_TESTvrf" + secrets.token_hex(4)
+    list_state(ref, pi, "succeeded")
+    assert blocked(arrived)
+    _stripe_evidence(vdb, arrived, pi, "refund", ref, "succeeded")
+    assert [blocked(d) for d in (failed, lost, unknown, moved, arrived)] == [True, True, True, False, False]
+    report = vdb.verify()
+    assert not found(report, "I20"), [f for f in report["findings"] if f["invariant"] == "I20"]
+
+
 def test_i21_a_stripe_dispute_older_than_an_hour_without_its_alert_is_an_alert_gap(vdb):
     vdb.go("active", "apply")
     sid = vdb.creator()
