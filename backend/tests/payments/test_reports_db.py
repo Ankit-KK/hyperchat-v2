@@ -776,6 +776,7 @@ def test_every_figure_stands_in_one_category_and_the_categories_add_up(enabled, 
     def read(conn) -> dict:
         return assert_adds_up(_lines(conn, None, LONG_AGO, _now(conn)))
 
+    _earned(make_streamer("authtest-rep-cat-first"), "1")  # an empty ledger prints no ledger line at all
     with fixture_db() as conn:
         before = read(conn)
     _earned(real, "1000")
