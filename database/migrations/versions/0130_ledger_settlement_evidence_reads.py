@@ -4,8 +4,8 @@ currencies.
 Revision ID: 0130 (allocated by the owner 2026-12-20, round 13; Option A approved for the fee evidence)
 Revises: 0129
 
-Until now the parser stored a BLANK fee or tax cell as 0 (`blank_zero`), so a stored 0 could mean "the provider said 0"
-or "the provider said nothing", and Stripe's tax was always 0 because its report has no tax column. Nothing calculated
+Each settlement line says whether the provider reported its fee and its tax: a BLANK cell is stored as 0 (`blank_zero`)
+and marked as not reported, and so is Stripe's tax, because its report has no tax column. Nothing calculated
 reads fee_minor or tax_minor (the matcher, FX records and reconciliation use gross and net), and that stays so.
 
 * ledger_settlement_lines + fee_reported, tax_reported (boolean, nullable). Written by both line inserts from the
