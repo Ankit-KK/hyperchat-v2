@@ -29,6 +29,12 @@ def rendered(revision, way: str) -> str:
     return out.getvalue()
 
 
+def without_the_checks(module, name: str, body: str) -> str:
+    """The body with the isolation guard and every second check taken out again."""
+    body = body.replace(module._RECORDS.isolation_guard(name), "", name != "agency_verification_record")
+    return re.sub(r" *IF NOT public\.admin_session_hold\(p_actor\) THEN\n[^\n]*\n *END IF;\n", "", body)
+
+
 def test_9027_starts_from_the_newest_texts_and_changes_only_who_may_ask():
     cfg = Config(str(DATABASE / "alembic.ini"))
     cfg.set_main_option("script_location", str(DATABASE / "migrations"))
@@ -44,12 +50,21 @@ def test_9027_starts_from_the_newest_texts_and_changes_only_who_may_ask():
     module = chain[-1].module
     assert not set(FROM_0122) & set(module.OLD_SQL)
     up, down = functions(rendered(chain[-1], "upgrade")), functions(rendered(chain[-1], "downgrade"))
-    assert up.pop(module.INVITE_GUARD)[1].count(module.SIGNED_IN.replace("p_actor", "NEW.invited_by")) == 1
+    assert up.pop(module.INVITE_GUARD)[1].count("NOT public.admin_session_hold(NEW.invited_by)") == 1
     assert set(up) == set(down) == set(module.OLD_SQL) and len(up) == 24
     for name, (head, body) in up.items():
         assert down[name] == newest[name], f"{name}: an earlier migration has a newer text"
         old, new = module.CHECKS.get(name, (module._ACTIVE, module.SIGNED_IN))
-        assert head == newest[name][0] and body == newest[name][1].replace(old, new), name
+        assert head == newest[name][0], name
+        assert without_the_checks(module, name, body) == newest[name][1].replace(old, new), name
+        # before anything else, so no answer comes from an old view
+        assert re.search(r"BEGIN\n(?: *--[^\n]*\n)? *IF pg_catalog\.current_setting\('transaction_isolation'\)", body), name
+        assert body.count("READ COMMITTED") == 1, name
+        holds = body.count("NOT public.admin_session_hold(p_actor)")
+        assert holds == (0 if name in module.READS else 2 if name == "agency_affiliation_activate" else 1), name
+        writes = re.search(r"^ *(?:INSERT INTO|UPDATE|DELETE FROM|PERFORM public\.kyc_identity_match_cases_open"
+                           r"|(?:RETURN|res :=) public\.\w+)\b", body, re.M)
+        assert name in module.READS or body.index("public.admin_session_hold(") < writes.start(), name
         assert body.count(module.SIGNED_IN) == 1 and body.count("stepup_authorize") == newest[name][1].count(
             "stepup_authorize"), name
-    assert "now())" not in module.SIGNED_IN and "live.revoked_at IS NULL" in module.SIGNED_IN
+    assert "now()" not in module.SIGNED_IN and "live.revoked_at IS NULL" in module.SIGNED_IN

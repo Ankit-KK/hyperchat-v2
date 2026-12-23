@@ -27,6 +27,10 @@
     "hyperchat_app"
    ]
   },
+  "public.admin_session_hold(uuid)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.agency_affiliation_activate(uuid,uuid)": {
    "from": "0001",
    "roles": [

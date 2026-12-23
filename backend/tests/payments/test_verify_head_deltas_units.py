@@ -2593,9 +2593,9 @@ FIXTURE_RECORDS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{R
                              .read_text(encoding="utf-8"))
 
 
-def test_the_audit_record_rights_head_moves_no_payment_expectation():
-    """Head 9025: administrators' records and accounts, none a PAY-15 payment object; its expectations are the preceding
-    head's exactly; pinned by its fixture."""
+def test_the_audit_record_rights_head_adds_only_the_session_check():
+    """Head 9025: administrators' records and accounts, none a PAY-15 payment object. Its expectations are the preceding
+    head's and admin_session_hold, which nobody may run; pinned by its fixture."""
     heads = list(verify.HEAD_DELTAS)
     snap = snapshot.canonical(after_fields(RECORDS_HEAD))
     assert list(FIXTURE_RECORDS["heads"]) == [RECORDS_HEAD]
@@ -2603,8 +2603,23 @@ def test_the_audit_record_rights_head_moves_no_payment_expectation():
     assert snap == FIXTURE_RECORDS["snapshots"][FIXTURE_RECORDS["heads"][RECORDS_HEAD]]
     assert snapshot.behaviour(i10_problems, snap, RECORDS_HEAD) == FIXTURE_RECORDS["behaviours"][
         FIXTURE_RECORDS["behaviour_heads"][RECORDS_HEAD]]
-    assert snap == snapshot.canonical(after_fields(heads[heads.index(RECORDS_HEAD) - 1]))
+    before = snapshot.canonical(after_fields(heads[heads.index(RECORDS_HEAD) - 1]))
+    hold = "admin_session_hold"
+    assert {k for k in snap if snap[k] != before[k]} == {"functions", "pins", "definers", "fn_acls"}
+    assert set(snap["definers"]) - set(before["definers"]) == {hold} and snap["fn_acls"][hold] == []
+    for part in ("functions", "pins", "fn_acls"):
+        assert {n: v for n, v in snap[part].items() if n != hold} == before[part]
     assert found(at(RECORDS_HEAD), RECORDS_HEAD) == []
+
+
+@pytest.mark.parametrize("change", [{"src": "0" * 32}, {"prosecdef": False}])
+def test_a_weaker_session_check_is_reported(change):
+    """Any other text of admin_session_hold, at its own head and at the newest."""
+    for head in (RECORDS_HEAD, verify.EXPECTED_HEADS[-1]):
+        cat = at(head)
+        (row,) = [f for f in cat["functions"] if f["name"] == "admin_session_hold"]
+        row.update(change)
+        assert found(cat, head) == ["body_drift" if "src" in change else "security"]
 
 
 DECISIONS_HEAD = "9026"  # a passkey for rejections and administrators' renames

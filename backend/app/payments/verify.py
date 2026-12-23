@@ -2826,11 +2826,18 @@ HEAD_DELTAS = {
     "9024": no_payment_delta("the passkey for an agency's payee verification covers exactly the row recorded and is "
                              "needed in every enforcement state (SR-C1-1): only the body of 0104's "
                              "agency_verification_record changes. No PAY-15 payment object, role or grant changes"),
-    "9025": no_payment_delta("audit records only as the API's own transaction made them (SR-A1-3, -4, -6, -8): narrower "
-                             "writes for hyperchat_app, hyperchat_auth and hyperchat_worker on application_events, "
-                             "creator_status_events, streamer_name_changes, streamers (DELETE) and users (id), their "
-                             "guards, stepup_actor_records.xact, and four administrator columns without a foreign key. "
-                             "No PAY-15 payment object, role or grant on one changes"),
+    "9025": _delta(
+        "audit records only as the API's own transaction made them (SR-A1-3, -4, -6, -8): narrower writes for "
+        "hyperchat_app, hyperchat_auth and hyperchat_worker on application_events, creator_status_events, "
+        "streamer_name_changes, streamers (DELETE) and users (id), their guards, stepup_actor_records.xact, and four "
+        "administrator columns without a foreign key. admin_session_hold, which no runtime role may run, is pinned: "
+        "every check of a signed-in administrator before a write goes through it. No PAY-15 payment object, role or "
+        "grant on one changes.",
+        functions={"admin_session_hold": _fn("p_actor uuid", "boolean", "plpgsql", _SPT_ONLY)},
+        pins={"admin_session_hold": "178a5c01b764ac49aa8ae9677286c0ed"},  # md5(prosrc) of the rendered body
+        definers=frozenset({"admin_session_hold"}),
+        fn_acls={"admin_session_hold": frozenset()},
+    ),
     "9026": no_payment_delta("a passkey for rejecting a creator's or an agency's application and for an administrator's "
                              "rename, a creator's name only with its record, and which records a passkey proves "
                              "(SR-A1-2). No PAY-15 payment object, role or grant on one changes"),

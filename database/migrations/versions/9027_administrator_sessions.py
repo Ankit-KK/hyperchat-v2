@@ -19,8 +19,11 @@ and ledger_settlement_preview and gives them the check itself.
 * The refusal is the one each function already had: 'not_authorized', or false for agency_owner_invite_withdraw.
   kyc_apply_refresh gains 'not_authorized', before anything else. Didit's webhook does not call it and names nobody.
 * Every passkey call stays where it was. A session never replaces a passkey.
-* 9025 also takes a session that ended in this same transaction, for an administrator who ends their own. None of these
-  functions ends an administrator's session, so here an ended one is refused.
+* The first question locks nothing. Each function that writes asks 9025's admin_session_hold again, after its own locks
+  and before its first write: that holds the administrator and one session until the transaction ends. Without a passkey
+  that is some live session of theirs, not necessarily the one of the request. agency_affiliation_activate asks twice,
+  because it may write identity cases first; its second refusal is an error, so those are undone.
+* Every function, the two reads too, refuses REPEATABLE READ and SERIALIZABLE: an old view would hide a revocation.
 * Same signatures, results, owners, search paths and execute rights. One trigger and its function, which nobody may
   run, are new. No table, role, right or stored row changes.
 
@@ -30,12 +33,13 @@ What it cannot do (both stay open in the defect tracker):
 * ADM-SESSION-FORGE: hyperchat_auth signs people in, so it can create a session, and the API's Linux account may log in
   as it. This stops a caller that has hyperchat_app only.
 
-Each text is the newest earlier one with one replacement; database/tests/test_admin_session_functions.py fails when an
+Each text is the newest earlier one with these additions; database/tests/test_admin_session_functions.py fails when an
 earlier migration has a newer text. The downgrade restores them and so reopens the gap.
 """
 
 import importlib.util
 import pathlib
+import re
 import types
 
 from alembic import op
@@ -106,11 +110,9 @@ def _function(statements: list[str], name: str) -> str:
     return sql if "CREATE OR REPLACE FUNCTION" in sql else _once(sql, "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
 
 
-# 9025's check without its exception for a session this transaction ended
 _RECORDS = _load("9025_audit_record_rights.py")
 EVERYONE = _RECORDS.EVERYONE
-SIGNED_IN = _once(_RECORDS._present("p_actor"),
-                  "(live.revoked_at IS NULL OR live.revoked_at = now())", "live.revoked_at IS NULL")
+SIGNED_IN = _RECORDS._present("p_actor")
 _ACTIVE = "EXISTS (SELECT 1 FROM public.users WHERE id = p_actor AND role = 'admin' AND is_active)"
 _ACTIVE_U = "EXISTS (SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active)"
 _EMAIL = "FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active"
@@ -125,14 +127,59 @@ CHECKS = {  # what asked for an active administrator, where it is not _ACTIVE, a
 }
 
 OLD_SQL = {name: _function(statements, name) for name, statements in _sources().items()}
-NEW_SQL = {name: _once(sql, *CHECKS.get(name, (_ACTIVE, SIGNED_IN))) for name, sql in OLD_SQL.items()}
+READS = ("ledger_admin_creator_rates", "ledger_admin_fx")  # a lock would protect nothing
+# What the second check stands before, where that is not the call of stepup_authorize.
+BEFORE = {
+    "agency_owner_invite_withdraw": "            UPDATE public.agency_owner_invites SET",
+    "agency_affiliation_resolve": "            IF p_decision = 'clear' THEN",  # refusing one needs no passkey
+    "agency_affiliation_activate": "        -- 0082, in this transaction: open any missing case",
+    "agency_termination_request_decide": "        IF p_decision = 'refuse' THEN",
+    "agency_verification_record": "        IF p_action = 'revoke' THEN",  # outside its blocks: undoing one unlocks
+    "agency_invoice_payment_write": "        IF p_corrects IS NULL THEN\n            PERFORM public.stepup_authorize(",
+    "kyc_apply_refresh": "            IF p_observed_at IS NULL",
+    # these three answer 'not_authorized' to another administrator's passkey themselves
+    "agency_classify": "        UPDATE public.agencies SET classification",
+    "creator_classify": "        INSERT INTO public.creator_classification_events",
+    "ledger_creator_rate_set": "        PERFORM set_config('hyperchat.ledger_rate_writer', 'ledger_creator_rate_set', true)",
+}
+SIGNED_OUT = "the administrator is no longer signed in"  # app/routers/agency_invitations.py answers it with 403
+
+
+def _authorize(sql: str) -> str:
+    (line,) = re.findall(r"^ *(?:PERFORM|IF) public\.stepup_authorize\(", sql, re.M)
+    return line
+
+
+def _hold(name: str, sql: str) -> str:
+    """The second check, refusing as the first one does."""
+    place = BEFORE.get(name) or _authorize(sql)
+    pad = place[:len(place) - len(place.lstrip())]
+    refuse = "RETURN false;" if name == "agency_owner_invite_withdraw" else re.search(
+        r"RETURN QUERY SELECT 'not_authorized'::text[^;]*; RETURN;|RETURN 'not_authorized';", sql)[0]
+    check = f"{pad}IF NOT public.admin_session_hold(p_actor) THEN\n{pad}    %s\n{pad}END IF;\n"
+    sql = _once(sql, place, check % refuse + place)
+    if name == "agency_affiliation_activate":
+        sql = _once(sql, _authorize(sql), check % f"RAISE EXCEPTION '{SIGNED_OUT}' {_RECORDS.REFUSE};" + _authorize(sql))
+    return sql
+
+
+def _new(name: str, sql: str) -> str:
+    sql = _once(sql, *CHECKS.get(name, (_ACTIVE, SIGNED_IN)))
+    if name not in READS:
+        sql = _hold(name, sql)
+    if "transaction_isolation" not in sql:  # 9024 gave its function the guard
+        sql = sql.replace("BEGIN\n", "BEGIN\n" + _RECORDS.isolation_guard(name), 1)
+    return sql
+
+
+NEW_SQL = {name: _new(name, sql) for name, sql in OLD_SQL.items()}
 
 INVITE_GUARD = "user_invites_administrator"
 INVITE_SQL = f"""
     CREATE FUNCTION public.{INVITE_GUARD}() RETURNS trigger LANGUAGE plpgsql
     SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     BEGIN
-        IF NOT {SIGNED_IN.replace("p_actor", "NEW.invited_by")} THEN
+        IF NOT public.admin_session_hold(NEW.invited_by) THEN
             RAISE EXCEPTION 'an invitation names an administrator who is signed in'
                 USING ERRCODE = 'insufficient_privilege';
         END IF;
