@@ -139,6 +139,41 @@ def test_a_full_payment_its_void_and_no_reused_reference(enabled, store):  # noq
             conn.execute("DELETE FROM public.agency_invoice_payment_voids")
 
 
+def test_a_commission_once_paid_is_never_claimable_again_by_invalidating_its_invoice(enabled, store):  # noqa: F811
+    """SR-A2-1: the void says nothing about the money, which may have been sent. Invalidating the invoice after it frees
+    the whole amount, so the agency could invoice, and be paid, the same commission a second time."""
+    b, headers, _, invoice, a, h = approved(enabled, "apay-twice", "XV", eligible_minor=3000)  # all on one invoice
+    assert pay(a, h, invoice).status_code == 201 and void(a, h, invoice).status_code == 200
+    r = a.post(f"{ADMIN_INV}/{invoice}/decision", json={"action": "invalidate", "reason": "issued in error"}, headers=h)
+    again = submit(b, headers, claim(upload(enabled, b, headers), 3000, "apay-twice-2"))
+    assert (r.status_code, again.status_code) == (409, 422), (r.text, again.text)  # 422: nothing left to claim
+    with fixture_db() as conn:
+        state = conn.execute("SELECT state FROM public.agency_invoices WHERE id = %s", (invoice,)).fetchone()[0]
+    assert state == "approved"
+    assert (balance(b)["reserved_minor"], balance(b)["available_minor"]) == (3000, 0)
+
+
+def test_the_guard_also_refuses_to_invalidate_an_invoice_that_had_a_payment(enabled, store):  # noqa: F811
+    """SR-A2-1, without the function: the table's own guard, for the owner too."""
+    _, _, _, invoice, a, h = approved(enabled, "apay-guard", "XW")
+    assert pay(a, h, invoice).status_code == 201 and void(a, h, invoice).status_code == 200
+    with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute("UPDATE public.agency_invoices SET state = 'invalidated', decision_reason = 'x' WHERE id = %s",
+                     (invoice,))
+
+
+def test_a_payment_is_not_voided_while_the_payments_switch_is_off(enabled, store):  # noqa: F811
+    """SR-A2-4: the switch stops every change of the payment records, the void included; on again, it works."""
+    b, _, _, invoice, a, h = approved(enabled, "apay-stop", "XY")
+    assert pay(a, h, invoice).status_code == 201
+    payments_switch(False)
+    r = void(a, h, invoice)
+    assert (r.status_code, r.json().get("code")) == (409, "payments_disabled"), r.text
+    assert balance(b)["paid_minor"] == 3000  # still paid
+    payments_switch(True)
+    assert void(a, h, invoice).status_code == 200 and balance(b)["paid_minor"] == 0
+
+
 def test_a_live_reference_is_not_reused_for_another_invoice(enabled, store):  # noqa: F811
     _, _, _, first, a, h = approved(enabled, "apay-ref1", "XM")
     _, _, _, second, _, _ = approved(enabled, "apay-ref2", "XN")
