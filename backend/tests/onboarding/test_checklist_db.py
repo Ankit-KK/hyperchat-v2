@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.auth.tokens import new_hex_token, sha256_hex
-from tests.integration import accept_legal, fixture_db
+from tests.integration import accept_legal, acting_admin, fixture_db
 from tests.integration import (
     DOMAIN,
     ORIGIN,
@@ -65,7 +65,7 @@ def entry_of(resp, cid: str) -> dict:
 def accept(app, repo, sid: str, email: str, legal: bool = True):
     """The applicant accepts the application's invitation (the real route) and signs in. legal=True: the account also
     holds its records of the current legal documents (migration 0091), as the dashboard's first sign-in asks."""
-    admin = make_user(f"chk-inviter-{sid[:8]}" + DOMAIN, role="admin")
+    admin = acting_admin().user.id  # signed in, as the invitation's event asks (0135)
     token = new_hex_token(32)
     assert asyncio.run(repo.issue_invite(sid, admin, sha256_hex(token), 7))[0] == "ok"
     r = new_browser(app).post("/api/v1/auth/invites/accept", json={"token": token, "password": PASSWORD},
