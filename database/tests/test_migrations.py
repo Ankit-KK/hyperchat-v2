@@ -9240,7 +9240,7 @@ def test_0122_re_evaluates_the_matches_stored_before_it_and_the_downgrade_restor
     assert _version() == HEAD
 
 
-# ── SR-C1-1: the payee verification's passkey covers exactly what is recorded (migration 9024) ──
+# ── The payee verification's passkey covers exactly what is recorded (migration 9024) ──
 PAYEE_BINDING = "9024"
 
 
@@ -9267,7 +9267,7 @@ def test_9024_changes_one_body_and_nothing_else_and_its_downgrade_restores_0104s
         after = _verification_function()
         assert after[1:] == before[1:] and after[0].count("step_up_required") == 2
         assert "PERFORM public.stepup_authorize" not in after[0]  # its answer is never discarded
-        level = after[0].index("current_setting('transaction_isolation') <> 'read committed'")  # SR-445-F1
+        level = after[0].index("current_setting('transaction_isolation') <> 'read committed'")
         assert level < after[0].index("public.users") and "transaction_isolation" not in before[0]
         command.downgrade(cfg, base)
         assert _verification_function() == before

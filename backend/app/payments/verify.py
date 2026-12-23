@@ -2930,7 +2930,7 @@ HEAD_DELTAS = {
                         "ledger_fx_shares_switch": frozenset()},
     ),
     "9024": no_payment_delta("the passkey for an agency's payee verification covers exactly the row recorded and is "
-                             "needed in every enforcement state (SR-C1-1): only the body of 0104's "
+                             "needed in every enforcement state: only the body of 0104's "
                              "agency_verification_record changes. No PAY-15 payment object, role or grant changes"),
     "9025": _delta(
         "audit records only as the API's own transaction made them (SR-A1-3, -4, -6, -8): narrower writes for "

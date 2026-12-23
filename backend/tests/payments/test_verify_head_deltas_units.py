@@ -2659,7 +2659,7 @@ def test_the_session_check_of_the_reads_stays_volatile_and_a_definer(column, val
     assert found(cat, FINAL_SHARES_HEAD) == [problem]
 
 
-PAYEE_BINDING_HEAD = "9024"  # SR-C1-1: the payee verification's passkey covers what is recorded
+PAYEE_BINDING_HEAD = "9024"  # the payee verification's passkey covers what is recorded
 FIXTURE_PAYEE_BINDING = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PAYEE_BINDING_HEAD}.json"))
                                    .read_text(encoding="utf-8"))
 
