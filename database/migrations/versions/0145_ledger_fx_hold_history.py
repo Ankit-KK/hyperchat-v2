@@ -16,7 +16,9 @@ of that hold, in the transaction that caused it.
   (ledger_fx_hold_pending, empty again at every commit). One deferred trigger judges each noted donation once, just before
   the commit. It takes one database-wide lock, the last of the transaction, and reads afterwards, so two transactions that
   each bring half of a contradiction are judged one after the other. It needs READ COMMITTED.
-* A failure to record undoes the whole transaction, the evidence included (SQLSTATE HH145).
+* A failure to record undoes the whole transaction, the evidence included (SQLSTATE HH145). The caller then calls
+  ledger_fx_hold_alert() in a new transaction: a fixed critical alert, at most one an hour, no arguments. hyperchat_app (the
+  settlement import) and hyperchat_ledger_poster may execute it; the settlement sync has its own alert (0099).
 * What a payout reads: payout_blocks_in_force shows the calculated hold as before, and the hold that is open in the history
   of a donation the calculation does not name (ledger_fx_recorded_holds). Either one is enough. Nothing else is held or released.
 * The end: `cleared` needs the approved split and, when settlement evidence was ever part of this hold, evidence that agrees
@@ -28,7 +30,7 @@ of that hold, in the transaction that caused it.
 * app.ledger.check, L10: a donation whose newest row is not what is calculated now, and a row that does not follow from the
   one before it (ledger_fx_hold_gaps, for hyperchat_readonly).
 
-No runtime role writes either table or executes the other functions; hyperchat_readonly reads the history. Rupee donations
+No runtime role writes either table or executes any other function; hyperchat_readonly reads the history. Rupee donations
 through Razorpay are never judged and get no row. A later table the hold is calculated from needs the same trigger.
 """
 
@@ -68,6 +70,9 @@ RECORD = "public.ledger_fx_hold_record()"
 RECORDED = "public.ledger_fx_recorded_holds(uuid)"
 REASSESS = "public.ledger_fx_hold_reassess(text)"
 GAPS = "public.ledger_fx_hold_gaps()"
+ALERT = "public.ledger_fx_hold_alert()"
+ALERTERS = ("hyperchat_app", _FX.POSTER)
+ALERT_KIND = "fx_hold_history_failed"
 OWNER_ONLY = (REASONS, DUE, JUDGE, NOTE, RECORD, RECORDED, REASSESS)
 # every table ledger_fx_account_holds reads, directly or through 0122's rules
 SOURCES = ("public.ledger_entries", *_FX.FENCED)
@@ -292,6 +297,8 @@ NOTE_SQL = f"""
             RAISE EXCEPTION 'no rule for the donations of %', TG_TABLE_NAME;
         END IF;
         RETURN NULL;
+    EXCEPTION WHEN query_canceled OR OTHERS THEN  -- as at the commit: one code for every failure to record
+        RAISE EXCEPTION 'the hold history was not recorded (%)', SQLSTATE USING ERRCODE = '{FAILED}';
     END $$
 """
 
@@ -388,6 +395,23 @@ GAPS_SQL = f"""
     $$
 """
 
+ALERT_SQL = f"""
+    CREATE FUNCTION public.ledger_fx_hold_alert() RETURNS void LANGUAGE plpgsql {_DEFINER} AS $$
+    BEGIN
+        BEGIN
+            PERFORM set_config('lock_timeout', '2s', true);
+            PERFORM pg_advisory_xact_lock(hashtextextended('hyperchat:alert-rate:{ALERT_KIND}', 0));
+        EXCEPTION WHEN lock_not_available THEN
+            NULL;  -- rather a second alert than none
+        END;
+        IF NOT EXISTS (SELECT 1 FROM public.system_alerts a WHERE a.source = 'ledger'
+                       AND a.created_at > clock_timestamp() - interval '1 hour' AND a.context ->> 'kind' = '{ALERT_KIND}') THEN
+            INSERT INTO public.system_alerts (source, severity, message, context)
+            VALUES ('ledger', 'critical', 'hold_history_not_recorded', jsonb_build_object('kind', '{ALERT_KIND}'));
+        END IF;
+    END $$
+"""
+
 SELF_CHECK_SQL = f"""
     DO $$
     DECLARE
@@ -405,6 +429,9 @@ SELF_CHECK_SQL = f"""
             END IF;
             IF has_function_privilege(g, '{GAPS}', 'EXECUTE') <> (g = '{READER}') THEN
                 bad := bad || format('%s EXECUTE the gaps', g);
+            END IF;
+            IF has_function_privilege(g, '{ALERT}', 'EXECUTE') <> (g IN ({", ".join(f"'{r}'" for r in ALERTERS)})) THEN
+                bad := bad || format('%s EXECUTE the alert', g);
             END IF;
             FOREACH t IN ARRAY ARRAY[{", ".join(f"'{x}'" for x in OWNER_ONLY)}] LOOP
                 IF has_function_privilege(g, t, 'EXECUTE') THEN
@@ -431,9 +458,10 @@ def upgrade() -> None:
                "FOR EACH STATEMENT EXECUTE FUNCTION public.payout_source_fence()")  # a payout reads it from here on
     op.execute(f"REVOKE ALL ON {EVENTS}, {PENDING} FROM {EVERYONE}")  # 0007's default privileges
     op.execute(f"GRANT SELECT ON {EVENTS} TO {READER}")
-    for sql in (REASONS_SQL, DUE_SQL, JUDGE_SQL, NOTE_SQL, RECORD_SQL, RECORDED_SQL, REASSESS_SQL, GAPS_SQL):
+    for sql in (REASONS_SQL, DUE_SQL, JUDGE_SQL, NOTE_SQL, RECORD_SQL, RECORDED_SQL, REASSESS_SQL, GAPS_SQL, ALERT_SQL):
         op.execute(sql)
-    op.execute(f"REVOKE ALL ON FUNCTION {', '.join(OWNER_ONLY)}, {GAPS} FROM {EVERYONE}")
+    op.execute(f"REVOKE ALL ON FUNCTION {', '.join(OWNER_ONLY)}, {GAPS}, {ALERT} FROM {EVERYONE}")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {ALERT} TO {', '.join(ALERTERS)}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {GAPS} TO {READER}")
     op.execute(BLOCKS_SQL)  # keeps its owner and grants
     for table in SOURCES:
@@ -459,5 +487,5 @@ def downgrade() -> None:
         op.execute(f"DROP TRIGGER {table.removeprefix('public.')}_hold_note ON {table}")
     op.execute(_FX.BLOCKS_SQL)
     op.execute(f"DROP TABLE {PENDING}, {EVENTS}")
-    op.execute(f"DROP FUNCTION {GAPS}, {', '.join(OWNER_ONLY)}")
+    op.execute(f"DROP FUNCTION {GAPS}, {ALERT}, {', '.join(OWNER_ONLY)}")
     op.execute("DROP INDEX public.ledger_settlement_matches_donation_idx")

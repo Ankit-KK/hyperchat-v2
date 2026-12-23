@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0145": "55a11ba81774d93e1a6d76798b1fe0b92356e95f69edbd66a13a2b05b03ceaf7"
+  "0145": "8c37b74af298bd05fbcbdb286843c745fb645a8338af1bb02b58d80a60265194"
  },
  "behaviours": {
-  "55a11ba81774d93e1a6d76798b1fe0b92356e95f69edbd66a13a2b05b03ceaf7": {
+  "8c37b74af298bd05fbcbdb286843c745fb645a8338af1bb02b58d80a60265194": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -4698,6 +4698,24 @@
       "function|ledger_fx_evidence_state|function_acl:ledger_fx_evidence_state(p_donation uuid):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "exec:ledger_fx_hold_alert": [
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():PUBLIC:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_auth:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_history:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_ledger:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_lifecycle:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_migrator:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_paymonitor:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_payrecovery:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_rates:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_readonly:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_settle:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_stepup:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "exec:ledger_fx_hold_due": [
       "function|ledger_fx_hold_due|function_acl:ledger_fx_hold_due(p_donation uuid):PUBLIC:EXECUTE",
       "function|ledger_fx_hold_due|function_acl:ledger_fx_hold_due(p_donation uuid):hyperchat_alertdelivery:EXECUTE",
@@ -7902,6 +7920,10 @@
       "function|ledger_fx_evidence_state|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "proisstrict:ledger_fx_hold_alert": [
+      "function|ledger_fx_hold_alert|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "proisstrict:ledger_fx_hold_due": [
       "function|ledger_fx_hold_due|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
@@ -8592,6 +8614,10 @@
      ],
      "prosecdef:ledger_fx_evidence_state": [
       "function|ledger_fx_evidence_state|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "prosecdef:ledger_fx_hold_alert": [
+      "function|ledger_fx_hold_alert|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "prosecdef:ledger_fx_hold_due": [
@@ -25987,6 +26013,23 @@
       "function|ledger_fx_evidence_state|function_acl:ledger_fx_evidence_state(p_donation uuid):hyperchat_stepup:EXECUTE",
       "function|ledger_fx_evidence_state|function_acl:ledger_fx_evidence_state(p_donation uuid):hyperchat_worker:EXECUTE"
      ],
+     "exec:ledger_fx_hold_alert": [
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():PUBLIC:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_auth:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_history:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_ledger:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_lifecycle:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_migrator:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_paymonitor:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_payrecovery:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_rates:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_readonly:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_settle:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_stepup:EXECUTE",
+      "function|ledger_fx_hold_alert|function_acl:ledger_fx_hold_alert():hyperchat_worker:EXECUTE"
+     ],
      "exec:ledger_fx_hold_due": [
       "function|ledger_fx_hold_due|function_acl:ledger_fx_hold_due(p_donation uuid):PUBLIC:EXECUTE",
       "function|ledger_fx_hold_due|function_acl:ledger_fx_hold_due(p_donation uuid):hyperchat_alertdelivery:EXECUTE",
@@ -28900,6 +28943,9 @@
      "proisstrict:ledger_fx_evidence_state": [
       "function|ledger_fx_evidence_state|function_attr:proisstrict"
      ],
+     "proisstrict:ledger_fx_hold_alert": [
+      "function|ledger_fx_hold_alert|function_attr:proisstrict"
+     ],
      "proisstrict:ledger_fx_hold_due": [
       "function|ledger_fx_hold_due|function_attr:proisstrict"
      ],
@@ -29418,6 +29464,9 @@
      ],
      "prosecdef:ledger_fx_evidence_state": [
       "function|ledger_fx_evidence_state|security"
+     ],
+     "prosecdef:ledger_fx_hold_alert": [
+      "function|ledger_fx_hold_alert|security"
      ],
      "prosecdef:ledger_fx_hold_due": [
       "function|ledger_fx_hold_due|security"
@@ -41967,10 +42016,10 @@
   }
  },
  "heads": {
-  "0145": "b830045819825869fc6f0c29275e78870ec7218c45209a211dd5c5e7dbd1b956"
+  "0145": "acbf535e73a638c3ee99d037b6d0c80b1823162331cfa765c23097f76680e6da"
  },
  "snapshots": {
-  "b830045819825869fc6f0c29275e78870ec7218c45209a211dd5c5e7dbd1b956": {
+  "acbf535e73a638c3ee99d037b6d0c80b1823162331cfa765c23097f76680e6da": {
    "column_acl": [
     [
      "donations",
@@ -42317,6 +42366,7 @@
     "ledger_creator_rate_set",
     "ledger_fx_account_holds",
     "ledger_fx_evidence_state",
+    "ledger_fx_hold_alert",
     "ledger_fx_hold_due",
     "ledger_fx_hold_gaps",
     "ledger_fx_hold_judge",
@@ -42479,6 +42529,10 @@
     "ledger_entries_append_only": [],
     "ledger_fx_account_holds": [],
     "ledger_fx_evidence_state": [],
+    "ledger_fx_hold_alert": [
+     "hyperchat_app",
+     "hyperchat_ledger_poster"
+    ],
     "ledger_fx_hold_due": [],
     "ledger_fx_hold_gaps": [
      "hyperchat_readonly"
@@ -43138,6 +43192,16 @@
      ],
      "provolatile": "s",
      "returns": "text",
+     "strict": false
+    },
+    "ledger_fx_hold_alert": {
+     "args": "",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "void",
      "strict": false
     },
     "ledger_fx_hold_due": {
@@ -44813,10 +44877,11 @@
     "ledger_entries_append_only": "505d4775cc4212b3465dada2ac70fd95",
     "ledger_fx_account_holds": "77b6ad5635a5b2dd383a530b24b59962",
     "ledger_fx_evidence_state": "cd53055a0702d5078c451503d0d4517a",
+    "ledger_fx_hold_alert": "bf5f9c6022ed8d3174b6c6d670969880",
     "ledger_fx_hold_due": "56a43fed6904b8580d4822b9f2dc64c1",
     "ledger_fx_hold_gaps": "80c9700f7e17bd1747f52e55a682a92e",
     "ledger_fx_hold_judge": "a87a0f55cd234ddb4f4fdad85c095f4b",
-    "ledger_fx_hold_note": "f7b1f64b84e8f2793861e70e85644da8",
+    "ledger_fx_hold_note": "63417349036b7d36b9e262ed7988ef44",
     "ledger_fx_hold_reasons": "9aa8fea1f3171073c205eec5dbbeb2cd",
     "ledger_fx_hold_reassess": "5692f701c77ed9eef027c6e53c59845a",
     "ledger_fx_hold_record": "c8bf44bb300273d5d1510729e26c0f5e",

@@ -88,6 +88,13 @@ The poster's role may run `ledger_held_pending_gated(max)`. It answers `{"disabl
 `ledger_held_funds_switch` is the state and no row means off. Only donations booked after the first switch-on are moved.
 Payouts withhold pending and rejected donations whatever the switch says (`docs/payments-api.md`).
 
+## The alert of a pass whose hold history was not recorded (migration 0145)
+
+The poster's role may run `ledger_fx_hold_alert()`. It has no arguments and writes one fixed critical alert
+(`fx_hold_history_failed`), at most one an hour; it is the only alert this role can write. The poster calls it for SQLSTATE
+`HH145` only, in a new connection, and exits 1 as for every other database error. If the alert cannot be written, it logs
+that and still exits 1.
+
 ## How it feeds W6 and G5
 
 1. The poster keeps `ledger_entries` current with PAY-15, at most one timer interval behind.

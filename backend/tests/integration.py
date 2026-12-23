@@ -15,6 +15,7 @@ synthetic user. TTS moderation audit rows of synthetic creators keep a NULL stre
 removed by their donation ids. Realtime outbox rows go with their creator (ON DELETE CASCADE).
 """
 
+import contextlib
 import hashlib
 import logging
 import os
@@ -540,6 +541,28 @@ def cleanup_synthetic_agencies(owner) -> None:
     if owner.execute("SELECT to_regclass('public.agency_status_events')").fetchone()[0] is not None:
         owner.execute("DELETE FROM public.agency_status_events WHERE agency_id = ANY(%s)", (agencies,))
     owner.execute("DELETE FROM public.agencies WHERE id = ANY(%s)", (agencies,))
+
+
+@contextlib.contextmanager
+def hold_history_refuses():
+    """TEST-ONLY (0145): the history cannot be recorded, so every commit that notes evidence is refused with HH145."""
+    with fixture_db() as conn:
+        conn.execute("CREATE TRIGGER test_only_refusal BEFORE DELETE ON public.ledger_fx_hold_pending "
+                     "FOR EACH STATEMENT EXECUTE FUNCTION public.ledger_entries_append_only()")
+    try:
+        yield
+    finally:
+        with fixture_db() as conn:
+            conn.execute("DROP TRIGGER test_only_refusal ON public.ledger_fx_hold_pending")
+
+
+def hold_history_alerts() -> list[tuple]:
+    with fixture_db() as conn:
+        return conn.execute("SELECT source, severity, message, context, notified_at FROM public.system_alerts "
+                            "WHERE context ->> 'kind' = 'fx_hold_history_failed'").fetchall()
+
+
+HOLD_HISTORY_ALERT = ("ledger", "critical", "hold_history_not_recorded", {"kind": "fx_hold_history_failed"}, None)
 
 
 def forget_hold_history(owner) -> None:

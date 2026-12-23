@@ -1038,6 +1038,13 @@
    "from": "0001",
    "roles": []
   },
+  "public.ledger_fx_hold_alert()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_ledger_poster"
+   ]
+  },
   "public.ledger_fx_hold_due(uuid)": {
    "from": "0001",
    "roles": []

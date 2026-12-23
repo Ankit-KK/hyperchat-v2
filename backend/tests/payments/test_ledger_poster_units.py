@@ -2,9 +2,10 @@
 
 from types import SimpleNamespace
 
+import psycopg
 import pytest
 
-from app.ledger import poster
+from app.ledger import hold_history, poster
 
 
 class FakeConn:
@@ -121,3 +122,83 @@ def test_run_cli_passes_the_setting_through(monkeypatch, enabled):
     settings = _settings(ledger_poster_stripe_enabled=enabled, db_conninfo=lambda: "host=localhost dbname=x")
     assert poster.run_cli(settings) == 0
     assert seen["stripe"] is enabled
+
+
+# ── 0145: the history of the evidence hold could not be recorded ──
+
+class Session:
+    """A connection as psycopg's context manager; `error` is what its first statement raises."""
+
+    def __init__(self, error=None):
+        self.error, self.calls, self.autocommit = error, [], True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, args=None):
+        self.calls.append(sql)
+        if self.error:
+            raise self.error
+
+
+def _error(cls, state=None):
+    exc = cls("a row's values")
+    if state:
+        exc.sqlstate = state
+    return exc
+
+
+def _run(monkeypatch, *sessions):
+    """run_cli over these connections in turn: (exit code, how many it opened, the connection strings)."""
+    left, opened = list(sessions), []
+
+    def connect(conninfo, **kw):
+        opened.append((conninfo, kw))
+        session = left.pop(0)
+        if isinstance(session, Exception):
+            raise session
+        return session
+
+    monkeypatch.setattr(psycopg, "connect", connect)
+    monkeypatch.setattr(hold_history.time, "sleep", lambda s: None)
+    code = poster.run_cli(_settings(db_conninfo=lambda: "host=localhost dbname=x password=secret"))
+    assert not left
+    return code, opened
+
+
+def _logged(caplog):
+    return [(r.name, r.levelname, r.getMessage(), r.reason) for r in caplog.records]
+
+
+@pytest.mark.parametrize("error, reason", [
+    (_error(psycopg.OperationalError), "OperationalError"), (_error(psycopg.InterfaceError), "InterfaceError"),
+    (_error(psycopg.errors.InsufficientPrivilege), "42501"), (_error(psycopg.errors.QueryCanceled), "57014"),
+    (_error(psycopg.errors.SerializationFailure), "40001"), (_error(psycopg.errors.CheckViolation), "23514"),
+    (_error(psycopg.DatabaseError, "HH144"), "HH144")])
+@pytest.mark.parametrize("at", ["connecting", "in a statement"])
+def test_every_other_database_error_ends_as_before_and_calls_nothing(monkeypatch, caplog, capsys, error, reason, at):
+    session = error if at == "connecting" else Session(error)
+    code, opened = _run(monkeypatch, session)
+    assert code == 1 and len(opened) == 1 and capsys.readouterr() == ("", "")
+    assert _logged(caplog) == [("hyperchat.ledger.poster", "ERROR", "ledger poster failed", reason)]
+
+
+def test_a_history_that_was_not_recorded_is_alerted_from_a_new_connection(monkeypatch, caplog, capsys):
+    failed, fresh = Session(_error(psycopg.DatabaseError, "HH145")), Session()
+    code, opened = _run(monkeypatch, failed, fresh)
+    assert code == 1 and opened[0] == opened[1] and "secret" not in opened[1][0] and opened[1][1] == {"autocommit": True}
+    assert failed.calls == ["SELECT current_user"] and fresh.calls == ["SELECT public.ledger_fx_hold_alert()"]
+    assert capsys.readouterr() == ("", "")
+    assert _logged(caplog) == [("hyperchat.ledger.poster", "ERROR", "ledger poster failed", "HH145")]
+
+
+def test_an_alert_that_cannot_be_written_is_logged_and_the_pass_still_fails(monkeypatch, caplog):
+    code, opened = _run(monkeypatch, Session(_error(psycopg.DatabaseError, "HH145")),
+                        *[_error(psycopg.OperationalError)] * 3)
+    assert code == 1 and len(opened) == 4
+    assert _logged(caplog) == [
+        ("hyperchat.ledger.poster", "ERROR", "ledger poster failed", "HH145"),
+        ("hyperchat.ledger.hold_history", "ERROR", "hold history alert not written", "OperationalError")]

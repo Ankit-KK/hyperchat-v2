@@ -2736,13 +2736,14 @@ FIXTURE_HOLD_HISTORY = json.loads((Path(__file__).with_name(f"verify_head_snapsh
                                   .read_text(encoding="utf-8"))
 HOLD_HISTORY_ACLS = {**{f"ledger_fx_{n}": [] for n in ("hold_reasons", "hold_due", "hold_judge", "hold_note", "hold_record",
                                                       "recorded_holds", "hold_reassess")},
-                     "ledger_fx_hold_gaps": ["hyperchat_readonly"]}
+                     "ledger_fx_hold_gaps": ["hyperchat_readonly"],
+                     "ledger_fx_hold_alert": ["hyperchat_app", "hyperchat_ledger_poster"]}
 AT_COMMIT = ("ledger_fx_hold_pending", "ledger_fx_hold_pending_record")
 
 
 def test_the_hold_history_head_adds_its_functions_and_triggers_and_replaces_one_body():
-    """Head 0145: seven owner-only definers and readonly's gap read, two tables no runtime role writes, one trigger on each
-    table of the calculation, one trigger at commit, and one more branch in payout_blocks_in_force."""
+    """Head 0145: seven owner-only definers, readonly's gap read, the alert, two tables no runtime role writes, one trigger
+    on each table of the calculation, one trigger at commit, and one more branch in payout_blocks_in_force."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(HOLD_HISTORY_HEAD) - 1]))
     snap = snapshot.canonical(after_fields(HOLD_HISTORY_HEAD))

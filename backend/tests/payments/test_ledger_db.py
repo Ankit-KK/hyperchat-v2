@@ -69,7 +69,8 @@ FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_
              **{f"public.ledger_fx_{n}": set() for n in (
                  "hold_reasons(uuid)", "hold_due(uuid)", "hold_judge(uuid,text,text[],bigint)", "hold_note()",
                  "hold_record()", "recorded_holds(uuid)", "hold_reassess(text)")},
-             "public.ledger_fx_hold_gaps()": {"hyperchat_readonly"}}
+             "public.ledger_fx_hold_gaps()": {"hyperchat_readonly"},
+             "public.ledger_fx_hold_alert()": {"hyperchat_app", "hyperchat_ledger_poster"}}
 
 
 # ── fixtures ────────────────────────────────────────────────────────────────────

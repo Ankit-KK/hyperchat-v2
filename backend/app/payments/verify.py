@@ -2997,6 +2997,7 @@ HEAD_DELTAS = {
         "it from here on) and ledger_fx_hold_pending (one transaction's notes, nobody's). One owner-only trigger function "
         "notes what each INSERT into the twelve tables of the calculation touched; one DEFERRED constraint trigger (6a-3.2) "
         "judges it before the commit. ledger_fx_hold_gaps is the ledger check's read (hyperchat_readonly). "
+        "ledger_fx_hold_alert writes one fixed alert at most once an hour (hyperchat_app and hyperchat_ledger_poster). "
         "payout_blocks_in_force is replaced with one branch more; same signature, owner and ACL. The verifier reads no row "
         "of either table.",
         functions={"ledger_fx_hold_reasons": _fn("p_donation uuid", "record", "sql", _SPT_ONLY, volatile="s"),
@@ -3007,12 +3008,14 @@ HEAD_DELTAS = {
                    "ledger_fx_hold_record": _fn("", "trigger", "plpgsql", _SPT_ONLY),
                    "ledger_fx_recorded_holds": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY, volatile="s"),
                    "ledger_fx_hold_reassess": _fn("p_origin text", "jsonb", "plpgsql", _SPT_ONLY),
-                   "ledger_fx_hold_gaps": _fn("", "record", "sql", _SPT_ONLY, volatile="s")},
+                   "ledger_fx_hold_gaps": _fn("", "record", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_fx_hold_alert": _fn("", "void", "plpgsql", _SPT_ONLY)},
         pins={"ledger_fx_hold_reasons": "9aa8fea1f3171073c205eec5dbbeb2cd",  # md5(prosrc) of the rendered bodies
               "ledger_fx_hold_due": "56a43fed6904b8580d4822b9f2dc64c1",
-              "ledger_fx_hold_judge": "a87a0f55cd234ddb4f4fdad85c095f4b", "ledger_fx_hold_note": "f7b1f64b84e8f2793861e70e85644da8",
+              "ledger_fx_hold_judge": "a87a0f55cd234ddb4f4fdad85c095f4b", "ledger_fx_hold_note": "63417349036b7d36b9e262ed7988ef44",
               "ledger_fx_hold_record": "c8bf44bb300273d5d1510729e26c0f5e", "ledger_fx_recorded_holds": "a729e07ef4b576f828b9f8e7d83c62a7",
               "ledger_fx_hold_reassess": "5692f701c77ed9eef027c6e53c59845a", "ledger_fx_hold_gaps": "80c9700f7e17bd1747f52e55a682a92e",
+              "ledger_fx_hold_alert": "bf5f9c6022ed8d3174b6c6d670969880",
               "payout_blocks_in_force": "6a64e5170a16e5526accad71c8f7864e"},  # replaced
         triggers={("ledger_fx_hold_events", "ledger_fx_hold_events_append_only"):
                       ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
@@ -3030,11 +3033,12 @@ HEAD_DELTAS = {
                                "ledger_settlement_receipts")}},
         definers=frozenset({"ledger_fx_hold_reasons", "ledger_fx_hold_due", "ledger_fx_hold_judge", "ledger_fx_hold_note",
                             "ledger_fx_hold_record", "ledger_fx_recorded_holds", "ledger_fx_hold_reassess",
-                            "ledger_fx_hold_gaps"}),
+                            "ledger_fx_hold_gaps", "ledger_fx_hold_alert"}),
         fn_acls={**{n: frozenset() for n in ("ledger_fx_hold_reasons", "ledger_fx_hold_due", "ledger_fx_hold_judge",
                                              "ledger_fx_hold_note", "ledger_fx_hold_record", "ledger_fx_recorded_holds",
                                              "ledger_fx_hold_reassess")},
-                 "ledger_fx_hold_gaps": frozenset({"hyperchat_readonly"})},
+                 "ledger_fx_hold_gaps": frozenset({"hyperchat_readonly"}),
+                 "ledger_fx_hold_alert": frozenset({"hyperchat_app", "hyperchat_ledger_poster"})},
         relations={"ledger_fx_hold_events": {"data": False}, "ledger_fx_hold_pending": {"data": False}},
         table_acls={"ledger_fx_hold_events": {"hyperchat_readonly": ("SELECT",)}, "ledger_fx_hold_pending": OWNER_ONLY},
         runtime_rights={"ledger_fx_hold_events": frozenset(), "ledger_fx_hold_pending": frozenset()},

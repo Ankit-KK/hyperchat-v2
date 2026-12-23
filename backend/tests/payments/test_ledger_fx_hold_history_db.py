@@ -5,7 +5,7 @@ these tests count as verified through the test-only stand-in; without it none do
 import psycopg
 import pytest
 
-from tests.integration import fixture_db, requires_db
+from tests.integration import HOLD_HISTORY_ALERT, fixture_db, hold_history_alerts, requires_db, wipe_alerts
 from tests.payments.receipt_standin import test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
 from tests.payments.test_accounting_db import _paid
 from tests.payments.test_ledger_db import ROLES, _creator, _post, as_role
@@ -233,6 +233,21 @@ def test_when_the_history_cannot_be_written_the_evidence_is_not_stored_either():
     assert [h[0] for h in _history(did)] == ["placed"] and len(_blocks(sid)) == 1
 
 
+def test_a_change_that_cannot_be_noted_is_refused_with_the_same_code():
+    _, did, pid, ref = _donation()
+    before = _counts()
+    with fixture_db() as conn:
+        conn.execute("ALTER TABLE public.ledger_fx_hold_pending ADD CONSTRAINT test_only_refusal "
+                     "CHECK (source <> 'ledger_settlement_matches') NOT VALID")
+    try:
+        with pytest.raises(psycopg.Error) as refused:
+            _synced([_row(ref, pid)], receipt=False)
+    finally:
+        with fixture_db() as conn:
+            conn.execute("ALTER TABLE public.ledger_fx_hold_pending DROP CONSTRAINT test_only_refusal")
+    assert refused.value.sqlstate == NOT_RECORDED and "23514" in str(refused.value) and _counts() == before
+
+
 @pytest.mark.parametrize("level", ["REPEATABLE READ", "SERIALIZABLE"])
 def test_evidence_is_written_at_read_committed_only(level):
     _, did, pid, ref = _donation()
@@ -341,3 +356,96 @@ def test_the_reassessment_takes_no_other_origin():
     for origin in ("change", "", None):
         with pytest.raises(psycopg.errors.InvalidParameterValue):
             _reassess(origin)
+
+
+# ── the alert ───────────────────────────────────────────────────────────────────
+
+ALERT = "SELECT public.ledger_fx_hold_alert()"
+ALERTERS = ("hyperchat_app", "hyperchat_ledger_poster")
+
+
+@pytest.fixture
+def no_alerts():
+    wipe_alerts()
+    yield
+    wipe_alerts()
+
+
+def _age(minutes: int) -> None:
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.system_alerts SET created_at = now() - make_interval(mins => %s)", (minutes,))
+
+
+def test_the_alert_is_one_fixed_row_an_hour_whoever_calls(no_alerts):
+    for role in ALERTERS * 2:
+        with as_role(role) as conn:
+            conn.execute(ALERT)
+    assert hold_history_alerts() == [HOLD_HISTORY_ALERT]
+    _age(59)
+    with as_role("hyperchat_app") as conn:
+        conn.execute(ALERT)
+    assert len(hold_history_alerts()) == 1
+    _age(61)
+    with as_role("hyperchat_app") as conn:
+        conn.execute(ALERT)
+    assert len(hold_history_alerts()) == 2  # an older alert does not silence a new failure
+
+
+def test_two_callers_at_the_same_time_write_one_alert(no_alerts):
+    with as_role("hyperchat_app") as first:
+        first.execute("BEGIN")
+        first.execute(ALERT)
+
+        def second():
+            with as_role("hyperchat_ledger_poster") as conn:
+                conn.execute(ALERT)
+
+        run = _Run(second)
+        run.join(0.5)
+        assert run.is_alive()  # it waits for the first
+        first.execute("COMMIT")
+        run.value()
+    assert len(hold_history_alerts()) == 1
+
+
+def test_a_caller_that_keeps_the_lock_silences_no_alert(no_alerts):
+    with as_role("hyperchat_app") as holder:
+        holder.execute("BEGIN")
+        holder.execute(ALERT)
+        with as_role("hyperchat_ledger_poster") as conn:
+            conn.execute(ALERT)  # waits two seconds, then writes
+        holder.execute("ROLLBACK")
+    assert hold_history_alerts() == [HOLD_HISTORY_ALERT]
+
+
+def test_the_alert_counts_for_no_other_kind_and_is_silenced_by_none(no_alerts):
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.system_alerts (source, severity, message, context) VALUES "
+                     "('ledger', 'critical', 'x', '{\"kind\": \"fx_settlement_conflict\"}'), "
+                     "('worker', 'error', 'x', '{\"kind\": \"fx_hold_history_failed\"}')")
+    with as_role("hyperchat_ledger_poster") as conn:
+        conn.execute(ALERT)
+    assert HOLD_HISTORY_ALERT in hold_history_alerts()
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.system_alerts").fetchone()[0] == 3
+
+
+@pytest.mark.parametrize("role", [r for r in ROLES if r not in ("public", *ALERTERS)])
+def test_no_other_role_may_write_the_alert(role, no_alerts):
+    with as_role(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute(ALERT)
+    assert hold_history_alerts() == []
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT public.system_alert_record('fx_hold_history_failed', 'ledger', 'x', '{}'::jsonb)",
+    "SELECT public.system_alert_record('job_failed', 'worker', 'x', '{}'::jsonb)",
+    "INSERT INTO public.system_alerts (source, severity, message) VALUES ('ledger', 'info', 'x')",
+    "UPDATE public.system_alerts SET notified_at = now()", "DELETE FROM public.system_alerts",
+    "SELECT * FROM public.system_alerts",
+    "INSERT INTO public.ledger_fx_hold_events SELECT * FROM public.ledger_fx_hold_events",
+    "UPDATE public.ledger_fx_hold_events SET event = 'cleared'", "DELETE FROM public.ledger_fx_hold_events",
+    "INSERT INTO public.ledger_fx_hold_pending (source, donation_id) VALUES ('x', gen_random_uuid())"])
+def test_the_poster_role_writes_no_other_alert_and_no_history(sql, no_alerts):
+    with as_role("hyperchat_ledger_poster") as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute(sql)

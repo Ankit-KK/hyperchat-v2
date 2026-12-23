@@ -188,7 +188,9 @@ change and end of that hold, append-only, for the owner too:
   the database login, the tables whose rows caused it, and the settlement batch they came with. A batch from a file names
   the administrator and the approval. Rows are numbered without gaps and each carries the hash of the one before it.
 - It is written in the transaction that stores the evidence. If it cannot be written, nothing of that transaction is stored
-  (SQLSTATE `HH145`) and the same evidence can come again. Evidence is written at READ COMMITTED only.
+  (SQLSTATE `HH145`) and the same evidence can come again. The import and the ledger poster then alert
+  `fx_hold_history_failed` (`docs/alerting.md`); the settlement sync ends its run as failed and alerts
+  `settlement_sync_failed`. Evidence is written at READ COMMITTED only.
 - A payout reads both: the hold calculated from the evidence, and the hold still open in the history
   (`payout_blocks_in_force`, reason `fx_unreconciled`). Either one is enough.
 - A hold that began with settlement evidence ends only with evidence that agrees: a usable settlement whose bank receipt is

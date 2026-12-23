@@ -1051,7 +1051,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_payout_exported(uuid,timestamp with time zone)",
                 "ledger_payout_donations(uuid,timestamp with time zone)",
                 # 0145: likewise, and readonly's EXECUTE on the ledger check's read
-                "ledger_fx_hold_events", "ledger_fx_hold_gaps()")
+                "ledger_fx_hold_events", "ledger_fx_hold_gaps()", "ledger_fx_hold_alert()")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -9309,7 +9309,7 @@ def test_0123_round_trip_restores_every_body_and_check_and_refuses_while_held_fu
 
 # ── 0145: the history of the evidence hold ──
 def test_0145_round_trip_restores_the_block_read_and_refuses_while_a_history_row_exists(monkeypatch):
-    """0145 adds eight functions, two tables, one index and sixteen triggers and changes one body; its downgrade takes away
+    """0145 adds nine functions, two tables, one index and sixteen triggers and changes one body; its downgrade takes away
     exactly these, and refuses while a hold is recorded. Head-agnostic."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
@@ -9332,7 +9332,7 @@ def test_0145_round_trip_restores_the_block_read_and_refuses_while_a_history_row
         before = state()
         command.upgrade(cfg, "0145")
         after = state()
-        assert len(set(after[0]) - set(before[0])) == 8 and len(set(after[1]) - set(before[1])) == 2
+        assert len(set(after[0]) - set(before[0])) == 9 and len(set(after[1]) - set(before[1])) == 2
         assert {n for n in before[0] if after[0][n] != before[0][n]} == {blocks}
         assert after[0][blocks][1:] == before[0][blocks][1:]  # owner, ACL, settings
         assert all(after[1][t] == before[1][t] for t in before[1])
