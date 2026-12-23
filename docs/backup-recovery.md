@@ -508,7 +508,8 @@ If a proof fails, leave the key out and the worker stopped.
    - Decrypt them **offline with the owner's private key**.
    - Check each file against the signed `COMPLETE.json` (`plain_sha256`) and the set's manifest.
 4. **Verify:** `restore_check --scratch` on the decrypted set.
-5. **Restore [APPROVAL]:** as above, into the empty cluster.
+5. **Restore [APPROVAL]:** into the empty cluster, with the tools and roles of "Database corruption" step 3. There is no old database
+   and so no later switch: only step 2 (nothing enabled or started before step 9) keeps the restored sessions out of reach.
 6. **Witness:**
    - `witness select` over every surviving copy, from all off-site sets of this environment.
    - Install the newest as `/var/lib/hyperchat-kyc/<env>.witness`, owned by the service user, mode 0600, then `chattr +a`.
@@ -564,7 +565,8 @@ If a proof fails, leave the key out and the worker stopped.
    - code rollback first;
    - `alembic downgrade` only by explicit decision (several downgrades refuse once data depends on them, e.g. 0023 after enforcement left draft);
    - otherwise restore the pre-deploy set **[APPROVAL]**, with the API and its socket down as in "Database corruption"
-     steps 1 and 6, and handle the witness, the sessions step, the authority step and reconciliation as above, and transcription.
+     steps 1 and 6, into a new database that is switched to only after both steps have exited 0 (steps 3 and 5 there: the sessions
+     step and the OBS links step), and handle the witness, the sessions step, the authority step and reconciliation as above, and transcription.
 
 ### KYC witness mismatch
 `kyc_enforcement_witness_mismatch` (critical) or `witness.problem` in the admin view:

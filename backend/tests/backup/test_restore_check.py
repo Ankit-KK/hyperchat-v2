@@ -461,7 +461,10 @@ def test_the_restore_runbooks_keep_the_api_and_its_socket_down_until_the_session
     at = [vps.index(step) for step in ("not enabled and not started before step 9", "-m app.backup.sessions --dsn",
                                        "-m app.backup.obs_links --dsn", start)]
     assert at == sorted(at) and not re.search(r"systemctl (?:start|restart|enable)[^`]*-api", vps[:at[-1]])
-    assert "the API and its socket down as in" in failed.split("###", 1)[0]
+    failed = failed.split("###", 1)[0]
+    assert "the API and its socket down as in" in failed and "switched to only after both steps have exited 0" in failed
+    restore = vps.split("5. **Restore [APPROVAL]:**", 1)[1].split("6. **Witness:**", 1)[0]
+    assert "as above" not in restore and "no old database" in restore  # step 3's later switch does not apply there
     assert "systemctl stop hyperchat[-prod]-api" not in text  # the service alone: its socket starts it again
 
 
