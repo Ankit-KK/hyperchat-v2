@@ -2843,6 +2843,9 @@ HEAD_DELTAS = {
         pins={"ledger_creator_rate_set": "b369343423155dfd651ee0df9f034b03",  # re-pinned; md5(prosrc) of the rendered bodies
               "ledger_admin_creator_rates": "49a0736cfffa1c9a98cbd337a9ccf1d8"},
     ),
+    "9028": no_payment_delta("agency invoices and their hand-made payment records (0138, SR-A2-1 and SR-A2-4): four "
+                             "functions re-rendered with the same signatures and grants. No PAY-15 payment object, "
+                             "role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

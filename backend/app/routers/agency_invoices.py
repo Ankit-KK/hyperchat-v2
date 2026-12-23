@@ -81,6 +81,8 @@ _DECIDE_REFUSALS = {
     "not_found": (404, "Invoice not found"),
     "invalid_transition": (409, "This invoice cannot take that decision in its current state"),
     "document_unverified": (409, "The document has not passed validation (the PDF scan must pass first: owner decision D2)"),
+    # 9028 (SR-A2-1): a void does not say that the money came back
+    "payment_recorded": (409, "This invoice had a payment, so it cannot be invalidated, even after a void"),
     "agency_unverified": (409, "The agency's identity and payment details are not verified yet (G7)"),
     "agency_suspended": (409, "The agency is suspended: approval is held pending review"),
     # 0080 (admin only)

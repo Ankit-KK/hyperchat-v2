@@ -211,7 +211,9 @@ function InvoiceRow({
             Approve as a claim (not a payment)…
           </Button>
         )}
-        {(i.state === "submitted" || i.state === "under_review" || i.state === "approved") && (
+        {(i.state === "submitted" ||
+          i.state === "under_review" ||
+          (i.state === "approved" && !i.voided_payment)) && (
           <>
             <div className="flex flex-col gap-1">
               <Label htmlFor={rid}>Reason (required to reject or invalidate)</Label>
@@ -239,6 +241,12 @@ function InvoiceRow({
           </>
         )}
       </div>
+      {i.state === "approved" && i.voided_payment && (
+        <p className="text-xs text-muted-foreground">
+          This invoice had a payment, so it cannot be invalidated: a void does not say that the money came
+          back.
+        </p>
+      )}
       <PaymentPanel invoice={i} who={who} busy={busy} guard={guard} run={run} />
       {i.state === "submitted" && i.document_state !== "clean" && (
         <p className="text-xs text-muted-foreground">
