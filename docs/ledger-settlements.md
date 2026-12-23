@@ -338,7 +338,8 @@ the actor from the grant, never from the request. Refusals:
 **The session.** Directly before writing, the switch and the manual request both lock the administrator's row and the row
 of the session the grant was given in, and check both again, as the file import does (see "Importing a file" above): a
 sign-out at the same time either comes first, and the call answers `not_authorized` with nothing written, or waits until
-the row is stored. After this check only time can pass.
+the row is stored. This change does not claim
+complete protection against concurrent changes; the documented limits are in the internal design record.
 
 Each change is a new row with the provider, the value, the owner's reason (10-500 characters), the account and the
 grant. Turning a provider on in any environment is a separate owner go; nothing in this migration does it.

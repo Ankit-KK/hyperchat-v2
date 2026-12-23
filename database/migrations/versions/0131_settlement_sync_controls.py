@@ -62,8 +62,8 @@ The approval's own session (owner 2026-12-23): switch_set and request check the 
 was given in again directly before their first write, with 0130's text: user row, then session row, FOR SHARE, after the
 sync lock (switch_set; request takes none), then a new statement asks active, admin role, not revoked, neither expiry
 reached by the clock. A revocation at the same time is waited for and seen, or waits itself. Only READ COMMITTED gives
-that, so another isolation level is an error. After the check only time can pass: a session that expires after it, inside
-the same transaction, does not stop the write. A refusal is not_authorized, and the caller rolls back.
+that, so another isolation level is an error. This change does not claim
+complete protection against concurrent changes; the documented limits are in the internal design record. A refusal is not_authorized, and the caller rolls back.
 
 Concurrency and fail-closed: the switch is read inside the definers the sync process must call, under the provider's
 sync lock for start, so the process cannot run against a disabled switch whatever its environment says, and the
