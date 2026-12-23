@@ -173,6 +173,10 @@ def test_an_invitation_names_a_signed_in_administrator():
                      (acting_admin().user.id, "sess-inv" + DOMAIN))
     with db("hyperchat_app") as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
         conn.execute(INVITE, ("sess-inv" + DOMAIN, uuid.uuid4().hex * 2, who.user.id))  # no right at all (0118)
+    with fixture_db() as conn:  # the trigger asks app and auth: no other role of the API may write an invitation
+        assert conn.execute("SELECT rolname FROM pg_roles WHERE starts_with(rolname, 'hyperchat') AND NOT rolsuper "
+                            "AND rolname NOT IN ('hyperchat_owner', 'hyperchat_migrator') AND has_any_column_privilege("
+                            "rolname, 'public.user_invites', 'INSERT') ORDER BY 1").fetchall() == [("hyperchat_auth",)]
 
 
 def test_an_automatic_invitation_still_names_nobody():

@@ -5,6 +5,8 @@ import ipaddress
 import uuid
 from dataclasses import dataclass
 
+import psycopg
+
 from app.auth.email import EmailSender, render, sender_from_settings
 from app.auth.google import GoogleAuthError, GoogleOAuth
 from app.auth.passwords import hash_password, needs_rehash, validate_new_password, verify_password
@@ -60,6 +62,7 @@ VERIFY_ACCOUNT_LIMIT = ("auth:verify-email", 3, 3600)  # per account (the #200 e
 VERIFY_CONFIRM_LIMIT = ("auth:verify-confirm", 20, 3600)  # link redemptions per client address per hour
 ADMIN_SITE_ONLY = "Administrators sign in on the admin site."
 CHECK_EMAIL = "Check your email: we sent you a link to confirm your address. Open it, then sign in again."
+INVITER_NOT_SIGNED_IN = "an invitation names an administrator who is signed in"  # migration 9027's trigger
 BAD_VERIFY_LINK = "This confirmation link is invalid or has expired. Sign in again to get a new one."
 RESET_EMAIL_DEADLINE_SECONDS = 15.0
 
@@ -374,8 +377,13 @@ class AuthService:
         if existing and existing.password_hash:
             raise AuthError(409, "An account with this email already exists", "account_exists")
         token = new_hex_token(32)
-        row = await self.repo.create_invite(email, role, streamer_id, sha256_hex(token), admin.id,
-                                            self.settings.invite_ttl_days, grant)
+        try:
+            row = await self.repo.create_invite(email, role, streamer_id, sha256_hex(token), admin.id,
+                                                self.settings.invite_ttl_days, grant)
+        except psycopg.errors.InsufficientPrivilege as exc:
+            if INVITER_NOT_SIGNED_IN not in str(exc):
+                raise
+            raise AuthError(403, "Only an administrator who is signed in can invite", "not_authorized") from None
         url = f"{self.settings.auth_link_url}/invite?token={token}"
         try:
             await self.sender.send(render("invite", email, url))

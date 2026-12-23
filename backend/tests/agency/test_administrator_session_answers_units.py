@@ -3,11 +3,14 @@
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 
+import psycopg
 import pytest
 
-from app.auth.service import AuthError
+from app.admin.applications import ApplicationService
+from app.auth.service import INVITER_NOT_SIGNED_IN, AuthError, AuthService
 from app.core.errors import ApiError
 from app.kyc.service import KycService
 from app.routers import agency_invitations, agency_portal, agency_termination
@@ -86,3 +89,30 @@ def test_a_kyc_refresh_whose_administrator_signed_out_meanwhile_is_refused_not_r
     with pytest.raises(ApiError) as refused:
         asyncio.run(service.admin_refresh(ADMIN.user, ID, None))
     assert (refused.value.status, refused.value.reason, logged) == (403, "not_authorized", [])
+
+
+@pytest.mark.parametrize("said, status", [(INVITER_NOT_SIGNED_IN, 403), ("permission denied for table user_invites", None)])
+def test_an_invitation_whose_administrator_signed_out_meanwhile_is_refused_and_never_sent(said, status):
+    """Both ways the API writes one itself. Any other refusal of the database stays an error."""
+    async def refuse(*_):
+        raise psycopg.errors.InsufficientPrivilege(said)
+
+    async def nobody(*_):
+        return None
+
+    auth = object.__new__(AuthService)
+    auth.repo = SimpleNamespace(user_by_email=nobody, create_invite=refuse)
+    auth.settings = SimpleNamespace(invite_ttl_days=7, auth_link_url="https://example.invalid")
+    auth.sender = None  # a send would fail the test
+    applications = object.__new__(ApplicationService)
+    applications.auth, applications.repo = auth, SimpleNamespace(issue_invite=refuse)
+    for call in (lambda: auth.create_invite(ADMIN.user, "a@example.invalid", "user", None),
+                 lambda: applications.invite(ADMIN.user, ID, None, SimpleNamespace())):
+        with pytest.raises(AuthError if status else psycopg.errors.InsufficientPrivilege) as refused:
+            asyncio.run(call())
+        assert status is None or (refused.value.status, refused.value.reason) == (status, "not_authorized")
+
+
+def test_the_invitation_refusal_is_the_text_the_migration_raises():
+    path, = (Path(__file__).parents[3] / "database/migrations/versions").glob("*_administrator_sessions.py")
+    assert f"RAISE EXCEPTION '{INVITER_NOT_SIGNED_IN}'" in path.read_text(encoding="utf-8")
