@@ -42,8 +42,9 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   transaction. admin_session_present(actor) answers that, and is VOLATILE because the reads are STABLE: a STABLE function
   sees the database as it was when its statement began or its cursor was declared. Their refusal is the one they had;
   above READ COMMITTED, where a session ended meanwhile would not be seen, they are an error. It shows that this
-  administrator is signed in, not that they asked for the read, and a session that ends after the check, while the read
-  is still computing, does not stop that read.
+  administrator is signed in, not that they asked for the read. Not complete protection: a session that ends after the
+  check does not stop that read, its answer can still be handed out later in the same statement or cursor (nothing the
+  caller could not have fetched at once), and a change committed while the check's own query runs is not seen.
 * Which evidence counts (Q-115: "If settlement evidence is missing, incomplete or inconsistent, the affected donation
   remains unsettled."). ledger_settlement_confirmed(settlement): the provider's newest status says it was sent (processed
   / paid), the sync's newest stored read covers every stored line (an imported file alone settles nothing), and no report of
@@ -383,8 +384,8 @@ PRESENT = "public.admin_session_present(uuid)"
 PRESENT_SQL = f"""
     CREATE FUNCTION public.admin_session_present(p_actor uuid) RETURNS boolean
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-    -- For reads only: it holds nothing, so a write needs admin_session_hold instead. VOLATILE, or a STABLE read, a long
-    -- statement or an open cursor would be answered with the sessions as they were when it began.{_READ_COMMITTED}
+    -- For reads only: it holds nothing. A write needs the check that a later migration (0135) adds. VOLATILE, or a STABLE
+    -- read, a long statement or an open cursor would be answered with the sessions as they were when it began.{_READ_COMMITTED}
         RETURN EXISTS ({_SIGNED_IN});
     END $$
 """
