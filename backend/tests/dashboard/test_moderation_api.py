@@ -27,6 +27,7 @@ pytestmark = requires_db
 S = "/api/v1/dashboard/streamers"
 QUEUE_FIELDS = {"donation_id", "donor_name", "amount", "currency", "amount_inr", "message", "message_visible",
                 "has_voice", "has_tts", "has_hypersound", "has_media", "media_type",
+                "voice_message_url", "tts_audio_url", "hypersound_url", "media_url",  # 'stored' or null
                 "moderation_status", "created_at", "approved_at", "approved_by_label", "is_donor_banned",
                 "reversed_inr", "net_inr", "reversal_flag",  # PAY-15 stage 5 (additive)
                 "ai_kind", "ai_prompt", "ai_blocked"}  # migration 0047 (additive)

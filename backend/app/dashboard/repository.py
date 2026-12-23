@@ -75,10 +75,13 @@ _AI_BLOCKED = ("(d.ai_kind IS NOT NULL AND EXISTS (SELECT 1 FROM public.tts_mode
 # accounting state; every query selecting these columns joins it (figures.REVERSAL_JOIN) inside its creator scope.
 # SRP-RAW-URLS: a stored media address never leaves in a list, only whether there is one (has_*). An empty address counts
 # as none, and an AI sound is ai_kind, not has_hypersound. POST .../donations/{id}/media signs one donation's media.
+# The four old names carry the word 'stored' or null, for pages opened before has_* existed.
+_MEDIA_COLS = ", ".join(
+    f"COALESCE(d.{column}, '') <> '' AS {flag}, CASE WHEN COALESCE(d.{column}, '') <> '' THEN 'stored' END AS {column}"
+    for column, flag in (("voice_message_url", "has_voice"), ("tts_audio_url", "has_tts"),
+                         ("hypersound_url", "has_hypersound"), ("media_url", "has_media")))
 _DONATION_COLS = f"""d.id::text AS donation_id, d.donor_name, d.amount, d.currency, d.amount_inr, d.message,
-    d.message_visible, COALESCE(d.voice_message_url, '') <> '' AS has_voice,
-    COALESCE(d.tts_audio_url, '') <> '' AS has_tts, COALESCE(d.hypersound_url, '') <> '' AS has_hypersound,
-    COALESCE(d.media_url, '') <> '' AS has_media, d.media_type, d.moderation_status, d.created_at, d.ai_kind,
+    d.message_visible, {_MEDIA_COLS}, d.media_type, d.moderation_status, d.created_at, d.ai_kind,
     CASE WHEN {_AI_BLOCKED} THEN NULL ELSE d.ai_prompt END AS ai_prompt, {_AI_BLOCKED} AS ai_blocked,
     {figures.REVERSED_INR} AS reversed_inr,
     {figures.NET_INR} AS net_inr, {figures.REVERSAL_FLAG} AS reversal_flag"""

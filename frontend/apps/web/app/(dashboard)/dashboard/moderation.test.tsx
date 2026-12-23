@@ -318,6 +318,91 @@ describe("the queue", () => {
     vi.unstubAllGlobals();
   });
 
+  const queueOf = (row: object) => () =>
+    ok({ donations: [row], pending_count: 1, next_cursor: null, has_more: false });
+  const approve = () => screen.getByRole<HTMLButtonElement>("button", { name: "Approve" });
+  const press = (name: string) =>
+    act(async () => {
+      fireEvent.click(screen.getByRole("button", { name }));
+    });
+  const media = (over: object = {}) =>
+    ok({ voice_url: null, tts_url: null, hypersound_url: null, media_url: null, expires_in: 120, ...over });
+
+  it("does not approve when the API says neither has_* nor the old field; reject still works", async () => {
+    const { has_media, ...unknown } = item();
+    void has_media;
+    answers.queue = queueOf(unknown);
+    await open();
+    expect(screen.getByText("Kind unknown")).toBeTruthy();
+    expect(approve().disabled).toBe(true);
+    expect(screen.getByText(/cannot tell whether .* is attached/).id).toBe(
+      approve().getAttribute("aria-describedby"),
+    );
+    await press("Reject");
+    expect(calls.find((c) => c.name === "moderate")!.args[2]).toBe("reject");
+  });
+
+  it("offers Show and Approve on an API from before has_*", async () => {
+    const { has_voice, has_tts, has_hypersound, has_media, ...rest } = item();
+    void [has_voice, has_tts, has_hypersound, has_media];
+    const old = {
+      voice_message_url: null,
+      tts_audio_url: null,
+      hypersound_url: null,
+      media_url: "https://b/p",
+    };
+    answers.queue = queueOf({ ...rest, ...old });
+    await open();
+    expect(screen.getByRole("button", { name: "Show picture" })).toBeTruthy();
+    expect(approve().disabled).toBe(false);
+  });
+
+  it("does not approve a picture that failed to open until it has really loaded", async () => {
+    answers.queue = queueOf(item({ has_media: true, media_type: "image" }));
+    answers.donationMedia = () => media();
+    await open();
+    expect(approve().disabled).toBe(false); // not tried yet
+    await press("Show picture");
+    expect(approve().disabled).toBe(true);
+    answers.donationMedia = () => fail(503, "Media playback is not available");
+    await press("Show picture");
+    expect(approve().disabled).toBe(true);
+    answers.donationMedia = () => media({ media_url: "https://signed/picture" });
+    await press("Show picture");
+    expect(approve().disabled).toBe(true); // a link is not yet a picture
+    fireEvent.error(screen.getByRole("img"));
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByText("This picture could not be shown.")).toBeTruthy();
+    expect(approve().disabled).toBe(true);
+    await press("Show picture");
+    fireEvent.load(screen.getByRole("img"));
+    expect(approve().disabled).toBe(false);
+    expect(screen.queryByText("This picture could not be shown.")).toBeNull();
+  });
+
+  it("does not approve a voice message that failed to play until it plays", async () => {
+    let plays = false;
+    vi.stubGlobal(
+      "Audio",
+      class {
+        src = "";
+        pause() {}
+        play() {
+          return plays ? Promise.resolve() : Promise.reject(new Error("no"));
+        }
+      },
+    );
+    answers.queue = queueOf(item({ has_voice: true }));
+    answers.donationMedia = () => media({ voice_url: "https://signed/voice" });
+    await open();
+    await press("Play voice message");
+    expect(approve().disabled).toBe(true);
+    plays = true;
+    await press("Play voice message");
+    expect(approve().disabled).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
   it("corrects a decision: reject an approved one after a warning about the total, approve a rejected one", async () => {
     answers.queue = () =>
       ok({

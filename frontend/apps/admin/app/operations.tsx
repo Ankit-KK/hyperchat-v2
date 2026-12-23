@@ -159,9 +159,12 @@ function Donations({ ctx }: { ctx: Ctx }) {
               </p>
               <p className="text-muted-foreground">
                 {when(d.created_at)}
-                {d.has_voice ? " · voice message" : ""}
-                {d.has_hypersound ? " · HyperSound" : ""}
-                {d.has_media ? " · picture" : ""}
+                {(d.has_voice ?? d.voice_message_url) ? " · voice message" : ""}
+                {(d.has_hypersound ?? d.hypersound_url) ? " · HyperSound" : ""}
+                {(d.has_media ?? d.media_url) ? " · picture" : ""}
+                {d.has_media === undefined && d.media_url === undefined
+                  ? " · attachments unknown: reload the page"
+                  : ""}
                 {d.ai_kind ? ` · AI ${d.ai_kind}` : ""}
                 {d.message && d.message_visible
                   ? ` · "${plain(d.message)}"`

@@ -201,6 +201,18 @@ describe("interactions", () => {
     expect(kindOf(row({ ai_kind: "music" }) as never)).toBe("AI music");
   });
 
+  it("names the kind from an API before has_* too, and says when it cannot tell", () => {
+    const { has_voice, has_tts, has_hypersound, has_media, ...neither } = row();
+    void [has_voice, has_tts, has_hypersound, has_media];
+    const old = { voice_message_url: null, tts_audio_url: null, hypersound_url: null, media_url: null };
+    expect(kindOf({ ...neither, ...old } as never)).toBe("Message");
+    expect(kindOf({ ...neither, ...old, voice_message_url: "https://b/v.webm" } as never)).toBe(
+      "Voice message",
+    );
+    expect(kindOf({ ...neither, ...old, media_url: "https://b/p.png" } as never)).toBe("Picture");
+    expect(kindOf(neither as never)).toBe("Kind unknown");
+  });
+
   it("downloads the CSV for the chosen days, and shows the API's refusal", async () => {
     const created = vi.fn(() => "blob:csv");
     URL.createObjectURL = created;

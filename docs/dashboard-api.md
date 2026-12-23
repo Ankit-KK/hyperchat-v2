@@ -186,7 +186,10 @@ creator's slug or URL. Preserve moderation, validation and audit logging." Rules
   moderation_status, created_at, ai_kind, ai_prompt, ai_blocked`. The four `has_*` booleans say that a file is stored,
   never where (SRP-RAW-URLS); `has_hypersound` is a stored HyperSound only, an AI sound is `ai_kind`. To play or show
   one donation's media: `POST .../donations/{id}/media` (`docs/media-access.md`). The moderation queue, the moderation
-  result and the admin list carry the same fields. Hidden messages are included (the creator moderates
+  result and the admin list carry the same fields. The old names (`voice_message_url`, `tts_audio_url`,
+  `hypersound_url`, `media_url`) still come with them, holding only the word `stored` or `null`, never an address: a page
+  opened before `has_*` existed tests them to name the kind and offer Play and Show. Remove them only in a PR of its own
+  that first makes the server refuse an approval of a donation with media from such a page. Hidden messages are included (the creator moderates
   them). `ai_kind` (`sfx` / `music`) and the donor's `ai_prompt` (migration 0047) are shown here and in the admin list,
   never on stream; `ai_blocked` is true when moderation blocked the prompt (the alert played silence) and then
   `ai_prompt` is `null`.

@@ -552,6 +552,10 @@ export type AdminDonation = {
   has_voice: boolean;
   has_hypersound: boolean;
   has_media: boolean;
+  /** Only "stored" or null; an API from before has_* sends them without it. */
+  voice_message_url?: string | null;
+  hypersound_url?: string | null;
+  media_url?: string | null;
   ai_kind: string | null;
   moderation_status: string;
   reversal_flag: string | null;

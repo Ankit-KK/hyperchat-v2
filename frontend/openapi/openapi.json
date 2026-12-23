@@ -107,6 +107,18 @@
             "title": "Has Voice",
             "type": "boolean"
           },
+          "hypersound_url": {
+            "anyOf": [
+              {
+                "const": "stored",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hypersound Url"
+          },
           "media_type": {
             "anyOf": [
               {
@@ -117,6 +129,18 @@
               }
             ],
             "title": "Media Type"
+          },
+          "media_url": {
+            "anyOf": [
+              {
+                "const": "stored",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Url"
           },
           "message": {
             "anyOf": [
@@ -164,6 +188,30 @@
           "streamer_slug": {
             "title": "Streamer Slug",
             "type": "string"
+          },
+          "tts_audio_url": {
+            "anyOf": [
+              {
+                "const": "stored",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Audio Url"
+          },
+          "voice_message_url": {
+            "anyOf": [
+              {
+                "const": "stored",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Message Url"
           }
         },
         "required": [
@@ -178,6 +226,10 @@
           "has_tts",
           "has_hypersound",
           "has_media",
+          "voice_message_url",
+          "tts_audio_url",
+          "hypersound_url",
+          "media_url",
           "media_type",
           "moderation_status",
           "created_at",
@@ -2132,6 +2184,18 @@
             "title": "Has Voice",
             "type": "boolean"
           },
+          "hypersound_url": {
+            "anyOf": [
+              {
+                "const": "stored",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hypersound Url"
+          },
           "media_type": {
             "anyOf": [
               {
@@ -2142,6 +2206,18 @@
               }
             ],
             "title": "Media Type"
+          },
+          "media_url": {
+            "anyOf": [
+              {
+                "const": "stored",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Url"
           },
           "message": {
             "anyOf": [
@@ -2185,6 +2261,30 @@
           "reversed_inr": {
             "title": "Reversed Inr",
             "type": "number"
+          },
+          "tts_audio_url": {
+            "anyOf": [
+              {
+                "const": "stored",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Audio Url"
+          },
+          "voice_message_url": {
+            "anyOf": [
+              {
+                "const": "stored",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Message Url"
           }
         },
         "required": [
@@ -2199,6 +2299,10 @@
           "has_tts",
           "has_hypersound",
           "has_media",
+          "voice_message_url",
+          "tts_audio_url",
+          "hypersound_url",
+          "media_url",
           "media_type",
           "moderation_status",
           "created_at",
@@ -3984,6 +4088,18 @@
             "title": "Has Voice",
             "type": "boolean"
           },
+          "hypersound_url": {
+            "anyOf": [
+              {
+                "const": "stored",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hypersound Url"
+          },
           "is_donor_banned": {
             "title": "Is Donor Banned",
             "type": "boolean"
@@ -3998,6 +4114,18 @@
               }
             ],
             "title": "Media Type"
+          },
+          "media_url": {
+            "anyOf": [
+              {
+                "const": "stored",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Url"
           },
           "message": {
             "anyOf": [
@@ -4041,6 +4169,30 @@
           "reversed_inr": {
             "title": "Reversed Inr",
             "type": "number"
+          },
+          "tts_audio_url": {
+            "anyOf": [
+              {
+                "const": "stored",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Audio Url"
+          },
+          "voice_message_url": {
+            "anyOf": [
+              {
+                "const": "stored",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Message Url"
           }
         },
         "required": [
@@ -4055,6 +4207,10 @@
           "has_tts",
           "has_hypersound",
           "has_media",
+          "voice_message_url",
+          "tts_audio_url",
+          "hypersound_url",
+          "media_url",
           "media_type",
           "moderation_status",
           "created_at",

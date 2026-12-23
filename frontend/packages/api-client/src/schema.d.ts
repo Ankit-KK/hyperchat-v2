@@ -4458,8 +4458,12 @@ export interface components {
             has_tts: boolean;
             /** Has Voice */
             has_voice: boolean;
+            /** Hypersound Url */
+            hypersound_url: "stored" | null;
             /** Media Type */
             media_type: string | null;
+            /** Media Url */
+            media_url: "stored" | null;
             /** Message */
             message: string | null;
             /** Message Visible */
@@ -4474,6 +4478,10 @@ export interface components {
             reversed_inr: number;
             /** Streamer Slug */
             streamer_slug: string;
+            /** Tts Audio Url */
+            tts_audio_url: "stored" | null;
+            /** Voice Message Url */
+            voice_message_url: "stored" | null;
         };
         /** AdminDonationPage */
         AdminDonationPage: {
@@ -5121,8 +5129,12 @@ export interface components {
             has_tts: boolean;
             /** Has Voice */
             has_voice: boolean;
+            /** Hypersound Url */
+            hypersound_url: "stored" | null;
             /** Media Type */
             media_type: string | null;
+            /** Media Url */
+            media_url: "stored" | null;
             /** Message */
             message: string | null;
             /** Message Visible */
@@ -5135,6 +5147,10 @@ export interface components {
             reversal_flag: ("reversed" | "dispute_open" | "under_review") | null;
             /** Reversed Inr */
             reversed_inr: number;
+            /** Tts Audio Url */
+            tts_audio_url: "stored" | null;
+            /** Voice Message Url */
+            voice_message_url: "stored" | null;
         };
         /** DonationMedia */
         DonationMedia: {
@@ -5683,10 +5699,14 @@ export interface components {
             has_tts: boolean;
             /** Has Voice */
             has_voice: boolean;
+            /** Hypersound Url */
+            hypersound_url: "stored" | null;
             /** Is Donor Banned */
             is_donor_banned: boolean;
             /** Media Type */
             media_type: string | null;
+            /** Media Url */
+            media_url: "stored" | null;
             /** Message */
             message: string | null;
             /** Message Visible */
@@ -5699,6 +5719,10 @@ export interface components {
             reversal_flag: ("reversed" | "dispute_open" | "under_review") | null;
             /** Reversed Inr */
             reversed_inr: number;
+            /** Tts Audio Url */
+            tts_audio_url: "stored" | null;
+            /** Voice Message Url */
+            voice_message_url: "stored" | null;
         };
         /** QueuePage */
         QueuePage: {

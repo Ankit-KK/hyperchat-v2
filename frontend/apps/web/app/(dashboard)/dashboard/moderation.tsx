@@ -12,7 +12,7 @@ import {
   type QueueStatus,
 } from "./creator-api";
 import { plain } from "../../../lib/text";
-import { inr, kindOf, money, REVERSAL, STATUS, when } from "./interactions";
+import { filesOf, inr, kindOf, money, REVERSAL, STATUS, when } from "./interactions";
 import { connectLive, type LiveState } from "./live-updates";
 import { Moderators } from "./moderators";
 
@@ -190,6 +190,15 @@ const STATUS_TONE: Record<string, string> = {
 
 function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: QueueItem; onActed: () => void }) {
   const reasonId = useId();
+  const heldId = useId();
+  const files = filesOf(item);
+  const [unopened, setUnopened] = useState({ sound: false, picture: false }); // tried, and it did not open
+  // Never approve what could not be reviewed. This page only: the API does not know what was opened.
+  const held = !files
+    ? "This page cannot tell whether a voice message, sound or picture is attached, so it cannot be approved here. Reload the page."
+    : unopened.sound || unopened.picture
+      ? "It could not be opened, so it cannot be approved. Try again, or reject it."
+      : null;
   const [busy, setBusy] = useState(false);
   const running = useRef(false); // one action at a time per row
   const [confirm, setConfirm] = useState<null | "ban_donor" | "reject">(null);
@@ -261,10 +270,19 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
         </p>
       )}
       {item.ai_prompt && <p className="break-words text-muted-foreground">Prompt: {plain(item.ai_prompt)}</p>}
-      <MediaPreview creator={creator} item={item} />
-      {item.has_voice && <Transcript creator={creator} item={item} />}
-      {approved && (item.has_voice || item.has_tts || item.has_hypersound || item.ai_kind) && (
+      <MediaPreview
+        creator={creator}
+        item={item}
+        onOpened={(what, ok) => setUnopened((u) => ({ ...u, [what]: !ok }))}
+      />
+      {files?.voice && <Transcript creator={creator} item={item} />}
+      {approved && (files?.voice || files?.tts || files?.hypersound || item.ai_kind) && (
         <Replay creator={creator} item={item} />
+      )}
+      {held && actions.includes("approve") && (
+        <p id={heldId} role="status" className="text-sm">
+          {held}
+        </p>
       )}
       <div className="flex flex-wrap gap-2 border-t border-border/60 pt-3">
         {actions.map((action) => (
@@ -273,7 +291,8 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
             type="button"
             size="sm"
             variant={action === "approve" ? "primary" : "secondary"}
-            disabled={busy}
+            disabled={busy || (action === "approve" && held !== null)}
+            aria-describedby={action === "approve" && held ? heldId : undefined}
             onClick={() => void act(action)}
           >
             {ACTION_LABEL[action]}
@@ -380,44 +399,65 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
  * creator's click only, used at once and never stored beyond the picture on screen or logged; a later click asks
  * again (they last two minutes). The dashboard host's CSP lets audio play only from the media bucket.
  */
-function MediaPreview({ creator, item }: { creator: CreatorRef; item: QueueItem }) {
+function MediaPreview({
+  creator,
+  item,
+  onOpened,
+}: {
+  creator: CreatorRef;
+  item: QueueItem;
+  onOpened: (what: "sound" | "picture", ok: boolean) => void;
+}) {
   const [picture, setPicture] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const audio = useRef<HTMLAudioElement | null>(null);
   useEffect(() => () => audio.current?.pause(), []);
 
-  const sound = item.has_voice ? "voice" : item.has_hypersound ? "hypersound" : null;
-  if (!sound && !item.has_media) return null;
+  const files = filesOf(item);
+  const sound = files?.voice ? "voice" : files?.hypersound ? "hypersound" : null;
+  if (!sound && !files?.picture) return null;
 
-  async function fetchMedia() {
+  function failed(what: "sound" | "picture", text: string) {
+    setProblem(text);
+    onOpened(what, false);
+  }
+  function opened(what: "sound" | "picture") {
+    setProblem(null);
+    onOpened(what, true);
+  }
+
+  async function fetchMedia(what: "sound" | "picture") {
     setBusy(true);
     setProblem(null);
     const r = await creatorApi.donationMedia(creator.id, item.donation_id);
     setBusy(false);
     if (!r.ok) {
-      setProblem(failure(r)?.text as string);
+      failed(what, failure(r)?.text as string);
       return null;
     }
     return r.data;
   }
 
   async function play() {
-    const media = await fetchMedia();
+    const media = await fetchMedia("sound");
     const url = media && (sound === "voice" ? media.voice_url : media.hypersound_url);
     if (!media) return;
-    if (!url) return setProblem("This sound cannot be played.");
+    if (!url) return failed("sound", "This sound cannot be played.");
     audio.current?.pause();
     const player = (audio.current ??= new Audio());
     player.src = url;
-    void player.play().catch(() => setProblem("This sound could not be played."));
+    void player.play().then(
+      () => opened("sound"),
+      () => failed("sound", "This sound could not be played."),
+    );
   }
 
   async function show() {
     if (picture) return setPicture(null);
-    const media = await fetchMedia();
+    const media = await fetchMedia("picture");
     if (!media) return;
-    if (!media.media_url) return setProblem("This picture cannot be shown.");
+    if (!media.media_url) return failed("picture", "This picture cannot be shown.");
     setPicture(media.media_url);
   }
 
@@ -429,7 +469,7 @@ function MediaPreview({ creator, item }: { creator: CreatorRef; item: QueueItem 
             {sound === "voice" ? "Play voice message" : "Play sound"}
           </Button>
         )}
-        {item.has_media && (
+        {files?.picture && (
           <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void show()}>
             {picture ? "Hide picture" : "Show picture"}
           </Button>
@@ -440,6 +480,11 @@ function MediaPreview({ creator, item }: { creator: CreatorRef; item: QueueItem 
         <img
           src={picture}
           alt={`Sent by ${plain(item.donor_name)}`}
+          onLoad={() => opened("picture")}
+          onError={() => {
+            setPicture(null);
+            failed("picture", "This picture could not be shown.");
+          }}
           className="max-h-64 rounded-md border border-border"
         />
       )}

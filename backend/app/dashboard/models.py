@@ -192,6 +192,12 @@ class DonationItem(_Model):  # D-R2 row (hidden messages included: the creator m
     has_tts: bool
     has_hypersound: bool  # a stored HyperSound only; an AI sound is ai_kind
     has_media: bool
+    # For pages opened before has_* existed: they only test whether these are set. The fixed word, never an address.
+    # To be removed in its own PR, once the server refuses an approval from such a page (docs/dashboard-api.md).
+    voice_message_url: Literal["stored"] | None
+    tts_audio_url: Literal["stored"] | None
+    hypersound_url: Literal["stored"] | None
+    media_url: Literal["stored"] | None
     media_type: str | None
     moderation_status: str
     created_at: datetime
