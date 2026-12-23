@@ -339,7 +339,8 @@ end to end with real `active` enforcement and deliberately un-normalized input.
 **Still possible for a compromised API process** (unchanged by S3): waiting for a genuine ceremony and then
 performing exactly what it approved (the administrator saw and signed that action); everything in "What each
 compromised identity can and cannot do" above; ordinary-user account takeover (stage 3); and, as before,
-`kyc_change_creator_status`'s `p_actor` is recorded as given (the grant, not `p_actor`, is the authority).
+`kyc_change_creator_status`'s `p_actor` is recorded as given (the grant, not `p_actor`, is the authority). Since migration
+0135 (`9025` until its turn) it must be an administrator who is signed in.
 
 ### Limits
 - A compromised API **process** (not just a database role) sees invitation tokens when it issues them and could

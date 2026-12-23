@@ -4,7 +4,6 @@ synthetic rows only."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 
@@ -153,7 +152,7 @@ def test_a_manual_resend_needs_no_grant_and_its_link_claims_the_creator_in_both_
 
     sid, cid, email = approved(f"auto-q3-{state}")
     svc = ApplicationService(repo, admin=app.app_state.admin, auth=app.app_state.auth)
-    admin = SimpleNamespace(id=make_user(f"auto-q3-{state}-boss@authtest.invalid", role="admin"))
+    admin = acting_admin().user
     set_enforcement(state)
     try:
         asyncio.run(svc.invite(admin, sid, None))

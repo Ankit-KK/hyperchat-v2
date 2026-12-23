@@ -4,7 +4,8 @@
 Revision ID: 9025 (placeholder; 0135 is allocated and is taken at the merge, after 0134)
 Revises: 0121 (temporary)
 
-What the API's login roles write themselves; nothing inside an owner-rights function is checked or changed:
+What the API's login roles write themselves (what an owner-rights function writes is not checked; those that take an
+administrator's name check it themselves, below):
 
 * application_events, streamer_name_changes: INSERT on the columns the application fills only, never id or created_at.
   A trigger refuses an event that does not match what this same transaction did to the application or the creator, and a
@@ -16,8 +17,13 @@ What the API's login roles write themselves; nothing inside an owner-rights func
 * users: hyperchat_auth no longer chooses or changes an account's id (INSERT and UPDATE on every other column). An id
   that a history still names after its account is gone is never given to a new account.
 * streamers: no DELETE (hyperchat_app, hyperchat_worker). No application code deletes a creator.
-* kyc_restrict_creator, kyc_revoke_grace: when hyperchat_app or hyperchat_auth calls them, the name must be an active
-  administrator.
+* kyc_change_creator_status, onboarding_issue_invite (hyperchat_lifecycle), kyc_restrict_creator, kyc_revoke_grace
+  (hyperchat_app; the last one hyperchat_auth too): the name must be an active administrator with a live session. Before,
+  a signed-out one was enough, or for the KYC two any id. The first two answer 'not_authorized', as they did for an
+  account that is no active administrator; the KYC two raise. An automatic invitation still names nobody.
+* Exempt, since they take no name and record nobody: onboarding_auto_activate, and 0078's trigger function
+  agency_affiliation_refused_rejects_application. kyc_revoke_grace does not check again inside
+  kyc_change_creator_status, which has checked the same name.
 
 For everyone:
 * A transaction with a passkey records only that passkey's administrator, whichever comes first. 0117 refuses another
@@ -214,21 +220,26 @@ SIGNUPS_SQL = _once(SIGNUPS_SQL, "            IF NEW.email IS DISTINCT FROM OLD.
             IF NEW.email IS DISTINCT FROM OLD.email THEN""")
 
 
-def _kyc_functions() -> tuple[str, str]:
-    """0023's two functions, never re-created since (0045's helpers render and pick them)."""
+def _named_functions() -> tuple[str, str, str, str]:
+    """The newest text of the four functions that take an administrator's name: 0023's two KYC functions, 0045's status
+    change and 0038's invitation (0045's helpers render and pick them)."""
     module = _load(HERE.with_name("0045_kyc_witness_suspension_account_revoke.py"))
-    statements = module._render("0023_kyc_enforcement.py", "_hyperchat_0023_for_9025")
-    return tuple(module._function(statements, name) for name in ("kyc_revoke_grace", "kyc_restrict_creator"))
+    kyc = module._render("0023_kyc_enforcement.py", "_hyperchat_0023_for_9025")
+    invite = module._render("0038_onboarding_invite_exception.py", "_hyperchat_0038_for_9025")
+    return (module._function(kyc, "kyc_revoke_grace"), module._function(kyc, "kyc_restrict_creator"),
+            module.functions()["kyc_change_creator_status"], module._function(invite, "onboarding_issue_invite"))
 
 
-_ACTIVE_ADMIN = f"""        BEGIN
-            IF session_user IN {API} AND NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = p_actor
-                                                     AND u.role = 'admin' AND u.is_active) THEN
-                RAISE EXCEPTION 'a creator''s KYC restriction names an active administrator' {REFUSE};
+_KYC_ADMIN = f"""        BEGIN
+            IF session_user IN {API} AND NOT {_present("p_actor")} THEN
+                RAISE EXCEPTION 'a creator''s KYC restriction names an administrator who is signed in' {REFUSE};
             END IF;
 """
-OLD_KYC_SQL = _kyc_functions()
-KYC_SQL = tuple(_once(sql, "        BEGIN\n", _ACTIVE_ADMIN) for sql in OLD_KYC_SQL)
+_WAS_ACTIVE = "SELECT 1 FROM public.users WHERE id = p_actor AND role = 'admin' AND is_active)"
+OLD_NAMED_SQL = _named_functions()
+NAMED_SQL = (*(_once(sql, "        BEGIN\n", _KYC_ADMIN) for sql in OLD_NAMED_SQL[:2]),
+             _once(OLD_NAMED_SQL[2], f"EXISTS ({_WAS_ACTIVE}", _present("p_actor")),
+             _once(OLD_NAMED_SQL[3], f"EXISTS (\n                    {_WAS_ACTIVE}", _present("p_actor")))
 
 TRIGGERS = (
     f"""CREATE TRIGGER application_events_guard BEFORE INSERT ON public.application_events
@@ -304,7 +315,7 @@ def upgrade() -> None:
     op.execute(f"REVOKE ALL ON FUNCTION {', '.join(f'public.{f}' for f in GUARDS)} FROM {EVERYONE}")
     for sql in (ACTOR_SQL, *TRIGGERS, SIGNUPS_SQL):
         op.execute(sql)
-    for sql in KYC_SQL:
+    for sql in NAMED_SQL:
         op.execute(sql)
     op.execute("REVOKE INSERT ON public.creator_status_events FROM hyperchat_app")
     op.execute("REVOKE INSERT ON public.application_events FROM hyperchat_app, hyperchat_auth")
@@ -341,7 +352,7 @@ def downgrade() -> None:
         op.execute(f"REVOKE INSERT ON public.{table} FROM {roles}")  # the column rights go with it
         op.execute(f"GRANT INSERT ON public.{table} TO {roles}")
     op.execute("GRANT INSERT ON public.creator_status_events TO hyperchat_app")
-    for sql in (OLD_SIGNUPS_SQL, *OLD_KYC_SQL, OLD_ACTOR_SQL):
+    for sql in (OLD_SIGNUPS_SQL, *OLD_NAMED_SQL, OLD_ACTOR_SQL):
         op.execute(sql)
     op.execute("DROP TRIGGER stepup_grant_spend_guard ON public.stepup_grants")
     op.execute("DROP TRIGGER stepup_actor_guard ON public.streamer_name_changes")

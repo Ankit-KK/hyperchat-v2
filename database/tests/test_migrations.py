@@ -9194,7 +9194,9 @@ def test_9025_changes_exactly_the_listed_rights_and_its_downgrade_restores_every
             *(("users", c) for t, c, *_ in before["shape"] if t == "users" and c != "id")}
         assert {r for _, _, r, _ in new["grants"]} == {app, auth}
         bodies = {"stepup_actor_guard()", "stepup_guard_user_signups()", "kyc_revoke_grace(uuid,text,uuid)",
-                  "kyc_restrict_creator(uuid,text,text,uuid)"}
+                  "kyc_restrict_creator(uuid,text,text,uuid)",
+                  "kyc_change_creator_status(uuid,text,text,uuid,text,text)",
+                  "onboarding_issue_invite(uuid,text,integer,uuid,boolean)"}
         added = {"application_events_guard()", "streamer_name_changes_guard()", "stepup_grant_spend_guard()",
                  "stepup_grant_proves(text,text,text,jsonb)"}
         assert {f[0] for f in lost["functions"]} == bodies and {f[0] for f in new["functions"]} == bodies | added

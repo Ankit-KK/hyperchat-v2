@@ -6,7 +6,7 @@ calling the function with an admin's id. Real PostgreSQL, synthetic rows only.""
 import psycopg
 import pytest
 
-from tests.integration import db, make_streamer, make_user, requires_db
+from tests.integration import acting_admin, db, make_streamer, make_user, requires_db
 from tests.kyc.test_enforcement_db import (  # noqa: F401 (fixtures)
     block,
     enf,
@@ -84,7 +84,7 @@ def test_the_lifecycle_role_runs_every_check_and_the_audit_and_nothing_else(enf)
     uid = owner_user("tr-fn")
     sid = standard_creator("authtest-tr-fn", uid)
     nobody = make_user("tr-nobody@authtest.invalid")
-    admin = make_user("tr-admin@authtest.invalid", role="admin")
+    admin = acting_admin().user.id
     call = "SELECT public.kyc_change_creator_status(%s, 'activate', 'pending', %s, NULL, 'primary')"
     with db(LIFECYCLE) as conn:
         assert conn.execute(call, (sid, nobody)).fetchone()[0] == "not_authorized"

@@ -10,11 +10,11 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from tests.integration import DOMAIN, db, fixture_db, make_streamer, make_user, requires_db, signed_in
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_streamer, make_user, requires_db, signed_in
 from tests.stepup.test_actor_guard_db import NOT_THE_PASSKEY, REFUSED, records
 from tests.stepup.test_sec_a_f_db import api, rejected_application  # noqa: F401
 from tests.stepup.test_stepup_db import CONSUME, admin, enrolled, grant, verifier  # noqa: F401
-from tests.stepup.test_stepup_enforcement_db import APPROVE, NEW_CREATOR, approved, grant_row, mode, signup  # noqa: F401
+from tests.stepup.test_stepup_enforcement_db import APPROVE, NEW_CREATOR, approved, grant_row, key_hash, mode, signup  # noqa: F401
 
 pytestmark = requires_db
 API = ("hyperchat_app", "hyperchat_auth")
@@ -253,9 +253,9 @@ def test_a_passkey_proves_only_what_it_was_given_for(mode):  # noqa: F811
 # new checks do not look inside them; docs/admin-audit-log.md says why each is needed.
 PROTECTED = "application_events|creator_status_events|streamer_name_changes|user_signups"
 TRUSTED = {
-    "kyc_change_creator_status": ["hyperchat_lifecycle"],  # checks an active administrator and, active, the passkey
+    "kyc_change_creator_status": ["hyperchat_lifecycle"],  # checks a signed-in administrator and, active, the passkey
     "onboarding_auto_activate": ["hyperchat_lifecycle"],  # names nobody
-    "onboarding_issue_invite": ["hyperchat_lifecycle"],  # checks an active administrator, or names nobody
+    "onboarding_issue_invite": ["hyperchat_lifecycle"],  # checks a signed-in administrator, or names nobody
     "agency_affiliation_refused_rejects_application": [],  # a trigger's; names nobody
 }
 FIND_TRUSTED = f"""
@@ -320,22 +320,70 @@ def test_no_service_account_may_log_in_as_the_owner_or_the_passkey_role(name, ap
         "root"}
 
 
-def test_the_kyc_functions_take_an_active_administrator_only():
-    """hyperchat_app may call these two itself: neither can put a name on the history that is no administrator's."""
-    sid, a = make_streamer("authtest-rec-kyc"), make_user("rec-kyc-a" + DOMAIN, role="admin")
-    off = make_user("rec-kyc-off" + DOMAIN, role="admin", is_active=False)
+def not_present(local: str) -> list:
+    """Every account whose name the API may not use, while another administrator is signed in throughout."""
+    acting_admin()
+    ended = {"revoked": "revoked_at = now() - interval '1 second'", "idle": "idle_expires_at = now()",
+             "over": "absolute_expires_at = now()", "off": None, "demoted": None}
+    who = {name: acting_admin() for name in ended}
+    with fixture_db() as conn:
+        for name, change in ended.items():
+            if change:
+                conn.execute(f"UPDATE public.sessions SET {change} WHERE id = %s", (who[name].session.id,))
+        conn.execute("UPDATE public.users SET is_active = false WHERE id = %s", (who["off"].user.id,))
+        conn.execute("UPDATE public.users SET role = 'user' WHERE id = %s", (who["demoted"].user.id,))
+    never = make_user(local + "-never" + DOMAIN, role="admin")  # an administrator without any session
+    return [None, str(uuid.uuid4()), never, *(a.user.id for a in who.values())]
+
+
+def test_the_kyc_functions_take_a_signed_in_administrator_only():
+    """hyperchat_app may call these two itself: neither puts a name on the history of one who is not signed in."""
+    sid, a = make_streamer("authtest-rec-kyc"), acting_admin().user.id
+    absent = not_present("rec-kyc")
     calls = (("SELECT public.kyc_restrict_creator(%s, 'admin_hold', 'x', %s)", ("hyperchat_app",)),
              ("SELECT public.kyc_revoke_grace(%s, 'x', %s)", API))
     for sql, roles in calls:
         for role in roles:
-            for who in (None, off, make_user(f"rec-kyc-{role}{len(sql)}" + DOMAIN), str(uuid.uuid4())):
-                refused([(sql, (sid, who))], "names an active administrator", role)
+            for who in absent:
+                refused([(sql, (sid, who))], "names an administrator who is signed in", role)
             # rolled back: a kept enforcement event stops every later test's donations (KYC witness)
             with db(role) as conn, conn.transaction(force_rollback=True):
                 conn.execute(sql, (sid, a))
                 if role == "hyperchat_app":  # the one of the two that may read the history
                     assert {r[0] for r in conn.execute("SELECT actor_user_id::text FROM public.kyc_enforcement_events "
                                                        "WHERE streamer_id = %s", (sid,))} == ({a} if "restrict" in sql else set())
+
+
+def test_the_lifecycle_functions_take_a_signed_in_administrator_only(mode):  # noqa: F811
+    """A status change and an invitation without a passkey, on hyperchat_lifecycle, in draft and active: another
+    administrator's live session helps nobody, a refusal writes nothing, and an automatic invitation names nobody."""
+    creator, fresh = make_streamer("authtest-rec-life"), make_streamer("authtest-rec-life-app")
+    app, a = signup("rec-life"), acting_admin().user.id
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s",
+                     (fresh, app))
+    suspend = "SELECT public.kyc_change_creator_status(%s, 'suspend', 'active', %s, 'x', NULL)"
+    invite = "SELECT o_result FROM public.onboarding_issue_invite(%s, %s, 7, %s, %s)"
+    absent = not_present("rec-life")
+
+    def rows() -> tuple:
+        with fixture_db() as conn:
+            return conn.execute("SELECT (SELECT status FROM public.streamers WHERE id = %s), (SELECT count(*) FROM "
+                                "public.creator_status_events WHERE streamer_id = %s), (SELECT count(*) FROM "
+                                "public.user_invites WHERE signup_id = %s), (SELECT count(*) FROM "
+                                "public.application_events WHERE signup_id = %s)", (creator, creator, app, app)).fetchone()
+
+    before = rows()
+    with db("hyperchat_lifecycle") as conn:
+        for who in absent:
+            assert conn.execute(suspend, (creator, who)).fetchone()[0] == "not_authorized", who
+            assert conn.execute(invite, (app, key_hash(), who, False)).fetchone()[0] == "not_authorized", who
+        assert rows() == before == ("active", 0, 0, 0)
+        assert conn.execute(invite, (app, key_hash(), None, True)).fetchone()[0] == "ok"
+        assert conn.execute(invite, (app, key_hash(), a, False)).fetchone()[0] == "ok"
+        assert [e[1] for e in events(app)] == [None, a]
+        with conn.transaction(force_rollback=True):  # as above: a kept enforcement event stops later donations
+            assert conn.execute(suspend, (creator, a)).fetchone()[0] == "ok"
 
 
 def test_the_check_covers_the_apis_own_statements_and_not_a_trusted_functions():
