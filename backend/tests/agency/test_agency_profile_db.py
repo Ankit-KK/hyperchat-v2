@@ -284,7 +284,9 @@ def test_a_logo_is_checked_re_encoded_stored_privately_and_shown_as_a_short_live
 def assert_logo(r, data: bytes) -> None:
     assert r.status_code == 200 and r.content == data, r.text[:200]
     assert r.headers["content-type"] == "image/webp" and r.headers["x-content-type-options"] == "nosniff"
-    assert r.headers["cache-control"] == "no-store"
+    assert r.headers["cache-control"] == "private, no-store"
+    assert not {"etag", "last-modified", "location"} & set(r.headers)
+    assert "agency-assets" not in str(r.headers) and "r2.example.test" not in str(r.headers)
 
 
 def stored_logo(store, agency_id: str) -> bytes:
@@ -351,6 +353,7 @@ def test_a_logo_that_cannot_be_read_is_503_and_names_no_object(pp, broken):
     for r in (b.get(f"{URL}/logo", headers=AGENCY), a.get(f"{ADMIN_AG}/{agency_id}/logo")):
         assert r.status_code == 503, r.text
         assert r.json() == {"error": "The logo cannot be shown right now. Please try again shortly."}
+        assert r.headers["cache-control"] == "no-store" and "agency-assets" not in str(r.headers)
 
 
 def test_logo_reads_are_limited_per_agency_and_per_administrator(pp):

@@ -26,7 +26,9 @@ LOGO_ANSWER = {"response_class": Response, "responses": {200: {"content": {"imag
 def _logo(data: bytes | None) -> Response:
     if data is None:
         raise AuthError(404, "No logo", "not_found")
-    return Response(data, media_type="image/webp", headers={**NO_STORE, "X-Content-Type-Options": "nosniff"})
+    # no ETag or Last-Modified either: nothing for a cache, and nothing derived from the object's key
+    return Response(data, media_type="image/webp",
+                    headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
 def _agency_id(value: str) -> str:

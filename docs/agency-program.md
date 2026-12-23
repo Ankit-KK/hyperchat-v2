@@ -249,7 +249,7 @@ private to the owner and to administrators.
   minutes** (`expires_in`); the generic picture signer never signs an agency logo. A replaced logo's objects are deleted
   (never an object the new logo shares); a failed upload deletes what it created. Ten upload attempts per agency per day
   (refused ones included). Without the media store: 503.
-- **Showing the logo:** the two `logo` reads answer the stored WebP itself (`image/webp`, `nosniff`, `no-store`), because
+- **Showing the logo:** the two `logo` reads answer the stored WebP itself (`image/webp`, `nosniff`, `private, no-store`, no `ETag`), because
   the portal's and the admin's security policy loads no picture from the storage address. The object's key comes from the
   agency's stored profile, never from the request, and must be under that agency's own prefix. At most 5 MB; 60 reads a
   minute per agency and per administrator (429). A logo that cannot be read: 503.
