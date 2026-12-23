@@ -323,7 +323,7 @@ def test_a_rupee_line_the_provider_holds_or_has_not_settled_is_still_pending(imp
     _, pid = _inr_donation(_creator())
     for state in ({"on_hold": True}, {"settled": False}, {"settled": None}):
         ref = _ref("pay_")
-        rows = [_line(ref, pid, 10000, settlement=_ref("setl_TEST"), **state)]
+        rows = [_line(ref, pid, 10000, settlement=_ref("setl_TEST"), utr=_ref("UTRTEST"), **state)]
         assert _preview(importer.uid, rows)["classes"] == importer(rows)[0]["classes"] == {"pending": 1}
 
 
