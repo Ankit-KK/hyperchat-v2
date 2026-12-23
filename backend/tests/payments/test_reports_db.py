@@ -5,6 +5,7 @@ covers only whole days that ended more than 24 hours ago). Synthetic rows only."
 
 import hashlib
 import json
+import re
 import threading
 import time
 import uuid
@@ -19,9 +20,13 @@ from tests.agency.test_agency_invoicing_db import store  # noqa: F401 (the fixtu
 from tests.agency.test_agency_payments_db import _forget_switches, approved, enabled, pay, void  # noqa: F401 (fixtures)
 from tests.agency.test_agency_payout_countries_db import _forget_countries  # noqa: F401 (autouse)
 from tests.agency.test_agency_portal_db import AGENCY, PASSWORD, owner, portal  # noqa: F401 (portal: the fixture)
-from tests.integration import acting_admin, db, fixture_db, make_streamer, make_user, new_browser, requires_db
+from tests.integration import (acting_admin, db, fixture_db, make_streamer, make_user, mark_creators, new_browser,
+                               requires_db)
 from tests.payments.test_ledger_db import LEDGER, _paid_in, _post, as_role
-from tests.payments.test_payout_batches_db import _admin_session, policy  # noqa: F401
+from tests.payments.test_payout_batches_db import (  # noqa: F401 (policy: the fixture)
+    _admin_session, _approve, _creator as payout_creator, _digest, _earn as payout_earn, _export, _monitor_ran, _post_with,
+    _resolve_mismatches, policy)
+from tests.payments.test_payout_fence_db import _batch_of
 from tests.stepup.test_mfa_api import ceremony
 from tests.stepup.test_sec_a_f_db import GRANT, api  # noqa: F401 (api: the fixture)
 
@@ -533,7 +538,7 @@ def _lines(conn, agency, start, end) -> list[dict]:
 def _payments(conn, agency, start, end) -> tuple:
     """(recorded, voided, standing) in INR; the line is always there, also when nothing was paid."""
     rows = {x["key"]: x for x in _lines(conn, agency, start, end)
-            if x["section"] == "agency_payments" and x["currency"] == "INR"}
+            if x["section"] == ("agency_payments" if agency else "agency_payments/all_accounts") and x["currency"] == "INR"}
     assert all(x["status"] == "recorded" and "not confirmed" in x["note"] for x in rows.values())
     return tuple(int(rows[k]["amount_minor"]) for k in ("recorded_in_period", "voided_in_period",
                                                         "recorded_and_not_voided_at_period_end"))
@@ -570,6 +575,12 @@ def test_an_agency_payment_counts_when_it_was_recorded_and_a_later_void_never_ch
 MONTH = "SELECT o_result, o_report::text, o_version FROM public.report_generate_month(%s, %s, %s)"
 
 
+def _somebody_waits_for(watch, holder) -> bool:
+    """pg_locks, not pg_stat_activity: the owner may not see another role's query or wait there."""
+    return watch.execute("SELECT EXISTS (SELECT 1 FROM pg_locks l WHERE NOT l.granted AND %s = "
+                         "ANY(pg_blocking_pids(l.pid)))", (holder.info.backend_pid,)).fetchone()[0]
+
+
 def test_figures_that_do_not_reconcile_are_not_stored_and_give_one_alert(portal):  # noqa: F811
     from tests.agency.test_agency_invoicing_db import partner
     switch_on()
@@ -593,13 +604,331 @@ def test_two_runs_at_once_store_one_report(portal):  # noqa: F811
             assert first[0] == "created"
             worker.start()
             deadline = time.monotonic() + 20
-            # pg_locks, not pg_stat_activity: the owner may not see another role's query or wait there
-            while not watch.execute("SELECT EXISTS (SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' AND NOT "
-                                    "l.granted AND %s = ANY(pg_blocking_pids(l.pid)))",
-                                    (conn.info.backend_pid,)).fetchone()[0]:
+            while not _somebody_waits_for(watch, conn):
                 assert time.monotonic() < deadline and not second, "the second run did not wait for the first"
                 time.sleep(0.05)
         worker.join(20)
     assert second == [("exists", first[1], 1)]
     with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.report_versions").fetchone()[0] == 1
+
+
+# ── the second session check: after the wait, before the insert (owner decision 2026-12-23) ────────────────────────
+
+def _asked_while(holder, end, who, day) -> list[tuple]:
+    """`who` asks for a report; once the request waits for a lock of `holder`'s open transaction, `end()` runs and the
+    transaction commits. The request's answer."""
+    out = []
+    worker = threading.Thread(target=lambda: out.extend(direct(RANGE, who.user.id, day, day)))
+    with fixture_db() as watch:
+        worker.start()
+        deadline = time.monotonic() + 20
+        while not _somebody_waits_for(watch, holder):
+            assert time.monotonic() < deadline and not out, "the request did not wait"
+            time.sleep(0.05)
+        end()
+        holder.execute("COMMIT")
+    worker.join(20)
+    return out
+
+
+def _stored() -> int:
+    with fixture_db() as conn:
+        return conn.execute("SELECT count(*) FROM public.report_versions").fetchone()[0]
+
+
+ENDED = {"session ended": ("session", "revoked_at = now()"), "account disabled": ("user", "is_active = false"),
+         "role removed": ("user", "role = 'user'")}
+
+
+@pytest.mark.parametrize("how", ENDED)
+def test_who_is_signed_out_while_the_request_waits_for_the_report_lock_stores_nothing(portal, how):  # noqa: F811
+    switch_on()
+    who, day = acting_admin(), today_ist() - timedelta(days=10)
+    target, change = ENDED[how]
+    with fixture_db() as holder:  # another run of the same report is at work and then stores nothing itself
+        holder.execute("BEGIN")
+        holder.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"report/platform/-/{day}/{day}",))
+        end = change_session if target == "session" else change_user
+        answer = _asked_while(holder, lambda: end(getattr(who, target).id, change), who, day)
+    assert answer == [("not_authorized", None, None)] and _stored() == 0
+
+
+@pytest.mark.parametrize("how", ENDED)
+def test_who_is_signed_out_while_the_request_waits_for_the_held_rows_stores_nothing(portal, how):  # noqa: F811
+    """Only the locks can see this one: the end is not committed yet when the request reads the session for the first
+    two times. With a plain third read instead of the locks it would be stored."""
+    switch_on()
+    who, day = acting_admin(), today_ist() - timedelta(days=10)
+    target, change = ENDED[how]
+    table = "sessions" if target == "session" else "users"
+    with fixture_db() as holder:
+        holder.execute("BEGIN")
+        assert holder.execute(f"UPDATE public.{table} SET {change} WHERE id = %s",
+                              (getattr(who, target).id,)).rowcount == 1
+        answer = _asked_while(holder, lambda: None, who, day)
+    assert answer == [("not_authorized", None, None)] and _stored() == 0
+
+
+@pytest.mark.parametrize("how", ENDED)
+def test_the_other_order_the_sign_out_waits_for_the_report_and_then_counts(portal, how):  # noqa: F811
+    switch_on()
+    who, day = acting_admin(), today_ist() - timedelta(days=10)
+    target, change = ENDED[how]
+    end, done = change_session if target == "session" else change_user, []
+    worker = threading.Thread(target=lambda: done.append(end(getattr(who, target).id, change)))
+    with db() as conn, fixture_db() as watch:
+        conn.execute("BEGIN")
+        assert conn.execute(RANGE, (who.user.id, day, day)).fetchone()[0] == "created"
+        worker.start()
+        deadline = time.monotonic() + 20
+        while not _somebody_waits_for(watch, conn):
+            assert time.monotonic() < deadline and not done, "the sign-out did not wait for the report"
+            time.sleep(0.05)
+        conn.execute("COMMIT")
+    worker.join(20)
+    assert done == [None] and _stored() == 1
+    other = day - timedelta(days=1)
+    assert direct(RANGE, who.user.id, other, other)[0][0] == "not_authorized" and _stored() == 1
+
+
+# ── real, test and unclassified accounts (owner decision 2026-12-23) ───────────────────────────────────────────────
+
+ALL, REAL, TEST, NONE = "all_accounts", "real_accounts", "test_accounts", "unclassified_accounts"
+DIFFER = "creator_and_agency_marks_differ"
+SPLIT = ("ledger", "activity", "fx_provisional", "payouts_exported", "agency_payments")
+GROSS, COMMISSION = "razorpay/gross_recognized/gross/closing", "razorpay/agency_commission_accrued/commission/closing"
+CHANGED = "changed_since_an_earlier_report/"
+
+
+def mark_agency(agency: str, value: str) -> None:
+    with fixture_db() as conn:  # the stored mark, written as the schema owner: the route needs a passkey
+        assert conn.execute("UPDATE public.agencies SET classification = %s WHERE id = %s", (value, agency)).rowcount == 1
+
+
+def figures(lines: list[dict]) -> dict:
+    """(section, category, key, currency) -> [minor, inr, numbers in the note], each line once."""
+    out = {}
+    for x in lines:
+        section, _, whose = x["section"].partition("/")
+        if section in SPLIT:
+            assert whose, x  # no figure without saying whose it is
+            at = (section, whose, x["key"], x["currency"])
+            assert at not in out, at
+            counts = [int(n) for n in re.findall(r"\d+", x["note"])] if section in ("activity", "fx_provisional") else []
+            out[at] = [None if x[k] is None else int(x[k]) for k in ("amount_minor", "amount_inr_paise")] + counts
+        elif not x["section"].startswith(CHANGED):  # nothing else carries an amount
+            assert x["amount_minor"] is None and x["amount_inr_paise"] is None, x
+    return out
+
+
+def assert_adds_up(lines: list[dict]) -> dict:
+    """Every printed total has its categories, each once, and they add up to it."""
+    found = figures(lines)
+    totals = {(s, k, c): v for (s, whose, k, c), v in found.items() if whose == ALL}
+    assert {s for s, _, _ in totals} == set(SPLIT)
+    parts = 0
+    for (section, key, currency), total in totals.items():
+        whose = (REAL, TEST, NONE) + ((DIFFER,) if "/commission/" in key else ())
+        split = [found[section, w, key, currency] for w in whose]
+        parts += len(split)
+        assert all(len(s) == len(total) for s in split), key
+        for n, amount in enumerate(total):
+            values = [s[n] for s in split]
+            assert (values == [None] * len(values)) if amount is None else sum(values) == amount, (section, key, currency)
+    assert parts + len(totals) == len(found)  # and no line stands in a category nobody adds up
+    return found
+
+
+def _grown(before: dict, after: dict, section: str, key: str, currency: str = "INR", n: int = 1) -> dict:
+    out = {}
+    for whose in (ALL, REAL, TEST, NONE, DIFFER):
+        now, was = (f.get((section, whose, key, currency)) for f in (after, before))
+        if now is not None and (grown := now[n] - (was[n] if was else 0)):
+            out[whose] = grown
+    return out
+
+
+def _earned(sid: str, amount: str) -> str:
+    did, _ = _paid_in(sid, amount, amount, "INR")
+    _post(did)
+    return did
+
+
+def test_every_figure_stands_in_one_category_and_the_categories_add_up(enabled, store):  # noqa: F811
+    from tests.payments.test_ledger_fx_settlement_db import PROVISIONAL, _rzp_usd
+    real, test, unmarked = (make_streamer(f"authtest-rep-cat-{n}") for n in ("real", "test", "none"))
+    mark_creators([real], "real")
+    mark_creators([test], "test")
+    agencies = {}
+    for name, creator_mark, agency_mark in (("both", "real", "real"), ("differ", "test", "real")):
+        aff, sid = affiliation(enabled, f"rep-cat-{name}")
+        seed_rate(aff, 200, datetime.now(UTC) - timedelta(days=2))
+        mark_creators([sid], creator_mark)
+        with fixture_db() as conn:
+            [(agency,)] = conn.execute("SELECT agency_id::text FROM public.agency_affiliations WHERE id = %s",
+                                       (aff,)).fetchall()
+        mark_agency(agency, agency_mark)
+        agencies[name] = sid
+    _, _, payee, invoice, a, h = approved(enabled, "rep-cat-pay", "XS")
+    mark_agency(payee, "test")
+
+    def read(conn) -> dict:
+        return assert_adds_up(_lines(conn, None, LONG_AGO, _now(conn)))
+
+    with fixture_db() as conn:
+        before = read(conn)
+    _earned(real, "1000")
+    _earned(test, "2000")
+    _earned(unmarked, "4000")
+    _rzp_usd(test)
+    commission = {}
+    for name, sid in agencies.items():
+        did = _earned(sid, "8000" if name == "both" else "16000")
+        assert accrue(did) is not None
+        commission[name] = expected(did, 200)[0]
+    assert pay(a, h, invoice, "UTR-CATEGORY").status_code == 201
+    with fixture_db() as conn:
+        after = read(conn)
+        assert _grown(before, after, "ledger", GROSS) == {
+            ALL: 3100000, REAL: 900000, TEST: 1800000, NONE: 400000}  # no test money in the real total
+        assert _grown(before, after, "ledger", GROSS, "USD") == {ALL: PROVISIONAL, TEST: PROVISIONAL}
+        assert _grown(before, after, "fx_provisional", "provisional_inr_recognized_in_period") == {
+            ALL: PROVISIONAL, TEST: PROVISIONAL}
+        assert _grown(before, after, "fx_provisional", "records_not_yet_settled_at_period_end", "", 2) == {ALL: 1, TEST: 1}
+        assert _grown(before, after, "activity", "donations_recognized_in_period", "", 2) == {
+            ALL: 6, REAL: 2, TEST: 3, NONE: 1}
+        assert _grown(before, after, "activity", "donations_recognized_in_period", "", 3) == {
+            ALL: 5, REAL: 2, TEST: 2, NONE: 1}
+        assert commission["both"] > 0 and commission["differ"] > commission["both"]
+        assert _grown(before, after, "ledger", COMMISSION, n=0) == {  # one line of its own, in no other category
+            ALL: sum(commission.values()), REAL: commission["both"], DIFFER: commission["differ"]}
+        assert _grown(before, after, "agency_payments", "recorded_in_period", n=0) == {ALL: 3000, TEST: 3000}
+
+        # a category nobody prints is not passed over: the report would not be stored (TEST-ONLY, rolled back)
+        end = _now(conn)
+        report = "SELECT public.report_build_platform(%s, %s) -> 'reconciliation'"
+        name = "real_test_and_unclassified_add_up_to_every_total"
+        good = conn.execute(report, (LONG_AGO, end)).fetchone()[0]
+        assert {c["name"]: c["ok"] for c in good["checks"]}[name] is True
+        with conn.transaction(force_rollback=True):
+            conn.execute("ALTER TABLE public.agencies DROP CONSTRAINT agencies_classification_check")
+            conn.execute("UPDATE public.agencies SET classification = 'other' WHERE id = %s", (payee,))
+            bad = conn.execute(report, (LONG_AGO, end)).fetchone()[0]
+        assert {c["name"]: c["ok"] for c in bad["checks"]}[name] is False and bad["ok"] is False
+
+
+def test_an_exported_payout_follows_each_creators_mark_not_an_excluded_line(api, policy):  # noqa: F811
+    _resolve_mismatches()  # W4's gate open, as the payout tests have it
+    _monitor_ran()
+    real, _ = payout_creator()
+    test, _ = payout_creator()
+    without_account, _ = payout_creator(None)
+    for sid, amount in ((real, 100), (test, 300), (without_account, 700)):
+        payout_earn(sid, amount)
+    mark_creators([real], "real")
+    mark_creators([test, without_account], "test")
+    with fixture_db() as conn:
+        before = assert_adds_up(_lines(conn, None, LONG_AGO, _now(conn)))
+    batch, _ = _batch_of(real, test, without_account)
+    a, ha, auth, owner_id = _admin_session(api, "rep-cat-payout")
+    policy(owner_id)
+    assert _approve(a, ha, auth, batch, _digest(batch)).json()["result"] == "approved"
+    assert _post_with(a, ha, auth, "payout.manifest.export", batch, {}, "manifest", None).status_code == 200
+    r = _export(a, ha, auth, batch)
+    assert r.status_code == 200, r.text
+    with fixture_db() as conn:
+        after = assert_adds_up(_lines(conn, None, LONG_AGO, _now(conn)))
+        lines = dict(conn.execute("SELECT streamer_id::text, amount_inr_paise FROM public.ledger_payout_batch_lines "
+                                  "WHERE batch_id = %s", (batch,)).fetchall())
+    assert lines[real] != lines[test] and lines[without_account] > 0
+    for key in ("exported_in_period", "exported_cumulative"):
+        assert _grown(before, after, "payouts_exported", key) == {
+            ALL: lines[real] + lines[test], REAL: lines[real], TEST: lines[test]}
+
+
+def _report(report_id: str) -> tuple[dict, str]:
+    with fixture_db() as conn:
+        text, digest = conn.execute("SELECT data_json, data_sha256 FROM public.report_versions WHERE report_id = %s",
+                                    (report_id,)).fetchone()
+    return json.loads(text), digest
+
+
+def _changed(data: dict, phase: str, component: str = "gross_recognized/gross") -> dict:
+    """category -> (before, now) in INR paise of one figure, as the report prints it."""
+    out = {}
+    for x in data["lines"]:
+        if x["section"] == CHANGED + phase and x["key"].startswith(f"ledger/razorpay/INR/{component}/"):
+            out.setdefault(x["key"].rsplit("/", 1)[1], {})[x["status"]] = int(x["amount_inr_paise"])
+    return {k: (v["before"], v["now"]) for k, v in out.items()}
+
+
+def test_a_later_mark_leaves_the_stored_month_alone_and_the_next_month_says_what_moved(portal):  # noqa: F811
+    switch_on()
+    one, two, three = _month_back(4), _month_back(3), _month_back(2)
+    sid = make_streamer("authtest-rep-later")
+    date_back(_earned(sid, "1000"), datetime(one.year, one.month, 10, 12, tzinfo=UTC))
+    result, first, _ = month_call("platform", None, one)
+    assert result == "created"
+    stored, digest = _report(first)
+    assert_adds_up(stored["lines"])
+    held = {w: int(stored["closing_by_account"].get(f"ledger/razorpay/INR/gross_recognized/gross/{w}", {"inr": 0})["inr"])
+            for w in (NONE, TEST)}
+    assert held[NONE] >= 100000
+    mark_creators([sid], "test")
+    result, second, _ = month_call("platform", None, two)
+    assert result == "created"  # a mark moves no total, so the chain of months holds
+    data, _ = _report(second)
+    assert data["opening"] == stored["closing"]
+    assert _changed(data, "opening") == {NONE: (held[NONE], held[NONE] - 100000), TEST: (held[TEST], held[TEST] + 100000)}
+    found = assert_adds_up(data["lines"])
+    opening = GROSS.replace("closing", "opening")
+    assert found["ledger", TEST, opening, "INR"][1] == held[TEST] + 100000
+    assert _report(first) == (stored, digest)  # the stored month is as it was
+    result, third, _ = month_call("platform", None, three)
+    assert result == "created"
+    assert not [x for x in _report(third)[0]["lines"] if x["section"].startswith(CHANGED)]  # said once, where it moved
+
+
+def test_a_corrected_version_says_which_figures_changed_category(api, policy):  # noqa: F811
+    switch_on()
+    day = today_ist() - timedelta(days=7)
+    sid = make_streamer("authtest-rep-recat")
+    date_back(_earned(sid, "1000"), datetime(day.year, day.month, day.day, 12, tzinfo=UTC) - IST)
+    a, h, auth, owner_id = _admin_session(api, "rep-recat")
+    policy(owner_id)
+    first = a.post(ADM, json={"kind": "platform", "from": str(day), "to": str(day)}, headers=h).json()["report_id"]
+    stored, digest = _report(first)
+    assert not [x for x in stored["lines"] if x["section"].startswith(CHANGED)]
+
+    def correct(rid: str) -> dict:
+        grant = ceremony(a, h, auth, "report.correct", f"report:{rid}", {})["grant_id"]
+        r = a.post(f"{ADM}/{rid}/correct", json={"reason": "a test creator had no mark yet"}, headers={**h, GRANT: grant})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    assert correct(first)["result"] == "unchanged"
+    mark_creators([sid], "test")
+    fixed = correct(first)
+    assert (fixed["result"], fixed["version"]) == ("corrected", 2)
+    data, _ = _report(fixed["report_id"])
+    moved = _changed(data, "closing")
+    assert set(moved) == {NONE, TEST} and [now - was for was, now in (moved[NONE], moved[TEST])] == [-100000, 100000]
+    assert data["closing"] == stored["closing"] and _report(first) == (stored, digest)
+    assert_adds_up(data["lines"])
+    assert correct(fixed["report_id"])["result"] == "unchanged"  # the same marks give the same text again
+
+
+def test_an_agencys_own_statement_never_shows_a_mark(portal):  # noqa: F811
+    from tests.agency.test_agency_invoicing_db import eligible, partner
+    _, _, agency_id, aff = partner(portal, "rep-nomark")
+    eligible(agency_id, aff, 200)
+    sql = "SELECT public.report_compose('agency', %s, %s, %s)::text"
+    day = today_ist()
+    seen = []
+    for value in (None, "test", "real"):
+        if value:
+            mark_agency(agency_id, value)
+        with fixture_db() as conn:
+            seen.append(conn.execute(sql, (agency_id, day, day)).fetchone()[0])
+    assert seen[0] == seen[1] == seen[2] and "_accounts" not in seen[0] and "by_account" not in seen[0]

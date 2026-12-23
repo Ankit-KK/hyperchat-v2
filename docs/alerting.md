@@ -74,7 +74,7 @@ which raises one `alerts_rate_limited`.)
 - **Backups:** no backend code path reports a backup failure, so backups have no alert here. Backup and off-site failures stay with the host's systemd `OnFailure` units from the S0-6 monitoring work. Those units are installed on the server and are not in this repository.
 
 Migration 9021 (financial reports) adds `report_not_reconciled` (critical: the figures do not reconcile with the
-ledger; nothing was stored) and `report_opening_mismatch` (error: a month's opening differs from the previous month's
+ledger, or real, test and unclassified do not add up to a total; nothing was stored) and `report_opening_mismatch` (error: a month's opening differs from the previous month's
 stored closing; nothing was stored), both written by the database, source `reports`.
 
 ## Delivery

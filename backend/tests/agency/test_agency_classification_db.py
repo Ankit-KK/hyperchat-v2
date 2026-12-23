@@ -210,7 +210,8 @@ def test_no_other_database_function_or_view_reads_the_classification(portal):  #
             "AND prosrc ~ '\\mclassification\\M'")}
         views = conn.execute("SELECT count(*) FROM pg_views WHERE schemaname = 'public' AND definition ~ 'agenc' "
                              "AND definition ~ '\\mclassification\\M'").fetchone()[0]
-    assert readers == {"agency_classify"} and views == 0
+    # 9021: the platform report prints real, test and unclassified figures apart (owner, 2026-12-23)
+    assert readers == {"agency_classify", "report_build_platform"} and views == 0
 
 
 def test_the_agency_portal_never_shows_the_mark(portal):  # noqa: F811

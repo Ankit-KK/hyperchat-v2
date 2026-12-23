@@ -111,7 +111,8 @@ UNGUARDED_FUNCTIONS = {
     "payment_refund_confirm": COLUMNS["payment_refund_confirmations.actor_user_id"],
     "donation_audio_replay": "a creator or moderator replays an alert; no passkey action, records only a label",
     "report_actor_ok": "reads only: whether the named account is an active administrator with a live session",
-    "report_generate_core": "internal: only the month, range and correction entry points call it; they decide the actor",
+    "report_generate_core": "internal: only the month and range entry points call it; they decide the actor, and a named "
+                            "administrator's session is checked again and held here before the insert",
     "report_admin_list": "reads only", "report_admin_get": "reads only",
     "report_request_range": "an information-only range report needs no passkey; it records the named administrator, "
                             "and the report is the record (report_versions.actor_user_id)",

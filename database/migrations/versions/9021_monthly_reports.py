@@ -41,12 +41,29 @@ The administrator named to report_request_range, report_admin_list and report_ad
 administrator and hold a live session (owner decision 2026-12-23), read against the actual clock: a session that ended
 while the calling transaction was open does not count. The three refuse any transaction that is not READ COMMITTED (an
 older snapshot could miss a session that was ended). Every time a report stores or counts by stays as it was.
-Remaining risk: a taken-over API can still name another administrator who is signed in at that moment; nothing here
-proves that this administrator asked for the report.
+report_request_range checks again after its wait for the report's lock and, right before the insert, holds the account's
+row and one live session of it until commit: a session or an account that ended while the request waited stores nothing.
+Remaining risk: no session is named to these functions, so what is held is SOME live session of that administrator, not
+necessarily the request's own; and a taken-over API can still name another administrator who is signed in at that
+moment. Nothing here proves that this administrator asked for the report.
 
 Agency payments count in the month they were RECORDED, a void in the month it was recorded (both tables are append-only),
-so neither changes an older month. Test accounts are inside these figures and are not split out: the real/test marks
-(0108, 0110) are approved for public statistics only, so the platform report names the split as waiting for the owner.
+so neither changes an older month.
+
+Real, test and unclassified accounts (owner decision 2026-12-23), platform report only
+* Every figure is printed for all_accounts (the only figures that were there before) and once per category. The marks
+  are the stored ones and nothing else: a creator's newest creator_classification_events row (0110), an agency's
+  agencies.classification (0108); no mark = unclassified, never real. No name, address or pattern is looked at.
+* Donation money, provisional rates and exported payouts follow the creator's mark, agency payments the agency's. A
+  commission entry belongs to both: where the two marks differ it stands in creator_and_agency_marks_differ alone.
+* The marks are read when a version is made, not as they were at the donation: accounts are created unmarked, so a mark
+  at donation time would leave a test account outside the test figures for good. A stored version never changes. The
+  running figures per category are stored with it (opening_by_account, closing_by_account), and a later report whose
+  opening differs from the stored closing, or a corrected version whose closing differs from version 1, prints both
+  amounts (changed_since_an_earlier_report). A custom range has no previous report to compare with.
+* The categories must add up to every total (a reconciliation check): otherwise nothing is stored and an alert is
+  written. No ledger record is changed.
+* An agency's own statement never shows or reads a mark.
 
 Agency statements never carry creator earnings, viewer data, fee_bp, applied_bp, streamer or donation ids. They list the
 affiliated creators with their AGREED rate (names only) and show commission only as agency totals.
@@ -105,7 +122,7 @@ PLATFORM_WAITS = (
     ("held_funds_rejected_donations", "0123"), ("creator_reserves", "0125"),
     ("creator_payouts_paid", "the payout result import"), ("outstanding_creator_liabilities", "0125"),
     ("outstanding_agency_liabilities", "0125"), ("unreconciled_transactions", "0124"),
-    ("of_which_test_accounts", "an owner decision"), ("net_platform_earnings", "0124"),
+    ("net_platform_earnings", "0124"),
 )
 
 NEW_TABLES = ("report_settings", "report_versions")
@@ -291,9 +308,35 @@ BUILD_PLATFORM_SQL = r"""
     DECLARE v jsonb;
     BEGIN
         WITH e AS MATERIALIZED (
-            SELECT l.id, l.donation_id, l.provider, l.currency::text AS currency, l.entry_kind, l.component,
-                   l.amount_minor, l.amount_inr_paise, (l.posted_at < p_start) AS opening
+            SELECT l.id, l.donation_id, l.streamer_id, l.agreement_id, l.provider, l.currency::text AS currency,
+                   l.entry_kind, l.component, l.amount_minor, l.amount_inr_paise, (l.posted_at < p_start) AS opening
             FROM public.ledger_entries l WHERE l.posted_at < p_end
+        ), whose(cat, ord) AS (
+            VALUES ('real_accounts', 1), ('test_accounts', 2), ('unclassified_accounts', 3),
+                   ('creator_and_agency_marks_differ', 4)  -- commission only: it belongs to a creator and an agency
+        ), cm AS MATERIALIZED (  -- a creator's mark is its newest event (0110); no event = unclassified
+            SELECT DISTINCT ON (ev.streamer_id) ev.streamer_id, ev.classification || '_accounts' AS cat
+            FROM public.creator_classification_events ev ORDER BY ev.streamer_id, ev.id DESC
+        ), am AS MATERIALIZED (  -- an agency's mark is agencies.classification (0108); NULL = unclassified
+            SELECT ag.id AS agency_id, COALESCE(ag.classification, 'unclassified') || '_accounts' AS cat
+            FROM public.agencies ag
+        ), ec AS MATERIALIZED (  -- each entry in exactly one category (the totals below read e, never this)
+            SELECT e.*, CASE WHEN e.component <> 'commission' THEN w.creator WHEN w.creator = w.agency THEN w.creator
+                             ELSE 'creator_and_agency_marks_differ' END AS cat
+            FROM e LEFT JOIN cm ON cm.streamer_id = e.streamer_id
+            LEFT JOIN public.agency_affiliations af ON af.id = e.agreement_id  -- 0073: a commission's agreement
+            LEFT JOIN am ON am.agency_id = af.agency_id
+            CROSS JOIN LATERAL (SELECT COALESCE(cm.cat, 'unclassified_accounts') AS creator,
+                                       COALESCE(am.cat, 'unclassified_accounts') AS agency) w
+        ), gs AS (
+            SELECT ec.provider, ec.currency, ec.entry_kind, ec.component, ec.cat,
+                   COALESCE(sum(ec.amount_minor) FILTER (WHERE ec.opening), 0)::bigint AS o_minor,
+                   COALESCE(sum(ec.amount_minor) FILTER (WHERE NOT ec.opening), 0)::bigint AS m_minor,
+                   COALESCE(sum(ec.amount_minor), 0)::bigint AS c_minor,
+                   COALESCE(sum(ec.amount_inr_paise) FILTER (WHERE ec.opening), 0)::bigint AS o_inr,
+                   COALESCE(sum(ec.amount_inr_paise) FILTER (WHERE NOT ec.opening), 0)::bigint AS m_inr,
+                   COALESCE(sum(ec.amount_inr_paise), 0)::bigint AS c_inr
+            FROM ec GROUP BY ec.provider, ec.currency, ec.entry_kind, ec.component, ec.cat
         ), g AS (
             SELECT e.provider, e.currency, e.entry_kind, e.component, count(*) AS n,
                    COALESCE(sum(e.amount_minor) FILTER (WHERE e.opening), 0)::bigint AS o_minor,
@@ -334,6 +377,42 @@ BUILD_PLATFORM_SQL = r"""
                                                       WHERE s.donation_id = x.donation_id
                                                         AND s.recorded_at < p_end)) AS unsettled
             FROM e x WHERE x.entry_kind = 'gross_recognized' AND x.currency <> 'INR'
+        ), fxs AS (
+            SELECT x.cat, COALESCE(sum(x.amount_inr_paise) FILTER (WHERE NOT x.opening), 0)::bigint AS prov_inr,
+                   count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM public.ledger_fx_settlements s
+                                                      WHERE s.donation_id = x.donation_id
+                                                        AND s.recorded_at < p_end)) AS unsettled
+            FROM ec x WHERE x.entry_kind = 'gross_recognized' AND x.currency <> 'INR' GROUP BY x.cat
+        ), act AS (
+            SELECT count(DISTINCT e.donation_id) AS n, count(DISTINCT e.streamer_id) AS who
+            FROM e WHERE e.entry_kind = 'gross_recognized' AND NOT e.opening
+        ), acts AS (
+            SELECT ec.cat, count(DISTINCT ec.donation_id) AS n, count(DISTINCT ec.streamer_id) AS who
+            FROM ec WHERE ec.entry_kind = 'gross_recognized' AND NOT ec.opening GROUP BY ec.cat
+        ), pxs AS (  -- an export's total is the sum of its batch's lines without an exclusion (0090, 0097: append-only)
+            SELECT COALESCE(cm.cat, 'unclassified_accounts') AS cat,
+                   COALESCE(sum(bl.amount_inr_paise) FILTER (WHERE p.recorded_at >= p_start), 0)::bigint AS in_period,
+                   COALESCE(sum(bl.amount_inr_paise), 0)::bigint AS cumulative
+            FROM public.ledger_payout_exports p
+            JOIN public.ledger_payout_batch_lines bl ON bl.batch_id = p.batch_id AND bl.excluded_reason IS NULL
+            LEFT JOIN cm ON cm.streamer_id = bl.streamer_id
+            WHERE p.recorded_at < p_end GROUP BY 1
+        ), paids AS (
+            SELECT p.currency, COALESCE(am.cat, 'unclassified_accounts') AS cat,
+                   COALESCE(sum(p.amount_minor) FILTER (WHERE p.recorded_at >= p_start), 0)::bigint AS recorded,
+                   COALESCE(sum(p.amount_minor) FILTER (WHERE v.voided_at >= p_start AND v.voided_at < p_end), 0)::bigint AS voided,
+                   COALESCE(sum(p.amount_minor) FILTER (WHERE v.voided_at IS NULL OR v.voided_at >= p_end), 0)::bigint AS standing
+            FROM public.agency_invoice_payments p LEFT JOIN am ON am.agency_id = p.agency_id
+            LEFT JOIN public.agency_invoice_payment_voids v ON v.payment_id = p.id
+            WHERE p.recorded_at < p_end GROUP BY 1, 2
+        ), splits AS (  -- every running figure per category, at the period's start and end (for the next report)
+            SELECT 'ledger/' || gs.provider || '/' || gs.currency || '/' || gs.entry_kind || '/' || gs.component || '/'
+                   || gs.cat AS k, gs.o_minor, gs.o_inr, gs.c_minor, gs.c_inr FROM gs
+            UNION ALL
+            SELECT 'payouts_exported/INR/' || pxs.cat, 0, pxs.cumulative - pxs.in_period, 0, pxs.cumulative FROM pxs
+            UNION ALL
+            SELECT 'agency_payments/' || paids.currency || '/' || paids.cat,
+                   paids.standing - paids.recorded + paids.voided, 0, paids.standing, 0 FROM paids
         ), px AS (
             SELECT COALESCE(sum(p.total_inr_paise) FILTER (WHERE p.recorded_at >= p_start), 0)::bigint AS in_period,
                    COALESCE(sum(p.total_inr_paise), 0)::bigint AS cumulative,
@@ -341,7 +420,7 @@ BUILD_PLATFORM_SQL = r"""
             FROM public.ledger_payout_exports p WHERE p.recorded_at < p_end
         ), @@PAID_CTES@@ls AS (
             SELECT l.line, l.ord FROM (
-                SELECT jsonb_build_object('section', 'ledger',
+                SELECT jsonb_build_object('section', 'ledger/all_accounts',
                            'key', g.provider || '/' || g.entry_kind || '/' || g.component || '/' || ph.phase,
                            'currency', g.currency, 'status', @@STATUS_G@@,
                            'amount_minor', (CASE ph.phase WHEN 'opening' THEN g.o_minor WHEN 'movement' THEN g.m_minor
@@ -355,26 +434,97 @@ BUILD_PLATFORM_SQL = r"""
                 FROM g CROSS JOIN (VALUES ('opening', 1), ('movement', 2), ('closing', 3)) AS ph(phase, ord)
             ) l
         ), extra AS (
-            SELECT jsonb_build_object('section', 'fx_provisional', 'key', 'provisional_inr_recognized_in_period',
+            SELECT jsonb_build_object('section', 'activity/all_accounts', 'key', 'donations_recognized_in_period',
+                       'currency', '', 'status', 'info', 'amount_minor', NULL, 'amount_inr_paise', NULL,
+                       'note', 'donations ' || act.n::text || ' - creators ' || act.who::text) AS line, 'a0' AS ord
+            FROM act
+            UNION ALL
+            SELECT jsonb_build_object('section', 'fx_provisional/all_accounts', 'key', 'provisional_inr_recognized_in_period',
                        'currency', 'INR', 'status', 'provisional', 'amount_minor', NULL,
                        'amount_inr_paise', (SELECT prov_inr FROM fx)::text, 'note', '') AS line, 'a1' AS ord
             UNION ALL
-            SELECT jsonb_build_object('section', 'fx_provisional', 'key', 'records_not_yet_settled_at_period_end',
+            SELECT jsonb_build_object('section', 'fx_provisional/all_accounts', 'key', 'records_not_yet_settled_at_period_end',
                        'currency', '', 'status', 'provisional', 'amount_minor', NULL, 'amount_inr_paise', NULL,
                        'note', 'records ' || (SELECT unsettled FROM fx)::text), 'a2'
             UNION ALL
-            SELECT jsonb_build_object('section', 'payouts_exported', 'key', 'exported_in_period', 'currency', 'INR',
+            SELECT jsonb_build_object('section', 'payouts_exported/all_accounts', 'key', 'exported_in_period', 'currency', 'INR',
                        'status', 'exported', 'amount_minor', NULL, 'amount_inr_paise', (SELECT in_period FROM px)::text,
                        'note', 'files ' || (SELECT n_period FROM px)::text
                                || ' - exported for payment, payment is not confirmed'), 'a3'
             UNION ALL
-            SELECT jsonb_build_object('section', 'payouts_exported', 'key', 'exported_cumulative', 'currency', 'INR',
+            SELECT jsonb_build_object('section', 'payouts_exported/all_accounts', 'key', 'exported_cumulative', 'currency', 'INR',
                        'status', 'exported', 'amount_minor', NULL, 'amount_inr_paise', (SELECT cumulative FROM px)::text,
                        'note', 'exported for payment, payment is not confirmed'), 'a4'
             UNION ALL
             @@PAID_LINES@@
             UNION ALL
             @@WAITS@@
+        ), sp AS (  -- the same lines once per category; a category without a figure is a real 0
+            SELECT jsonb_build_object('section', 'ledger/' || w.cat,
+                       'key', g.provider || '/' || g.entry_kind || '/' || g.component || '/' || ph.phase,
+                       'currency', g.currency, 'status', @@STATUS_G@@,
+                       'amount_minor', COALESCE(CASE ph.phase WHEN 'opening' THEN gs.o_minor WHEN 'movement' THEN gs.m_minor
+                                                ELSE gs.c_minor END, 0)::text,
+                       'amount_inr_paise', COALESCE(CASE ph.phase WHEN 'opening' THEN gs.o_inr WHEN 'movement' THEN gs.m_inr
+                                                    ELSE gs.c_inr END, 0)::text,
+                       'note', CASE WHEN g.entry_kind = 'component_reversal'
+                                    THEN 'reversal - subtract from the recognized row of this component'
+                                    ELSE '' END) AS line,
+                   w.ord || '/1/' || g.provider || '/' || g.currency || '/' || g.entry_kind || '/' || g.component || '/'
+                   || ph.ord AS ord
+            FROM g CROSS JOIN (VALUES ('opening', 1), ('movement', 2), ('closing', 3)) AS ph(phase, ord) CROSS JOIN whose w
+            LEFT JOIN gs ON gs.provider = g.provider AND gs.currency = g.currency AND gs.entry_kind = g.entry_kind
+                        AND gs.component = g.component AND gs.cat = w.cat
+            WHERE w.ord < 4 OR g.component = 'commission'
+            UNION ALL
+            SELECT jsonb_build_object('section', 'activity/' || w.cat, 'key', 'donations_recognized_in_period',
+                       'currency', '', 'status', 'info', 'amount_minor', NULL, 'amount_inr_paise', NULL,
+                       'note', 'donations ' || COALESCE(acts.n, 0)::text || ' - creators ' || COALESCE(acts.who, 0)::text),
+                   w.ord || '/2'
+            FROM whose w LEFT JOIN acts ON acts.cat = w.cat WHERE w.ord < 4
+            UNION ALL
+            SELECT jsonb_build_object('section', 'fx_provisional/' || w.cat, 'key', k.key, 'currency', k.currency,
+                       'status', 'provisional', 'amount_minor', NULL, 'amount_inr_paise', k.inr, 'note', k.note),
+                   w.ord || '/3/' || k.ord
+            FROM whose w LEFT JOIN fxs ON fxs.cat = w.cat CROSS JOIN LATERAL (VALUES
+                ('provisional_inr_recognized_in_period', 'INR', COALESCE(fxs.prov_inr, 0)::text, '', 1),
+                ('records_not_yet_settled_at_period_end', '', NULL, 'records ' || COALESCE(fxs.unsettled, 0)::text, 2)
+                ) AS k(key, currency, inr, note, ord) WHERE w.ord < 4
+            UNION ALL
+            SELECT jsonb_build_object('section', 'payouts_exported/' || w.cat, 'key', k.key, 'currency', 'INR',
+                       'status', 'exported', 'amount_minor', NULL, 'amount_inr_paise', k.inr::text,
+                       'note', 'one file can pay creators of several categories, so files are not split'
+                               || ' - exported for payment, payment is not confirmed'),
+                   w.ord || '/4/' || k.ord
+            FROM whose w LEFT JOIN pxs ON pxs.cat = w.cat CROSS JOIN LATERAL (VALUES
+                ('exported_in_period', COALESCE(pxs.in_period, 0), 1),
+                ('exported_cumulative', COALESCE(pxs.cumulative, 0), 2)) AS k(key, inr, ord) WHERE w.ord < 4
+            UNION ALL
+            SELECT jsonb_build_object('section', 'agency_payments/' || w.cat, 'key', k.key, 'currency', paid.currency,
+                       'status', 'recorded', 'amount_minor', k.minor::text, 'amount_inr_paise', NULL,
+                       'note', 'recorded by hand - not confirmed by the bank'),
+                   w.ord || '/5/' || paid.currency || '/' || k.ord
+            FROM paid CROSS JOIN whose w LEFT JOIN paids ON paids.currency = paid.currency AND paids.cat = w.cat
+            CROSS JOIN LATERAL (VALUES
+                ('recorded_in_period', COALESCE(paids.recorded, 0), 1), ('voided_in_period', COALESCE(paids.voided, 0), 2),
+                ('recorded_and_not_voided_at_period_end', COALESCE(paids.standing, 0), 3)) AS k(key, minor, ord)
+            WHERE w.ord < 4
+        ), adds AS (  -- the printed categories add up to every printed total, and so do the counts in the notes
+            SELECT COALESCE(bool_and(s.n IS NOT NULL
+                                     AND s.minor IS NOT DISTINCT FROM (z.line ->> 'amount_minor')::numeric
+                                     AND s.inr IS NOT DISTINCT FROM (z.line ->> 'amount_inr_paise')::numeric), true)
+                   AND (SELECT fx.unsettled FROM fx) = (SELECT COALESCE(sum(fxs.unsettled), 0) FROM fxs)
+                   AND (SELECT act.n FROM act) = (SELECT COALESCE(sum(acts.n), 0) FROM acts)
+                   AND (SELECT act.who FROM act) = (SELECT COALESCE(sum(acts.who), 0) FROM acts) AS ok
+            FROM (SELECT ls.line FROM ls UNION ALL SELECT extra.line FROM extra) z
+            LEFT JOIN (SELECT split_part(sp.line ->> 'section', '/', 1) AS section, sp.line ->> 'key' AS key,
+                              sp.line ->> 'currency' AS currency, count(*) AS n,
+                              sum((sp.line ->> 'amount_minor')::numeric) AS minor,
+                              sum((sp.line ->> 'amount_inr_paise')::numeric) AS inr
+                       FROM sp GROUP BY 1, 2, 3) s
+                   ON s.section || '/all_accounts' = z.line ->> 'section' AND s.key = z.line ->> 'key'
+                      AND s.currency = z.line ->> 'currency'
+            WHERE z.line ->> 'status' <> 'unavailable'
         )
         SELECT jsonb_build_object(
             'ledger_high_water', COALESCE((SELECT max(e.id) FROM e), 0),
@@ -385,15 +535,24 @@ BUILD_PLATFORM_SQL = r"""
             'closing', COALESCE((SELECT jsonb_object_agg(g.provider || '/' || g.currency || '/' || g.entry_kind || '/'
                                                           || g.component,
                                     jsonb_build_object('minor', g.c_minor::text, 'inr', g.c_inr::text)) FROM g), '{}'::jsonb),
+            'opening_by_account', COALESCE((SELECT jsonb_object_agg(q.k, jsonb_build_object('minor', q.o_minor::text,
+                                                                                            'inr', q.o_inr::text))
+                          FILTER (WHERE q.o_minor <> 0 OR q.o_inr <> 0) FROM splits q), '{}'::jsonb),
+            'closing_by_account', COALESCE((SELECT jsonb_object_agg(q.k, jsonb_build_object('minor', q.c_minor::text,
+                                                                                            'inr', q.c_inr::text))
+                          FILTER (WHERE q.c_minor <> 0 OR q.c_inr <> 0) FROM splits q), '{}'::jsonb),
             'reconciliation', jsonb_build_object(
-                'ok', (SELECT identity_ok FROM chk) AND (SELECT ok FROM dn),
+                'ok', (SELECT identity_ok FROM chk) AND (SELECT ok FROM dn) AND (SELECT ok FROM adds),
                 'checks', jsonb_build_array(
                     jsonb_build_object('name', 'gross_equals_creator_tds_platform_per_donation',
                                        'ok', (SELECT identity_ok FROM chk)),
                     jsonb_build_object('name', 'recognized_gross_equals_the_donation_amount_inr',
-                                       'ok', (SELECT ok FROM dn)))),
+                                       'ok', (SELECT ok FROM dn)),
+                    jsonb_build_object('name', 'real_test_and_unclassified_add_up_to_every_total',
+                                       'ok', (SELECT ok FROM adds)))),
             'lines', COALESCE((SELECT jsonb_agg(u.line ORDER BY u.src, u.ord COLLATE "C") FROM (
-                                   SELECT line, ord, 1 AS src FROM ls UNION ALL SELECT line, ord, 2 FROM extra) u), '[]'::jsonb))
+                                   SELECT line, ord, 1 AS src FROM ls UNION ALL SELECT line, ord, 2 FROM extra
+                                   UNION ALL SELECT line, ord, 3 FROM sp) u), '[]'::jsonb))
         INTO v;
         RETURN v;
     END $$
@@ -521,6 +680,7 @@ def _paid(body: str, only: str, order: str) -> str:
 
 def _platform_sql() -> str:
     return _paid(_sql(BUILD_PLATFORM_SQL), "", "'a5'").replace(
+        "'section', 'agency_payments', ", "'section', 'agency_payments/all_accounts', ").replace(
         "@@STATUS_G@@", "CASE WHEN g.entry_kind = 'fx_settlement_adjustment' THEN 'final_settlement_adjustment' "
         f"ELSE {_STATUS.format(c='g.currency')} END").replace(
         "@@WAITS@@", _wait_lines(PLATFORM_WAITS).replace(" AS sort_key", "").replace("AS line, w.section", "AS line, 'z' || w.section"))
@@ -540,11 +700,47 @@ COMPOSE_SQL = r"""
         v_end timestamptz := public.report_ist_start(p_to + 1);
         v_b jsonb;
         v_meta jsonb;
+        v_moved jsonb := '[]'::jsonb;
+        v_split jsonb := '{}'::jsonb;
     BEGIN
         IF p_kind = 'platform' THEN
             v_b := public.report_build_platform(v_start, v_end);
+            v_split := jsonb_build_object('opening_by_account', v_b -> 'opening_by_account',
+                                          'closing_by_account', v_b -> 'closing_by_account');
             v_meta := jsonb_build_array(jsonb_build_object('section', 'meta', 'key', 'report', 'currency', '', 'status', 'info',
-                                            'amount_minor', NULL, 'amount_inr_paise', NULL, 'note', 'platform financial report'));
+                                            'amount_minor', NULL, 'amount_inr_paise', NULL, 'note', 'platform financial report'),
+                jsonb_build_object('section', 'meta', 'key', 'accounts', 'currency', '', 'status', 'info',
+                    'amount_minor', NULL, 'amount_inr_paise', NULL,
+                    'note', 'all_accounts holds real, test and unclassified accounts together. The categories follow the '
+                            || 'marks administrators had recorded when this version was made, not when a donation was made.'));
+            -- a mark (or an entry) recorded since an earlier stored report moves figures between the categories: both
+            -- amounts are printed. A month's opening is compared with the previous month's stored closing (its newest
+            -- version), a corrected version's closing with version 1 (it never changes, so the same figures compose the
+            -- same text again). A custom range has no previous report.
+            SELECT COALESCE(jsonb_agg(jsonb_build_object('section', 'changed_since_an_earlier_report/' || q.phase,
+                       'key', q.k, 'currency', split_part(q.k, '/', CASE WHEN q.k LIKE 'ledger/%' THEN 3 ELSE 2 END),
+                       'status', x.status, 'amount_minor', x.fig ->> 'minor', 'amount_inr_paise', x.fig ->> 'inr',
+                       'note', x.note) ORDER BY q.phase DESC, q.k COLLATE "C", x.ord), '[]'::jsonb)
+            INTO v_moved
+            FROM (SELECT f.phase, f.note, d.k, COALESCE(f.was -> d.k, '{"minor": "0", "inr": "0"}'::jsonb) AS was,
+                         COALESCE(f.is_now -> d.k, '{"minor": "0", "inr": "0"}'::jsonb) AS is_now
+                  FROM ((SELECT 'opening'::text AS phase, 'the closing stored in the report of the previous month, version '
+                                || r.version::text AS note, (r.data_json::jsonb) -> 'closing_by_account' AS was,
+                                v_b -> 'opening_by_account' AS is_now
+                         FROM public.report_versions r
+                         WHERE r.kind = 'platform' AND extract(day FROM p_from) = 1
+                           AND p_to = (p_from + interval '1 month')::date - 1 AND r.to_date = p_from - 1
+                           AND r.from_date = (date_trunc('month', (p_from - 1)::timestamp))::date
+                         ORDER BY r.version DESC LIMIT 1)
+                        UNION ALL
+                        (SELECT 'closing', 'the closing stored in version 1 of this report',
+                                (r.data_json::jsonb) -> 'closing_by_account', v_b -> 'closing_by_account'
+                         FROM public.report_versions r
+                         WHERE r.kind = 'platform' AND r.from_date = p_from AND r.to_date = p_to AND r.version = 1)) f
+                  CROSS JOIN LATERAL (SELECT jsonb_object_keys(f.was) AS k UNION SELECT jsonb_object_keys(f.is_now)) d) q
+            CROSS JOIN LATERAL (VALUES ('before', q.was, q.note, 1), ('now', q.is_now, 'in this report', 2))
+                AS x(status, fig, note, ord)
+            WHERE q.was IS DISTINCT FROM q.is_now;
         ELSE
             v_b := public.report_build_agency(p_agency, v_start, v_end);
             v_meta := jsonb_build_array(jsonb_build_object('section', 'meta', 'key', 'agency', 'currency', '', 'status', 'info',
@@ -563,7 +759,7 @@ COMPOSE_SQL = r"""
                                          'start_utc', to_char(v_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
                                          'end_utc', to_char(v_end AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
             'ledger_high_water', v_b -> 'ledger_high_water', 'opening', v_b -> 'opening', 'closing', v_b -> 'closing',
-            'reconciliation', v_b -> 'reconciliation', 'lines', v_meta || (v_b -> 'lines'));
+            'reconciliation', v_b -> 'reconciliation', 'lines', v_meta || v_moved || (v_b -> 'lines')) || v_split;
     END $$
 """
 
@@ -583,6 +779,7 @@ CORE_SQL = r"""
         v_csv text;
         v_id uuid;
         v_prev jsonb;
+        v_held uuid;
     BEGIN
         IF p_kind IS NULL OR p_kind NOT IN ('platform', 'agency') OR p_from IS NULL OR p_to IS NULL OR p_to < p_from
            OR p_to - p_from >= @@MAXDAYS@@ OR (p_kind = 'agency') <> (p_agency IS NOT NULL)
@@ -604,6 +801,10 @@ CORE_SQL = r"""
         v_key := p_kind || '/' || COALESCE(p_agency::text, '-') || '/' || to_char(p_from::timestamp, 'YYYY-MM-DD') || '/'
                  || to_char(p_to::timestamp, 'YYYY-MM-DD');
         PERFORM pg_advisory_xact_lock(hashtextextended('report/' || v_key, 0));
+        -- the wait may have been long: everything answered or written from here on needs an administrator still signed in
+        IF p_by = 'admin' AND NOT public.report_actor_ok(p_actor) THEN
+            RETURN QUERY SELECT 'not_authorized'::text, NULL::uuid, NULL::integer; RETURN;
+        END IF;
         SELECT r.report_id, r.version INTO v_id, o_version FROM public.report_versions r
             WHERE r.kind = p_kind AND COALESCE(r.agency_id, '00000000-0000-0000-0000-000000000000'::uuid)
                   = COALESCE(p_agency, '00000000-0000-0000-0000-000000000000'::uuid)
@@ -631,6 +832,23 @@ CORE_SQL = r"""
         END IF;
         v_json := v_data::text;
         v_csv := public.report_csv(v_data);
+        IF p_by = 'admin' THEN
+            -- the account, then one live session of it, held until commit (users before sessions, as every other path);
+            -- the last statement is a NEW one, so it reads what was committed while this waited for the two locks.
+            -- No session is named to this function: it holds some live session of that account, not the request's own.
+            PERFORM 1 FROM public.users person WHERE person.id = p_actor FOR SHARE;
+            SELECT live.id INTO v_held FROM public.sessions live
+                WHERE live.user_id = p_actor AND live.revoked_at IS NULL
+                  AND live.idle_expires_at > clock_timestamp() AND live.absolute_expires_at > clock_timestamp()
+                ORDER BY live.absolute_expires_at DESC, live.id LIMIT 1 FOR SHARE;
+            IF NOT EXISTS (SELECT 1 FROM public.sessions live JOIN public.users person ON person.id = live.user_id
+                           WHERE live.id = v_held AND person.id = p_actor AND person.role = 'admin' AND person.is_active
+                             AND live.revoked_at IS NULL
+                             AND live.idle_expires_at > clock_timestamp()
+                             AND live.absolute_expires_at > clock_timestamp()) THEN
+                RETURN QUERY SELECT 'not_authorized'::text, NULL::uuid, NULL::integer; RETURN;
+            END IF;
+        END IF;
         INSERT INTO public.report_versions (kind, agency_id, from_date, to_date, period_start, period_end, period_kind,
                 version, format_version, data_json, data_sha256, csv_body, csv_sha256, ledger_high_water, generated_by,
                 actor_user_id)
