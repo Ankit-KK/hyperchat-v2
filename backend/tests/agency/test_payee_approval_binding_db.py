@@ -269,8 +269,9 @@ def test_a_transaction_older_than_a_new_verification_cannot_end_it(verifier, age
     with db() as conn:
         conn.isolation_level = level
         with pytest.raises(NEEDS_DEFAULT, match="READ COMMITTED"), conn.transaction():
-            assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"  # its first statement: the view is fixed here
+            conn.execute("SELECT 1")  # its first statement: the view is fixed here
             assert call(new, agency, new[1]) == "verified"  # another connection, committed
+            assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
             conn.execute(RECORD, (agency, spend[1], "revoke", Jsonb({}), Jsonb(EVIDENCE), REASON))
     assert [a for a, _ in rows(agency)] == ["verified", "verified"] and not spent(g)
 
