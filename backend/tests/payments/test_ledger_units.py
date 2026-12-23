@@ -176,6 +176,16 @@ def test_l7_no_fx_record_on_razorpay_or_inr_and_none_without_its_recognition():
     assert check.evaluate([row()], 0, ("d9",))["invariants"]["L7"]["donations"] == ["d9"]
 
 
+def test_a_refund_without_its_real_cost_is_named_and_a_difference_its_record_does_not_state_fails_l7():
+    costs = ({"donation_id": "d1", "missing": True, "unfounded": False},
+             {"donation_id": "d2", "missing": False, "unfounded": True},
+             {"donation_id": "d3", "missing": False, "unfounded": False})
+    report = check.evaluate([row()], 0, refund_costs=costs)
+    assert report["refund_cost_missing"] == {"count": 1, "donations": ["d1"]}
+    assert report["invariants"]["L7"]["donations"] == ["d2"] and report["ok"] is False
+    assert check.evaluate([row()], 0, refund_costs=costs[:1])["ok"] is True  # missing is stated, not an error
+
+
 def final_row(**over) -> dict:
     """row() once its shares are final at 104.00 INR, settled after the 25.00 refund: 78.00 left, creator 69.42."""
     return row(**{"currency": "USD", "d_currency": "USD", "final_inr": 10400, "fg_inr": 300, "fc_inr": 267,

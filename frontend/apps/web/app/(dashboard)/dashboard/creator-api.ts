@@ -56,6 +56,7 @@ export type ObsToken = {
   usage_count: number;
   expires_at: string | null;
   revoked_at: string | null;
+  can_show: boolean; // this account may see the link again (Q-42); the server decides again when asked
 };
 /** The two links carry the token: answered once, by the create call only (backend/app/obs/tokens.py obs_urls). */
 export type ObsLinks = {
@@ -236,6 +237,14 @@ export const creatorApi = watched({
       await browserApi.post("/api/v1/dashboard/streamers/{streamer}/obs-tokens", undefined, {
         params: { streamer },
       }),
+    ),
+  revealObsLink: async (streamer: string, tokenId: string) =>
+    cast<Pick<ObsLinks, "player_url" | "media_source_url">>(
+      await browserApi.post(
+        "/api/v1/dashboard/streamers/{streamer}/obs-tokens/{token_id}/reveal",
+        undefined,
+        { params: { streamer, token_id: tokenId } },
+      ),
     ),
   revokeObsToken: async (streamer: string, tokenId: string) =>
     cast<{ token: ObsToken }>(

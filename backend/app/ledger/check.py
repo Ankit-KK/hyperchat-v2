@@ -139,6 +139,21 @@ FX_ORPHANS = """
                       WHERE l.donation_id = f.donation_id AND l.entry_kind = 'gross_recognized')
 """
 
+# 0122 (Q-133), per final donation: `missing` when a processed refund's real cost has no evidence recorded yet (reported,
+# never counted as zero); `unfounded` when its difference entries are not what its newest record says (L7)
+REFUND_COSTS = """
+    SELECT s.donation_id::text AS donation_id, i.refunded IS DISTINCT FROM q.refunded_minor AS missing,
+           COALESCE(q.difference_paise, 0) <> COALESCE(e.booked, 0) AS unfounded
+    FROM public.ledger_fx_share_settlements s
+    LEFT JOIN LATERAL (SELECT sum(c.amount_paise) AS refunded FROM public.payment_integrity_current c
+                       WHERE c.donation_id = s.donation_id AND c.kind = 'refund' AND c.status = 'processed') i ON true
+    LEFT JOIN LATERAL (SELECT x.refunded_minor, x.difference_paise FROM public.ledger_fx_refund_settlements x
+                       WHERE x.donation_id = s.donation_id ORDER BY x.id DESC LIMIT 1) q ON true
+    LEFT JOIN LATERAL (SELECT sum(l.amount_inr_paise) AS booked FROM public.ledger_entries l
+                       WHERE l.donation_id = s.donation_id AND l.entry_kind = 'fx_refund_difference') e ON true
+    WHERE i.refunded IS NOT NULL OR q.refunded_minor IS NOT NULL OR e.booked IS NOT NULL
+"""
+
 
 def _final_left(r) -> int:
     """The INR gross left at the final rate: the settled gross less the reversed part, pro rata (floored as PAY-15)."""
@@ -213,10 +228,13 @@ def _l7(r) -> bool:
         r["g"], r["g_inr"], r["d_rate_id"], r["d_rate"])
 
 
-def evaluate(rows: list[dict], unrecognized: int, fx_orphans: tuple = (), settlement_orphans: tuple = ()) -> dict:
+def evaluate(rows: list[dict], unrecognized: int, fx_orphans: tuple = (), settlement_orphans: tuple = (),
+             refund_costs: tuple = ()) -> dict:
     """The report body from the checker's rows (pure: unit-tested without a database)."""
     found = {k: [] for k in ("L1", "L2", "L3", "L4", "L6", "L7", "L8")}
     found["L7"].extend(fx_orphans)
+    found["L7"].extend(r["donation_id"] for r in refund_costs if r["unfounded"])
+    missing = sorted(r["donation_id"] for r in refund_costs if r["missing"])
     found["L8"].extend(settlement_orphans)
     behind, held = [], []
     for r in rows:
@@ -240,6 +258,7 @@ def evaluate(rows: list[dict], unrecognized: int, fx_orphans: tuple = (), settle
             "behind": {"unrecognized": unrecognized, "reversal_lag": len(behind),
                        "reversal_lag_donations": sorted(behind)[:MAX_LISTED]},
             "held": {"count": len(held), "donations": sorted(held)[:MAX_LISTED]},
+            "refund_cost_missing": {"count": len(missing), "donations": missing[:MAX_LISTED]},
             "ok": all(v["ok"] for v in invariants.values())}
 
 
@@ -256,7 +275,8 @@ def run(conn: psycopg.Connection) -> dict:
         unrecognized = cur.execute(UNRECOGNIZED).fetchone()["count"]
         orphans = tuple(r["donation_id"] for r in cur.execute(FX_ORPHANS).fetchall())
         stale = tuple(r["id"] for r in cur.execute(SETTLEMENT_ORPHANS).fetchall())
-    return with_digest(evaluate(rows, unrecognized, orphans, stale))
+        costs = tuple(cur.execute(REFUND_COSTS).fetchall())
+    return with_digest(evaluate(rows, unrecognized, orphans, stale, costs))
 
 
 def main(argv=None) -> int:

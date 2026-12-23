@@ -21,7 +21,7 @@ SHA = "ab" * 32
 SAMPLE = {
     **dict.fromkeys(("user_id", "target_user_id", "previous_user_id", "streamer_id", "signup_id", "invite_id",
                      "agency_id", "agency_account_id", "affiliation_id", "application_id", "case_id", "invitation_id",
-                     "invoice_id", "rate_id", "threshold_id"), UUID),
+                     "invoice_id", "rate_id", "threshold_id", "termination_request_id"), UUID),
     "reason": "for_cause", "status": "active", "path": "/api/v1/x", "method": "POST", "client_ip": "192.0.2.1",
     "streamer_slug": "some-creator", "partner_slug": "some-partner", "account": "primary", "order_id": "order_TEST1",
     "count": 2, "batch_id": 7, "delivery": 1, "rows": 120, "sha256": SHA, "payment_id": "pay_TEST1", "imported": False,
@@ -40,6 +40,10 @@ RECOVERY = {
     "agency_affiliation_resolved": {"affiliation_id", "reason"},
     "agency_affiliation_terminated": {"affiliation_id", "reason"},
     "agency_closed": {"agency_id", "reason"},
+    # 11.16: reason is the side ("agency" | "creator") or the outcome ("approved" | "refused")
+    "agency_termination_requested": {"termination_request_id", "reason"},
+    "agency_termination_withdrawn": {"termination_request_id", "reason"},
+    "agency_termination_request_decided": {"termination_request_id", "reason"},
     "agency_suspended": {"agency_id", "reason"},
     "agency_classified": {"agency_id", "reason"},
     "agency_invoice_decided": {"invoice_id", "action"},
@@ -138,7 +142,8 @@ SENSITIVE = ("donor@example.invalid", "ABCDE1234F", "HDFC0001234", "123456789012
              "Asha Kumar", "asha", "a free text note", "eyJhbGciOi.TEST.ONLY", "rzp_live_TESTONLY", "whsec_TESTONLY",
              "pi_TEST1_secret_TESTONLY", "", ["x"], {"a": 1})
 CHECKED = ("agency_id", "agency_account_id", "affiliation_id", "application_id", "case_id", "invitation_id",
-           "invoice_id", "rate_id", "threshold_id", "batch_id", "delivery", "rows", "sha256", "payment_id", "imported",
+           "invoice_id", "rate_id", "threshold_id", "termination_request_id", "batch_id", "delivery", "rows", "sha256",
+           "payment_id", "imported",
            "action", "decision", "provider", "result", "agency_redemption")
 
 

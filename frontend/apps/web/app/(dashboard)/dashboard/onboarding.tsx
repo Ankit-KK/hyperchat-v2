@@ -15,7 +15,7 @@ import {
 import { Images } from "./images";
 import { Interactions } from "./interactions";
 import { Moderation } from "./moderation";
-import { ObsLinksView } from "./obs-links";
+import { ObsLinksView, forgetGoogleConfirmResult, googleConfirmResult, googleConfirmUrl } from "./obs-links";
 import { SettingsView } from "./settings";
 import { SoundboardView } from "./soundboard";
 
@@ -63,10 +63,12 @@ const SECTIONS: [Section, string][] = [
 export function CreatorHome({ account, creators: given }: { account?: ReactNode; creators?: CreatorRef[] }) {
   const [creators, setCreators] = useState<CreatorRef[] | null>(given ?? null);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [section, setSection] = useState<Section>("setup");
+  const [confirmed] = useState(googleConfirmResult); // back from Google: open where the link was asked for
+  const [section, setSection] = useState<Section>(confirmed ? "obs" : "setup");
   const [problem, setProblem] = useState<Outcome>(null);
   const switcher = useId();
 
+  useEffect(forgetGoogleConfirmResult, []);
   useEffect(() => {
     if (given) return; // the legal screen's list: only the creators it decided on are shown
     let live = true;
@@ -139,6 +141,16 @@ export function CreatorHome({ account, creators: given }: { account?: ReactNode;
       )}
       {section === "interactions" && <Interactions key={current.id} creator={current} />}
       {section === "moderation" && <Moderation key={current.id} creator={current} />}
+      {section === "obs" && confirmed && (
+        <div className="space-y-2">
+          <Alert tone={confirmed.tone}>{confirmed.text}</Alert>
+          {confirmed.stale && (
+            <a className="text-sm underline" href={googleConfirmUrl(current.id)}>
+              Confirm with Google again for {current.name}
+            </a>
+          )}
+        </div>
+      )}
       {section === "obs" && <ObsLinksView key={current.id} creator={current} />}
       {section === "soundboard" && <SoundboardView key={current.id} creator={current} />}
       {section === "images" && <Images key={current.id} creator={current} />}

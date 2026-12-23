@@ -10,6 +10,8 @@ SHADOW EVIDENCE ONLY, as 0094: nothing here moves money, posts to the ledger or 
   administrator's), and it now also names the amount unit: 100 rupees and 100 paise are the same file. A file never
   replaces a line state the provider's API reported (SR-A3-6: an older file could lift a hold): it does not say when it
   was exported, so it counts as older.
+* ledger_settlement_preview (0122's text, its session check included) follows the same rule, so it no longer promises a
+  class the import will not give.
 * ledger_settlement_receipt_record: until now a psql entry without a passkey. The same checks, now a definer for the API
   that takes the documents' SHA-256s and needs the owner's passkey on every value it stores. A new amount needs its bank
   reference and at least one document. A reference is unique whatever its case: once over bank_credit and
@@ -64,6 +66,7 @@ def _previous_actions() -> tuple:
 _ROLES = _load(_HERE.parent / "runtime_roles.py")
 _RECORDS = _load(_HERE / "0094_ledger_settlement_records.py")
 _BATCHES = _load(_HERE / "0090_ledger_payout_batches.py")
+_SHARES = _load(_HERE / "0122_ledger_fx_final_shares.py")
 EVERYONE = _ROLES.everyone()
 OLD_ACTIONS = _previous_actions()
 ACTION = "ledger.settlement.receipt"
@@ -190,6 +193,40 @@ FILE_IS_OLDER = """
                           WHERE t.line_id = l.id AND b.source <> 'file')"""
 
 
+
+def _preview_sql() -> str:
+    """0122's body (its session check and its rule for a confirmed settlement stay) with one change: a line the API has
+    reported is classed by its newest stored state, as the import will class it, not by what the file says."""
+    file_says = """public.ledger_settlement_ready(p_provider, (x.e ->> 'settled')::boolean,
+                                                                          (x.e ->> 'on_hold')::boolean,
+                                                                          x.e ->> 'provider_status')"""
+    cross = """                                       FROM jsonb_array_elements(p_rows) x (e)
+                                       CROSS JOIN LATERAL"""
+    sql = _SHARES.PREVIEW_SQL
+    assert sql.count(file_says) == sql.count(cross) == 1 and sql.count("CREATE OR REPLACE FUNCTION ") == 1
+    return sql.replace(file_says, """CASE WHEN api.id IS NULL
+                                               THEN public.ledger_settlement_ready(p_provider,
+                                                   (x.e ->> 'settled')::boolean, (x.e ->> 'on_hold')::boolean,
+                                                   x.e ->> 'provider_status')
+                                               ELSE public.ledger_settlement_ready(p_provider, api.settled, api.on_hold,
+                                                                                   api.provider_status) END""").replace(
+        cross, """                                       FROM jsonb_array_elements(p_rows) x (e)
+                                       LEFT JOIN LATERAL (
+                                           SELECT t.id, t.settled, t.on_hold, t.provider_status
+                                           FROM public.ledger_settlements s
+                                           JOIN public.ledger_settlement_lines l ON l.settlement_id = s.id
+                                           JOIN public.ledger_settlement_line_states t ON t.line_id = l.id
+                                           WHERE s.provider = p_provider
+                                             AND s.provider_ref = x.e ->> 'settlement_ref'
+                                             AND l.line_ref = x.e ->> 'line_ref'
+                                             AND EXISTS (
+                                                 SELECT 1 FROM public.ledger_settlement_line_states a
+                                                 JOIN public.ledger_settlement_batches b ON b.id = a.batch_id
+                                                 WHERE a.line_id = l.id AND b.source <> 'file')
+                                           ORDER BY t.id DESC LIMIT 1) api ON true
+                                       CROSS JOIN LATERAL""")
+
+
 def _import_sql() -> str:
     """0094's body with two changes: the owner's grant in place of any administrator's, and a line state the API
     reported is never replaced from a file."""
@@ -212,6 +249,7 @@ def _import_sql() -> str:
 
 
 IMPORT_SQL = _import_sql()
+PREVIEW_SQL = _preview_sql()
 
 # app.routers.ledger_settlements.documents_sha256 builds the same hash
 DOCUMENTS_HASH = """encode(sha256(convert_to('documents-1' || E'\\n' || (
@@ -679,7 +717,7 @@ def upgrade() -> None:
             op.execute(f"REVOKE ALL ON SEQUENCE public.{table}_id_seq FROM {EVERYONE}")
         op.execute(f"GRANT SELECT ON public.{table} TO hyperchat_readonly")
     op.execute(f"DROP FUNCTION {_RECORDS.RECEIPT}, {_RECORDS.RECEIPTS_LIST}")
-    for sql in (OWNER_GRANT_SQL, IMPORT_SQL, RECEIPT_SQL, RECEIPTS_LIST_SQL, TRANSFER_CHECK_SQL, TRANSFER_PREVIEW_SQL,
+    for sql in (OWNER_GRANT_SQL, IMPORT_SQL, PREVIEW_SQL, RECEIPT_SQL, RECEIPTS_LIST_SQL, TRANSFER_CHECK_SQL, TRANSFER_PREVIEW_SQL,
                 TRANSFER_SQL, TRANSFERS_LIST_SQL, GUARD_SQL):
         op.execute(sql)
     op.execute(f"REVOKE ALL ON FUNCTION {OWNER_GRANT}, {GUARD}, {TRANSFER_CHECK}, {RECEIPT}, {_RECORDS.RECEIPTS_LIST}, "
@@ -715,6 +753,7 @@ def downgrade() -> None:
                "ADD CONSTRAINT ledger_settlement_receipts_source_check "
                "CHECK (source IN ('owner_entry', 'statement_import'))")
     op.execute(_RECORDS.IMPORT_SQL.replace("CREATE FUNCTION ", "CREATE OR REPLACE FUNCTION "))  # keeps its grants
+    op.execute(_SHARES.PREVIEW_SQL)
     op.execute(f"DROP FUNCTION {OWNER_GRANT}")
     op.execute(_RECORDS.RECEIPT_SQL)
     op.execute(_RECORDS.RECEIPTS_LIST_SQL)

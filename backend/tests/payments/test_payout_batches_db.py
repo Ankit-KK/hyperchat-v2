@@ -531,6 +531,27 @@ def test_a_manifested_batch_can_be_rejected_but_an_exported_one_cannot(api, poli
     assert _voided(sid2) == 0  # the exported amount stays deducted: there is no abandon path in this PR
 
 
+@pytest.mark.parametrize("closed_as", ["manifested", "rejected", "expired", "exported"])
+def test_the_list_and_the_detail_answer_one_closed_as_for_a_manifested_batch(api, policy, closed_as):  # noqa: F811
+    """Since 0097 a manifested batch can also be rejected, expired or exported: the terminal event is the answer."""
+    a, ha, auth, _, _, batch = _manifested(api, policy, f"payb-c-{closed_as}")
+    if closed_as == "rejected":
+        reason = "rejected after its manifest"
+        assert _post_with(a, ha, auth, "payout.batch.reject", batch, {"reason": reason}, "reject",
+                          {"reason": reason}).status_code == 200
+    elif closed_as == "expired":
+        _age_event(batch, "manifested", "4 days")
+        assert _prepare(_now())[0] >= 1
+    elif closed_as == "exported":
+        assert _export(a, ha, auth, batch).status_code == 200
+    detail, listed = a.get(f"{B}/{batch}", headers=ha), a.get(B, headers=ha)
+    assert (detail.status_code, listed.status_code) == (200, 200), (detail.text, listed.text)
+    assert [e["event"] for e in detail.json()["events"]] == \
+        ["approved", "manifested"] + ([] if closed_as == "manifested" else [closed_as])
+    row = next(b for b in listed.json()["batches"] if b["id"] == batch)
+    assert row == detail.json()["batch"] and (row["closed_as"], row["approvals"]) == (closed_as, 1)
+
+
 def test_a_manifested_batch_expires_a_window_after_its_manifest_not_after_its_build(api, policy):  # noqa: F811
     a, ha, auth, sid, _, batch = _manifested(api, policy, "payb-x7")
     with fixture_db() as conn, conn.transaction():  # built long ago, manifested just now
@@ -622,6 +643,19 @@ def test_the_batch_check_has_one_overload_and_answers_per_purpose(policy):
         assert (ask(batch, "approve"), ask(batch, "manifest")) == (None, None)  # as before
         assert ask(batch, "export") == "not_manifested" and ask(batch, "bogus") == "bad_request"
         assert ask(-1, "approve") == "not_found"
+
+
+def test_a_batch_whose_every_line_is_excluded_has_nothing_to_pay(policy):
+    sid, _ = _creator(None)  # no payout account
+    _earn(sid)
+    as_of = _now()
+    assert _build(sid, as_of)[0] == "instructed"
+    _, batch = _close(as_of)
+    policy(_admin())
+    assert _lines(batch)[sid][1] == "account_missing"
+    with fixture_db() as conn:
+        assert conn.execute("SELECT public.ledger_payout_batch_problem(%s, 'approve')",
+                            (batch,)).fetchone()[0] == "nothing_to_pay"
 
 
 def test_nothing_in_the_payout_path_can_pay_or_execute():

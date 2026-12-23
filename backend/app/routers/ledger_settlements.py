@@ -28,6 +28,7 @@ no payout function reads these tables (a settlement, a receipt or a reconciliati
 The column mapping is PROVISIONAL (every file result says so) until frozen against real exported files or API responses.
 """
 
+import asyncio
 import hashlib
 import re
 from datetime import date
@@ -43,6 +44,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from app.auth.dependencies import CurrentUser, client_ip, require_admin
 from app.auth.service import AuthError
 from app.ledger.settlement_import import MAPPING, MAX_BYTES, SettlementFileError, parse_report, sha256_hex
+from app.routers.uploads import _read_body
 from app.security.audit import security_event
 from app.stepup.actions import StepUp, step_up
 from app.stepup.canonical import canonical_json
@@ -190,15 +192,13 @@ async def import_settlement(request: Request, provider: Literal["razorpay", "str
     declared = request.headers.get("content-length")
     if declared is not None and declared.isdigit() and int(declared) > MAX_BYTES:
         raise _fail(413, "The file is larger than 10 MB", "too_large")
-    body = await request.body()
-    if len(body) > MAX_BYTES:
-        raise _fail(413, "The file is larger than 10 MB", "too_large")
+    body = await _read_body(request, MAX_BYTES, _fail(413, "The file is larger than 10 MB", "too_large"))
     sha = sha256_hex(body)
     if expected_sha256 is not None and expected_sha256 != sha:
         raise _fail(409, "The file's SHA-256 is not the one its custody name gives; it is not imported",
                     "sha256_mismatch")
     try:
-        parsed = parse_report(provider, body, amount_unit)
+        parsed = await asyncio.to_thread(parse_report, provider, body, amount_unit)  # a full file takes about a second
     except SettlementFileError as exc:
         raise _fail(422, "The file is not a valid settlement report; nothing was recorded", exc.code,
                     exc.detail or None) from None

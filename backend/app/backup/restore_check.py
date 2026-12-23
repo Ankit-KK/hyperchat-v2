@@ -438,7 +438,7 @@ def main(argv: list[str] | None = None) -> int:
     result["live_operation_blockers"] = (
         ([] if structural else ["not_structurally_valid"])
         + ([] if verdict in ("consistent", "not_applicable") else [f"kyc_witness_{verdict}"])
-        + ["sessions_revoke_required"]
+        + ["sessions_revoke_required", "obs_links_revoke_required"]  # python -m app.backup.obs_links
         + authority_blockers(result.get("invariants", {}).get("stepup_enforcement"), args.expect_stepup,
                              result.get("invariants", {}).get("auto_activation"))
         # 0116: transcription records made after the backup are missing, whatever the set's revision

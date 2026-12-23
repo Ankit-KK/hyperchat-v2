@@ -37,7 +37,8 @@ def _number(v) -> bool:  # at most 8 digits: never a bank account, card or phone
 # Every code is listed: a pattern for "a short word" would let a name through.
 _CHECKED = {
     **dict.fromkeys(("affiliation_id", "agency_account_id", "agency_id", "application_id", "case_id", "invitation_id",
-                     "invoice_id", "rate_id", "threshold_id"), _text(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")),
+                     "invoice_id", "rate_id", "threshold_id",
+                     "termination_request_id"), _text(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")),
     **dict.fromkeys(("batch_id", "delivery", "rows"), _number),
     "payment_id": _text(r"(pay|pi)_[A-Za-z0-9]{1,64}"),  # no second underscore: a Stripe client secret has one
     "sha256": _text(r"[0-9a-f]{64}"),  # an invite token has this shape too: the test pins which events may pass it

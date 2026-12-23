@@ -2512,18 +2512,79 @@ def test_the_sign_in_data_head_moves_no_payment_expectation():
     assert found(at(SIGN_IN_HEAD), SIGN_IN_HEAD) == []
 
 
+PROFILE_HEAD = "0119"  # Partner Program 11.14: the agency profile and contacts
+FIXTURE_PROFILE = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PROFILE_HEAD}.json"))
+                             .read_text(encoding="utf-8"))
+
+
+def test_the_agency_profile_head_moves_no_payment_expectation():
+    """Head 0119 (agency profile and contacts): agency records only, none a PAY-15 payment object; its expectations
+    are the preceding head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(PROFILE_HEAD))
+    assert list(FIXTURE_PROFILE["heads"]) == [PROFILE_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_PROFILE["heads"][PROFILE_HEAD]
+    assert snap == FIXTURE_PROFILE["snapshots"][FIXTURE_PROFILE["heads"][PROFILE_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, PROFILE_HEAD) == FIXTURE_PROFILE["behaviours"][
+        FIXTURE_PROFILE["behaviour_heads"][PROFILE_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(PROFILE_HEAD) - 1]))
+    assert found(at(PROFILE_HEAD), PROFILE_HEAD) == []
+
+
+REQUESTS_HEAD = "0120"  # Partner Program 11.16: termination requests
+FIXTURE_REQUESTS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{REQUESTS_HEAD}.json"))
+                              .read_text(encoding="utf-8"))
+
+
+def test_the_termination_requests_head_moves_no_payment_expectation():
+    """Head 0120 (termination requests): agency records only, none a PAY-15 payment object; its expectations are the
+    preceding head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(REQUESTS_HEAD))
+    assert list(FIXTURE_REQUESTS["heads"]) == [REQUESTS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_REQUESTS["heads"][REQUESTS_HEAD]
+    assert snap == FIXTURE_REQUESTS["snapshots"][FIXTURE_REQUESTS["heads"][REQUESTS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, REQUESTS_HEAD) == FIXTURE_REQUESTS["behaviours"][
+        FIXTURE_REQUESTS["behaviour_heads"][REQUESTS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(REQUESTS_HEAD) - 1]))
+    assert found(at(REQUESTS_HEAD), REQUESTS_HEAD) == []
+
+
+OBS_LINKS_HEAD = "0121"  # Q-42: a creator's own OBS links shown again
+FIXTURE_OBS_LINKS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{OBS_LINKS_HEAD}.json"))
+                               .read_text(encoding="utf-8"))
+
+
+def test_the_obs_links_head_moves_no_payment_expectation():
+    """Head 0121 (OBS links): no PAY-15 payment object; its expectations are the preceding head's exactly; pinned by
+    its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(OBS_LINKS_HEAD))
+    assert list(FIXTURE_OBS_LINKS["heads"]) == [OBS_LINKS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_OBS_LINKS["heads"][OBS_LINKS_HEAD]
+    assert snap == FIXTURE_OBS_LINKS["snapshots"][FIXTURE_OBS_LINKS["heads"][OBS_LINKS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, OBS_LINKS_HEAD) == FIXTURE_OBS_LINKS["behaviours"][
+        FIXTURE_OBS_LINKS["behaviour_heads"][OBS_LINKS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(OBS_LINKS_HEAD) - 1]))
+    assert found(at(OBS_LINKS_HEAD), OBS_LINKS_HEAD) == []
 FINAL_SHARES_HEAD = "0122"  # Q-10: both shares at the evidenced final rate
 FIXTURE_FINAL_SHARES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{FINAL_SHARES_HEAD}.json"))
                                   .read_text(encoding="utf-8"))
-FINAL_SHARES_FNS = {"ledger_fx_shares_settle", "ledger_fx_shares_settle_pending"}
+FINAL_SHARES_FNS = {"ledger_fx_shares_settle", "ledger_fx_shares_settle_pending", "ledger_fx_refund_settle",
+                    "ledger_fx_evidence_state", "ledger_fx_account_holds", "ledger_set_fx_shares",
+                    "ledger_fx_shares_pending_gated"}
+FINAL_SHARES_RULES = {"ledger_settlement_confirmed", "ledger_fx_settlement_usable", "ledger_fx_line_usable",
+                      "ledger_fx_rate_state"}  # which evidence counts (Q-115): owner-only, not definers
 FINAL_SHARES_REPLACED = {"ledger_post_donation", "ledger_post_stripe_donation", "ledger_reversal_state",
-                         "agency_commission_post", "ledger_fx_settle", "ledger_payout_figures",
-                         "ledger_payout_batch_close"}
+                         "agency_commission_post", "payout_blocks_in_force", "ledger_payout_figures",
+                         "ledger_payout_shadow_build", "ledger_payout_batch_close", "ledger_fx_settle",
+                         "ledger_fx_unsettled", "ledger_fx_settle_pending", "ledger_settlement_ready",
+                         "ledger_settlement_rematch", "ledger_settlement_preview"}
 
 
 def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_bodies_it_replaces():
-    """Head 0122: two owner-only definers, two append-only fenced tables (readonly SELECT, no runtime right) and seven
-    replaced bodies; every signature, ACL and role is the preceding head's."""
+    """Head 0122: six owner-only definers and the poster's gated walker, four owner-only rules that are no definers, three
+    append-only tables, 0097's fence on ten more relations and eight replaced bodies; every signature, ACL and role is the preceding head's."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(FINAL_SHARES_HEAD) - 1]))
     snap = snapshot.canonical(after_fields(FINAL_SHARES_HEAD))
@@ -2533,15 +2594,20 @@ def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_
     assert snapshot.behaviour(i10_problems, snap, FINAL_SHARES_HEAD) == FIXTURE_FINAL_SHARES["behaviours"][
         FIXTURE_FINAL_SHARES["behaviour_heads"][FINAL_SHARES_HEAD]]
     assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == (
-        FINAL_SHARES_FNS | FINAL_SHARES_REPLACED)
+        FINAL_SHARES_FNS | FINAL_SHARES_RULES | FINAL_SHARES_REPLACED)
     assert set(snap["definers"]) - set(before["definers"]) == FINAL_SHARES_FNS
-    tables = ("ledger_fx_share_settlements", "ledger_fx_settlement_conflicts")
+    tables = ("ledger_fx_share_settlements", "ledger_fx_refund_settlements", "ledger_fx_shares_switch")
+    fenced = ("ledger_fx_share_settlements", "ledger_fx_settlements", "ledger_settlement_lines",
+              "ledger_settlement_matches", "ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states",
+              "ledger_settlement_line_states", "ledger_settlement_discrepancies", "ledger_settlement_reconciliations")
     assert set(snap["triggers"]) - set(before["triggers"]) == {
-        f"{t}.{t}_{s}" for t in tables for s in ("append_only", "append_only_truncate", "payout_fence")}
+        f"{t}.{t}_{s}" for t in tables for s in ("append_only", "append_only_truncate")} | {
+        f"{t}.{t}_payout_fence" for t in fenced}
     assert all(snap["runtime_rights"][t] == [] for t in tables)
-    assert all(snap["fn_acls"][n] == [] for n in FINAL_SHARES_FNS)
+    assert {n: snap["fn_acls"][n] for n in FINAL_SHARES_FNS | FINAL_SHARES_RULES if snap["fn_acls"][n]} == {
+        "ledger_fx_shares_pending_gated": ["hyperchat_ledger_poster"]}
     for k in ("functions", "fn_acls"):
-        assert {n: v for n, v in snap[k].items() if n not in FINAL_SHARES_FNS} == before[k], k
+        assert {n: v for n, v in snap[k].items() if n not in FINAL_SHARES_FNS | FINAL_SHARES_RULES} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(FINAL_SHARES_HEAD), FINAL_SHARES_HEAD) == []
 
@@ -2570,7 +2636,7 @@ def test_the_owner_records_head_opens_only_the_receipt_and_the_closed_transfer_t
     tables = {"ledger_settlement_transfers", "ledger_settlement_transfer_payouts", "ledger_settlement_transfer_retentions",
               "ledger_settlement_retention_classes", "ledger_settlement_documents", "ledger_settlement_transfer_deductions"}
     assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == new | app | {
-        "ledger_settlement_import", "ledger_settlement_receipts_list"}
+        "ledger_settlement_import", "ledger_settlement_preview", "ledger_settlement_receipts_list"}
     assert set(snap["definers"]) - set(before["definers"]) == app
     assert all(snap["fn_acls"][n] == ["hyperchat_app"] for n in app) and all(snap["fn_acls"][n] == [] for n in new)
     for k in ("functions", "fn_acls"):
