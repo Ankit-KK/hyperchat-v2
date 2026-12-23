@@ -707,7 +707,7 @@ def _state(line: str) -> tuple:
 
 @pytest.mark.parametrize("protected", [False, True])
 def test_a_file_never_lifts_a_hold_the_providers_api_reported(importer, protected):
-    """SR-A3-6. `protected=False` is the control: the import without 9018's condition does lift the hold."""
+    """`protected=False` is the control: the same import without 9018's condition."""
     _, pid = _inr_donation(_creator())
     ref = _ref("pay_")
     held = _line(ref, pid, 10000, on_hold=True)
@@ -724,7 +724,7 @@ def test_a_file_never_lifts_a_hold_the_providers_api_reported(importer, protecte
         with fixture_db() as conn:
             conn.execute(shipped)
     if not protected:
-        assert _state(ref) == (True, False, "file")  # the defect
+        assert _state(ref) == (True, False, "file")
         return
     assert _state(ref) == (True, True, "razorpay_api") and _matches(ref)[-1][0] == "pending"
     assert _sync({**held, "on_hold": False}) == "applied"  # only the provider lifts it

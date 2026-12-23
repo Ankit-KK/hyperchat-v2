@@ -139,7 +139,8 @@ for every receipt, and no table, setting, role or administrator can change that.
 becomes final only when every receipt counted for its settlement is verified, so today none can. A later migration replaces that
 one function. It must bring what the owner requires: private stored evidence with its reference and fingerprint, a single-use
 passkey approval of exactly those facts, refusal of missing or contradictory evidence, no silent replacement, and a permanent
-record. The tables it reads must join 0097's payout fence. Rupee donations through Razorpay do not depend on any of this.
+record. The tables it reads must join 0097's payout fence. 0124 does not change that function: a receipt recorded with the
+owner's passkey is recorded, not verified. Rupee donations through Razorpay do not depend on any of this.
 
 Stages: Razorpay `bank_credit`; Stripe `partner_received` (settlement landing at the **US partner's** bank, a stated fact).
 **A Stripe `hyperchat_control` receipt is refused as `arrangement_not_approved`** (and a CHECK on the table says the same):
@@ -166,7 +167,7 @@ report as the request body (at most 10 MB and 50,000 rows). Admin session, CSRF 
   is accepted **whole or not at all**: any bad row, unknown type or category, missing column, duplicate line, two UTRs for one
   settlement, or a line whose immutable facts disagree with the stored line refuses it, writes nothing and spends no grant.
   The same SHA-256 answers `already_imported` without spending a grant. An identical overlap with an earlier file adds no
-  second line; a changed settled/available state is **appended**, never a conflict. **Exception (0124, SR-A3-6):** once the
+  second line; a changed settled/available state is **appended**, never a conflict. **Exception (0124):** once the
   provider's API has reported a line's state, no file changes it. A file does not say when it was exported, so it counts as
   older; in particular it never lifts a hold. Only a later API read does. The dry run follows the same rule.
 - Errors name a row number and a column, never a cell value (the reports can hold donor-identifying fields).

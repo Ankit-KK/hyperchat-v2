@@ -6,17 +6,18 @@ Revises: 0122
 
 SHADOW EVIDENCE ONLY, as 0094: nothing here moves money, posts to the ledger or changes a payout figure.
 
-* ledger_settlement_import (0094): the passkey must be the recorded owner's (0090's approver; until now any
-  administrator's), and it now also names the amount unit: 100 rupees and 100 paise are the same file. A file never
-  replaces a line state the provider's API reported (SR-A3-6: an older file could lift a hold): it does not say when it
-  was exported, so it counts as older.
-* ledger_settlement_preview (0122's text, its session check included) follows the same rule, so it no longer promises a
-  class the import will not give.
-* ledger_settlement_receipt_record: until now a psql entry without a passkey. The same checks, now a definer for the API
-  that takes the documents' SHA-256s and needs the owner's passkey on every value it stores. A new amount needs its bank
-  reference and at least one document. A reference is unique whatever its case: once over bank_credit and
+* ledger_settlement_import (0094): the passkey must be the recorded owner's (0090's approver), and it also
+  names the amount unit. A file never replaces a line state the provider's API reported: it does not say when it was
+  exported, so it counts as older.
+* ledger_settlement_preview (0122's text, its session check included) follows the same rule, so both
+  give a line the same class.
+* ledger_settlement_receipt_record: 0094's checks, now a definer for the API that takes the documents' SHA-256s and
+  needs the owner's passkey on every value it stores. A new amount needs its bank reference and at least one document.
+  A reference is unique whatever its case: once over bank_credit and
   hyperchat_control (the Indian bank side), once over partner_received. A Stripe hyperchat_control receipt is still
   refused (arrangement_not_approved). A correction that names another settlement reconciles the old one again too.
+* A recorded receipt is not a verified one: ledger_settlement_receipt_verified stays as 0122 has it and answers no for
+  every receipt. Verifying stored bank evidence is a later migration's.
 * ledger_settlement_documents: which documents a receipt rests on: kind, SHA-256 and file name, never the content.
 * ledger_settlement_owner_guard: a file batch, a receipt, a transfer or a document is refused, whoever writes it (the
   database owner too), unless this transaction spent and claimed the recorded owner's grant for that action. API sync
@@ -164,7 +165,7 @@ TABLES_SQL = f"""
 """
 
 def _isolation_guard(name: str) -> str:
-    """The first statement: at a stricter level an old view would hide a sign-out, or rows committed before a lock."""
+    """The first statement: a stricter level is refused."""
     return f"""        IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
             RAISE EXCEPTION '{name} needs READ COMMITTED' USING ERRCODE = 'invalid_transaction_state';
         END IF;
@@ -206,7 +207,7 @@ OWNER_GRANT_SQL = f"""
 """
 
 
-# SR-A3-6: a file does not say when it was exported, so it counts as older than anything the provider's API reported
+# a file does not say when it was exported, so it counts as older than anything the provider's API reported
 FILE_IS_OLDER = """
           AND NOT EXISTS (SELECT 1 FROM public.ledger_settlement_line_states t
                           JOIN public.ledger_settlement_batches b ON b.id = t.batch_id
