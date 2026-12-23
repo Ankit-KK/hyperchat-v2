@@ -100,9 +100,12 @@ signed in. That can be another administrator than the one who asked. It cannot l
 
 ## Only an administrator who is signed in (migration 0137; `9027` until its turn)
 
-**The rule:** the 28 functions of agencies, creator fees, the settlement preview, the ledger pages, creator
-classification and KYC that take an administrator's name refuse one who has no live session. Before, an active account
-was enough, signed in or not.
+**The rule:** 28 functions that take an administrator's name refuse one who has no live session. Before, an active
+account was enough, signed in or not. 0137 changes 25 of them (agencies, creator fees and rates, exchange-rate page,
+creator classification, KYC). 0122 changes the ledger's entry list, its summary and the settlement preview.
+
+**Invitations (0137):** an invitation that the API writes itself names such an administrator too, never nobody. An
+automatic invitation still names nobody; it is written by `onboarding_issue_invite` only.
 
 - **Refused:** never signed in; session expired (idle or absolute) or ended, also ended in the same transaction; account
   switched off; no administrator any more; unknown id; no name.
@@ -110,7 +113,7 @@ was enough, signed in or not.
 - **Passkeys are unchanged.** Every action that needed one still does. A session never replaces it.
 - **Automatic work is unchanged.** Didit's signed webhook names nobody and needs no session.
 - **Not covered:** `payment_refund_confirm` gets the same check in migration 0134.
-- **Rights are unchanged:** `hyperchat_app` alone may run the 28.
+- **Rights are unchanged:** `hyperchat_app` alone may run the 28. The invitation's trigger function may be run by nobody.
 
 **What stays open. Being signed in is not proof that this person asked.**
 

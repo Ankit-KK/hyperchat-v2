@@ -9389,7 +9389,7 @@ def test_9026_changes_exactly_the_listed_objects_and_its_downgrade_restores_ever
     assert _version() == HEAD
 
 # ── 9027: an administrator who is signed in ──
-CALLED_9027 = {  # the 28 functions of the owner's decision; the API's role alone may run them
+CALLED_9027 = {  # the API's role alone may run them; 0122 has the other three of the owner's decision
     "agency_application_approve(uuid,uuid)", "agency_application_reject(uuid,uuid,text)",
     "agency_owner_invite_issue(uuid,uuid,text,integer)", "agency_owner_invite_withdraw(uuid,uuid)",
     "agency_affiliation_resolve(uuid,uuid,text,text)", "agency_affiliation_activate(uuid,uuid)",
@@ -9402,9 +9402,8 @@ CALLED_9027 = {  # the 28 functions of the owner's decision; the API's role alon
     "agency_invoice_payment_correct(uuid,uuid,uuid,date,text,text,text,text,text)",
     "agency_invoice_payment_void(uuid,uuid,text)",
     "ledger_creator_rate_set(uuid,integer,timestamp with time zone,text,uuid)",
-    "ledger_settlement_preview(uuid,text,text,jsonb)", "ledger_admin_creator_rates(uuid,uuid,integer,integer)",
-    "ledger_admin_entries(uuid,uuid,text,timestamp with time zone,timestamp with time zone,integer,integer)",
-    "ledger_admin_fx(uuid,uuid,integer)", "ledger_admin_summary(uuid,uuid)", "creator_classify(uuid[],uuid,text,text)",
+    "ledger_admin_creator_rates(uuid,uuid,integer,integer)", "ledger_admin_fx(uuid,uuid,integer)",
+    "creator_classify(uuid[],uuid,text,text)",
     "kyc_clear_payout_hold(uuid,uuid,text)", "kyc_apply_refresh(uuid,text,jsonb,timestamp with time zone,uuid)",
 }
 WRITE_9027 = "agency_invoice_payment_write(uuid,uuid,uuid,text,date,text,text,text,text)"  # what two of them call; no runtime role may
@@ -9426,9 +9425,9 @@ def _execute_9027() -> dict[str, tuple]:
             ([*CALLED_9027, WRITE_9027],))}
 
 
-def test_9027_changes_exactly_27_function_texts_and_no_right(monkeypatch):
-    """The real rights of the 28 functions and of the writer behind two of them, before, after and after the downgrade:
-    the same. Nothing else of the schema changes, and the downgrade restores every text.
+def test_9027_changes_exactly_24_function_texts_one_trigger_and_no_right(monkeypatch):
+    """The real rights of the 25 functions and of the writer behind two of them, before, after and after the downgrade:
+    the same. Besides, one trigger and its function, which nobody may run. The downgrade restores everything.
     (What the check refuses: backend/tests/stepup/test_admin_session_functions_db.py.)"""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
@@ -9437,7 +9436,7 @@ def test_9027_changes_exactly_27_function_texts_and_no_right(monkeypatch):
     try:
         command.downgrade(cfg, base)
         before, rights = _whole_schema(), _execute_9027()
-        assert len(CALLED_9027) == 28 and set(rights) == CALLED_9027 | {WRITE_9027}
+        assert len(CALLED_9027) == 25 and set(rights) == CALLED_9027 | {WRITE_9027}
         for name, (roles, public, owner, definer, config, _) in rights.items():
             assert roles == (None if name == WRITE_9027 else ["hyperchat_app"]), name
             assert (public, owner, definer) == (False, "hyperchat_owner", True), name
@@ -9445,10 +9444,15 @@ def test_9027_changes_exactly_27_function_texts_and_no_right(monkeypatch):
         command.upgrade(cfg, "9027")
         after = _whole_schema()
         assert _execute_9027() == rights
-        assert {k for k in before if before[k] != after[k]} == {"functions"}
+        assert {k for k in before if before[k] != after[k]} == {"functions", "triggers"}
+        assert before["triggers"] < after["triggers"]
+        assert [t[:2] for t in after["triggers"] - before["triggers"]] == [("user_invites", "user_invites_administrator")]
         lost, new = before["functions"] - after["functions"], after["functions"] - before["functions"]
+        (guard,) = [f for f in new if f[0] == "user_invites_administrator()"]
+        assert guard[2:] == ("hyperchat_owner", "{hyperchat_owner=X/hyperchat_owner}")
+        new.remove(guard)
         assert {f[0] for f in lost} == {f[0] for f in new} == (CALLED_9027 - WRAPPERS_9027) | {WRITE_9027}
-        assert len(new) == 27 and {(f[0], *f[2:]) for f in lost} == {(f[0], *f[2:]) for f in new}  # owner, grants
+        assert len(new) == 24 and {(f[0], *f[2:]) for f in lost} == {(f[0], *f[2:]) for f in new}  # owner, grants
         command.downgrade(cfg, base)
         assert _whole_schema() == before and _execute_9027() == rights
         command.upgrade(cfg, "9027")

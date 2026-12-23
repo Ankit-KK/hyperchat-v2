@@ -52,7 +52,7 @@ A sixth path was found during the assessment: **credentials prepared on an ordin
 | `sessions` | inserting a session for an admin, under a share lock on the user row taken *before* the role is read, so a concurrent promotion is waited for. For every session: changing its user, token or CSRF hash, absolute expiry or creation time; reviving a revoked one; extending one that already expired. Sliding a live session within its absolute expiry stays allowed, because the API does it on every request. |
 | `user_identities` | linking to an admin; changing any identity's owner, provider or subject; any update of an admin's identity |
 | `password_reset_tokens` | creating one for an admin; anything but burning one (`used_at` NULL → now) |
-| `user_invites` | role `admin`; anything but accepting or revoking, once |
+| `user_invites` | role `admin`; anything but accepting or revoking, once. Since 0137 every direct insert names an administrator who is signed in |
 
 **Policy changes that close the prepared-credential path:**
 - **No promotion.** An existing account can't be made an admin: the API answers 409, "Send an admin invitation instead". The `users` guard refuses an UPDATE that makes a row admin for **every** role the API connects as, `hyperchat_auth` included. Demotion and deactivation still work.

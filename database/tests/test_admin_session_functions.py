@@ -12,6 +12,7 @@ from alembic.script import ScriptDirectory
 
 DATABASE = Path(__file__).resolve().parents[1]
 REVISION = "9027"
+FROM_0122 = ("ledger_admin_entries", "ledger_admin_summary", "ledger_settlement_preview")
 FUNCTION = re.compile(r"CREATE (?:OR REPLACE )?FUNCTION public\.(\w+)\((.*?)\$\$(.*?)\$\$", re.S)
 
 
@@ -36,9 +37,15 @@ def test_9027_starts_from_the_newest_texts_and_changes_only_who_may_ask():
     newest: dict[str, tuple[str, str]] = {}
     for revision in chain[:-1]:
         newest |= functions(rendered(revision, "upgrade"))
+    # 0122 gives its three functions the check; nothing at or after it may take that away (0137 leaves them alone)
+    if any(revision.revision == "0122" for revision in chain):
+        for name in FROM_0122:
+            assert "public.sessions live" in newest[name][1], name
     module = chain[-1].module
+    assert not set(FROM_0122) & set(module.OLD_SQL)
     up, down = functions(rendered(chain[-1], "upgrade")), functions(rendered(chain[-1], "downgrade"))
-    assert set(up) == set(down) == set(module.OLD_SQL) and len(up) == 27
+    assert up.pop(module.INVITE_GUARD)[1].count(module.SIGNED_IN.replace("p_actor", "NEW.invited_by")) == 1
+    assert set(up) == set(down) == set(module.OLD_SQL) and len(up) == 24
     for name, (head, body) in up.items():
         assert down[name] == newest[name], f"{name}: an earlier migration has a newer text"
         old, new = module.CHECKS.get(name, (module._ACTIVE, module.SIGNED_IN))

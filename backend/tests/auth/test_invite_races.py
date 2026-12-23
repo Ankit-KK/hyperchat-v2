@@ -20,7 +20,7 @@ import pytest
 
 from app.auth.passwords import verify_password
 from app.auth.tokens import new_hex_token, sha256_hex
-from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_user, requires_db
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_admin, make_user, requires_db
 
 pytestmark = requires_db
 IP = "203.0.113.140"
@@ -37,7 +37,7 @@ def auth(env):
 
     settings = Settings()
     svc = AuthService.from_settings(settings, AuthRepository(connection_factory(settings), connection_factory(settings, "auth")))
-    svc.admin_id = make_user("inv-admin" + DOMAIN, role="admin")
+    svc.admin_id = make_admin("inv-admin" + DOMAIN)
     return svc
 
 

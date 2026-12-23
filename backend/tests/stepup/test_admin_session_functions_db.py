@@ -4,13 +4,16 @@ test_actor_guard_db.py. The rights, before and after: database/tests/test_migrat
 
 import time
 import uuid
+from pathlib import Path
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
 from tests.agency.test_agency_portal_db import approved_agency, invite, portal  # noqa: F401
-from tests.integration import DOMAIN, acting_admin, db, fixture_db, live_session, requires_db
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, live_session, make_user, requires_db
 from tests.stepup.test_audit_record_rights_db import RUNTIME, not_present
+from tests.stepup.test_onboarding_invite_db import application
 
 pytestmark = requires_db
 NONE = str(uuid.uuid4())  # no such agency, creator, invoice, ...
@@ -50,14 +53,9 @@ CALLS = {
                                     lambda a: (NONE, a), "not_found"),
     "ledger_creator_rate_set": ("SELECT * FROM public.ledger_creator_rate_set(%s, 1000, NULL, 'a reason long enough', %s)",
                                 lambda a: (NONE, a), "not_found"),
-    "ledger_settlement_preview": ("SELECT public.ledger_settlement_preview(%s, 'razorpay', repeat('e', 64), '[]') "
-                                  "->> 'result'", lambda a: (a,), "bad_request"),  # an empty file
     "ledger_admin_creator_rates": ("SELECT * FROM public.ledger_admin_creator_rates(%s, %s, 1, 0)",
                                    lambda a: (a, NONE), "not_found"),
-    "ledger_admin_entries": ("SELECT * FROM public.ledger_admin_entries(%s, NULL, NULL, NULL, NULL, 1, 0)",
-                             lambda a: (a,), "ok"),
     "ledger_admin_fx": ("SELECT * FROM public.ledger_admin_fx(%s, NULL, 1)", lambda a: (a,), "ok"),
-    "ledger_admin_summary": ("SELECT * FROM public.ledger_admin_summary(%s, %s)", lambda a: (a, NONE), "not_found"),
     "creator_classify": ("SELECT public.creator_classify(ARRAY[%s::uuid], %s, 'real', 'x')", lambda a: (NONE, a), "not_found"),
     "kyc_clear_payout_hold": ("SELECT public.kyc_clear_payout_hold(%s, %s, 'x')", lambda a: (NONE, a), "not_open"),
     "kyc_apply_refresh": ("SELECT public.kyc_apply_refresh(%s, 'In Review', '{}', clock_timestamp(), %s)",
@@ -72,6 +70,10 @@ ELSEWHERE = {
     "donation_audio_replay": "a creator or moderator, not an administrator",
     "payment_refund_confirm": "OPEN here: migration 0134 adds the check; remove this line when 0134 is merged in",
 }
+VERSIONS = Path(__file__).resolve().parents[3] / "database" / "migrations" / "versions"
+if not any(VERSIONS.glob("0122_*.py")):  # with 0122 in the tree, the catalogue test asks these three as well
+    ELSEWHERE |= dict.fromkeys(("ledger_admin_entries", "ledger_admin_summary", "ledger_settlement_preview"),
+                               "OPEN here: migration 0122, which comes before this one, adds the check")
 
 
 def refusal(name: str):
@@ -144,3 +146,43 @@ def test_every_function_that_takes_an_administrators_name_asks_for_a_session_or_
     assert {name for name, (asks, _) in found.items() if not asks} == set(ELSEWHERE)
     assert {name for name, why in ELSEWHERE.items() if why == NO_RUNTIME and found[name][1]} == set()
     assert set(CALLS) <= set(found)
+
+
+INVITE = ("INSERT INTO public.user_invites (email, role, token_hash, invited_by, expires_at) "
+          "VALUES (%s, 'streamer', %s, %s, now() + interval '1 day') RETURNING invited_by::text")
+
+
+def test_an_invitation_names_a_signed_in_administrator():
+    """The ordinary invitation, which needs no passkey, written directly as the role that may write it."""
+    def write(who):
+        with db("hyperchat_auth") as conn:
+            return conn.execute(INVITE, ("sess-inv" + DOMAIN, uuid.uuid4().hex * 2, who)).fetchone()[0]
+
+    creator = make_user("sess-inv-creator" + DOMAIN)  # signed in, but never an administrator
+    live_session(creator)
+    for who in (*not_present("sess-inv"), creator):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="an administrator who is signed in"):
+            write(who)
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.user_invites WHERE email = %s",
+                            ("sess-inv" + DOMAIN,)).fetchone()[0] == 0
+    who = acting_admin()
+    assert write(who.user.id) == who.user.id
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), db("hyperchat_auth") as conn:  # nor changed afterwards
+        conn.execute("UPDATE public.user_invites SET invited_by = %s WHERE email = %s",
+                     (acting_admin().user.id, "sess-inv" + DOMAIN))
+    with db("hyperchat_app") as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+        conn.execute(INVITE, ("sess-inv" + DOMAIN, uuid.uuid4().hex * 2, who.user.id))  # no right at all (0118)
+
+
+def test_an_automatic_invitation_still_names_nobody():
+    """hyperchat_lifecycle has no right on the table; its function writes the row. Nobody is signed in for it."""
+    signup_id, _ = application("sess-inv-auto")
+    issue = "SELECT o_result FROM public.onboarding_issue_invite(%s, %s, 7, %s, %s)"
+    with db("hyperchat_lifecycle") as conn:
+        for who in not_present("sess-inv-auto"):
+            assert conn.execute(issue, (signup_id, uuid.uuid4().hex * 2, who, False)).fetchone()[0] == "not_authorized"
+        assert conn.execute(issue, (signup_id, uuid.uuid4().hex * 2, None, True)).fetchone()[0] == "ok"
+    with fixture_db() as conn:
+        assert conn.execute("SELECT invited_by FROM public.user_invites WHERE signup_id = %s",
+                            (signup_id,)).fetchall() == [(None,)]

@@ -4,17 +4,25 @@ deployment needs its own go.
 Revision ID: 9027 (placeholder; 0137 is allocated and is taken at the merge, after 0136)
 Revises: 9026 (0136)
 
-hyperchat_app may call 28 functions with an administrator's id. 27 asked only whether that account is an active
+hyperchat_app may call 25 functions here with an administrator's id. 24 asked only whether that account is an active
 administrator, and kyc_apply_refresh asked nothing, so a caller could name an administrator who never signed in. Now the
-name needs a session too: not expired (idle and absolute), not revoked. 27 texts change; agency_invoice_payment_record
+name needs a session too: not expired (idle and absolute), not revoked. 24 texts change; agency_invoice_payment_record
 and _correct ask through agency_invoice_payment_write, which no runtime role may run.
+
+Three more had the gap and are NOT touched here, up or down: 0122 replaces ledger_admin_entries, ledger_admin_summary
+and ledger_settlement_preview and gives them the check itself.
+
+* An invitation that an API role writes itself (hyperchat_auth: an ordinary one, or one with a passkey) names such an
+  administrator too, never nobody. An unnamed one would read as an automatic one. Automatic invitations come from
+  onboarding_issue_invite, which runs as its owner and is not asked again: 0038 and 9025 rule its name.
 
 * The refusal is the one each function already had: 'not_authorized', or false for agency_owner_invite_withdraw.
   kyc_apply_refresh gains 'not_authorized', before anything else. Didit's webhook does not call it and names nobody.
 * Every passkey call stays where it was. A session never replaces a passkey.
 * 9025 also takes a session that ended in this same transaction, for an administrator who ends their own. None of these
   functions ends an administrator's session, so here an ended one is refused.
-* Same signatures, results, owners, search paths and execute rights; no table, role, right or stored row changes.
+* Same signatures, results, owners, search paths and execute rights. One trigger and its function, which nobody may
+  run, are new. No table, role, right or stored row changes.
 
 What it cannot do (both stay open in the defect tracker):
 * ADM-IMPERSONATE-RESIDUAL: the database gets a name, not the session of the person asking. A taken-over API can name
@@ -85,11 +93,8 @@ def _sources() -> dict[str, list[str]]:
         "agency_invoice_payment_write": [payments.WRITE_SQL],
         "agency_invoice_payment_void": [payments.VOID_SQL],
         "ledger_creator_rate_set": [fees.SET_SQL],
-        "ledger_settlement_preview": [_load("0094_ledger_settlement_records.py").PREVIEW_SQL],
         "ledger_admin_creator_rates": [fees.HISTORY_SQL],
-        "ledger_admin_entries": [_load("0093_ledger_admin_reads.py").ENTRIES_SQL],
         "ledger_admin_fx": [reads.FX_SQL],
-        "ledger_admin_summary": [reads.SUMMARY_SQL],
         "creator_classify": [_load("0110_creator_classification.py").CLASSIFY_SQL],
         "kyc_clear_payout_hold": kyc,
         "kyc_apply_refresh": kyc,
@@ -102,15 +107,15 @@ def _function(statements: list[str], name: str) -> str:
 
 
 # 9025's check without its exception for a session this transaction ended
-SIGNED_IN = _once(_load("9025_audit_record_rights.py")._present("p_actor"),
+_RECORDS = _load("9025_audit_record_rights.py")
+EVERYONE = _RECORDS.EVERYONE
+SIGNED_IN = _once(_RECORDS._present("p_actor"),
                   "(live.revoked_at IS NULL OR live.revoked_at = now())", "live.revoked_at IS NULL")
 _ACTIVE = "EXISTS (SELECT 1 FROM public.users WHERE id = p_actor AND role = 'admin' AND is_active)"
 _ACTIVE_U = "EXISTS (SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active)"
 _EMAIL = "FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active"
 CHECKS = {  # what asked for an active administrator, where it is not _ACTIVE, and what asks now
-    **{f"ledger_admin_{name}": (_ACTIVE_U, SIGNED_IN) for name in ("creator_rates", "entries", "fx", "summary")},
-    "ledger_settlement_preview": (
-        "EXISTS (SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.is_active AND u.role = 'admin')", SIGNED_IN),
+    **{f"ledger_admin_{name}": (_ACTIVE_U, SIGNED_IN) for name in ("creator_rates", "fx")},
     "ledger_creator_rate_set": (_EMAIL + ";", f"{_EMAIL}\n            AND {SIGNED_IN};"),  # it keeps the address
     "kyc_apply_refresh": ("        BEGIN\n", f"""        BEGIN
             IF NOT {SIGNED_IN} THEN
@@ -122,12 +127,37 @@ CHECKS = {  # what asked for an active administrator, where it is not _ACTIVE, a
 OLD_SQL = {name: _function(statements, name) for name, statements in _sources().items()}
 NEW_SQL = {name: _once(sql, *CHECKS.get(name, (_ACTIVE, SIGNED_IN))) for name, sql in OLD_SQL.items()}
 
+INVITE_GUARD = "user_invites_administrator"
+INVITE_SQL = f"""
+    CREATE FUNCTION public.{INVITE_GUARD}() RETURNS trigger LANGUAGE plpgsql
+    SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    BEGIN
+        IF NOT {SIGNED_IN.replace("p_actor", "NEW.invited_by")} THEN
+            RAISE EXCEPTION 'an invitation names an administrator who is signed in'
+                USING ERRCODE = 'insufficient_privilege';
+        END IF;
+        RETURN NEW;
+    END $$
+"""
+# After 0024's and 0027's guards (name order), so a missing passkey is still what a caller hears first. An update cannot
+# change the name: 0027's guard refuses it.
+INVITE_TRIGGER_SQL = f"""
+    CREATE TRIGGER {INVITE_GUARD} BEFORE INSERT ON public.user_invites
+        FOR EACH ROW WHEN (current_user IN ('hyperchat_app', 'hyperchat_auth'))
+        EXECUTE FUNCTION public.{INVITE_GUARD}()
+"""
+
 
 def upgrade() -> None:
     for sql in NEW_SQL.values():
         op.execute(sql)
+    op.execute(INVITE_SQL)
+    op.execute(f"REVOKE ALL ON FUNCTION public.{INVITE_GUARD}() FROM {EVERYONE}")
+    op.execute(INVITE_TRIGGER_SQL)
 
 
 def downgrade() -> None:
+    op.execute(f"DROP TRIGGER {INVITE_GUARD} ON public.user_invites")
+    op.execute(f"DROP FUNCTION public.{INVITE_GUARD}()")
     for sql in OLD_SQL.values():
         op.execute(sql)

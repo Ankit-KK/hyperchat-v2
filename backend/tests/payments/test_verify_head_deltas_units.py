@@ -2631,8 +2631,8 @@ FIXTURE_SESSIONS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{
                               .read_text(encoding="utf-8"))
 
 
-def test_the_administrator_sessions_head_re_pins_three_bodies_and_nothing_else():
-    """Head 9027: 27 bodies ask for a signed-in administrator, three of them pinned here; every other expectation is
+def test_the_administrator_sessions_head_re_pins_two_bodies_and_nothing_else():
+    """Head 9027: 24 bodies ask for a signed-in administrator, two of them pinned here; every other expectation is
     the preceding head's."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(SESSIONS_HEAD) - 1]))
@@ -2644,5 +2644,5 @@ def test_the_administrator_sessions_head_re_pins_three_bodies_and_nothing_else()
         FIXTURE_SESSIONS["behaviour_heads"][SESSIONS_HEAD]]
     assert {k for k in snap if snap[k] != before[k]} == {"pins"} and set(snap["pins"]) == set(before["pins"])
     assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"][n]} == {
-        "ledger_creator_rate_set", "ledger_settlement_preview", "ledger_admin_creator_rates"}
+        "ledger_creator_rate_set", "ledger_admin_creator_rates"}
     assert found(at(SESSIONS_HEAD), SESSIONS_HEAD) == []

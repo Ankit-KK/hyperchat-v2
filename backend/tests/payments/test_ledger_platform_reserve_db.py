@@ -16,7 +16,7 @@ import pytest
 from tests.agency.test_agency_commission_accrual_db import accrual, accrue, recognized, seed_rate
 from tests.agency.test_agency_commission_rates_db import affiliation
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
-from tests.integration import DOMAIN, fixture_db, make_admin, requires_db
+from tests.integration import DOMAIN, fixture_db, make_user, requires_db
 from tests.payments.test_ledger_db import ROLES as LEDGER_ROLES, TABLE_PRIVS
 
 pytestmark = requires_db
@@ -300,7 +300,7 @@ def test_payout_creator_and_agency_figures_are_the_same_before_and_after_movemen
     seed_rate(aff, 1100, datetime.now(UTC) - timedelta(days=1))
     did, _ = recognized(sid, "100.00")
     assert accrue(did) == "on_hold"  # every accrual is held until G7
-    root = make_admin(f"resv-root-{uuid.uuid4().hex[:8]}{DOMAIN}")
+    root = make_user(f"resv-root-{uuid.uuid4().hex[:8]}{DOMAIN}", role="admin")
 
     def figures() -> list:
         with fixture_db() as conn, conn.transaction():

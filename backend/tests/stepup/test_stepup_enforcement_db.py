@@ -418,15 +418,15 @@ def test_an_approval_claims_its_grant_and_records_the_creator_it_creates(mode):
     with refused_tx("hyperchat_app") as conn:  # final: its creator and address cannot be swapped afterwards
         conn.execute("UPDATE public.user_signups SET streamer_id = %s WHERE id = %s", (old, app))
     g2, args2 = approved(active, "s3-approve-inv", "application.invite", f"application:{app}", {})
-    invite = ("INSERT INTO public.user_invites (email, role, streamer_id, token_hash, expires_at, signup_id) VALUES "
-              "(%s, 'streamer', %s, %s, now() + interval '1 day', %s)")
+    invite = ("INSERT INTO public.user_invites (email, role, streamer_id, token_hash, expires_at, signup_id, invited_by) "
+              "VALUES (%s, 'streamer', %s, %s, now() + interval '1 day', %s, %s)")
     for email, creator in (("s3-someone-else" + DOMAIN, cid), ("s3-approve" + DOMAIN, old)):
         with refused_tx("hyperchat_auth") as conn:  # its invitation: only the application's address and creator
             assert conn.execute(CONSUME, args2).fetchone()[0] == "ok"
-            conn.execute(invite, (email, creator, key_hash(), app))
+            conn.execute(invite, (email, creator, key_hash(), app, args2[1]))
     with db("hyperchat_auth") as conn, conn.transaction():
         assert conn.execute(CONSUME, args2).fetchone()[0] == "ok"
-        conn.execute(invite, ("S3-Approve" + DOMAIN, cid, key_hash(), app))
+        conn.execute(invite, ("S3-Approve" + DOMAIN, cid, key_hash(), app, args2[1]))
     assert grant_row(g2["grant_id"]) == (True, "user_invites.insert")
 
 def test_an_approval_binds_the_applicants_address(mode):
