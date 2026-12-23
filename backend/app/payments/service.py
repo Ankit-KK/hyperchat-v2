@@ -362,6 +362,9 @@ class PaymentService:
                     else "text")
         rules.check_minimum(creator, kind, amount, currency, rates.to_inr)
         fields = {f: src[f] for f in ATTEMPT_FIELDS}
+        # the first attempt's checks again, before a new order; the stored values themselves are carried over unchanged
+        await self._attachment(creator, kind, CheckoutRequest.model_construct(**fields), amount_inr,
+                               src["donor_name"], stored=True)
         return await self._start_attempt(creator, gateway, {
             **fields, "amount": amount, "amount_inr": amount_inr, "exchange_rate_inr": rate,
             "exchange_rate_id": rates.id}, intent_id=src["intent_id"], token_hash=src["status_token_hash"])
@@ -389,15 +392,18 @@ class PaymentService:
                 raise ApiError(422, CONTENT_REFUSED, "content_refused")
 
     async def _attachment(self, creator: dict, kind: str, body: CheckoutRequest, amount_inr: Decimal,
-                          donor: str) -> dict:
+                          donor: str, *, stored: bool = False) -> dict:
+        """stored: `body` holds what an earlier attempt's row holds (next_attempt), never anything the donor sent."""
         if kind == "text":
             return {}
         if kind.startswith("ai_"):
-            return await self._ai_request(creator, kind.removeprefix("ai_"), body.ai_prompt, donor)
+            return await self._ai_request(creator, kind.removeprefix("ai_"), body.ai_prompt, donor, stored)
         if kind == "hypersound":
             if not creator["hypersound_enabled"]:
                 raise ApiError(403, "HyperSounds are not enabled for this creator", "hypersound_disabled")
             allowed = await buyable_sounds(creator, self.library, self.public.repo)  # also what a preview allows
+            if stored:  # the row has the address under the current base, a board slot may still have an older one
+                allowed = {self.library.store.public_url(k): k for k in allowed.values()}
             key = allowed.get(body.hypersound_url)
             if key is None:
                 raise rules.bad_request(rules.ATTACHMENT_ERRORS["hypersound"], "hypersound_url_invalid")
@@ -428,13 +434,14 @@ class PaymentService:
                                     "voice_too_long")
         return {"voice_message_url": url}
 
-    async def _ai_request(self, creator: dict, ai: str, raw_prompt: str | None, donor: str) -> dict:
+    async def _ai_request(self, creator: dict, ai: str, raw_prompt: str | None, donor: str,
+                          stored: bool = False) -> dict:
         """Migration 0047: the AI sound effect / music request. The creator's switch, the prompt (sanitised like a
         message, 1-500 characters) and, before any order exists, the per-donor hourly limit and one in flight (the
         audio job checks them again, as the race backstop). The length is the creator's, snapshotted on the row."""
         if not creator[f"ai_{ai}_enabled"]:
             raise ApiError(403, rules.AI_DISABLED[ai], f"ai_{ai}_disabled")
-        prompt = rules.sanitize(raw_prompt, limit=5000)
+        prompt = raw_prompt if stored else rules.sanitize(raw_prompt, limit=5000)  # a stored one is sanitised already
         if prompt is None:
             raise rules.bad_request("An AI sound needs a prompt", "ai_prompt_required")
         if len(prompt) > rules.AI_PROMPT_MAX:

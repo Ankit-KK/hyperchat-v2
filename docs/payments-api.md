@@ -145,8 +145,11 @@ intent's advisory lock) and refuses a Stripe attempt for an India-routed or unkn
 
   What is relied on: an expired Checkout Session cannot be completed and a canceled PaymentIntent cannot be confirmed
   (Stripe's documentation). That an expired session's PaymentIntent is canceled, and the restricted-key scopes, are
-  **UNCONFIRMED until the sandbox (W3)**. A new attempt re-checks the upload age, so a voice or media donation whose
-  upload is too old cannot switch (start a new donation).
+  **UNCONFIRMED until the sandbox (W3)**. A new attempt repeats every check of the first one on its attachment, on
+  the values stored with the donation and before a new order: the creator's switch, a sound still on sale, a file of this
+  creator and of the right kind that still exists and is not too old, the voice length for today's amount, the AI limits.
+  If one fails, the answer is the checkout's own refusal and no order or donation row is created (start a new donation).
+  The attachment itself is never exchanged. The list of sounds is cached for a short time, as at checkout.
 - **Duplicate capture (OD-A3 a)**: a capture of an attempt whose sibling is already paid is recorded as
   `duplicate_intent_capture`, credits nothing and raises the critical `captured_without_donation` alert, so it is in
   `public.payment_refund_queue` (`queued` → `operator_confirmed` → `refunded` / `refund_partial` only from signed

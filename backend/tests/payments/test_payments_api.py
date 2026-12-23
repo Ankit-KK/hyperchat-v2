@@ -3,6 +3,7 @@ fakes for the database-backed parts (creator rows behind the real PublicService,
 the rate limiter), R2 (in-memory) and Razorpay (scripted). tests/payments/test_payments_db.py repeats the
 flows on PostgreSQL, including the completion transaction, idempotency and concurrency."""
 
+import asyncio
 import hashlib
 import logging
 import re
@@ -16,7 +17,9 @@ from fastapi.testclient import TestClient
 
 from app.audio import moderation
 from app.core.config import Settings
+from app.core.errors import ApiError
 from app.payments.accounts import AccountHealth, PaymentAccounts
+from app.payments.attempts import ATTEMPT_FIELDS
 from app.payments.razorpay import signature_matches
 from app.payments.service import PaymentService
 from app.public.exchange_rates import BUILT_IN, Rates
@@ -1338,3 +1341,83 @@ def test_an_upload_that_expires_during_a_slow_provider_call_is_not_written(clien
     world.razorpay.create_order = slow
     r = checkout(client, amount=200, voice_message_url=url)
     assert r.status_code == 400 and world.repo.donations == []
+
+
+# ── a later attempt of the same donation: the attachment is checked again before a new order ───────────────────────
+
+RETRY_KINDS = {"hypersound": {"hypersound_url": f"{BASE}/hypersounds/Air%20Horn.mp3"},
+               "voice": {"voice_message_url": f"{BASE}/{VOICE}"}, "media": {"media_url": f"{BASE}/{MEDIA}"},
+               "ai_sfx": {"ai_kind": "sfx", "ai_prompt": "rain & thunder" + "&" * 90}}  # stored longer than it was typed
+
+
+def retry(client, world, kind: str, change=lambda world: None, **stored):
+    """A first attempt with the attachment, `change`, then the later attempt as new_attempt starts it."""
+    seed_voice(world)
+    seed_media(world, MEDIA)
+    r = checkout(client, amount=200, **RETRY_KINDS[kind])
+    assert r.status_code == 201, r.text
+    first = world.repo.donations[-1]
+    src = {**{f: first.get(f) for f in ATTEMPT_FIELDS}, "streamer_slug": "creator-a", "intent_id": "intent-1",
+           "status_token_hash": first["status_token_hash"], **stored}
+    change(world)
+    client.app.state.payments.library._cached = None  # the list of sounds is read again after CACHE_SECONDS
+    before = len(world.razorpay.calls), len(world.repo.donations)
+    try:
+        asyncio.run(client.app.state.payments.next_attempt(src, "razorpay", None))
+    except ApiError as exc:
+        assert (len(world.razorpay.calls), len(world.repo.donations)) == before, "an order or a row after a refusal"
+        return exc.status, exc.reason
+    second = world.repo.donations[-1]
+    assert len(world.repo.donations) == before[1] + 1 and len(world.razorpay.calls) > before[0]
+    assert {f: second[f] for f in ATTEMPT_FIELDS} == {f: src[f] for f in ATTEMPT_FIELDS}  # nothing is exchanged
+    return "started"
+
+
+def _creator(**kw):
+    return lambda world: world.public_repo.rows["creator-a"].update(kw)
+
+
+def _gone(key):
+    return lambda world: world.store.objects.pop(key)
+
+
+@pytest.mark.parametrize("kind", RETRY_KINDS)
+def test_a_later_attempt_keeps_an_attachment_that_still_passes(client, world, kind):
+    assert retry(client, world, kind) == "started"
+
+
+@pytest.mark.parametrize("kind, change, refusal", [
+    ("hypersound", _gone("hypersounds/Air Horn.mp3"), (400, "hypersound_url_invalid")),
+    ("hypersound", _creator(hypersound_enabled=False), (403, "hypersound_disabled")),
+    ("hypersound", _creator(soundboard_enabled=True), (400, "hypersound_url_invalid")),  # a board without this sound
+    ("voice", _gone(VOICE), (400, "voice_missing")),
+    ("voice", lambda w: seed_voice(w, duration_ms="60000"), (400, "voice_too_long")),
+    ("voice", lambda w: w.clock.__setitem__(0, w.clock[0] + 23 * HOUR_MS + 1), (400, "voice_expired")),
+    ("media", _gone(MEDIA), (400, "media_missing")),
+    ("media", _creator(media_upload_enabled=False), (403, "media_disabled")),
+    ("media", lambda w: w.clock.__setitem__(0, w.clock[0] + 23 * HOUR_MS + 1), (400, "media_expired")),
+    ("ai_sfx", _creator(ai_sfx_enabled=False), (403, "ai_sfx_disabled")),
+    ("ai_sfx", lambda w: w.repo.ai_recent.update({("id-a", "Ravi", "sfx"): (1, True)}), (409, "ai_in_flight")),
+], ids=lambda v: v[1] if isinstance(v, tuple) else None)
+def test_a_later_attempt_is_refused_before_any_order_when_its_attachment_no_longer_passes(client, world, kind, change,
+                                                                                         refusal):
+    assert retry(client, world, kind, change) == refusal
+
+
+@pytest.mark.parametrize("kind, stored, reason", [
+    ("voice", {"voice_message_url": f"{BASE}/{VOICE.replace('creator-a', 'no-media')}"}, "voice_url_invalid"),
+    ("media", {"media_url": f"{BASE}/{MEDIA.replace('creator-a', 'no-media')}"}, "media_url_invalid"),
+    ("media", {"media_url": f"{BASE}/{VOICE}"}, "media_url_invalid")], ids=["voice_owner", "media_owner", "wrong_kind"])
+def test_a_later_attempt_refuses_another_creators_file_and_the_wrong_kind(client, world, kind, stored, reason):
+    assert retry(client, world, kind, **stored) == (400, reason)
+
+
+def test_a_later_attempt_finds_a_sound_whose_board_slot_has_an_older_address(client, world):
+    """The first attempt stores the address under the current base; the slot may still carry the one from before."""
+    old = "https://old-media.example.test/hypersounds/Air%20Horn.mp3"
+    world.public_repo.rows["creator-a"]["soundboard_enabled"] = True
+    world.public_repo.slots = ([{"id": "p1", "display_name": "Horn", "audio_url": old, "image_url": None,
+                                 "audio_key": "hypersounds/Air Horn.mp3", "default_order_index": 0}],
+                               [{"id": "s1", "platform_slot_id": "p1", "is_visible": True, "order_index": 0,
+                                 "display_name": None, "audio_url": None, "audio_key": None, "image_url": None}])
+    assert retry(client, world, "hypersound") == "started"

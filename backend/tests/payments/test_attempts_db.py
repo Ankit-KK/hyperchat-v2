@@ -19,7 +19,7 @@ import pytest
 from app.payments.service import GATEWAY_UNAVAILABLE
 from app.payments.stripe import SessionState, StaticCountry, StripeError
 from tests.integration import DOMAIN, ORIGIN, db, fixture_db, make_streamer, make_user, requires_db, signed_in
-from tests.payments.test_payments_db import client, rz_env, webhook  # noqa: F401 (fixtures)
+from tests.payments.test_payments_db import client, rz_env, update_streamer, webhook  # noqa: F401 (fixtures)
 from tests.payments.test_stripe_db import W, FakeStripe, event, header, post, stripe  # noqa: F401 (fixture)
 
 pytestmark = requires_db
@@ -527,3 +527,33 @@ def test_p2_the_webhook_answers_before_the_card_country_read_which_still_records
         unblock.set()
         done.result(10)
     assert _card(out["order_id"]) == ("US", "success")  # recorded afterwards
+
+
+def test_a_later_attempt_checks_the_sound_again_before_an_order_and_starts_once_it_is_offered_again(both):
+    """Through the real route: a refusal leaves no provider order and no donation row, and the donor may try again."""
+    slug, key = "authtest-at-sound", "hypersounds/authtest-retry.mp3"
+    sid = make_streamer(slug)
+    both.store.seed_library(key)
+    url = both.store.public_url(key)
+    r = both.post(f"{P}/{slug}/donations", headers=ORIGIN,
+                  json={"name": "Ravi", "amount": 100, "gateway": "stripe", "hypersound_url": url})
+    assert r.status_code == 201, r.text
+    out = r.json()
+    both.tokens.append(out["status_token"])
+    intent = row(out["order_id"])["intent_id"]
+    assert attempt(both, out, "razorpay").status_code == 409  # Stripe closes it; its signed expiry is still missing
+    expire_signed(both, out)
+
+    def rows() -> list[tuple]:
+        with db() as conn:
+            return conn.execute("SELECT payment_provider, hypersound_url FROM public.donations WHERE intent_id = %s "
+                                "ORDER BY created_at, id", (intent,)).fetchall()
+
+    calls = len(both.fake.calls)
+    update_streamer(sid, hypersound_enabled=False)
+    r = attempt(both, out, "razorpay")
+    assert (r.status_code, r.json()) == (403, {"error": "HyperSounds are not enabled for this creator"})
+    assert len(both.fake.calls) == calls and rows() == [("stripe", url)]
+    update_streamer(sid, hypersound_enabled=True)
+    assert attempt(both, out, "razorpay").status_code == 201
+    assert len(both.fake.calls) > calls and rows() == [("stripe", url), ("razorpay", url)]
