@@ -80,10 +80,12 @@ export function AdminShell({ credentials }: { credentials?: CredentialsContainer
         {state.kind === "signedOut" && <SignIn note={state.note} onSignedIn={() => void load()} />}
         {state.kind === "notAdmin" && (
           <>
-            <Alert tone="error">{state.user.email} is not an administrator account.</Alert>
-            <Button variant="secondary" onClick={() => void signOut()}>
-              Sign out
-            </Button>
+            <Alert tone="error">
+              {state.user.email} is not an administrator account. Sign in with an administrator account here,
+              or sign out of this one on the HyperChat website.
+            </Alert>
+            {/* no sign-out: the API refuses this site's writes for an account that is not an administrator */}
+            <SignIn onSignedIn={() => void load()} />
           </>
         )}
         {state.kind === "admin" && (
