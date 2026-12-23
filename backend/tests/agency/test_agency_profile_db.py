@@ -381,9 +381,14 @@ def test_two_uploads_at_once_never_delete_the_logo_in_use(pp, monkeypatch, locke
     racing = Racing(public_base=BASE)
     racing.objects.update(pp.store.objects)
     pp.store = pp.app_state.uploads.store = racing
-    if not locked:
-        monkeypatch.setattr(profile, "LOCK_SQL", "SELECT true")
-    assert put_logo(b, headers, second).status_code == 200
+    if not locked:  # a stand-in that takes the parameter and always "gets" the lock
+        monkeypatch.setattr(profile, "LOCK_SQL", "SELECT %s::text IS NOT NULL")
+    slots = getattr(pp.app_state, "agency_logo_slots", None)
+    pp.app_state.agency_logo_slots = asyncio.Semaphore(2)  # the race is between two processes: a slot for each
+    try:
+        assert put_logo(b, headers, second).status_code == 200
+    finally:
+        pp.app_state.agency_logo_slots = slots
     with fixture_db() as conn:
         live = [v["key"] for v in conn.execute("SELECT logo_variants FROM public.agency_profiles WHERE agency_id = %s",
                                                (agency_id,)).fetchone()[0]]
