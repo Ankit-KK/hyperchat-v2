@@ -95,8 +95,16 @@ The first three and the last are the ones the test finds. All: owner `hyperchat_
 
 No runtime role owns a table, may become another role, or may switch a trigger off. The API's Linux account may log in as
 `hyperchat_app`, `hyperchat_worker`, `hyperchat_lifecycle` and `hyperchat_auth` (`deploy/postgres/pg_ident*.conf`), so a
-taken-over API has all four and can also call the functions above, but only with the name of an administrator who is
-signed in. That can be another administrator than the one who asked. It cannot log in as the owner, for migrations or as `hyperchat_stepup`, which makes the passkey grants.
+taken-over API has all four and can also call the functions above with the name of any administrator who is signed in,
+also one who did not ask. It cannot log in as the owner, for migrations or as `hyperchat_stepup`, which makes
+the passkey grants.
+
+**This does not fully prevent impersonation.** Two gaps stay open in the defect tracker:
+
+- **`ADM-IMPERSONATE-RESIDUAL`:** the database gets a name, not the session of the person asking. Being signed in is not
+  proof that this administrator asked. Only a passkey ties an action to a person.
+- **`ADM-SESSION-FORGE`:** `hyperchat_auth` signs people in, so it can also create a session for any active
+  administrator. A taken-over API can therefore first create the session that these checks ask for.
 
 ## Only an administrator who is signed in (migration 0137; `9027` until its turn)
 
@@ -115,13 +123,7 @@ automatic invitation still names nobody; it is written by `onboarding_issue_invi
 - **Not covered:** `payment_refund_confirm` gets the same check in migration 0134.
 - **Rights are unchanged:** `hyperchat_app` alone may run the 28. The invitation's trigger function may be run by nobody.
 
-**What stays open. Being signed in is not proof that this person asked.**
-
-- **`ADM-IMPERSONATE-RESIDUAL`:** the database gets a name, not the session of the person asking. A taken-over API can
-  name another administrator who is signed in at that moment. Only a passkey ties an action to a person.
-- **`ADM-SESSION-FORGE`:** `hyperchat_auth` signs people in, so it can create a session. The API's Linux account may log
-  in as it, so a taken-over API can first create the session it needs. The check stops a caller that has
-  `hyperchat_app` only.
+Being signed in is not proof that this person asked: both gaps above stay open.
 
 **A former or deleted administrator.**
 
