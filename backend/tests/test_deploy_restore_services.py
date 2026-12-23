@@ -1,11 +1,13 @@
 """deploy/tools/restore-services.sh: the services stay down and locked during a database restore. Every case runs in its
 own directory with stand-ins for systemctl, ss, journalctl and curl that share one small model of a host, so no real
 unit, journal or server is touched. The model knows what the script relies on: a drop-in counts once it is loaded, a
-loaded assertion refuses a start, a service brings up its socket, `disable` reloads by itself. The runbook's commands for
-a host without the script run against the same host."""
+loaded assertion refuses a start, a service brings up its socket, `disable` reloads by itself. `sleep` moves the model's
+clock on instead of waiting, and `date` and the journal read that clock. The runbook's commands for a host without the
+script run against the same host."""
 
 import itertools
 import json
+import marshal
 import os
 import re
 import shutil
@@ -24,10 +26,12 @@ NO_DATABASE = {"hyperchat-web", "hyperchat-admin", "hyperchat-agency"}  # Node p
 needs_bash = pytest.mark.skipif(shutil.which("bash") is None or os.name == "nt", reason="needs a POSIX bash")
 
 STAND_IN = r'''
-import json, os, re, sys, time
+import marshal, os, sys, time
 home = os.path.dirname(os.path.abspath(__file__))
-model = home + "/model.json"
-m = json.load(open(model))
+model = home + "/model"
+with open(model, "rb") as f:
+    m = marshal.load(f)  # not json: this starts thousands of times
+now = time.time() + int(open(home + "/clock").read())
 name, *args = sys.argv[1:]
 m["log"].append(" ".join([name, *args]))
 units, faults, code = m["units"], m["faults"], 0
@@ -46,12 +50,12 @@ def reload():
 def start(u):
     unit = units[u]
     if LOCK in unit["loaded"] or f"start {u}" in faults:
-        m["journal"].append([time.time(), f"{u}: Starting requested but asserts failed."])
+        m["journal"].append([now, f"{u}: Starting requested but asserts failed."])
         return 1
     if u.endswith("-api.service") and u.replace(".service", ".socket") in units and start(u.replace(".service", ".socket")):
         return 1
     if unit["active"] != "active":
-        m["journal"].append([time.time(), ("Listening on " if u.endswith(".socket") else "Started ") + u + "."])
+        m["journal"].append([now, ("Listening on " if u.endswith(".socket") else "Started ") + u + "."])
     unit["active"] = "active"
     return 0
 
@@ -122,6 +126,7 @@ elif name == "sudo":
     elif "pg_stat_activity" in args[-1]:
         print("\n".join(f"hyperchat_{'app' if '-api' in u else 'stepup'} {m['opens']}" for u in names))
     else:
+        import re
         oid, limit = m["databases"].get(re.search(r"datname = '(\w+)'", args[-1])[1], [None, 0])
         print(oid if limit not in (0, -2) else "")
 elif name == "curl":
@@ -132,9 +137,10 @@ elif name == "curl":
     if units[api]["active"] != "active":
         code = 7
     else:
+        import json
         print(json.dumps({"status": "ok", "release": "abc", "database": {"label": "x", "status": m["database"]}}))
-with open(model, "w") as f:
-    json.dump(m, f)
+with open(model, "wb") as f:
+    marshal.dump(m, f)
 sys.exit(code)
 '''
 
@@ -160,6 +166,10 @@ class Host:
         for name in ("install", "ln", "mv", "rm", "sync"):  # the real ones, only counted
             self._tool(name, f'exec "{shutil.which(name)}" "$@"')
         self._tool("python3", f'exec "{sys.executable}" "$@"')
+        clock, date = tmp / "clock", shutil.which("date")
+        clock.write_text("0\n")
+        self._tool("sleep", f'echo $(( $(<"{clock}") + $1 )) > "{clock}"', counted=False)
+        self._tool("date", f'[ "$*" = +%s ] || exec "{date}" "$@"\necho $(( $("{date}" +%s) + $(<"{clock}") ))', counted=False)
         self.record, self.stopped = (tmp / "root/var/lib/hyperchat-restore" / f"{env}.{x}" for x in ("enabled", "stopped"))
         name = "hyperchat_dev" if env == "dev" else "hyperchat"
         for path, user in ((f"{self.u}/api.env", "USER=hyperchat_app"), (f"{self.u}-stepup/stepup.env", "STEPUP_USER=hyperchat_stepup")):
@@ -177,25 +187,28 @@ class Host:
             del units[f"{self.u}-api.socket"]
             units[f"{self.u}-api.service"]["text"] = (
                 "[Service]\nEnvironmentFile=/etc/hyperchat/api.env\nExecStart=/venv/bin/uvicorn app.main:app \\\n    --host 127.0.0.1 --port 8000 --workers 2\n")
-        now = time.time()
+        now = self.now()
         self.model = {"units": units, "faults": [], "log": [], "journal": [[now - 60, f"Started {self.u}-api.service."]],
                       "oldest": now - 3600, "database": "ok", "databases": {name: [OID, -1]}, "opens": OID}
 
-    def _tool(self, name: str, body: str) -> None:
+    def now(self) -> float:
+        return time.time() + int((self.home / "clock").read_text())
+
+    def _tool(self, name: str, body: str, counted: bool = True) -> None:
         count = (f'n=$(( $(<"{self.home}/count") + 1 )); echo $n > "{self.home}/count"\n'  # `kill_at`: end the whole run here
                  f'[ "$n" != "$(<"{self.home}/kill_at")" ] || kill -KILL 0\n')
         for f in ("count", "kill_at"):
             (self.home / f).write_text("0\n")
-        (self.home / "bin" / name).write_text(f"#!/usr/bin/env bash\n{count}{body}\n", newline="\n")
+        (self.home / "bin" / name).write_text(f"#!{shutil.which('bash')}\n{count if counted else ''}{body}\n", newline="\n")
         (self.home / "bin" / name).chmod(0o755)
 
     @property
     def model(self) -> dict:
-        return json.loads((self.home / "model.json").read_text())
+        return marshal.loads((self.home / "model").read_bytes())
 
     @model.setter
     def model(self, value: dict) -> None:
-        (self.home / "model.json").write_text(json.dumps(value))
+        (self.home / "model").write_bytes(marshal.dumps(value))
 
     def set(self, **changes) -> None:
         self.model = {**self.model, **changes}
@@ -313,11 +326,11 @@ BREAKS = {
     "timer enabled": (lambda h: h.unit("cleanup.timer", enabled="enabled"), "hyperchat-cleanup.timer is enabled"),
     "enabled until reboot": (lambda h: h.unit("worker.service", enabled="enabled-runtime"), "is enabled-runtime"),
     "failed since": (lambda h: h.unit("worker.service", active="failed"), "is failed, and was not at the stop"),
-    "API ran in between": (lambda h: h.set(journal=[[time.time() + 5, "Started hyperchat-api.service."]]),
+    "API ran in between": (lambda h: h.set(journal=[[h.now() + 5, "Started hyperchat-api.service."]]),
                            "the API was started after the stop"),
-    "socket opened in between": (lambda h: h.set(journal=[[time.time() + 5, "Listening on hyperchat-api.socket."]]),
+    "socket opened in between": (lambda h: h.set(journal=[[h.now() + 5, "Listening on hyperchat-api.socket."]]),
                                  "the API was started after the stop"),
-    "journal too short": (lambda h: h.set(oldest=time.time() + 5, journal=[]), "does not reach back"),
+    "journal too short": (lambda h: h.set(oldest=h.now() + 5, journal=[]), "does not reach back"),
     "journal unreadable": (lambda h: h.set(faults=["journalctl"]), "cannot read the API's journal"),
     "no answer at all": (lambda h: h.set(faults=["is-active"]), "did not answer for each"),
     "list gone": (lambda h: h.record.unlink(), "missing or damaged"),
@@ -414,8 +427,7 @@ def test_a_unit_that_had_failed_at_the_stop_is_accepted_and_no_other(host):
 @needs_bash
 def test_a_second_stop_says_that_the_api_ran_after_the_first(host):
     assert host.do("stop")[0] == 0
-    host.set(journal=[[time.time(), "Started hyperchat-api.service."]])
-    time.sleep(1.1)
+    host.set(journal=[[host.now(), "Started hyperchat-api.service."]])
     code, out = host.do("stop")
     assert code == 0 and "NOTE  the API was started after the earlier stop" in out, out
 
