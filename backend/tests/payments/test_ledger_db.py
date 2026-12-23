@@ -58,6 +58,7 @@ FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_
              "public.ledger_fx_account_holds(uuid)": set(),
              "public.ledger_set_fx_shares(boolean,integer,text,text,text)": set(),
              "public.ledger_settlement_confirmed(bigint)": set(), "public.ledger_fx_settlement_usable(bigint)": set(),
+             "public.ledger_settlement_receipt_verified(bigint)": set(),
              "public.ledger_fx_line_usable(bigint)": set(), "public.ledger_fx_rate_state(bigint,bigint)": set(),
              "public.ledger_fx_shares_pending_gated(integer)": {"hyperchat_ledger_poster"}}
 
