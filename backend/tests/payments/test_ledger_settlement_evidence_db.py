@@ -173,7 +173,7 @@ def test_provider_and_hyperchat_holds_are_labelled_and_a_missing_reason_is_said(
     _, pid = _inr_donation(sid)
     held, free, silent = _ref("pay_"), _ref("pay_"), _ref("pay_")
     importer([_line(held, pid, 10000, on_hold=True), _line(free, _ref("pay_"), 10000, on_hold=False),
-              _line(silent, _ref("pay_"), 10000)])
+              _line(silent, _ref("pay_"), 10000, on_hold=None)])
     lines = _lines("razorpay", "setl_TEST1")
     assert {k: lines[k]["provider_hold"]["status"] for k in (held, free, silent)} == {
         held: "on_hold", free: "not_on_hold", silent: "not_reported_by_provider"}

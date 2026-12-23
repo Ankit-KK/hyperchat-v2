@@ -9959,7 +9959,7 @@
     },
     "/api/v1/admin/ledger/creators/{streamer_id}/summary": {
       "get": {
-        "description": "A creator's shadow ledger balance BEFORE payout blocks and exclusions (as of now), their ledger totals per kind\nand component in INR paise, and what would still stop a payout of that balance: the payout blocks in force (scope,\nreason, count; no payment id), the batch exclusion (account_missing, account_unverified, fx_unreconciled,\npayout_gate_closed, payout_block or null; the first that applies) and the payout gate per provider (while none is\nok, the whole batch is refused).",
+        "description": "A creator's shadow ledger balance BEFORE payout blocks and exclusions (as of now), their ledger totals per kind\nand component in INR paise, and what would still stop a payout of that balance: the payout blocks in force (scope,\nreason, count; no payment id), the batch exclusion (account_missing, account_unverified,\npayout_gate_closed, payout_block or null; the first that applies) and the payout gate per provider (while none is\nok, the whole batch is refused). held_inr_paise includes foreign donations whose final\nexchange rate is not applied yet (0122), at their provisional rate.",
         "operationId": "creator_summary_api_v1_admin_ledger_creators__streamer_id__summary_get",
         "parameters": [
           {
@@ -10037,7 +10037,9 @@
                     "tds_withheld",
                     "agency_commission_accrued",
                     "component_reversal",
-                    "fx_settlement_adjustment"
+                    "fx_settlement_adjustment",
+                    "fx_final_share",
+                    "fx_refund_difference"
                   ],
                   "type": "string"
                 },

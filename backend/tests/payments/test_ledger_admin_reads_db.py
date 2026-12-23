@@ -13,8 +13,9 @@ from decimal import Decimal
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
-from tests.integration import DOMAIN, db, fixture_db, make_donation, make_streamer, make_user, new_browser, \
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_donation, make_streamer, make_user, new_browser, \
     requires_db, signed_in
 from tests.payments.test_accounting_db import _creator as _accounting_creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_ledger_db import _paid_in, _post
@@ -22,10 +23,13 @@ from tests.payments.test_ledger_fx_settlement_db import PROVISIONAL, _clean, _cl
     _settled_line, importer, verifier  # noqa: F401 (fixtures: the settlement evidence and its cleanup)
 from tests.payments.test_ledger_fx_settlement_db import _settle as _settle_fx
 from tests.payments.test_ledger_payout_db import BUILD
+from tests.payments.test_ledger_settlement_db import _line, _preview
 from tests.payments.test_ledger_stripe_db import _stripe_paid
 from tests.payments.test_payout_batches_db import CLOSE, _creator as _payout_creator, _earn, gate_open  # noqa: F401
 from tests.payments.test_payout_fence_db import _dispute
 from tests.payments.test_reversals_b_db import _monitor_ran
+from tests.payments.verify_helpers import weaken_admin_check
+from tests.stepup import session_read_check
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env")]
 ROOT = "/api/v1/admin/ledger"
@@ -39,7 +43,8 @@ SIGNATURES = (
 )
 ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
          "hyperchat_readonly", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery",
-         "hyperchat_rates", "hyperchat_invoice_scan", "hyperchat_ledger", "hyperchat_ledger_poster", "public")
+         "hyperchat_rates", "hyperchat_invoice_scan", "hyperchat_ledger", "hyperchat_ledger_poster",
+         "hyperchat_settle", "hyperchat_history", "public")
 NOT_RUNTIME = ("hyperchat_owner", "hyperchat_migrator")  # the functions' owner, and the migrator (NOINHERIT)
 RATE_COLUMNS = ("usd", "eur", "gbp", "aed", "aud", "cad", "php")
 
@@ -100,7 +105,7 @@ def test_every_reader_refuses_a_non_admin_an_inactive_admin_and_an_unknown_actor
     sid, _ = _seed("lr-refuse", 1)
     creator = make_user("lr-creator" + DOMAIN, role="streamer")
     inactive = make_user("lr-inactive" + DOMAIN, role="admin", is_active=False)
-    root = make_user("lr-root" + DOMAIN, role="admin")
+    root = acting_admin().user.id
     with db() as conn:
         for actor in (creator, inactive, str(uuid.uuid4()), None):
             for sql, args in ((SUMMARY, (actor, sid)), (ENTRIES, (actor, sid, None, None, None, 50, 0)),
@@ -110,6 +115,129 @@ def test_every_reader_refuses_a_non_admin_an_inactive_admin_and_an_unknown_actor
                           (FX, (root, None, 50))):
             result, data = conn.execute(sql, args).fetchone()
             assert result == "ok" and data["mode"] == "shadow", (sql, result)
+
+
+# what ends an administrator's right to be served; each leaves the rest as it was
+ENDED = {
+    "idle expired": "UPDATE public.sessions SET idle_expires_at = now() - interval '1 second' WHERE user_id = %s",
+    "absolutely expired": "UPDATE public.sessions SET absolute_expires_at = now() - interval '1 second' WHERE user_id = %s",
+    "revoked": "UPDATE public.sessions SET revoked_at = now() WHERE user_id = %s",
+    "disabled": "UPDATE public.users SET is_active = false WHERE id = %s",
+    "role removed": "UPDATE public.users SET role = 'user' WHERE id = %s",
+}
+
+
+def _three_reads(actor: str | None, sid: str) -> list:
+    """The answers of 0122's three administrator reads, called directly as hyperchat_app."""
+    with db("hyperchat_app") as conn:
+        summary, entries = (conn.execute(sql, args).fetchone() for sql, args in (
+            (SUMMARY, (actor, sid)), (ENTRIES, (actor, sid, None, None, None, 50, 0))))
+    return [summary, entries, _preview(actor, [_line("pay_TESTSESSION1", "pay_TESTSESSION1", 10000)])]
+
+
+REFUSED_READS = [("not_authorized", None), ("not_authorized", None), {"result": "not_authorized"}]
+
+
+@pytest.mark.parametrize("why", ENDED)
+def test_the_replaced_reads_serve_an_administrator_only_while_signed_in(why):
+    sid, _ = _seed("lr-session", 1)
+    other = acting_admin().user.id  # signed in throughout: their session never serves somebody else
+    root = acting_admin().user.id
+    summary, entries, preview = _three_reads(root, sid)
+    assert (summary[0], entries[0], preview["result"]) == ("ok", "ok", "preview")
+    with fixture_db() as conn:
+        assert conn.execute(ENDED[why], (root,)).rowcount == 1
+    assert _three_reads(root, sid) == REFUSED_READS
+    assert _three_reads(other, sid)[0][0] == "ok"
+
+
+@pytest.mark.parametrize("case", session_read_check.CASES)
+@pytest.mark.parametrize("which", ("summary", "entries", "preview"))
+def test_the_replaced_reads_check_the_session_as_it_is_now(which, case):
+    session_read_check.CASES[case](_reader(which))
+
+
+# The three reads with the check written into the read itself, as before admin_session_present: md5(prosrc) then.
+INLINE = {"summary": ("ledger_admin_summary", "94bafe381b252e5aa39350fa96f1700b"),
+          "entries": ("ledger_admin_entries", "2b328a8ba52760ae333b2d0b7ac8e508"),
+          "preview": ("ledger_settlement_preview", "f603f56257d56cd1cc458c933ce38f29")}
+
+
+@pytest.mark.parametrize("why", session_read_check.ENDED)
+@pytest.mark.parametrize("how", session_read_check.STARTED_BEFORE)
+@pytest.mark.parametrize("which", INLINE)
+def test_the_same_check_inside_a_stable_read_would_answer_from_before_the_session_ended(which, how, why):
+    """Why the check is a function of its own. The earlier text of the read, byte for byte, under another name: it still
+    serves the ended session, and refuses it only in the next statement. The read itself refuses both (CASES)."""
+    name, body = INLINE[which]
+    copy = f"authtest_{name}"
+    with fixture_db() as conn:
+        signature, definition = conn.execute(
+            "SELECT pg_get_function_identity_arguments(oid), pg_get_functiondef(oid) FROM pg_proc "
+            "WHERE pronamespace = 'public'::regnamespace AND proname = %s", (name,)).fetchone()
+        conn.execute(weaken_admin_check(definition, "in the read").replace(f"public.{name}(", f"public.{copy}(", 1))
+        try:
+            conn.execute(f"GRANT EXECUTE ON FUNCTION public.{copy}({signature}) TO hyperchat_app")
+            assert conn.execute("SELECT md5(prosrc), provolatile FROM pg_proc WHERE proname = %s", (copy,)
+                                ).fetchone() == (body, "s")
+            answers = session_read_check.STARTED_BEFORE[how](why, _reader(which, copy))
+        finally:
+            conn.execute(f"DROP FUNCTION public.{copy}({signature})")
+    assert answers == ["ok", "not_authorized"]
+
+
+def _reader(which: str, name: str | None = None):
+    """session_read_check's read(conn, administrator) for one of the three; `name`: the same call on another function."""
+    sid, _ = _seed("lr-now", 1)
+    sql, args = {"summary": (SUMMARY, (sid,)), "entries": (ENTRIES, (sid, None, None, None, 50, 0)),
+                 "preview": ("SELECT public.ledger_settlement_preview(%s, 'razorpay', %s, %s) ->> 'result'",
+                             (uuid.uuid4().hex * 2, Jsonb([_line("pay_TESTSESSION2", "pay_TESTSESSION2", 10000)])))}[which]
+    sql = sql.replace(INLINE[which][0], name or INLINE[which][0])
+
+    def read(conn, who):
+        result = conn.execute(sql, (who, *args)).fetchone()[0]
+        return "ok" if result == "preview" else result
+    return read
+
+
+def test_nobody_but_the_owner_runs_the_session_check_of_the_reads():
+    with fixture_db() as conn:
+        assert conn.execute("SELECT prosecdef, provolatile, proconfig, pg_get_userbyid(proowner), "
+                            "proacl::text FROM pg_proc WHERE oid = 'public.admin_session_present(uuid)'::regprocedure"
+                            ).fetchone() == (True, "v", ["search_path=pg_catalog, pg_temp"], "hyperchat_owner",
+                                             "{hyperchat_owner=X/hyperchat_owner}")
+        for role in ROLES:
+            assert not conn.execute("SELECT has_function_privilege(%s, 'public.admin_session_present(uuid)', 'EXECUTE')",
+                                    (role,)).fetchone()[0], role
+        assert conn.execute("SELECT public.admin_session_present(NULL), public.admin_session_present(%s), "
+                            "public.admin_session_present(%s)", (acting_admin().user.id, str(uuid.uuid4()))
+                            ).fetchone() == (False, True, False)
+        conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+        with pytest.raises(psycopg.errors.InvalidTransactionState), conn.transaction():
+            conn.execute("SELECT public.admin_session_present(NULL)")
+
+
+def test_the_replaced_reads_refuse_whoever_never_signed_in_as_an_administrator():
+    sid, _ = _seed("lr-nosession", 1)
+    acting_admin()  # somebody is signed in
+    never = make_user("lr-never" + DOMAIN, role="admin")
+    member = acting_admin().user.id
+    with fixture_db() as conn:  # signed in, and a creator
+        conn.execute("UPDATE public.users SET role = 'streamer' WHERE id = %s", (member,))
+    for actor in (never, member, str(uuid.uuid4()), None):
+        assert _three_reads(actor, sid) == REFUSED_READS, actor
+
+
+def test_an_ended_session_does_not_stop_an_administrator_who_signed_in_again():
+    sid, _ = _seed("lr-again", 1)
+    root = acting_admin().user.id
+    with fixture_db() as conn:
+        conn.execute(ENDED["revoked"], (root,))
+        conn.execute("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, "
+                     "absolute_expires_at) VALUES (%s, %s, %s, now() + interval '1 hour', now() + interval '1 hour')",
+                     (root, uuid.uuid4().hex * 2, uuid.uuid4().hex * 2))
+    summary, entries, preview = _three_reads(root, sid)
+    assert (summary[0], entries[0], preview["result"]) == ("ok", "ok", "preview")
 
 
 def test_hyperchat_app_has_no_table_privilege_on_the_ledger_and_only_it_executes_the_readers():
@@ -153,7 +281,7 @@ def test_the_readers_are_stable_definers_with_a_pinned_search_path():
 
 def test_the_limits_the_kind_and_the_dates_are_enforced_inside_the_function():
     sid, _ = _seed("lr-limits", 5)
-    root = make_user("lr-limits-root" + DOMAIN, role="admin")
+    root = acting_admin().user.id
     now = datetime.now(UTC)
     with db() as conn:
         def entries(kind=None, from_=None, to=None, limit=50, offset=0):
@@ -229,7 +357,7 @@ def test_the_routes_serve_an_admin_and_refuse_everyone_else(app):
 # ── R2: the summary's balance is BEFORE payout blocks and exclusions; it says what would still stop a payout ──
 
 def _summary(sid: str) -> dict:
-    root = make_user(f"lr-r2-root-{uuid.uuid4().hex[:8]}{DOMAIN}", role="admin")
+    root = acting_admin().user.id
     with db() as conn:
         result, data = conn.execute(SUMMARY, (root, sid)).fetchone()
     assert result == "ok" and data["mode"] == "shadow"
@@ -253,14 +381,16 @@ def test_the_summary_shows_a_blocked_donation_without_its_ids():
 
 
 @pytest.mark.usefixtures("accounting_active")
-def test_the_summary_shows_the_fx_exclusion_of_a_creator_with_a_non_inr_donation():
+def test_the_summary_withholds_a_non_inr_donation_and_does_not_exclude_its_creator():
     sid, _ = _payout_creator()  # a verified payout account, so the account checks pass
     paid_inr, _ = _paid(sid)
     assert _post(paid_inr) == "recognized"
     assert _summary(sid)["excluded_reason"] is None
     did, _ = _paid_in(sid, "1.00", "89.07", "USD")
     assert _post(did) == "recognized"
-    assert _summary(sid)["excluded_reason"] == "fx_unreconciled"
+    data = _summary(sid)  # 0122: 0090's whole-creator exclusion is gone
+    assert data["excluded_reason"] is None
+    assert (data["eligible_net_inr_paise"], data["held_inr_paise"]) == (8900, 7927)
 
 
 @pytest.mark.usefixtures("accounting_active")
@@ -298,14 +428,14 @@ def test_the_summary_names_the_reason_a_real_close_stores_for_every_creator():
         creator(): None,
         creator(None): "account_missing",
         creator("pending"): "account_unverified",
-        creator(usd=True): "fx_unreconciled",
+        creator(usd=True): None,  # 0122: only the donation is withheld
         creator(gate=True): "payout_gate_closed",
         creator(block=True): "payout_block",
         creator(gate=True, block=True): "payout_gate_closed",  # the order when several apply
-        creator(usd=True, gate=True, block=True): "fx_unreconciled",
+        creator(usd=True, gate=True, block=True): "payout_gate_closed",
         creator("pending", usd=True, gate=True, block=True): "account_unverified",
     }
-    root = make_user(f"lr-par-root-{uuid.uuid4().hex[:8]}{DOMAIN}", role="admin")
+    root = acting_admin().user.id
     with fixture_db() as conn, conn.transaction(force_rollback=True):
         conn.execute("SELECT public.payment_monitor_heartbeat('stripe', false, 0, 0, 'monitor_error', NULL, NULL)")
         for sid in expected:
@@ -347,7 +477,7 @@ def test_a_zero_difference_settlement_reads_settled_in_both_readers(importer):  
     _fx_record(did, sid, _rate())
 
     def read() -> tuple:
-        root = make_user(f"lr-fx-root-{uuid.uuid4().hex[:8]}{DOMAIN}", role="admin")
+        root = acting_admin().user.id
         with db() as conn:
             fx = conn.execute(FX, (root, sid, 50)).fetchone()[1]
         return (_summary(sid)["unsettled_fx"], fx["unsettled_count"], fx["unsettled_inr_paise"],

@@ -24,6 +24,8 @@ from psycopg.rows import dict_row
 
 from app.payments import accounting, operator, verify
 from tests.integration import PG_HOST, requires_db, target
+from tests.payments.verify_helpers import SESSION_READS, WEAKER_ADMIN_CHECKS, WEAKER_SESSION_CHECKS, \
+    weaken_admin_check, weaken_session_check
 
 pytestmark = [requires_db, pytest.mark.skipif(not os.environ.get("HYPERCHAT_TEST_VERIFY_ADMIN"),
                                               reason="HYPERCHAT_TEST_VERIFY_ADMIN not set")]
@@ -843,6 +845,40 @@ def test_i10_a_redefined_function_body_is_drift(vdb):
                   "p_reason text, p_ref text, p_scope jsonb) RETURNS bigint LANGUAGE sql SECURITY DEFINER "
                   "SET search_path = pg_catalog, public AS $f$" + src + " $f$")
     assert found(vdb.verify(), "I10", problem="body_drift")
+
+
+@pytest.mark.parametrize("how", WEAKER_ADMIN_CHECKS)
+@pytest.mark.parametrize("name", SESSION_READS)
+def test_i10_an_administrator_read_without_its_full_check_is_drift(vdb, name, how):
+    """The migrated function is clean; the same function with its administrator check removed or weakened is not."""
+    def drifted():
+        return [f["entity_id"] for f in found(vdb.verify(), "I10", problem="body_drift")]
+    assert drifted() == []
+    with vdb.owner() as c:
+        (definition,) = c.execute("SELECT pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.pronamespace = "
+                                  "'public'::regnamespace AND p.proname = %s", (name,)).fetchone()
+        c.execute(weaken_admin_check(definition, how))
+    assert drifted() == [name]
+
+
+@pytest.mark.parametrize("how", [*WEAKER_SESSION_CHECKS, "STABLE", "SECURITY INVOKER", "GRANT"])
+def test_i10_a_weaker_session_check_of_the_reads_is_found(vdb, how):
+    """admin_session_present as migrated is clean; weakened, relabelled or opened to a runtime role it is not."""
+    def problems():
+        return [f["detail"]["problem"] for f in found(vdb.verify(), "I10") if f["entity_id"] == "admin_session_present"]
+    assert problems() == []
+    with vdb.owner() as c:
+        if how in WEAKER_SESSION_CHECKS:
+            (definition,) = c.execute(
+                "SELECT pg_get_functiondef('public.admin_session_present(uuid)'::regprocedure)").fetchone()
+            c.execute(weaken_session_check(definition, how))
+        elif how == "GRANT":
+            c.execute("GRANT EXECUTE ON FUNCTION public.admin_session_present(uuid) TO hyperchat_app")
+        else:
+            c.execute(f"ALTER FUNCTION public.admin_session_present(uuid) {how}")
+    assert problems() == {"STABLE": ["function_attr:provolatile"], "SECURITY INVOKER": ["security"],
+                          "GRANT": ["function_acl:admin_session_present(p_actor uuid):hyperchat_app:EXECUTE"]
+                          }.get(how, ["body_drift"])
 
 
 @pytest.mark.parametrize("rel, rule, ddl", [

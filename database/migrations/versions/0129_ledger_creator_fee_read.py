@@ -1,14 +1,14 @@
 """Creator fee: one read with the fee in force, since when, and the changes scheduled after it (for #418).
 
 Revision ID: 0129 (allocated by the owner 2026-12-20, round 13)
-Revises: 0121
+Revises: 0122
 
 No table, role, trigger, grant on a table or stored row changes; 0102's two functions are not touched.
 
 * ledger_admin_creator_fee(actor, streamer): new, in 0093's and 0102's style (STABLE, read only, EXECUTE hyperchat_app
-  only). Nothing is read unless p_actor is an active administrator with a session that is not revoked and whose idle
-  and absolute expiry both lie ahead by the clock, not by the start of the transaction; above READ COMMITTED it is an
-  error. The check is in the function, so a direct call is held to it too.
+  only). Nothing is read unless p_actor is an active administrator with a session that is live at that moment, which it
+  asks 0122's admin_session_present (its limits are described there); above READ COMMITTED it is an error. The check is in
+  the function, so a direct call is held to it too.
   Everything is read at one database time, returned as `as_of`:
       current      the rate the poster would take for a donation made at as_of (0067: the newest row with
                    effective_from <= the time, effective_from DESC then id DESC). No such row = the OD-L1 default,
@@ -30,7 +30,7 @@ import pathlib
 from alembic import op
 
 revision = "0129"
-down_revision = "0121"
+down_revision = "0122"
 branch_labels = None
 depends_on = None
 
@@ -45,12 +45,7 @@ def _load(path: pathlib.Path):
 _HERE = pathlib.Path(__file__).parent
 _LEDGER = _load(_HERE / "0067_ledger_foundation.py")
 _ROLES = _load(_HERE.parent / "runtime_roles.py")
-# p_actor (owner 2026-12-23): an active administrator with a session that is live now, not when the transaction began; and
-# only READ COMMITTED sees a session ended since then
-SIGNED_IN = """EXISTS (SELECT 1 FROM public.sessions live JOIN public.users person ON person.id = live.user_id
-                       WHERE person.id = p_actor AND person.role = 'admin' AND person.is_active
-                         AND live.revoked_at IS NULL AND live.idle_expires_at > clock_timestamp()
-                         AND live.absolute_expires_at > clock_timestamp())"""
+# only READ COMMITTED sees a session ended since the transaction began (owner 2026-12-23)
 READ_AT_READ_COMMITTED = """IF current_setting('transaction_isolation') <> 'read committed' THEN
             RAISE EXCEPTION 'an administrator read runs at READ COMMITTED only' USING ERRCODE = 'invalid_transaction_state';
         END IF;"""
@@ -68,7 +63,7 @@ READER_SQL = f"""
         c record;
     BEGIN
         {READ_AT_READ_COMMITTED}
-        IF NOT {SIGNED_IN} THEN
+        IF NOT public.admin_session_present(p_actor) THEN
             RETURN QUERY SELECT 'not_authorized'::text, NULL::jsonb; RETURN;
         END IF;
         IF p_streamer IS NULL THEN

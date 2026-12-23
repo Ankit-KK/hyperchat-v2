@@ -9,7 +9,7 @@ let answers: Record<string, () => Result>;
 vi.mock("../lib/admin", async (original) => ({
   ...(await original<typeof import("../lib/admin")>()),
   agencyDetail: Object.fromEntries(
-    ["suspend", "reinstate", "margins", "warnings"].map((name) => [
+    ["suspend", "reinstate", "margins", "warnings", "profile"].map((name) => [
       name,
       async (...args: unknown[]) => {
         calls.push({ name, args });
@@ -18,7 +18,7 @@ vi.mock("../lib/admin", async (original) => ({
     ]),
   ),
 }));
-const { AgencyMargins, AgencyStatus, MarginWarnings } = await import("./agency-detail");
+const { AgencyMargins, AgencyProfile, AgencyStatus, MarginWarnings } = await import("./agency-detail");
 
 const ctx = { admin: "u1", enforcement: "draft", recheck: vi.fn() };
 const agency = (status: string) => ({
@@ -53,6 +53,35 @@ async function submit(label: string, button: string) {
     fireEvent.click(screen.getByRole("button", { name: button }));
   });
 }
+
+describe("agency profile", () => {
+  it("reads the profile on request and shows the agency's own text without making it a link", async () => {
+    answers.profile = () =>
+      ok({
+        profile: {
+          website: "https://bright.example",
+          social_links: [],
+          description: "We manage <b>creators</b>",
+          contact: { name: "Asha", email: "asha@bright.example", phone: null },
+          logo: { url: "https://store.example/l?sig=1", width: 1, height: 1, expires_in: 600 },
+          updated_at: "2026-12-01T10:00:00Z",
+        },
+        changes: [{ at: "2026-12-02T10:00:00Z", fields: ["contact_email", "logo"] }],
+      });
+    render(<AgencyProfile agencyId="g1" ctx={ctx} />);
+    expect(calls).toEqual([]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Show the agency's profile" }));
+    });
+    expect(calls).toEqual([{ name: "profile", args: ["g1"] }]);
+    expect(screen.getByText("Contact: Asha · asha@bright.example · no phone")).toBeTruthy();
+    expect(screen.getByText("We manage <b>creators</b>")).toBeTruthy();
+    expect(screen.getByText(/: contact email, logo$/)).toBeTruthy();
+    expect(screen.getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([
+      "https://store.example/l?sig=1",
+    ]);
+  });
+});
 
 describe("agency status", () => {
   it("suspends an active agency with the cause in the approval and the note in the request", async () => {

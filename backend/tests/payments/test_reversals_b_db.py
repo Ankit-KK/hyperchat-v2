@@ -259,6 +259,15 @@ def _in_force(sid, as_of="now()") -> list[tuple]:
                             f"{as_of}) ORDER BY 1, 2, 3", (sid,)).fetchall()
 
 
+def test_a_dispute_that_goes_to_arbitration_still_blocks_as_an_appeal():
+    did, pid = _paid(_creator())
+    d1 = _ref("dispute")
+    _evidence(did, pid, "dispute", d1, "open", phase="chargeback")
+    _evidence(did, pid, "dispute", d1, "open", phase="arbitration", at=1)
+    _settle(did)
+    assert _blocks(did) == [("chargeback_appeal", 10000, d1)]
+
+
 def test_the_predicate_reports_donation_blocks_and_a_closed_gate_for_the_creator():
     _monitor_ran()
     sid = _creator()
