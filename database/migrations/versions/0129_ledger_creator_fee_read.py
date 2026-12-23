@@ -1,7 +1,7 @@
 """Creator fee: one read with the fee in force, since when, and the changes scheduled after it (for #418).
 
 Revision ID: 0129 (allocated by the owner 2026-12-20, round 13)
-Revises: 0102
+Revises: 0121
 
 No table, role, trigger, grant on a table or stored row changes; 0102's two functions are not touched.
 
@@ -29,7 +29,7 @@ import pathlib
 from alembic import op
 
 revision = "0129"
-down_revision = "0102"
+down_revision = "0121"
 branch_labels = None
 depends_on = None
 

@@ -32,6 +32,8 @@ def test_every_payment_and_obs_route_uses_its_own_pool(routes):
         expected = {"payments": "payments", "obs": "obs", "realtime": "obs"}.get(module, "general")
         if path.startswith(("/api/v1/dashboard/", "/obs")):  # a creator managing OBS links; the player's static files
             expected = "general"
+        if path == "/api/v1/realtime/config":  # no token and no session: anybody may call it, so it must not take the
+            expected = "general"  # connections of live alerts (SR-C1-2)
         if rl.kind_of(re.sub(r"\{[^}]+\}", "x", path)) != expected:
             wrong.append((method, path, expected))
     assert wrong == []
@@ -105,7 +107,8 @@ class Api:
 
         async def send(message):
             sent.append(message)
-        scope = {"type": "http", "method": method, "path": path, "client": (ip, 0), "token": token, **extra,
+        scope = {"type": "http", "method": method, "path": path, "client": (ip, 0), "query_string": b"",
+                 "token": token, **extra,
                  "headers": [(b"cookie", f"{cookie}={token}".encode())] if token else []}
         asyncio.run(self.limits(scope, None, send))
         return sent[0]["status"], dict(sent[0]["headers"])

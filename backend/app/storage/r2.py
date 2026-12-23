@@ -91,9 +91,14 @@ CREATOR_ASSET_KEY = re.compile(rf"^{_CREATOR_ASSET}\Z")
 # Deletable: pipeline output (.webp) only. Legacy copies keep their original extension; the caller additionally
 # deletes only keys its own failed upload created.
 CREATOR_ASSET_DELETABLE_KEY = re.compile(rf"^creator-assets/{_UUID}/(logo|background)/[0-9a-f]{{64}}\.webp\Z")
-# Server-generated keys: donor uploads, soundboard objects, generated audio and creator images.
+# Agency logos (Partner Program 11.14): content-addressed WebP variants under the agency's own uuid. Private like every
+# media object here; signed for a few minutes only (AGENCY_LOGO_SECONDS), never through image_url's long-lived picture
+# signer (its _IMAGE_KEY does not list this prefix).
+_AGENCY_LOGO = rf"agency-assets/{_UUID}/logo/[0-9a-f]{{64}}\.webp"
+AGENCY_LOGO_KEY = re.compile(rf"^{_AGENCY_LOGO}\Z")
+# Server-generated keys: donor uploads, soundboard objects, generated audio, creator images and agency logos.
 WRITABLE_KEY = re.compile(
-    rf"^({_UPLOAD}|soundboards/{_SLUG}/{_UUID}\.(mp3|jpg|png|webp|gif)|{_GENERATED}|{_CREATOR_ASSET})\Z")
+    rf"^({_UPLOAD}|soundboards/{_SLUG}/{_UUID}\.(mp3|jpg|png|webp|gif)|{_GENERATED}|{_CREATOR_ASSET}|{_AGENCY_LOGO})\Z")
 # Agency invoice documents (0074): server-generated keys in the private store only.
 INVOICE_QUARANTINE_KEY = re.compile(rf"^agency-invoices-quarantine/{_UUID}/{_UUID}\.pdf\Z")
 INVOICE_CLEAN_KEY = re.compile(rf"^agency-invoices/{_UUID}/{_UUID}\.pdf\Z")
@@ -106,6 +111,7 @@ PRESIGN_SECONDS = 300
 PLAY_SECONDS = 120  # a signed GET for OBS, previews and the dashboard
 LINK_SECONDS = 3600  # a signed GET in a moderator's Telegram / Discord message
 IMAGE_SECONDS = 86400  # a signed picture: pages stay open for hours
+AGENCY_LOGO_SECONDS = 600  # an agency logo link (private to its owner and administrators): ten minutes
 MAX_CACHED_IMAGES = 5000
 # Platform library objects as soundboard/library.py lists them: one segment under hypersounds/, any name.
 _LIBRARY_KEY = re.compile(r"^hypersounds/[^/\\\x00-\x1f]{1,200}\.[mM][pP]3\Z")
@@ -212,6 +218,8 @@ class ObjectStore(Protocol):
 
     async def delete_creator_asset(self, key: str) -> None: ...
 
+    async def delete_agency_logo(self, key: str) -> None: ...
+
     async def get_voice(self, key: str, *, max_bytes: int) -> bytes: ...
 
     async def get_object(self, key: str, *, max_bytes: int) -> bytes: ...
@@ -276,6 +284,23 @@ def check_generated_key(key: str) -> None:
 def check_creator_asset_key(key: str) -> None:
     if not isinstance(key, str) or not CREATOR_ASSET_KEY.match(key):
         raise ValueError("refusing to inspect an object outside creator-assets/<uuid>/<kind>/<sha256>.<ext>")
+
+
+def check_agency_logo_key(key: str) -> None:
+    if not isinstance(key, str) or not AGENCY_LOGO_KEY.match(key):
+        raise ValueError("refusing an object outside agency-assets/<uuid>/logo/<sha256>.webp")
+
+
+def agency_logo_link(store: "ObjectStore | None", key: str | None) -> str | None:
+    """A signed GET for an agency logo, valid AGENCY_LOGO_SECONDS, or None (no logo, no store, or it cannot be signed).
+    Never cached or stored: every response signs again."""
+    if store is None or not key:
+        return None
+    try:
+        check_agency_logo_key(key)
+        return store.presign_get(store.public_url(key), expires_in=AGENCY_LOGO_SECONDS)
+    except (StorageError, ValueError):
+        return None
 
 
 def check_creator_asset_deletable(key: str) -> None:
@@ -514,6 +539,10 @@ class R2Store:
 
     async def delete_creator_asset(self, key: str) -> None:
         check_creator_asset_deletable(key)
+        await self._call(lambda: self._s3().delete_object(Bucket=self._config.bucket, Key=key))
+
+    async def delete_agency_logo(self, key: str) -> None:
+        check_agency_logo_key(key)
         await self._call(lambda: self._s3().delete_object(Bucket=self._config.bucket, Key=key))
 
     async def get_voice(self, key: str, *, max_bytes: int) -> bytes:

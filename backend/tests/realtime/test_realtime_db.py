@@ -31,7 +31,7 @@ from app.dashboard.repository import DashboardRepository
 from app.jobs.queue import JobQueue
 from app.maintenance import cleanup
 from app.payments.repository import PaymentRepository
-from tests.integration import webhook_complete
+from tests.integration import fixture_db, webhook_complete
 from app.obs.tokens import TokenRepository
 from app.realtime import outbox
 from app.realtime.channels import dashboard_channel_name, token_tag
@@ -445,7 +445,7 @@ def test_a_revoked_token_gets_no_further_overlay_events_and_a_new_token_does(onl
     emit_rows(sid, "settings-updated")
     run(p.run_once())
     assert sent == [sorted([own(base, old), own(base, keep)])]  # one Pusher request, one channel per active token
-    assert run(TokenRepository(factory()).revoke(sid, token_id(old)))["state"] == "revoked"  # the dashboard's revoke
+    assert run(TokenRepository(factory(), factory("hyperchat_auth")).revoke(sid, token_id(old)))["state"] == "revoked"  # the dashboard's revoke
     emit_rows(sid, "settings-updated")
     run(p.run_once())
     assert sent[-1] == [own(base, keep)]  # the revoked token's channel is no longer published to
@@ -454,7 +454,7 @@ def test_a_revoked_token_gets_no_further_overlay_events_and_a_new_token_does(onl
     run(p.run_once())
     assert sent[-1] == sorted([own(base, keep), own(base, new)])  # a new token is served at once
     for t in (keep, new):
-        run(TokenRepository(factory()).revoke(sid, token_id(t)))
+        run(TokenRepository(factory(), factory("hyperchat_auth")).revoke(sid, token_id(t)))
     emit_rows(sid, "settings-updated")
     run(p.run_once())
     assert len(sent) == 3 and [r[4] for r in outbox_rows(sid)][-1] == "skipped"  # no active token: nothing sent
@@ -680,7 +680,7 @@ def test_session_needs_csrf_and_origin_and_only_gets_the_dashboard(rt):
 def test_inactive_user_is_refused(rt):
     _, h = session(rt, "authtest-p9-inact", "inact" + DOMAIN)
     channel = dash(rt.cookies, "authtest-p9-inact")
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.users SET is_active = false WHERE email = %s", ("inact" + DOMAIN,))
     assert auth(rt, channel, h).status_code in (401, 403)
 
@@ -747,9 +747,12 @@ def test_rate_limits(rt):
     assert statuses[:30] == [200] * 30 and statuses[30:] == [429, 429]  # 30/min per credential
     with db() as conn:
         conn.execute("DELETE FROM public.rate_limits WHERE endpoint = 'realtime:auth:credential'")
-    statuses = [auth(rt, own("private-authtest-p9-rate-alerts", t), {"x-obs-token": t}).status_code
-                for t in (obs_token(sid) for _ in range(30))]
-    assert 429 in statuses  # 60/min per IP across tokens
+    # SR-C1-2: usable tokens no longer count per address (many overlays behind one reconnect together) ...
+    many = [obs_token(sid) for _ in range(70)]
+    assert {auth(rt, own("private-authtest-p9-rate-alerts", t), {"x-obs-token": t}).status_code for t in many} == {200}
+    # ... and everybody without a token still does: 60 a minute
+    statuses = [auth(rt, "private-authtest-p9-rate-dashboard", {}).status_code for _ in range(62)]
+    assert statuses == [401] * 60 + [429] * 2
 
 
 def test_config_endpoint(rt):
@@ -794,7 +797,7 @@ def test_session_hands_out_the_tokens_own_channels_and_revoke_ends_them(rt):
     for channel in channels.values():
         assert auth(rt, channel, {"x-obs-token": token}).status_code == 200
         assert auth(rt, channel, {"x-obs-token": other}).status_code == 403  # the other token's names differ
-    assert run(TokenRepository(factory()).revoke(sid, token_id(token)))["state"] == "revoked"
+    assert run(TokenRepository(factory(), factory("hyperchat_auth")).revoke(sid, token_id(token)))["state"] == "revoked"
     assert auth(rt, channels["alerts"], {"x-obs-token": token}).status_code == 401
     assert rt.get("/api/v1/obs/session", headers={"x-obs-token": token}).status_code == 401
     assert auth(rt, own("private-authtest-p9-sess-alerts", other), {"x-obs-token": other}).status_code == 200

@@ -15,7 +15,7 @@ const fail = (status: number, error: string): Result => ({
 });
 vi.mock("./creator-api", () => ({
   creatorApi: Object.fromEntries(
-    ["creators", "onboarding", "kyc", "acknowledgePan", "startKyc"].map((name) => [
+    ["creators", "onboarding", "kyc", "acknowledgePan", "startKyc", "agency", "obsTokens"].map((name) => [
       name,
       async (...args: unknown[]) => {
         calls.push({ name, args });
@@ -35,6 +35,7 @@ vi.mock("./settings", () => ({
   SettingsView: ({ creator }: { creator: { name: string } }) => <p>settings of {creator.name}</p>,
 }));
 const { CreatorHome, KycReturn, PageLink } = await import("./onboarding");
+const { googleConfirmUrl } = await import("./obs-links");
 
 const HOME = "https://quicktestspace.site";
 const wrap = (node: ReactNode, home: string | null = HOME) => (
@@ -81,6 +82,7 @@ beforeEach(() => {
     creators: () => ok({ is_admin: false, streamers: [{ id: "c1", slug: "tsukii", name: "Tsukii" }] }),
     onboarding: () => ok({ creators: [checklist("c1")] }),
     kyc: () => ok(kyc()),
+    agency: () => ok({ partnership: null }),
     acknowledgePan: () => ok({}),
     startKyc: () =>
       ok({ session_id: "s", status: "Not Started", url: "https://verify.didit.me/session/abc" }),
@@ -250,7 +252,7 @@ describe("Creator Terms and Privacy (W-3)", () => {
     expect(card.getByRole("link", { name: "Privacy" }).getAttribute("target")).toBe("_blank");
   });
 
-  it("records no acceptance (package L-B waits for the new API) and shows no policy text of its own", async () => {
+  it("records no acceptance on this card (the legal screen does that) and shows no policy text of its own", async () => {
     await home();
     expect(screen.queryByRole("button", { name: /Accept/ })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: /Creator Terms/ })).toBeNull();
@@ -259,6 +261,43 @@ describe("Creator Terms and Privacy (W-3)", () => {
   it("shows no card where the website's address is unknown", async () => {
     await home(<CreatorHome />, null);
     expect(screen.queryByRole("region", { name: "Creator Terms and Privacy" })).toBeNull();
+  });
+});
+
+describe("your agency", () => {
+  const partnership = (over: object = {}) => ({
+    partnership: {
+      agency_name: "Bright Talent",
+      status: "active",
+      accepted_at: "2026-12-01T10:00:00Z",
+      terminated_at: null,
+      ...over,
+    },
+  });
+
+  it("shows nothing for a creator who did not join through an agency", async () => {
+    await home();
+    expect(screen.queryByRole("region", { name: "Your agency" })).toBeNull();
+  });
+
+  it("shows the agency, its status and dates, and no commission", async () => {
+    answers.agency = () => ok(partnership({ status: "terminated", terminated_at: "2026-12-10T10:00:00Z" }));
+    await home();
+    const card = screen.getByRole("region", { name: "Your agency" });
+    expect(card.textContent).toContain("Bright Talent · Ended by HyperChat");
+    expect(card.textContent).toContain("accepted the partnership on 1 December 2026");
+    expect(card.textContent).toContain("It ended on 10 December 2026");
+    expect(card.textContent).not.toMatch(/commission|%/i);
+    expect(calls.find((c) => c.name === "agency")!.args).toEqual(["c1"]);
+  });
+
+  it("says so when the agency cannot be read", async () => {
+    answers.agency = () => ({
+      ok: false,
+      error: { kind: "http", status: 500, error: "Agency is unavailable" },
+    });
+    await home();
+    expect(screen.getByText("Agency is unavailable")).toBeTruthy();
   });
 });
 
@@ -328,5 +367,58 @@ describe("identity verification", () => {
     expect(await screen.findByText(/can take a few minutes/)).toBeTruthy();
     expect(names()).toEqual(["kyc"]);
     expect(screen.getByRole("link", { name: "Back to your dashboard" }).getAttribute("href")).toBe("/");
+  });
+});
+
+describe("back from the Google confirmation of an OBS link", () => {
+  const at = (result: string) =>
+    window.history.replaceState(null, "", `/?keep=1&obs_link_confirm=${encodeURIComponent(result)}`);
+  beforeEach(() => {
+    vi.unstubAllGlobals(); // the real address
+    answers.obsTokens = () => ok({ tokens: [] });
+  });
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it.each([
+    ["done", /Confirmed with Google.*within 5 minutes/],
+    ["invalid_state", /expired or was started in another browser/],
+    ["google_cancelled", /was cancelled/],
+    ["auth_time_stale", /more than 5 minutes old. Sign out of Google/],
+    ["auth_time_missing", /did not say when you signed in/],
+    ["auth_time_invalid", /could not be read/],
+    ["auth_time_in_future", /in the future/],
+    ["not_the_owners_google_account", /not the Google account linked/],
+    ["google_email_not_verified", /not verified with Google/],
+    ["google_token_endpoint_unreachable", /Google could not confirm your sign-in/],
+  ])("opens the OBS section and says what %s means, once", async (result, text) => {
+    at(result);
+    render(wrap(<CreatorHome />));
+    await screen.findByText("No OBS link yet.");
+    expect(screen.getByRole("button", { name: "OBS" }).getAttribute("aria-current")).toBe("page");
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(document.body.textContent).not.toContain("obs_link_confirm");
+    const again = screen.queryByRole("link", { name: "Confirm with Google again for Tsukii" });
+    expect(again?.getAttribute("href") ?? null).toBe(
+      result === "auth_time_stale" ? googleConfirmUrl("c1") : null,
+    );
+    expect(window.location.search).toBe("?keep=1"); // a reload does not show it again
+    fireEvent.click(screen.getByRole("button", { name: "Setup" }));
+    expect(screen.queryByText(text)).toBeNull();
+  });
+
+  it.each(["<img src=x onerror=alert(1)>", "constructor", "call this number", ""])(
+    "never shows an unknown value itself (%s)",
+    async (result) => {
+      at(result);
+      render(wrap(<CreatorHome />));
+      expect(await screen.findByText(/Google could not confirm your sign-in/)).toBeTruthy();
+      if (result) expect(document.body.innerHTML).not.toContain(result);
+      expect(document.querySelector("img")).toBeNull();
+    },
+  );
+
+  it("without a result, opens Setup as before", async () => {
+    await home();
+    expect(screen.getByRole("button", { name: "Setup" }).getAttribute("aria-current")).toBe("page");
   });
 });

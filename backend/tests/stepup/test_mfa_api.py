@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from app.stepup.actions import ROUTES, UNBOUND
 from app.stepup.canonical import ACTIONS
+from tests.auth.test_secret_reads_db import measure, record
 from tests.integration import (
     DOMAIN,
     FRONT,
@@ -421,6 +422,28 @@ def test_with_the_database_enforcing_every_route_works_with_the_grant_it_asks_fo
         set_enforcement("draft")
 
 
+def test_an_invitation_with_a_passkey_grant_holds_one_sign_in_connection(api, monkeypatch):
+    """Migration 0118 moved it to hyperchat_auth: like the owner routes in auth/test_secret_reads_db.py, one connection
+    of that role's 16 per request, and no sign-in secret read on the general role."""
+    from tests.integration import make_streamer
+    b, headers = admin_browser(api, "mfa-invite-count")
+    auth = enroll(api, b, headers, "mfa-invite-count" + DOMAIN)
+    creator = make_streamer("authtest-mfa-invite-count")
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.streamers SET user_id = NULL WHERE id = %s", (creator,))
+        app = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('A', %s, "
+                           "'+91 90000 00007') RETURNING id::text", ("mfa-invite-count-app" + DOMAIN,)).fetchone()[0]
+        conn.execute("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s",
+                     (creator, app))
+    grant = ceremony(b, headers, auth, "application.invite", f"application:{app}", {})["grant_id"]
+    rec = record(api, monkeypatch)
+    assert measure(rec, lambda: b.post(f"/api/v1/admin/applications/{app}/invite",
+                                       headers={**headers, "x-step-up-grant": grant})) == (1, 1)
+    with fixture_db() as conn:  # and it was the grant's path, not hyperchat_lifecycle's
+        assert conn.execute("SELECT claimed_anchor FROM public.stepup_grants WHERE id = %s",
+                            (grant,)).fetchone()[0] == "user_invites.insert"
+
+
 def test_revoked_passkeys_end_their_grants_and_assurance(api):
     b, headers = admin_browser(api, "mfa-revoke")
     auth = enroll(api, b, headers, "mfa-revoke" + DOMAIN)
@@ -519,13 +542,14 @@ def test_every_action_is_bound_to_a_route_or_explained(api):
     actions = {a for a, purpose in ACTIONS.items() if purpose == "action"}
     assert set(ROUTES.values()) | set(UNBOUND) == actions and not set(ROUTES.values()) & set(UNBOUND)
     from app.payments.payouts_routes import admin_payouts_router
-    from app.routers import (admin, agency, agency_invitations, agency_invoices, agency_portal, auth, kyc,
+    from app.routers import (admin, agency, agency_invitations, agency_invoices, agency_portal, agency_termination, auth, kyc,
                              ledger_fee_rates, ledger_settlement_sync, ledger_settlements, partners)
     routes = {(m, r.path): r for router in (admin.router, auth.router, partners.admin_router, kyc.admin_router, kyc.enforcement_router,
                                                        agency.admin_router, agency_portal.admin_agencies_router,
                                                        agency_invitations.affiliations_router,
                                                        agency_invoices.admin_invoices_router,
                                                        agency_invoices.admin_agency_invoicing_router,
+                                                       agency_termination.admin_termination_router,
                                                        admin_payouts_router, ledger_settlements.router,
                                                        ledger_settlement_sync.router, ledger_fee_rates.router)
               for r in router.routes for m in r.methods}

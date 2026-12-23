@@ -46,15 +46,16 @@ def test_unusable_reports_fail_closed(tmp_path):
 
 
 def test_the_guard_matches_the_backup_tests_own_skip_texts():
-    """A reworded skip in tests/backup must not slip past the guard (the tools are required in CI)."""
+    """A reworded skip in a backup or restore test must not slip past the guard (the tools are required in CI)."""
     import re
     from pathlib import Path
 
     from tests.ci_guard import DB_SKIP
     backup = Path(__file__).resolve().parent / "backup"
-    texts = [m for f in ("test_backup_schemas.py", "test_restore_check.py", "test_pg15_historical_restore.py")
+    texts = [m for f in ("test_backup_schemas.py", "test_restore_check.py", "test_pg15_historical_restore.py",
+                       "../audio/test_transcription_restore_db.py")
              for m in re.findall(r'pytest\.skip\(f"([^"]*PostgreSQL[^"]*)"\)', (backup / f).read_text(encoding="utf-8"))]
-    assert len(texts) == 3
+    assert len(texts) == 4
     for text in texts:
         assert DB_SKIP.search(text.replace("{major}", "17")), text
 
