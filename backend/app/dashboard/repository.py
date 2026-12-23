@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
+import psycopg
 from psycopg import errors as pg_errors
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -24,7 +25,7 @@ from app.jobs.queue import enqueue
 from app.payments import figures
 from app.realtime import outbox
 from app.stepup.actions import StepUp, signable
-from app.stepup.grants import consume
+from app.stepup.grants import StepUpRefused, consume
 
 # Nullable booleans / mode are served with their column default, as Phase 4 does for the public API.
 _SETTINGS_COLS = """streamer_slug AS slug, streamer_name AS name, status,
@@ -183,31 +184,44 @@ class DashboardRepository:
         """T19: (result, changes remaining in the window) or None when the creator is gone. Under the creator's row
         lock, so concurrent requests count each other: 'unchanged' (same name, nothing written), 'limited' (the
         window's changes are used up, nothing written) or 'applied' (streamers and its audit row, one transaction).
-        `stepup`: an administrator's; its approval names the old and the new name and is spent only by a change."""
+        `stepup`: an administrator's; its approval names the old and the new name and is spent only by a change. It is
+        spent before the creator is locked (every path takes accounts before a creator), so everything is asked again
+        under the lock: anything but a change of the very name it was given for rolls it back."""
         params = {"id": streamer_id, "name": name, "actor": actor_user_id, "via": via, "days": window_days}
-        async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute("SELECT streamer_name FROM public.streamers WHERE id = %(id)s FOR UPDATE", params)
+
+        async def look(cur, lock: str = "") -> tuple[str | None, int, tuple[str, int] | None]:
+            """(the name now, changes left, the answer when nothing is to be changed)."""
+            await cur.execute(f"SELECT streamer_name FROM public.streamers WHERE id = %(id)s {lock}", params)
             row = await cur.fetchone()
-            if row is None:
-                return None
             await cur.execute("SELECT count(*) AS n FROM public.streamer_name_changes WHERE streamer_id = %(id)s "
                               "AND created_at > now() - make_interval(days => %(days)s)", params)
-            used = (await cur.fetchone())["n"]
-            if row["streamer_name"] == name:
-                return "unchanged", max(max_changes - used, 0)
-            if used >= max_changes:
-                return "limited", 0
-            if via == "admin":
-                await consume(cur, stepup.require(f"creator:{streamer_id}",
-                                                  {"name": name,
-                                                   "old_name": signable(row["streamer_name"], "old_name")}))
-            # updated_at: the creator's page changed (app.public.revalidate reads it); streamers has no trigger for it
-            await cur.execute("UPDATE public.streamers SET streamer_name = %(name)s, updated_at = now() "
-                              "WHERE id = %(id)s", params)
-            await cur.execute("INSERT INTO public.streamer_name_changes (streamer_id, old_name, new_name, "
-                              "actor_user_id, actor_via) VALUES (%(id)s, %(old)s, %(name)s, %(actor)s, %(via)s)",
-                              {**params, "old": row["streamer_name"]})
-            return "applied", max_changes - used - 1
+            left = max(max_changes - (await cur.fetchone())["n"], 0)
+            old = row["streamer_name"] if row else None
+            return old, left, ("unchanged", left) if old == name else ("limited", 0) if left == 0 else None
+
+        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+            async with conn.transaction() as tx:
+                if via == "admin":
+                    approved, _, answer = await look(cur)
+                    if approved is None:
+                        return None
+                    if answer:
+                        return answer
+                    await consume(cur, stepup.require(f"creator:{streamer_id}", {
+                        "name": name, "old_name": signable(approved, "old_name")}))
+                old, left, answer = await look(cur, "FOR NO KEY UPDATE")
+                if old is None or answer:
+                    raise psycopg.Rollback(tx)  # nothing changes, so the approval is not spent
+                if via == "admin" and old != approved:
+                    raise StepUpRefused("mismatch")  # as an approval that names another old name
+                # updated_at: the creator's page changed (app.public.revalidate reads it); streamers has no trigger for it
+                await cur.execute("UPDATE public.streamers SET streamer_name = %(name)s, updated_at = now() "
+                                  "WHERE id = %(id)s", params)
+                await cur.execute("INSERT INTO public.streamer_name_changes (streamer_id, old_name, new_name, "
+                                  "actor_user_id, actor_via) VALUES (%(id)s, %(old)s, %(name)s, %(actor)s, %(via)s)",
+                                  {**params, "old": old})
+                return "applied", left - 1
+            return answer if old is not None else None
 
     @staticmethod
     async def _replace_voice_tiers(cur, streamer_id: str, tiers: list[dict]) -> bool:
