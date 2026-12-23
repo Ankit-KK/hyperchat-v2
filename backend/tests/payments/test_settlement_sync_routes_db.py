@@ -6,6 +6,7 @@ import uuid
 
 import pytest
 
+from app.routers import ledger_settlement_sync as routes
 from tests.integration import DOMAIN, ORIGIN, fixture_db, new_browser, requires_db, signed_in
 from tests.payments.test_payout_batches_db import policy  # noqa: F401 (the fixture)
 from tests.payments.test_settlement_sync_db import _clean, _switched_on  # noqa: F401 (the autouse fixtures)
@@ -86,3 +87,8 @@ def test_only_the_owner_switches_the_sync_and_only_with_a_grant_for_exactly_this
     view = {p["provider"]: p for p in b.get(URL).json()["providers"]}
     assert (view["stripe"]["enabled"], view["razorpay"]["enabled"], view["stripe"]["credentials"]) == (
         False, True, "unknown")
+
+
+def test_an_ended_session_is_answered_403_by_the_switch_and_the_request():
+    """An answer missing from the route's table would be a 500."""
+    assert routes._SWITCH_REFUSALS["not_authorized"][0] == routes._REFUSALS["not_authorized"][0] == 403

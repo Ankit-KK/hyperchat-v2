@@ -41,6 +41,7 @@ _REFUSALS = {
 _SWITCH_REFUSALS = {
     "bad_request": (400, "Check the request"),
     "step_up_required": (403, "Approve this action with your passkey"),
+    "not_authorized": (403, "Sign in again and approve this action with your passkey"),
     "owner_unset": (409, "The owner account is not recorded yet"),
     "owner_inactive": (403, "The owner account is not an active administrator"),
     "not_owner": (403, "Only the owner can switch the settlement sync"),

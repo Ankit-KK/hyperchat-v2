@@ -2870,12 +2870,12 @@ HEAD_DELTAS = {
                                                             "plpgsql", _SPT_ONLY),
                    "ledger_settlement_sync_config_report": _fn("p_provider text, p_credentials_present boolean", "jsonb",
                                                                "plpgsql", _SPT_ONLY)},
-        pins={"ledger_settlement_sync_switch_set": "444090e0687a6feda9b861dc04aae655",  # md5(prosrc), PostgreSQL 17
+        pins={"ledger_settlement_sync_switch_set": "f15a03ed0a82762559c62ea7ecde1b35",  # md5(prosrc), PostgreSQL 17
               "ledger_settlement_sync_config_report": "33375f40737967d6fdee4bf83a4ef34e",
               "ledger_settlement_sync_start": "57f3b4d75a72f1192e8f58360b33ef1a",  # re-pinned
               "ledger_settlement_sync_apply": "787284bf2924fd7080441fdb918b5a52",
               "ledger_settlement_sync_report": "06645a94d6d31baf1e342a695db0c486",
-              "ledger_settlement_sync_request": "110a504d83d9d2cbf599d5f0765f4bc7",
+              "ledger_settlement_sync_request": "b9db1a19809b54522b70edf15eed5202",
               "ledger_settlement_sync_check_stale": "04298d911fa7d52c2b12f4f8f7f3d461",
               "ledger_settlement_sync_overview": "fc2586b13ee90ae250f65137fa7f8053"},
         triggers={(t, f"{t}_append_only{suffix}"): ("ledger_entries_append_only", "BEFORE", level, frozenset(events))

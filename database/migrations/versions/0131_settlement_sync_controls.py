@@ -51,6 +51,13 @@ Functions:
       never_run  no run was ever started
   and every earlier column unchanged.
 
+The approval's own session (owner 2026-12-23): switch_set and request check the administrator and the session the passkey
+was given in again directly before their first write, with 0130's text: user row, then session row, FOR SHARE, after the
+sync lock (switch_set; request takes none), then a new statement asks active, admin role, not revoked, neither expiry
+reached by the clock. A revocation at the same time is waited for and seen, or waits itself. Only READ COMMITTED gives
+that, so another isolation level is an error. After the check only time can pass: a session that expires after it, inside
+the same transaction, does not stop the write. A refusal is not_authorized, and the caller rolls back.
+
 Concurrency and fail-closed: the switch is read inside the definers the sync process must call, under the provider's
 sync lock for start, so the process cannot run against a disabled switch whatever its environment says, and the
 overview reads the same rows. Missing configuration or authorization refuses: no switch row, no credentials, no owner
@@ -157,11 +164,15 @@ TABLES_SQL = f"""
     CREATE INDEX {CONFIG}_provider_idx ON public.{CONFIG} (provider, id DESC);
 """
 
+# directly before the first write of the switch and of the request: 0130's text
+_SAME_SESSION = _EVIDENCE.same_session(
+    "RETURN pg_catalog.jsonb_build_object('result', 'not_authorized');  -- the caller rolls back")
 SWITCH_SET_SQL = f"""
     CREATE FUNCTION public.ledger_settlement_sync_switch_set(p_provider text, p_enabled boolean, p_reason text)
     RETURNS jsonb LANGUAGE plpgsql {SEC} AS $$
-    DECLARE v_grant uuid; v_actor uuid; v_owner uuid; v_id bigint;
+    DECLARE v_grant uuid; v_actor uuid; v_session uuid; v_owner uuid; v_id bigint;
     BEGIN
+        {_EVIDENCE.READ_COMMITTED}
         IF p_provider IS NULL OR p_provider NOT IN {PROVIDERS} OR p_enabled IS NULL OR p_reason IS NULL
            OR pg_catalog.char_length(p_reason) NOT BETWEEN 10 AND 500 OR p_reason <> pg_catalog.btrim(p_reason) THEN
             RETURN pg_catalog.jsonb_build_object('result', 'bad_request');
@@ -179,7 +190,7 @@ SWITCH_SET_SQL = f"""
         IF v_grant IS NULL THEN
             RETURN pg_catalog.jsonb_build_object('result', 'step_up_required');
         END IF;
-        SELECT g.user_id INTO v_actor FROM public.stepup_grants g WHERE g.id = v_grant;
+        SELECT g.user_id, g.session_id INTO v_actor, v_session FROM public.stepup_grants g WHERE g.id = v_grant;
         v_owner := ({POLICY_NOW});
         IF v_owner IS NULL THEN
             RETURN pg_catalog.jsonb_build_object('result', 'owner_unset');  -- the caller rolls back
@@ -188,6 +199,7 @@ SWITCH_SET_SQL = f"""
         ELSIF v_actor IS DISTINCT FROM v_owner THEN
             RETURN pg_catalog.jsonb_build_object('result', 'not_owner');
         END IF;
+        {_SAME_SESSION}
         INSERT INTO public.{SWITCHES} (provider, enabled, reason, changed_by, grant_id)
         VALUES (p_provider, p_enabled, p_reason, v_actor, v_grant) RETURNING id INTO v_id;
         RETURN pg_catalog.jsonb_build_object('result', 'set', 'enabled', p_enabled, 'id', v_id);
@@ -229,8 +241,9 @@ _PENDING = f"""NOT EXISTS (SELECT 1 FROM public.{_SYNC.REQUESTS} q WHERE q.provi
 OLD_REQUEST = _replace_fn(_SYNC.REQUEST_SQL)
 REQUEST = f"""
     CREATE OR REPLACE FUNCTION public.ledger_settlement_sync_request(p_provider text) RETURNS jsonb LANGUAGE plpgsql {SEC} AS $$
-    DECLARE v_grant uuid; v_actor uuid; v_ids bigint[];
+    DECLARE v_grant uuid; v_actor uuid; v_session uuid; v_ids bigint[];
     BEGIN
+        {_EVIDENCE.READ_COMMITTED}
         IF p_provider IS NULL OR p_provider NOT IN ('razorpay', 'stripe', 'all') THEN
             RETURN pg_catalog.jsonb_build_object('result', 'bad_request');
         END IF;
@@ -249,10 +262,8 @@ REQUEST = f"""
         IF v_grant IS NULL THEN
             RETURN pg_catalog.jsonb_build_object('result', 'step_up_required');
         END IF;
-        SELECT g.user_id INTO v_actor FROM public.stepup_grants g WHERE g.id = v_grant;
-        IF NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = v_actor AND u.is_active AND u.role = 'admin') THEN
-            RETURN pg_catalog.jsonb_build_object('result', 'not_authorized');  -- the caller rolls back
-        END IF;
+        SELECT g.user_id, g.session_id INTO v_actor, v_session FROM public.stepup_grants g WHERE g.id = v_grant;
+        {_SAME_SESSION}
         WITH ins AS (
             INSERT INTO public.{_SYNC.REQUESTS} (provider, requested_by, grant_id)
             SELECT p.provider, v_actor, v_grant FROM (VALUES ('razorpay'), ('stripe')) p (provider)

@@ -291,7 +291,13 @@ the actor from the grant, never from the request. Refusals:
 | `owner_unset` | no owner account is recorded yet: nobody can switch |
 | `owner_inactive` | the recorded account is not an active administrator |
 | `not_owner` | anyone else's grant |
+| `not_authorized` | the session the grant was given in has ended since the grant was used (403) |
 | `unchanged` | the value is already in force (200; nothing written, the grant stays unspent) |
+
+**The session.** Directly before writing, the switch and the manual request both lock the administrator's row and the row
+of the session the grant was given in, and check both again, as the file import does (see "Importing a file" above): a
+sign-out at the same time either comes first, and the call answers `not_authorized` with nothing written, or waits until
+the row is stored. After this check only time can pass.
 
 Each change is a new row with the provider, the value, the owner's reason (10-500 characters), the account and the
 grant. Turning a provider on in any environment is a separate owner go; nothing in this migration does it.

@@ -37971,10 +37971,10 @@
   }
  },
  "heads": {
-  "0131": "7140225e51c5117e9874f40e79e131ab9622ceced600d1c87999fb3eeb183666"
+  "0131": "6136e27ce00f934bfc62176414f7287fd6d114027cb2e2d00f396e8992b051db"
  },
  "snapshots": {
-  "7140225e51c5117e9874f40e79e131ab9622ceced600d1c87999fb3eeb183666": {
+  "6136e27ce00f934bfc62176414f7287fd6d114027cb2e2d00f396e8992b051db": {
    "column_acl": [
     [
      "donations",
@@ -40549,7 +40549,7 @@
     "ledger_settlement_classify": "0672f078bb6d97f1a9f12746a77f5c97",
     "ledger_settlement_diff": "ca8b30970401d6e52af433e61894b3e8",
     "ledger_settlement_discrepancies_list": "f6048f95ebff6143d1bb0ff4ddd8a6ac",
-    "ledger_settlement_import": "bd05aea75da390b9dacdb25191a14ba1",
+    "ledger_settlement_import": "10115d69a93e7fb6f3146428dbc26a25",
     "ledger_settlement_preview": "6a72e130e2da352c6a42e3ce2a5e5e51",
     "ledger_settlement_ready": "79878e70dd9cca29c4af5e0c82fa0925",
     "ledger_settlement_receipt_record": "1fb2d38e939e23a9b8b781b8a2554460",
@@ -40567,9 +40567,9 @@
     "ledger_settlement_sync_finish": "412f64a3977737fa227f15f30fa6998a",
     "ledger_settlement_sync_overview": "fc2586b13ee90ae250f65137fa7f8053",
     "ledger_settlement_sync_report": "06645a94d6d31baf1e342a695db0c486",
-    "ledger_settlement_sync_request": "110a504d83d9d2cbf599d5f0765f4bc7",
+    "ledger_settlement_sync_request": "b9db1a19809b54522b70edf15eed5202",
     "ledger_settlement_sync_start": "57f3b4d75a72f1192e8f58360b33ef1a",
-    "ledger_settlement_sync_switch_set": "444090e0687a6feda9b861dc04aae655",
+    "ledger_settlement_sync_switch_set": "f15a03ed0a82762559c62ea7ecde1b35",
     "ledger_settlement_validate": "11fb855f91d8528f7c5fccb885f39d62",
     "ledger_shadow_adjustment_record": "bcb9cc087f0098921f1409975c57035a",
     "order_lookup_delete_guard": "b1b46b0801d4ec1759dec52e48e31086",

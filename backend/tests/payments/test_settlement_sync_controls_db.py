@@ -18,6 +18,7 @@ from tests.payments.test_payout_batches_db import policy  # noqa: F401 (the fixt
 from tests.payments.test_settlement_sync_db import (  # noqa: F401 (autouse fixtures)
     NOW, SETTLE, _age_runs, _clean, _client, _rows, _settle_factory, _small_pages, _switch, _switched_on, _sync,
     _watch)
+from tests.stepup.session_recheck import CASES, OWN_LOCK, Op
 from tests.stepup.test_stepup_db import enrolled, grant, verifier  # noqa: F401 (verifier: the fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env")]
@@ -205,3 +206,30 @@ def test_the_cli_reports_its_credentials_and_exits_cleanly_while_switched_off(mo
     assert _rows("SELECT provider, credentials_present FROM public.ledger_settlement_sync_config_reports ORDER BY id") == [
         ("razorpay", True), ("stripe", False)]
     assert _rows("SELECT count(*) FROM public.ledger_settlement_sync_runs") == [(0,)]
+
+
+# ── the approval's own session, checked again right before the write (owner 2026-12-23) ─────────────────────────────
+
+@pytest.mark.parametrize("case", CASES)
+def test_the_session_of_the_approval_is_checked_again_right_before_the_switch(owner, case):
+    v, me, _ = owner
+    _off_by_default()
+    CASES[case](Op(
+        _grant(v, me, "razorpay", True)["grant_id"],
+        lambda conn: conn.execute("SELECT public.ledger_settlement_sync_switch_set('razorpay', true, %s)",
+                                  (REASON,)).fetchone()[0]["result"],
+        lambda: _rows("SELECT count(*) FROM public.ledger_settlement_sync_switches")[0][0], "set", "unchanged",
+        disabled="owner_inactive",  # asked first: the owner's account is no active administrator any more
+        lock="pg_advisory_xact_lock(hashtextextended('hyperchat:settlement-sync:razorpay', 0))"))
+
+
+@pytest.mark.parametrize("case", [c for c in CASES if c != OWN_LOCK])  # the request takes no lock of its own
+def test_the_session_of_the_approval_is_checked_again_right_before_a_sync_request(owner, case):
+    v, (uid, sid, auth), _ = owner
+    g = grant(v, uid, sid, auth, {"action": "ledger.settlement.sync", "target": "settlement-sync:all",
+                                  "params": {"provider": "all"}})
+    CASES[case](Op(
+        g["grant_id"],
+        lambda conn: conn.execute("SELECT public.ledger_settlement_sync_request('all')").fetchone()[0]["result"],
+        lambda: _rows("SELECT count(*) FROM public.ledger_settlement_sync_requests")[0][0], "requested",
+        "already_requested"))
