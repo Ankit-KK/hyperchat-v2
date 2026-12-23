@@ -5,6 +5,8 @@ covers only whole days that ended more than 24 hours ago). Synthetic rows only."
 
 import hashlib
 import json
+import threading
+import time
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
@@ -13,6 +15,9 @@ import pytest
 
 from tests.agency.test_agency_commission_accrual_db import accrue, expected, seed_rate
 from tests.agency.test_agency_commission_rates_db import admin, affiliation
+from tests.agency.test_agency_invoicing_db import store  # noqa: F401 (the fixture)
+from tests.agency.test_agency_payments_db import _forget_switches, approved, enabled, pay, void  # noqa: F401 (fixtures)
+from tests.agency.test_agency_payout_countries_db import _forget_countries  # noqa: F401 (autouse)
 from tests.agency.test_agency_portal_db import AGENCY, PASSWORD, owner, portal  # noqa: F401 (portal: the fixture)
 from tests.integration import acting_admin, db, fixture_db, make_streamer, make_user, new_browser, requires_db
 from tests.payments.test_ledger_db import LEDGER, _paid_in, _post, as_role
@@ -357,6 +362,11 @@ def _month_back(n: int) -> date:
     return first
 
 
+def _alerts(conn) -> list[tuple]:
+    return conn.execute("SELECT message, severity, context ->> 'report_kind', context ->> 'agency_id', context ->> 'from' "
+                        "FROM public.system_alerts WHERE source = 'reports' ORDER BY created_at").fetchall()
+
+
 def test_a_group_that_first_appears_in_a_later_month_does_not_break_the_chain(portal):  # noqa: F811
     """The opening holds only groups with an entry before the period, as the earlier month's stored closing does: a
     group (here USD) that appears for the first time in month 2 is no 'opening_mismatch'."""
@@ -398,7 +408,11 @@ def test_an_entry_dated_into_a_stored_month_still_stops_the_next_month(portal): 
     posted_donation(datetime(one.year, one.month, 10, 12, tzinfo=UTC))
     assert month_call("platform", None, one)[0] == "created"
     posted_donation(datetime(one.year, one.month, 11, 12, tzinfo=UTC), "777")  # a late entry in the stored month
-    assert month_call("platform", None, two)[0] == "opening_mismatch"
+    for _ in range(2):  # the timer runs again: refused again, still one alert, nothing stored
+        assert month_call("platform", None, two)[0] == "opening_mismatch"
+    with fixture_db() as conn:
+        assert _alerts(conn) == [("report_opening_mismatch", "error", "platform", None, str(two))]
+        assert conn.execute("SELECT count(*) FROM public.report_versions WHERE from_date = %s", (two,)).fetchone()[0] == 0
 
 
 def test_a_released_hold_is_not_shown_as_on_hold(portal):  # noqa: F811
@@ -428,6 +442,14 @@ def test_a_released_hold_is_not_shown_as_on_hold(portal):  # noqa: F811
         assert old_position(conn) == {"on_hold_affiliation_not_active": "200"}  # the old rule still said on hold
 
 
+def _commission_without_accrual(conn, aff: str, when: datetime) -> None:
+    conn.execute("INSERT INTO public.ledger_entries (donation_id, streamer_id, entry_kind, component, currency, "
+                 "amount_minor, amount_inr_paise, provider, account, provider_payment_id, source_version, "
+                 "agreement_id, rate_bp, rule_digest, posted_at) VALUES (gen_random_uuid(), gen_random_uuid(), "
+                 "'agency_commission_accrued', 'commission', 'INR', 100, 100, 'razorpay', 'primary', "
+                 "'pay_TESTrepf6', 0, %s, 300, md5('t'), %s)", (aff, when))
+
+
 def test_a_commission_entry_with_no_accrual_at_all_fails_the_agency_reconciliation(portal):  # noqa: F811
     from tests.agency.test_agency_invoicing_db import partner
     _, _, agency_id, aff = partner(portal, "rep-f6")
@@ -441,10 +463,94 @@ def test_a_commission_entry_with_no_accrual_at_all_fails_the_agency_reconciliati
                 "AND NOT EXISTS (SELECT 1 FROM public.agency_commission_accruals a WHERE a.ledger_entry_id = l.id))")
     with fixture_db() as conn, conn.transaction(force_rollback=True):
         assert reconciles(conn) == "true"
-        conn.execute("INSERT INTO public.ledger_entries (donation_id, streamer_id, entry_kind, component, currency, "
-                     "amount_minor, amount_inr_paise, provider, account, provider_payment_id, source_version, "
-                     "agreement_id, rate_bp, rule_digest) VALUES (gen_random_uuid(), gen_random_uuid(), "
-                     "'agency_commission_accrued', 'commission', 'INR', 100, 100, 'razorpay', 'primary', "
-                     "'pay_TESTrepf6', 0, %s, 300, md5('t'))", (aff,))
+        _commission_without_accrual(conn, aff, datetime.now(UTC))
         assert conn.execute(old_rule, (agency_id,)).fetchone()[0] is True  # the old rule never saw this entry
         assert reconciles(conn) == "false"
+
+
+# ── agency payments (0106) in the reports ──────────────────────────────────────────────
+
+LONG_AGO = datetime(2000, 1, 1, tzinfo=UTC)
+
+
+def _now(conn) -> datetime:
+    return conn.execute("SELECT clock_timestamp()").fetchone()[0]
+
+
+def _lines(conn, agency, start, end) -> list[dict]:
+    if agency:
+        return conn.execute("SELECT public.report_build_agency(%s, %s, %s) -> 'lines'", (agency, start, end)).fetchone()[0]
+    return conn.execute("SELECT public.report_build_platform(%s, %s) -> 'lines'", (start, end)).fetchone()[0]
+
+
+def _payments(conn, agency, start, end) -> tuple:
+    """(recorded, voided, standing) in INR; the line is always there, also when nothing was paid."""
+    rows = {x["key"]: x for x in _lines(conn, agency, start, end)
+            if x["section"] == "agency_payments" and x["currency"] == "INR"}
+    assert all(x["status"] == "recorded" and "not confirmed" in x["note"] for x in rows.values())
+    return tuple(int(rows[k]["amount_minor"]) for k in ("recorded_in_period", "voided_in_period",
+                                                        "recorded_and_not_voided_at_period_end"))
+
+
+def test_an_agency_payment_counts_when_it_was_recorded_and_a_later_void_never_changes_that_period(enabled, store):  # noqa: F811
+    _, _, agency, invoice, a, h = approved(enabled, "rep-pay", "XQ")
+    _, _, other, _, _, _ = approved(enabled, "rep-pay2", "XR")
+    with fixture_db() as conn:
+        before = _now(conn)
+        platform = _payments(conn, None, LONG_AGO, before)
+        assert _payments(conn, agency, LONG_AGO, before) == (0, 0, 0)  # a real zero, not a missing line
+    assert pay(a, h, invoice, "UTR-REPORT").status_code == 201
+    with fixture_db() as conn:
+        paid = _now(conn)
+        assert _payments(conn, agency, before, paid) == (3000, 0, 3000)
+        assert _payments(conn, agency, LONG_AGO, before) == (0, 0, 0)  # not in the period before it
+        assert _payments(conn, other, before, paid) == (0, 0, 0)  # another agency never sees it
+        assert _payments(conn, None, before, paid) == (3000, 0, platform[2] + 3000)
+        assert "UTR-REPORT" not in json.dumps(_lines(conn, agency, before, paid))  # no bank reference in a report
+        position = {x["key"]: int(x["amount_minor"]) for x in _lines(conn, agency, before, paid)
+                    if x["section"] == "invoicing_position"}
+        assert position == {"eligible": 10000, "reserved_by_invoices": 0, "paid": 3000, "available_to_invoice": 7000}
+    assert void(a, h, invoice).status_code == 200
+    with fixture_db() as conn:
+        voided = _now(conn)
+        assert _payments(conn, agency, before, paid) == (3000, 0, 3000)  # the finished period stays as it was
+        assert _payments(conn, agency, paid, voided) == (0, 3000, 0)  # the void counts where it was recorded
+        assert _payments(conn, None, paid, voided) == (0, 3000, platform[2])
+
+
+# ── what stops or repeats a run ─────────────────────────────────────────────────────────────────────────────────
+
+MONTH = "SELECT o_result, o_report::text, o_version FROM public.report_generate_month(%s, %s, %s)"
+
+
+def test_figures_that_do_not_reconcile_are_not_stored_and_give_one_alert(portal):  # noqa: F811
+    from tests.agency.test_agency_invoicing_db import partner
+    switch_on()
+    _, _, agency_id, aff = partner(portal, "rep-alert")
+    month = _month_back(2)
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        _commission_without_accrual(conn, aff, datetime(month.year, month.month, 10, 12, tzinfo=UTC))
+        for _ in range(2):
+            assert conn.execute(MONTH, ("agency", agency_id, month)).fetchone() == ("not_reconciled", None, None)
+        assert _alerts(conn) == [("report_not_reconciled", "critical", "agency", str(agency_id), str(month))]
+        assert conn.execute("SELECT count(*) FROM public.report_versions").fetchone()[0] == 0
+
+
+def test_two_runs_at_once_store_one_report(portal):  # noqa: F811
+    switch_on()
+    month, second = _month_back(2), []
+    worker = threading.Thread(target=lambda: second.append(month_call("platform", None, month)))
+    with as_role(LEDGER) as conn, fixture_db() as watch:
+        with conn.transaction():
+            first = conn.execute(MONTH, ("platform", None, month)).fetchone()
+            assert first[0] == "created"
+            worker.start()
+            deadline = time.monotonic() + 20
+            while not watch.execute("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND "
+                                    "wait_event = 'advisory' AND query LIKE '%report_generate_month%')").fetchone()[0]:
+                assert time.monotonic() < deadline and not second, "the second run did not wait for the first"
+                time.sleep(0.05)
+        worker.join(20)
+    assert second == [("exists", first[1], 1)]
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.report_versions").fetchone()[0] == 1

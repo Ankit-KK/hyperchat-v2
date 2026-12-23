@@ -21,8 +21,9 @@ What is stored, and how (Q-13)
 * A report that does not reconcile with the ledger is NOT stored: the code 'not_reconciled' is returned and an alert is
   written (source reports, kind report_not_reconciled).
 * Single amounts carry their status: final, provisional (non-INR until the final rate exists), exported (a payout line
-  in an export file: never "paid", no paid state exists anywhere), as_of (a position read at generation time) or
-  unavailable. A source that is not on main yet is listed as unavailable with the migration it waits for, never as 0.
+  in an export file: never "paid"), recorded (an agency payment an administrator wrote down by hand, 0106: HyperChat's
+  record, not the bank's confirmation), as_of (a position read at generation time) or unavailable. A source that is not
+  on main yet is listed as unavailable with what it waits for, never as 0.
 
 Objects
 * report_settings    no row = off. The database owner writes it by hand; no runtime role can.
@@ -39,6 +40,10 @@ Objects
 The administrator named to report_request_range, report_admin_list and report_admin_get must be active, still an
 administrator and hold a live session (owner decision 2026-12-23). Remaining risk: a taken-over API can still name another
 administrator who is signed in at that moment; nothing here proves that this administrator asked for the report.
+
+Agency payments count in the month they were RECORDED, a void in the month it was recorded (both tables are append-only),
+so neither changes an older month. Test accounts are inside these figures and are not split out: the real/test marks
+(0108, 0110) are approved for public statistics only, so the platform report names the split as waiting for the owner.
 
 Agency statements never carry creator earnings, viewer data, fee_bp, applied_bp, streamer or donation ids. They list the
 affiliated creators with their AGREED rate (names only) and show commission only as agency totals.
@@ -94,12 +99,11 @@ SOURCE = "reports"
 # what a report cannot show yet: the section and the migration it waits for (never zero, never paid)
 PLATFORM_WAITS = (
     ("provider_fees", "0124"), ("international_transfer_expenses", "0124"), ("fx_adjustments_final", "0122"),
-    ("held_funds_rejected_donations", "0123"), ("creator_reserves", "0125"), ("agency_payments", "a later report version"),
+    ("held_funds_rejected_donations", "0123"), ("creator_reserves", "0125"),
     ("creator_payouts_paid", "the payout result import"), ("outstanding_creator_liabilities", "0125"),
     ("outstanding_agency_liabilities", "0125"), ("unreconciled_transactions", "0124"),
-    ("of_which_test_accounts", "a later report version"), ("net_platform_earnings", "0124"),
+    ("of_which_test_accounts", "an owner decision"), ("net_platform_earnings", "0124"),
 )
-AGENCY_WAITS = (("agency_payments", "a later report version"), ("of_which_test_accounts", "a later report version"))
 
 NEW_TABLES = ("report_settings", "report_versions")
 INTERNAL = (
@@ -213,7 +217,7 @@ HELPERS_SQL = r"""
         RETURN p_text;
     END $$;
     CREATE FUNCTION public.report_csv(p_data jsonb) RETURNS text LANGUAGE sql IMMUTABLE @@DEFINER@@ AS $$
-        SELECT E'# HYPERCHAT REPORT - INFORMATION ONLY - NOT AN INVOICE - NO PAYMENT HAS BEEN MADE - format=report-1\n'
+        SELECT E'# HYPERCHAT REPORT - INFORMATION ONLY - NOT AN INVOICE - THIS REPORT MAKES NO PAYMENT - format=report-1\n'
             || E'section,key,currency,status,amount_minor,amount_inr_paise,note\n'
             || COALESCE(string_agg(
                    public.report_csv_cell(l.value ->> 'section') || ',' || public.report_csv_cell(l.value ->> 'key') || ','
@@ -245,6 +249,27 @@ def _wait_lines(waits) -> str:
     return (f"SELECT jsonb_build_object('section', w.section, 'key', w.section, 'currency', '', 'status', 'unavailable', "
             f"'amount_minor', NULL, 'amount_inr_paise', NULL, 'note', 'not available yet - waits for ' || w.wait) AS line, "
             f"w.section AS sort_key FROM (VALUES {rows}) AS w(section, wait)")
+
+
+# agency payment records (0106) up to the period's end; INR is always listed, so "none" is a real zero
+_PAID_CTES = r"""pc AS (
+            SELECT 'INR' AS currency
+            UNION SELECT p.currency FROM public.agency_invoice_payments p WHERE p.recorded_at < p_end@@ONLY@@
+        ), paid AS (
+            SELECT pc.currency,
+                   COALESCE(sum(p.amount_minor) FILTER (WHERE p.recorded_at >= p_start), 0)::bigint AS recorded,
+                   COALESCE(sum(p.amount_minor) FILTER (WHERE v.voided_at >= p_start AND v.voided_at < p_end), 0)::bigint AS voided,
+                   COALESCE(sum(p.amount_minor) FILTER (WHERE v.voided_at IS NULL OR v.voided_at >= p_end), 0)::bigint AS standing
+            FROM pc LEFT JOIN public.agency_invoice_payments p ON p.currency = pc.currency AND p.recorded_at < p_end@@ONLY@@
+            LEFT JOIN public.agency_invoice_payment_voids v ON v.payment_id = p.id
+            GROUP BY pc.currency
+        ), """
+_PAID_LINES = r"""SELECT jsonb_build_object('section', 'agency_payments', 'key', k.key, 'currency', paid.currency,
+                       'status', 'recorded', 'amount_minor', k.minor::text, 'amount_inr_paise', NULL,
+                       'note', 'recorded by hand - not confirmed by the bank'), @@ORD@@ || paid.currency || '/' || k.ord
+            FROM paid CROSS JOIN LATERAL (VALUES
+                ('recorded_in_period', paid.recorded, 1), ('voided_in_period', paid.voided, 2),
+                ('recorded_and_not_voided_at_period_end', paid.standing, 3)) AS k(key, minor, ord)"""
 
 
 BUILD_PLATFORM_SQL = r"""
@@ -301,7 +326,7 @@ BUILD_PLATFORM_SQL = r"""
                    COALESCE(sum(p.total_inr_paise), 0)::bigint AS cumulative,
                    count(*) FILTER (WHERE p.recorded_at >= p_start) AS n_period
             FROM public.ledger_payout_exports p WHERE p.recorded_at < p_end
-        ), ls AS (
+        ), @@PAID_CTES@@ls AS (
             SELECT l.line, l.ord FROM (
                 SELECT jsonb_build_object('section', 'ledger',
                            'key', g.provider || '/' || g.entry_kind || '/' || g.component || '/' || ph.phase,
@@ -333,6 +358,8 @@ BUILD_PLATFORM_SQL = r"""
             SELECT jsonb_build_object('section', 'payouts_exported', 'key', 'exported_cumulative', 'currency', 'INR',
                        'status', 'exported', 'amount_minor', NULL, 'amount_inr_paise', (SELECT cumulative FROM px)::text,
                        'note', 'exported for payment, payment is not confirmed'), 'a4'
+            UNION ALL
+            @@PAID_LINES@@
             UNION ALL
             @@WAITS@@
         )
@@ -410,9 +437,9 @@ BUILD_AGENCY_SQL = r"""
             FROM a CROSS JOIN LATERAL (SELECT public.agency_commission_block_reason(a.donation_id) AS r) br
             GROUP BY a.currency, 2
         ), bal AS (
-            SELECT b.currency, b.eligible_minor, b.reserved_minor, b.available_minor
+            SELECT b.currency, b.eligible_minor, b.reserved_minor, b.paid_minor, b.available_minor
             FROM public.agency_invoice_balance(p_agency) b
-        ), inv AS (
+        ), @@PAID_CTES@@inv AS (
             SELECT i.currency, i.state, sum(i.amount_minor)::bigint AS amt, count(*) AS n
             FROM public.agency_invoices i
             WHERE i.agency_id = p_agency AND i.created_at >= p_start AND i.created_at < p_end GROUP BY i.currency, i.state
@@ -441,7 +468,7 @@ BUILD_AGENCY_SQL = r"""
                        'status', 'as_of', 'amount_minor', k.minor::text, 'amount_inr_paise', NULL,
                        'note', 'read when the statement was made'), bal.currency || '/3/' || k.ord
             FROM bal CROSS JOIN LATERAL (VALUES ('eligible', bal.eligible_minor, 1), ('reserved_by_invoices', bal.reserved_minor, 2),
-                                                ('available_to_invoice', bal.available_minor, 3)) AS k(key, minor, ord)
+                                                ('paid', bal.paid_minor, 3), ('available_to_invoice', bal.available_minor, 4)) AS k(key, minor, ord)
             UNION ALL
             SELECT jsonb_build_object('section', 'invoices', 'key', 'submitted_in_period_' || inv.state,
                        'currency', inv.currency, 'status', 'as_of', 'amount_minor', inv.amt::text,
@@ -453,7 +480,7 @@ BUILD_AGENCY_SQL = r"""
                        'note', 'agreed rate ' || COALESCE(crs.rate_bp::text, 'unknown') || ' basis points'), '~/5/' || crs.name
             FROM crs
             UNION ALL
-            @@WAITS@@
+            @@PAID_LINES@@
         )
         SELECT jsonb_build_object(
             'ledger_high_water', GREATEST(COALESCE((SELECT max(a.ledger_entry_id) FROM a), 0),
@@ -474,15 +501,21 @@ BUILD_AGENCY_SQL = r"""
 """
 
 
+def _paid(body: str, only: str, order: str) -> str:
+    return (body.replace("@@PAID_CTES@@", _PAID_CTES.replace("@@ONLY@@", only))
+            .replace("@@PAID_LINES@@", _PAID_LINES.replace("@@ORD@@", order)))
+
+
 def _platform_sql() -> str:
-    return _sql(BUILD_PLATFORM_SQL).replace("@@STATUS_G@@", "CASE WHEN g.entry_kind = 'fx_settlement_adjustment' THEN 'final_settlement_adjustment' "
+    return _paid(_sql(BUILD_PLATFORM_SQL), "", "'a5'").replace(
+        "@@STATUS_G@@", "CASE WHEN g.entry_kind = 'fx_settlement_adjustment' THEN 'final_settlement_adjustment' "
         f"ELSE {_STATUS.format(c='g.currency')} END").replace(
         "@@WAITS@@", _wait_lines(PLATFORM_WAITS).replace(" AS sort_key", "").replace("AS line, w.section", "AS line, 'z' || w.section"))
 
 
 def _agency_sql() -> str:
-    waits = _wait_lines(AGENCY_WAITS).replace("AS line, w.section AS sort_key", "AS line, '~/9/' || w.section")
-    return _sql(BUILD_AGENCY_SQL).replace("@@STATUS_M@@", _STATUS.format(c="m.currency")).replace("@@WAITS@@", waits)
+    return _paid(_sql(BUILD_AGENCY_SQL), " AND p.agency_id = p_agency", "'~/6/'").replace(
+        "@@STATUS_M@@", _STATUS.format(c="m.currency"))
 
 
 COMPOSE_SQL = r"""
