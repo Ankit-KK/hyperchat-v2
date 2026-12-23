@@ -39,7 +39,7 @@ Functions:
 * ledger_settlement_sync_check_stale  only an enabled provider can be stale, counted from the later of its last
                                  success and the time it was last enabled (a provider re-enabled after months is not
                                  stale at once; one enabled and never succeeding is). Its EXECUTE moves from
-                                 hyperchat_worker to hyperchat_app (SR-A3-16): the worker process logs in as the
+                                 the worker role to hyperchat_app (SR-A3-16): the worker process logs in as the
                                  API role, so the hourly call was refused and no alert was ever written.
 * ledger_settlement_sync_overview  re-created with the states as separate fields (several can hold at once):
       enabled, enabled_changed_at       the switch (false and null with no row)
