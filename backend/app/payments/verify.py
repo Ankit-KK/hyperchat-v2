@@ -2848,7 +2848,7 @@ HEAD_DELTAS = {
             "p_actor uuid, p_provider text, p_ref text, p_limit integer, p_offset integer", "record", "plpgsql",
             _SPT_ONLY, volatile="s")},
         pins={"ledger_settlement_row_ok": "485aafd529f887259877541a66bf4642",  # re-pinned; md5(prosrc), PostgreSQL 17
-              "ledger_settlement_import": "bd05aea75da390b9dacdb25191a14ba1",
+              "ledger_settlement_import": "10115d69a93e7fb6f3146428dbc26a25",
               "ledger_settlement_sync_apply": "07c44ca3e9d5038f2de494a7ae2dfc67",
               "ledger_settlement_discrepancies_list": "f6048f95ebff6143d1bb0ff4ddd8a6ac",
               "ledger_admin_settlement_lines": "c680ee32c291ce2839e0a5c71856240f"},

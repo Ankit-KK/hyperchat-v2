@@ -91,6 +91,11 @@ report as the request body (at most 10 MB and 50,000 rows). Admin session, CSRF 
   strings), **required even while enforcement is draft**. The actor is the grant's user and must be an active admin. The file
   is accepted **whole or not at all**: any bad row, unknown type or category, missing column, duplicate line, two UTRs for one
   settlement, or a line whose immutable facts disagree with the stored line refuses it, writes nothing and spends no grant.
+  Directly before the first write the database locks the administrator's row and the row of the session the grant was
+  given in, and checks both again (active administrator; session not revoked, not expired by the clock). Another live
+  session of the same administrator does not count. If not: `not_authorized`, nothing stored (0130). A sign-out at the
+  same time either comes first, and the import is refused, or waits until it is stored. After this check only time can
+  pass: a session that expires after it, in the same transaction, does not stop the import.
   The same SHA-256 answers `already_imported` without spending a grant. An identical overlap with an earlier file adds no
   second line; a changed settled/available state is **appended**, never a conflict.
 - Errors name a row number and a column, never a cell value (the reports can hold donor-identifying fields).
