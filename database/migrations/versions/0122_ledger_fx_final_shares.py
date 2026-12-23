@@ -50,8 +50,10 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   / paid), the sync's newest stored read covers every stored line (an imported file alone settles nothing), and no report of
   it contradicts its lines (total_mismatch at the current sum, currency_mismatch, line_conflict). Once reported, such a
   contradiction stays until the lines change: the provider's later agreement is stored nowhere, so it stays closed.
-  0094's rematch and import preview class every other line `pending`, for both providers; 0094's ready answers false for
-  an unknown hold. ledger_fx_settlement_usable adds the owner's bank receipt of exactly the settlement's net, and the
+  0094's rematch and import preview class every other line of a CONVERTED donation (foreign, or paid through Stripe)
+  `pending`; 0094's ready answers false for an unknown hold. A rupee donation through Razorpay keeps 0094's classes
+  exactly (owner 2026-12-23: "Preserve [...] all existing Razorpay INR behaviour"): its INR is final when it is paid, and
+  no money decision reads its class. ledger_fx_settlement_usable adds the owner's bank receipt of exactly the settlement's net, and the
   recorded limit (max_rate_change_bp of the switch row, newest one given) bounds the final rate and the cost of a refund
   around the donation's recorded rate; without a recorded limit nothing is settled (awaiting_limit). The FX readers ask at
   every read, before 0098's permanent record is written; evidence that stops counting later holds the account at once, and
@@ -352,7 +354,14 @@ RATE_STATE_SQL = f"""
     $$
 """
 
-# 0094: unknown is not ready, for the hold too; a line of a settlement that is not confirmed is `pending`
+# 0094: unknown is not ready, for the hold too; a line of a settlement that is not confirmed is `pending`. Both only where
+# a conversion decides the INR: a line of a rupee donation through Razorpay is classed as before (owner 2026-12-23).
+def _rupee(provider: str, payment_id: str) -> str:
+    return (f"({provider} = 'razorpay' AND EXISTS (SELECT 1 FROM public.ledger_entries r WHERE r.provider = 'razorpay'\n"
+            f"                    AND r.provider_payment_id = {payment_id}\n"
+            "                    AND r.entry_kind = 'gross_recognized' AND r.currency = 'INR'))")
+
+
 READY_SQL = _once(_replace_fn(_RECORDS.READY_SQL), "NOT COALESCE(p_on_hold, false)", "NOT COALESCE(p_on_hold, true)")
 REMATCH_SQL = _once(_replace_fn(_RECORDS.REMATCH_SQL), """\
         WITH cur AS (""", f"""\
@@ -362,9 +371,16 @@ REMATCH_SQL = _once(_replace_fn(_RECORDS.REMATCH_SQL), """\
                    OR s.id IN (SELECT x.settlement_id FROM public.ledger_settlement_lines x WHERE x.batch_id = p_batch))
               AND {CONFIRMED.replace("(bigint)", "(s.id)")}),
         cur AS (""")
+REMATCH_SQL = _once(REMATCH_SQL, """\
+            CROSS JOIN LATERAL public.ledger_settlement_classify(
+""", f"""\
+            CROSS JOIN LATERAL (SELECT {_rupee('s.provider', 'l.provider_payment_id')} AS rupee) k
+            CROSS JOIN LATERAL public.ledger_settlement_classify(
+""")
 REMATCH_SQL = _once(REMATCH_SQL, "public.ledger_settlement_ready(s.provider, st.settled, st.on_hold, st.provider_status)) c",
-                    "public.ledger_settlement_ready(s.provider, st.settled, st.on_hold, st.provider_status)\n"
-                    "                AND s.id IN (SELECT ok.id FROM ok)) c")
+                    "public.ledger_settlement_ready(s.provider, st.settled,\n"
+                    "                    CASE WHEN k.rupee THEN COALESCE(st.on_hold, false) ELSE st.on_hold END, st.provider_status)\n"
+                    "                AND (k.rupee OR s.id IN (SELECT ok.id FROM ok))) c")
 # The three administrator reads replaced here (owner 2026-12-23): p_actor is an active administrator with a session that is
 # live now, not when the transaction, the statement or the cursor began; only READ COMMITTED sees one ended since then.
 _ACTIVE_ADMIN = "SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active"
@@ -415,9 +431,19 @@ PREVIEW_SQL = _once(_replace_fn(_RECORDS.PREVIEW_SQL), """\
                                        SELECT c.o_class AS c, count(*) AS n
                                        FROM jsonb_array_elements(p_rows) x (e)
 """)
+PREVIEW_SQL = _once(PREVIEW_SQL, """\
+                                       CROSS JOIN LATERAL public.ledger_settlement_classify(
+""", f"""\
+                                       CROSS JOIN LATERAL (SELECT {_rupee('p_provider', "x.e ->> 'provider_payment_id'")} AS rupee) k
+                                       CROSS JOIN LATERAL public.ledger_settlement_classify(
+""")
+PREVIEW_SQL = _once(PREVIEW_SQL, "(x.e ->> 'on_hold')::boolean,",
+                    "CASE WHEN k.rupee THEN COALESCE((x.e ->> 'on_hold')::boolean, false)\n"
+                    "                                                ELSE (x.e ->> 'on_hold')::boolean END,")
 PREVIEW_SQL = _once(PREVIEW_SQL, "x.e ->> 'provider_status')) c\n",
                     "x.e ->> 'provider_status')\n"
-                    "                                           AND x.e ->> 'settlement_ref' IN (SELECT ok.provider_ref FROM ok)) c\n")
+                    "                                           AND (k.rupee OR x.e ->> 'settlement_ref' IN\n"
+                    "                                                (SELECT ok.provider_ref FROM ok))) c\n")
 PREVIEW_SQL = _signed_in(PREVIEW_SQL, "SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.is_active AND u.role = 'admin'")
 
 
