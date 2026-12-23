@@ -18,6 +18,7 @@ from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_creator_fee_read_db import _not_signed_in_administrators, _signed_in_admin
 from tests.payments.test_ledger_settlement_db import _inr_donation, _line, _ref, importer  # noqa: F401
 from tests.payments.test_settlement_sync_db import _age_runs, _clean, _rows, _small_pages, _sync  # noqa: F401
+from tests.stepup import session_read_check
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (the fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
@@ -206,6 +207,14 @@ def test_the_read_is_for_a_signed_in_admin_only_and_refuses_bad_input():
 
 
 # ── discrepancy currencies ───────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("case", session_read_check.CASES)
+def test_the_read_checks_the_session_as_it_is_now(case):
+    def read(conn, who):
+        result = conn.execute(READ, (who, "razorpay", "setl_NONE", 200, 0)).fetchone()[0]
+        return "ok" if result == "not_found" else result  # served: it looked
+    session_read_check.CASES[case](read)
+
 
 def test_a_discrepancy_amount_carries_its_currency_and_a_count_never_does():
     assert _sync("razorpay", FakeProvider("razorpay")) == "succeeded"

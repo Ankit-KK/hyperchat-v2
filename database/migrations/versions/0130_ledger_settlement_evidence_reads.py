@@ -33,7 +33,7 @@ reads fee_minor or tax_minor (the matcher, FX records and reconciliation use gro
   not_applicable).
 * ledger_admin_settlement_lines(actor, provider, settlement_ref, limit, offset): new, 0093's style (STABLE definer,
   EXECUTE hyperchat_app). Nothing is read unless p_actor is an active administrator with a session that is not revoked and
-  whose idle and absolute expiry both lie ahead (as 0129). Per line, by id: gross, net, and fee and tax each as
+  whose idle and absolute expiry both lie ahead by the clock (as 0129), at READ COMMITTED only. Per line, by id: gross, net, and fee and tax each as
   {minor, status}:
       reported                  the provider's value (0 included)
       not_reported_by_provider  minor null; also Stripe's tax on every line, old or new: never assumed 0
@@ -83,10 +83,15 @@ _HERE = pathlib.Path(__file__).parent
 _S = _load(_HERE / "0094_ledger_settlement_records.py")
 _SYNC = _load(_HERE / "0099_settlement_sync.py")
 _ROLES = _load(_HERE.parent / "runtime_roles.py")
-# p_actor: an active administrator with a live session (owner 2026-12-23)
-SIGNED_IN = """EXISTS (SELECT 1 FROM public.users u JOIN public.sessions live ON live.user_id = u.id
-                       WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active AND live.revoked_at IS NULL
-                         AND live.idle_expires_at > now() AND live.absolute_expires_at > now())"""
+# p_actor (owner 2026-12-23): an active administrator with a session that is live now, not when the transaction began; and
+# only READ COMMITTED sees a session ended since then
+SIGNED_IN = """EXISTS (SELECT 1 FROM public.sessions live JOIN public.users person ON person.id = live.user_id
+                       WHERE person.id = p_actor AND person.role = 'admin' AND person.is_active
+                         AND live.revoked_at IS NULL AND live.idle_expires_at > clock_timestamp()
+                         AND live.absolute_expires_at > clock_timestamp())"""
+READ_AT_READ_COMMITTED = """IF current_setting('transaction_isolation') <> 'read committed' THEN
+            RAISE EXCEPTION 'an administrator read runs at READ COMMITTED only' USING ERRCODE = 'invalid_transaction_state';
+        END IF;"""
 EVERYONE = _ROLES.everyone()
 ROLES_SQL = ", ".join(f"'{r}'" for r in (*_ROLES.ALL_RUNTIME, "public"))
 READER = "public.ledger_admin_settlement_lines(uuid, text, text, integer, integer)"
@@ -230,6 +235,7 @@ READER_SQL = f"""
     DECLARE
         v_sid bigint;
     BEGIN
+        {READ_AT_READ_COMMITTED}
         IF NOT {SIGNED_IN} THEN
             RETURN QUERY SELECT 'not_authorized'::text, NULL::jsonb; RETURN;
         END IF;
