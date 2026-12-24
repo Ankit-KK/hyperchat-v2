@@ -1,5 +1,6 @@
 """The Partner Program status link (11.17) without a database: what is signed, what is refused, and that one stored
-email always renders the same message (a repeat with another text is never sent, migration 0112)."""
+email always renders the same message (a repeat with another text is never sent, migration 0112), also when the release
+changed in between."""
 
 import time
 from datetime import UTC, datetime
@@ -19,6 +20,25 @@ SECRET, ORIGIN = "TEST-ONLY-secret-of-this-file-000000", "https://auth.example.i
 AID = "11111111-2222-3333-4444-555555555555"
 NOW = datetime(2026, 12, 23, 10, 0, 0, 123456, tzinfo=UTC)
 PATH = "/api/v1/public/agency-applications/status"
+# message hashes of stored_email() under SECRET. EARLIER: computed with the release before 11.17 (commit 249d1d32)
+EARLIER = {"submitted": "c8fbf82780cdeaaeedb9583bb942d4e907813d9111c610a71d6d8063a6f35af2",
+           "approved": "aba81b6a8802c6662f574bd6a61caedbfdabed1f67bf3612af8639bfc3523b05",
+           "rejected": "3c55403f48868ac692c37b39d97037944f9312d483b7629d9181e2e43df7b8cc"}
+TODAY = {"submitted": "ef3600360a01b0ee7c35ebead01df24008a5b95e1e9bbd046c7d93dfcb7ff675",
+         "approved": "b5cf261e03380cba5a4721992d4758d5bb0da68bd07e026433c851be7643b69c",
+         "rejected": "b79874dd245d84324854d4ff65036f3f6d7bcfcf9c522f77b2e7929c9de05c35",
+         "active": "f29eaae0612ee74f3d8c41e7a5795fa87d5c051ed6d43fd28a5e1c0225eff17b"}
+
+
+def deliverer(key: str = SECRET) -> EmailDeliverer:
+    return EmailDeliverer(None, None, active=True, hash_key=key, dashboard_url="https://app.example.invalid",
+                          auth_url=ORIGIN, public_url="https://example.invalid")
+
+
+def stored_email(status: str = "submitted", **changes) -> dict:
+    kind = "creator_activated" if status == "active" else "application_received"
+    return {"id": "d1", "kind": kind, "subject_id": AID, "status_shown": status, "as_of": NOW,
+            "address": "a@example.invalid", "message_hash": None, **changes}
 
 
 class Repo:
@@ -83,11 +103,7 @@ def test_the_origin_and_the_rate_limit_come_before_the_token(site):
 
 
 def test_one_stored_email_renders_the_same_message_and_link_on_every_try(monkeypatch):
-    row = {"id": "d1", "kind": "application_received", "subject_id": AID, "status_shown": "submitted", "as_of": NOW,
-           "address": "a@example.invalid"}
-    def deliverer(key):
-        return EmailDeliverer(None, None, active=True, hash_key=key, dashboard_url="https://app.example.invalid",
-                              auth_url=ORIGIN, public_url="https://example.invalid")
+    row = stored_email()
     first = deliverer(SECRET)._message(row)
     monkeypatch.setattr(time, "time", lambda: NOW.timestamp() + 22 * 3600)  # a try near the end of the key's window
     assert deliverer(SECRET)._message(row) == first
@@ -96,3 +112,27 @@ def test_one_stored_email_renders_the_same_message_and_link_on_every_try(monkeyp
     payload = verify_payload(SECRET, link.split("token=")[1])
     assert payload == {"p": "agency-application-status", "a": AID, "exp": int(NOW.timestamp()) + 30 * 86400}
     assert deliverer("")._message(row).text.splitlines()[3] == "https://example.invalid"  # no key: nothing signed
+
+
+@pytest.mark.parametrize("status", EARLIER)
+def test_an_email_first_tried_before_11_17_is_repeated_with_exactly_that_text(status):
+    d = deliverer()
+    assert d._hash(d._message(stored_email(status, message_hash=EARLIER[status]))) == EARLIER[status]
+
+
+def test_every_other_email_gets_the_status_link():
+    d = deliverer()
+    new = d._message(stored_email())  # never tried
+    assert "/partner-application?token=" in new.text
+    for tried_with in (d._hash(new), "0" * 64):
+        assert d._message(stored_email(message_hash=tried_with)) == new
+    moved = d._message(stored_email(message_hash=EARLIER["submitted"], address="b@example.invalid"))
+    assert moved.text == new.text  # another address is another message: the claim refuses it (0112)
+
+
+@pytest.mark.parametrize("status", TODAY)
+def test_the_text_of_a_stored_email_does_not_change_unnoticed(status):
+    d = deliverer()
+    assert d._hash(d._message(stored_email(status))) == TODAY[status], (
+        "The text or link of a stored email changed. Keep the one before for emails already tried with it, as "
+        "EmailDeliverer._message does (docs/email-architecture-proposal.md, section 7); then pin the new hash here.")

@@ -456,6 +456,21 @@ bootstrap-admin --email <admin email>`.
 Cleanup timer: `install -m 644 deploy/systemd/hyperchat-cleanup.{service,timer} /etc/systemd/system/`,
 `systemctl daemon-reload && systemctl enable --now hyperchat-cleanup.timer`.
 
+### Stored emails before a switch
+Only before a return to a release that is older than the text of a stored email (migration 0112), and before a change
+of `HYPERCHAT_AUTH_SECRET` or of the auth, dashboard or public address in the links. An email that was tried but not yet
+accepted is repeated only as the same message, so such a change would end it. Stop the worker, then ask, read only:
+
+```sql
+SELECT id, kind, state, tries, reason, first_unclear_at, next_try_at, as_of
+FROM public.email_deliveries
+WHERE finished_at IS NULL AND tries > 0
+ORDER BY as_of;
+```
+
+No row: make the change and start the worker. Otherwise start the worker unchanged and wait: an email with an unclear try
+is finished after 23 hours at the latest, any other after 7 days. Or the owner accepts that these emails are not sent.
+
 ### Media cleanup deployment gates
 The daily cleanup can delete media (donor uploads, soundboard objects, creator images), which is not backed up. It
 deploys **held**: keep `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in `api.env`. Each gate is per environment (DEV first) and
@@ -475,7 +490,7 @@ each release step needs the owner's approval.
 
 Set the hold again before any migration, restore or media preload.
 
-Rollback (across migration 0118 only as in `docs/operations/sign-in-release-0118/README.md`): point `current` back to the previous release (and restore the previous
+Rollback (across migration 0118 only as in `docs/operations/sign-in-release-0118/README.md`): first "Stored emails before a switch", above; then point `current` back to the previous release (and restore the previous
 `/etc/hyperchat/api.env` backup if it changed), then restart `hyperchat-api` (and, from Phase 8 on,
 `hyperchat-worker`; a release before Phase 8 has no `app.worker`: `systemctl stop hyperchat-worker` instead).
 Once the process trees exist, all three roll back together: `release-trees.sh copy dev <previous>` (needed only when
@@ -762,7 +777,8 @@ to, so after a restart both run the same code; never restart one without the oth
   - Jobs never claimed: their handler is not built (no R2 means no donation audio).
 
 ### Rollback
-- **Code:** point `current` back and `systemctl restart hyperchat-prod-api hyperchat-prod-worker` (same as the API).
+- **Code:** first "Stored emails before a switch", above. Then point `current` back and
+  `systemctl restart hyperchat-prod-api hyperchat-prod-worker` (same as the API).
 - **Stop the worker only:** `systemctl disable --now hyperchat-prod-worker`. Safe at any time (above): jobs wait,
   realtime alerts stop, and alerts older than their maximum age when it returns are expired, not shown.
 - **First install:** `systemctl disable --now hyperchat-prod-worker && rm /etc/systemd/system/hyperchat-prod-worker.service

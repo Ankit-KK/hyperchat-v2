@@ -220,11 +220,11 @@ happened before it is ever emailed.
 
 **Never twice.** Every try of a delivery uses the same idempotency key and must be the same message (a keyed hash is
 stored, not the message). Resend keeps a key for 24 hours, so an unclear try (timeout, 5xx, a worker that stopped) is
-repeated only for 23 hours after the first one, then the delivery is `unknown`. If the address or the text changed
-after a try, there is no further try. **Deploying a release that changes a text** therefore ends each email that was
-tried but not accepted before it as `failed` or `unknown` (`message_changed`): deploy while none has `tries > 0` in
-state `waiting` or `sending`. A creator may therefore get no email after a long outage at exactly the wrong moment; never a
-second one.
+repeated only for 23 hours after the first one, then the delivery is `unknown`. If the address changed after a try,
+there is no further try. A release that changes a text keeps the previous one for emails already tried with it: a
+repeat is always the same message. Before a return to an older release, and before a change of `HYPERCHAT_AUTH_SECRET`
+or of a link address, see "Stored emails before a switch" in `deploy/README.md`. A creator may
+therefore get no email after a long outage at exactly the wrong moment; never a second one.
 
 **Channel faults** (a wrong key, a refused sending domain, a used-up quota) pause all stored emails; one is tried after
 1, 5 and 30 minutes, 2 hours, then every 6 hours. Without an active `onboarding` category nothing is tried and nothing
