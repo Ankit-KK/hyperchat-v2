@@ -32,7 +32,8 @@ pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 KEY = 1887003233  # 'pyba'
 FENCE = "public.payout_source_fence()"
 ACTIONS = ("ledger_payout_walk_prepare", "ledger_payout_batch_close", "ledger_payout_batch_approve",
-           "ledger_payout_batch_reject", "ledger_payout_manifest_build", "ledger_payout_export_batch")
+           "ledger_payout_batch_reject", "ledger_payout_manifest_build", "ledger_payout_export_batch",
+           "ledger_payout_expire_batches")
 ROOTS = ("payment_payout_block_rows", "payment_payout_gate", "payout_blocks_in_force", "payment_stripe_coverage",
          "ledger_payout_figures")
 WAITING = ("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = %s AND objid = 0 "

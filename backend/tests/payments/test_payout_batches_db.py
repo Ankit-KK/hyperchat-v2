@@ -30,7 +30,7 @@ CLOSE = "SELECT o_result, o_batch_id FROM public.ledger_payout_batch_close(%s)"
 APP_FNS = {"public.ledger_payout_batch_approve(bigint, text)", "public.ledger_payout_batch_reject(bigint, text)",
            "public.ledger_payout_manifest_build(bigint)", "public.ledger_payout_export_batch(bigint)"}
 PREPARE = "SELECT o_expired, o_swept FROM public.ledger_payout_walk_prepare(%s)"
-LEDGER_FNS = {"public.ledger_payout_walk_prepare(timestamp with time zone)",
+LEDGER_FNS = {"public.ledger_payout_expire_batches()", "public.ledger_payout_walk_prepare(timestamp with time zone)",
               "public.ledger_payout_walk_candidates(timestamp with time zone)",
               "public.ledger_payout_batch_close(timestamp with time zone)"}
 OWNER_FNS = {"public.ledger_payout_config_guard()", "public.ledger_payout_account_fingerprint(uuid)",

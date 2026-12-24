@@ -2,6 +2,7 @@
 
     HYPERCHAT_LEDGER_DSN='host=... dbname=... user=<a login role in hyperchat_ledger>' \\
         python -m app.payments.payouts walk --as-of 2026-12-31T18:30:00Z
+        python -m app.payments.payouts expire
 
 First ledger_payout_walk_prepare expires open batches past their approval window and voids stale unbatched
 instructions (so neither keeps a creator's balance deducted). Then it evaluates every candidate creator with ledger_payout_shadow_build (0075), ONE CREATOR PER TRANSACTION so one failure
@@ -15,7 +16,10 @@ Nothing at all is written while W4's payout gate (0084) is closed for every prov
 and ledger_payout_batch_close refuses the same way (LB-0090). A creator with a payout block in force at the close gets an
 excluded line, its instruction voided, so the amount stays owed for a later walk.
 
-Exit codes: 0 closed or empty, 1 a creator's evaluation raised (the rest still ran; no batch closed), 2 refused.
+`expire` (0142) only records the expiry of overdue batches, with closed gates too. It gives no amount back: that stays with
+the next walk while a gate is open (docs/operations/payout-expiry.md). Every execution needs its own approval.
+
+Exit codes: 0 closed, empty or recorded, 1 a creator's evaluation raised (the rest still ran; no batch closed), 2 refused.
 """
 
 import argparse
@@ -72,18 +76,31 @@ def walk(conn: psycopg.Connection, as_of: datetime, out=sys.stdout) -> int:
     return 0 if result in ("closed", "empty") else 2
 
 
+def expire(conn: psycopg.Connection, out=sys.stdout) -> int:
+    """Record the overdue batches as expired, nothing else. Returns the exit code."""
+    try:
+        with conn.transaction():
+            count = conn.execute("SELECT public.ledger_payout_expire_batches()").fetchone()[0]
+    except psycopg.errors.LockNotAvailable:
+        print("refused: another payout action or a payment update is in progress; nothing was written", file=out)
+        return 2
+    print(f"recorded: {count} batch(es) expired; the amounts stay held until the next walk with an open gate", file=out)
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.payments.payouts")
     sub = parser.add_subparsers(dest="command", required=True)
     w = sub.add_parser("walk", help="evaluate every creator for one period and close it into a shadow batch")
     w.add_argument("--as-of", required=True, type=_as_of)
+    sub.add_parser("expire", help="record the expiry of overdue batches; gives no amount back")
     args = parser.parse_args(argv)
     dsn = os.environ.get(DSN_ENV)
     if not dsn:
         print(f"{DSN_ENV} is not set", file=sys.stderr)
         return 2
     with psycopg.connect(dsn, autocommit=True) as conn:
-        return walk(conn, args.as_of)
+        return expire(conn) if args.command == "expire" else walk(conn, args.as_of)
 
 
 if __name__ == "__main__":

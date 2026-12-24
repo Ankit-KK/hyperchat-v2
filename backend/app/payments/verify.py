@@ -3001,6 +3001,17 @@ HEAD_DELTAS = {
         definers=frozenset({"ledger_admin_payout_windows"}),
         fn_acls={"ledger_admin_payout_windows": frozenset({"hyperchat_app"})},
     ),
+    "0142": _delta(
+        "payout expiry on its own (0142 on 0141; allocated by the owner 2026-12-23): ledger_payout_expire_batches (no "
+        "arguments, EXECUTE hyperchat_ledger) records 'expired' for each batch past its window and writes nothing else; "
+        "ledger_payout_walk_prepare calls it and voids the instructions of every expired batch not voided yet. No table, "
+        "table grant, trigger, role or other function changes.",
+        functions={"ledger_payout_expire_batches": _fn("", "integer", "plpgsql", _SPT_ONLY)},
+        pins={"ledger_payout_expire_batches": "852932c6d10bb2a0ca25aff0ad8f27dc",  # md5(prosrc), PostgreSQL 17
+              "ledger_payout_walk_prepare": "cefbce4ce535308ca45646c0d6f856c5"},
+        definers=frozenset({"ledger_payout_expire_batches"}),
+        fn_acls={"ledger_payout_expire_batches": frozenset({"hyperchat_ledger"})},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

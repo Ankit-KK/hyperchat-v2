@@ -2764,3 +2764,41 @@ def test_a_changed_label_of_the_window_read_is_detected(column, value, problem):
     (row,) = [r for r in cat["functions"] if r["name"] == "ledger_admin_payout_windows"]
     row[column] = value
     assert found(cat, WINDOW_READ_HEAD) == [problem]
+
+
+EXPIRY_HEAD = "0142"  # a payout expiry on its own
+FIXTURE_EXPIRY = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{EXPIRY_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_expiry_head_adds_one_ledger_definer_and_repins_only_the_payout_run():
+    """Head 0142: ledger_payout_expire_batches joins, EXECUTE hyperchat_ledger only, and ledger_payout_walk_prepare has a
+    new body; every other expectation is the preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(EXPIRY_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(EXPIRY_HEAD))
+    assert list(FIXTURE_EXPIRY["heads"]) == [EXPIRY_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_EXPIRY["heads"][EXPIRY_HEAD]
+    assert snap == FIXTURE_EXPIRY["snapshots"][FIXTURE_EXPIRY["heads"][EXPIRY_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, EXPIRY_HEAD) == FIXTURE_EXPIRY["behaviours"][
+        FIXTURE_EXPIRY["behaviour_heads"][EXPIRY_HEAD]]
+    new, changed = "ledger_payout_expire_batches", "ledger_payout_walk_prepare"
+    for k in ("functions", "pins", "fn_acls"):
+        assert set(snap[k]) - set(before[k]) == {new}, k
+        assert {n for n in before[k] if snap[k][n] != before[k][n]} == ({changed} if k == "pins" else set()), k
+    assert snap["fn_acls"][new] == ["hyperchat_ledger"]
+    assert set(snap["definers"]) - set(before["definers"]) == {new}
+    assert all(snap[k] == before[k] for k in ("triggers", "runtime_rights", "roles"))
+    assert found(at(EXPIRY_HEAD), EXPIRY_HEAD) == []
+
+
+@pytest.mark.parametrize("line", ["        PERFORM public.ledger_payout_lock();\n",
+                                  "'rejected', 'expired', 'exported'"])
+def test_an_expiry_without_its_lock_or_its_check_for_an_ending_is_body_drift(line):
+    statements, _ = _head_inputs(EXPIRY_HEAD)
+    (sql,) = [s for s in statements if "FUNCTION public.ledger_payout_expire_batches(" in s and "$$" in s]
+    assert sql.count(line) == 1
+    cat = at(EXPIRY_HEAD)
+    (row,) = [r for r in cat["functions"] if r["name"] == "ledger_payout_expire_batches"]
+    row["src"] = _statement_objects([sql.replace(line, "" if "PERFORM" in line else "'expired'")])[0][row["name"]]
+    assert found(cat, EXPIRY_HEAD) == ["body_drift"]

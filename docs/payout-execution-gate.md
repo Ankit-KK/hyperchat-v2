@@ -50,6 +50,10 @@ open | approved | manifested --window (3 days max)--> expired
     concurrent changes; the documented limits are in the internal design record.
   * Before a deployment, `SHOW timezone` must be `UTC` for the API's role and for the payout run's role: in a zone with
     summer time a day can have 23 or 25 hours, and the two could then disagree.
+* **An expiry can be recorded on its own (0142), also while every gate is closed.** `python -m app.payments.payouts expire`
+  writes `expired` for each overdue batch and nothing else. **The amounts stay held** until the next payout run with an
+  open gate, which gives each back once. No timer or route runs it, and every execution needs its own approval:
+  `operations/payout-expiry.md`.
 * `exported` is the last state. There is no `paid`, `executed`, `settled` or `failed` state, table, column, route, job,
   switch or role in the payout schema, and no code path calls a bank or payment-provider API. A test asserts all of it.
 * The export is the **neutral CSV `export-1`**: no bank format is decided. It carries the batch id, the instruction id
@@ -152,7 +156,8 @@ reconciler findings and ledger rows. So the fence is on the sources.
     that inserts into, updates, deletes from or truncates a table those predicates read. It asserts that each of
     them writes only fenced tables, that no function switches triggers off, and that no runtime role may set
     `session_replication_role`. A writer added later without the shared lock therefore fails CI.
-* **Payout actions.** The six actions are walk prepare, close, approve, reject, manifest and export/re-delivery. Each
+* **Payout actions.** The seven actions are walk prepare, close, approve, reject, manifest, export/re-delivery
+  and, since 0142, the expiry on its own. Each
   calls `ledger_payout_lock()` as its first statement, which:
   * refuses unless the transaction is READ COMMITTED (a REPEATABLE READ snapshot predates the lock);
   * bounds `lock_timeout` to at most 5 s;

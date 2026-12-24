@@ -98,6 +98,7 @@
     "ledger_payout_export_batch(bigint)": ["hyperchat_app"],
     "ledger_payout_manifest_build(bigint)": ["hyperchat_app"],
     "ledger_payout_shadow_build(uuid,timestamp with time zone)": ["hyperchat_ledger"],
+    "ledger_payout_expire_batches()": ["hyperchat_ledger"],
     "ledger_payout_walk_candidates(timestamp with time zone)": ["hyperchat_ledger"],
     "ledger_payout_walk_prepare(timestamp with time zone)": ["hyperchat_ledger"],
     "ledger_post_donation(uuid)": ["hyperchat_ledger"],
