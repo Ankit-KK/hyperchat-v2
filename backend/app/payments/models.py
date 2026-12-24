@@ -17,6 +17,10 @@ class CheckoutRequest(BaseModel):
     voice_message_url: str | None = Field(default=None, max_length=1000)
     hypersound_url: str | None = Field(default=None, max_length=1000)
     media_url: str | None = Field(default=None, max_length=1000)
+    # the same three attachments by identifier (app.security.media_ids); the URLs stay until every page sends these
+    sound_id: str | None = Field(default=None, max_length=64)
+    voice_upload_id: str | None = Field(default=None, max_length=64)
+    media_upload_id: str | None = Field(default=None, max_length=64)
     # migration 0047: an AI sound effect or AI music inside the HyperSound option, with the donor's prompt
     ai_kind: Literal["sfx", "music"] | None = None
     ai_prompt: str | None = Field(default=None, max_length=5000)  # sanitised; at most 500 characters after that
