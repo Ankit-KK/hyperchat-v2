@@ -11,9 +11,10 @@ from psycopg.types.json import Jsonb
 from app.storage.memory import InMemoryObjectStore
 from app.storage.r2 import image_url
 from tests.agency.test_agency_applications_db import apply
-from tests.agency.test_agency_commission_rates_db import admin
+from tests.agency.test_agency_commission_rates_db import admin, admin_id
 from tests.agency.test_agency_portal_db import AGENCY, PASSWORD, owner, portal  # noqa: F401 (portal: the fixture)
 from tests.integration import DOMAIN, db, fixture_db, new_browser, requires_db, signed_in
+from tests.onboarding.conftest import set_enforcement
 from tests.onboarding.tiff import TIFF
 
 pytestmark = requires_db
@@ -285,6 +286,7 @@ def assert_logo(r, data: bytes) -> None:
     assert r.status_code == 200 and r.content == data, r.text[:200]
     assert r.headers["content-type"] == "image/webp" and r.headers["x-content-type-options"] == "nosniff"
     assert r.headers["cache-control"] == "private, no-store"
+    assert r.headers["cross-origin-resource-policy"] == "same-origin"
     assert not {"etag", "last-modified", "location"} & set(r.headers)
     assert "agency-assets" not in str(r.headers) and "r2.example.test" not in str(r.headers)
 
@@ -368,6 +370,38 @@ def test_logo_reads_are_limited_per_agency_and_per_administrator(pp):
     assert b.get(f"{URL}/logo", headers=AGENCY).status_code == 429
     assert b.get(URL, headers=AGENCY).status_code == 200  # the profile itself still answers
     assert a.get(f"{ADMIN_AG}/{agency_id}/logo").status_code == 200  # counted apart
+    with fixture_db() as conn:  # and now the administrator's own minute
+        for who, count in ((f"user:{admin_id('agp-reads-root')}", 60), (f"agency:{agency_id}", 0)):
+            used = conn.execute("UPDATE public.rate_limits SET request_count = %s, window_start = now() "
+                                "WHERE endpoint = 'media:agency-logo' AND ip_address = %s", (count, who))
+            assert used.rowcount == 1
+    assert a.get(f"{ADMIN_AG}/{agency_id}/logo").status_code == 429
+    assert a.get(f"{ADMIN_AG}/{agency_id}/profile").status_code == 200
+    assert b.get(f"{URL}/logo", headers=AGENCY).status_code == 200
+
+
+def test_a_suspended_agency_still_reads_its_logo(pp):
+    b, headers, agency_id = owner(pp, "agp-paused")
+    assert put_logo(b, headers, png()).status_code == 200
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.agencies SET status = 'suspended' WHERE id = %s", (agency_id,))
+    assert get(b)["organization"]["status"] == "suspended"
+    assert_logo(b.get(f"{URL}/logo", headers=AGENCY), stored_logo(pp.store, agency_id))
+
+
+def test_an_administrator_without_a_passkey_sign_in_reads_no_logo_once_enforcement_is_active(pp):
+    b, headers, agency_id = owner(pp, "agp-aal")
+    a, h = admin(pp, "agp-aal-root")
+    assert put_logo(b, headers, png()).status_code == 200
+    logo = f"{ADMIN_AG}/{agency_id}/logo"
+    assert a.get(logo).status_code == 200
+    set_enforcement("active")
+    try:
+        r = a.get(logo)
+        assert r.status_code == 403 and "mfa_required" in r.text
+        assert b.get(f"{URL}/logo", headers=AGENCY).status_code == 200  # the agency's own session needs none
+    finally:
+        set_enforcement("draft")
 
 
 def test_replacing_a_logo_deletes_the_old_objects_and_the_same_image_keeps_its_own(pp):

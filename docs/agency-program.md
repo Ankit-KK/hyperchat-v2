@@ -252,7 +252,11 @@ private to the owner and to administrators.
 - **Showing the logo:** the two `logo` reads answer the stored WebP itself (`image/webp`, `nosniff`, `private, no-store`, no `ETag`), because
   the portal's and the admin's security policy loads no picture from the storage address. The object's key comes from the
   agency's stored profile, never from the request, and must be under that agency's own prefix. At most 5 MB; 60 reads a
-  minute per agency and per administrator (429). A logo that cannot be read: 503.
+  minute per agency and per administrator (429). Each API process reads two logos from the storage at a time, for both
+  routes together; while both reads run, the next one is answered 503 at once, whichever agency it is for (try again
+  shortly). A logo that cannot be read: 503. Every answer of the two routes, refusals included, carries
+  `Cross-Origin-Resource-Policy: same-origin`: the logo is for the portal's and the admin's own pages, which read it with
+  a CORS request.
 - **Audit:** every change writes one `agency_profile_events` row (append-only for every role): the agency, the owner
   account and the **names** of the changed fields (`website`, `social_links`, `description`, `contact_name`,
   `contact_email`, `contact_phone`, `logo`), never a value. A request that changes nothing writes nothing.

@@ -1,7 +1,9 @@
 # Private media and signed URLs
 
 **All media buckets are private** (owner decision 2026-12-05): no r2.dev URL, no public custom domain, no Worker, no
-proxy. Every retrieval is a presigned S3 `GET` issued by the backend. No migration; uploads and storage are unchanged.
+proxy. Every retrieval by a browser or player is a presigned S3 `GET` issued by the backend, with **one approved
+exception** (owner decision 2026-12-23): the agency's logo, which the API answers itself. Any other exception needs the
+owner's approval. No migration; uploads and storage are unchanged.
 
 The database keeps the same URL as before, `<HYPERCHAT_R2_PUBLIC_BASE_URL>/<key>`. It is now an **identifier**: the
 setting is a fixed prefix and need not resolve. **Do not change it** on an environment that already has rows.
@@ -17,7 +19,7 @@ setting is a fixed prefix and need not resolve. **Do not change it** on an envir
 | One donation's media | `POST /api/v1/dashboard/streamers/{s}/donations/{id}/media` | same; that creator's paid donation | 120 s |
 | Telegram / Discord buttons | moderation messages | the creator's moderators, as before | 1 h |
 | Pictures: logos, backgrounds, sound thumbnails and images | inside the responses that list them (public ones need no registration) | same as the response | 24 h, the same URL reused for 12 h |
-| An agency's logo | `GET /api/v1/agency/profile/logo`, `GET /api/v1/admin/agencies/{id}/logo` | the agency's owner (own logo only), or an administrator | no URL: the API answers the image, `no-store` |
+| An agency's logo | `GET /api/v1/agency/profile/logo`, `GET /api/v1/admin/agencies/{id}/logo` | the agency's owner (own logo only), or an administrator | the approved exception, no URL: the API answers the image, `no-store` |
 | Silent file | `GET /obs/silence.mp3` (served by the API; generated, not from R2) | none: 4 KB of silence | never expires |
 
 Audio and donor media stay identifiers in lists; one request gets one item. Anonymous previews are limited per IP

@@ -36,6 +36,7 @@ from app.storage.r2 import AGENCY_LOGO_SECONDS, ObjectStore, StorageError, agenc
 PHONE = r"^[+(]?[0-9][0-9 ()-]{3,30}[0-9]$"
 LOGO_UPLOADS = ("upload:agency-logo", 10, 24 * 3600)  # per agency per day, refused attempts included
 LOGO_READS = ("media:agency-logo", 60, 60)  # per agency or administrator: each one reads the store
+LOGO_READ_SLOTS = 2  # logos one process reads from the store at a time, both routes together
 LOGO_PREFIX = "agency-assets/{agency}/logo/"
 LOGO_KEY = LOGO_PREFIX + "{sha}.webp"
 _REFUSALS = {
@@ -163,11 +164,26 @@ async def read_logo(request: Request, agency_id: str, reader: str) -> bytes | No
             raise StorageError("not_configured")
         if not key.startswith(LOGO_PREFIX.format(agency=agency_id)):
             raise ValueError("not this agency's logo")
-        return await store.get_agency_logo(key, max_bytes=SPECS["profile"].max_bytes)
+        return await _read_in_slot(request, store, key)
     except (StorageError, ValueError) as exc:  # the reason is secret-free and names no key
         security_event("agency_logo_unavailable", level=logging.WARNING, agency_id=agency_id, reason=str(exc))
         raise ApiError(503, "The logo cannot be shown right now. Please try again shortly.",
                        "logo_unavailable") from None
+
+
+async def _read_in_slot(request: Request, store: ObjectStore, key: str) -> bytes:
+    """One storage read in one of the process's LOGO_READ_SLOTS; 503 at once when none is free. The slot belongs to the
+    read, not to the request: a cancelled request leaves its thread running, so the slot is free when the read ends
+    (done, failed or cancelled at shutdown)."""
+    slots = getattr(request.app.state, "agency_logo_reads", None)
+    if slots is None:
+        slots = request.app.state.agency_logo_reads = asyncio.Semaphore(LOGO_READ_SLOTS)
+    if slots.locked():
+        raise ApiError(503, "Too many logos are being loaded. Please try again shortly.", "logo_busy")
+    await slots.acquire()  # one is free: this does not wait
+    read = asyncio.ensure_future(store.get_agency_logo(key, max_bytes=SPECS["profile"].max_bytes))
+    read.add_done_callback(lambda _: slots.release())
+    return await asyncio.shield(read)
 
 
 async def update_profile(request: Request, principal: AgencyPrincipal, patch: dict[str, Any]) -> list[str]:
