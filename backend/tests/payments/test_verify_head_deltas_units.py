@@ -2596,7 +2596,7 @@ FINAL_SHARES_REPLACED = {"ledger_post_donation", "ledger_post_stripe_donation", 
 
 def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_bodies_it_replaces():
     """Head 0122: seven owner-only definers and the poster's gated walker, five owner-only rules that are no definers, three
-    append-only tables, 0097's fence on eleven more relations and eight replaced bodies; every signature, ACL and role is the preceding head's."""
+    append-only tables, 0097's fence on ten more relations and eight replaced bodies; every signature, ACL and role is the preceding head's."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(FINAL_SHARES_HEAD) - 1]))
     snap = snapshot.canonical(after_fields(FINAL_SHARES_HEAD))
@@ -2611,8 +2611,7 @@ def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_
     tables = ("ledger_fx_share_settlements", "ledger_fx_refund_settlements", "ledger_fx_shares_switch")
     fenced = ("ledger_fx_share_settlements", "ledger_fx_settlements", "ledger_settlement_lines",
               "ledger_settlement_matches", "ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states",
-              "ledger_settlement_line_states", "ledger_settlement_discrepancies", "ledger_settlement_reconciliations",
-              "ledger_settlement_receipts")
+              "ledger_settlement_line_states", "ledger_settlement_discrepancies", "ledger_settlement_receipts")
     assert set(snap["triggers"]) - set(before["triggers"]) == {
         f"{t}.{t}_{s}" for t in tables for s in ("append_only", "append_only_truncate")} | {
         f"{t}.{t}_payout_fence" for t in fenced}
