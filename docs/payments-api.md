@@ -791,7 +791,8 @@ Shadow only: nothing here pays or settles (P-8).
     again. **A contradiction ends with verified evidence only (owner 2026-12-24):** a settlement that later fails, goes on
     hold or stops counting in any other way leaves the donation `unresolved` and the account held, until exactly one line
     is left, its bank receipt is verified, the provider calls the settlement that dropped out failed, and every bank receipt
-    that one ever had was corrected to a verified one of another settlement (an amount of zero does not count). No receipt can
+    that one ever had was corrected to a verified one of another settlement, with another bank reference (an amount of zero does
+    not count). A settlement that dropped out before the next one came is treated the same if it ever had a bank receipt. No receipt can
     be verified yet, so no such hold ends under 0122. The alert is written when the evidence is stored and needs no switch.
     It ends no other hold. It is calculated at each read. What is required before any payout is in
     `docs/payout-execution-gate.md`. Disputes, pending refunds, holds and reserves act as before.
