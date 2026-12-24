@@ -1,0 +1,11 @@
+name: Trial a
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  trial:
+    name: Name trial
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: test "$GITHUB_EVENT_NAME" = pull_request
