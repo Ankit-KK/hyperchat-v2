@@ -147,7 +147,7 @@ def test_every_table_of_the_calculation_notes_its_rows():
 def test_evidence_that_is_gone_does_not_end_a_hold_and_new_verified_evidence_does():
     sid, did, pid, *_ = _held()
     _without_guards(*(f"{t}: DELETE FROM public.{t}" for t in (
-        "ledger_settlement_matches", "ledger_settlement_line_states")),
+        "ledger_settlement_reconciliations", "ledger_settlement_matches", "ledger_settlement_line_states")),
         "ledger_settlement_lines: DELETE FROM public.ledger_settlement_lines")
     with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.ledger_fx_account_holds(%s)", (sid,)).fetchone() == (0,)

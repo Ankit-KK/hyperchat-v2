@@ -483,8 +483,9 @@ def test_t7_lock_discipline_is_static():
         f"pg_advisory_xact_lock({KEY}, 0)"]
     assert re.findall(r"pg_advisory\w*\([^)]*\)", bodies["payout_source_fence"]) == [
         f"pg_advisory_xact_lock_shared({KEY}, 0)"]
-    assert re.findall(r"pg_advisory\w*\([^)]*\)", bodies["ledger_fx_hold_reassess"])[0] == (
-        f"pg_advisory_xact_lock_shared({KEY}, 0)")  # before the ledger's own lock
+    assert re.findall(r"pg_advisory\w*\([^)]*\)", bodies["ledger_fx_hold_reassess"]) == [
+        f"pg_advisory_xact_lock_shared({KEY}, 0)",  # before the history's own lock
+        "pg_advisory_xact_lock(pg_catalog.hashtextextended('hyperchat.fx-hold-history', 0)"]
     assert set(actions) == set(ACTIONS)
     for name, body in actions.items():
         code = body.split("$function$")[1].split("BEGIN", 1)[1]  # the statements (DECLARE names row types only)
