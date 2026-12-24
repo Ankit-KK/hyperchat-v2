@@ -11,7 +11,7 @@ import { API_BASE_URL } from "../../../lib/api";
  */
 const api = createApiClient({ baseUrl: API_BASE_URL });
 const DONOR = { credentials: "omit" as const };
-/** The public lists may be cached for a minute; `fresh` skips every cache, after a refusal showed they are outdated. */
+/** The public lists may be cached for a minute; `fresh` skips the browser's, after a refusal showed they are outdated. */
 const cached = (fresh: boolean) => (fresh ? { ...DONOR, init: { cache: "no-store" as const } } : DONOR);
 const withToken = (token: string) => ({ ...DONOR, init: { headers: { "x-status-token": token } } });
 
@@ -124,7 +124,7 @@ export const donorApi = {
   viewerTerms: (fresh = false) => api.get("/api/v1/public/legal/viewer-terms", cached(fresh)),
   /** The platform's HyperSound library: the only sounds a donor can buy (a creator's own board audio is not sold). */
   hypersounds: (fresh = false) => api.get("/api/v1/public/hypersounds", cached(fresh)),
-  /** The creator's board, when it is on: `buyable` says which of its sounds this creator sells. */
+  /** The creator's board, when it is on: `buyable` says which of its sounds were offered when the list was made. */
   soundboard: (slug: string, fresh = false) =>
     api.get("/api/v1/public/streamers/{slug}/soundboard", { ...cached(fresh), params: { slug } }),
   /** A short-lived signed URL to hear a sound before buying it (the API allows only what checkout would sell). */

@@ -12,9 +12,9 @@ type Listed = { sound_id: string | null; display_name: string; thumb_url: string
 export type Sound = Listed & { sound_id: string };
 
 /**
- * The sounds a donor can buy, as the API decides them: with the creator's board on, what it marks `buyable`, in the
- * board's order and names (a creator's own sounds are not sold); else the library. Without a `sound_id` a sound cannot
- * be named at checkout, so it is not offered.
+ * The sounds to offer: with the creator's board on, what the API marks `buyable`, in the board's order and names (a
+ * creator's own sounds are not sold); else the library. Without a `sound_id` a sound cannot be named at checkout, so it
+ * is not offered. The list can be about two minutes old: checkout decides again (donate-panel.tsx handles its refusal).
  */
 export function buyableSounds(library: Listed[], board: (Listed & { buyable: boolean })[] | null): Sound[] {
   const listed = board ? board.filter((s) => s.buyable) : library;
@@ -31,7 +31,7 @@ export function SoundPicker({
   creator: Creator;
   value: string;
   onChange: (soundId: string) => void;
-  /** Skip every cache: the API refused a sound of the list shown before. */
+  /** Skip the browser's cache (the API keeps its own a little longer): it refused a sound of the list shown before. */
   fresh: boolean;
 }) {
   const [sounds, setSounds] = useState<Sound[] | null>(null);
