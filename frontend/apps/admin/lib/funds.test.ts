@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { outcomeOf } from "./admin";
-import { payoutText, paymentBody, verificationBody } from "./funds";
+import { payoutText, paymentBody, verificationApproval, verificationBody } from "./funds";
 
 describe("a payment record's body", () => {
   const input = { paid_on: "2026-12-09", method: "bank_transfer", reference: " UTR-1 ", note: " " };
@@ -78,5 +78,20 @@ describe("a switched-off payment record", () => {
     expect(outcomeOf(off)).toEqual({ kind: "refused", text: "Agency payment records are switched off" });
     const other = { ok: false, error: { kind: "http", status: 503, error: "down", code: null } } as const;
     expect(outcomeOf(other).kind).toBe("unsure");
+  });
+});
+
+describe("what the passkey of a verification covers", () => {
+  it("hashes the evidence as the API does (same constant in backend test_payee_approval_binding_units.py)", async () => {
+    const built = verificationBody({
+      action: "verify",
+      fields: {},
+      evidence: 'Zertifikat "ä" \\ 日本 😀',
+      reason: "",
+    });
+    if (!built.ok) throw new Error(built.text);
+    expect((await verificationApproval(built.body, null)).evidence_sha256).toBe(
+      "a3fcb9a3b1348b09f7437ab46a7bf04258b22330eb6680d7a1a9a6ea228c899a",
+    );
   });
 });

@@ -2690,3 +2690,97 @@ def test_the_session_check_of_the_reads_stays_volatile_and_a_definer(column, val
     (row,) = [r for r in cat["functions"] if r["name"] == "admin_session_present"]
     row[column] = value
     assert found(cat, FINAL_SHARES_HEAD) == [problem]
+
+
+PAYEE_BINDING_HEAD = "9024"  # the payee verification's passkey covers what is recorded
+FIXTURE_PAYEE_BINDING = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PAYEE_BINDING_HEAD}.json"))
+                                   .read_text(encoding="utf-8"))
+
+
+def test_the_payee_binding_head_moves_no_payment_expectation():
+    """Head 9024 (one agency function's body): no PAY-15 payment object; its expectations are the preceding head's
+    exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(PAYEE_BINDING_HEAD))
+    assert list(FIXTURE_PAYEE_BINDING["heads"]) == [PAYEE_BINDING_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_PAYEE_BINDING["heads"][PAYEE_BINDING_HEAD]
+    assert snap == FIXTURE_PAYEE_BINDING["snapshots"][FIXTURE_PAYEE_BINDING["heads"][PAYEE_BINDING_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, PAYEE_BINDING_HEAD) == FIXTURE_PAYEE_BINDING["behaviours"][
+        FIXTURE_PAYEE_BINDING["behaviour_heads"][PAYEE_BINDING_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(PAYEE_BINDING_HEAD) - 1]))
+    assert found(at(PAYEE_BINDING_HEAD), PAYEE_BINDING_HEAD) == []
+
+
+RECORDS_HEAD = "9025"  # audit records only as the API's own transaction made them
+FIXTURE_RECORDS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{RECORDS_HEAD}.json"))
+                             .read_text(encoding="utf-8"))
+
+
+def test_the_audit_record_rights_head_adds_only_the_session_check():
+    """Head 9025: administrators' records and accounts, none a PAY-15 payment object. Its expectations are the preceding
+    head's and admin_session_hold, which nobody may run; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(RECORDS_HEAD))
+    assert list(FIXTURE_RECORDS["heads"]) == [RECORDS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_RECORDS["heads"][RECORDS_HEAD]
+    assert snap == FIXTURE_RECORDS["snapshots"][FIXTURE_RECORDS["heads"][RECORDS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, RECORDS_HEAD) == FIXTURE_RECORDS["behaviours"][
+        FIXTURE_RECORDS["behaviour_heads"][RECORDS_HEAD]]
+    before = snapshot.canonical(after_fields(heads[heads.index(RECORDS_HEAD) - 1]))
+    hold = "admin_session_hold"
+    assert {k for k in snap if snap[k] != before[k]} == {"functions", "pins", "definers", "fn_acls"}
+    assert set(snap["definers"]) - set(before["definers"]) == {hold} and snap["fn_acls"][hold] == []
+    for part in ("functions", "pins", "fn_acls"):
+        assert {n: v for n, v in snap[part].items() if n != hold} == before[part]
+    assert found(at(RECORDS_HEAD), RECORDS_HEAD) == []
+
+
+@pytest.mark.parametrize("change", [{"src": "0" * 32}, {"prosecdef": False}])
+def test_a_weaker_session_check_is_reported(change):
+    """Any other text of admin_session_hold, at its own head and at the newest."""
+    for head in (RECORDS_HEAD, verify.EXPECTED_HEADS[-1]):
+        cat = at(head)
+        (row,) = [f for f in cat["functions"] if f["name"] == "admin_session_hold"]
+        row.update(change)
+        assert found(cat, head) == ["body_drift" if "src" in change else "security"]
+
+
+DECISIONS_HEAD = "9026"  # a passkey for rejections and administrators' renames
+FIXTURE_DECISIONS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{DECISIONS_HEAD}.json"))
+                               .read_text(encoding="utf-8"))
+
+
+def test_the_decision_passkeys_head_moves_no_payment_expectation():
+    """Head 9026: applications and creators' names, none a PAY-15 payment object; its expectations are the preceding
+    head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(DECISIONS_HEAD))
+    assert list(FIXTURE_DECISIONS["heads"]) == [DECISIONS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_DECISIONS["heads"][DECISIONS_HEAD]
+    assert snap == FIXTURE_DECISIONS["snapshots"][FIXTURE_DECISIONS["heads"][DECISIONS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, DECISIONS_HEAD) == FIXTURE_DECISIONS["behaviours"][
+        FIXTURE_DECISIONS["behaviour_heads"][DECISIONS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(DECISIONS_HEAD) - 1]))
+    assert found(at(DECISIONS_HEAD), DECISIONS_HEAD) == []
+
+
+SESSIONS_HEAD = "9027"  # an administrator's name only while they are signed in
+FIXTURE_SESSIONS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SESSIONS_HEAD}.json"))
+                              .read_text(encoding="utf-8"))
+
+
+def test_the_administrator_sessions_head_re_pins_two_bodies_and_nothing_else():
+    """Head 9027: 24 bodies ask for a signed-in administrator, two of them pinned here; every other expectation is
+    the preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(SESSIONS_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(SESSIONS_HEAD))
+    assert list(FIXTURE_SESSIONS["heads"]) == [SESSIONS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_SESSIONS["heads"][SESSIONS_HEAD]
+    assert snap == FIXTURE_SESSIONS["snapshots"][FIXTURE_SESSIONS["heads"][SESSIONS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, SESSIONS_HEAD) == FIXTURE_SESSIONS["behaviours"][
+        FIXTURE_SESSIONS["behaviour_heads"][SESSIONS_HEAD]]
+    assert {k for k in snap if snap[k] != before[k]} == {"pins"} and set(snap["pins"]) == set(before["pins"])
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"][n]} == {
+        "ledger_creator_rate_set", "ledger_admin_creator_rates"}
+    assert found(at(SESSIONS_HEAD), SESSIONS_HEAD) == []

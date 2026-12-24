@@ -2936,6 +2936,34 @@ HEAD_DELTAS = {
         runtime_rights={"ledger_fx_share_settlements": frozenset(), "ledger_fx_refund_settlements": frozenset(),
                         "ledger_fx_shares_switch": frozenset()},
     ),
+    "9024": no_payment_delta("the passkey for an agency's payee verification covers exactly the row recorded and is "
+                             "needed in every enforcement state: only the body of 0104's "
+                             "agency_verification_record changes. No PAY-15 payment object, role or grant changes"),
+    "9025": _delta(
+        "audit records only as the API's own transaction made them: narrower writes for "
+        "hyperchat_app, hyperchat_auth and hyperchat_worker on application_events, creator_status_events, "
+        "streamer_name_changes, streamers (DELETE) and users (id), their guards, stepup_actor_records.xact, and four "
+        "administrator columns without a foreign key. admin_session_hold, which no runtime role may run, is pinned: "
+        "every check of a signed-in administrator before a write goes through it. No PAY-15 payment object, role or "
+        "grant on one changes.",
+        functions={"admin_session_hold": _fn("p_actor uuid", "boolean", "plpgsql", _SPT_ONLY)},
+        pins={"admin_session_hold": "178a5c01b764ac49aa8ae9677286c0ed"},  # md5(prosrc) of the rendered body
+        definers=frozenset({"admin_session_hold"}),
+        fn_acls={"admin_session_hold": frozenset()},
+    ),
+    "9026": no_payment_delta("a passkey for rejecting a creator's or an agency's application and for an administrator's "
+                             "rename, a creator's name only with its record, and which records a passkey "
+                             "proves. No PAY-15 payment object, role or grant on one changes"),
+    "9027": _delta(
+        "every function that takes an administrator's name asks for one who is signed in (0137, owner 2026-12-23): 24 "
+        "bodies change by that question, asked again before a write (admin_session_hold, 9025), and by their refusal of a "
+        "stricter isolation level (same signatures, definers and ACLs), two of them pinned here: "
+        "ledger_creator_rate_set and ledger_admin_creator_rates (0102's). 0122 has the check of the ledger's entry list, "
+        "summary and settlement preview. A trigger asks the same of an invitation (user_invites is not in TRIGGER_RELS). "
+        "No table, table grant, role, rate row, ledger entry or rule changes.",
+        pins={"ledger_creator_rate_set": "9967ba7b80cfb48426d1884ea9ee2a49",  # re-pinned; md5(prosrc) of the rendered bodies
+              "ledger_admin_creator_rates": "418742c24baf988c54c3525c8fe7eea3"},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

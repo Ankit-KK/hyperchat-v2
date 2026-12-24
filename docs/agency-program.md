@@ -46,8 +46,9 @@ Admin review (admin session and CSRF, admin tier):
 
 The database owns the rules: hyperchat_app may insert only an application's own columns and read; the review
 columns, the agency and the append-only review events are written only by the SECURITY DEFINER functions
-`agency_application_approve` and `agency_application_reject` (EXECUTE hyperchat_app only). Both check for an active
-admin and lock the application, so concurrent decisions serialise; approval claims the step-up grant at its own write.
+`agency_application_approve` and `agency_application_reject` (EXECUTE hyperchat_app only). Both, like every other
+function here that takes an administrator's name, check for an administrator who is signed in (migration 0137,
+`docs/admin-audit-log.md`) and lock the application, so concurrent decisions serialise; approval claims the step-up grant at its own write.
 
 ## Agency accounts and the portal (G02)
 
@@ -209,7 +210,8 @@ verification and affiliation activation" below): an affiliation becomes `active`
 `agency_affiliation_activate`, which follows 0082's requirement exactly. In one transaction, as the schema owner, it
 calls `kyc_identity_match_cases_open(<creator owner's user id>)` (the 0082 advisory lock, held to commit), reads
 `agency_identity_verdict(signup)`, and activates only on `none`. On any other answer it refuses, writes nothing else and
-**commits**, so the opened cases stay for the owner's review. 0082 ships disabled (`unavailable`), so nothing activates
+**commits**, so the opened cases stay for the owner's review. If the administrator's session ends during the identity
+check, it raises instead: nothing is written, and the route answers 403 (0137). 0082 ships disabled (`unavailable`), so nothing activates
 today, and no agency ever sees the verdict or a case.
 
 Admin: `GET /api/v1/admin/agency-affiliations?state=needs_admin_review|pending_identity|refused|all`, `GET .../{id}`
@@ -539,7 +541,15 @@ code (IFSC / SWIFT) and a bank-portal beneficiary reference. Any other field (a 
 the call.
 
 `POST /api/v1/admin/agencies/{id}/verification` `{action: verify|revoke, fields, evidence, reason}` (201; step-up
-`agency.verification.record` on `agency:{id}` with `{action}`). `verify` needs an agency that is active or
+`agency.verification.record` on `agency:{id}`, **required in `draft` too**, migration 9024). The approval of a
+`verify` covers exactly what is stored: the action, the agency's country, the ten payee fields, the reason, and
+`evidence_sha256` (the SHA-256 of the evidence's canonical JSON; the evidence itself is not in the signed text, which
+`stepup_challenges` keeps). The database reads these back from the row it stored, so any other value, agency or
+administrator is refused and nothing stays written. The function refuses to run at any isolation level but the default
+(READ COMMITTED), where what it reads after its locks is current. A `revoke` is approved in the same way for `{action, reason, evidence_sha256, verification_id}`:
+the last one is the verification it ends, so an approval never carries over to one recorded since. Field values, the reason and
+the evidence take no control characters; evidence keys are `[a-z0-9_]` and its numbers whole.
+`verify` needs an agency that is active or
 `restricted` (0080: closed not for cause, so it may still invoice what it earned, OD-P5; suspended and closed for cause
 are refused) whose country is enabled (0103), every field the country row requires (`required_fields`: `{field: true}` or `{field: [allowed]}`) and
 non-empty evidence. `revoke` needs a current verification and a reason; approval (and payment) stop at once.

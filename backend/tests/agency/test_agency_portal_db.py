@@ -21,7 +21,7 @@ from tests.integration import (
     db,
     fixture_db,
     make_streamer,
-    make_user,
+    make_admin,
     new_browser,
     requires_db,
     signed_in,
@@ -336,7 +336,8 @@ def test_cr11_only_the_agency_functions_touch_agency_identities(portal):
     assert touching - {"agency_invitation_create", "agency_invitation_revoke", "agency_close",
                        "agency_session_agency_open", "agency_invoice_submit", "agency_profile_update",
                        "agency_profile_logo_set", "agency_termination_request_create_agency",
-                       "agency_termination_request_withdraw"} == {  # 0120: the same account check, then the request
+                       "agency_termination_request_withdraw",  # 0120: the same account check, then the request
+                       "stepup_grant_proves"} == {  # 9025: compares table names it is given, reads no table
         "agency_owner_invite_issue", "agency_owner_invite_accept", "agency_owner_invite_withdraw",
         "agency_password_reset_issue", "agency_password_reset_redeem",
         "agency_for_cause_holds_guard"}  # 0080: an agency-wide hold on a closed agency revokes its own sessions
@@ -391,7 +392,7 @@ def test_only_the_issuing_admin_withdraws_an_open_owner_invite(portal):
     the link may withdraw it; anyone else (a non-admin id, another admin, a random id) changes nothing."""
     agency_id, headers = approved_agency(portal, "ag-withdraw")
     invite(portal, agency_id, headers)
-    make_user("ag-withdraw-other" + DOMAIN, role="admin")
+    make_admin("ag-withdraw-other" + DOMAIN)
     with fixture_db() as conn:
         boss, other = (conn.execute("SELECT id::text FROM public.users WHERE email = %s", (e + DOMAIN,)).fetchone()[0]
                        for e in ("ag-withdraw-boss", "ag-withdraw-other"))

@@ -117,7 +117,7 @@ def test_only_the_authentication_role_changes_a_creators_owner(victim):
             for value in (victim["other"], None):
                 with pytest.raises(REFUSED, match="owner is changed only by the authentication role"):
                     conn.execute(change, (value, victim["creator"]))
-            conn.execute("UPDATE public.streamers SET streamer_name = 'Renamed', user_id = user_id WHERE id = %s",
+            conn.execute("UPDATE public.streamers SET brand_color = '#112233', user_id = user_id WHERE id = %s",
                          (victim["creator"],))  # an ordinary edit that names the column without changing it
     for role in ("hyperchat_readonly", *OTHERS):
         with db(role) as conn:

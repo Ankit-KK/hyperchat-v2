@@ -8,7 +8,7 @@ import psycopg
 import pytest
 
 from tests.agency.test_agency_portal_db import AGENCY, owner, portal  # noqa: F401 (portal: the fixture)
-from tests.integration import DOMAIN, ORIGIN, db, fixture_db, make_user, new_browser, requires_db, signed_in
+from tests.integration import DOMAIN, ORIGIN, db, fixture_db, make_admin, make_user, new_browser, requires_db, signed_in
 
 pytestmark = requires_db
 INV = "/api/v1/agency/invitations"
@@ -172,7 +172,7 @@ def test_resolving_is_admin_only_and_enforced_step_up_guards_a_clearance(portal)
     _, aff = redeem(token, sid)
     assert b.get(AFF, headers=AGENCY).status_code == 401  # the agency session is no admin
     assert b.post(f"{AFF}/{aff}/resolve", json={"decision": "clear", "note": "x"}, headers=headers).status_code == 401
-    make_user("agi-guard-root" + DOMAIN, role="admin")
+    make_admin("agi-guard-root" + DOMAIN)
     with fixture_db() as conn:
         admin_id = conn.execute("SELECT id::text FROM public.users WHERE email = %s",
                                 ("agi-guard-root" + DOMAIN,)).fetchone()[0]

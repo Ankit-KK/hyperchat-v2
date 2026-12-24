@@ -873,6 +873,21 @@
             "title": "Has Note",
             "type": "boolean"
           },
+          "proof": {
+            "anyOf": [
+              {
+                "enum": [
+                  "passkey",
+                  "session"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proof"
+          },
           "subject_id": {
             "anyOf": [
               {
@@ -911,7 +926,8 @@
           "subject_id",
           "from_status",
           "to_status",
-          "has_note"
+          "has_note",
+          "proof"
         ],
         "title": "AuditEvent",
         "type": "object"
@@ -6649,7 +6665,7 @@
         ]
       },
       "post": {
-        "description": "verify | revoke (step-up agency.verification.record on agency:{id} with {action}). The newest event decides:\na revocation immediately blocks invoice approval and payment.",
+        "description": "verify | revoke (step-up agency.verification.record on agency:{id}, required even while enforcement is draft).\nA verification is approved for exactly its payee fields, country, reason and evidence (9024), a revocation for its\nreason, evidence and the verification it ends. The newest event decides: a revocation immediately blocks invoice approval and payment.",
         "operationId": "record_agency_verification_api_v1_admin_agencies__agency_id__verification_post",
         "parameters": [
           {
@@ -7254,6 +7270,7 @@
     },
     "/api/v1/admin/agency-applications/{application_id}/reject": {
       "post": {
+        "description": "Needs a passkey approval of exactly this reason, in draft too: without one the answer is 403 step_up_required\nwith what to approve.",
         "operationId": "reject_agency_application_api_v1_admin_agency_applications__application_id__reject_post",
         "parameters": [
           {
@@ -8283,6 +8300,7 @@
     },
     "/api/v1/admin/applications/{signup_id}/reject": {
       "post": {
+        "description": "Needs a passkey approval of exactly this reason, in draft too: without one the answer is 403 step_up_required\nwith what to approve.",
         "operationId": "reject_application_api_v1_admin_applications__signup_id__reject_post",
         "parameters": [
           {
@@ -14422,6 +14440,7 @@
     },
     "/api/v1/dashboard/streamers/{streamer}/name": {
       "put": {
+        "description": "The owner renames without a passkey. An administrator needs an approval of exactly the old and the new name, in\ndraft too: without one the answer is 403 step_up_required with what to approve.",
         "operationId": "change_display_name_api_v1_dashboard_streamers__streamer__name_put",
         "parameters": [
           {

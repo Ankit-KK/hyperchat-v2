@@ -18,11 +18,12 @@ from tests.integration import (
     CaptureSender,
     db,
     fixture_db,
-    make_user,
+    make_admin,
     new_browser,
     requires_db,
     signed_in,
 )
+from tests.stepup.test_stepup_db import with_passkey
 
 pytestmark = requires_db
 FORM = "/api/v1/public/agency-applications"
@@ -132,7 +133,7 @@ def test_rejection_keeps_history_and_the_applicant_may_apply_again(agency_app):
     headers = admin(agency_app)
     aid = apply(agency_app, "agency-no")
     assert agency_app.post(f"{AP}/{aid}/reject", json={"reason": "  "}, headers=headers).status_code == 400
-    r = agency_app.post(f"{AP}/{aid}/reject", json={"reason": "Not enough detail"}, headers=headers)
+    r = with_passkey(agency_app, "POST", f"{AP}/{aid}/reject", json={"reason": "Not enough detail"}, headers=headers)
     assert r.status_code == 200 and r.json()["application"]["review_status"] == "rejected"
     assert agency_app.post(f"{AP}/{aid}/approve", headers=headers).status_code == 409
     second = apply(agency_app, "agency-no")
@@ -164,7 +165,7 @@ def test_the_applicant_gets_a_receipt_and_the_decision(agency_app, mail):
     aid = apply(agency_app, "agency-mail")
     _told(mail, "submitted")
     headers = admin(agency_app)
-    r = agency_app.post(f"{AP}/{aid}/reject", json={"reason": "Internal: looks fake"}, headers=headers)
+    r = with_passkey(agency_app, "POST", f"{AP}/{aid}/reject", json={"reason": "Internal: looks fake"}, headers=headers)
     assert r.status_code == 200
     _told(mail, "submitted", "rejected")
     second = apply(agency_app, "agency-mail")
@@ -264,7 +265,7 @@ def test_no_runtime_role_writes_the_review_or_an_agency(agency_app):
 def test_enforced_step_up_refuses_an_approval_without_its_grant(agency_app):
     from tests.onboarding.conftest import set_enforcement
     aid = apply(agency_app, "agency-stepup")
-    make_user("agency-stepup-boss" + DOMAIN, role="admin")
+    make_admin("agency-stepup-boss" + DOMAIN)
     with fixture_db() as conn:
         admin_id = conn.execute("SELECT id::text FROM public.users WHERE email = %s",
                                 ("agency-stepup-boss" + DOMAIN,)).fetchone()[0]
@@ -279,7 +280,7 @@ def test_enforced_step_up_refuses_an_approval_without_its_grant(agency_app):
 
 def test_concurrent_approvals_create_exactly_one_agency(agency_app):
     aid = apply(agency_app, "agency-race")
-    make_user("agency-race-boss" + DOMAIN, role="admin")
+    make_admin("agency-race-boss" + DOMAIN)
     with fixture_db() as conn:
         admin_id = conn.execute("SELECT id::text FROM public.users WHERE email = %s",
                                 ("agency-race-boss" + DOMAIN,)).fetchone()[0]

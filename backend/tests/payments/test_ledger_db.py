@@ -18,7 +18,7 @@ import pytest
 
 from app.ledger import check
 from app.payments.figures import REVERSAL_JOIN, REVERSED_INR
-from tests.integration import (DOMAIN, db, fixture_db, make_donation, make_user, moderate, requires_db,
+from tests.integration import (DOMAIN, db, fixture_db, live_session, make_donation, make_user, moderate, requires_db,
                                set_accounting, target)
 from tests.onboarding.conftest import set_enforcement
 from tests.payments.test_accounting_db import _apply, _creator, _evidence, _paid, _ref, _settle
@@ -132,7 +132,10 @@ SET_RATE = "SELECT o_result, o_rate_id FROM public.ledger_creator_rate_set(%s, %
 
 
 def _admin(active: bool = True, role: str = "admin") -> str:
-    return make_user(f"ledger-{role}-{secrets.token_hex(4)}{DOMAIN}", role=role, is_active=active)
+    """Signed in, so each refusal is for the account itself."""
+    user_id = make_user(f"ledger-{role}-{secrets.token_hex(4)}{DOMAIN}", role=role, is_active=active)
+    live_session(user_id)
+    return user_id
 
 
 def fee_params(fee_bp, at, reason: str) -> dict:

@@ -297,8 +297,11 @@ async def approve_application(signup_id: str, body: ApplicationApprove, request:
 
 @router.post("/applications/{signup_id}/reject")
 async def reject_application(signup_id: str, body: ApplicationReject, request: Request,
-                             current: CurrentUser = Depends(require_admin)) -> dict:
-    return await application_service(request).reject(current.user, signup_id, body.reason, client_ip(request))
+                             current: CurrentUser = Depends(require_admin),
+                             stepup: StepUp = Depends(step_up("application.reject"))) -> dict:
+    """Needs a passkey approval of exactly this reason, in draft too: without one the answer is 403 step_up_required
+    with what to approve."""
+    return await application_service(request).reject(current.user, signup_id, body.reason, client_ip(request), stepup)
 
 
 @router.post("/applications/{signup_id}/reopen")

@@ -13,6 +13,7 @@ from app.security.crypto import sha256_hex
 from tests.integration import (
     DOMAIN,
     ORIGIN,
+    acting_admin,
     db,
     fixture_db,
     make_donation,
@@ -207,9 +208,9 @@ def test_runtime_roles_cannot_touch_the_kyc_columns_or_the_audit(app):
                 conn.execute(sql, args)
         assert conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('authtest-life-k4', "
                             "'K') RETURNING status, kyc_track").fetchone() == ("pending", "standard")
-        conn.execute("INSERT INTO public.creator_status_events (streamer_id, action, from_status, to_status) "
-                     "VALUES (%s, 'suspend', 'active', 'suspended')", (sid,))
-        for sql in ("UPDATE public.creator_status_events SET reason = 'x' WHERE streamer_id = %s",
+        for sql in ("INSERT INTO public.creator_status_events (streamer_id, action, from_status, to_status) "  # 9025
+                    "VALUES (%s, 'suspend', 'active', 'suspended')",
+                    "UPDATE public.creator_status_events SET reason = 'x' WHERE streamer_id = %s",
                     "DELETE FROM public.creator_status_events WHERE streamer_id = %s"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(sql, (sid,))
@@ -222,7 +223,7 @@ def test_runtime_roles_cannot_touch_the_kyc_columns_or_the_audit(app):
 def test_a_donation_insert_waits_for_a_concurrent_suspension_and_is_then_refused(app):
     sid = make_streamer("authtest-life-c", user_id=make_user("life-c" + DOMAIN))
     outcome: list = []
-    boss = make_user("life-c-boss" + DOMAIN, role="admin")
+    boss = acting_admin().user.id
     with db("hyperchat_lifecycle") as admin_conn:  # the admin API's transition connection
         admin_conn.autocommit = False
         admin_conn.execute("SELECT public.kyc_change_creator_status(%s, 'suspend', 'active', %s, 'race', NULL)",

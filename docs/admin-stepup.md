@@ -126,6 +126,8 @@ answer carries the exact `{action, target, params}` to approve.
 | `POST /api/v1/admin/agencies/{id}/classification` | `agency.classify` | `agency:{id}` | `{classification}` as sent: `real` or `test`. Required in `draft` too (migration 0108) |
 | `POST /api/v1/admin/creators/classification` | `creator.classify` | `creators:{sha256}`: the creator ids, sorted and joined by `,`, so another list needs another approval | `{classification, creators}`: `real` or `test`, and how many creators (1 to 100). Required in `draft` too (migration 0110) |
 | `POST /api/v1/admin/agencies/{id}/held-commission/release` | `agency.commission.release` | `agency:{id}` | `{count, currency, digest, net_minor, reason}` (migration 0113): `digest` is the SHA-256 of the lines `donation id:net amount`, sorted by id and joined by newlines. Always needs a grant, also while enforcement is draft |
+| `POST /api/v1/admin/agencies/{id}/verification`, `verify` | `agency.verification.record` | `agency:{id}` | `{action, country_code, legal_name, organization_type, registration_id, tax_id_type, tax_id, registered_address, payout_method, account_last4, bank_code, beneficiary_ref, reason, evidence_sha256}` as stored, `null` where absent; `evidence_sha256` is the SHA-256 of the evidence's canonical JSON. Required in `draft` too (migration 9024) |
+| `POST /api/v1/admin/agencies/{id}/verification`, `revoke` | `agency.verification.record` | `agency:{id}` | `{action, reason, evidence_sha256}` as stored, and `verification_id`: the verification it ends. Required in `draft` too (migration 9024) |
 | `POST /api/v1/admin/agency-termination-requests/{id}/approve` | `agency.affiliation.terminate` | `agency-affiliation:{id}` | `{cause}`: `agency_request` or `creator_request`, whichever side the request came from (the one passkey of 0070's termination, called in the same transaction by `agency_termination_request_decide`, migration 0120) |
 | `POST /api/v1/admin/agency-termination-requests/{id}/refuse` | `agency.termination_request.refuse` | `agency-termination-request:{id}` | `{}` (migration 0120 adds the action and anchors `agency_termination_request_decide`) |
 | `POST /api/v1/admin/kyc/identity-matches/{id}/resolve` | `kyc.identity_match.resolve` | `identity-match-case:{id}` | `{decision}`. Required in `draft` too (migration 0082) |
@@ -146,10 +148,21 @@ answer carries the exact `{action, target, params}` to approve.
 | `POST /api/v1/admin/partner-keys` | `partner_key.create` | `partner_key` | `{partner_slug}` |
 | `PUT /api/v1/admin/creators/{id}/soundboard` | `creator.soundboard` | `creator:{id}` | `{enabled}` (SEC-A) |
 | `POST /api/v1/admin/applications/{id}/reopen` | `application.reopen` | `application:{id}` | `{}` (the note only annotates; SEC-A) |
+| `POST /api/v1/admin/applications/{id}/reject` | `application.reject` | `application:{id}` | `{email, reason, reviewed_at_us}`: the applicant's address in lower case, the reason as stored (runs of spaces as one), and when the application was last decided, in microseconds since 1970, or null. Required in `draft` too (migration 0136, `9026` until its turn) |
+| `POST /api/v1/admin/agency-applications/{id}/reject` | `agency.application.reject` | `agency-application:{id}` | `{email, organization_name, reason}`. Required in `draft` too (0136) |
+| `PUT /api/v1/dashboard/streamers/{slug}/name`, an administrator only | `creator.rename` | `creator:{id}` | `{name, old_name}`: the new and the present name. Required in `draft` too (0136). The creator's owner needs no passkey |
 
 - **SEC-A actions:** `creator.soundboard` and `application.reopen` (migration 0037: added to the action CHECK, and
   anchored on `streamers.soundboard_enabled` and on `user_signups.review_status` rejected → submitted). Without
   0037 the verifier cannot issue a challenge for them and `active` refuses both routes.
+- **Rejections and administrators' renames (0136):** the database reads the parameters from the row it writes, so the
+  approval fits only that application or creator in the state the administrator saw. `reviewed_at_us` and `old_name` are
+  that state: after a reopening or another rename an older approval is refused. An agency application is decided once.
+  The stored reason never changes after the approval, and no application can be created already rejected.
+  A creator's name changes only together with its record (checked at commit). The creator's owner renames without a passkey.
+- **Manual invitations and notes need no passkey (owner, 2026-12-22).** An invitation that gives authority (an administrator, or an account linked to a creator) is `admin.invite`. The
+  one without a passkey (`onboarding_issue_invite`) goes only to the address of an application that a passkey approved,
+  for the creator that approval made, and only while that creator has no owner.
 - **Unbound actions:** `mfa.credential.revoke` (passkeys are revoked by the operator only) and `creator.fee_rate.set`
   (0067; no admin route yet).
 - **Not step-up actions (aal2 only once enforcement is active):**
@@ -339,7 +352,8 @@ end to end with real `active` enforcement and deliberately un-normalized input.
 **Still possible for a compromised API process** (unchanged by S3): waiting for a genuine ceremony and then
 performing exactly what it approved (the administrator saw and signed that action); everything in "What each
 compromised identity can and cannot do" above; ordinary-user account takeover (stage 3); and, as before,
-`kyc_change_creator_status`'s `p_actor` is recorded as given (the grant, not `p_actor`, is the authority).
+`kyc_change_creator_status`'s `p_actor` is recorded as given (the grant, not `p_actor`, is the authority). Since migration
+0135 (`9025` until its turn) it must be an administrator who is signed in.
 
 ### Limits
 - A compromised API **process** (not just a database role) sees invitation tokens when it issues them and could
@@ -378,7 +392,10 @@ A grant proves who approved; a record names who did it. `stepup_actor_guard` tie
 a grant, a guarded column (`reviewed_by`, `invited_by`, `actor_user_id`, ...) takes only the grant's administrator,
 whoever writes it. `stepup_actor_records` (append-only, readable by `hyperchat_readonly`) keeps one row per recorded
 name: `grant_id` set = proven by a passkey, NULL = not proven (no passkey needed, or step-up in draft), no row =
-recorded before the migration. Every column and function, with the reason for each one without a guard, is listed in
+recorded before the migration. Migration 0135 (`9025` until its turn) adds three rules. The order no longer matters: a
+grant is refused when another name was recorded before it in the same transaction. Two administrators' grants never go
+into one transaction. And `grant_id` is set only on a row that the grant's own action writes about its own target
+(details: `docs/admin-audit-log.md`). Every column and function, with the reason for each one without a guard, is listed in
 `backend/tests/stepup/test_actor_guard_db.py`; a new one fails there until it is classified.
 
 ## Post-S3 closure: admin assurance everywhere, admin session limits, audited rollback (migration 0028)

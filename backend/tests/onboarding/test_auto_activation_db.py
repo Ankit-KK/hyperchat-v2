@@ -11,7 +11,7 @@ import pytest
 from app.cli import connection_factory
 from app.core.config import Settings
 from app.onboarding.auto_activate import AutoActivator
-from tests.integration import DOMAIN, db, fixture_db, make_user, requires_db, update_streamer
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_user, requires_db, update_streamer
 from tests.kyc.test_enforcement_db import verify
 from tests.onboarding.conftest import set_enforcement
 from tests.onboarding.test_checklist_db import ADMIN, accept, boss, entry_of, hold, kyc, rows  # noqa: F401 (fixtures)
@@ -248,7 +248,7 @@ def test_with_step_up_active_only_the_automatic_transition_skips_the_passkey(app
     """The exception is bound to onboarding_auto_activate's success row in the same transaction, not to the role or
     a setting: the admin function on the same lifecycle role, for the same eligible creator, still needs its grant."""
     manual, _, _ = eligible(app, repo, approved, "aa-manual")  # built in draft: its approval and invite need grants
-    admin = make_user("aa-admin" + DOMAIN, role="admin")
+    admin = acting_admin().user.id
     switch(True)
     set_enforcement("active")
     with db("hyperchat_lifecycle") as conn:
@@ -268,7 +268,7 @@ def test_an_automatic_and_a_manual_activation_each_store_one_email(app, repo, ap
     """Both write the creator_status_events row the email collector reads (0112; sending: test_email_delivery_db)."""
     automatic, _, _ = eligible(app, repo, approved, "aa-mail")
     manual, _, _ = eligible(app, repo, approved, "aa-mail-manual")
-    admin = make_user("aa-mail-admin" + DOMAIN, role="admin")
+    admin = acting_admin().user.id
     with db("hyperchat_lifecycle") as conn:
         assert conn.execute("SELECT public.kyc_change_creator_status(%s, 'activate', 'pending', %s, NULL, 'primary')",
                             (manual, admin)).fetchone()[0] == "ok"

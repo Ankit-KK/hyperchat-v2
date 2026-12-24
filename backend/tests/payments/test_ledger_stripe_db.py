@@ -19,7 +19,7 @@ import pytest
 from tests.agency.test_agency_commission_accrual_db import accrual, accrue, seed_rate
 from tests.agency.test_agency_commission_rates_db import affiliation, creator_fee
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
-from tests.integration import DOMAIN, db, fixture_db, make_donation, make_user, requires_db
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_donation, make_user, requires_db
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import LEDGER, ROLES, _check, _entries, _paid_in, _post, _sums, as_role
 from tests.payments.test_stripe_db import stripe  # noqa: F401 (the fixture sapp needs)
@@ -230,7 +230,7 @@ def test_a_stripe_posting_puts_its_pair_in_use_so_a_new_commission_rate_is_refus
     pair; with no recorded cost for it, a new rate is refused (fail closed). GBP: no test records a GBP cost. Every
     cost row here is TEST-ONLY and rolled back."""
     aff, _ = affiliation(portal, "w7-margin")
-    actor = make_user("w7-margin-root" + DOMAIN, role="admin")
+    actor = acting_admin().user.id
     rid = _rate()  # gbp = 1.5
     assert _spost(_stripe_paid(_creator(), "100", "GBP", rate_id=rid, rate="1.5")) == "recognized"
     rate_set = ("SELECT o_result FROM public.agency_commission_rate_set(%s, %s, 100, "

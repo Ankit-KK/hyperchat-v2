@@ -257,6 +257,16 @@ describe("withStepUp", () => {
       expect(!r.ok && r.error.error).toMatch(/different action/);
     }
     expect(calls).toEqual([]);
+    const other = await withStepUp({
+      send: async () => stepUpRequired(WANT),
+      expect: { action: WANT.action, params: { reason: "what was typed" } },
+      approve: async () => true,
+      api,
+      admin: ADMIN,
+      credentials: credentials as never,
+    });
+    expect(!other.ok && other.error.error).toMatch(/other values than the ones entered/);
+    expect(calls).toEqual([]);
     const send = vi.fn(async (grant: string | null) => (grant ? ok({}) : stepUpRequired(WANT)));
     const r = await withStepUp({
       send,
