@@ -98,6 +98,8 @@ ACTIONS = {
     "agency.classify": "action",
     # migration 0110: an admin marks a list of creators real or test (public statistics only; no money moves)
     "creator.classify": "action",
+    # migration 0131: the owner switches a provider's settlement sync on or off (owner only; nothing is contacted here)
+    "ledger.settlement.sync.switch": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")

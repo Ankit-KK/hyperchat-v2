@@ -17,7 +17,7 @@ from tests.payments.settlement_sync_fakes import FakeProvider, load
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_creator_fee_read_db import _not_signed_in_administrators, _signed_in_admin
 from tests.payments.test_ledger_settlement_db import _inr_donation, _line, _ref, _when, importer  # noqa: F401
-from tests.payments.test_settlement_sync_db import _age_runs, _clean, _rows, _small_pages, _sync  # noqa: F401
+from tests.payments.test_settlement_sync_db import _age_runs, _clean, _rows, _small_pages, _switched_on, _sync  # noqa: F401
 from tests.stepup import session_read_check
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (the fixture)
 

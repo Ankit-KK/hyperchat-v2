@@ -55,6 +55,7 @@ COLUMNS = {
     "ledger_payout_batch_events.actor_user_id": FROM_GRANT, "ledger_payout_manifests.actor_user_id": FROM_GRANT,
     "ledger_payout_exports.actor_user_id": FROM_GRANT, "ledger_payout_export_deliveries.actor_user_id": FROM_GRANT,
     "ledger_settlement_batches.imported_by": FROM_GRANT, "ledger_settlement_sync_requests.requested_by": FROM_GRANT,
+    "ledger_settlement_sync_switches.changed_by": FROM_GRANT,  # 0131
     "agency_commission_releases.actor_user_id": FROM_GRANT,
     "admin_account_events.actor_user_id": "its writer takes the claimed grant's administrator, or without a grant the "
                                           "live session's (then marked 'session', not 'passkey')",
@@ -96,6 +97,7 @@ FUNCTIONS = {
     "ledger_payout_batch_approve": GRANT_USER, "ledger_payout_batch_reject": GRANT_USER,
     "ledger_payout_manifest_build": GRANT_USER, "ledger_payout_export_batch": GRANT_USER,
     "ledger_settlement_import": GRANT_USER, "ledger_settlement_sync_request": GRANT_USER,
+    "ledger_settlement_sync_switch_set": GRANT_USER,  # 0131
     "kyc_identity_match_resolve": GRANT_USER, "agency_classify": GRANT_USER, "creator_classify": GRANT_USER,
     "agency_commission_release": GRANT_USER,
 }

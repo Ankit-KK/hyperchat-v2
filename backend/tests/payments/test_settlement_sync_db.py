@@ -2,7 +2,8 @@
 (settlement_sync_fixtures/; no network): settlements land in 0094's tables as API batches; a duplicate fetch is a no-op;
 a run that fails part-way keeps what it applied and the next run resumes; a total mismatch or a changed line becomes a
 discrepancy row and an alert, never a silent fix; a Stripe payout never writes a bank receipt (no India funds control);
-hyperchat_settle can do nothing but its five writers; the manual request needs a step-up grant even in draft.
+hyperchat_settle can do nothing but its six writers; the manual request needs a step-up grant even in draft. The
+owner's switch (0131) is on for these tests; test_settlement_sync_controls_db.py tests it.
 
 Every row here is TEST-ONLY (provider ids ..._TEST...), removed after each test."""
 
@@ -18,6 +19,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from app.core.config import Settings
 from app.ledger import settlement_import, settlement_sync, settlement_sync_clients as clients
 from app.ledger.settlement_sync import SettlementSync
 from tests.integration import PG_HOST, db, fixture_db, requires_db, target
@@ -27,7 +29,8 @@ from tests.stepup.test_stepup_db import enrolled, grant, verifier  # noqa: F401 
 pytestmark = [requires_db, pytest.mark.usefixtures("env")]
 SETTLE = "hyperchat_settle"
 NOW = datetime(2026, 12, 3, tzinfo=UTC)
-SYNC_TABLES = ("ledger_settlement_discrepancies", "ledger_settlement_sync_runs", "ledger_settlement_sync_requests")
+SYNC_TABLES = ("ledger_settlement_discrepancies", "ledger_settlement_sync_runs", "ledger_settlement_sync_requests",
+               "ledger_settlement_sync_switches", "ledger_settlement_sync_config_reports")
 DELETE_ORDER = SYNC_TABLES + ("ledger_settlement_reconciliations", "ledger_settlement_receipts",
                               "ledger_settlement_matches", "ledger_settlement_line_states", "ledger_settlement_lines",
                               "ledger_settlement_states", "ledger_settlements", "ledger_settlement_batches")
@@ -35,7 +38,8 @@ SETTLE_FUNCTIONS = {"ledger_settlement_sync_start(text,integer,integer,integer)"
                     "ledger_settlement_sync_apply(uuid,text,text,text,text,bigint,jsonb)",
                     "ledger_settlement_sync_report(uuid,text,text)",
                     "ledger_settlement_sync_finish(uuid,boolean,text,timestamp with time zone,integer)",
-                    "ledger_settlement_sync_check_stale()"}
+                    "ledger_settlement_sync_check_stale()",
+                    "ledger_settlement_sync_config_report(text,boolean)"}  # 0131
 ACTION = "ledger.settlement.sync"
 
 
@@ -44,6 +48,21 @@ def _small_pages(monkeypatch):
     monkeypatch.setattr(clients, "RAZORPAY_PAGE", 2)
     monkeypatch.setattr(clients, "RAZORPAY_RECON_PAGE", 2)
     monkeypatch.setattr(clients, "STRIPE_PAGE", 2)
+
+
+def _switch(provider: str, enabled: bool) -> None:
+    """The owner's switch as a fixture row (its writer needs the owner's passkey: test_settlement_sync_controls_db)."""
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.ledger_settlement_sync_switches (provider, enabled, reason, changed_by, "
+                     "grant_id) VALUES (%s, %s, 'test: the owner switched it', gen_random_uuid(), gen_random_uuid())",
+                     (provider, enabled))
+
+
+@pytest.fixture(autouse=True)
+def _switched_on():
+    """0131: the sync is off by default; these tests run it switched on."""
+    for provider in ("razorpay", "stripe"):
+        _switch(provider, True)
 
 
 @pytest.fixture(autouse=True)
@@ -57,13 +76,13 @@ def _clean():
         conn.execute("DELETE FROM public.system_alerts WHERE source = 'settlement_sync'")
 
 
-def _settle_factory():
+def _settle_factory(role: str = SETTLE):
     name, port = target()
 
     @asynccontextmanager
     async def connect():
         async with await psycopg.AsyncConnection.connect(
-                f"host={PG_HOST} port={port} dbname={name} user={SETTLE}", autocommit=True) as conn:
+                f"host={PG_HOST} port={port} dbname={name} user={role}", autocommit=True) as conn:
             yield conn
     return connect
 
@@ -86,10 +105,12 @@ def _rows(sql: str, args=None) -> list:
 
 
 def _age_runs(hours: float) -> None:
+    """Move every run, and the switch's history (0131), `hours` into the past."""
     with fixture_db() as conn, conn.transaction():
-        conn.execute("ALTER TABLE public.ledger_settlement_sync_runs DISABLE TRIGGER ledger_settlement_sync_runs_append_only")
-        conn.execute("UPDATE public.ledger_settlement_sync_runs SET at = at - make_interval(secs => %s)", (hours * 3600,))
-        conn.execute("ALTER TABLE public.ledger_settlement_sync_runs ENABLE TRIGGER ledger_settlement_sync_runs_append_only")
+        for t, column in (("ledger_settlement_sync_runs", "at"), ("ledger_settlement_sync_switches", "changed_at")):
+            conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER {t}_append_only")
+            conn.execute(f"UPDATE public.{t} SET {column} = {column} - make_interval(secs => %s)", (hours * 3600,))
+            conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER {t}_append_only")
 
 
 def test_both_providers_sync_every_page_into_api_batches_and_report_the_mismatch():
@@ -375,14 +396,38 @@ def test_a_manual_request_needs_a_step_up_grant_and_makes_the_next_pass_due(veri
     assert overview == [("razorpay", False, "succeeded"), ("stripe", False, None)]
 
 
-def test_staleness_alerts_only_a_provider_that_has_run():
-    with db("hyperchat_worker") as conn:
-        assert conn.execute("SELECT public.ledger_settlement_sync_check_stale()").fetchone()[0] == 0  # never configured
+def _watch() -> int:
+    """One pass of the worker's own hourly watch, logged in as the worker process is: the API's role, the default of
+    HYPERCHAT_DB_USER (app.worker opens its database with it; SR-A3-16). Returns the number of alerts it wrote."""
+    alerts = "SELECT count(*) FROM public.system_alerts WHERE context->>'kind' = 'settlement_sync_stale'"
+    before = _rows(alerts)[0][0]
+    refused: list = []
+
+    async def once():
+        stop = asyncio.Event()
+
+        @asynccontextmanager
+        async def connect():
+            try:
+                async with _settle_factory(Settings.model_fields["db_user"].default)() as conn:
+                    yield conn
+            except psycopg.Error as exc:  # the watch only logs it, which is how the refusal stayed unseen
+                refused.append(type(exc).__name__)
+                raise
+            finally:
+                stop.set()
+        await settlement_sync.stale_watch(connect, stop)
+    asyncio.run(once())
+    assert refused == []
+    return _rows(alerts)[0][0] - before
+
+
+def test_staleness_alerts_only_an_enabled_provider():
+    _switch("stripe", False)  # 0131: off, so never stale, however long ago it last ran
+    assert _watch() == 0  # just enabled
     assert _sync("razorpay", FakeProvider("razorpay")) == "succeeded"
     _age_runs(25)
-    with db("hyperchat_worker") as conn:
-        assert conn.execute("SELECT public.ledger_settlement_sync_check_stale()").fetchone()[0] == 1
-        assert conn.execute("SELECT public.ledger_settlement_sync_check_stale()").fetchone()[0] == 0  # once a day
+    assert (_watch(), _watch()) == (1, 0)  # once a day
     assert _rows("SELECT message, context->>'provider' FROM public.system_alerts WHERE source = 'settlement_sync' "
                  "AND context->>'kind' = 'settlement_sync_stale'") == [("not_current", "razorpay")]
 
@@ -426,8 +471,9 @@ def test_apply_refuses_a_closed_or_unknown_run():
 
 SYNC_EXECUTE = {  # function -> exactly the roles (PUBLIC included) that may EXECUTE it
     **{fn: {SETTLE} for fn in SETTLE_FUNCTIONS - {"ledger_settlement_sync_check_stale()"}},
-    "ledger_settlement_sync_check_stale()": {SETTLE, "hyperchat_worker"},
+    "ledger_settlement_sync_check_stale()": {SETTLE, "hyperchat_app"},  # 0131: the worker process logs in as the API role
     "ledger_settlement_sync_request(text)": {"hyperchat_app"},
+    "ledger_settlement_sync_switch_set(text,boolean,text)": {"hyperchat_app"},  # 0131: the owner's switch
     "ledger_settlement_sync_overview()": {"hyperchat_app"},
     "ledger_settlement_discrepancies_list(text)": {"hyperchat_app"},
     "ledger_settlement_sync_alert(text,text,jsonb)": set(),  # owner-only

@@ -26,7 +26,7 @@ from tests.integration import (
 pytestmark = requires_db
 AUDIT = "/api/v1/admin/audit"
 FIELDS = {"created_at", "area", "action", "actor_type", "actor_id", "subject_type", "subject_id", "from_status",
-          "to_status", "has_note"}
+          "to_status", "has_note", "proof"}
 PII = "Personal Data leak@example.invalid"  # planted in every free-text, name and address column
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
 
@@ -74,7 +74,8 @@ def test_a_real_change_shows_who_and_what_but_not_the_note(app):
     assert (moderation["area"], moderation["action"], moderation["actor_type"]) == ("moderation", "approve", "unknown")
     assert {k: v for k, v in suspended.items() if k != "created_at"} == {
         "area": "creators", "action": "suspend", "actor_type": "account", "actor_id": boss, "subject_type": "creator",
-        "subject_id": sid, "from_status": "active", "to_status": "suspended", "has_note": True}
+        "subject_id": sid, "from_status": "active", "to_status": "suspended", "has_note": True,
+        "proof": None}
     assert PII not in str(body)
 
     both = _get(app, actor_id=boss, action="suspend", area="creators")
@@ -128,6 +129,8 @@ ROWS = [
                                   changed_fields=["role", "is_active", "streamer_id"], old_role="streamer",
                                   new_role="user", old_active=True, new_active=False),
      ("account_changed", "account", False)),
+    ("admin_account_events", dict(action="google_account_linked", proof="operator", subject_type="account",
+                                  subject_id=ACCOUNT), ("google_account_linked", "operator", False)),
     ("user_invites", dict(email="leak@example.invalid", role="admin", token_hash="b" * 64, invited_by=ACTOR,
                           expires_at=NOW + timedelta(days=1)), ("invitation_sent", "account", False)),
     ("user_invites", dict(email="leak@example.invalid", role="streamer", streamer_id=CREATOR, token_hash="c" * 64,
@@ -232,9 +235,10 @@ def every_table(monkeypatch):
                 # the closed tables' function (its own rows: test_account_history_db)
                 await conn.execute("""
                     CREATE FUNCTION audit_fixture.admin_closed_history(timestamptz, timestamptz) RETURNS TABLE (
-                        created_at timestamptz, action text, actor_user_id uuid, actor_type text, creator_id uuid)
+                        created_at timestamptz, action text, actor_user_id uuid, actor_type text, creator_id uuid,
+                        proof text)
                     LANGUAGE sql AS $$ SELECT $2 - interval '1 hour', 'passkey_approved', NULL::uuid, 'operator',
-                                              NULL::uuid $$""")
+                                              NULL::uuid, NULL::text $$""")
 
                 args = {"area": None, "action": None, "actor": None, "subject": None, "limit": 200, "offset": 0}
                 return await audit_log.search(Factory, since=NOW - timedelta(days=1), until=NOW + timedelta(days=1),
@@ -254,6 +258,9 @@ def test_every_table_shows_its_events_and_never_a_name_a_note_or_a_payment_id(ev
     assert {t for t, _, _ in ROWS} == set(re.findall(r"FROM audit_fixture\.(\w+) t ", audit_log._EVENTS))
     [change] = every_table(action="account_changed")[0]
     assert (change["from_status"], change["to_status"]) == ("streamer/active", "user/inactive/creator_link_changed")
+    assert change["proof"] == "session"
+    assert {e["action"]: e["proof"] for e in events if e["proof"]} == {
+        "account_changed": "session", "google_account_linked": "operator"}
     assert every_table(subject=CREATOR, area="accounts")[1] == 1  # the linked creator finds it
 
 

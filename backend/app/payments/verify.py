@@ -1429,6 +1429,17 @@ _HISTORY_PAYMENT = {
 HISTORY_COLUMNS = {**_HISTORY_PAYMENT, "kyc_identity_match_resolutions": ("created_at", "reviewer_user_id"),
                    "onboarding_settings_events": ("auto_activation", "created_at"), "stepup_events": ("at", "event")}
 _HISTORY_ARGS = "p_since timestamp with time zone, p_until timestamp with time zone"
+# 0131: the settlement sync switch in the same history (owner 2026-12-23); never its reason, grant or id
+_HISTORY_SWITCH = {"ledger_settlement_sync_switches": ("changed_at", "changed_by", "enabled", "provider")}
+HISTORY_COLUMNS_0131 = {**HISTORY_COLUMNS, **_HISTORY_SWITCH}
+
+
+def _history_holdings(columns: dict) -> dict:
+    """Everything hyperchat_history owns and is granted when it may read `columns`."""
+    return {"hyperchat_history": frozenset({
+        ("function", f"public.admin_closed_history({_HISTORY_ARGS})", "", "OWNER"), ("schema", "public", "", "USAGE"),
+        *(("column", f"public.{rel}", c, "SELECT") for rel, cols in columns.items() for c in cols)})}
+
 
 # 0054 (P5): the state columns the runtime roles may UPDATE, the monitor's donations columns, the new definers
 _P5_RUNTIME = ("hyperchat_app", "hyperchat_worker")
@@ -1453,6 +1464,7 @@ _W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustm
 _BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",
                  "ledger_payout_batch_events", "ledger_payout_manifests")  # 0090
 _EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")  # 0097
+_SYNC_CONTROL_TABLES = ("ledger_settlement_sync_switches", "ledger_settlement_sync_config_reports")  # 0131
 _RESERVE_TABLES = ("ledger_platform_reserve_limits", "ledger_platform_reserve_movements")  # 0101
 _PAYOUT_EXPORT_PINS = {  # md5(prosrc), read on PG17 (CI is PG17 only); the replaced 0090 functions (every payout action
     # now takes the payout lock through ledger_payout_lock; the close applies 0084's blocks, LB-0090), the W4 check, the
@@ -2801,9 +2813,7 @@ HEAD_DELTAS = {
         schema_usage=frozenset({"hyperchat_history"}),
         memberships=APPROVED_MEMBERSHIPS,
         owners={"admin_closed_history": "hyperchat_history"},
-        holdings={"hyperchat_history": frozenset({
-            ("function", f"public.admin_closed_history({_HISTORY_ARGS})", "", "OWNER"), ("schema", "public", "", "USAGE"),
-            *(("column", f"public.{rel}", c, "SELECT") for rel, cols in HISTORY_COLUMNS.items() for c in cols)})},
+        holdings=_history_holdings(HISTORY_COLUMNS),
     ),
     "0115": no_payment_delta("a revoked agency session is final (Q-82, owner 2026-12-16): only the body of 0063's "
                              "agency_sessions_guard changes (not pinned, not TRIGGER_RELS); no table, grant or role"),
@@ -2969,6 +2979,48 @@ HEAD_DELTAS = {
         definers=frozenset({"ledger_admin_settlement_lines"}),
         fn_acls={"ledger_admin_settlement_lines": frozenset({"hyperchat_app"}),
                  "ledger_settlement_discrepancies_list": frozenset({"hyperchat_app"})},  # re-created: re-granted, unchanged
+    ),
+    "0131": _delta(
+        "settlement sync controls (0131 on 0130; owner round 13, 2026-12-20): an authoritative per-provider switch, OFF "
+        "BY DEFAULT (no row is seeded). Two append-only owner-owned tables (the switch history and the sync unit's "
+        "credential reports; hyperchat_readonly SELECT only); ledger_settlement_sync_switch_set, EXECUTE hyperchat_app, "
+        "takes its actor from a required step-up grant and refuses anyone but the owner's named account (0090's "
+        "approval policy); ledger_settlement_sync_config_report, EXECUTE hyperchat_settle. The sync's start, apply and "
+        "report refuse a disabled provider, the manual request refuses one before any grant, the stale check counts "
+        "only an enabled provider (its EXECUTE moves from hyperchat_worker to hyperchat_app, the role the worker process "
+        "logs in as: SR-A3-16), and the overview is re-created with the states as separate columns (same "
+        "signatures; overview re-granted to hyperchat_app). 0114's admin_closed_history is re-created by its owner "
+        "hyperchat_history with the switch as one more source and the output column proof (owner 2026-12-23): SELECT on four "
+        "more columns, EXECUTE unchanged. Nothing is enabled, read from a provider or paid.",
+        functions={"ledger_settlement_sync_switch_set": _fn("p_provider text, p_enabled boolean, p_reason text", "jsonb",
+                                                            "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_sync_config_report": _fn("p_provider text, p_credentials_present boolean", "jsonb",
+                                                               "plpgsql", _SPT_ONLY)},
+        pins={"ledger_settlement_sync_switch_set": "f15a03ed0a82762559c62ea7ecde1b35",  # md5(prosrc), PostgreSQL 17
+              "ledger_settlement_sync_config_report": "33375f40737967d6fdee4bf83a4ef34e",
+              "ledger_settlement_sync_start": "57f3b4d75a72f1192e8f58360b33ef1a",  # re-pinned
+              "ledger_settlement_sync_apply": "42302df189eb0b936b37b3685ecdde29",
+              "ledger_settlement_sync_report": "06645a94d6d31baf1e342a695db0c486",
+              "ledger_settlement_sync_request": "b9db1a19809b54522b70edf15eed5202",
+              "ledger_settlement_sync_check_stale": "04298d911fa7d52c2b12f4f8f7f3d461",
+              "ledger_settlement_sync_overview": "fc2586b13ee90ae250f65137fa7f8053",
+              "admin_closed_history": "1c522e8b9dbdaabe77de0e3c9772b66b"},
+        triggers={(t, f"{t}_append_only{suffix}"): ("ledger_entries_append_only", "BEFORE", level, frozenset(events))
+                  for t in _SYNC_CONTROL_TABLES
+                  for suffix, level, events in (("", "ROW", ("UPDATE", "DELETE")), ("_truncate", "STATEMENT", ("TRUNCATE",)))},
+        definers=frozenset({"ledger_settlement_sync_switch_set", "ledger_settlement_sync_config_report"}),
+        fn_acls={"ledger_settlement_sync_switch_set": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_sync_config_report": frozenset({"hyperchat_settle"}),
+                 "ledger_settlement_sync_check_stale": frozenset({"hyperchat_settle", "hyperchat_app"}),
+                 "ledger_settlement_sync_overview": frozenset({"hyperchat_app"}),  # re-created: re-granted, unchanged
+                 "admin_closed_history": frozenset({"hyperchat_app"})},  # the same
+        relations={t: {"data": False} for t in _SYNC_CONTROL_TABLES},
+        table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _SYNC_CONTROL_TABLES},
+        runtime_rights={t: frozenset() for t in _SYNC_CONTROL_TABLES},
+        column_acls={rel: frozenset((c, "hyperchat_history", "SELECT") for c in cols)
+                     for rel, cols in _HISTORY_SWITCH.items()},
+        owners={"admin_closed_history": "hyperchat_history"},  # re-created by its owner
+        holdings=_history_holdings(HISTORY_COLUMNS_0131),
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order

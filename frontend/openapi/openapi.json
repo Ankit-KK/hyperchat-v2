@@ -873,6 +873,22 @@
             "title": "Has Note",
             "type": "boolean"
           },
+          "proof": {
+            "anyOf": [
+              {
+                "enum": [
+                  "passkey",
+                  "session",
+                  "operator"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proof"
+          },
           "subject_id": {
             "anyOf": [
               {
@@ -911,7 +927,8 @@
           "subject_id",
           "from_status",
           "to_status",
-          "has_note"
+          "has_note",
+          "proof"
         ],
         "title": "AuditEvent",
         "type": "object"
@@ -5265,6 +5282,35 @@
           "swaps_limit"
         ],
         "title": "Swapped",
+        "type": "object"
+      },
+      "SwitchRequest": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "provider": {
+            "enum": [
+              "razorpay",
+              "stripe"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "enabled",
+          "reason"
+        ],
+        "title": "SwitchRequest",
         "type": "object"
       },
       "SyncRequest": {
@@ -10435,6 +10481,45 @@
           }
         },
         "summary": "Request Sync",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/sync/switch": {
+      "post": {
+        "operationId": "switch_sync_api_v1_admin_ledger_settlements_sync_switch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Switch Sync",
         "tags": [
           "ledger"
         ]

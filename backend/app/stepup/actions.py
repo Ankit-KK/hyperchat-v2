@@ -64,6 +64,7 @@ ROUTES = {
     ("POST", "/api/v1/admin/kyc/identity-matches/{case_id}/resolve"): "kyc.identity_match.resolve",  # 0082
     ("POST", "/api/v1/admin/ledger/settlements/import"): "ledger.settlement.import",  # 0094
     ("POST", "/api/v1/admin/ledger/settlements/sync"): "ledger.settlement.sync",  # 0099
+    ("POST", "/api/v1/admin/ledger/settlements/sync/switch"): "ledger.settlement.sync.switch",  # 0131, owner only
     ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates"): "creator.fee_rate.set",  # 0067
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "agency.invoice_threshold.set",  # 0074
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "agency.invoice.decide",  # 0074

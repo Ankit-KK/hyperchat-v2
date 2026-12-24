@@ -6,8 +6,10 @@ import uuid
 
 import pytest
 
+from app.routers import ledger_settlement_sync as routes
 from tests.integration import DOMAIN, ORIGIN, fixture_db, new_browser, requires_db, signed_in
-from tests.payments.test_settlement_sync_db import _clean  # noqa: F401 (the autouse cleanup)
+from tests.payments.test_payout_batches_db import policy  # noqa: F401 (the fixture)
+from tests.payments.test_settlement_sync_db import _clean, _switched_on  # noqa: F401 (the autouse fixtures)
 from tests.stepup.test_mfa_api import admin_browser, api, ceremony, consumed, enroll  # noqa: F401 (api: the fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env")]
@@ -58,3 +60,35 @@ def test_the_manual_trigger_needs_a_grant_for_this_provider_and_only_records_a_r
     view = b.get(URL).json()
     assert [(p["provider"], p["request_pending"], p["last_success_at"]) for p in view["providers"]] == [
         ("razorpay", True, None), ("stripe", False, None)]
+
+
+SWITCH_URL = URL + "/switch"
+SWITCH = "ledger.settlement.sync.switch"
+
+
+def test_only_the_owner_switches_the_sync_and_only_with_a_grant_for_exactly_this_change(api, policy):  # noqa: F811
+    """0131 over HTTP: no grant, 403; a grant before the owner's account is recorded, 409 owner_unset and the grant
+    stays unspent; the owner's grant for exactly this change switches it, and the status view shows it."""
+    b, headers = admin_browser(api, "sync-own")
+    auth = enroll(api, b, headers, "sync-own" + DOMAIN)
+    body = {"provider": "stripe", "enabled": False, "reason": "test: the owner turns stripe off"}
+    r = b.post(SWITCH_URL, headers=headers, json=body)
+    assert (r.status_code, r.json()["reason"]) == (403, "step_up_required")
+    assert b.post(SWITCH_URL, headers=headers, json={**body, "reason": "short"}).status_code == 422
+    early = ceremony(b, headers, auth, SWITCH, "settlement-sync-switch:stripe", body)["grant_id"]
+    r = b.post(SWITCH_URL, headers={**headers, "x-step-up-grant": early}, json=body)
+    assert (r.status_code, r.json()["code"]) == (409, "owner_unset") and not consumed(early), r.text
+    with fixture_db() as conn:
+        uid = conn.execute("SELECT id::text FROM public.users WHERE email = %s", ("sync-own" + DOMAIN,)).fetchone()[0]
+    policy(uid)
+    good = ceremony(b, headers, auth, SWITCH, "settlement-sync-switch:stripe", body)["grant_id"]
+    r = b.post(SWITCH_URL, headers={**headers, "x-step-up-grant": good}, json=body)
+    assert r.status_code == 200 and r.json()["result"] == "set" and consumed(good), r.text
+    view = {p["provider"]: p for p in b.get(URL).json()["providers"]}
+    assert (view["stripe"]["enabled"], view["razorpay"]["enabled"], view["stripe"]["credentials"]) == (
+        False, True, "unknown")
+
+
+def test_an_ended_session_is_answered_403_by_the_switch_and_the_request():
+    """An answer missing from the route's table would be a 500."""
+    assert routes._SWITCH_REFUSALS["not_authorized"][0] == routes._REFUSALS["not_authorized"][0] == 403

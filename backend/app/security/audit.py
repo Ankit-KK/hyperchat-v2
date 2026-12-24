@@ -43,6 +43,7 @@ _CHECKED = {
     "payment_id": _text(r"(pay|pi)_[A-Za-z0-9]{1,64}"),  # no second underscore: a Stripe client secret has one
     "sha256": _text(r"[0-9a-f]{64}"),  # an invite token has this shape too: the test pins which events may pass it
     "imported": lambda v: isinstance(v, bool),
+    "enabled": lambda v: isinstance(v, bool),  # 0131: the settlement sync switch
     "action": _codes("review", "approve", "reject", "invalidate"),  # an agency invoice decision
     "decision": _codes("same_person", "different_people"),  # an identity match (0082)
     "provider": _codes("razorpay", "stripe", "all"),

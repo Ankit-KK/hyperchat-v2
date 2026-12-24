@@ -45,6 +45,8 @@ REMOVES = {
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/correct"): "Agency payment corrections",
     # a payment lost in a restore is not neutral: the invoice reads approved again and could be paid twice
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment"): "Agency payment records",
+    # 0131: a restore can switch a provider's settlement sync back on after the owner switched it off
+    ("POST", "/api/v1/admin/ledger/settlements/sync/switch"): "Settlement sync switch-offs",
 }
 GRANTS_OR_NEUTRAL = {
     # 0113: after a restore a lost release means the commission is held again (the safe side): repeat it

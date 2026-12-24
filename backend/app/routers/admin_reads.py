@@ -199,6 +199,7 @@ class AuditEvent(BaseModel):
     from_status: str | None
     to_status: str | None
     has_note: bool
+    proof: Literal["passkey", "session", "operator"] | None  # how the database knows who; null: not stated
 
 
 class AuditPage(BaseModel):

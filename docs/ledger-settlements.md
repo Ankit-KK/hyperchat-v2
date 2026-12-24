@@ -184,6 +184,9 @@ A restore drops the batches imported and the receipts entered after its point. T
 
 Until then those payments read as unsettled and those donations are withheld from payouts (L-FX-1): fail closed.
 
+The settlement sync switch (0131) comes back as it was at the backup's point: the owner checks it in the status view
+before the sync unit's timer is started again.
+
 ## Checker
 `python -m app.ledger.check` (version L1.4) adds **L8**: every match that names a ledger entry names the real
 `gross_recognized` entry of its donation, for the line's provider and payment id. Findings are match ids.
@@ -300,3 +303,61 @@ active admin only (`ledger_admin_settlement_lines`, 0093's style, `no-store`; th
 
 `/settlements/sync` lists them with `amount_kind` (`money`, `count`, `none`) and `currency_status` (`recorded`,
 `not_applicable`, or `unknown` for a row stored before 0130).
+
+## Settlement sync controls: the owner's switch and the sync's states (0131)
+
+**Off by default.** Each provider (Razorpay, Stripe) has a switch, and the migration records none, so both are off.
+The switch lives in the database (`ledger_settlement_sync_switches`, append-only for every role, the owner too). The
+sync process cannot go around it: start, apply and report are the only ways it can write, and each one refuses a
+provider that is off.
+
+- **Off at start:** the pass answers `disabled` before any provider call, and nothing is written. A pending manual
+  request stays pending.
+- **Switched off during a run:** the run's next settlement answers `disabled`, the process stops reading and the run
+  ends as failed with `switched_off` (one `settlement_sync_failed` alert). Settlements applied before it stay, as for
+  any partial run.
+- **Manual request:** in the database, a provider that is off answers `disabled` before any grant is used. Over HTTP
+  the route asks for the passkey first, then rolls back, so the grant stays unspent. `all` records a request for the
+  providers that are on.
+
+**Who changes it.** Only the owner's one named account changes the switch: the account recorded in 0090's payout
+approval policy, which must be an active administrator. The owner needs a passkey grant for exactly this change
+(`POST /api/v1/admin/ledger/settlements/sync/switch`, `{"provider", "enabled", "reason"}`, step-up
+`ledger.settlement.sync.switch`). The grant is required even while step-up enforcement is draft. The database takes
+the actor from the grant, never from the request. Refusals:
+
+| Code | When |
+|---|---|
+| `step_up_required` | no grant for exactly this provider, value and reason |
+| `owner_unset` | no owner account is recorded yet: nobody can switch |
+| `owner_inactive` | the recorded account is not an active administrator |
+| `not_owner` | anyone else's grant |
+| `not_authorized` | the session the grant was given in has ended since the grant was used (403) |
+| `unchanged` | the value is already in force (200; nothing written, the grant stays unspent) |
+
+**The history.** `GET /api/v1/admin/audit` lists every switch: when, which provider, on or off, the owner's account and
+`proof: passkey` (docs/admin-audit-log.md). The reason stays in the table.
+
+**The session.** Directly before writing, the switch and the manual request both lock the administrator's row and the row
+of the session the grant was given in, and check both again, as the file import does (see "Importing a file" above): a
+sign-out at the same time either comes first, and the call answers `not_authorized` with nothing written, or waits until
+the row is stored. This change does not claim
+complete protection against concurrent changes; the documented limits are in the internal design record.
+
+Each change is a new row with the provider, the value, the owner's reason (10-500 characters), the account and the
+grant. Turning a provider on in any environment is a separate owner go; nothing in this migration does it.
+
+**The states** (`GET /api/v1/admin/ledger/settlements/sync`, per provider). These are separate fields because several
+can hold at once:
+
+| Field | Meaning |
+|---|---|
+| `enabled`, `enabled_changed_at` | the switch; `false` and `null` when no row exists |
+| `credentials`, `credentials_reported_at` | `present` or `missing`, as the sync unit last reported its own env file on each pass (also with no credential at all, so a removed key reads `missing`). The database cannot see that file, so before any report this is `unknown`, never `present`. |
+| `running` | the newest run event is a start less than 30 minutes old (0099's retry window; after that a start treats the run as dead) |
+| `failed` | the newest finished run failed (`last_error` says why) |
+| `stale` | switched on, and no success within the longer of 24 hours and 3 times the interval, counted from the later of the last success and the switching-on. A provider that is off is never stale. |
+| `never_run` | no run was ever started |
+
+The earlier fields (`last_success_at`, `watermark`, `last_run_at`, `last_outcome`, `last_error`, `request_pending`,
+`discrepancies_30d`) are unchanged.

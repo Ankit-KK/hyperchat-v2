@@ -27,7 +27,7 @@ CORE = ("ledger_settlement_matches", "ledger_settlement_lines", "ledger_settleme
 DELETE_ORDER = ("ledger_settlement_reconciliations", "ledger_settlement_receipts", "ledger_settlement_matches",
                 "ledger_settlement_line_states", "ledger_settlement_lines", "ledger_settlement_states",
                 "ledger_settlements", "ledger_settlement_batches")
-SYNCED = ("ledger_settlement_discrepancies", "ledger_settlement_sync_runs")
+SYNCED = ("ledger_settlement_discrepancies", "ledger_settlement_sync_runs", "ledger_settlement_sync_switches")
 TABLES = DELETE_ORDER + ("ledger_settlement_policy",)
 APP_FUNCTIONS = {"public.ledger_settlement_import(text, text, text, bigint, text, text, jsonb)",
                  "public.ledger_settlement_preview(uuid, text, text, jsonb)",
@@ -88,6 +88,9 @@ def _synced(rows: list[dict], *, provider="razorpay", status: str | None = "proc
     receipt of its net."""
     ref, net = rows[0]["settlement_ref"], sum(r["net_minor"] for r in rows)
     with fixture_db() as conn:
+        conn.execute("INSERT INTO public.ledger_settlement_sync_switches (provider, enabled, reason, changed_by, grant_id) "
+                     "VALUES (%s, true, 'test: the owner switched it', gen_random_uuid(), gen_random_uuid())",
+                     (provider,))  # 0131: a sync stores nothing for a provider that is off
         run = conn.execute("INSERT INTO public.ledger_settlement_sync_runs (run_id, provider, event, trigger, "
                            "interval_hours, fetch_from) VALUES (gen_random_uuid(), %s, 'started', 'schedule', 1, now()) "
                            "RETURNING run_id", (provider,)).fetchone()[0]
@@ -740,7 +743,7 @@ def test_no_function_outside_the_settlement_family_reads_the_settlement_tables()
     assert sorted(r[0] for r in readers) == sorted((*FX_SETTLEMENT_READERS, *FINAL_RATE_READERS,
                                                     *ADMIN_SETTLEMENT_READERS, HISTORY_READER))
     assert history == ("TABLE(created_at timestamp with time zone, action text, actor_user_id uuid, actor_type text, "
-                       "creator_id uuid)", "s", 0)
+                       "creator_id uuid, proof text)", "s", 0)  # 0131: proof is a fixed code
 
 
 def test_checker_l8_catches_a_match_that_names_no_real_recognition(importer):
