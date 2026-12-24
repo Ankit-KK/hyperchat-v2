@@ -66,7 +66,7 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
 * A contradiction ends with verified evidence only (owner 2026-12-24). A settlement the provider later reports as failed,
   puts on hold or contradicts no longer counts, but the donation stays `unresolved` and the account held until exactly one
   line is left in a confirmed settlement, its bank receipt is verified, and the settlement that dropped out has no open
-  exposure: the provider calls it failed, and every bank receipt it ever had (by its reference or UTR) was corrected to a
+  exposure: the provider calls it failed, and every bank receipt it ever had (by reference or UTR, in any case) was corrected to a
   verified one that names another settlement. An entry of zero does not do that. No receipt can be verified yet, so no such
   hold ends under this migration. It is read from the matches, which are never changed;
   two settlements that never counted at the same time (one failed, then the next one came) are no contradiction. Matches
@@ -351,6 +351,13 @@ VERIFIED_SQL = """
     $$
 """
 
+def _names(receipt: str) -> str:
+    """`receipt` names settlement s, by its reference or its UTR. Both are typed in: compared whatever their case. What
+    is added up as the money received (ledger_fx_settlement_usable) must also name it exactly."""
+    return (f"(upper({receipt}.settlement_ref) = upper(s.provider_ref) OR upper({receipt}.reference) IN (\n"
+            "                          SELECT upper(u.utr) FROM public.ledger_settlement_states u WHERE u.settlement_id = s.id))")
+
+
 def _open_receipt(or_names: str = "") -> str:
     """Of settlement s: a bank receipt it ever had, by its reference or its UTR, whose newest correction is no verified
     receipt. An entry of zero is typed in and proves nothing (owner 2026-12-24), so it is never one.
@@ -359,8 +366,7 @@ def _open_receipt(or_names: str = "") -> str:
                 WITH RECURSIVE chain (id, amount_minor, settlement_ref, reference) AS (
                     SELECT c.id, c.amount_minor, c.settlement_ref, c.reference FROM public.ledger_settlement_receipts c
                     WHERE c.provider = s.provider AND c.amount_minor > 0
-                      AND (c.settlement_ref = s.provider_ref OR c.reference IN (
-                          SELECT u.utr FROM public.ledger_settlement_states u WHERE u.settlement_id = s.id))
+                      AND {_names("c")}
                     UNION ALL
                     SELECT x.id, x.amount_minor, x.settlement_ref, x.reference
                     FROM public.ledger_settlement_receipts x JOIN chain ON x.supersedes_id = chain.id)
@@ -384,9 +390,10 @@ USABLE_SQL = f"""
                                 FROM public.ledger_settlement_lines l WHERE l.settlement_id = s.id) n
             CROSS JOIN LATERAL (
                 SELECT sum(c.amount_minor) AS total, min(c.currency::text) AS lowest, max(c.currency::text) AS highest,
-                       bool_and({VERIFIED.replace("(bigint)", "(c.id)")} IS TRUE) AS verified
+                       -- a credit that names it in another case is in the total, but proves nothing until it is corrected
+                       bool_and({VERIFIED.replace("(bigint)", "(c.id)")} IS TRUE AND c.settlement_ref = s.provider_ref) AS verified
                 FROM public.ledger_settlement_receipts c
-                WHERE c.provider = s.provider AND c.settlement_ref = s.provider_ref AND c.stage = 'bank_credit'
+                WHERE c.provider = s.provider AND upper(c.settlement_ref) = upper(s.provider_ref) AND c.stage = 'bank_credit'
                   AND c.amount_minor > 0
                   AND NOT EXISTS (SELECT 1 FROM public.ledger_settlement_receipts x WHERE x.supersedes_id = c.id)) r
             WHERE s.id = p_settlement), false)
@@ -481,9 +488,7 @@ REMATCH_SQL = _once(REMATCH_SQL, "        RETURN v;\n", f"""\
                     SELECT c.id FROM public.ledger_settlement_matches o
                     JOIN public.ledger_settlement_lines l ON l.id = o.line_id
                     JOIN public.ledger_settlements s ON s.id = l.settlement_id
-                    JOIN public.ledger_settlement_receipts c ON c.provider = s.provider
-                         AND (c.settlement_ref = s.provider_ref OR c.reference IN (
-                             SELECT u.utr FROM public.ledger_settlement_states u WHERE u.settlement_id = s.id))
+                    JOIN public.ledger_settlement_receipts c ON c.provider = s.provider AND {_names("c")}
                     WHERE o.donation_id = a.donation_id
                     UNION
                     SELECT x.id FROM public.ledger_settlement_receipts x JOIN chain ON x.supersedes_id = chain.id)
@@ -503,7 +508,7 @@ RECEIPT_SQL = _once(_replace_fn(_RECORDS.RECEIPT_SQL), "v_recon integer;\n", "v_
 RECEIPT_SQL = _once(RECEIPT_SQL, "                RETURN jsonb_build_object('result', 'already_superseded');\n            END IF;\n",
                     "                RETURN jsonb_build_object('result', 'already_superseded');\n            END IF;\n"
                     "            v_old := v_prev.settlement_ref;\n")
-RECEIPT_SQL = _once(RECEIPT_SQL, "        v_recon := public.ledger_settlement_reconcile(p_provider, p_settlement_ref);\n", """\
+RECEIPT_SQL = _once(RECEIPT_SQL, "        v_recon := public.ledger_settlement_reconcile(p_provider, p_settlement_ref);\n", f"""\
         v_recon := public.ledger_settlement_reconcile(p_provider, p_settlement_ref);
         IF p_supersedes IS NOT NULL AND v_old IS DISTINCT FROM p_settlement_ref THEN
             v_recon := v_recon + public.ledger_settlement_reconcile(p_provider, v_old);
@@ -517,9 +522,11 @@ RECEIPT_SQL = _once(RECEIPT_SQL, "        v_recon := public.ledger_settlement_re
                 FROM public.ledger_settlement_receipts c JOIN chain ON c.id = chain.supersedes_id)
             SELECT s.id FROM public.ledger_settlements s
             WHERE s.provider = p_provider AND EXISTS (
-                SELECT 1 FROM chain WHERE chain.settlement_ref = s.provider_ref OR chain.reference IN (
-                    SELECT u.utr FROM public.ledger_settlement_states u WHERE u.settlement_id = s.id))));
+                SELECT 1 FROM chain WHERE {_names("chain")})));
 """)
+
+# one bank reference, one receipt: whatever its case
+RECEIPT_SQL = _once(RECEIPT_SQL, "AND c.reference = p_reference AND", "AND upper(c.reference) = upper(p_reference) AND")
 
 # 0099: a sync also changes what counts where it stores no batch (a line in conflict, a total that disagrees), and after its
 # rematch. Those three ends get their own, so the donation's alert does not wait for the next one. A read that changes
@@ -627,9 +634,8 @@ def _limited(expected: str, actual: str) -> str:
 
 
 # ── the settlement evidence of a foreign donation as it is now (0098's own reading of it, compared with its record) ──
-_STANDS = """
-                       OR COALESCE(z.settlement_ref, s.provider_ref) = s.provider_ref
-                       OR z.reference IN (SELECT u.utr FROM public.ledger_settlement_states u WHERE u.settlement_id = s.id)"""
+_STANDS = f"""
+                       OR z.settlement_ref IS NULL OR {_names("z")}"""
 EVIDENCE_SQL = f"""
     CREATE FUNCTION public.ledger_fx_evidence_state(p_donation uuid) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
