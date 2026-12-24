@@ -1420,9 +1420,10 @@ export interface paths {
          * Creator Summary
          * @description A creator's shadow ledger balance BEFORE payout blocks and exclusions (as of now), their ledger totals per kind
          *     and component in INR paise, and what would still stop a payout of that balance: the payout blocks in force (scope,
-         *     reason, count; no payment id), the batch exclusion (account_missing, account_unverified, fx_unreconciled,
+         *     reason, count; no payment id), the batch exclusion (account_missing, account_unverified,
          *     payout_gate_closed, payout_block or null; the first that applies) and the payout gate per provider (while none is
-         *     ok, the whole batch is refused).
+         *     ok, the whole batch is refused). held_inr_paise includes foreign donations whose final
+         *     exchange rate is not applied yet (0122), at their provisional rate.
          */
         get: operations["creator_summary_api_v1_admin_ledger_creators__streamer_id__summary_get"];
         put?: never;
@@ -4808,6 +4809,16 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /**
+         * BoardPlayRequest
+         * @description Creator preview: one slot of their own board, by its id or (as above) by its audio_url.
+         */
+        BoardPlayRequest: {
+            /** Slot Id */
+            slot_id?: string | null;
+            /** Sound Url */
+            sound_url?: string | null;
+        };
         /** Budget */
         Budget: {
             /** Next Budget Slot Frees At */
@@ -4873,15 +4884,21 @@ export interface components {
             gateway: "razorpay" | "stripe";
             /** Hypersound Url */
             hypersound_url?: string | null;
+            /** Media Upload Id */
+            media_upload_id?: string | null;
             /** Media Url */
             media_url?: string | null;
             /** Message */
             message?: string | null;
             /** Name */
             name: string;
+            /** Sound Id */
+            sound_id?: string | null;
             viewer_terms?: components["schemas"]["ViewerTermsConfirmation"] | null;
             /** Voice Message Url */
             voice_message_url?: string | null;
+            /** Voice Upload Id */
+            voice_upload_id?: string | null;
         };
         /** CommissionRateIn */
         CommissionRateIn: {
@@ -5271,6 +5288,8 @@ export interface components {
             display_name: string;
             /** Id */
             id: string;
+            /** Sound Id */
+            sound_id: string | null;
             /** Thumb Url */
             thumb_url: string | null;
         };
@@ -5530,11 +5549,13 @@ export interface components {
         };
         /**
          * PlayRequest
-         * @description The stored (identifier) URL of one sound, as a list returned it.
+         * @description Anonymous preview: one sound, by its sound_id or (until every page sends that) by the URL a list returned.
          */
         PlayRequest: {
+            /** Sound Id */
+            sound_id?: string | null;
             /** Sound Url */
-            sound_url: string;
+            sound_url?: string | null;
         };
         /** PlayUrl */
         PlayUrl: {
@@ -5970,10 +5991,14 @@ export interface components {
         Sound: {
             /** Audio Url */
             audio_url: string;
+            /** Buyable */
+            buyable: boolean;
             /** Display Name */
             display_name: string;
             /** Id */
             id: string;
+            /** Sound Id */
+            sound_id: string | null;
             /** Thumb Url */
             thumb_url: string | null;
         };
@@ -8798,7 +8823,7 @@ export interface operations {
         parameters: {
             query?: {
                 streamer_id?: string | null;
-                kind?: ("gross_recognized" | "platform_allocation" | "creator_entitlement" | "tds_withheld" | "agency_commission_accrued" | "component_reversal" | "fx_settlement_adjustment") | null;
+                kind?: ("gross_recognized" | "platform_allocation" | "creator_entitlement" | "tds_withheld" | "agency_commission_accrued" | "component_reversal" | "fx_settlement_adjustment" | "fx_final_share" | "fx_refund_difference") | null;
                 date_from?: string | null;
                 date_to?: string | null;
                 limit?: number;
@@ -12167,7 +12192,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PlayRequest"];
+                "application/json": components["schemas"]["BoardPlayRequest"];
             };
         };
         responses: {

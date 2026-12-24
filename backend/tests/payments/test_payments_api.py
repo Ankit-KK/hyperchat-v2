@@ -15,10 +15,12 @@ from types import SimpleNamespace
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from app.audio import moderation
 from app.core.config import Settings
 from app.core.errors import ApiError
+from app.core.logging import JsonFormatter
 from app.payments.accounts import AccountHealth, PaymentAccounts
 from app.payments.attempts import ATTEMPT_FIELDS
 from app.payments.razorpay import signature_matches
@@ -26,8 +28,13 @@ from app.payments.service import NOT_CONTINUED, PaymentService
 from app.payments.stripe import Session, SessionState, StaticCountry
 from app.public.exchange_rates import BUILT_IN, Rates
 from app.public.service import PublicService
-from app.soundboard.library import HypersoundLibrary
+from app.security.media_ids import MediaIds
+from app.security.nonce_store import InMemoryNonceStore
+from app.soundboard.library import HypersoundLibrary, buyable_sounds
+from app.soundboard.models import PlayRequest
+from app.soundboard.playback import PlaybackService
 from app.storage.memory import InMemoryObjectStore, StoredObject
+from app.uploads.service import PublicCreators, UploadService
 from tests.payments.fakes import (
     OTHER_SECRET,
     PAYER_CONTACT,
@@ -37,6 +44,8 @@ from tests.payments.fakes import (
     sign,
     webhook_body,
 )
+from tests.uploads.test_media import GIF
+from tests.uploads.test_uploads_api import REAL_VOICE
 
 P = "/api/v1/public/streamers"
 D = "/api/v1/public/donations"
@@ -47,6 +56,8 @@ HEX = "b" * 32
 BASE = "https://media.example.test"
 VOICE = f"voice-messages/creator-a_1800000000000_{HEX}.webm"
 MEDIA = f"donation-media/creator-a_1800000000000_{HEX}.gif"
+ID_SECRET = SecretStr("TEST-ONLY-media-ids")
+IDS = MediaIds(ID_SECRET)
 LEAKS = re.compile(r"Traceback|File \"|site-packages|psycopg|SELECT |INSERT |/opt/|/etc/|TEST-ONLY|rzp_test_|"
                    r"x-amz|Signature=|payer\.secret|9999012345", re.I)
 
@@ -167,6 +178,10 @@ class FakeLimiter:
         self.counts[(key, bucket)] += 1
         return self.counts[(key, bucket)] <= limit
 
+    async def count_rate_limit(self, key, bucket, window_seconds, amount=1):
+        self.counts[(key, bucket)] += amount
+        return self.counts[(key, bucket)]
+
 
 class FakeAlerts:
     """app.alerts.Alerts.captured_without_donation: one alert per payment id, or a database failure."""
@@ -203,7 +218,7 @@ class World:
         store = self.store if store == "default" else store
         return PaymentService(public=PublicService(self.public_repo), repo=self.repo,
                               accounts=PaymentAccounts.from_settings(self.settings), client=self.razorpay,
-                              health=AccountHealth(self.razorpay), library=HypersoundLibrary(store), store=store,
+                              health=AccountHealth(self.razorpay), library=HypersoundLibrary(store, ID_SECRET), store=store,
                               limiter=self.limiter, alerts=self.alerts, now_ms=lambda: self.clock[0])
 
     def secret(self, name: str) -> str:
@@ -228,9 +243,10 @@ def client(monkeypatch, world):
 
     bodies: list[str] = []
     capture = LogLines()
+    app = create_app()  # replaces the root handlers, so the capture comes after it
     logging.getLogger().addHandler(capture)
     try:
-        with TestClient(create_app(), base_url="https://testserver") as c:
+        with TestClient(app, base_url="https://testserver") as c:
             c.app.state.payments = world.service()
             c.event_hooks["response"].append(lambda r: bodies.append(r.read().decode("utf-8", "replace")))
             c.logs = capture
@@ -248,9 +264,11 @@ class LogLines(logging.Handler):
     def __init__(self) -> None:
         super().__init__(logging.DEBUG)
         self.records: list[str] = []
+        self.formatted: list[str] = []  # as journald gets them
 
     def emit(self, record) -> None:
         self.records.append(str(record.__dict__))
+        self.formatted.append(JsonFormatter().format(record))
 
     def text(self) -> str:
         return "\n".join(self.records)
@@ -609,6 +627,262 @@ def test_a_slot_url_stored_unencoded_still_names_its_key(client, world):
     for sent in (stored, current):
         assert checkout(client, amount=30, hypersound_url=sent).status_code == 201
         assert world.repo.donations[-1]["hypersound_url"] == current and "%20" in current
+
+
+# ── checkout: attachments by identifier (app.security.media_ids) ────────────
+
+def refused(world, r, error: str) -> None:
+    assert (r.status_code, r.json()) == (400, {"error": error})
+    assert world.razorpay.calls == [] and world.repo.donations == []  # before any order or donation exists
+
+
+def test_a_sound_id_and_the_url_store_the_same_server_built_location(client, world):
+    url = world.store.public_url("hypersounds/Air Horn.mp3")
+    for kw in ({"sound_id": IDS.sound_id("hypersounds/Air Horn.mp3")}, {"hypersound_url": url}):
+        assert checkout(client, amount=30, **kw).status_code == 201
+        assert world.repo.donations[-1]["hypersound_url"] == url
+
+
+@pytest.mark.parametrize("name, sold", [("Shown", True), ("Unplaced", True), ("Hidden", False), ("Loose", False),
+                                        ("Replaced", False), ("override", False), ("custom", False)])
+def test_a_sound_id_buys_only_what_the_board_shows_now(client, world, name, sold):
+    """The identifier of a hidden, replaced or unlisted sound is genuine, and still refused: it proves nothing."""
+    url = board_world(world)[name]
+    r = checkout(client, amount=30, sound_id=IDS.sound_id(url.removeprefix(BASE + "/")))
+    if sold:
+        assert r.status_code == 201 and world.repo.donations[-1]["hypersound_url"] == url
+    else:
+        refused(world, r, "Invalid HyperSound")
+
+
+def test_a_sound_replaced_while_the_page_was_open_is_refused_not_swapped(client, world):
+    url = board_world(world)
+    old = IDS.sound_id("hypersounds/Shown.mp3")
+    world.public_repo.slots[0][0].update(audio_url=url["Loose"], audio_key="hypersounds/Loose.mp3")
+    refused(world, checkout(client, amount=30, sound_id=old), "Invalid HyperSound")
+    assert checkout(client, amount=30, sound_id=IDS.sound_id("hypersounds/Loose.mp3")).status_code == 201
+
+
+@pytest.mark.parametrize("bad", ["x", "0" * 32, "hypersounds/Air Horn.mp3", "p0",
+                                 f"{BASE}/hypersounds/Air%20Horn.mp3"])
+def test_an_invented_sound_id_is_refused(client, world, bad):
+    refused(world, checkout(client, amount=30, sound_id=bad), "Invalid HyperSound")
+
+
+def test_a_sound_id_needs_the_hypersound_switch(client, world):
+    world.public_repo.rows["creator-a"]["hypersound_enabled"] = False
+    r = checkout(client, amount=30, sound_id=IDS.sound_id("hypersounds/Air Horn.mp3"))
+    assert r.status_code == 403 and world.razorpay.calls == []
+
+
+UPLOADS = {"voice": ("webm", 150, "voice_upload_id", "voice_message_url", "Invalid voice message"),
+           "media": ("gif", 100, "media_upload_id", "media_url", "Invalid media")}
+
+
+def seed_upload(world, kind: str, slug: str = "creator-a", at: int = 1_800_000_000_000) -> tuple[str, str]:
+    upload_id, key = IDS.new_upload(kind, slug, at, UPLOADS[kind][0])
+    (seed_voice if kind == "voice" else seed_media)(world, key)
+    return upload_id, key
+
+
+@pytest.mark.parametrize("kind", ["voice", "media"])
+def test_an_upload_id_and_the_url_store_the_same_server_built_location(client, world, kind):
+    _, amount, field, column, _ = UPLOADS[kind]
+    upload_id, key = seed_upload(world, kind)
+    for kw in ({field: upload_id}, {column: f"{BASE}/{key}"}):
+        assert checkout(client, amount=amount, **kw).status_code == 201
+        assert world.repo.donations[-1][column] == f"{BASE}/{key}"
+    assert world.repo.donations[-2]["media_type"] == ("gif" if kind == "media" else None)
+
+
+@pytest.mark.parametrize("kind", ["voice", "media"])
+def test_an_upload_id_is_refused_for_another_creator_kind_or_age_before_any_order(client, world, kind):
+    _, amount, field, _, invalid = UPLOADS[kind]
+    foreign, _ = seed_upload(world, kind, slug="no-media")
+    refused(world, checkout(client, amount=amount, **{field: foreign}), "Attachment not found")
+    other_kind, _ = seed_upload(world, "media" if kind == "voice" else "voice")
+    refused(world, checkout(client, amount=amount, **{field: other_kind}), invalid)
+    old, _ = seed_upload(world, kind, at=world.clock[0] - 23 * 3600 * 1000 - 1)
+    refused(world, checkout(client, amount=amount, **{field: old}),
+            "This upload has expired. Please upload the file again.")
+    good, key = seed_upload(world, kind)
+    for bad in ("x", key[:64], BASE, good + "x"):
+        refused(world, checkout(client, amount=amount, **{field: bad}), invalid)
+
+
+def test_a_media_upload_id_needs_the_creator_switch(client, world):
+    upload_id, _ = seed_upload(world, "media", slug="no-media")
+    r = checkout(client, slug="no-media", amount=100, media_upload_id=upload_id)
+    assert r.status_code == 403 and world.razorpay.calls == []
+
+
+def test_an_identifier_never_travels_with_another_attachment(client, world):
+    """Not even with the URL of the same file: the server never chooses between two files."""
+    voice, voice_key = seed_upload(world, "voice")
+    media, media_key = seed_upload(world, "media")
+    sound, sound_url = IDS.sound_id("hypersounds/Air Horn.mp3"), world.store.public_url("hypersounds/Air Horn.mp3")
+    for kw in ({"sound_id": sound, "hypersound_url": sound_url},
+               {"voice_upload_id": voice, "voice_message_url": f"{BASE}/{voice_key}"},
+               {"media_upload_id": media, "media_url": f"{BASE}/{media_key}"},
+               {"sound_id": sound, "media_upload_id": media},
+               {"voice_upload_id": voice, "ai_kind": "sfx", "ai_prompt": "rain"}):
+        refused(world, checkout(client, amount=300, **kw), "Only one attachment per donation")
+
+
+def test_without_a_secret_identifiers_are_refused_and_urls_still_work(client, world):
+    client.app.state.payments.library = HypersoundLibrary(world.store)
+    voice, key = seed_upload(world, "voice")
+    refused(world, checkout(client, amount=30, sound_id=IDS.sound_id("hypersounds/Air Horn.mp3")), "Invalid HyperSound")
+    refused(world, checkout(client, amount=150, voice_upload_id=voice), "Invalid voice message")
+    assert checkout(client, amount=150, voice_message_url=f"{BASE}/{key}").status_code == 201
+
+
+def test_the_public_board_says_what_checkout_sells(world):
+    """sound_id and buyable against buyable_sounds; a row holding two different files gets no identifier."""
+    board_world(world)
+    world.public_repo.slots[0][3]["audio_key"] = "hypersounds/Shown.mp3"  # Unplaced's address, Shown's file
+    lib = HypersoundLibrary(world.store, ID_SECRET)
+    service, creator = PublicService(world.public_repo), world.public_repo.rows["creator-a"]
+
+    async def read():
+        return (await service.soundboard("creator-a", lib))[0].sounds, await buyable_sounds(creator, lib, world.public_repo)
+
+    sounds, sold = asyncio.run(read())
+    [unplaced] = [s for s in sounds if s.audio_url.endswith("/Unplaced.mp3")]
+    assert unplaced.sound_id is None and not unplaced.buyable
+    assert {s.sound_id for s in sounds if s.buyable} == {IDS.sound_id(k) for k in sold.values()} != set()
+    own = [s for s in sounds if "/soundboards/" in s.audio_url]
+    assert len(own) == 2 and all(s.sound_id and not s.buyable for s in own)  # the creator's own sounds: not sold yet
+
+    creator["hypersound_enabled"] = False
+    assert not any(s.buyable for s in asyncio.run(read())[0])
+    creator["hypersound_enabled"] = True
+    broken = HypersoundLibrary(world.store, ID_SECRET)
+    world.store.fail_with, world.store.fail_ops = "r2_InternalError", {"list"}
+    listed, complete = asyncio.run(service.soundboard("creator-a", broken))  # the list answers, nothing is buyable
+    assert len(listed.sounds) == len(sounds) and not any(s.buyable for s in listed.sounds) and not complete
+
+
+def test_without_a_secret_no_sound_on_the_public_board_is_buyable(world):
+    """Same board, same readable library: only the secret, and so the identifier, is missing."""
+    board_world(world)
+
+    def board(library):
+        listed, complete = asyncio.run(PublicService(world.public_repo).soundboard("creator-a", library))
+        return [(s.sound_id is not None, s.buyable) for s in listed.sounds], complete
+
+    offered, complete = board(HypersoundLibrary(world.store, ID_SECRET))
+    assert complete and (True, True) in offered
+    assert board(HypersoundLibrary(world.store)) == ([(False, False)] * len(offered), True)
+
+
+def donor_app(client, world) -> None:
+    """Uploads, the public board and checkout in one app, over one store and one secret (as app.main wires them)."""
+    public = client.app.state.public = PublicService(world.public_repo)
+    client.app.state.hypersounds = client.app.state.payments.library
+    client.app.state.uploads = UploadService(
+        grant_secret=ID_SECRET, creators=PublicCreators(public), nonces=InMemoryNonceStore(), limiter=world.limiter,
+        store=world.store, now_ms=lambda: world.clock[0])
+
+
+def send_upload(client, kind: str) -> dict:
+    grant = client.post(f"{P}/creator-a/upload-grant", json={"kind": kind}, headers=ORIGIN).json()["grant"]
+    data, content_type = (REAL_VOICE, "audio/webm") if kind == "voice" else (GIF, "image/gif")
+    r = client.post(f"{P}/creator-a/uploads/{kind}", content=data,
+                    headers={**ORIGIN, "content-type": content_type, "x-upload-grant": grant})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_what_the_api_answers_can_be_bought_in_the_same_app(client, world):
+    """Upload a voice message and a picture, read the board, and buy with exactly the identifiers of those answers."""
+    board_world(world)
+    donor_app(client, world)
+    for kind, (_, amount, field, column, _) in UPLOADS.items():
+        sent = send_upload(client, kind)
+        r = checkout(client, amount=amount, **{field: sent["upload_id"]})
+        assert r.status_code == 201, r.text
+        assert world.repo.donations[-1][column] == sent[column]
+    board = client.get(f"{P}/creator-a/soundboard").json()["sounds"]
+    buyable = [s for s in board if s["buyable"]]
+    assert buyable
+    for sound in buyable:
+        assert checkout(client, amount=30, sound_id=sound["sound_id"]).status_code == 201
+        assert world.repo.donations[-1]["hypersound_url"] == sound["audio_url"]
+
+
+def test_no_identifier_or_address_reaches_the_logs(client, world, caplog):
+    """Accepted and refused ones, at checkout, at an upload and at an anonymous preview; every level, every field."""
+    caplog.set_level(logging.DEBUG)
+    url = board_world(world)
+    donor_app(client, world)
+    playback = PlaybackService(public=client.app.state.public, soundboard=None, library=client.app.state.hypersounds,
+                               store=world.store, repo=None, limiter=world.limiter)
+    seen: set[str] = set()
+
+    def buy(status, amount, **kw):
+        world.limiter.counts.clear()
+        seen.update(kw.values())
+        assert checkout(client, amount=amount, **kw).status_code == status
+
+    def preview(allowed, **kw):
+        seen.update(kw.values())
+        try:
+            seen.add(asyncio.run(playback.public_preview("creator-a", PlayRequest(**kw), "testclient"))["url"])
+            assert allowed
+        except ApiError as exc:
+            assert not allowed and exc.status == 404
+
+    for name, sold in (("Shown", True), ("Hidden", False)):
+        sound_id = IDS.sound_id(f"hypersounds/{name}.mp3")
+        for by_id, by_url in ((sound_id, None), (None, url[name])):
+            buy(201 if sold else 400, 30, **({"sound_id": by_id} if by_id else {"hypersound_url": by_url}))
+            preview(sold, **({"sound_id": by_id} if by_id else {"sound_url": by_url}))
+    for kind, (_, amount, field, column, _) in UPLOADS.items():
+        sent = send_upload(client, kind)
+        buy(201, amount, **{field: sent["upload_id"]})
+        buy(201, amount, **{column: sent[column]})
+        for made in (dict(slug="no-media"), dict(at=world.clock[0] - 24 * 3600 * 1000)):  # another creator's; expired
+            upload_id, key = seed_upload(world, kind, **made)
+            buy(400, amount, **{field: upload_id})
+            buy(400, amount, **{column: f"{BASE}/{key}"})
+        buy(400, amount, **{field: sent["upload_id"], column: sent[column]})  # both at once
+        buy(422, amount, **{field: sent["upload_id"] * 2})  # too long: the framework's refusal
+
+    logged = client.logs.text() + "\n".join(client.logs.formatted)
+    assert all(event in logged for event in ("request", "upload_stored", "media_access_rejected"))  # it did listen
+    # the whole value, and of an address also its path and its file name
+    parts = {p for v in seen for p in (v, v.split("?")[0].removeprefix(BASE + "/"), v.split("?")[0].rsplit("/", 1)[-1])}
+    assert sorted(p for p in parts if p in logged) == []
+
+
+def test_the_public_board_does_not_wait_for_a_storage_that_never_answers(client, world, monkeypatch):
+    """The response says no-store then; the next good read is cached as usual."""
+    from app.soundboard import library
+
+    board_world(world)
+    monkeypatch.setattr(library, "BOARD_WAIT", 0.05)
+    good, clock = world.store.list_keys, [0.0]
+
+    async def hang(prefix):
+        await asyncio.Event().wait()
+
+    def read():
+        r = client.get("/api/v1/public/streamers/creator-a/soundboard")
+        assert r.status_code == 200 and r.json()["sounds"]
+        return any(s["buyable"] for s in r.json()["sounds"]), r.headers["cache-control"]
+
+    client.app.state.public = PublicService(world.public_repo)
+    client.app.state.hypersounds = HypersoundLibrary(world.store, ID_SECRET, clock=lambda: clock[0])
+    world.store.list_keys = hang
+    assert read() == (False, "no-store")
+    client.app.state.hypersounds = HypersoundLibrary(world.store, ID_SECRET, clock=lambda: clock[0])
+    world.store.fail_with, world.store.fail_ops, world.store.list_keys = "r2_InternalError", {"list"}, good
+    assert read() == (False, "no-store")
+    world.store.fail_with = None
+    assert read() == (False, "no-store")  # still inside BOARD_RETRY
+    clock[0] += library.BOARD_RETRY
+    assert read() == (True, "public, max-age=60")
 
 
 def test_the_board_does_not_override_the_hypersound_switch(client, world):

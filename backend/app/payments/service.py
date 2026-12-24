@@ -58,7 +58,7 @@ from app.public.exchange_rates import RATE_FRESH_DAYS
 from app.public.service import PublicService, donations_unavailable
 from app.security.audit import security_event
 from app.security.refusals import anonymous_refusal
-from app.soundboard.library import buyable_sounds
+from app.soundboard.library import buyable_sounds, named_sound
 from app.soundboard.library import HypersoundLibrary
 from app.storage.r2 import ObjectStore, StorageError
 
@@ -173,8 +173,11 @@ class PaymentService:
             raise refusal  # OD-F1 / OD-G1: configured currencies and minimums only
         if body.ai_prompt is not None and body.ai_kind is None:
             raise rules.bad_request("An AI prompt needs ai_kind (sfx or music)", "ai_kind_required")
-        attached = [k for k, v in (("voice", body.voice_message_url), ("hypersound", body.hypersound_url),
-                                   ("media", body.media_url), (f"ai_{body.ai_kind}", body.ai_kind)) if v]
+        # an identifier and a URL together are two attachments: the server never picks one of two files
+        attached = [k for k, v in (("voice", body.voice_message_url), ("voice", body.voice_upload_id),
+                                   ("hypersound", body.hypersound_url), ("hypersound", body.sound_id),
+                                   ("media", body.media_url), ("media", body.media_upload_id),
+                                   (f"ai_{body.ai_kind}", body.ai_kind)) if v]
         if len(attached) > 1:
             raise rules.bad_request("Only one attachment per donation", "too_many_attachments")
         kind = attached[0] if attached else "text"
@@ -424,14 +427,21 @@ class PaymentService:
             if not creator["hypersound_enabled"]:
                 raise ApiError(403, "HyperSounds are not enabled for this creator", "hypersound_disabled")
             allowed = await buyable_sounds(creator, self.library, self.public.repo)  # also what a preview allows
-            key = allowed.get(body.hypersound_url)
+            key = named_sound(allowed, self.library.ids, sound_id=body.sound_id, sound_url=body.hypersound_url)
             if key is None:
                 raise rules.bad_request(rules.ATTACHMENT_ERRORS["hypersound"], "hypersound_url_invalid")
             return {"hypersound_url": self.library.store.public_url(key)}  # recorded under the current base
         if self.store is None:
             raise ApiError(503, "Uploads are not available", "uploads_not_configured")
-        url = body.voice_message_url if kind == "voice" else body.media_url
-        key = rules.upload_key(url, self.store.public_url(""), creator["streamer_slug"], kind)
+        upload_id = body.voice_upload_id if kind == "voice" else body.media_upload_id
+        if upload_id:
+            key = self.library.ids.upload_key(upload_id, creator["streamer_slug"], kind)
+            if key is None:
+                raise rules.bad_request(rules.ATTACHMENT_ERRORS[kind], f"{kind}_url_invalid")
+        else:
+            key = rules.upload_key(body.voice_message_url if kind == "voice" else body.media_url,
+                                   self.store.public_url(""), creator["streamer_slug"], kind)
+        url = self.store.public_url(key)  # what is stored is always the server's own value
         if kind == "media" and not creator["media_upload_enabled"]:
             raise ApiError(403, "Media uploads are not enabled for this creator", "media_disabled")
         if not stored:  # the clean-up never deletes a file that a donation row names, however old it is
