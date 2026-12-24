@@ -988,6 +988,12 @@
    "from": "0001",
    "roles": []
   },
+  "public.ledger_admin_creator_fee(uuid,uuid)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.ledger_admin_creator_rates(uuid,uuid,integer,integer)": {
    "from": "0001",
    "roles": [
@@ -7101,5 +7107,5 @@
    }
   }
  },
- "through": "0122"
+ "through": "0129"
 }

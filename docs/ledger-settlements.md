@@ -37,8 +37,8 @@ nothing is compared. **A rupee donation through Razorpay is classed as it was be
 hold counts as no hold, and the confirmation below is not asked. Its INR is final when it is paid, and no payout or ledger
 figure reads its class.
 
-**Who may read** (0122, owner 2026-12-23). The import preview, like the administrators' ledger summary and entry list, asks
-`admin_session_present(actor)`: this active administrator has a session that is live at that moment. The reads are STABLE and
+**Who may read** (0122, owner 2026-12-23). The import preview, like the administrators' ledger summary, entry list and fee
+read (0129), asks `admin_session_present(actor)`: this active administrator has a session that is live at that moment. The reads are STABLE and
 the check is VOLATILE on purpose, so a statement or a cursor that began earlier is not answered from before the session
 ended. The function is for reads only and holds nothing; a write needs the check that a later migration (0135) adds. No runtime role
 may run it. This change does not claim complete protection against concurrent changes; the documented limits are in the
@@ -231,3 +231,19 @@ copy of the calculation.
   give it, and it gets no build, batch, approval or export function.
 - The figure is a calculation, not a decision to pay. It knows no V1 payout: a donation that V2 processed and V1 paid is
   still in it. V2 pays nothing before the payout cutover gate (P-11) has passed.
+
+## The creator fee now (0129)
+`GET /api/v1/admin/ledger/creators/{streamer_id}/fee` gives an administrator the fee in force and the changes after it,
+all read at one database time (`as_of`). Read-only, `no-store`, for a signed-in active administrator only: the
+database function asks for a live session of that administrator itself.
+
+| Field | Meaning |
+|---|---|
+| `current_fee_bp` | the fee a donation made at `as_of` would take (the poster's rule, 0067) |
+| `current_source` | `rate` (a recorded rate) or `default` (none recorded: the 11 % default) |
+| `current_effective_from`, `current_rate_id` | the recorded rate's start and id; `null` for the default, which has no recorded start |
+| `scheduled`, `scheduled_total` | rates starting after `as_of`, soonest first, at most 50; the total counts all |
+| `changes_active`, `changes_active_reason` | always `false`, `l_fee_2_not_recorded`: L-FEE-2 has no database record, so a screen offers no change |
+
+`changes_active` refuses nothing by itself: `ledger_creator_rate_set` keeps its own passkey rule (0102). Only a later
+migration that records L-FEE-2 can make it `true`.

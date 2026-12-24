@@ -2576,6 +2576,8 @@ def test_the_obs_links_head_moves_no_payment_expectation():
         FIXTURE_OBS_LINKS["behaviour_heads"][OBS_LINKS_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(OBS_LINKS_HEAD) - 1]))
     assert found(at(OBS_LINKS_HEAD), OBS_LINKS_HEAD) == []
+
+
 FINAL_SHARES_HEAD = "0122"  # Q-10: both shares at the evidenced final rate
 FIXTURE_FINAL_SHARES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{FINAL_SHARES_HEAD}.json"))
                                   .read_text(encoding="utf-8"))
@@ -2627,14 +2629,15 @@ def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_
 def test_an_administrator_read_without_its_full_check_is_body_drift(name, how):
     """Both texts come from the migration: its own body is the pinned one, the weakened one is flagged. No database;
     test_verify_db alters the real function."""
-    statements, _ = _head_inputs(FINAL_SHARES_HEAD)
-    (sql,) = [s for s in statements if f"FUNCTION public.{name}(" in s]
+    head = SESSION_READS[name]
+    statements, _ = _head_inputs(head)
+    (sql,) = [s for s in statements if f"FUNCTION public.{name}(" in s and "$$" in s]
 
     def verdict(text):
-        cat = at(FINAL_SHARES_HEAD)
+        cat = at(head)
         (row,) = [r for r in cat["functions"] if r["name"] == name]
         row["src"] = _statement_objects([text])[0][name]
-        return found(cat, FINAL_SHARES_HEAD)
+        return found(cat, head)
     assert verdict(sql) == []
     assert verdict(weaken_admin_check(sql, how)) == ["body_drift"]
 
@@ -2690,3 +2693,29 @@ def test_the_session_check_of_the_reads_stays_volatile_and_a_definer(column, val
     (row,) = [r for r in cat["functions"] if r["name"] == "admin_session_present"]
     row[column] = value
     assert found(cat, FINAL_SHARES_HEAD) == [problem]
+
+
+FEE_READ_HEAD = "0129"  # creator fee read
+FIXTURE_FEE_READ = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{FEE_READ_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_fee_read_head_adds_one_reader_and_changes_nothing_else():
+    """Head 0129: ledger_admin_creator_fee joins as a hyperchat_app-only definer; every other expectation, 0102's two
+    functions included, is the preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(FEE_READ_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(FEE_READ_HEAD))
+    assert list(FIXTURE_FEE_READ["heads"]) == [FEE_READ_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_FEE_READ["heads"][FEE_READ_HEAD]
+    assert snap == FIXTURE_FEE_READ["snapshots"][FIXTURE_FEE_READ["heads"][FEE_READ_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, FEE_READ_HEAD) == FIXTURE_FEE_READ["behaviours"][
+        FIXTURE_FEE_READ["behaviour_heads"][FEE_READ_HEAD]]
+    reader = "ledger_admin_creator_fee"
+    for k in ("functions", "pins", "fn_acls"):
+        assert set(snap[k]) - set(before[k]) == {reader}, k
+        assert {n for n in before[k] if snap[k][n] != before[k][n]} == set(), k
+    assert snap["fn_acls"][reader] == ["hyperchat_app"]
+    assert set(snap["definers"]) - set(before["definers"]) == {reader}
+    assert all(snap[k] == before[k] for k in ("triggers", "runtime_rights", "roles"))
+    assert found(at(FEE_READ_HEAD), FEE_READ_HEAD) == []

@@ -84,6 +84,7 @@
     "kyc_record_grace_expiries()": ["hyperchat_app"],
     "kyc_restrict_creator(uuid,text,text,uuid)": ["hyperchat_app"],
     "kyc_revoke_grace(uuid,text,uuid)": ["hyperchat_app", "hyperchat_auth"],
+    "ledger_admin_creator_fee(uuid,uuid)": ["hyperchat_app"],
     "ledger_admin_creator_rates(uuid,uuid,integer,integer)": ["hyperchat_app"],
     "ledger_admin_entries(uuid,uuid,text,timestamp with time zone,timestamp with time zone,integer,integer)": ["hyperchat_app"],
     "ledger_admin_fx(uuid,uuid,integer)": ["hyperchat_app"],

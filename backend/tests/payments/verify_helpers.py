@@ -216,7 +216,8 @@ def restore_and_verify(before, restore, *, connect, read_state, ident, quarantin
 
 # ── the administrator reads' own check, taken out or weakened (owner decision 2026-12-23) ─────────────────────────
 ADMIN_READS = ("ledger_admin_summary", "ledger_admin_entries")
-SESSION_READS = (*ADMIN_READS, "ledger_settlement_preview")  # they ask admin_session_present (0122)
+# they ask admin_session_present (0122); at which head each has its text
+SESSION_READS = {**dict.fromkeys((*ADMIN_READS, "ledger_settlement_preview"), "0122"), "ledger_admin_creator_fee": "0129"}
 _ADMIN_CHECK = "IF NOT public.admin_session_present(p_actor) THEN"
 _IN_THE_READ = """IF NOT EXISTS (SELECT 1 FROM public.sessions live JOIN public.users person ON person.id = live.user_id
                        WHERE person.id = p_actor AND person.role = 'admin' AND person.is_active

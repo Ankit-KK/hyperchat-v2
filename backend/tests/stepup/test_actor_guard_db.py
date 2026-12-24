@@ -104,6 +104,7 @@ UNGUARDED_FUNCTIONS = {
     "admin_session_present": "reads only",
     "ledger_admin_entries": "reads only", "ledger_admin_fx": "reads only", "ledger_admin_summary": "reads only",
     "ledger_settlement_preview": "reads only", "ledger_admin_creator_rates": "reads only",
+    "ledger_admin_creator_fee": "reads only",
     "ledger_creator_rate_set": COLUMNS["ledger_creator_rates.actor_user_id"],
     "ledger_shadow_adjustment_record": COLUMNS["ledger_adjustments.actor_user_id"],
     "payment_refund_confirm": COLUMNS["payment_refund_confirmations.actor_user_id"],

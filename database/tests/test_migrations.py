@@ -1043,7 +1043,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0122: readonly SELECT on two, the poster's EXECUTE on the gated walker; its self-check pins them and
                 # test_0122 the round trip
                 "ledger_fx_share_settlements", "ledger_fx_refund_settlements",
-                "ledger_fx_shares_pending_gated(integer)")
+                "ledger_fx_shares_pending_gated(integer)",
+                # 0129 (creator fee read): EXECUTE hyperchat_app; test_0129 pins it
+                "ledger_admin_creator_fee(uuid,uuid)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -9112,6 +9114,62 @@ def test_obs_links_round_trip_keeps_existing_links_and_refuses_while_a_reveal_is
             conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
     finally:
         command.upgrade(cfg, "head")
+
+
+# ── 0129: the creator fee read ──
+def test_0129_round_trip_adds_only_the_fee_reader_and_leaves_0102s_functions_and_the_rates(monkeypatch):
+    """0129 adds ledger_admin_creator_fee with 0102's reader's owner, ACL, settings and definer, STABLE, and touches
+    neither 0102 function nor any rate row; the downgrade drops only the reader. (The figures:
+    backend/tests/payments/test_ledger_creator_fee_read_db.py.) Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0129").down_revision
+    sid = None
+    names = "('ledger_creator_rate_set', 'ledger_admin_creator_rates', 'ledger_admin_creator_fee')"
+    query = ("SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile, "
+             f"pg_get_function_identity_arguments(oid) FROM pg_proc WHERE proname IN {names} "
+             "AND pronamespace = 'public'::regnamespace")
+    rows = "SELECT to_jsonb(r) FROM public.ledger_creator_rates r WHERE r.streamer_id = %s"
+
+    def functions() -> dict:
+        with _owner() as conn:
+            return {r[0]: r[1:] for r in conn.execute(query)}
+    try:
+        command.downgrade(cfg, base)
+        before = functions()
+        assert set(before) == {"ledger_creator_rate_set", "ledger_admin_creator_rates"}
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, status, kyc_track) VALUES "
+                               "('authtest-fee-0129', 'Fee 0129 test', 'active', 'legacy') RETURNING id").fetchone()[0]
+            with conn.transaction():
+                conn.execute("SELECT set_config('hyperchat.ledger_rate_writer', 'ledger_creator_rate_set', true)")
+                conn.execute("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, "
+                             "previous_fee_bp, previous_tds_bp, actor_user_id, actor_email, reason) VALUES (%s, 1000, "
+                             "0, now() + interval '1 day', 1100, 0, gen_random_uuid(), 'mig@authtest.invalid', "
+                             "'test: a scheduled fee')", (sid,))
+            stored = conn.execute(rows, (sid,)).fetchall()
+        command.upgrade(cfg, "0129")
+        after = functions()
+        assert {k: v for k, v in after.items() if k in before} == before
+        reader = after["ledger_admin_creator_fee"]
+        assert reader[1:5] == before["ledger_admin_creator_rates"][1:5] and reader[5] == "s"  # owner, ACL, settings
+        assert reader[6] == "p_actor uuid, p_streamer uuid"
+        with _owner() as conn:
+            assert conn.execute(rows, (sid,)).fetchall() == stored
+        command.downgrade(cfg, base)
+        assert functions() == before
+        with _owner() as conn:
+            assert conn.execute(rows, (sid,)).fetchall() == stored
+    finally:
+        try:
+            with _owner() as conn, conn.transaction():
+                conn.execute("ALTER TABLE public.ledger_creator_rates DISABLE TRIGGER ledger_creator_rates_append_only")
+                conn.execute("DELETE FROM public.ledger_creator_rates WHERE streamer_id = %s", (sid,))
+                conn.execute("ALTER TABLE public.ledger_creator_rates ENABLE TRIGGER ledger_creator_rates_append_only")
+                conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
+        finally:  # a failed clean-up must not leave later tests below head
+            command.upgrade(cfg, "head")
     assert _version() == HEAD
 # ── 0122: the final exchange rate for both shares ──
 _REPLACED_0122 = ("ledger_post_donation", "ledger_post_stripe_donation", "ledger_reversal_state",
