@@ -621,7 +621,8 @@ path here sends money. Paying any agency still needs the owner's separate approv
 `payee_verification_bound` (0133), `voided_payment_kept` (0138), `payment_evidence`, `check_before_transfer` and
 `refund_dispute_reconciliation` (0146). While the list is not empty the database refuses (SQLSTATE `HC123`) to turn the
 `payments` switch on and to record a payment or a correction. Turning the switch off, voiding, and the `eligibility` switch
-stay possible. Only the migration that brings a safeguard takes out its entry. An empty list does not authorize a payment.
+stay possible. The payment and correction routes then answer 409 `safeguards_missing`; nothing is written and the step-up
+grant stays unspent. Only the migration that brings a safeguard takes out its entry. An empty list does not authorize a payment.
 The upgrade to 0123 stops while the switch is on.
 
 - `POST /api/v1/admin/agency-invoices/{id}/payment` `{paid_on, method, reference, note?, payout_line_ref?}` (201;

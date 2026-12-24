@@ -82,11 +82,25 @@ def test_the_verifier_reports_a_missing_and_a_disabled_guard(table):
     assert found(at(HEAD), HEAD) == [] and (table, name) in verify.HEAD_DELTAS[HEAD]["triggers"]
 
 
-def test_the_verifier_compares_the_pinned_trigger_of_the_two_agency_tables():
-    assert verify.PINNED_TRIGGER_ONLY == {"agency_finance_switches", "agency_invoice_payments"}
+AGENCY_TABLES = {"agency_finance_switches", "agency_invoice_payments", "agency_invoice_payment_voids"}
+
+
+@pytest.mark.parametrize("table", sorted(AGENCY_TABLES))
+def test_the_verifier_compares_every_trigger_of_the_agency_payment_tables(table):
+    assert verify.PINNED_TRIGGER_ONLY == AGENCY_TABLES
+    names = [t["name"] for t in at(HEAD)["triggers"] if t["rel"] == table]
+    assert {f"{table}_append_only", f"{table}_append_only_truncate"} < set(names)
+    for name in names:  # removed, or disabled
+        cat = at(HEAD)
+        (row,) = [t for t in cat["triggers"] if t["name"] == name]
+        row["enabled"] = "D"
+        assert found(cat, HEAD) == ["trigger_binding:enabled"], name
+        cat["triggers"].remove(row)
+        assert found(cat, HEAD) == ["trigger_binding:missing"], name
     cat = at(HEAD)
-    guard = next(t for t in cat["triggers"] if t["name"] == "agency_invoice_payments_safeguard")
-    cat["triggers"].append({**guard, "name": "agency_invoice_payments_correction"})
-    assert found(cat, HEAD) == []
-    cat["triggers"].append({**guard, "rel": "ledger_payout_exports", "name": "x"})
-    assert len(found(cat, HEAD)) == 1
+    extra = {**cat["triggers"][0], "rel": table, "name": f"{table}_zz"}
+    cat["triggers"].append(extra)
+    assert found(cat, HEAD) == ["unexpected_trigger"]
+    before = at("0122")  # the tables exist before 0123 and are out of scope there
+    before["triggers"].append(extra)
+    assert found(before, "0122") == []

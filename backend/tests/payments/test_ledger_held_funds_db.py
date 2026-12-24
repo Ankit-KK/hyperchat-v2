@@ -1,7 +1,9 @@
 """0123 on PostgreSQL (Q-25, Q-132): only an approved donation is payable, and a rejected one's money is held apart."""
 
+import importlib.util
 import threading
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -17,8 +19,9 @@ from tests.payments.test_ledger_fx_settlement_db import _clean_fx, _rzp_usd, _se
 from tests.payments.test_ledger_fx_shares_db import _clean_shares, _final, _payable, _shares  # noqa: F401
 from tests.payments.test_ledger_payout_db import _admin, _build, _now
 from tests.payments.test_ledger_settlement_db import _clean, importer  # noqa: F401 (fixtures)
-from tests.payments.test_payout_batches_db import _close, _creator, _earn, _lines, gate_open, policy  # noqa: F401
-from tests.payments.test_payout_fence_db import _staged
+from tests.payments.test_payout_batches_db import (  # noqa: F401 (gate_open, policy: the fixtures)
+    _close, _creator, _earn, _lines, _written, gate_open, policy)
+from tests.payments.test_payout_fence_db import _Run, _staged, _waiting
 from tests.stepup.test_sec_a_f_db import api  # noqa: F401 (the fixture)
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
@@ -361,6 +364,175 @@ def test_no_payout_stage_passes_after_a_rejection(api, policy, stage):  # noqa: 
     assert refused.status_code == 409 and refused.json()["code"] == "balance_changed", refused.text
     _moderate(did, "approved")
     assert step().status_code == 200
+
+
+# ── every donation a batch includes must be payable, whatever else the creator earned ──
+
+def _figures(sid: str) -> tuple[int, int, int]:
+    """(eligible, instructed, balance) now."""
+    with db("hyperchat_readonly") as conn:
+        return conn.execute("SELECT o_eligible_net, o_instructed_before, o_balance FROM "
+                            "public.ledger_payout_figures(%s, now())", (sid,)).fetchone()
+
+
+def _only(sid: str) -> str:
+    with fixture_db() as conn:
+        (row,) = conn.execute("SELECT id::text FROM public.donations WHERE streamer_id = %s", (sid,)).fetchall()
+    return row[0]
+
+
+def _next_payout(sid: str) -> tuple[int, set]:
+    """Build the next instruction: (amount, the donations it includes)."""
+    outcome, iid = _build(sid, _now())
+    assert outcome == "instructed"
+    with fixture_db() as conn:
+        return conn.execute("SELECT amount_inr_paise FROM public.ledger_payout_instructions WHERE id = %s",
+                            (iid,)).fetchone()[0], {r[0] for r in conn.execute(
+                                "SELECT donation_id::text FROM public.ledger_payout_instruction_donations "
+                                "WHERE instruction_id = %s", (iid,)).fetchall()}
+
+
+def _balance_only_problem(batch: int, stage: str) -> str | None:
+    """TEST-ONLY, rolled back: the answer without the check of each donation."""
+    path = Path(__file__).resolve().parents[3] / "database/migrations/versions/0097_ledger_payout_export.py"
+    spec = importlib.util.spec_from_file_location("_held_funds_0097", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        conn.execute(module.PROBLEM_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1))
+        return conn.execute("SELECT public.ledger_payout_batch_problem(%s, %s)", (batch, stage)).fetchone()[0]
+
+
+@pytest.mark.parametrize("walker", [False, True])
+@pytest.mark.parametrize("stage", ["approve", "manifest", "export"])
+def test_other_earnings_never_cover_a_rejected_donation(api, policy, stage, walker):  # noqa: F811
+    """Two donations of 8,900 each: the included one is rejected while the other became payable, so the balance is 0."""
+    if walker:
+        with fixture_db() as conn:
+            conn.execute(SWITCH, (True,))
+    step, sid, batch = _staged(api, policy, stage, f"cover-{stage}-{walker}")
+    first = _only(sid)
+    assert _figures(sid) == (8900, 8900, 0)
+    second, _ = _one(sid, 100, "pending")
+    _moderate(second, "approved")
+    assert _figures(sid) == (17800, 8900, 8900)
+    _moderate(first, "rejected")
+    if walker:
+        assert _sync(first) == "moved_to_held"
+    assert _figures(sid) == (8900, 8900, 0)
+    assert _balance_only_problem(batch, stage) is None  # so it is the check of each donation that refuses
+    before = _written(batch)
+    refused = step()
+    assert refused.status_code == 409 and refused.json()["code"] == "balance_changed", refused.text
+    assert _written(batch) == before
+    with fixture_db() as conn:  # TEST-ONLY: as the rejection of the batch voids its instruction
+        conn.execute("INSERT INTO public.ledger_payout_instruction_voids (instruction_id, reason) SELECT "
+                     "l.instruction_id, 'test only: voided' FROM public.ledger_payout_batch_lines l "
+                     "WHERE l.batch_id = %s", (batch,))
+    assert _next_payout(sid) == (8900, {second})  # the approved donation and nothing else
+
+
+def test_without_a_rejection_other_earnings_change_nothing_and_no_payout_row_is_ever_edited(api, policy):  # noqa: F811
+    step, sid, batch = _staged(api, policy, "export", "cover-control")
+    second, _ = _one(sid)
+    assert step().status_code == 200
+    assert _figures(sid) == (17800, 8900, 8900) and _next_payout(sid) == (8900, {second})
+    for table, column in (("ledger_payout_batches", "built_at"), ("ledger_payout_batch_lines", "batch_id"),
+                          ("ledger_payout_batch_events", "batch_id"), ("ledger_payout_manifests", "batch_id"),
+                          ("ledger_payout_exports", "batch_id"), ("ledger_payout_export_deliveries", "batch_id")):
+        key = "id" if table == "ledger_payout_batches" else "batch_id"
+        for sql in (f"UPDATE public.{table} SET {column} = {column} WHERE {key} = %s",
+                    f"DELETE FROM public.{table} WHERE {key} = %s"):
+            with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
+                conn.execute(sql, (batch,))
+
+
+def test_one_rejected_donation_of_several_refuses_the_batch(policy):  # noqa: F811
+    policy(_admin())
+    sid, _ = _creator()
+    included = [_one(sid, amount)[0] for amount in (100, 200)]
+    as_of = _now()
+    assert _build(sid, as_of)[0] == "instructed"
+    _, batch = _close(as_of)
+    _one(sid, 500)  # more than either of them
+    assert _problem(batch) is None
+    for did in included:
+        for status in ("rejected", "pending"):
+            _moderate(did, status)
+            assert _figures(sid)[2] > 0 and _problem(batch) == "balance_changed"
+        _moderate(did, "approved")
+        assert _problem(batch) is None
+
+
+def test_a_dispute_a_hold_and_a_refund_that_other_earnings_cover(policy):  # noqa: F811
+    """A dispute flag or a PAY-15 hold on an included donation refuses the batch. A refund stays in the figures as a lower
+    share, so what is paid in total is right and the batch may go on."""
+    policy(_admin())
+    for change in ("dispute", "hold", "refund"):
+        sid, _ = _creator()
+        did, pid = _one(sid)
+        as_of = _now()
+        assert _build(sid, as_of)[0] == "instructed"
+        _, batch = _close(as_of)
+        _one(sid)
+        assert _problem(batch) is None
+        if change == "dispute":
+            _apply(did, 0, flags=("F-OPEN",))
+            assert _figures(sid)[2] == 0 and _problem(batch) == "balance_changed"
+        elif change == "hold":
+            assert _apply(did, None, hold="H-CONFLICT") == "hold"
+            assert _figures(sid)[2] == 0 and _problem(batch) == "payout_block"  # 0084's own block answers first
+        else:
+            _refund(did, pid, 10000, [])
+            assert _problem(batch) == "blocks_present"  # not in the ledger yet
+            assert _post(did) == "reversed"
+            assert _figures(sid) == (8900, 8900, 0) and _problem(batch) is None
+            _export_event(batch)
+            assert _figures(sid) == (8900, 8900, 0)  # nothing more is owed: 8,900 in total, for the second donation
+
+
+def test_a_batch_without_a_record_of_its_donations_is_refused(policy):  # noqa: F811
+    policy(_admin())
+    sid, _ = _creator()
+    _one(sid)
+    as_of = _now()
+    _, iid = _build(sid, as_of)
+    _, batch = _close(as_of)
+    assert _problem(batch) is None
+    with fixture_db() as conn, conn.transaction():  # TEST-ONLY: as built before 0123
+        conn.execute("ALTER TABLE public.ledger_payout_instructions DISABLE TRIGGER USER")
+        conn.execute("UPDATE public.ledger_payout_instructions SET donations_recorded = false WHERE id = %s", (iid,))
+        conn.execute("ALTER TABLE public.ledger_payout_instructions ENABLE TRIGGER USER")
+    assert _problem(batch) == "balance_changed"  # nothing changed, and nothing says so
+
+
+def test_a_rejection_and_an_export_exclude_each_other(api, policy):  # noqa: F811
+    """0097's fence: the one that has the payout lock first is finished before the other decides."""
+    step, sid, batch = _staged(api, policy, "export", "cover-race-a")
+    first = _only(sid)
+    _one(sid)
+    with fixture_db() as w:  # the rejection first: the export waits for it, and sees it
+        w.execute("BEGIN")
+        w.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (first,))
+        export = _Run(step)
+        assert _waiting(), "the export did not wait for the open rejection"
+        w.execute("COMMIT")
+    r = export.value()
+    assert r.status_code == 409 and r.json()["code"] == "balance_changed", r.text
+    _moderate(first, "approved")
+    with fixture_db() as holder:  # the export first: the rejection waits, and finds the donation paid out
+        holder.execute("BEGIN")
+        holder.execute("SELECT public.ledger_payout_lock()")
+        export = _Run(step)
+        assert _waiting(1), "the export did not queue"
+        rejection = _Run(lambda: _moderate(first, "rejected"))
+        assert _waiting(2), "the rejection did not queue behind the export"
+        holder.execute("COMMIT")
+    r = export.value()
+    assert r.status_code == 200 and r.headers["x-export-result"] == "exported", r.text
+    rejection.value()
+    assert _figures(sid) == (17800, 8900, 8900)  # paid out before the rejection: the next payout is not lowered
+    assert "paid_out_before_rejection" in _listed(first)
 
 
 # ── switch, start and access ─────────────────────────────────────────────────────

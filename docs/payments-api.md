@@ -799,9 +799,10 @@ Shadow only: nothing here pays or settles (P-8).
   - *Already paid out.* A donation counts as paid when an unvoided instruction included it and that batch was exported.
     Rejected after that, nothing moves by itself and the next payout is not lowered; the ledger check lists it under
     `held_funds.paid_out_before_rejection` for the owner. A rejection between the build and the export refuses the batch
-    (`balance_changed`). The payout build records what each instruction includes
-    (`ledger_payout_instruction_donations`). An instruction built before 0123 has no record: it counts if it could have
-    included the donation.
+    (`balance_changed`) at approval, manifest and export, also when other earnings cover the amount: every donation the
+    batch includes must still be payable. The payout build records what each instruction includes
+    (`ledger_payout_instruction_donations`). An instruction built before 0123 has no record: once exported, it counts if
+    it could have included the donation; a batch with one that is not exported yet is refused.
   - *Held account.* `ledger_held_sync(donation)` (owner-only definer) moves what is left of a rejected donation out of the
     creator's and the platform's shares into the component `held`, and reverses its commission, by added `held_move`
     entries (signed). An approval moves it back. It always posts the difference to the target, so refunds, lost disputes
@@ -816,8 +817,9 @@ Shadow only: nothing here pays or settles (P-8).
     (`donation_not_approved`) until the donation is approved and its money is back.
   - *Activation:* `hyperchat_ledger_poster` may run `ledger_held_pending_gated(max)` only. It answers `{"disabled": 0}`
     until the owner runs `ledger_set_held_funds(true, operator, approval reference, reason)`. No program calls it yet.
-    Donations booked before the first switch-on are listed (`held_funds.not_moved`), never moved. The payout figures are
-    the same with the walker off and on.
+    Donations booked before the first switch-on are listed (`held_funds.not_moved`), never moved. The payout figures
+    do not wait for the walker to withhold a donation. The one difference with the walker on: a donation approved again is
+    payable only after its money was moved back.
 - **L-FX-1:** `ledger_fx_unsettled(streamer, as_of)` (owner-only) lists the provisional conversions that no settlement
   record explains yet: since 0098, every recognized non-INR donation on either gateway, and since 0122 every
   Stripe donation, without a record (a bare fx entry explains nothing). They block those donations' payouts: `ledger_payout_figures` does so since 0122, by the final-share

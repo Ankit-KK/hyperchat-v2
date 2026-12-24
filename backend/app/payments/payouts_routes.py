@@ -45,8 +45,8 @@ _REFUSALS = {
     "payout_gate_closed": (409, "The payout gate is closed: check the payment monitors and evidence, then try again"),
     "busy": (503, "Another payout action or a payment update is in progress: try again in a moment"),
     "safeguards_missing": (409, "Payouts are closed: a required safeguard is not installed yet"),
-    "balance_changed": (409, "A creator's balance fell since the build (refund, hold or dispute): reject the batch "
-                             "and walk again"),
+    "balance_changed": (409, "A creator's balance fell, or a donation in the batch is no longer payable (refund, hold, "
+                             "dispute or rejection): reject the batch and walk again"),
 }
 
 

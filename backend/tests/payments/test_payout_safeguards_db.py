@@ -2,12 +2,13 @@
 The list of every way to the guarded tables is at the end: a new function that reaches one fails there."""
 
 import re
+from datetime import date
 
 import psycopg
 import pytest
 
 from tests.agency.test_agency_commission_rates_db import admin_id
-from tests.agency.test_agency_invoicing_db import store  # noqa: F401 (the fixture)
+from tests.agency.test_agency_invoicing_db import ADMIN_INV, store  # noqa: F401 (store: the fixture)
 from tests.agency.test_agency_payments_db import _forget_switches, approved, pay, payments_switch, void  # noqa: F401
 from tests.agency.test_agency_payout_countries_db import _forget_countries  # noqa: F401 (autouse)
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
@@ -179,6 +180,10 @@ def test_a_switch_that_was_already_on_lets_no_payment_or_correction_be_recorded(
             assert pay(a, h, invoice, "UTR-SG-1").status_code == 201
             voided = void(a, h, invoice).json()["payment_id"]
             _, _, _, other, _, _ = approved(portal, "apsg-new", "XB")
+        assert _closed(pay(a, h, other, "UTR-SG-2"))  # the routes: the same answer as a payout route
+        assert _closed(a.post(f"{ADMIN_INV}/{invoice}/payment/correct", headers=h, json={
+            "corrects_payment_id": voided, "correction_reason": "wrong date", "paid_on": date.today().isoformat(),
+            "method": "bank_transfer", "reference": "UTR-SG-1"}))
     finally:
         portal.app_state.settings = before
     actor, rows = admin_id("apsg-pay-root"), _count("agency_invoice_payments")
@@ -209,8 +214,9 @@ WRITERS = {"ledger_payout_approval_policy": set(),  # the database owner's own i
            "agency_finance_switches": set(),  # likewise
            "agency_invoice_payments": {"agency_invoice_payment_write"}}
 READERS = {"ledger_payout_approval_policy": {
-               "ledger_payout_batch_approve", "ledger_payout_batch_reject", "ledger_payout_config_guard",
-               "ledger_payout_export_batch", "ledger_payout_manifest_build", "ledger_payout_walk_prepare"},
+               "ledger_payout_batch_approve", "ledger_payout_batch_problem", "ledger_payout_batch_reject",
+               "ledger_payout_config_guard", "ledger_payout_export_batch", "ledger_payout_manifest_build",
+               "ledger_payout_walk_prepare"},
            "ledger_payout_manifests": {"ledger_payout_export_batch"},
            "payment_payout_clearances": {"payment_payout_clearance_check"},
            "agency_finance_switches": {"agency_finance_switch_on", "agency_payment_safeguard_guard"},

@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0123": "69489f91b28520256d6427421ecc4669be59286234f56c6a15a8ee6f9d5cbf65"
+  "0123": "4d67a6937f1bcf6c516adedf58a24120eaaffee5404a4c309f09dd0043552270"
  },
  "behaviours": {
-  "69489f91b28520256d6427421ecc4669be59286234f56c6a15a8ee6f9d5cbf65": {
+  "4d67a6937f1bcf6c516adedf58a24120eaaffee5404a4c309f09dd0043552270": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -3928,6 +3928,66 @@
       "function|agency_commission_post_pending|function_acl:agency_commission_post_pending(p_max integer):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "exec:agency_invoice_payment_correction_guard": [
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():PUBLIC:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_alertdelivery:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_app:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_auth:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_history:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_invoice_scan:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_ledger:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_ledger_poster:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_lifecycle:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_migrator:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_paymonitor:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_payrecovery:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_rates:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_readonly:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_settle:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_stepup:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "exec:agency_invoice_payment_reference_claim": [
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():PUBLIC:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_alertdelivery:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_app:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_auth:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_history:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_invoice_scan:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_ledger:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_ledger_poster:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_lifecycle:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_migrator:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_paymonitor:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_payrecovery:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_rates:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_readonly:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_settle:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_stepup:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "exec:agency_invoice_payment_reference_release": [
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():PUBLIC:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_alertdelivery:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_app:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_auth:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_history:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_invoice_scan:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_ledger:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_ledger_poster:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_lifecycle:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_migrator:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_paymonitor:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_payrecovery:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_rates:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_readonly:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_settle:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_stepup:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "exec:agency_payment_safeguard_guard": [
       "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():PUBLIC:EXECUTE",
       "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_alertdelivery:EXECUTE",
@@ -7571,6 +7631,18 @@
       "function|agency_commission_post_pending|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "proisstrict:agency_invoice_payment_correction_guard": [
+      "function|agency_invoice_payment_correction_guard|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "proisstrict:agency_invoice_payment_reference_claim": [
+      "function|agency_invoice_payment_reference_claim|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "proisstrict:agency_invoice_payment_reference_release": [
+      "function|agency_invoice_payment_reference_release|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "proisstrict:agency_payment_safeguard_guard": [
       "function|agency_payment_safeguard_guard|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
@@ -8245,6 +8317,18 @@
      ],
      "prosecdef:agency_commission_post_pending": [
       "function|agency_commission_post_pending|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "prosecdef:agency_invoice_payment_correction_guard": [
+      "function|agency_invoice_payment_correction_guard|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "prosecdef:agency_invoice_payment_reference_claim": [
+      "function|agency_invoice_payment_reference_claim|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "prosecdef:agency_invoice_payment_reference_release": [
+      "function|agency_invoice_payment_reference_release|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "prosecdef:agency_payment_safeguard_guard": [
@@ -24683,6 +24767,63 @@
       "function|agency_commission_post_pending|function_acl:agency_commission_post_pending(p_max integer):hyperchat_stepup:EXECUTE",
       "function|agency_commission_post_pending|function_acl:agency_commission_post_pending(p_max integer):hyperchat_worker:EXECUTE"
      ],
+     "exec:agency_invoice_payment_correction_guard": [
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():PUBLIC:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_alertdelivery:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_app:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_auth:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_history:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_invoice_scan:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_ledger:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_ledger_poster:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_lifecycle:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_migrator:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_paymonitor:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_payrecovery:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_rates:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_readonly:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_settle:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_stepup:EXECUTE",
+      "function|agency_invoice_payment_correction_guard|function_acl:agency_invoice_payment_correction_guard():hyperchat_worker:EXECUTE"
+     ],
+     "exec:agency_invoice_payment_reference_claim": [
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():PUBLIC:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_alertdelivery:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_app:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_auth:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_history:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_invoice_scan:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_ledger:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_ledger_poster:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_lifecycle:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_migrator:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_paymonitor:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_payrecovery:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_rates:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_readonly:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_settle:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_stepup:EXECUTE",
+      "function|agency_invoice_payment_reference_claim|function_acl:agency_invoice_payment_reference_claim():hyperchat_worker:EXECUTE"
+     ],
+     "exec:agency_invoice_payment_reference_release": [
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():PUBLIC:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_alertdelivery:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_app:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_auth:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_history:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_invoice_scan:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_ledger:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_ledger_poster:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_lifecycle:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_migrator:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_paymonitor:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_payrecovery:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_rates:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_readonly:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_settle:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_stepup:EXECUTE",
+      "function|agency_invoice_payment_reference_release|function_acl:agency_invoice_payment_reference_release():hyperchat_worker:EXECUTE"
+     ],
      "exec:agency_payment_safeguard_guard": [
       "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():PUBLIC:EXECUTE",
       "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_alertdelivery:EXECUTE",
@@ -28041,6 +28182,15 @@
      "proisstrict:agency_commission_post_pending": [
       "function|agency_commission_post_pending|function_attr:proisstrict"
      ],
+     "proisstrict:agency_invoice_payment_correction_guard": [
+      "function|agency_invoice_payment_correction_guard|function_attr:proisstrict"
+     ],
+     "proisstrict:agency_invoice_payment_reference_claim": [
+      "function|agency_invoice_payment_reference_claim|function_attr:proisstrict"
+     ],
+     "proisstrict:agency_invoice_payment_reference_release": [
+      "function|agency_invoice_payment_reference_release|function_attr:proisstrict"
+     ],
      "proisstrict:agency_payment_safeguard_guard": [
       "function|agency_payment_safeguard_guard|function_attr:proisstrict"
      ],
@@ -28547,6 +28697,15 @@
      ],
      "prosecdef:agency_commission_post_pending": [
       "function|agency_commission_post_pending|security"
+     ],
+     "prosecdef:agency_invoice_payment_correction_guard": [
+      "function|agency_invoice_payment_correction_guard|security"
+     ],
+     "prosecdef:agency_invoice_payment_reference_claim": [
+      "function|agency_invoice_payment_reference_claim|security"
+     ],
+     "prosecdef:agency_invoice_payment_reference_release": [
+      "function|agency_invoice_payment_reference_release|security"
      ],
      "prosecdef:agency_payment_safeguard_guard": [
       "function|agency_payment_safeguard_guard|security"
@@ -40847,10 +41006,10 @@
   }
  },
  "heads": {
-  "0123": "4710452163e4b2f374fea426ab8716ef5d738e1138ba03541a05ea89ea67e93d"
+  "0123": "008b7b1451a40477f6347684d63b0fc4670ac753432d023d1083f41d3b6030d1"
  },
  "snapshots": {
-  "4710452163e4b2f374fea426ab8716ef5d738e1138ba03541a05ea89ea67e93d": {
+  "008b7b1451a40477f6347684d63b0fc4670ac753432d023d1083f41d3b6030d1": {
    "column_acl": [
     [
      "donations",
@@ -41182,6 +41341,9 @@
     "admin_session_present",
     "agency_commission_post",
     "agency_commission_post_pending",
+    "agency_invoice_payment_correction_guard",
+    "agency_invoice_payment_reference_claim",
+    "agency_invoice_payment_reference_release",
     "alert_delivery_health",
     "alert_next_attempt_at",
     "donation_accounting_apply",
@@ -41287,6 +41449,9 @@
      "hyperchat_ledger",
      "hyperchat_ledger_poster"
     ],
+    "agency_invoice_payment_correction_guard": [],
+    "agency_invoice_payment_reference_claim": [],
+    "agency_invoice_payment_reference_release": [],
     "agency_payment_safeguard_guard": [],
     "agency_payment_safeguards_missing": [],
     "alert_channel_result": [],
@@ -41666,6 +41831,36 @@
      ],
      "provolatile": "v",
      "returns": "jsonb",
+     "strict": false
+    },
+    "agency_invoice_payment_correction_guard": {
+     "args": "",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, public, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "trigger",
+     "strict": false
+    },
+    "agency_invoice_payment_reference_claim": {
+     "args": "",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, public, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "trigger",
+     "strict": false
+    },
+    "agency_invoice_payment_reference_release": {
+     "args": "",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, public, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "trigger",
      "strict": false
     },
     "agency_payment_safeguard_guard": {
@@ -43601,6 +43796,9 @@
     "admin_session_present": "71d25a9f4dce00ae1156e194ba974c49",
     "agency_commission_post": "f2aa601bbaf903b362a9cf47f34ca95a",
     "agency_commission_post_pending": "9595d4f6b87bd45c0abb176f6398bfbb",
+    "agency_invoice_payment_correction_guard": "1667810fa297c93d2fe23f8ca208a672",
+    "agency_invoice_payment_reference_claim": "cd4e0706e46b1c664a2166d2f6072004",
+    "agency_invoice_payment_reference_release": "cea6b44d44353d89a7987e868245e2d0",
     "agency_payment_safeguard_guard": "f2bc0d87f17c6b85f0548d7fc055deb5",
     "agency_payment_safeguards_missing": "18d3311ef8e6e6d0c65702e81f35135c",
     "alert_channel_result": "eb12e8f4556e97b5c8127f83e0bde4f2",
@@ -43654,7 +43852,7 @@
     "ledger_payout_batch_approve": "c6295e9d28597aec472531df94cee1ac",
     "ledger_payout_batch_close": "bc9be829744512186617b8b609d164f2",
     "ledger_payout_batch_payment_block": "4b6d7010ad95cfd11adf7b63d2218319",
-    "ledger_payout_batch_problem": "0b2e6cc8f1fdb01f2640306c2edcd3ae",
+    "ledger_payout_batch_problem": "1280e9fb8e2e3f9c621c1af7f2f4acf2",
     "ledger_payout_batch_reject": "8559319fb8fe27abf88ce8b61c9ae365",
     "ledger_payout_config_guard": "88b99029f5247314660830730c2ec317",
     "ledger_payout_donations": "4077ff9673f7212daa80074ec74ed129",
@@ -50506,8 +50704,83 @@
       "TRUNCATE"
      ]
     ],
+    "agency_finance_switches.agency_finance_switches_append_only": [
+     "ledger_entries_append_only",
+     "BEFORE",
+     "ROW",
+     [
+      "DELETE",
+      "UPDATE"
+     ]
+    ],
+    "agency_finance_switches.agency_finance_switches_append_only_truncate": [
+     "ledger_entries_append_only",
+     "BEFORE",
+     "STATEMENT",
+     [
+      "TRUNCATE"
+     ]
+    ],
     "agency_finance_switches.agency_finance_switches_safeguard": [
      "agency_payment_safeguard_guard",
+     "BEFORE",
+     "ROW",
+     [
+      "INSERT"
+     ]
+    ],
+    "agency_invoice_payment_voids.agency_invoice_payment_voids_append_only": [
+     "ledger_entries_append_only",
+     "BEFORE",
+     "ROW",
+     [
+      "DELETE",
+      "UPDATE"
+     ]
+    ],
+    "agency_invoice_payment_voids.agency_invoice_payment_voids_append_only_truncate": [
+     "ledger_entries_append_only",
+     "BEFORE",
+     "STATEMENT",
+     [
+      "TRUNCATE"
+     ]
+    ],
+    "agency_invoice_payment_voids.agency_invoice_payment_voids_release": [
+     "agency_invoice_payment_reference_release",
+     "AFTER",
+     "ROW",
+     [
+      "INSERT"
+     ]
+    ],
+    "agency_invoice_payments.agency_invoice_payments_append_only": [
+     "ledger_entries_append_only",
+     "BEFORE",
+     "ROW",
+     [
+      "DELETE",
+      "UPDATE"
+     ]
+    ],
+    "agency_invoice_payments.agency_invoice_payments_append_only_truncate": [
+     "ledger_entries_append_only",
+     "BEFORE",
+     "STATEMENT",
+     [
+      "TRUNCATE"
+     ]
+    ],
+    "agency_invoice_payments.agency_invoice_payments_claim": [
+     "agency_invoice_payment_reference_claim",
+     "AFTER",
+     "ROW",
+     [
+      "INSERT"
+     ]
+    ],
+    "agency_invoice_payments.agency_invoice_payments_correction": [
+     "agency_invoice_payment_correction_guard",
      "BEFORE",
      "ROW",
      [

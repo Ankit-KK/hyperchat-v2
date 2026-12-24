@@ -843,7 +843,8 @@ def test_load_reads_the_union_and_row_security_refuses_only_within_the_database_
         union = verify.all_heads()
         assert params[verify.CAT_TABLE_ACL]["rels"] == list(union.rights_relations) and SECRETS in union.rights_relations
         assert params[verify.CAT_TRIGGERS]["rels"] == [
-            *union.trigger_relations, "agency_finance_switches", "agency_invoice_payments"]  # 0123: one pinned guard each
+            *union.trigger_relations, "agency_finance_switches", "agency_invoice_payment_voids",
+            "agency_invoice_payments"]  # 0123: in scope for their triggers only
         assert params[verify.CAT_RULES]["rels"] == list(union.read_relations)  # 6a-2.11: the widest scope
         assert params[verify.CAT_FUNCTIONS]["names"] == sorted(union.functions) and HMAC in union.functions
     assert SECRETS in params[verify.CAT_RELATIONS]["rels"]
@@ -2702,13 +2703,17 @@ HELD_FUNDS_ACLS = {"ledger_payout_exported": ["hyperchat_readonly"], "ledger_pay
                    "payout_safeguards_missing": [], "agency_payment_safeguards_missing": [], "payout_safeguard_guard": [],
                    "agency_payment_safeguard_guard": []}
 HELD_FUNDS_REPLACED = {"ledger_payout_figures", "ledger_payout_shadow_build", "ledger_fx_shares_settle",
-                       "ledger_fx_account_holds", "agency_commission_post", "ledger_admin_entries"}
+                       "ledger_fx_account_holds", "agency_commission_post", "ledger_admin_entries",
+                       "ledger_payout_batch_problem"}
+# 0106's trigger functions, unchanged, compared from this head on
+HELD_FUNDS_ADOPTED = {"agency_invoice_payment_correction_guard", "agency_invoice_payment_reference_claim",
+                      "agency_invoice_payment_reference_release"}
 
 
 def test_the_held_funds_head_adds_its_functions_and_repins_only_the_bodies_it_replaces():
     """Head 0123: two reader functions behind the payout figures, two owner-only definers and the poster's gated walker,
-    three append-only tables, the payout fence on three relations, six replaced bodies, and two lists of safeguards with
-    their guard on seven tables; nothing else changes."""
+    three append-only tables, the payout fence on three relations, seven replaced bodies, two lists of safeguards with
+    their guard on seven tables, and the triggers of three agency payment tables with their functions; nothing else."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(HELD_FUNDS_HEAD) - 1]))
     snap = snapshot.canonical(after_fields(HELD_FUNDS_HEAD))
@@ -2718,12 +2723,16 @@ def test_the_held_funds_head_adds_its_functions_and_repins_only_the_bodies_it_re
     assert snapshot.behaviour(i10_problems, snap, HELD_FUNDS_HEAD) == FIXTURE_HELD_FUNDS["behaviours"][
         FIXTURE_HELD_FUNDS["behaviour_heads"][HELD_FUNDS_HEAD]]
     assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == (
-        set(HELD_FUNDS_ACLS) | HELD_FUNDS_REPLACED)
+        set(HELD_FUNDS_ACLS) | HELD_FUNDS_REPLACED | HELD_FUNDS_ADOPTED)
     assert set(snap["definers"]) - set(before["definers"]) == {
-        "ledger_held_sync", "ledger_set_held_funds", "ledger_held_pending_gated"}
+        "ledger_held_sync", "ledger_set_held_funds", "ledger_held_pending_gated"} | HELD_FUNDS_ADOPTED
     tables = ("ledger_held_moves", "ledger_payout_instruction_donations", "ledger_held_funds_switch")
+    agency = ("agency_finance_switches", "agency_invoice_payments", "agency_invoice_payment_voids")
     assert set(snap["triggers"]) - set(before["triggers"]) == {
-        f"{t}.{t}_{s}" for t in tables for s in ("append_only", "append_only_truncate")} | {
+        f"{t}.{t}_{s}" for t in tables + agency for s in ("append_only", "append_only_truncate")} | {
+        "agency_invoice_payments.agency_invoice_payments_correction",
+        "agency_invoice_payments.agency_invoice_payments_claim",
+        "agency_invoice_payment_voids.agency_invoice_payment_voids_release"} | {
         f"{t}.{t}_payout_fence" for t in ("ledger_payout_instruction_donations", "ledger_payout_batch_lines",
                                           "ledger_payout_batch_events")} | {
         f"{t}.{t}_safeguard" for t in (
@@ -2733,6 +2742,7 @@ def test_the_held_funds_head_adds_its_functions_and_repins_only_the_bodies_it_re
     assert all(snap["runtime_rights"][t] == [] for t in tables)
     assert {n: snap["fn_acls"][n] for n in HELD_FUNDS_ACLS} == HELD_FUNDS_ACLS
     for k in ("functions", "fn_acls"):
-        assert {n: v for n, v in snap[k].items() if n not in HELD_FUNDS_ACLS} == before[k], k
+        assert {n: v for n, v in snap[k].items() if n not in set(HELD_FUNDS_ACLS) | HELD_FUNDS_ADOPTED} == before[k], k
+    assert all(snap["fn_acls"][n] == [] for n in HELD_FUNDS_ADOPTED)
     assert snap["roles"] == before["roles"]
     assert found(at(HELD_FUNDS_HEAD), HELD_FUNDS_HEAD) == []

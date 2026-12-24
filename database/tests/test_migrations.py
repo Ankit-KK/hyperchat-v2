@@ -9248,8 +9248,8 @@ def test_0122_re_evaluates_the_matches_stored_before_it_and_the_downgrade_restor
 
 # ── 0123: held funds of rejected donations ──
 _REPLACED_0123 = ("agency_commission_block_reason", "agency_commission_margins", "agency_commission_post",
-                  "ledger_admin_entries", "ledger_fx_account_holds", "ledger_fx_shares_settle", "ledger_payout_figures",
-                  "ledger_payout_shadow_build")
+                  "ledger_admin_entries", "ledger_fx_account_holds", "ledger_fx_shares_settle",
+                  "ledger_payout_batch_problem", "ledger_payout_figures", "ledger_payout_shadow_build")
 
 
 def _held_funds_0123() -> tuple:
@@ -9275,7 +9275,7 @@ def _held_funds_0123() -> tuple:
 
 
 def test_0123_round_trip_restores_every_body_and_check_and_refuses_while_held_funds_exist(monkeypatch):
-    """0123 changes eight bodies (never their signature, owner, ACL or settings) and the entry CHECKs; its downgrade
+    """0123 changes nine bodies (never their signature, owner, ACL or settings) and the entry CHECKs; its downgrade
     restores them exactly, and refuses while a record exists. Head-agnostic."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
