@@ -81,8 +81,10 @@ class EmailDeliverer:
         # shortcut: the text before 11.17, for an email first tried with it; remove once every environment has run a
         # release with 11.17 for 7 days (no stored email is open longer)
         earlier = replace(
-            earlier, text=earlier.text.replace("Check your application (this link works for 30 days):", "HyperChat:"),
-            html=earlier.html.replace("Check your application", "Visit HyperChat").replace("The link works for 30 days. ", ""))
+            earlier, text=earlier.text.replace(
+                "Check your application (this link works for 30 days, or until our next email about it):", "HyperChat:"),
+            html=earlier.html.replace("Check your application", "Visit HyperChat").replace(
+                "The link works for 30 days, or until our next email about your application. ", ""))
         return earlier if row["message_hash"] and row["message_hash"] == self._hash(earlier) else email
 
     def _hash(self, email: Email) -> str | None:

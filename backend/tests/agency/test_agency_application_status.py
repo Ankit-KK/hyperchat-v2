@@ -4,7 +4,7 @@ changed in between. The other values signed with the same secret (the Google sig
 link never stand in for each other."""
 
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import psycopg
@@ -31,9 +31,9 @@ PATH = "/api/v1/public/agency-applications/status"
 EARLIER = {"submitted": "c8fbf82780cdeaaeedb9583bb942d4e907813d9111c610a71d6d8063a6f35af2",
            "approved": "aba81b6a8802c6662f574bd6a61caedbfdabed1f67bf3612af8639bfc3523b05",
            "rejected": "3c55403f48868ac692c37b39d97037944f9312d483b7629d9181e2e43df7b8cc"}
-TODAY = {"submitted": "ef3600360a01b0ee7c35ebead01df24008a5b95e1e9bbd046c7d93dfcb7ff675",
-         "approved": "b5cf261e03380cba5a4721992d4758d5bb0da68bd07e026433c851be7643b69c",
-         "rejected": "b79874dd245d84324854d4ff65036f3f6d7bcfcf9c522f77b2e7929c9de05c35",
+TODAY = {"submitted": "351505249d9a081a46c6bb1daa10200dbf48a403d691105829b14634f293189e",
+         "approved": "df09d95a8123a4e2843bf92401c49f0ed2ae5330191d47e28f600abcc708f59b",
+         "rejected": "1d228dafb480891beb6e48b1f2a88ed409d3d7acd96a436fe5895b5987db8f72",
          "active": "f29eaae0612ee74f3d8c41e7a5795fa87d5c051ed6d43fd28a5e1c0225eff17b"}
 
 
@@ -52,8 +52,8 @@ class Repo:
     def __init__(self) -> None:
         self.asked, self.hits, self.allowed = [], [], True
 
-    async def status(self, application_id: str) -> dict | None:
-        self.asked.append(application_id)
+    async def status(self, application_id: str, as_of: str) -> dict | None:
+        self.asked.append(as_of)
         return {"status": "submitted", "applied_at": NOW, "decided_at": None} if application_id == AID else None
 
     async def hit_rate_limit(self, *args) -> bool:
@@ -77,7 +77,9 @@ def ask(site, token, origin: str = ORIGIN):
 
 
 def test_a_fresh_link_shows_the_status_and_the_dates_only(site):
-    r = ask(site, status_token(SECRET, AID, datetime.now(UTC)))
+    now = datetime.now(UTC)
+    r = ask(site, status_token(SECRET, AID, now))
+    assert [datetime.fromisoformat(t) for t in site.repo.asked] == [now]  # the email's exact time, for the lookup
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
     assert r.json() == {"status": "submitted", "message": NOTICES["submitted"],
                         "applied_at": "2026-12-23T10:00:00.123456Z", "decided_at": None}
@@ -93,13 +95,14 @@ def test_every_link_that_does_not_work_gets_one_answer_and_asks_the_database_not
         sign_payload(SECRET, {"s": "state", "n": "nonce", "v": "verifier", "a": AID}, 600),  # as a sign-in's value
         *(sign_payload(SECRET, {"p": purpose, "a": AID}, 600)
           for purpose in ("another-purpose", obs.STATE_PURPOSE, obs.CONFIRM_PURPOSE)),
+        sign_payload(SECRET, {"p": "agency-application-status", "a": AID}, 600),  # without its email's time
         good[:-1], "." + good.split(".")[1], "no-dot", "", "\u00e9.\u00e9",
     ]
     answers = [ask(site, t) for t in refused]
     assert site.repo.asked == []
     answers.append(ask(site, status_token(SECRET, AID.replace("1", "9"), datetime.now(UTC))))  # no such application
     assert {(r.status_code, r.text) for r in answers} == {(400, answers[0].text)}
-    assert "invalid or has expired" in answers[0].text and time.time() - now < 60
+    assert "newest email" in answers[0].text and "pply again" not in answers[0].text and time.time() - now < 60
 
 
 def test_the_origin_and_the_rate_limit_come_before_the_token(site):
@@ -188,7 +191,11 @@ def test_one_stored_email_renders_the_same_message_and_link_on_every_try(monkeyp
     link = first.text.splitlines()[3]
     assert link.startswith(f"{ORIGIN}/partner-application?token=") and link in first.html
     payload = verify_payload(SECRET, link.split("token=")[1])
-    assert payload == {"p": "agency-application-status", "a": AID, "exp": int(NOW.timestamp()) + 30 * 86400}
+    assert payload == {"p": "agency-application-status", "a": AID, "t": "2026-12-23T10:00:00.123456+00:00",
+                       "exp": int(NOW.timestamp()) + 30 * 86400}
+    abroad = row | {"as_of": NOW.astimezone(timezone(timedelta(hours=5, minutes=30)))}  # another session time zone
+    assert deliverer(SECRET)._message(abroad) == first
+    assert status_token(SECRET, AID, NOW) != status_token(SECRET, AID, NOW + timedelta(microseconds=1))
     assert deliverer("")._message(row).text.splitlines()[3] == "https://example.invalid"  # no key: nothing signed
 
 

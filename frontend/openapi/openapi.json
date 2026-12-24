@@ -16007,7 +16007,7 @@
     },
     "/api/v1/public/agency-applications/status": {
       "post": {
-        "description": "The current status of the one application an emailed link names: received, approved or rejected, and the dates.\nNever the reason, the organisation or another application. Every link that does not work gets the same answer.",
+        "description": "The current status of the one application an emailed link names: received, approved or rejected, and the dates.\nNever the reason, the organisation or another application. A link works for at most 30 days and only until a newer\nemail about the application was sent. Every link that does not work gets the same answer.",
         "operationId": "agency_application_status_api_v1_public_agency_applications_status_post",
         "requestBody": {
           "content": {

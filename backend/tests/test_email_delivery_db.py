@@ -60,8 +60,9 @@ class EarlierRelease(EmailDeliverer):
                        idempotency_key=f"email-delivery-{row['id']}", Status=NOTICES[row["status_shown"]],
                        AsOf=row["as_of"].astimezone(UTC).strftime("%d %B %Y, %H:%M:%S UTC"))
         return replace(email, html=email.html.replace("Check your application", "Visit HyperChat")
-                       .replace("The link works for 30 days. ", ""),
-                       text=email.text.replace("Check your application (this link works for 30 days):", "HyperChat:"))
+                       .replace("The link works for 30 days, or until our next email about your application. ", ""),
+                       text=email.text.replace(
+                           "Check your application (this link works for 30 days, or until our next email about it):", "HyperChat:"))
 
 
 def deliverer(provider, *, active: bool = True, hash_key: str = "k" * 32, release=EmailDeliverer) -> EmailDeliverer:

@@ -183,9 +183,9 @@ describe("email links", () => {
       ok({ status: "submitted", message: "Waiting.", applied_at: "2026-12-01T10:00:00Z", decided_at: null });
     submit("Show the status");
     await screen.findByText("Waiting. Applied on 1 December 2026.");
-    answer = () => httpError(400, "This link is invalid or has expired.");
+    answer = () => httpError(400, "This link is invalid or no longer works.");
     submit("Show the status");
-    expect((await screen.findByRole("alert")).textContent).toMatch(/invalid or has expired/);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/invalid or no longer works/);
   });
 
   it("says the link is incomplete when the token is missing", () => {

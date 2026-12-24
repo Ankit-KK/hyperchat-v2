@@ -38,12 +38,19 @@ exists.
   (a repeat of an email first tried before 11.17 keeps its earlier text and links to the website).
   A click there calls `POST /api/v1/public/agency-applications/status` `{"token"}` (no cookies, a donor-tier Origin, 20
   an hour per client address). It answers `status` (`submitted`, `approved`, `rejected`), the same sentence as the email
-  and `applied_at` / `decided_at` of that one application, as they are now. Never the reason, the organisation, or
+  and `applied_at` / `decided_at` of that one application, as they are when it asks. Never the reason, the organisation, or
   whether another application exists. The applicant has no account before approval, so the mailbox is the proof.
-  - The token is the application's id and an expiry, signed with `HYPERCHAT_AUTH_SECRET`; it is not stored. It works for
-    30 days from the email's own time; the next email carries a new one. Every token that does not work gets the same
-    400 with one sentence.
-  - One link cannot be revoked by itself. Changing `HYPERCHAT_AUTH_SECRET` ends all of them. It is not a random stored
+  - The token is the application's id, the email's own time and an expiry, signed with `HYPERCHAT_AUTH_SECRET`; it is
+    not stored. Every token that does not work gets the same 400 with one sentence.
+  - A link works until a newer email about the same application was sent, and for at most 30 days from its email's own
+    time. "Sent" means the email provider accepted it: an email that waits, is being repeated or failed, or whose
+    outcome stayed unknown, ends no link. The order is that of the emails' own times (to the microsecond; the same time
+    is the same link), whichever was accepted first. An email about another application of the same address changes
+    nothing.
+  - After a database restore every link issued before it has ended (`email_delivery_restart()`,
+    `docs/backup-recovery.md`). The next email about an application carries a working one; an applicant whose application
+    is open or approved gets such an email by sending the form again.
+  - An administrator cannot end one link. Changing `HYPERCHAT_AUTH_SECRET` ends all of them. It is not a random stored
     token because a repeat of an email must be the same message (0112), so that token would have to be stored readable.
 
 Admin review (admin session and CSRF, admin tier):

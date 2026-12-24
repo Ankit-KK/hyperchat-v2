@@ -89,7 +89,8 @@ TEXTS = {
                                        "application, so the invitation can't be used and an application made through "
                                        "it is not accepted. Your existing account or application is unchanged. The "
                                        "agency is only told that the invitation is not eligible, never why."),
-    "agency-application-status": ("Check your application (this link works for 30 days):",
+    "agency-application-status": ("Check your application (this link works for 30 days, or until our next email about "
+                                  "it):",
                                   "{Status}\n\nStatus on {AsOf}. If you didn't apply, ignore this email. Questions? "
                                   "Use the support contact on the HyperChat website."),
     "creator-activated": ("Your HyperChat creator page is now live. Open this link to go to your dashboard:",

@@ -200,8 +200,8 @@ DNS changes, Resend account settings, installing keys on DEV or production, real
 ## 7. Stored delivery: activation and Partner application emails (migration 0112, owner decision Q-74)
 
 `app.email_delivery`, one loop of the worker. Only these emails are stored. The application
-emails carry a link that shows that application's status for 30 days and nothing else (`docs/agency-program.md`);
-it is computed when sending, never stored. Invitations, address
+emails carry a link that shows that application's status and nothing else, for at most 30 days and only until a newer
+email about it was sent (`docs/agency-program.md`); it is computed when sending, never stored. Invitations, address
 confirmations and password resets are sent as before.
 
 **The record.** `email_deliveries` holds the kind, the creator's or application's id, the status shown, the state, the
@@ -234,5 +234,5 @@ is marked sent.
 (`GET /api/v1/admin/email-deliveries`). There is no "send again". On DEV the recipient allow-list makes most `failed`.
 
 **Restore and rollback.** After a whole-database restore, and before going forward again after a rollback to a release
-without 0112, the owner runs `SELECT public.email_delivery_restart();` before the worker starts: see
-`docs/backup-recovery.md`.
+without 0112, the owner runs `SELECT public.email_delivery_restart();` before the API or the worker starts: see
+`docs/backup-recovery.md`. The Partner application status links issued before it end with it.

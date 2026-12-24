@@ -3777,7 +3777,8 @@ export interface paths {
         /**
          * Agency Application Status
          * @description The current status of the one application an emailed link names: received, approved or rejected, and the dates.
-         *     Never the reason, the organisation or another application. Every link that does not work gets the same answer.
+         *     Never the reason, the organisation or another application. A link works for at most 30 days and only until a newer
+         *     email about the application was sent. Every link that does not work gets the same answer.
          */
         post: operations["agency_application_status_api_v1_public_agency_applications_status_post"];
         delete?: never;

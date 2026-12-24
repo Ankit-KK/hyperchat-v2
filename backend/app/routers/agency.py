@@ -114,15 +114,16 @@ async def agency_application_status(body: AgencyApplicationStatusLink, request: 
                                     service: AgencyApplicationService = Depends(_status_guard)
                                     ) -> AgencyApplicationStatus:
     """The current status of the one application an emailed link names: received, approved or rejected, and the dates.
-    Never the reason, the organisation or another application. Every link that does not work gets the same answer."""
+    Never the reason, the organisation or another application. A link works for at most 30 days and only until a newer
+    email about the application was sent. Every link that does not work gets the same answer."""
     try:
         found = await service.status(request.app.state.auth.secret, body.token)
     except psycopg.Error:
         security_event("agency_application_failed", reason="database_error", client_ip=client_ip(request))
         raise STATUS_UNAVAILABLE from None
     if found is None:
-        raise ApiError(400, "This link is invalid or has expired. Apply again with the same email address to get a new "
-                            "one.", "status_link_invalid")
+        raise ApiError(400, "This link is invalid or no longer works. Use the link in our newest email about your "
+                            "application.", "status_link_invalid")
     response.headers.update(NO_STORE)
     return AgencyApplicationStatus(**found)
 
