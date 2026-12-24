@@ -68,7 +68,7 @@ the database refuses every new row (SQLSTATE `HC123`) in these tables, for rupee
 
 | Table | What cannot happen |
 |---|---|
-| `ledger_payout_approval_policy` | an approver is recorded; the same account records settlement files and bank receipts (0124, `docs/ledger-settlements.md`), so these wait as well |
+| `ledger_payout_approval_policy` | an approver is recorded; the same account records settlement files and bank receipts (0124, `docs/ledger-settlements.md`), so without an approver recorded before 0123 these wait as well |
 | `ledger_payout_manifests` | a manifest is built |
 | `ledger_payout_exports` | a first export |
 | `ledger_payout_export_deliveries` | the same export file again |

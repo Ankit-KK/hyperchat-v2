@@ -85,9 +85,9 @@ A receipt is recorded **by the recorded owner account only, with its passkey** (
 
 - **Who:** the account named by the newest row of `ledger_payout_approval_policy` (0090), which must be an active
   administrator. Without such a row the answer is `owner_unset`: that is how V2 ships. Another administrator's passkey is
-  refused (`not_owner`) and stays unspent. The same holds for a file import. The database accepts that row only once every
-  payout safeguard is installed (0123, `docs/payout-execution-gate.md`), so until then no file, receipt or transfer is
-  recorded. The file preview and the API sync do not need the row.
+  refused (`not_owner`) and stays unspent. The same holds for a file import. The database accepts a new row only once every
+  payout safeguard is installed (0123, `docs/payout-execution-gate.md`); a row recorded before 0123 still counts. Without
+  any row no file or receipt is recorded. The file preview and the API sync do not need the row.
 - **The session:** the passkey's own session must be live, by the clock, when the record is written; another session of the
   owner is no substitute (`not_authorized`, 403). It stays locked until the transaction ends, so a sign-out either comes
   first and stops the record, or waits for it. REPEATABLE READ and SERIALIZABLE are refused.
