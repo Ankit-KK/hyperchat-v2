@@ -585,6 +585,7 @@ def test_a_receipt_is_refused_when_it_is_malformed_duplicated_or_for_another_pro
     base = {"settlement_ref": "setl_TEST1", "reference": "UTRDUP1", "amount": 100}
     assert importer.receipt(**base)["result"] == "recorded"
     assert _receipt_refusal(**base) == "duplicate_reference"  # one bank reference, one receipt
+    assert _receipt_refusal(**{**base, "reference": "utrDup1"}) == "duplicate_reference"  # 0122: whatever its case
     for bad, want in (({"stage": "partner_received"}, "bad_request"),  # Razorpay has no US partner stage
                       ({"provider": "stripe"}, "bad_request"),  # Stripe has no bank_credit stage
                       ({"currency": "inr"}, "bad_request"), ({"amount": -1}, "bad_request"),
