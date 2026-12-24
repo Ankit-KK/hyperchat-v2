@@ -89,6 +89,23 @@ def test_a_hold_is_recorded_when_it_starts_changes_and_ends_and_reading_again_ad
     assert len(rows[0][6]["lines"]) == 2 and [c["verified"] for c in rows[2][6]["receipts"]] == [True]
 
 
+def test_the_clearance_names_the_failed_settlement_and_every_receipt_it_ever_had():
+    """By its UTR, then corrected twice: each step is recorded, also where the last correction names no settlement at all."""
+    sid, did, pid, ref = _donation()
+    second, utr = _ref("setl_TEST"), _ref("UTRTEST")
+    _synced([_row(ref, pid)])
+    _synced([_row(second, pid, utr=utr)], receipt=False)
+    _synced([_row(second, pid, utr=utr)], status="failed", receipt=False)
+    late = _receipt_call(settlement_ref=None, reference=utr, amount=NET)["receipt_id"]
+    zero = _receipt_call(settlement_ref=None, amount=0, supersedes=late)["receipt_id"]
+    moved = _receipt_call(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET, supersedes=zero)["receipt_id"]
+    assert [h[:2] for h in _history(did)] == [("placed", ["duplicate"]), ("cleared", []), ("placed", ["unresolved"]),
+                                              ("changed", ["unresolved"]), ("cleared", [])]
+    evidence = _history(did, "evidence")[-1][0]
+    assert {s["status"] for s in evidence["settlements"]} == {"processed", "failed"}
+    assert {late, zero, moved} < {r["receipt"] for r in evidence["receipts"]} and _blocks(sid) == [] and _gaps() == []
+
+
 def test_the_batch_of_an_import_names_the_person_and_the_approval(importer):  # noqa: F811
     sid, did, pid, ref = _settled()
     importer([_row(ref, "pay_TESTledg" + ref[-10:], 100000), _row(ref, pid)])  # a line the provider never reported

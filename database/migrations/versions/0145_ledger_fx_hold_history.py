@@ -183,14 +183,23 @@ DUE_SQL = f"""
                           'this_donation', l.donation_id IS NOT DISTINCT FROM p_donation,
                           'usable', public.ledger_fx_line_usable(l.id)) ORDER BY l.id), '[]'::jsonb) FROM l),
             'settlements', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
-                          'settlement', s.id, 'confirmed', public.ledger_settlement_confirmed(s.id)) ORDER BY s.id),
+                          'settlement', s.id, 'confirmed', public.ledger_settlement_confirmed(s.id),
+                          'status', (SELECT t.status FROM public.ledger_settlement_states t WHERE t.settlement_id = s.id
+                                     AND t.status IS NOT NULL ORDER BY t.id DESC LIMIT 1)) ORDER BY s.id),
                           '[]'::jsonb) FROM s),
-            'receipts', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
-                          'receipt', c.id, 'settlement', s.id, 'stage', c.stage, 'currency', c.currency,
+            'receipts', (WITH RECURSIVE chain (id) AS (  -- every receipt 0122 asks: by reference or UTR, and its corrections
+                             SELECT c.id FROM public.ledger_settlement_receipts c JOIN s ON s.provider = c.provider
+                                  AND (c.settlement_ref = s.provider_ref OR c.reference IN (
+                                      SELECT u.utr FROM public.ledger_settlement_states u WHERE u.settlement_id = s.id))
+                             UNION
+                             SELECT x.id FROM public.ledger_settlement_receipts x JOIN chain ON x.supersedes_id = chain.id)
+                         SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                          'receipt', c.id, 'settlement', z.id, 'stage', c.stage, 'currency', c.currency,
                           'amount_minor', c.amount_minor, 'supersedes', c.supersedes_id,
                           'verified', public.ledger_settlement_receipt_verified(c.id)) ORDER BY c.id), '[]'::jsonb)
-                          FROM public.ledger_settlement_receipts c
-                          JOIN s ON s.provider = c.provider AND s.provider_ref = c.settlement_ref),
+                          FROM public.ledger_settlement_receipts c JOIN chain ON chain.id = c.id
+                          LEFT JOIN public.ledger_settlements z ON z.provider = c.provider
+                                                                AND z.provider_ref = c.settlement_ref),
             'final_rate', (SELECT jsonb_build_object('record', f.id, 'settled_inr_paise', f.settled_inr_paise)
                            FROM public.ledger_fx_settlements f WHERE f.donation_id = p_donation),
             'entries', (SELECT jsonb_agg(jsonb_build_object('entry', g.id, 'kind', g.entry_kind, 'component', g.component,
@@ -285,11 +294,15 @@ NOTE_SQL = f"""
             INSERT INTO {PENDING} (source, provider, settlement_ref, batch_id)
             SELECT DISTINCT TG_TABLE_NAME::text, n.provider, n.settlement_ref, n.batch_id FROM n;
         ELSIF TG_TABLE_NAME = 'ledger_settlement_receipts' THEN
-            INSERT INTO {PENDING} (source, provider, settlement_ref)  -- the receipt, and the one it replaces
-            SELECT DISTINCT TG_TABLE_NAME::text, v.provider, v.ref
-            FROM n LEFT JOIN public.ledger_settlement_receipts o ON o.id = n.supersedes_id
-            CROSS JOIN LATERAL (VALUES (n.provider, n.settlement_ref), (o.provider, o.settlement_ref)) v (provider, ref)
-            WHERE v.provider IS NOT NULL AND v.ref IS NOT NULL;
+            INSERT INTO {PENDING} (source, provider, settlement_ref)  -- as 0122: all that the corrected receipts ever named
+            WITH RECURSIVE chain (supersedes_id, provider, settlement_ref, reference) AS (
+                SELECT n.supersedes_id, n.provider, n.settlement_ref, n.reference FROM n
+                UNION ALL
+                SELECT c.supersedes_id, c.provider, c.settlement_ref, c.reference
+                FROM public.ledger_settlement_receipts c JOIN chain ON c.id = chain.supersedes_id)
+            SELECT TG_TABLE_NAME::text, s.provider, s.provider_ref FROM public.ledger_settlements s
+            WHERE EXISTS (SELECT 1 FROM chain WHERE chain.provider = s.provider AND (chain.settlement_ref = s.provider_ref
+                OR chain.reference IN (SELECT u.utr FROM public.ledger_settlement_states u WHERE u.settlement_id = s.id)));
         ELSE
             RAISE EXCEPTION 'no rule for the donations of %', TG_TABLE_NAME;
         END IF;
