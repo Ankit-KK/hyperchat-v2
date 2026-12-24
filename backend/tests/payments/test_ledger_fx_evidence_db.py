@@ -145,7 +145,7 @@ def test_a_settlement_whose_total_is_not_the_sum_of_its_lines_does_not_count():
 
 
 def test_a_total_that_stops_agreeing_after_the_final_rate_withdraws_the_evidence():
-    """The lines did not change, so nothing is rematched: the rule reads the report itself. Once reported it stays: the
+    """The lines did not change; the rule reads the report itself. Once reported it stays: the
     provider's agreement is stored nowhere, so the same total never clears it (closed, never open)."""
     sid, did, pid, ref = _settled()
     out = _synced([_row(ref, pid)], reported=500000, receipt=False)
@@ -159,6 +159,44 @@ def test_a_line_the_provider_now_reports_differently_withdraws_its_settlement():
     sid, did, pid, ref = _settled()
     assert _synced([_row(ref, pid, INR + 100)], receipt=False)["result"] == "conflict"
     _withdrawn(sid, did)
+
+
+@pytest.mark.parametrize("change, kw, result", [({"gross": INR + 100}, {}, "conflict"), ({}, {"reported": 1}, "already_applied"),
+                                                ({"available_on": WHEN}, {"reported": 1}, "applied")],
+                         ids=["conflict", "already_applied", "applied"])
+def test_every_sync_that_contradicts_the_evidence_alerts_the_donation_at_once(change, kw, result):
+    """The final-shares switch is off and no walker has run."""
+    sid, did, pid, ref = _settled()
+    assert _alerts(did) == []
+    assert _synced([_row(ref, pid, **change)], receipt=False, **kw)["result"] == result
+    assert _alerts(did) == ["evidence_withdrawn"]
+    _withdrawn(sid, did)
+
+
+def test_a_donation_posted_after_its_two_settlements_is_alerted_when_they_are_read_again():
+    sid = _creator()
+    did, pid = _rzp_usd(sid, post=False)
+    twice = [[_row(_ref("setl_TEST"), pid)] for _ in range(2)]
+    for rows in twice:
+        _synced(rows, receipt=False)
+    assert _post(did) == "recognized" and _alerts(did) == []
+    assert [_synced(rows, receipt=False)["result"] for rows in twice] == ["already_applied"] * 2
+    assert _alerts(did) == ["refused_duplicate_evidence"]
+    assert _blocks(sid) == [("creator", did, "fx_unreconciled", "settlement evidence duplicate")]
+
+
+def test_a_report_refused_for_its_form_changes_no_evidence():
+    """So it needs no alert of the donation: none of its codes is one that stops a settlement from counting."""
+    sid, did, _, ref = _settled()
+    with fixture_db() as conn:
+        run, = conn.execute("INSERT INTO public.ledger_settlement_sync_runs (run_id, provider, event, trigger, "
+                            "interval_hours, fetch_from) VALUES (gen_random_uuid(), 'razorpay', 'started', 'schedule', 1, "
+                            "now()) RETURNING run_id").fetchone()
+        for code in ("no_lines", "unknown_type", "bad_row", "missing_column", "empty", "too_many_rows",
+                     "duplicate_column", "bad_encoding", "too_large", "payout_not_automatic"):
+            assert conn.execute("SELECT public.ledger_settlement_sync_report(%s, %s, %s)", (run, ref, code)
+                                ).fetchone()[0] == {"result": "refused", "code": code}
+    assert _blocks(sid) == [] and _final(did) == "already_final" and _alerts(did) == []
 
 
 # ── the limit ───────────────────────────────────────────────────────────────────

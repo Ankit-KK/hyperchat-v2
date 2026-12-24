@@ -1,6 +1,9 @@
 """0122 on PostgreSQL: a bank receipt somebody typed in is not a verified one (owner, 2026-12-23: "Keep donations unsettled
 when verification is incomplete or contradictory."). The first tests run on the migration as it is, without the stand-in;
-the last ones need it (tests.payments.receipt_standin) to show what the settlement rule does with an answer."""
+the last ones need it (tests.payments.receipt_standin) to show what the settlement rule does with an answer. The tests of
+which receipts count run both ways."""
+
+import re
 
 import psycopg
 import pytest
@@ -8,19 +11,23 @@ import pytest
 from tests.integration import db, fixture_db, requires_db
 from tests.payments.receipt_standin import FUNCTION, installed, pinned, standin_sql, \
     test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
-from tests.payments.test_ledger_db import ROLES, as_role
-from tests.payments.test_ledger_fx_evidence_db import (INR, _donation, _row, _settled, _unsettled, _walk,  # noqa: F401
-                                                       _withdrawn)
-from tests.payments.test_ledger_fx_settlement_db import _alerts, _clean_fx  # noqa: F401 (autouse fixture)
-from tests.payments.test_ledger_fx_shares_db import _blocks, _clean_shares, _final, _net  # noqa: F401 (autouse fixture)
+from tests.payments.test_accounting_db import _creator
+from tests.payments.test_ledger_db import ROLES, _post, _refund, as_role
+from tests.payments.test_ledger_fx_evidence_db import (INR, WHEN, _donation, _refund_settlement, _row,  # noqa: F401
+                                                       _settled, _unsettled, _walk, _withdrawn)
+from tests.payments.test_ledger_fx_settlement_db import _alerts, _clean_fx, _limit, _settle  # noqa: F401 (autouse fixture)
+from tests.payments.test_ledger_fx_shares_db import (_blocks, _clean_shares, _final, _marker, _net,  # noqa: F401
+                                                     _refund_rows, _refunded)
 from tests.payments.test_ledger_settlement_db import (_clean, _line, _receipt_call, _recon, _ref, _synced,  # noqa: F401
                                                       importer)
+from tests.payments.test_ledger_stripe_db import _spost, _stripe_paid
 from tests.payments.test_payout_batches_db import gate_open  # noqa: F401 (autouse fixture)
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 NET = INR - 2360  # what the bank must have received for `_row`
 ASK = f"SELECT public.{FUNCTION}(%s)"
+RUNTIME = (*(r for r in ROLES if r != "public"), "hyperchat_settle", "hyperchat_history")
 
 
 def test_a_typed_receipt_of_exactly_the_net_leaves_the_donation_unsettled():
@@ -44,7 +51,7 @@ def test_an_administrators_import_with_a_passkey_does_not_verify_a_receipt(impor
     _unsettled(sid, did, before)
 
 
-@pytest.mark.parametrize("role", [r for r in ROLES if r != "public"])
+@pytest.mark.parametrize("role", RUNTIME)
 def test_no_runtime_role_can_ask_replace_or_write_what_decides_it(role):
     _, _, pid, ref = _donation()
     _synced([_row(ref, pid)])
@@ -146,3 +153,214 @@ def test_a_verification_that_ends_after_the_final_rate_holds_the_account(test_on
     sid, did, _, _ = _settled()
     test_only_receipts_count_as_verified("false")
     _withdrawn(sid, did)
+
+
+# ── the receipts that count now decide, not an earlier comparison ────────────────
+
+@pytest.fixture(params=["as_installed", "with_stand_in"])
+def verified(request) -> bool:
+    """Is a current receipt verified? As installed: never. With the stand-in: always."""
+    if request.param == "with_stand_in":
+        request.getfixturevalue("test_only_receipts_count_as_verified")
+        return True
+    assert installed() == pinned()
+    return False
+
+
+def _receipt(ref: str | None, amount: int = NET, **kw) -> int:
+    out = _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=amount, **kw)
+    assert out["result"] == "recorded"
+    return out["receipt_id"]
+
+
+def _evidence(contradicted: bool) -> tuple[str, str, str, str, dict]:
+    """A donation with one settlement left and no receipt; contradicted: a second one was confirmed and then failed."""
+    sid, did, pid, ref = _donation()
+    before, second = _net(did), _ref("setl_TEST")
+    _synced([_row(ref, pid)], receipt=False)
+    if contradicted:
+        _synced([_row(second, pid)], receipt=False)
+        _synced([_row(second, pid)], status="failed", receipt=False)
+    return sid, did, ref, second, before
+
+
+def _still_open(sid: str, did: str, before: dict, contradicted: bool) -> None:
+    """Asked twice, with the walker in between: the hold stays and nothing becomes final."""
+    for _ in range(2):
+        assert _blocks(sid) == ([("creator", did, "fx_unreconciled", "settlement evidence unresolved")]
+                                if contradicted else [])
+        _unsettled(sid, did, before, "refused_unresolved_evidence" if contradicted else "awaiting_evidence")
+        _walk()
+
+
+@pytest.mark.parametrize("contradicted", [True, False], ids=["contradicted", "one_settlement"])
+@pytest.mark.parametrize("names, amount", [("another", NET), ("another", 0), ("the_second", NET), ("the_second", 0),
+                                           ("the_same", 0), ("none", 0)])
+def test_a_replaced_receipt_counts_for_no_settlement(verified, names, amount, contradicted):
+    """A correction may name another settlement, or withdraw the receipt. The settlement it named before has none then."""
+    sid, did, ref, second, before = _evidence(contradicted)
+    first = _receipt(ref)
+    assert _recon("razorpay", ref)[0][1] == "matched"
+    if not verified:
+        _still_open(sid, did, before, contradicted)
+    else:
+        assert _blocks(sid) == []  # the evidence is complete here; nobody has asked for the final rate yet
+    moved = _receipt({"another": _ref("setl_TEST"), "the_second": second, "the_same": ref, "none": None}[names], amount,
+                     supersedes=first)
+    _still_open(sid, did, before, contradicted)
+    assert _recon("razorpay", ref)[0][1] in ("no_receipt", "late")  # the administrators' list says so too
+    _receipt(ref, supersedes=moved)  # corrected back
+    assert _recon("razorpay", ref)[0][1] == "matched"
+    if verified:
+        assert _blocks(sid) == [] and _final(did) == "final"
+    else:
+        _still_open(sid, did, before, contradicted)
+
+
+@pytest.mark.parametrize("contradicted", [True, False], ids=["contradicted", "one_settlement"])
+@pytest.mark.parametrize("amount, currency", [(None, None), (NET - 1, "INR"), (NET + 1, "INR"), (NET, "USD")],
+                         ids=["none", "short", "over", "other_currency"])
+def test_a_stored_comparison_is_no_receipt(verified, amount, currency, contradicted):
+    """TEST-ONLY row: the newest stored comparison says `matched`, the receipts that count now do not."""
+    sid, did, ref, _, before = _evidence(contradicted)
+    if amount:
+        _receipt(ref, amount, currency=currency)
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.ledger_settlement_reconciliations (provider, stage, settlement_ref, basis, "
+                     "currency, provider_net_minor, receipt_total_minor, diff_minor, class, receipts_count) VALUES "
+                     "('razorpay', 'bank_credit', %s, 'line_sum', 'INR', %s, %s, 0, 'matched', 1)", (ref, NET, NET))
+    assert _recon("razorpay", ref)[0][1] == "matched"
+    _still_open(sid, did, before, contradicted)
+
+
+@pytest.mark.parametrize("names, amount", [("another", NET), ("another", 0), ("the_same", 0)])
+def test_a_final_donation_whose_receipt_is_replaced_is_held_and_alerted_at_once(
+        test_only_receipts_count_as_verified, names, amount):  # noqa: F811
+    """The alert comes with the correction: the final-shares switch is off and no walker has run."""
+    sid, did, _, ref = _settled()
+    with fixture_db() as conn:
+        first, = conn.execute("SELECT id FROM public.ledger_settlement_receipts WHERE settlement_ref = %s",
+                              (ref,)).fetchone()
+    assert _alerts(did) == []
+    _receipt(ref if names == "the_same" else _ref("setl_TEST"), amount, supersedes=first)
+    assert _alerts(did) == ["evidence_withdrawn"]
+    _withdrawn(sid, did)
+
+
+# ── the owner's rules 2 to 11, with the receipt rule as it is installed ──────────
+# Everything else each rule asks for is there. Rules 6, 10 and 11: the first tests of this file.
+
+def _rate_state(expected: int, actual: int) -> str | None:
+    with fixture_db() as conn:
+        return conn.execute("SELECT public.ledger_fx_rate_state(%s, %s)", (expected, actual)).fetchone()[0]
+
+
+@pytest.mark.parametrize("gross, limits, answer", [
+    (INR, [None], "awaiting_limit"),                             # rule 2: no limit is recorded
+    (935277, [500], None), (935278, [500], "refused_rate_limit"),  # rule 3: at the limit, and one paisa beyond
+    (846203, [500], None), (846202, [500], "refused_rate_limit"),
+    (908554, [200], None), (908555, [200], "refused_rate_limit")],  # rule 5: the newest limit
+    ids=["rule_2", "rule_3_top", "rule_3_above", "rule_3_bottom", "rule_3_below", "rule_5_at", "rule_5_beyond"])
+def test_rules_2_3_and_5_as_installed(gross, limits, answer):
+    assert installed() == pinned()
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    _limit(limits[0])
+    assert _rate_state(before["gross"], gross) == answer
+    _synced([_row(ref, pid, gross)])
+    _unsettled(sid, did, before)  # inside the limit too
+
+
+@pytest.mark.parametrize("cost, answer", [(467638, None), (467639, "refused_rate_limit")])
+def test_rules_4_and_9_as_installed(cost, answer):
+    """The refund reverses the creator's share at once; its cost is not recorded, inside the limit or not."""
+    assert installed() == pinned()
+    sid, did, pid, ref = _donation()
+    before, refs = _net(did), []
+    _synced([_row(ref, pid)])
+    _refund(did, pid, 5000, refs, "USD")
+    assert _post(did) == "reversed"
+    left = _net(did)
+    assert left["gross"] == before["gross"] - before["gross"] // 2 and left["creator"] < before["creator"]
+    assert _rate_state(before["gross"] // 2, cost) == answer
+    _refund_settlement(_ref("setl_TEST"), refs[0][0], pid, cost)
+    assert _refunded(did) == "not_final" and _refund_rows(did) == ([], [])
+    _unsettled(sid, did, left)
+
+
+@pytest.mark.parametrize("parts, state", [([NET - 1], "short"), ([NET + 1], "over"), ([NET - 1, 1], "matched")])
+def test_rule_7_as_installed(parts, state):
+    assert installed() == pinned()
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    _synced([_row(ref, pid)], receipt=False)
+    for amount in parts:
+        _receipt(ref, amount)
+    assert _recon("razorpay", ref)[0][1] == state
+    _unsettled(sid, did, before)
+
+
+def test_rule_8_as_installed():
+    assert installed() == pinned()
+    did = _stripe_paid(_creator(), "100", "INR")
+    assert _spost(did) == "recognized"
+    with fixture_db() as conn:
+        pi, = conn.execute("SELECT provider_payment_id FROM public.ledger_entries WHERE donation_id = %s LIMIT 1",
+                           (did,)).fetchone()
+    _synced([_line(_ref("txn_TEST"), pi, 10000, settlement=_ref("po_TEST"), utr=None, settled=None, status="available",
+                   when=WHEN)], provider="stripe", status="paid")
+    assert _final(did) == "awaiting_settlement_record" and _marker(did) is None
+
+
+# ── every way to a final foreign donation ────────────────────────────────────────
+
+def _final_rows(did: str) -> list[int]:
+    with fixture_db() as conn:
+        return [conn.execute(f"SELECT count(*) FROM public.{t} WHERE donation_id = %s", (did,)).fetchone()[0]
+                for t in ("ledger_fx_settlements", "ledger_fx_share_settlements", "ledger_fx_refund_settlements",
+                          "ledger_entries")]
+
+
+@pytest.mark.parametrize("recorded", [False, True], ids=["no_record", "rate_recorded_before"])
+def test_no_way_to_a_final_donation_passes_an_unverified_receipt(request, recorded):
+    """Everything but the verification is there: limit, provider, receipt of the net, a refund and what it cost."""
+    sid, did, pid, ref = _donation()
+    _synced([_row(ref, pid)])
+    if recorded:
+        answers = request.getfixturevalue("test_only_receipts_count_as_verified")
+        assert _settle(did) == "settled"
+        answers("false")
+    else:
+        assert installed() == pinned()
+    refs = []
+    _refund(did, pid, 5000, refs, "USD")
+    assert _post(did) == "reversed"
+    _refund_settlement(_ref("setl_TEST"), refs[0][0], pid, INR // 2)
+    before = _final_rows(did)
+    assert before[:3] == [int(recorded), 0, 0]
+    assert _settle(did) == ("already_settled" if recorded else "awaiting_evidence")
+    assert _final(did) == ("evidence_withdrawn" if recorded else "awaiting_evidence")
+    assert _refunded(did) == "not_final"
+    with fixture_db() as conn:
+        for walker in ("ledger_fx_settle_pending", "ledger_fx_shares_settle_pending"):
+            conn.execute(f"SELECT public.{walker}(1000)")
+    _walk()  # the poster role's gated walker, with the switch on
+    assert _final_rows(did) == before and _marker(did) is None
+    if not recorded:
+        answers = request.getfixturevalue("test_only_receipts_count_as_verified")
+    answers("true")  # nothing else was missing
+    assert _final(did) == "final" and _refunded(did) == "refund_recorded"
+
+
+def test_only_three_functions_write_a_final_record_and_each_asks_for_the_verification():
+    with fixture_db() as conn:
+        text = {name: re.sub(r"--.*", "", src) for name, src in conn.execute(
+            "SELECT proname, prosrc FROM pg_proc WHERE pronamespace = 'public'::regnamespace")}
+    records = r"INSERT INTO public\.ledger_fx_(settlements|share_settlements|refund_settlements)\b"
+    assert {n for n, src in text.items() if re.search(records, src)} == {
+        "ledger_fx_settle", "ledger_fx_shares_settle", "ledger_fx_refund_settle"}
+    for name, asks in [("ledger_fx_settle", "ledger_fx_line_usable"), ("ledger_fx_refund_settle", "ledger_fx_line_usable"),
+                       ("ledger_fx_shares_settle", "ledger_fx_evidence_state"),
+                       ("ledger_fx_evidence_state", "ledger_fx_line_usable"),
+                       ("ledger_fx_line_usable", "ledger_fx_settlement_usable"), ("ledger_fx_settlement_usable", FUNCTION)]:
+        assert f"public.{asks}(" in text[name], name
