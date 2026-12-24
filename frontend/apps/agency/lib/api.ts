@@ -110,7 +110,7 @@ export type Agreement = {
   rate: { current_bp: number | null; schedule: { rate_bp: number; effective_from: string }[] };
   ended_at: string | null;
 };
-/** 0119: the organisation is read only here; the logo is a signed link that works for `expires_in` seconds. */
+/** 0119: the organisation is read only here; `logo` says whether there is one (the picture itself: agency.logo). */
 export type Profile = {
   organization: { name: string; country_code: string; status: string };
   website: string | null;
@@ -136,6 +136,8 @@ export const agency = {
       client.get("/api/v1/agency/agreements", pageQuery(limit, offset)),
     ),
   profile: () => as<{ profile: Profile }>(client.get("/api/v1/agency/profile")),
+  /** The own logo as a data: URL. */
+  logo: () => as<string>(client.get("/api/v1/agency/profile/logo", { picture: true })),
   /** Only the fields sent change; `changed` names those that did. */
   saveProfile: (body: ProfilePatch) =>
     as<ProfileAnswer>(client.patch("/api/v1/agency/profile", body, withCsrf())),
