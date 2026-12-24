@@ -15,6 +15,7 @@ synthetic user. TTS moderation audit rows of synthetic creators keep a NULL stre
 removed by their donation ids. Realtime outbox rows go with their creator (ON DELETE CASCADE).
 """
 
+import contextlib
 import hashlib
 import logging
 import os
@@ -542,6 +543,36 @@ def cleanup_synthetic_agencies(owner) -> None:
     owner.execute("DELETE FROM public.agencies WHERE id = ANY(%s)", (agencies,))
 
 
+@contextlib.contextmanager
+def hold_history_refuses():
+    """TEST-ONLY (0145): the history cannot be recorded, so every commit that notes evidence is refused with HH145."""
+    with fixture_db() as conn:
+        conn.execute("CREATE TRIGGER test_only_refusal BEFORE DELETE ON public.ledger_fx_hold_pending "
+                     "FOR EACH STATEMENT EXECUTE FUNCTION public.ledger_entries_append_only()")
+    try:
+        yield
+    finally:
+        with fixture_db() as conn:
+            conn.execute("DROP TRIGGER test_only_refusal ON public.ledger_fx_hold_pending")
+
+
+def hold_history_alerts() -> list[tuple]:
+    with fixture_db() as conn:
+        return conn.execute("SELECT source, severity, message, context, notified_at FROM public.system_alerts "
+                            "WHERE context ->> 'kind' = 'fx_hold_history_failed'").fetchall()
+
+
+HOLD_HISTORY_ALERT = ("ledger", "critical", "hold_history_not_recorded", {"kind": "fx_hold_history_failed"}, None)
+
+
+def forget_hold_history(owner) -> None:
+    """TEST-ONLY (0145): the whole history of the settlement-evidence hold. Its rows are chained, so a part cannot go."""
+    if owner.execute("SELECT to_regclass('public.ledger_fx_hold_events') IS NOT NULL").fetchone()[0]:
+        owner.execute("ALTER TABLE public.ledger_fx_hold_events DISABLE TRIGGER ledger_fx_hold_events_append_only")
+        owner.execute("DELETE FROM public.ledger_fx_hold_events")
+        owner.execute("ALTER TABLE public.ledger_fx_hold_events ENABLE TRIGGER ledger_fx_hold_events_append_only")
+
+
 def cleanup_synthetic_rows() -> None:
     with db() as conn:
         conn.execute("DELETE FROM public.user_invites WHERE email::text LIKE %s", ("%" + DOMAIN,))
@@ -585,6 +616,7 @@ def cleanup_synthetic_rows() -> None:
                 owner.execute(f"DELETE FROM public.ledger_entries WHERE donation_id IN {SYNTHETIC_DONATIONS}",
                               {"slug": SLUG_PREFIX + "%"})
                 owner.execute("ALTER TABLE public.ledger_entries ENABLE TRIGGER ledger_entries_append_only")
+                forget_hold_history(owner)
                 # 0083: the provisional FX records (append-only; FK RESTRICT on the synthetic rate rows removed below)
                 if owner.execute("SELECT to_regclass('public.ledger_fx_provisional') IS NOT NULL").fetchone()[0]:
                     owner.execute("ALTER TABLE public.ledger_fx_provisional "

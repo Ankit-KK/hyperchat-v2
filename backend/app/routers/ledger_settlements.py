@@ -23,6 +23,7 @@ import asyncio
 import re
 from typing import Literal
 
+import psycopg
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
@@ -31,6 +32,7 @@ from psycopg.types.json import Jsonb
 
 from app.auth.dependencies import CurrentUser, client_ip, require_admin
 from app.auth.service import AuthError
+from app.ledger import hold_history
 from app.ledger.settlement_import import MAPPING, MAX_BYTES, SettlementFileError, parse_report, sha256_hex
 from app.routers.uploads import _read_body
 from app.security.audit import security_event
@@ -118,6 +120,10 @@ async def import_settlement(request: Request, provider: Literal["razorpay", "str
         if result.get("result") == "already_imported":
             return JSONResponse({**base, **result}, headers=NO_STORE)
         raise _refuse(result) from None
+    except psycopg.Error as exc:
+        if exc.sqlstate == hold_history.NOT_RECORDED:  # migration 0145: nothing was stored
+            await hold_history.alert_from(request.app.state.db)
+        raise
     security_event("ledger_settlement_imported", level=20, user_id=current.user.id, provider=provider, sha256=sha,
                    rows=len(parsed.rows), batch_id=result["batch_id"], client_ip=client_ip(request))
     return JSONResponse({**base, **result}, headers=NO_STORE)

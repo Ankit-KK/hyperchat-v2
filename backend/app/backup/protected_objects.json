@@ -1038,11 +1038,52 @@
    "from": "0001",
    "roles": []
   },
+  "public.ledger_fx_hold_alert()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_ledger_poster"
+   ]
+  },
+  "public.ledger_fx_hold_due(uuid)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_fx_hold_gaps()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_readonly"
+   ]
+  },
+  "public.ledger_fx_hold_judge(uuid,text,text[],bigint)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_fx_hold_note()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_fx_hold_reasons(uuid)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_fx_hold_reassess(text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_fx_hold_record()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.ledger_fx_line_usable(bigint)": {
    "from": "0001",
    "roles": []
   },
   "public.ledger_fx_rate_state(bigint,bigint)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_fx_recorded_holds(uuid)": {
    "from": "0001",
    "roles": []
   },
@@ -4232,6 +4273,52 @@
     "roles": []
    }
   },
+  "ledger_fx_hold_events": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_fx_hold_pending": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "ledger_fx_provisional": {
    "DELETE": {
     "from": "0001",
@@ -7197,5 +7284,5 @@
    }
   }
  },
- "through": "0123"
+ "through": "0145"
 }

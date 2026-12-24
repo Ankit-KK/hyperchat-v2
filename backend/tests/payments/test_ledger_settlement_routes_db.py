@@ -7,10 +7,14 @@ import hashlib
 import json
 import logging
 import uuid
+
+import psycopg
 import pytest
 
 from app.core.logging import JsonFormatter
-from tests.integration import DOMAIN, ORIGIN, new_browser, requires_db, signed_in
+from app.ledger import hold_history
+from tests.integration import (DOMAIN, HOLD_HISTORY_ALERT, ORIGIN, hold_history_alerts, hold_history_refuses, new_browser,
+                               requires_db, signed_in, wipe_alerts)
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_settlement_db import (  # noqa: F401 (_clean: the autouse fixture)
     ACTION,
@@ -184,3 +188,47 @@ def test_a_bank_receipt_has_no_route_the_owner_records_it_and_the_admins_read_it
     assert [(x["stage"], x["class"], x["provider_net_minor"], x["receipt_total_minor"], x["diff_minor"])
             for x in reconciled if x["receipt_id"] is None] == [("bank_credit", "matched", 10000, 10000, 0)]
     assert b.get(f"{BASE}/reconciliations?open_only=true").json() == {"reconciliations": []}
+
+
+def _approved_import(api, name: str):
+    """(post it, its grant): a file an administrator approved with the passkey."""
+    _, body = _donation_and_csv()
+    sha = hashlib.sha256(body).hexdigest()
+    b, headers = admin_browser(api, name)
+    auth = enroll(api, b, headers, name + DOMAIN)
+    grant = ceremony(b, headers, auth, ACTION, f"settlement-file:{sha}",
+                     {"provider": "razorpay", "rows": "1", "sha256": sha})["grant_id"]
+    return lambda: _post(b, headers, body, _url(), grant=grant), grant
+
+
+def test_an_import_whose_hold_history_is_not_recorded_stores_nothing_and_alerts(api):
+    """0145: the commit is refused; the alert comes from a new transaction; the same file and grant work afterwards."""
+    post, grant = _approved_import(api, "stl-history")
+    wipe_alerts()
+    try:
+        with hold_history_refuses():
+            for _ in range(2):  # the second one within the hour adds no alert
+                with pytest.raises(psycopg.Error) as refused:
+                    post()
+                assert refused.value.sqlstate == hold_history.NOT_RECORDED
+                assert _counts() == (0, 0, 0, 0) and not consumed(grant)
+                assert hold_history_alerts() == [HOLD_HISTORY_ALERT]
+        r = post()
+        assert r.status_code == 200 and r.json()["result"] == "imported" and _counts() == (1, 1, 1, 1)
+    finally:
+        wipe_alerts()
+
+
+def test_an_import_still_fails_when_its_alert_cannot_be_written_and_another_error_writes_none(api, monkeypatch, caplog):
+    post, grant = _approved_import(api, "stl-history2")
+    wipe_alerts()
+    with monkeypatch.context() as m, hold_history_refuses(), pytest.raises(psycopg.Error) as refused:
+        m.setattr(hold_history, "ALERT", "SELECT 1/0")
+        post()
+    assert refused.value.sqlstate == hold_history.NOT_RECORDED and _counts() == (0, 0, 0, 0) and not consumed(grant)
+    lines = [r.reason for r in caplog.records if r.getMessage() == "hold history alert not written"]
+    assert lines == ["22012"] and hold_history_alerts() == []
+    monkeypatch.setattr(hold_history, "NOT_RECORDED", "HH000")  # as any other database error
+    with hold_history_refuses(), pytest.raises(psycopg.Error):
+        post()
+    assert hold_history_alerts() == [] and _counts() == (0, 0, 0, 0)

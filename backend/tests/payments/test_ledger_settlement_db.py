@@ -14,7 +14,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from tests.integration import db, fixture_db, requires_db
+from tests.integration import db, fixture_db, forget_hold_history, requires_db
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import LEDGER, ROLES, _check, _paid_in, _post, as_role
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
@@ -50,6 +50,7 @@ REFUSED = psycopg.errors.InsufficientPrivilege
 def _clean():
     yield
     with fixture_db() as conn, conn.transaction():  # TEST-ONLY evidence goes after each test
+        forget_hold_history(conn)
         for t in SYNCED + DELETE_ORDER:
             conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER {t}_append_only")
             conn.execute(f"DELETE FROM public.{t}")
@@ -699,7 +700,9 @@ FX_SETTLEMENT_READERS = ("ledger_fx_settle(uuid)", "ledger_fx_settle_pending(int
 # refund really cost HyperChat. Neither authorizes a payout; test_ledger_fx_shares_db pins what each does.
 FINAL_RATE_READERS = ("ledger_fx_evidence_state(uuid)", "ledger_fx_refund_settle(uuid)",
                       # its two rules for which evidence counts: true or false, and they write nothing
-                      "ledger_fx_line_usable(bigint)", "ledger_fx_settlement_usable(bigint)")
+                      "ledger_fx_line_usable(bigint)", "ledger_fx_settlement_usable(bigint)",
+                      # 0145: they record the hold, and can only add one
+                      "ledger_fx_hold_due(uuid)", "ledger_fx_hold_note()", "ledger_fx_hold_record()")
 HISTORY_READER = "admin_closed_history(timestamp with time zone, timestamp with time zone)"
 
 

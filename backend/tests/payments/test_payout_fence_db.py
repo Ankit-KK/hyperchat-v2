@@ -343,7 +343,7 @@ def _fenced() -> list[str]:
 
 
 @pytest.mark.parametrize("table", ["donation_accounting_evaluations", "donation_reversals", "donations",
-                                   "ledger_adjustments", "ledger_entries", "ledger_fx_settlements",
+                                   "ledger_adjustments", "ledger_entries", "ledger_fx_hold_events", "ledger_fx_settlements",
                                    "ledger_fx_share_settlements", "ledger_payout_instruction_voids",
                                    "ledger_settlement_lines", "ledger_settlement_matches", "ledger_settlement_receipts",
                                    "ledger_payout_batch_events", "ledger_payout_batch_lines",
@@ -468,7 +468,8 @@ def test_t6_a_long_writer_makes_the_action_refuse_busy_and_write_nothing(api, po
 
 
 def test_t7_lock_discipline_is_static():
-    """Only the helper takes the payout key exclusive and only the fence takes it shared; every payout action's first
+    """Only the helper takes the payout key exclusive; only the fence, and 0145's owner-only reassessment, which writes a
+    fenced table and keeps the fence's order, take it shared; every payout action's first
     reference to anything is the helper (so every block and gate read follows the lock); no payout action locks a row
     of a source relation."""
     with fixture_db() as conn:
@@ -477,11 +478,14 @@ def test_t7_lock_discipline_is_static():
                                    (f"%{KEY}%",)).fetchall())
         actions = dict(conn.execute("SELECT p.proname, pg_get_functiondef(p.oid) FROM pg_proc p WHERE pronamespace = "
                                     "'public'::regnamespace AND proname = ANY(%s)", (list(ACTIONS),)).fetchall())
-    assert set(bodies) == {"ledger_payout_lock", "payout_source_fence"}, sorted(bodies)
+    assert set(bodies) == {"ledger_payout_lock", "payout_source_fence", "ledger_fx_hold_reassess"}, sorted(bodies)
     assert re.findall(r"pg_advisory\w*\([^)]*\)", bodies["ledger_payout_lock"]) == [
         f"pg_advisory_xact_lock({KEY}, 0)"]
     assert re.findall(r"pg_advisory\w*\([^)]*\)", bodies["payout_source_fence"]) == [
         f"pg_advisory_xact_lock_shared({KEY}, 0)"]
+    assert re.findall(r"pg_advisory\w*\([^)]*\)", bodies["ledger_fx_hold_reassess"]) == [
+        f"pg_advisory_xact_lock_shared({KEY}, 0)",  # before the history's own lock
+        "pg_advisory_xact_lock(pg_catalog.hashtextextended('hyperchat.fx-hold-history', 0)"]
     assert set(actions) == set(ACTIONS)
     for name, body in actions.items():
         code = body.split("$function$")[1].split("BEGIN", 1)[1]  # the statements (DECLARE names row types only)

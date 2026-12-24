@@ -237,6 +237,16 @@ def test_a_settlement_that_counts_again_after_another_one_ends_no_hold_by_itself
     _synced([_row(second, pid, on_hold=True)], status="failed", receipt=False)  # failed, but nothing is verified
     held()
     answers(f"p_receipt = {own}")
+    # 0145: the stand-in writes no evidence row, so nothing judged the hold again and the recorded one stands
+    assert _blocks(sid) == [("creator", did, "fx_unreconciled", "recorded hold: unresolved")]
+    with fixture_db() as conn:  # what a migration that changes how evidence is judged runs
+        conn.execute("SELECT public.ledger_fx_hold_reassess('installation')")
+        event, reasons, origin, evidence = conn.execute(
+            "SELECT event, reasons, origin, evidence FROM public.ledger_fx_hold_events WHERE donation_id = %s "
+            "ORDER BY seq DESC LIMIT 1", (did,)).fetchone()
+    assert (event, reasons, origin, evidence["state"]) == ("cleared", [], "installation", "agrees")
+    assert [(r["receipt"], r["verified"]) for r in evidence["receipts"]] == [(own, True)]
+    assert sorted(s["status"] for s in evidence["settlements"]) == ["failed", "processed"]
     assert _blocks(sid) == []
     late = _receipt(second)
     alerts.append("refused_unresolved_evidence")

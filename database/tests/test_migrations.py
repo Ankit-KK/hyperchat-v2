@@ -116,6 +116,7 @@ EXPECTED_TABLES = {
     "obs_link_reveals", "obs_link_restore_checks",  # 0121 (own OBS links)
     "ledger_fx_share_settlements", "ledger_fx_refund_settlements", "ledger_fx_shares_switch",  # 0122 (final rate for both shares)
     "ledger_held_moves", "ledger_payout_instruction_donations", "ledger_held_funds_switch",  # 0123 (held funds)
+    "ledger_fx_hold_events", "ledger_fx_hold_pending",  # 0145 (the history of the evidence hold)
 }
 
 
@@ -1048,7 +1049,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0123: likewise, and readonly's EXECUTE on the two functions behind the payout figures
                 "ledger_held_moves", "ledger_payout_instruction_donations", "ledger_held_pending_gated(integer)",
                 "ledger_payout_exported(uuid,timestamp with time zone)",
-                "ledger_payout_donations(uuid,timestamp with time zone)")
+                "ledger_payout_donations(uuid,timestamp with time zone)",
+                # 0145: likewise, and readonly's EXECUTE on the ledger check's read
+                "ledger_fx_hold_events", "ledger_fx_hold_gaps()", "ledger_fx_hold_alert()")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -6162,6 +6165,7 @@ def _ledger_state() -> tuple:
                        AND to_regprocedure('public.ledger_rule_tds(bigint, integer)') IS NOT NULL,
                    (SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'ledger%' AND NOT tgisinternal
                        AND tgname NOT LIKE '%\\_payout\\_fence'  -- 0097's L2 fence: counted by _export_state
+                       AND tgname <> 'ledger_entries_hold_note'  -- 0145's: counted by its own round trip
                        AND tgrelid::regclass::text IN ('ledger_entries', 'ledger_creator_rates')),
                    has_schema_privilege('hyperchat_ledger', 'public', 'USAGE'),
                    to_regprocedure('public.ledger_post_donation(uuid)') IS NOT NULL
@@ -9300,6 +9304,55 @@ def test_0123_round_trip_restores_every_body_and_check_and_refuses_while_held_fu
             conn.execute("DELETE FROM public.ledger_held_moves")
         command.downgrade(cfg, base)
         assert _held_funds_0123() == before
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0145: the history of the evidence hold ──
+def test_0145_round_trip_restores_the_block_read_and_refuses_while_a_history_row_exists(monkeypatch):
+    """0145 adds nine functions, two tables, one index and fifteen triggers and changes one body; its downgrade takes away
+    exactly these, and refuses while a hold is recorded. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0145").down_revision
+    blocks = "payout_blocks_in_force(uuid,timestamp with time zone)"
+
+    def state() -> tuple[dict, dict, set, set]:
+        with _owner() as conn:
+            functions = {r[0].removeprefix("public."): r[1:] for r in conn.execute(
+                "SELECT oid::regprocedure::text, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, "
+                "provolatile FROM pg_proc WHERE pronamespace = 'public'::regnamespace")}
+            tables = dict(conn.execute("SELECT oid::regclass::text, relacl::text FROM pg_class "
+                                       "WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'").fetchall())
+            triggers = {r[0] for r in conn.execute("SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal")}
+            indexes = {r[0] for r in conn.execute("SELECT indexdef FROM pg_indexes WHERE schemaname = 'public'")}
+        return functions, tables, triggers, indexes
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, base)
+        before = state()
+        command.upgrade(cfg, "0145")
+        after = state()
+        assert len(set(after[0]) - set(before[0])) == 9 and len(set(after[1]) - set(before[1])) == 2
+        assert {n for n in before[0] if after[0][n] != before[0][n]} == {blocks}
+        assert after[0][blocks][1:] == before[0][blocks][1:]  # owner, ACL, settings
+        assert all(after[1][t] == before[1][t] for t in before[1])
+        assert len(after[2] - before[2]) == 15 and before[2] <= after[2]
+        assert before[3] <= after[3] and len(after[3] - before[3]) == 4  # two keys, the creator's rows, the donation's matches
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.ledger_fx_hold_events (id, donation_id, seq, streamer_id, event, reasons, "
+                         "needs_evidence, since, evidence, evidence_sha256, origin, sources, recorded_by, recorded_at, txid, "
+                         "row_hash) VALUES (1, gen_random_uuid(), 1, gen_random_uuid(), 'placed', '{conflict}', true, now(), "
+                         "'{}', repeat('0', 64), 'change', '{}', 'x', now(), 1, 'x')")
+        with pytest.raises(Exception, match="downgrade of 0145 refused"):
+            command.downgrade(cfg, base)
+        assert _version() == "0145"
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.ledger_fx_hold_events DISABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.ledger_fx_hold_events")
+        command.downgrade(cfg, base)
+        assert state() == before
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD

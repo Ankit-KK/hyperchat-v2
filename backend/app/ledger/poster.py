@@ -28,6 +28,8 @@ import sys
 import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
+from app.ledger import hold_history
+
 log = logging.getLogger("hyperchat.ledger.poster")
 ROLE = "hyperchat_ledger_poster"  # migrations 0087 and 0096: EXECUTE on the three pending walkers only
 _RECOGNITIONS = frozenset({"recognized", "reversed", "recognized_reversed"})
@@ -89,6 +91,8 @@ def run_cli(settings) -> int:
         return 2
     except psycopg.Error as exc:  # the SQLSTATE only: a message may quote a row
         log.error("ledger poster failed", extra={"reason": exc.sqlstate or type(exc).__name__})
+        if exc.sqlstate == hold_history.NOT_RECORDED:
+            hold_history.alert(make_conninfo(**params))
         return 1
     print("ledger poster: " + " ".join(f"{k}={v['posted']}" for k, v in result.items()))
     return 0
