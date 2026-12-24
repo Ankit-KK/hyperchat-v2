@@ -293,6 +293,25 @@ def test_a_bank_credit_with_the_utr_of_a_settlement_that_ends_in_zero_stops_it(c
     assert _alerts(did) == ["evidence_withdrawn"]
 
 
+@pytest.mark.parametrize("case", [str, str.swapcase], ids=["same_case", "other_case"])
+def test_every_bank_credit_that_names_a_settlement_is_in_its_total(case):
+    sid, did, _, ref = _settled()
+    second = _receipt_call(settlement_ref=case(ref), reference=_ref("BANK"), amount=NET)
+    assert _blocks(sid) == [("creator", did, "fx_unreconciled", "settlement evidence withdrawn")]
+    assert _alerts(did) == ["evidence_withdrawn"]
+    _receipt_call(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET, supersedes=second["receipt_id"])
+    assert _blocks(sid) == []
+
+
+def test_a_bank_credit_that_names_a_settlement_in_another_case_settles_nothing():
+    _, did, pid, ref = _donation()
+    _synced([_row(ref, pid)], receipt=False)
+    wrong = _receipt_call(settlement_ref=ref.swapcase(), reference=_ref("BANK"), amount=NET)
+    assert _final(did) == "awaiting_evidence"
+    _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=NET, supersedes=wrong["receipt_id"])
+    assert _final(did) == "final"
+
+
 def test_a_second_correction_of_a_receipt_reaches_the_settlement_it_named_first():
     sid, did, _, ref = _settled()
     with fixture_db() as conn:
