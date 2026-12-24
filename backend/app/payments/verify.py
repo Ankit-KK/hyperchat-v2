@@ -2854,7 +2854,7 @@ HEAD_DELTAS = {
         "not reconciled, and the batch close excludes a creator for that instead of for any foreign donation. An INR donation "
         "paid through Stripe counts as foreign in all of it (Q-115; 0098's settle and list too). The shadow build "
         "alerts for PAY-15 holds only. 0097's "
-        "payout fence joins the eleven tables they read. Same signatures, owners and ACLs. Settlement evidence counts only "
+        "payout fence joins the ten tables they read. Same signatures, owners and ACLs. Settlement evidence counts only "
         "when it is complete and consistent (Q-115): five owner-only rules (no definers; the one that says whether a bank "
         "receipt is verified answers no for every receipt), read by 0094's ready, rematch, "
         "receipt record and preview and by 0098's settle and walker, whose bodies are replaced; the switch row carries the owner's "
@@ -2918,8 +2918,7 @@ HEAD_DELTAS = {
                      for t in ("ledger_fx_share_settlements", "ledger_fx_settlements", "ledger_settlement_lines",
                                "ledger_settlement_matches", "ledger_settlement_batches", "ledger_settlements",
                                "ledger_settlement_states", "ledger_settlement_line_states",
-                               "ledger_settlement_discrepancies", "ledger_settlement_reconciliations",
-                               "ledger_settlement_receipts")}},
+                               "ledger_settlement_discrepancies", "ledger_settlement_receipts")}},
         definers=frozenset({"admin_session_present", "ledger_fx_shares_settle", "ledger_fx_shares_settle_pending",
                             "ledger_fx_refund_settle",
                             "ledger_fx_evidence_state", "ledger_fx_account_holds", "ledger_set_fx_shares",
@@ -3013,7 +3012,7 @@ HEAD_DELTAS = {
                    "ledger_fx_hold_alert": _fn("", "void", "plpgsql", _SPT_ONLY)},
         pins={"ledger_fx_hold_reasons": "9aa8fea1f3171073c205eec5dbbeb2cd",  # md5(prosrc) of the rendered bodies
               "ledger_fx_hold_due": "56a43fed6904b8580d4822b9f2dc64c1",
-              "ledger_fx_hold_judge": "a87a0f55cd234ddb4f4fdad85c095f4b", "ledger_fx_hold_note": "63417349036b7d36b9e262ed7988ef44",
+              "ledger_fx_hold_judge": "a87a0f55cd234ddb4f4fdad85c095f4b", "ledger_fx_hold_note": "cba43e00c18698b3412a0c9510fd33c8",
               "ledger_fx_hold_record": "c8bf44bb300273d5d1510729e26c0f5e", "ledger_fx_recorded_holds": "a729e07ef4b576f828b9f8e7d83c62a7",
               "ledger_fx_hold_reassess": "5692f701c77ed9eef027c6e53c59845a", "ledger_fx_hold_gaps": "80c9700f7e17bd1747f52e55a682a92e",
               "ledger_fx_hold_alert": "bf5f9c6022ed8d3174b6c6d670969880",
@@ -3030,7 +3029,7 @@ HEAD_DELTAS = {
                      for t in ("ledger_entries", "ledger_fx_share_settlements", "ledger_fx_settlements",
                                "ledger_settlement_lines", "ledger_settlement_matches", "ledger_settlement_batches",
                                "ledger_settlements", "ledger_settlement_states", "ledger_settlement_line_states",
-                               "ledger_settlement_discrepancies", "ledger_settlement_reconciliations",
+                               "ledger_settlement_discrepancies",
                                "ledger_settlement_receipts")}},
         definers=frozenset({"ledger_fx_hold_reasons", "ledger_fx_hold_due", "ledger_fx_hold_judge", "ledger_fx_hold_note",
                             "ledger_fx_hold_record", "ledger_fx_recorded_holds", "ledger_fx_hold_reassess",

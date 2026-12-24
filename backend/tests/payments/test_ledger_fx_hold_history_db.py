@@ -138,7 +138,7 @@ def test_every_table_of_the_calculation_notes_its_rows():
     with fixture_db() as conn:
         noted = conn.execute("SELECT c.relname::text, t.tgenabled::text, t.tgtype FROM pg_trigger t JOIN pg_class c ON "
                              "c.oid = t.tgrelid WHERE t.tgfoid = 'public.ledger_fx_hold_note()'::regprocedure").fetchall()
-    assert sorted(n[0] for n in noted) == sorted(_closure(["ledger_fx_account_holds"])) and len(noted) == 12
+    assert sorted(n[0] for n in noted) == sorted(_closure(["ledger_fx_account_holds"])) and len(noted) == 11
     assert {n[1:] for n in noted} == {("O", 4)}  # enabled, AFTER INSERT, per statement
 
 
@@ -147,7 +147,7 @@ def test_every_table_of_the_calculation_notes_its_rows():
 def test_evidence_that_is_gone_does_not_end_a_hold_and_new_verified_evidence_does():
     sid, did, pid, *_ = _held()
     _without_guards(*(f"{t}: DELETE FROM public.{t}" for t in (
-        "ledger_settlement_reconciliations", "ledger_settlement_matches", "ledger_settlement_line_states")),
+        "ledger_settlement_matches", "ledger_settlement_line_states")),
         "ledger_settlement_lines: DELETE FROM public.ledger_settlement_lines")
     with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.ledger_fx_account_holds(%s)", (sid,)).fetchone() == (0,)

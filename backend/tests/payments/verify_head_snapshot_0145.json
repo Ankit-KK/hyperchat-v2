@@ -42016,10 +42016,10 @@
   }
  },
  "heads": {
-  "0145": "2a49779dd579ec13e225e3a3b54ee0cb73f5a7de2b49318e92b71a7805ff03b8"
+  "0145": "7f2800c5fe33d8e24df92036c9603cb5c81e06d0fe6d3cdf3620a7e167c3e732"
  },
  "snapshots": {
-  "2a49779dd579ec13e225e3a3b54ee0cb73f5a7de2b49318e92b71a7805ff03b8": {
+  "7f2800c5fe33d8e24df92036c9603cb5c81e06d0fe6d3cdf3620a7e167c3e732": {
    "column_acl": [
     [
      "donations",
@@ -44881,7 +44881,7 @@
     "ledger_fx_hold_due": "56a43fed6904b8580d4822b9f2dc64c1",
     "ledger_fx_hold_gaps": "80c9700f7e17bd1747f52e55a682a92e",
     "ledger_fx_hold_judge": "a87a0f55cd234ddb4f4fdad85c095f4b",
-    "ledger_fx_hold_note": "63417349036b7d36b9e262ed7988ef44",
+    "ledger_fx_hold_note": "cba43e00c18698b3412a0c9510fd33c8",
     "ledger_fx_hold_reasons": "9aa8fea1f3171073c205eec5dbbeb2cd",
     "ledger_fx_hold_reassess": "5692f701c77ed9eef027c6e53c59845a",
     "ledger_fx_hold_record": "c8bf44bb300273d5d1510729e26c0f5e",
@@ -52947,25 +52947,6 @@
      "STATEMENT",
      [
       "TRUNCATE"
-     ]
-    ],
-    "ledger_settlement_reconciliations.ledger_settlement_reconciliations_hold_note": [
-     "ledger_fx_hold_note",
-     "AFTER",
-     "STATEMENT",
-     [
-      "INSERT"
-     ]
-    ],
-    "ledger_settlement_reconciliations.ledger_settlement_reconciliations_payout_fence": [
-     "payout_source_fence",
-     "AFTER",
-     "STATEMENT",
-     [
-      "DELETE",
-      "INSERT",
-      "TRUNCATE",
-      "UPDATE"
      ]
     ],
     "ledger_settlement_states.ledger_settlement_states_append_only": [

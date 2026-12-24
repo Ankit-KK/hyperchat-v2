@@ -12,7 +12,7 @@ of that hold, in the transaction that caused it.
   a SHA-256), since when it is held, the login, the tables whose rows caused it and the settlement batch they came with; the
   batch names the person and the approval of an import. Rows are numbered without gaps, and each carries the SHA-256 of the
   row before it. A result equal to the newest row writes nothing, so evidence that is read again adds no row.
-* When: the twelve tables the hold is calculated from note, per statement, which donations or settlements they touched
+* When: the eleven tables the hold is calculated from note, per statement, which donations or settlements they touched
   (ledger_fx_hold_pending, empty again at every commit). One deferred trigger judges each noted donation once, just before
   the commit. It takes one database-wide lock, the last of the transaction, and reads afterwards, so two transactions that
   each bring half of a contradiction are judged one after the other. It needs READ COMMITTED.
@@ -284,9 +284,6 @@ NOTE_SQL = f"""
         ELSIF TG_TABLE_NAME = 'ledger_settlement_discrepancies' THEN
             INSERT INTO {PENDING} (source, provider, settlement_ref, batch_id)
             SELECT DISTINCT TG_TABLE_NAME::text, n.provider, n.settlement_ref, n.batch_id FROM n;
-        ELSIF TG_TABLE_NAME = 'ledger_settlement_reconciliations' THEN
-            INSERT INTO {PENDING} (source, provider, settlement_ref)
-            SELECT DISTINCT TG_TABLE_NAME::text, n.provider, n.settlement_ref FROM n WHERE n.settlement_ref IS NOT NULL;
         ELSIF TG_TABLE_NAME = 'ledger_settlement_receipts' THEN
             INSERT INTO {PENDING} (source, provider, settlement_ref)  -- the receipt, and the one it replaces
             SELECT DISTINCT TG_TABLE_NAME::text, v.provider, v.ref
