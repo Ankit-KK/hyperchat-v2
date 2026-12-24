@@ -1,20 +1,27 @@
 """The Partner Program status link (11.17) without a database: what is signed, what is refused, and that one stored
 email always renders the same message (a repeat with another text is never sent, migration 0112), also when the release
-changed in between."""
+changed in between. The other values signed with the same secret (the Google sign-in, the OBS confirmation) and a status
+link never stand in for each other."""
 
 import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import psycopg
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.agency.applications import NOTICES, AgencyApplicationService, status_token
 from app.auth.tokens import sign_payload, verify_payload
-from app.core.errors import install_api_error_handler
+from app.authz.dependencies import require_streamer_access
+from app.core.config import Settings
+from app.core.errors import ApiError, install_api_error_handler
 from app.email_delivery import EmailDeliverer
+from app.obs import confirm
+from app.routers import auth, obs
 from app.routers.agency import STATUS_RATE, public_router
+from app.worker import build_email_deliverer
 
 SECRET, ORIGIN = "TEST-ONLY-secret-of-this-file-000000", "https://auth.example.invalid"
 AID = "11111111-2222-3333-4444-555555555555"
@@ -84,7 +91,8 @@ def test_every_link_that_does_not_work_gets_one_answer_and_asks_the_database_not
         sign_payload(SECRET, {"p": "agency-application-status", "a": AID}, -1),  # expired
         sign_payload("TEST-ONLY-other-secret", {"p": "agency-application-status", "a": AID}, 600),
         sign_payload(SECRET, {"s": "state", "n": "nonce", "v": "verifier", "a": AID}, 600),  # as a sign-in's value
-        sign_payload(SECRET, {"p": "another-purpose", "a": AID}, 600),
+        *(sign_payload(SECRET, {"p": purpose, "a": AID}, 600)
+          for purpose in ("another-purpose", obs.STATE_PURPOSE, obs.CONFIRM_PURPOSE)),
         good[:-1], "." + good.split(".")[1], "no-dot", "", "\u00e9.\u00e9",
     ]
     answers = [ask(site, t) for t in refused]
@@ -100,6 +108,76 @@ def test_the_origin_and_the_rate_limit_come_before_the_token(site):
     site.repo.allowed = False
     assert ask(site, good).status_code == 429
     assert site.repo.asked == []
+
+
+@pytest.mark.parametrize("step", ["hit_rate_limit", "status"])
+def test_without_the_database_the_answer_is_a_plain_503(site, monkeypatch, step):
+    async def down(*args):
+        raise psycopg.OperationalError("connection failed")
+    monkeypatch.setattr(site.repo, step, down)
+    r = ask(site, status_token(SECRET, AID, datetime.now(UTC)))
+    assert (r.status_code, r.json()) == (
+        503, {"error": "The application status is unavailable right now. Please try again later."})
+
+
+@pytest.mark.parametrize("state", ["x", None])
+def test_a_status_link_is_no_google_sign_in(state):
+    exchanged = []
+
+    async def google_login(*args):
+        exchanged.append(args)
+        raise AssertionError("no code is exchanged for a status link")
+    app = FastAPI()
+    app.include_router(auth.router)
+    app.state.auth = SimpleNamespace(settings=SimpleNamespace(auth_link_url=ORIGIN), secret=SECRET,
+                                     google_login=google_login)
+    client = TestClient(app, base_url="https://testserver")
+    client.cookies.set(auth.OAUTH_COOKIE, status_token(SECRET, AID, datetime.now(UTC)))
+    r = client.get("/api/v1/auth/google/callback", params={"code": "c"} | ({"state": state} if state else {}),
+                   follow_redirects=False)
+    assert (r.status_code, r.headers["location"], exchanged) == (302, f"{ORIGIN}/?error=invalid_state", [])
+
+
+def test_a_status_link_is_no_obs_confirmation():
+    """What reaches the OBS service from its two cookies: its own signed value, and nothing for a status link."""
+    seen = []
+
+    async def refuse(*args):
+        seen.append(next((a for a in args if isinstance(a, dict)), None))
+        raise ApiError(403, "refused", "refused")
+    app = FastAPI()
+    app.include_router(obs.dashboard_router)
+    app.include_router(obs.player_router)
+    app.dependency_overrides[require_streamer_access] = lambda: None
+    app.state.obs = SimpleNamespace(reveal_link=refuse, google_confirm_callback=refuse)
+    app.state.auth = SimpleNamespace(secret=SECRET, google=object(), settings=SimpleNamespace(
+        obs_link_google_confirm_enabled=True, obs_link_google_redirect_uri="https://api.example.invalid/callback",
+        dashboard_link_url="https://app.example.invalid"))
+    link = status_token(SECRET, AID, datetime.now(UTC))
+    for method, path, cookie, purpose in (
+            ("GET", confirm.CALLBACK_PATH, confirm.STATE_COOKIE, obs.STATE_PURPOSE),
+            ("POST", f"{confirm.CONFIRM_PATH}/one/obs-tokens/t1/reveal", confirm.CONFIRM_COOKIE, obs.CONFIRM_PURPOSE)):
+        for value in (sign_payload(SECRET, {"p": purpose}, 600), link):
+            client = TestClient(app, base_url="https://testserver", cookies={cookie: value})
+            client.request(method, path, follow_redirects=False)
+        own, from_link = seen
+        assert own["p"] == purpose and from_link is None, path
+        seen.clear()
+
+
+def test_the_worker_builds_emails_whose_links_work(site):
+    """app.worker's own sender, not one made here: another secret or address would leave every emailed link dead."""
+    worker = build_email_deliverer(Settings(
+        auth_secret=SECRET, auth_url=ORIGIN, dashboard_url="https://app.example.invalid",
+        public_url="https://example.invalid"), None)
+
+    def link(**row) -> str:
+        return worker._message(stored_email(**row)).text.splitlines()[3]
+    page, token = link(as_of=datetime.now(UTC)).split("?token=")
+    assert page == f"{ORIGIN}/partner-application"
+    assert ask(site, token).json()["status"] == "submitted"
+    assert link(status="active") == "https://app.example.invalid/"
+    assert link(message_hash=EARLIER["submitted"]) == "https://example.invalid"
 
 
 def test_one_stored_email_renders_the_same_message_and_link_on_every_try(monkeypatch):

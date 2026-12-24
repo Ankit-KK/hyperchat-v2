@@ -13,7 +13,7 @@ import pytest
 from app.agency.applications import NOTICES, status_token
 from app.cli import connection_factory
 from app.core.config import Settings
-from app.email_delivery import EmailDeliverer
+from app.worker import build_email_deliverer
 from tests.integration import (
     DOMAIN,
     ORIGIN,
@@ -157,9 +157,9 @@ def mail(agency_app):
 
 def _told(mail, *statuses: str) -> None:
     """After one pass of the worker's email loop, everything sent so far."""
-    asyncio.run(EmailDeliverer(connection_factory(Settings()), mail, active=True, hash_key=Settings().auth_secret.get_secret_value(),
-                               dashboard_url="https://app.example.invalid", auth_url="https://auth.example.invalid",
-                               public_url="https://example.invalid").run_once())
+    worker = build_email_deliverer(Settings(auth_url="https://auth.example.invalid"), connection_factory(Settings()))
+    worker.active, worker.sender = True, mail
+    asyncio.run(worker.run_once())
     assert [next(s for s, text in NOTICES.items() if text in m.text) for m in mail.sent] == list(statuses)
 
 
