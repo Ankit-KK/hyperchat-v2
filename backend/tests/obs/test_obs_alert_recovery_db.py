@@ -45,7 +45,7 @@ def test_the_missed_alert_is_the_event_as_published(obs):  # noqa: F811
     before = current(obs, token)
     queue = OutboxQueue(factory())
     (event,) = [e for e in run(queue.claim("authtest", 50)) if e.streamer_id == sid]
-    sent = run(Renderer(RealtimeRepository(factory()), "/obs/silence.mp3").render(event))
+    sent = run(Renderer(RealtimeRepository(factory())).render(event))
     assert before == {"event": "audio-now-playing", "data": sent.data} and sent.data["donation"]["name"] == "Asha"
     for status in ("published", "skipped", "failed"):  # whatever became of the delivery
         as_owner("UPDATE public.realtime_outbox SET status = %s, locked_by = NULL, locked_until = NULL WHERE id = %s",
