@@ -1105,6 +1105,40 @@
         "title": "Board",
         "type": "object"
       },
+      "BoardPlayRequest": {
+        "additionalProperties": false,
+        "description": "Creator preview: one slot of their own board, by its id or (as above) by its audio_url.",
+        "properties": {
+          "slot_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot Id"
+          },
+          "sound_url": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sound Url"
+          }
+        },
+        "title": "BoardPlayRequest",
+        "type": "object"
+      },
       "Budget": {
         "additionalProperties": false,
         "properties": {
@@ -1304,6 +1338,18 @@
             ],
             "title": "Hypersound Url"
           },
+          "media_upload_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Upload Id"
+          },
           "media_url": {
             "anyOf": [
               {
@@ -1333,6 +1379,18 @@
             "title": "Name",
             "type": "string"
           },
+          "sound_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sound Id"
+          },
           "viewer_terms": {
             "anyOf": [
               {
@@ -1354,6 +1412,18 @@
               }
             ],
             "title": "Voice Message Url"
+          },
+          "voice_upload_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Upload Id"
           }
         },
         "required": [
@@ -2632,6 +2702,17 @@
             "title": "Id",
             "type": "string"
           },
+          "sound_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sound Id"
+          },
           "thumb_url": {
             "anyOf": [
               {
@@ -2646,6 +2727,7 @@
         },
         "required": [
           "id",
+          "sound_id",
           "display_name",
           "audio_url",
           "thumb_url"
@@ -3446,18 +3528,35 @@
       },
       "PlayRequest": {
         "additionalProperties": false,
-        "description": "The stored (identifier) URL of one sound, as a list returned it.",
+        "description": "Anonymous preview: one sound, by its sound_id or (until every page sends that) by the URL a list returned.",
         "properties": {
+          "sound_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sound Id"
+          },
           "sound_url": {
-            "maxLength": 1000,
-            "minLength": 1,
-            "title": "Sound Url",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sound Url"
           }
         },
-        "required": [
-          "sound_url"
-        ],
         "title": "PlayRequest",
         "type": "object"
       },
@@ -5105,6 +5204,10 @@
             "title": "Audio Url",
             "type": "string"
           },
+          "buyable": {
+            "title": "Buyable",
+            "type": "boolean"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"
@@ -5112,6 +5215,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "sound_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sound Id"
           },
           "thumb_url": {
             "anyOf": [
@@ -5127,6 +5241,8 @@
         },
         "required": [
           "id",
+          "sound_id",
+          "buyable",
           "display_name",
           "audio_url",
           "thumb_url"
@@ -6319,6 +6435,45 @@
           }
         },
         "summary": "Set Invoice Threshold",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}/logo": {
+      "get": {
+        "description": "An agency's logo as an image (404 without one, or without the agency).",
+        "operationId": "admin_get_logo_api_v1_admin_agencies__agency_id__logo_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {}
+            },
+            "description": "The logo"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Get Logo",
         "tags": [
           "agency"
         ]
@@ -9868,7 +10023,7 @@
     },
     "/api/v1/admin/ledger/creators/{streamer_id}/summary": {
       "get": {
-        "description": "A creator's shadow ledger balance BEFORE payout blocks and exclusions (as of now), their ledger totals per kind\nand component in INR paise, and what would still stop a payout of that balance: the payout blocks in force (scope,\nreason, count; no payment id), the batch exclusion (account_missing, account_unverified, fx_unreconciled,\npayout_gate_closed, payout_block or null; the first that applies) and the payout gate per provider (while none is\nok, the whole batch is refused).",
+        "description": "A creator's shadow ledger balance BEFORE payout blocks and exclusions (as of now), their ledger totals per kind\nand component in INR paise, and what would still stop a payout of that balance: the payout blocks in force (scope,\nreason, count; no payment id), the batch exclusion (account_missing, account_unverified,\npayout_gate_closed, payout_block or null; the first that applies) and the payout gate per provider (while none is\nok, the whole batch is refused). held_inr_paise includes foreign donations whose final\nexchange rate is not applied yet (0122), at their provisional rate.",
         "operationId": "creator_summary_api_v1_admin_ledger_creators__streamer_id__summary_get",
         "parameters": [
           {
@@ -9946,7 +10101,9 @@
                     "tds_withheld",
                     "agency_commission_accrued",
                     "component_reversal",
-                    "fx_settlement_adjustment"
+                    "fx_settlement_adjustment",
+                    "fx_final_share",
+                    "fx_refund_difference"
                   ],
                   "type": "string"
                 },
@@ -12446,6 +12603,22 @@
       }
     },
     "/api/v1/agency/profile/logo": {
+      "get": {
+        "description": "The signed-in owner's own logo as an image (404 without one), for the portal page to show.",
+        "operationId": "get_logo_api_v1_agency_profile_logo_get",
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {}
+            },
+            "description": "The logo"
+          }
+        },
+        "summary": "Get Logo",
+        "tags": [
+          "agency"
+        ]
+      },
       "put": {
         "description": "Set or replace the logo: the request body is the image (JPEG, PNG or WebP up to 5 MB), validated and re-encoded\nas a creator's profile picture is, stored privately and shown as a signed link valid ten minutes.",
         "operationId": "put_logo_api_v1_agency_profile_logo_put",
@@ -14876,7 +15049,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PlayRequest"
+                "$ref": "#/components/schemas/BoardPlayRequest"
               }
             }
           },
