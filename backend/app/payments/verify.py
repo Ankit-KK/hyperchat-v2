@@ -2888,7 +2888,7 @@ HEAD_DELTAS = {
               "ledger_fx_shares_settle": "7e659a02b6c1395892da0583066216be",  # md5(prosrc), PostgreSQL 17
               "ledger_fx_shares_settle_pending": "7178f2259dee8bc6f97c53250c8cab84",
               "ledger_fx_refund_settle": "b4d380f4888326e5d830e8c5e4fdcb04",
-              "ledger_fx_evidence_state": "3d86941b73906e8e4a3fc9d04b48eef1",
+              "ledger_fx_evidence_state": "435538b1d297c8dbbbe52a00c206fa2f",
               "ledger_fx_account_holds": "24bc3f5b2eb69c7308a8b2e63c0142a3",
               "ledger_set_fx_shares": "ff544a386ddc6f8c8783e339572ac608",
               "ledger_fx_shares_pending_gated": "de0ad97622fb9ae39d739bdbd27a4aab",
