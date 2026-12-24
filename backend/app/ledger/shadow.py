@@ -131,9 +131,13 @@ V2_ROWS = f"""
                      WHERE r.donation_id = l.donation_id), 0) AS reversed,
            ARRAY(SELECT DISTINCT b.reason FROM public.payment_payout_blocks b WHERE b.donation_id = l.donation_id
                  ORDER BY 1) AS withheld,
-           max(l.exchange_rate_inr) AS rate, max(l.exchange_rate_id) AS rate_id, max(l.fee_bp) AS fee_bp,
+           -- 0122: once the shares are final the INR figures follow the evidenced rate, not the snapshot
+           COALESCE(max(f.actual_rate), max(l.exchange_rate_inr)) AS rate, count(f.id) > 0 AS final,
+           CASE WHEN count(f.id) = 0 THEN max(l.exchange_rate_id) END AS rate_id, max(l.fee_bp) AS fee_bp,
            max(l.tds_bp) AS tds_bp
     FROM public.ledger_entries l LEFT JOIN public.streamers s ON s.id = l.streamer_id
+    LEFT JOIN (public.ledger_fx_share_settlements sh JOIN public.ledger_fx_settlements f ON f.id = sh.settlement_id)
+        ON sh.donation_id = l.donation_id
     WHERE l.component IN ('gross', 'creator')
       AND l.provider = 'razorpay'  -- 0083: V1 never took Stripe, so a Stripe posting has nothing to compare with
     GROUP BY l.provider_payment_id, l.donation_id
@@ -336,7 +340,8 @@ def _reconcile_fx(want: dict, got: dict, v: dict, rates: list[Decimal]) -> dict 
             or creator_share(got["gross_inr"], v["fee_bp"], v["tds_bp"]) != got["creator_inr"]):
         return None
     return {"v1_rate": str(v1_rate), "v2_rate": str(v2_rate), "v2_rate_id": v["rate_id"],
-            "v2_basis": "provisional ECB snapshot; settlement FX is recorded separately (NEW-L1, G4)",
+            "v2_basis": ("evidenced settlement rate (0122)" if v["final"] else
+                         "provisional ECB snapshot; settlement FX is recorded separately (NEW-L1, G4)"),
             "delta_inr": {k: got[k] - want[k] for k in ("gross_inr", "creator_inr")}}
 
 
