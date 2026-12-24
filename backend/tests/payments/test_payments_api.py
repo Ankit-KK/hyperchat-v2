@@ -18,14 +18,20 @@ from pydantic import SecretStr
 
 from app.audio import moderation
 from app.core.config import Settings
+from app.core.errors import ApiError
+from app.core.logging import JsonFormatter
 from app.payments.accounts import AccountHealth, PaymentAccounts
 from app.payments.razorpay import signature_matches
 from app.payments.service import PaymentService
 from app.public.exchange_rates import BUILT_IN, Rates
 from app.public.service import PublicService
 from app.security.media_ids import MediaIds
+from app.security.nonce_store import InMemoryNonceStore
 from app.soundboard.library import HypersoundLibrary, buyable_sounds
+from app.soundboard.models import PlayRequest
+from app.soundboard.playback import PlaybackService
 from app.storage.memory import InMemoryObjectStore, StoredObject
+from app.uploads.service import PublicCreators, UploadService
 from tests.payments.fakes import (
     OTHER_SECRET,
     PAYER_CONTACT,
@@ -35,6 +41,8 @@ from tests.payments.fakes import (
     sign,
     webhook_body,
 )
+from tests.uploads.test_media import GIF
+from tests.uploads.test_uploads_api import REAL_VOICE
 
 P = "/api/v1/public/streamers"
 D = "/api/v1/public/donations"
@@ -167,6 +175,10 @@ class FakeLimiter:
         self.counts[(key, bucket)] += 1
         return self.counts[(key, bucket)] <= limit
 
+    async def count_rate_limit(self, key, bucket, window_seconds, amount=1):
+        self.counts[(key, bucket)] += amount
+        return self.counts[(key, bucket)]
+
 
 class FakeAlerts:
     """app.alerts.Alerts.captured_without_donation: one alert per payment id, or a database failure."""
@@ -228,9 +240,10 @@ def client(monkeypatch, world):
 
     bodies: list[str] = []
     capture = LogLines()
+    app = create_app()  # replaces the root handlers, so the capture comes after it
     logging.getLogger().addHandler(capture)
     try:
-        with TestClient(create_app(), base_url="https://testserver") as c:
+        with TestClient(app, base_url="https://testserver") as c:
             c.app.state.payments = world.service()
             c.event_hooks["response"].append(lambda r: bodies.append(r.read().decode("utf-8", "replace")))
             c.logs = capture
@@ -248,9 +261,11 @@ class LogLines(logging.Handler):
     def __init__(self) -> None:
         super().__init__(logging.DEBUG)
         self.records: list[str] = []
+        self.formatted: list[str] = []  # as journald gets them
 
     def emit(self, record) -> None:
         self.records.append(str(record.__dict__))
+        self.formatted.append(JsonFormatter().format(record))
 
     def text(self) -> str:
         return "\n".join(self.records)
@@ -743,6 +758,99 @@ def test_the_public_board_says_what_checkout_sells(world):
     world.store.fail_with, world.store.fail_ops = "r2_InternalError", {"list"}
     listed, complete = asyncio.run(service.soundboard("creator-a", broken))  # the list answers, nothing is buyable
     assert len(listed.sounds) == len(sounds) and not any(s.buyable for s in listed.sounds) and not complete
+
+
+def test_without_a_secret_no_sound_on_the_public_board_is_buyable(world):
+    """Same board, same readable library: only the secret, and so the identifier, is missing."""
+    board_world(world)
+
+    def board(library):
+        listed, complete = asyncio.run(PublicService(world.public_repo).soundboard("creator-a", library))
+        return [(s.sound_id is not None, s.buyable) for s in listed.sounds], complete
+
+    offered, complete = board(HypersoundLibrary(world.store, ID_SECRET))
+    assert complete and (True, True) in offered
+    assert board(HypersoundLibrary(world.store)) == ([(False, False)] * len(offered), True)
+
+
+def donor_app(client, world) -> None:
+    """Uploads, the public board and checkout in one app, over one store and one secret (as app.main wires them)."""
+    public = client.app.state.public = PublicService(world.public_repo)
+    client.app.state.hypersounds = client.app.state.payments.library
+    client.app.state.uploads = UploadService(
+        grant_secret=ID_SECRET, creators=PublicCreators(public), nonces=InMemoryNonceStore(), limiter=world.limiter,
+        store=world.store, now_ms=lambda: world.clock[0])
+
+
+def send_upload(client, kind: str) -> dict:
+    grant = client.post(f"{P}/creator-a/upload-grant", json={"kind": kind}, headers=ORIGIN).json()["grant"]
+    data, content_type = (REAL_VOICE, "audio/webm") if kind == "voice" else (GIF, "image/gif")
+    r = client.post(f"{P}/creator-a/uploads/{kind}", content=data,
+                    headers={**ORIGIN, "content-type": content_type, "x-upload-grant": grant})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_what_the_api_answers_can_be_bought_in_the_same_app(client, world):
+    """Upload a voice message and a picture, read the board, and buy with exactly the identifiers of those answers."""
+    board_world(world)
+    donor_app(client, world)
+    for kind, (_, amount, field, column, _) in UPLOADS.items():
+        sent = send_upload(client, kind)
+        r = checkout(client, amount=amount, **{field: sent["upload_id"]})
+        assert r.status_code == 201, r.text
+        assert world.repo.donations[-1][column] == sent[column]
+    board = client.get(f"{P}/creator-a/soundboard").json()["sounds"]
+    buyable = [s for s in board if s["buyable"]]
+    assert buyable
+    for sound in buyable:
+        assert checkout(client, amount=30, sound_id=sound["sound_id"]).status_code == 201
+        assert world.repo.donations[-1]["hypersound_url"] == sound["audio_url"]
+
+
+def test_no_identifier_or_address_reaches_the_logs(client, world, caplog):
+    """Accepted and refused ones, at checkout, at an upload and at an anonymous preview; every level, every field."""
+    caplog.set_level(logging.DEBUG)
+    url = board_world(world)
+    donor_app(client, world)
+    playback = PlaybackService(public=client.app.state.public, soundboard=None, library=client.app.state.hypersounds,
+                               store=world.store, repo=None, limiter=world.limiter)
+    seen: set[str] = set()
+
+    def buy(status, amount, **kw):
+        world.limiter.counts.clear()
+        seen.update(kw.values())
+        assert checkout(client, amount=amount, **kw).status_code == status
+
+    def preview(allowed, **kw):
+        seen.update(kw.values())
+        try:
+            seen.add(asyncio.run(playback.public_preview("creator-a", PlayRequest(**kw), "testclient"))["url"])
+            assert allowed
+        except ApiError as exc:
+            assert not allowed and exc.status == 404
+
+    for name, sold in (("Shown", True), ("Hidden", False)):
+        sound_id = IDS.sound_id(f"hypersounds/{name}.mp3")
+        for by_id, by_url in ((sound_id, None), (None, url[name])):
+            buy(201 if sold else 400, 30, **({"sound_id": by_id} if by_id else {"hypersound_url": by_url}))
+            preview(sold, **({"sound_id": by_id} if by_id else {"sound_url": by_url}))
+    for kind, (_, amount, field, column, _) in UPLOADS.items():
+        sent = send_upload(client, kind)
+        buy(201, amount, **{field: sent["upload_id"]})
+        buy(201, amount, **{column: sent[column]})
+        for made in (dict(slug="no-media"), dict(at=world.clock[0] - 24 * 3600 * 1000)):  # another creator's; expired
+            upload_id, key = seed_upload(world, kind, **made)
+            buy(400, amount, **{field: upload_id})
+            buy(400, amount, **{column: f"{BASE}/{key}"})
+        buy(400, amount, **{field: sent["upload_id"], column: sent[column]})  # both at once
+        buy(422, amount, **{field: sent["upload_id"] * 2})  # too long: the framework's refusal
+
+    logged = client.logs.text() + "\n".join(client.logs.formatted)
+    assert all(event in logged for event in ("request", "upload_stored", "media_access_rejected"))  # it did listen
+    # the whole value, and of an address also its path and its file name
+    parts = {p for v in seen for p in (v, v.split("?")[0].removeprefix(BASE + "/"), v.split("?")[0].rsplit("/", 1)[-1])}
+    assert sorted(p for p in parts if p in logged) == []
 
 
 def test_the_public_board_does_not_wait_for_a_storage_that_never_answers(client, world, monkeypatch):
