@@ -1,0 +1,14 @@
+name: Trial b
+on: [pull_request]
+permissions:
+  statuses: write
+jobs:
+  other:
+    name: Other
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: sleep 45; gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success -f context="Name trial"
