@@ -7,8 +7,8 @@ Revises: 0122
 SHADOW EVIDENCE ONLY, as 0094: nothing here moves money, posts to the ledger or changes a payout figure.
 
 * ledger_settlement_import (0094): the passkey must be the recorded owner's (0090's approver), and it also
-  names the amount unit. A file never replaces a line state the provider's API reported: it does not say when it was
-  exported, so it counts as older.
+  names the amount unit. A file does not say when it was exported, so it counts as older than anything the provider's
+  API reported: once the API has read a settlement, only the API changes the state of a line already stored in it.
 * ledger_settlement_preview (0122's text, its session check included) follows the same rule, so both
   give a line the same class.
 * ledger_settlement_receipt_record: 0094's checks, now a definer for the API that takes the documents' SHA-256s and
@@ -208,17 +208,19 @@ OWNER_GRANT_SQL = f"""
 """
 
 
-# a file does not say when it was exported, so it counts as older than anything the provider's API reported
-FILE_IS_OLDER = """
-          AND NOT EXISTS (SELECT 1 FROM public.ledger_settlement_line_states t
-                          JOIN public.ledger_settlement_batches b ON b.id = t.batch_id
-                          WHERE t.line_id = l.id AND b.source <> 'file')"""
-
+# The provider's API has read settlement s: the first read the sync accepts always stores its batch (0099), also when no
+# line state is new. A read covers the whole settlement, so this is asked of the settlement and not of the line.
+API_READ = """('api:' || s.provider_ref) IN (SELECT b.label FROM public.ledger_settlement_batches b
+                                                  WHERE b.source = p_provider || '_api')"""
+# a file does not say when it was exported, so it counts as older than that; it does give the state of a line it adds
+FILE_IS_OLDER = f"""
+          AND (l.batch_id = v_batch OR NOT ({API_READ}))"""
 
 
 def _preview_sql() -> str:
-    """0122's body (its session check and its rule for a confirmed settlement stay) with one change: a line the API has
-    reported is classed by its newest stored state, as the import will class it, not by what the file says."""
+    """0122's body (its session check and its rule for a confirmed settlement stay) with one change: a line
+    already stored in a settlement the API has read is classed by its newest stored state, as the import will class it,
+    not by what the file says."""
     hold = """CASE WHEN k.rupee THEN COALESCE({0}, false)
                                                 ELSE {0} END"""  # 0122's rule for a hold nobody stated
     file_says = f"""public.ledger_settlement_ready(p_provider, (x.e ->> 'settled')::boolean,
@@ -228,31 +230,28 @@ def _preview_sql() -> str:
                                        CROSS JOIN LATERAL"""
     sql = _SHARES.PREVIEW_SQL
     assert sql.count(file_says) == sql.count(cross) == 1 and sql.count("CREATE OR REPLACE FUNCTION ") == 1
-    return sql.replace(file_says, f"""CASE WHEN api.id IS NULL
+    return sql.replace(file_says, f"""CASE WHEN api.line_id IS NULL
                                                THEN {file_says}
                                                ELSE public.ledger_settlement_ready(p_provider, api.settled,
                                                                           {hold.format("api.on_hold")},
                                                                           api.provider_status) END""").replace(
         cross, """                                       FROM jsonb_array_elements(p_rows) x (e)
-                                       LEFT JOIN LATERAL (
-                                           SELECT t.id, t.settled, t.on_hold, t.provider_status
+                                       LEFT JOIN LATERAL (  -- a line without any state: not ready, as the rematch says
+                                           SELECT l.id AS line_id, t.settled, t.on_hold, t.provider_status
                                            FROM public.ledger_settlements s
                                            JOIN public.ledger_settlement_lines l ON l.settlement_id = s.id
-                                           JOIN public.ledger_settlement_line_states t ON t.line_id = l.id
+                                           LEFT JOIN public.ledger_settlement_line_states t ON t.line_id = l.id
                                            WHERE s.provider = p_provider
                                              AND s.provider_ref = x.e ->> 'settlement_ref'
                                              AND l.line_ref = x.e ->> 'line_ref'
-                                             AND EXISTS (
-                                                 SELECT 1 FROM public.ledger_settlement_line_states a
-                                                 JOIN public.ledger_settlement_batches b ON b.id = a.batch_id
-                                                 WHERE a.line_id = l.id AND b.source <> 'file')
+                                             AND """ + API_READ + """
                                            ORDER BY t.id DESC LIMIT 1) api ON true
                                        CROSS JOIN LATERAL""")
 
 
 def _import_sql() -> str:
-    """0094's body with two changes: the owner's grant in place of any administrator's, and a line state the API
-    reported is never replaced from a file."""
+    """0094's body with two changes: the owner's grant in place of any administrator's, and a file changes no
+    line state of a settlement the API has read."""
     sql = _RECORDS.IMPORT_SQL
     state = "\n          AND NOT EXISTS (SELECT 1 FROM (SELECT t.settled, t.on_hold,"
     assert sql.count(state) == 1

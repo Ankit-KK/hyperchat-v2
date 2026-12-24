@@ -9273,7 +9273,8 @@ def _owner_records_9018() -> tuple:
 
 def test_9018_round_trip_keeps_old_receipts_and_refuses_while_an_owners_receipt_exists(monkeypatch):
     """The downgrade restores 0094's functions, columns and CHECKs exactly. A receipt entered before 9018 (without a
-    reference or a passkey) survives the upgrade unchanged; a receipt recorded under it blocks the downgrade."""
+    reference or a passkey) survives the upgrade unchanged; a receipt recorded under it blocks the downgrade. A file
+    imported under it does not: 0094's columns hold all of it."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     base = ScriptDirectory.from_config(cfg).get_revision("9018").down_revision
@@ -9312,12 +9313,26 @@ def test_9018_round_trip_keeps_old_receipts_and_refuses_while_an_owners_receipt_
             conn.execute("ALTER TABLE public.ledger_settlement_receipts DISABLE TRIGGER USER")
             conn.execute("DELETE FROM public.ledger_settlement_receipts WHERE source = 'owner_passkey'")
             conn.execute("ALTER TABLE public.ledger_settlement_receipts ENABLE TRIGGER USER")
+            conn.execute("ALTER TABLE public.ledger_settlement_batches DISABLE TRIGGER USER")
+            conn.execute("INSERT INTO public.ledger_settlement_batches (provider, label, sha256, size_bytes, "
+                         "format_version, amount_unit, row_count, imported_by, grant_id) VALUES ('razorpay', "
+                         "'migtest9018.csv', repeat('9', 64), 1, 'razorpay-recon-1', 'minor', 1, gen_random_uuid(), "
+                         "gen_random_uuid())")
+            conn.execute("ALTER TABLE public.ledger_settlement_batches ENABLE TRIGGER USER")
+            batch = conn.execute("SELECT to_jsonb(b) FROM public.ledger_settlement_batches b "
+                                 "WHERE label = 'migtest9018.csv'").fetchone()
         command.downgrade(cfg, base)
         assert _owner_records_9018() == before
+        with _owner() as conn:
+            assert conn.execute("SELECT to_jsonb(b) FROM public.ledger_settlement_batches b "
+                                "WHERE label = 'migtest9018.csv'").fetchone() == batch
     finally:
         with _owner() as conn, conn.transaction():
             conn.execute("ALTER TABLE public.ledger_settlement_receipts DISABLE TRIGGER USER")
             conn.execute("DELETE FROM public.ledger_settlement_receipts WHERE note = 'MIGTEST9018'")
             conn.execute("ALTER TABLE public.ledger_settlement_receipts ENABLE TRIGGER USER")
+            conn.execute("ALTER TABLE public.ledger_settlement_batches DISABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.ledger_settlement_batches WHERE label = 'migtest9018.csv'")
+            conn.execute("ALTER TABLE public.ledger_settlement_batches ENABLE TRIGGER USER")
         command.upgrade(cfg, "head")
     assert _version() == HEAD and _owner_records_9018() == after

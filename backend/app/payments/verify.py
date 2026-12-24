@@ -2963,8 +2963,8 @@ HEAD_DELTAS = {
                                                              _SPT_ONLY, "s"),
                    "ledger_settlement_transfer_record": _fn("p_transfer jsonb", "jsonb", "plpgsql", _SPT_ONLY),
                    "ledger_settlement_transfers_list": _fn("", "record", "sql", _SPT_ONLY, "s")},
-        pins={"ledger_settlement_import": "9846dbdc0510595e3031ec66d5dc3dd1",  # md5(prosrc)
-              "ledger_settlement_preview": "de0023c826d63e6af917b5880220979a",
+        pins={"ledger_settlement_import": "0c8f04fd7476b38cf9ca3a938a003f22",  # md5(prosrc)
+              "ledger_settlement_preview": "29d695bfe0abe02ba947d2d5cb730927",
               "ledger_settlement_receipt_record": "3ab6f0c366d319cd5d4c1ee718e49039",
               "ledger_settlement_receipts_list": "1821b8864e594e8f1fe144777f8d3337",
               "ledger_settlement_owner_grant": "de35111d773580188bc6e66d3fc6abd2",
