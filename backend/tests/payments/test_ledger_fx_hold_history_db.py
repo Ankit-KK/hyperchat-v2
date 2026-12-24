@@ -7,15 +7,23 @@ import pytest
 
 from tests.integration import HOLD_HISTORY_ALERT, fixture_db, hold_history_alerts, requires_db, wipe_alerts
 from tests.payments.receipt_standin import test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
-from tests.payments.test_accounting_db import _paid
+from tests.payments.test_accounting_db import _evidence, _paid, _settle as _evaluate
 from tests.payments.test_ledger_db import ROLES, _creator, _post, as_role
 from tests.payments.test_ledger_fx_evidence_db import INR, _donation, _row, _settled
-from tests.payments.test_ledger_fx_settlement_db import _clean_fx  # noqa: F401 (autouse fixture)
-from tests.payments.test_ledger_fx_shares_db import _blocks, _clean_shares, _final, _payable  # noqa: F401 (autouse fixture)
+from tests.payments.test_ledger_fx_settlement_db import _clean_fx, _rzp_usd  # noqa: F401 (autouse fixture)
+from tests.payments.test_ledger_fx_shares_db import (PROVISIONAL, _blocks, _clean_shares, _final,  # noqa: F401 (autouse)
+                                                     _payable)
+from tests.payments.test_ledger_held_funds_db import (_booked, _clean_held, _moderate, _sync,  # noqa: F401 (autouse)
+                                                      started)
+from tests.payments.test_ledger_payout_db import _build, _now
 from tests.payments.test_ledger_settlement_db import (_clean, _receipt_call, _ref, _synced,  # noqa: F401
                                                       importer)
-from tests.payments.test_payout_batches_db import gate_open  # noqa: F401 (autouse fixture)
-from tests.payments.test_payout_fence_db import _closure, _dispute, _Run
+from tests.payments.test_payout_batches_db import (_close, _earn, _lines, _written, gate_open,  # noqa: F401 (fixtures)
+                                                   policy)
+from tests.payments.test_payout_batches_db import _creator as _payout_creator
+from tests.payments.test_payout_fence_db import _closure, _dispute, _Run, _staged
+from tests.payments.test_reversals_b_db import _monitor_ran
+from tests.stepup.test_sec_a_f_db import api  # noqa: F401 (the fixture)
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active", "test_only_receipts_count_as_verified")]
@@ -218,6 +226,190 @@ def test_a_wrong_split_alone_ends_with_the_right_split():
     assert _blocks(sid)[0][3] == "recorded hold: wrong_split"
     assert _reassess()["cleared"] == 1 and _blocks(sid) == []
     assert _history(did) == [("placed", ["wrong_split"], False, "restore"), ("cleared", [], False, "restore")]
+
+
+# ── beside another hold ─────────────────────────────────────────────────────────
+
+def _twice(sid: str) -> tuple[str, str, str, str]:
+    """A donation of this creator in two settlements: (donation, payment, first settlement, second settlement)."""
+    did, pid = _rzp_usd(sid)
+    ref, second = _ref("setl_TEST"), _ref("setl_TEST")
+    _synced([_row(ref, pid)], receipt=False), _synced([_row(second, pid)], receipt=False)
+    assert _events(did) == [("placed", ["duplicate"])]
+    return did, pid, ref, second
+
+
+def _reconcile(pid: str, ref: str, second: str, gross: int = INR) -> None:
+    """The second settlement never arrived and the first has its bank receipt."""
+    _synced([_row(second, pid, gross)], status="failed", receipt=False)
+    assert _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=gross - 2360)["result"] == "recorded"
+
+
+def _events(did: str) -> list[tuple]:
+    return _history(did, "event, reasons")
+
+
+ENDED = [("placed", ["duplicate"]), ("changed", ["unresolved"]), ("cleared", [])]
+
+
+def _disputed(did: str, pid: str, ref: str, status: str, at: int = 0) -> None:
+    """The state of a dispute, evaluated as the application does."""
+    _evidence(did, pid, "dispute", ref, status, currency="USD", at=at)
+    _evaluate(did)
+
+
+def _others(sid: str) -> list[dict]:
+    """Every payout block of the creator but the one of 0122 and 0145, with all its columns."""
+    with fixture_db() as conn:
+        return [r[0] for r in conn.execute("SELECT to_jsonb(b) FROM public.payout_blocks_in_force(%s, now()) b WHERE "
+                                           "b.reason <> 'fx_unreconciled' ORDER BY to_jsonb(b)::text", (sid,)).fetchall()]
+
+
+def _rows(did: str, *tables: str) -> set[tuple]:
+    """Every row these tables have of the donation, whole."""
+    with fixture_db() as conn:
+        return {(t, r[0]) for t in tables for r in conn.execute(
+            f"SELECT to_jsonb(x)::text FROM public.{t} x WHERE x.donation_id = %s", (did,)).fetchall()}
+
+
+DISPUTE = ("payment_integrity_events", "donation_reversals", "donation_accounting_evaluations", "donation_credit_events")
+
+
+def test_the_end_of_the_evidence_hold_leaves_a_dispute_of_the_same_donation_as_it_was():
+    sid, did, pid, ref, second = _held()
+    _disputed(did, pid, _ref("disp_TEST"), "open")
+    blocks, stored = _others(sid), _rows(did, *DISPUTE)
+    assert "chargeback_open" in {b["reason"] for b in blocks} and stored
+    _reconcile(pid, ref, second)
+    assert _events(did) == ENDED and "fx_unreconciled" not in {b[2] for b in _blocks(sid)}
+    assert _others(sid) == blocks and _rows(did, *DISPUTE) == stored
+
+
+def test_the_end_of_a_dispute_leaves_the_evidence_hold_of_the_same_donation_as_it_was():
+    sid, did, pid, ref, second = _held()
+    dispute, held = _ref("disp_TEST"), ("creator", did, "fx_unreconciled", "settlement evidence duplicate")
+    _disputed(did, pid, dispute, "open")
+    history = _rows(did, "ledger_fx_hold_events")
+    assert "chargeback_open" in {b["reason"] for b in _others(sid)} and len(history) == 1
+    _disputed(did, pid, dispute, "won", at=1)
+    assert "chargeback_open" not in {b["reason"] for b in _others(sid)}
+    assert held in _blocks(sid) and _rows(did, "ledger_fx_hold_events") == history
+    _reconcile(pid, ref, second)
+    assert _events(did) == ENDED and "fx_unreconciled" not in {b[2] for b in _blocks(sid)}
+
+
+@pytest.fixture
+def other_hold():
+    """Starts a dispute of the donation or closes the payout gate, and returns what ends it."""
+    def start(kind: str, did: str, pid: str):
+        if kind == "gate":
+            _monitor_ran(ok=False)
+            return _monitor_ran
+        ref = _ref("disp_TEST")
+        _disputed(did, pid, ref, "open")
+        return lambda: _disputed(did, pid, ref, "won", at=1)
+    yield start
+    _monitor_ran()
+
+
+@pytest.mark.parametrize("kind, code", [("dispute", "payout_block"), ("gate", "payout_gate_closed")])
+@pytest.mark.parametrize("stage", ["approve", "manifest", "export", "redeliver"])
+def test_every_payout_stage_still_refuses_for_another_hold_when_the_evidence_hold_has_ended(
+        api, policy, other_hold, stage, kind, code):  # noqa: F811
+    step, sid, batch = _staged(api, policy, stage, f"holds-{kind}-{stage}")
+    did, pid, ref, second = _twice(sid)
+    end = other_hold(kind, did, pid)
+    _reconcile(pid, ref, second)
+    before = _written(batch)
+    assert _events(did) == ENDED
+    refused = step()
+    assert refused.status_code == 409 and refused.json()["code"] == code, refused.text
+    assert _written(batch) == before
+    end()
+    allowed = step()
+    assert allowed.status_code == 200, allowed.text  # nothing else stood in the way
+
+
+@pytest.mark.parametrize("kind", ["dispute", "gate"])
+def test_the_close_still_refuses_for_another_hold_when_the_evidence_hold_has_ended(other_hold, kind):
+    sid, _ = _payout_creator()
+    _earn(sid)
+    as_of = _now()
+    assert _build(sid, as_of)[0] == "instructed"
+    did, pid, ref, second = _twice(sid)
+    end = other_hold(kind, did, pid)
+    _reconcile(pid, ref, second)
+    assert _events(did) == ENDED
+    if kind == "gate":
+        assert _close(as_of) == ("payout_gate_closed", None)
+        end()
+    result, batch = _close(as_of)
+    assert (result, _lines(batch)[sid][1]) == ("closed", "payout_block" if kind == "dispute" else None)
+
+
+@pytest.fixture
+def split():
+    """Books the creator's share of a donation this many paise off (0 = right again); right again after the test."""
+    off: dict[str, int] = {}
+
+    def book(did: str, by: int) -> None:
+        _without_guards(f"ledger_entries: UPDATE public.ledger_entries SET amount_inr_paise = amount_inr_paise + "
+                        f"({by - off.get(did, 0)}) WHERE donation_id = '{did}' AND entry_kind = 'creator_entitlement'")
+        off[did] = by
+    yield book
+    for did in list(off):
+        book(did, 0)
+
+
+@pytest.mark.parametrize("first", ["evidence", "split"])
+def test_one_hold_with_two_reasons_ends_when_both_are_resolved(split, first):
+    sid, did, pid, ref, second = _held()
+    split(did, 1)
+    _reassess()
+    want = [("placed", ["duplicate"]), ("changed", ["duplicate", "wrong_split"])]
+    assert _events(did) == want and len(_blocks(sid)) == 1
+    if first == "evidence":
+        _reconcile(pid, ref, second)
+        want += [("changed", ["unresolved", "wrong_split"]), ("changed", ["wrong_split"])]
+        assert _events(did) == want and len(_blocks(sid)) == 1
+        split(did, 0)
+        assert _blocks(sid) == [("creator", did, "fx_unreconciled", "recorded hold: wrong_split")]
+        _reassess()
+    else:
+        split(did, 0)
+        _reassess()
+        want += [("changed", ["duplicate"])]
+        assert _events(did) == want and len(_blocks(sid)) == 1
+        _reconcile(pid, ref, second)
+        want += [("changed", ["unresolved"])]
+    assert _events(did) == [*want, ("cleared", [])] and _blocks(sid) == [] and _gaps() == []
+    assert len(set(_history(did, "since"))) == 1
+
+
+ACCOUNTS = ("ledger_entries", "ledger_held_moves", "donation_credit_events")
+
+
+@pytest.mark.parametrize("gross", [889900, 900100])
+def test_a_rejected_donation_stays_held_when_its_evidence_hold_ends(started, gross):  # noqa: F811
+    """Its evidence hold ends; the rejection and every earlier entry stay, and the held amount follows the final rate."""
+    sid, did, pid, ref = _donation()
+    _moderate(did, "rejected")
+    assert _sync(did) == "moved_to_held" and _booked(did) == {"held": PROVISIONAL}
+    second = _ref("setl_TEST")
+    _synced([_row(ref, pid, gross)], receipt=False), _synced([_row(second, pid, gross)], receipt=False)
+    accounts = _rows(did, *ACCOUNTS)
+    _reconcile(pid, ref, second, gross)
+    history = _rows(did, "ledger_fx_hold_events")
+    assert _events(did) == ENDED and _blocks(sid) == []
+    assert _rows(did, *ACCOUNTS) == accounts and _payable(sid)[0] == 0
+
+    assert _final(did) == "final" and _payable(sid)[0] == 0
+    assert _sync(did) == "adjusted" and _booked(did) == {"held": gross} and _payable(sid)[0] == 0
+    now = _rows(did, *ACCOUNTS)
+    assert accounts < now and len([r for r in now if r[0] == "ledger_held_moves"]) == 2
+    assert _rows(did, "ledger_fx_hold_events") == history
+    with fixture_db() as conn:
+        assert conn.execute("SELECT moderation_status FROM public.donations WHERE id = %s", (did,)).fetchone() == ("rejected",)
 
 
 # ── all or nothing, and one at a time ───────────────────────────────────────────
