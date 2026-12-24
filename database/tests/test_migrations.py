@@ -9124,7 +9124,7 @@ _REPLACED_0122 = ("ledger_post_donation", "ledger_post_stripe_donation", "ledger
                   "agency_commission_post", "agency_commission_margins", "payout_blocks_in_force", "ledger_payout_figures",
                   "ledger_payout_shadow_build", "ledger_payout_batch_close", "ledger_admin_summary", "ledger_admin_entries",
                   "ledger_fx_settle", "ledger_fx_unsettled", "ledger_fx_settle_pending", "ledger_settlement_ready",
-                  "ledger_settlement_rematch", "ledger_settlement_preview")
+                  "ledger_settlement_rematch", "ledger_settlement_preview", "ledger_settlement_sync_apply")
 
 
 def _final_shares_0122() -> tuple:
@@ -9149,7 +9149,7 @@ def _final_shares_0122() -> tuple:
 
 
 def test_0122_round_trip_restores_every_body_and_check_and_refuses_while_a_final_share_exists(monkeypatch):
-    """0122 changes eighteen bodies and one accrual CHECK (never their signature, owner, ACL or settings) and the entry CHECKs; its downgrade
+    """0122 changes nineteen bodies and one accrual CHECK (never their signature, owner, ACL or settings) and the entry CHECKs; its downgrade
     restores them exactly, and refuses while a record exists. Head-agnostic."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
