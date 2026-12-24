@@ -3,6 +3,8 @@ when verification is incomplete or contradictory."). The first tests run on the 
 the last ones need it (tests.payments.receipt_standin) to show what the settlement rule does with an answer. The tests of
 which receipts count run both ways."""
 
+import re
+
 import psycopg
 import pytest
 
@@ -13,7 +15,7 @@ from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import ROLES, _post, _refund, as_role
 from tests.payments.test_ledger_fx_evidence_db import (INR, WHEN, _donation, _refund_settlement, _row,  # noqa: F401
                                                        _settled, _unsettled, _walk, _withdrawn)
-from tests.payments.test_ledger_fx_settlement_db import _alerts, _clean_fx, _limit  # noqa: F401 (autouse fixture)
+from tests.payments.test_ledger_fx_settlement_db import _alerts, _clean_fx, _limit, _settle  # noqa: F401 (autouse fixture)
 from tests.payments.test_ledger_fx_shares_db import (_blocks, _clean_shares, _final, _marker, _net,  # noqa: F401
                                                      _refund_rows, _refunded)
 from tests.payments.test_ledger_settlement_db import (_clean, _line, _receipt_call, _recon, _ref, _synced,  # noqa: F401
@@ -308,3 +310,57 @@ def test_rule_8_as_installed():
     _synced([_line(_ref("txn_TEST"), pi, 10000, settlement=_ref("po_TEST"), utr=None, settled=None, status="available",
                    when=WHEN)], provider="stripe", status="paid")
     assert _final(did) == "awaiting_settlement_record" and _marker(did) is None
+
+
+# ── every way to a final foreign donation ────────────────────────────────────────
+
+def _final_rows(did: str) -> list[int]:
+    with fixture_db() as conn:
+        return [conn.execute(f"SELECT count(*) FROM public.{t} WHERE donation_id = %s", (did,)).fetchone()[0]
+                for t in ("ledger_fx_settlements", "ledger_fx_share_settlements", "ledger_fx_refund_settlements",
+                          "ledger_entries")]
+
+
+@pytest.mark.parametrize("recorded", [False, True], ids=["no_record", "rate_recorded_before"])
+def test_no_way_to_a_final_donation_passes_an_unverified_receipt(request, recorded):
+    """Everything but the verification is there: limit, provider, receipt of the net, a refund and what it cost."""
+    sid, did, pid, ref = _donation()
+    _synced([_row(ref, pid)])
+    if recorded:
+        answers = request.getfixturevalue("test_only_receipts_count_as_verified")
+        assert _settle(did) == "settled"
+        answers("false")
+    else:
+        assert installed() == pinned()
+    refs = []
+    _refund(did, pid, 5000, refs, "USD")
+    assert _post(did) == "reversed"
+    _refund_settlement(_ref("setl_TEST"), refs[0][0], pid, INR // 2)
+    before = _final_rows(did)
+    assert before[:3] == [int(recorded), 0, 0]
+    assert _settle(did) == ("already_settled" if recorded else "awaiting_evidence")
+    assert _final(did) == ("evidence_withdrawn" if recorded else "awaiting_evidence")
+    assert _refunded(did) == "not_final"
+    with fixture_db() as conn:
+        for walker in ("ledger_fx_settle_pending", "ledger_fx_shares_settle_pending"):
+            conn.execute(f"SELECT public.{walker}(1000)")
+    _walk()  # the poster role's gated walker, with the switch on
+    assert _final_rows(did) == before and _marker(did) is None
+    if not recorded:
+        answers = request.getfixturevalue("test_only_receipts_count_as_verified")
+    answers("true")  # nothing else was missing
+    assert _final(did) == "final" and _refunded(did) == "refund_recorded"
+
+
+def test_only_three_functions_write_a_final_record_and_each_asks_for_the_verification():
+    with fixture_db() as conn:
+        text = {name: re.sub(r"--.*", "", src) for name, src in conn.execute(
+            "SELECT proname, prosrc FROM pg_proc WHERE pronamespace = 'public'::regnamespace")}
+    records = r"INSERT INTO public\.ledger_fx_(settlements|share_settlements|refund_settlements)\b"
+    assert {n for n, src in text.items() if re.search(records, src)} == {
+        "ledger_fx_settle", "ledger_fx_shares_settle", "ledger_fx_refund_settle"}
+    for name, asks in [("ledger_fx_settle", "ledger_fx_line_usable"), ("ledger_fx_refund_settle", "ledger_fx_line_usable"),
+                       ("ledger_fx_shares_settle", "ledger_fx_evidence_state"),
+                       ("ledger_fx_evidence_state", "ledger_fx_line_usable"),
+                       ("ledger_fx_line_usable", "ledger_fx_settlement_usable"), ("ledger_fx_settlement_usable", FUNCTION)]:
+        assert f"public.{asks}(" in text[name], name

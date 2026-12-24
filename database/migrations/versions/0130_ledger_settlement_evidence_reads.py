@@ -14,7 +14,7 @@ reads fee_minor or tax_minor (the matcher, FX records and reconciliation use gro
   backfilled. Lines stay immutable: a later report of the same line never changes them, so a report that omits a field
   never erases one that had it (a differing amount is still refused whole as a line_conflict, as before).
 * ledger_settlement_row_ok (0094, re-rendered): both keys are required JSON booleans, and an unreported value must be 0.
-* ledger_settlement_import (0094) and ledger_settlement_sync_apply (0099), re-rendered: the line insert writes the two
+* ledger_settlement_import (0094) and ledger_settlement_sync_apply (0099, as 0122 replaced it), re-rendered: the line insert writes the two
   flags. sync_apply also writes the discrepancy currencies below; nothing else in its body changes.
 * ledger_settlement_import also checks the administrator and the approval's own session again directly before its first
   write (owner 2026-12-23): user row, then session row, FOR SHARE, after the settlement lock, then a new statement asks
@@ -82,6 +82,7 @@ def _replace_fn(sql: str) -> str:
 _HERE = pathlib.Path(__file__).parent
 _S = _load(_HERE / "0094_ledger_settlement_records.py")
 _SYNC = _load(_HERE / "0099_settlement_sync.py")
+_FX = _load(_HERE / "0122_ledger_fx_final_shares.py")
 _ROLES = _load(_HERE.parent / "runtime_roles.py")
 # the reader's session check is 0122's admin_session_present; only READ COMMITTED lets it see a session ended since then
 READ_AT_READ_COMMITTED = """IF current_setting('transaction_isolation') <> 'read committed' THEN
@@ -174,7 +175,7 @@ IMPORT = _once(IMPORT, _FIRST_WRITE, "        " + same_session(
     "RETURN jsonb_build_object('result', 'not_authorized');  -- the caller rolls back: the grant stays unspent")
     + "\n" + _FIRST_WRITE)
 
-OLD_APPLY = _replace_fn(_SYNC.APPLY_SQL)
+OLD_APPLY = _FX.SYNC_SQL  # 0122's text (already CREATE OR REPLACE)
 APPLY = _once(_once(OLD_APPLY, "customer_facing_currency, exchange_rate, occurred_at)",
                     "customer_facing_currency, exchange_rate, occurred_at, fee_reported, tax_reported)"), _VALS, _FLAG_VALS)
 # ── discrepancy currencies, at the write ──
