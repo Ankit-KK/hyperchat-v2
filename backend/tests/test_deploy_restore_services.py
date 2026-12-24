@@ -1,9 +1,10 @@
 """deploy/tools/restore-services.sh: the services stay down and locked during a database restore. Every case runs in its
 own directory with stand-ins for systemctl, ss, journalctl and curl that share one small model of a host, so no real
 unit, journal or server is touched. The model knows what the script relies on: a drop-in counts once it is loaded, a
-loaded assertion refuses a start, a service brings up its socket, `disable` reloads by itself. `sleep` moves the model's
+loaded assertion refuses the start of a unit at rest, `Restart=always` starts a killed service again, `ExecCondition=` is
+asked at every start of a service, a service brings up its socket, `disable` reloads by itself. `sleep` moves the model's
 clock on instead of waiting, and `date` and the journal read that clock. The runbook's commands for a host without the
-script run against the same host."""
+script run against the same host. It is a model: what systemd does is shown on a host."""
 
 import itertools
 import json
@@ -47,13 +48,24 @@ def reload():
     for u in units:
         units[u]["loaded"] = disk(u)
 
-def start(u):
+def conditions(u):  # an empty line in a later file clears the earlier ones
+    found = []
+    for line in (units[u]["text"] + "\n" + units[u]["loaded"] + "\n" + units[u].get("later", "")).splitlines():
+        if line.startswith("ExecCondition="):
+            found = [*found, line[14:]] if line[14:] else []
+    return found
+
+def start(u, restart=False):
     unit = units[u]
-    if LOCK in unit["loaded"] or f"start {u}" in faults:
+    if (LOCK in unit["loaded"] and not restart) or f"start {u}" in faults:
         m["journal"].append([now, f"{u}: Starting requested but asserts failed."])
         return 1
-    if u.endswith("-api.service") and u.replace(".service", ".socket") in units and start(u.replace(".service", ".socket")):
+    if u.endswith("-api.service") and u.replace(".service", ".socket") in units and start(u.replace(".service", ".socket"), restart):
         return 1
+    if "/bin/false" in conditions(u):
+        m["journal"].append([now, f"Starting {u}..."])
+        unit["active"] = "inactive"  # skipped, not failed: Restart= does not try again
+        return 0
     if unit["active"] != "active":
         m["journal"].append([now, ("Listening on " if u.endswith(".socket") else "Started ") + u + "."])
     unit["active"] = "active"
@@ -65,11 +77,16 @@ def out(lines):
     print("\n".join(lines))
 
 if name == "systemctl":
-    verb, names = args[0], [a for a in args[1:] if not a.startswith("-") and a not in ("LoadState", "NeedDaemonReload")]
+    verb = args[0]
+    names = [a for a in args[1:] if not a.startswith("-") and a not in ("LoadState", "NeedDaemonReload", "ExecCondition")]
     if f"{verb}" in faults:
         code = 1
     elif verb == "show" and "LoadState" in args:
         print("\n\n".join(units[u]["load"] if u in units else "not-found" for u in names))
+    elif verb == "show" and "ExecCondition" in args:  # nothing at all for a unit without one
+        for c in conditions(names[0]):
+            print(f"ExecCondition={{ path={c.lstrip('-')} ; argv[]={c.lstrip('-')} ; ignore_errors={'yes' if c[0] == '-' else 'no'} ; "
+                  "start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }")
     elif verb == "show":
         print("\n\n".join("no" if units[u]["loaded"] == disk(u) else "yes" for u in names))
     elif verb == "cat":
@@ -101,6 +118,16 @@ if name == "systemctl":
         reload()
     else:
         code = 9
+elif name == "happens":  # what no command asked for
+    for what in args:
+        for u in units:
+            active = units[u]["active"]
+            if what == "kill" and active == "active" and u.endswith(".service"):  # its main process
+                units[u]["active"] = "activating" if "\nRestart=always" in units[u]["text"] else "failed"
+            elif what == "restart" and active == "activating":  # RestartSec= has passed
+                start(u, restart=True)
+            elif active == "active" and u.endswith("." + what):  # a request to an open socket, or a running timer is due
+                start(u.replace("." + what, ".service"))
 elif name == "ss":
     api = next(u for u in units if u.endswith("-api.service"))
     sock = api.replace(".service", ".socket")
@@ -186,7 +213,7 @@ class Host:
         if layout == "port":
             del units[f"{self.u}-api.socket"]
             units[f"{self.u}-api.service"]["text"] = (
-                "[Service]\nEnvironmentFile=/etc/hyperchat/api.env\nExecStart=/venv/bin/uvicorn app.main:app \\\n    --host 127.0.0.1 --port 8000 --workers 2\n")
+                "[Service]\nEnvironmentFile=/etc/hyperchat/api.env\nExecStart=/venv/bin/uvicorn app.main:app \\\n    --host 127.0.0.1 --port 8000 --workers 2\nRestart=always\n")
         now = self.now()
         self.model = {"units": units, "faults": [], "log": [], "journal": [[now - 60, f"Started {self.u}-api.service."]],
                       "oldest": now - 3600, "database": "ok", "databases": {name: [OID, -1]}, "opens": OID}
@@ -196,8 +223,8 @@ class Host:
 
     def _tool(self, name: str, body: str, counted: bool = True) -> None:
         count = (f'n=$(( $(<"{self.home}/count") + 1 )); echo $n > "{self.home}/count"\n'  # `kill_at`: end the whole run here
-                 f'[ "$n" != "$(<"{self.home}/kill_at")" ] || kill -KILL 0\n')
-        for f in ("count", "kill_at"):
+                 f'[ "$n" != "$(<"{self.home}/kill_at")" ] || kill -s "$(<"{self.home}/kill_with")" 0\n')
+        for f in ("count", "kill_at", "kill_with"):
             (self.home / f).write_text("0\n")
         (self.home / "bin" / name).write_text(f"#!{shutil.which('bash')}\n{count if counted else ''}{body}\n", newline="\n")
         (self.home / "bin" / name).chmod(0o755)
@@ -221,11 +248,12 @@ class Host:
     def lock_file(self, name: str) -> Path:
         return self.home / "root/etc/systemd/system" / f"{self.u}-{name}.d/restore-lock.conf"
 
-    def shell(self, *command: str, kill_at: int = 0, term_at_health: bool = False) -> tuple[int, str]:
+    def shell(self, *command: str, kill_at: int = 0, kill_with: str = "KILL", term_at_health: bool = False) -> tuple[int, str]:
         env = {**os.environ, "PATH": f"{self.home / 'bin'}{os.pathsep}{os.environ['PATH']}",
                "HYPERCHAT_RESTORE_PREFIX": str(self.home / "root")}
         (self.home / "count").write_text("0\n")
         (self.home / "kill_at").write_text(f"{kill_at}\n")
+        (self.home / "kill_with").write_text(f"{kill_with}\n")
         r = subprocess.Popen([shutil.which("bash"), *command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              env=env, start_new_session=True)
         if term_at_health:
@@ -258,9 +286,19 @@ class Host:
         shutil.copytree(saved[1], self.home / "root")
         self.model = saved[0]
 
-    def systemctl(self, *args: str) -> int:
-        return subprocess.run([sys.executable, "-B", str(self.home / "stand_in.py"), "systemctl", *args],
+    def systemctl(self, *args: str, name: str = "systemctl") -> int:
+        return subprocess.run([sys.executable, "-B", str(self.home / "stand_in.py"), name, *args],
                               capture_output=True).returncode
+
+    def happens(self, *args: str) -> None:
+        assert self.systemctl(*args, name="happens") == 0
+
+    def crash(self) -> None:
+        """Every running service is killed; then the restarts, a request to each open socket and each running timer."""
+        self.happens("kill", "restart", "socket", "timer")
+
+    def running(self) -> list[str]:
+        return sorted(n for n, u in self.model["units"].items() if n.endswith(".service") and u["active"] != "inactive")
 
     def log(self) -> list[str]:
         m = self.model
@@ -286,8 +324,10 @@ def test_stop_records_locks_stops_disables_and_check_agrees(tmp_path, env):
     assert code == 0 and "LOCKED" in out and "FAIL" not in out, out
     assert h.down() and h.listed() == was and re.fullmatch(r"stopped \d+\n", h.stopped.read_text())
     assert h.record.stat().st_mode & 0o777 == 0o600 and h.record.parent.stat().st_mode & 0o777 == 0o700
-    for unit in h.model["units"]:  # typed, by a socket, a timer or Restart=: systemd refuses each start
+    for unit, u in h.model["units"].items():
         assert h.systemctl("start", unit) == 1, unit
+        service = ["[Service]", "ExecCondition=/bin/false"] if unit.endswith(".service") else []  # it exists only there
+        assert u["loaded"].splitlines() == ["[Unit]", "AssertPathExists=/nonexistent/database-restore", *service], unit
     before, files = h.model, sorted(str(p) for p in (tmp_path / "root").rglob("*"))
     code, out = h.do("check")
     after = h.model
@@ -301,6 +341,31 @@ def test_stop_records_locks_stops_disables_and_check_agrees(tmp_path, env):
 
 
 @needs_bash
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_a_service_killed_under_the_loaded_lock_stays_down(tmp_path, env):
+    h = Host(tmp_path, env)
+    fresh = h.model["units"]
+    restarting = [n for n, u in fresh.items() if "\nRestart=always" in u["text"]]
+    assert sorted(restarting) == sorted(f"{h.u}-{n}.service" for n in ("api", "stepup", "worker", "alert-delivery"))
+    h.happens("kill")
+    waiting = h.model["units"]
+    assert all(waiting[n]["active"] == "activating" for n in restarting)
+    h.happens("restart")
+    assert all(h.model["units"][n]["active"] == "active" for n in restarting)  # without the lock they come back
+    assert h.do("stop")[0] == 0
+    down = h.model["units"]
+    for before in (fresh, waiting):  # running, or already waiting for its restart, when the lock was loaded
+        h.set(units={n: {**u, "loaded": down[n]["loaded"]} for n, u in before.items()})
+        h.crash()
+        assert h.running() == []
+        assert h.model["units"][f"{h.u}-cleanup.timer"]["active"] == "active"  # the timers and sockets were not stopped
+        code, out = h.do("check")
+        assert code == 1 and "\nLOCKED" not in out, out
+        h.do("stop")
+        assert h.model["units"] == down and h.do("check")[0] == 0
+
+
+@needs_bash
 def test_check_without_a_stop_fails(host):
     code, out = host.do("check")
     assert code == 1 and "no complete stop is recorded" in out and "NOT LOCKED" in out and not host.record.parent.exists()
@@ -311,6 +376,14 @@ def lose_lock(h, unit="api.service"):
     h.systemctl("daemon-reload")
 
 
+UNIT_ONLY = "[Unit]\nAssertPathExists=/nonexistent/database-restore\n"
+
+
+def lose_condition(h):
+    h.lock_file("worker.service").write_text(UNIT_ONLY)
+    h.systemctl("daemon-reload")
+
+
 BREAKS = {
     "lock gone": (lose_lock, "api.service: lock is not on"),
     "worker's lock gone": (lambda h: lose_lock(h, "worker.service"), "worker.service: lock is not on"),
@@ -318,7 +391,12 @@ BREAKS = {
     "lock file gone": (lambda h: h.lock_file("api.socket").unlink(), "cannot read hyperchat-api.socket"),
     "worker's lock file gone": (lambda h: h.lock_file("worker.service").unlink(), "cannot read the units"),
     "lock file changed": (lambda h: h.lock_file("api.socket").write_text("[Unit]\n"), "daemon-reload"),
-    "assertions cleared": (lambda h: h.unit("api.service", later="[Unit]\nAssertPathExists="), "clears the assertions"),
+    "assertions cleared": (lambda h: h.unit("api.service", later="[Unit]\nAssertPathExists="), "clears the lock"),
+    "condition cleared": (lambda h: h.unit("worker.service", later="[Service]\nExecCondition="), "clears the lock"),
+    "worker's condition missing": (lose_condition, "worker.service: lock is not on"),
+    "worker's condition not loaded": (lambda h: h.unit("worker.service", loaded=UNIT_ONLY), "worker.service: lock is not on"),
+    "worker's condition may fail": (lambda h: h.unit("worker.service", later="[Service]\nExecCondition=\nExecCondition=-/bin/false"),
+                                    "worker.service: lock is not on"),
     "worker runs": (lambda h: h.unit("worker.service", active="active"), "hyperchat-worker.service is active"),
     "timer runs": (lambda h: h.unit("cleanup.timer", active="active"), "hyperchat-cleanup.timer is active"),
     "verifier runs": (lambda h: h.unit("stepup.socket", active="active"), "hyperchat-stepup.socket is active"),
@@ -336,6 +414,7 @@ BREAKS = {
     "list gone": (lambda h: h.record.unlink(), "missing or damaged"),
     "stop time gone": (lambda h: h.stopped.unlink(), "no complete stop is recorded"),
 }
+LATER_FILE = {"assertions cleared", "condition cleared", "worker's condition may fail"}  # not the script's: a person removes it
 ONLY_THE_SCRIPT = {
     "an answer is missing": (lambda h: h.set(faults=["short answer"]), "did not answer for each"),
     "list damaged": (lambda h: h.record.write_text("enabled sshd.service\n"), "missing or damaged"),
@@ -360,9 +439,9 @@ def test_check_fails_on_each_thing_that_no_longer_holds(tmp_path):
         break_it(h)
         code, out = h.do("check")
         assert code == (2 if name == "lock file gone" else 1) and says in out and "\nLOCKED" not in out, name + out
-        if name.startswith(("lock", "worker", "timer", "verifier", "assert")):  # `stop` repairs what it can
+        if name.startswith(("lock", "worker", "timer", "verifier", "assert", "condition")):  # `stop` repairs what it can
             code, out = h.do("stop")
-            assert (code == 0) == (name != "assertions cleared"), name + out
+            assert (code == 0) == (name not in LATER_FILE), name + out
 
 
 @needs_bash
@@ -443,6 +522,8 @@ def test_start_verifies_each_step_before_the_next_and_the_same_start_finishes_th
     h.log()
     code, out = h.do("start")
     assert code == 0 and "STARTED" in out and "FAIL" not in out and "COMPLETE" not in out, out
+    h.crash()  # what was started has its automatic restart again
+    assert h.running() == ["hyperchat-api.service", "hyperchat-stepup.service"]
     log = h.log()
     verifier = "hyperchat-stepup.socket hyperchat-stepup.service"
     curl = next(x for x in log if x.startswith("curl"))
@@ -592,6 +673,11 @@ def test_a_run_killed_before_any_of_its_commands_is_completed_by_the_next_stop(t
         killed += 1
         if h.model["units"] != down:
             assert h.do("check")[0] in (1, 2), out  # half-way is never taken for locked
+            loaded = [n for n, u in h.model["units"].items() if u["loaded"]]
+            h.crash()
+            assert not set(h.running()) & set(loaded), out
+            if mode == "stop" and not loaded:  # nothing was locked or stopped yet
+                assert f"{h.u}-worker.service" in h.running()
         code, again = h.do("stop")
         assert code == 0 and h.model["units"] == down and h.listed() == was, out + again
         if n % 5 == 0:
@@ -686,6 +772,29 @@ def test_by_hand_stop_and_check_do_what_the_script_does_and_the_script_agrees(tm
 
 
 @needs_bash
+def test_by_hand_the_same_lock_holds_and_a_signal_does_not_end_the_stop_half_way(tmp_path):
+    h = small(tmp_path)
+    fresh, was = h.save(), h.enabled()
+    assert h.do("stop")[0] == 0
+    down = h.model["units"]
+    h.back(fresh)
+    assert by_hand(h, "stop_all; check")[1].splitlines()[-1] == "LOCKED"
+    h.set(units={n: {**u, "loaded": down[n]["loaded"]} for n, u in fresh[0]["units"].items()})
+    h.crash()
+    assert h.running() == [] and by_hand(h, "check")[0] != 0
+    pasted = 20  # the block itself asks for each unit once
+    for n, sent in zip(itertools.count(pasted + 1, 4), itertools.cycle(["INT", "TERM", "HUP"])):
+        h.back(fresh)
+        by_hand(h, "stop_all", kill_at=n, kill_with=sent)
+        reached = int((h.home / "count").read_text()) >= n
+        code, out = by_hand(h, "check")
+        assert code == 0 and out.splitlines()[-1] == "LOCKED" and h.model["units"] == down and h.listed() == was, f"{sent} at {n}: {out}"
+        if not reached:
+            break
+    assert n > pasted + 12
+
+
+@needs_bash
 def test_by_hand_start_has_the_scripts_order_and_ends_locked_when_anything_fails(tmp_path):
     h = small(tmp_path)
     was = h.enabled()
@@ -723,9 +832,9 @@ def test_by_hand_names_the_scripts_units_and_questions():
     script = SCRIPT.read_text(encoding="utf-8")
     units = block.split("for n in ", 1)[1].split(";", 1)[0].replace("\\", "").split()
     assert sorted(units) == sorted(set(re.findall(r'"\$U-([a-z-]+\.(?:socket|service|timer))"', script))) and len(units) == 20
-    for same in ("AssertPathExists=/nonexistent/database-restore", "datallowconn AND datconnlimit NOT IN (0, -2)",
+    for same in ("AssertPathExists=/nonexistent/database-restore", "ExecCondition=/bin/false", "datallowconn AND datconnlimit NOT IN (0, -2)",
                  "SELECT DISTINCT format('%s %s', usename, datid) FROM pg_stat_activity WHERE usename LIKE 'hyperchat%' AND datid IS NOT NULL",
-                 "^(Starting|Started|Listening on) ", "^Assert[A-Za-z]*=[[:space:]]*$"):
+                 "^(Starting|Started|Listening on) ", "^(Assert[A-Za-z]*|ExecCondition)=[[:space:]]*$"):
         assert same in script and same in block, same
 
 

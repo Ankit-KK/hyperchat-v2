@@ -464,7 +464,8 @@ def test_the_restore_runbooks_keep_the_api_and_its_socket_down_until_the_session
     assert not STARTS.search(corruption) and "systemctl mask hyperchat" not in text
     by_hand = corruption[corruption.index("**Two more checks, by hand:**"):corruption.index("2. **Choose a set")]
     assert "/etc/hyperchat*/*.env" in by_hand and "pg_stat_activity" in by_hand
-    for needed in ("stops and disables every unit that opens the database", "by a\n     timer, by `Restart=` or at boot",
+    for needed in ("stops and disables every unit that opens the database", "by a timer or at boot",
+                   "It does not hold a unit that is still running", "If `stop` was interrupted, run it again",
                    "a second stop never changes it", "Never take a lock off by hand", "asks for the old database, which is closed"):
         assert needed in corruption, needed
     start = corruption[at[-3]:]

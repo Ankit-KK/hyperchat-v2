@@ -44,6 +44,7 @@ DIR="$P/var/lib/hyperchat-restore"  # unit names and times only
 RECORD="$DIR/$ENV_.enabled"         # what was enabled before the first stop: written once, never changed
 STOPPED="$DIR/$ENV_.stopped"        # when the last stop was complete, and which units had failed by then
 ASSERTION="AssertPathExists=/nonexistent/database-restore"
+CONDITION="ExecCondition=/bin/false"  # services only: systemd has it for no other kind of unit
 # Every unit that opens the database, in the order in which they start again (a test compares it with deploy/systemd).
 VERIFIER=("$U-stepup.socket" "$U-stepup.service")
 LATER=("$U-worker.service" "$U-cleanup.timer" "$U-cleanup.service" "$U-alert-delivery.service"
@@ -107,22 +108,33 @@ find_units() {  # UNITS: the installed ones; LOCKED: those a lock fits (all but 
   echo "API units: ${API[*]} (listener: $LISTENER)"
 }
 
-# The lock: a drop-in with an assertion that never holds. systemd then refuses every start of the unit, typed, by a
-# socket, a timer or Restart=, and after a reboot too. It counts only as systemd has it: `systemctl cat` shows a drop-in
-# once it is loaded.
+# The lock: a drop-in with an assertion that never holds, and for a service also a condition that never holds. systemd
+# then refuses to start a unit that is at rest: typed, by a socket or a timer, and after a reboot too. The lock does not
+# hold a unit that is still running: `stop` stops those, and `check` fails while one is active. It counts only as systemd
+# has it: `systemctl cat` shows a drop-in once it is loaded, and `systemctl show` the condition.
 lock_file() { echo "$P/etc/systemd/system/$1.d/restore-lock.conf"; }
+lock_text() {
+  printf '[Unit]\n%s\n' "$ASSERTION"
+  [[ "$1" != *.service ]] || printf '[Service]\n%s\n' "$CONDITION"
+}
 lock_is() {  # lock_is on|off <units>
-  local want="$1" u n; shift
+  local want="$1" text u n c; shift
   if ! ask_quietly systemctl cat "$@"; then fail "cannot read the units"; return; fi
+  text="$OUT"
   for u in "$@"; do
-    n="$(grep -A 2 -xF "# $(lock_file "$u")" <<<"$OUT" | grep -cxF "$ASSERTION")"
-    case "$want $n" in
-      "on 1" | "off 0") ok "$u: lock $want" ;;
+    n="$(grep -A 2 -xF "# $(lock_file "$u")" <<<"$text" | grep -cxF "$ASSERTION")"
+    c="$n"  # a socket or a timer has no condition
+    if [[ "$u" = *.service ]]; then
+      ask_quietly systemctl show -p ExecCondition "$u" || fail "cannot read the condition of $u"
+      c="$(grep -cF "{ path=${CONDITION#*=} ; argv[]=${CONDITION#*=} ; ignore_errors=no ;" <<<"$OUT")"
+    fi
+    case "$want $n $c" in
+      "on 1 1" | "off 0 0") ok "$u: lock $want" ;;
       *) fail "$u: lock is not $want" ;;
     esac
   done
-  # an empty Assert...= in a later drop-in would take the assertion back
-  ! grep -qE '^Assert[A-Za-z]*=[[:space:]]*$' <<<"$OUT" || fail "a unit file clears the assertions"
+  # an empty line in a later drop-in would take the assertion or the condition back
+  ! grep -qE '^(Assert[A-Za-z]*|ExecCondition)=[[:space:]]*$' <<<"$text" || fail "a unit file clears the lock"
   per_unit show -p NeedDaemonReload --value -- "$@" || return
   for n in "${ANSWERS[@]}"; do [ "$n" = no ] || fail "systemd asks for a daemon-reload"; done
 }
@@ -230,7 +242,7 @@ stop() {  # goes on after a failed step, because the next one still helps; retur
   run install -d -m 755 "${dirs[@]}" || fail "no directory for the lock"
   for u in "${LOCKED[@]}"; do
     echo "+ write $(lock_file "$u")"
-    printf '[Unit]\n%s\n' "$ASSERTION" > "$(lock_file "$u")" || fail "no lock file for $u"
+    lock_text "$u" > "$(lock_file "$u")" || fail "no lock file for $u"
   done
   run systemctl daemon-reload || fail "daemon-reload"
   run systemctl stop "${UNITS[@]}" || fail "systemctl stop"
