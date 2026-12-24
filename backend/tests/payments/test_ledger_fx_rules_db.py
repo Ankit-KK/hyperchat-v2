@@ -349,6 +349,56 @@ def test_rule_10_a_settlement_that_failed_before_the_next_one_came_is_no_contrad
     assert _blocks(sid) == [] and _alerts(did) == [] and _final(did) == "awaiting_evidence"
 
 
+def test_rule_10_a_settlement_on_hold_before_the_next_one_came_is_no_contradiction():
+    sid, did, pid, ref = _donation()
+    _synced([_row(ref, pid)], receipt=False)
+    _synced([_row(ref, pid, on_hold=True)], receipt=False)
+    _synced([_row(_ref("setl_TEST"), pid)], receipt=False)
+    _rematch_all()
+    assert _blocks(sid) == [] and _alerts(did) == [] and _final(did) == "awaiting_evidence"
+
+
+@pytest.mark.parametrize("receipt", ["before", "after", "zero"])
+def test_rule_10_a_settlement_that_failed_before_the_next_one_came_contradicts_it_if_it_had_a_bank_receipt(receipt):
+    """In whichever order they came: the bank says the first one was paid, the provider says it failed and names another."""
+    sid, did, pid, ref = _donation()
+    utr, second = _ref("UTRTEST"), _ref("setl_TEST")
+    first = [_row(ref, pid, utr=utr)]
+    _synced(first, receipt=False)
+    if receipt != "after":
+        newest = _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=NET)["receipt_id"]
+    if receipt == "zero":  # the entry of zero names no settlement; the receipt it corrects did
+        newest = _receipt_call(settlement_ref=None, amount=0, supersedes=newest)["receipt_id"]
+    _synced(first, status="failed", receipt=False)
+    assert _blocks(sid) == [] and _alerts(did) == []  # one settlement alone contradicts nothing
+    _synced([_row(second, pid, utr=_ref("UTRTEST"))], receipt=False)
+    if receipt == "after":
+        assert _blocks(sid) == [] and _alerts(did) == []
+        newest = _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=NET)["receipt_id"]
+    assert _blocks(sid) == [_unresolved(did)] and _alerts(did) == ["refused_unresolved_evidence"]
+
+    assert _receipt_call(settlement_ref=second, reference=_ref("BANK"), amount=NET)["result"] == "recorded"
+    assert _blocks(sid) == [_unresolved(did)] and _final(did) == "refused_unresolved_evidence"
+    # a correction that still carries the failed settlement's own bank reference does not end it
+    newest = _receipt_call(settlement_ref=_ref("setl_TEST"), reference=utr, amount=NET, supersedes=newest)["receipt_id"]
+    assert _blocks(sid) == [_unresolved(did)] and _final(did) == "refused_unresolved_evidence"
+    _receipt_call(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET, supersedes=newest)
+    assert _blocks(sid) == [] and _final(did) == "final"
+
+
+def test_rule_10_the_next_settlement_does_not_end_the_hold_of_a_final_donation_whose_own_was_paid_and_failed():
+    sid, did, pid, ref = _settled()
+    _synced([_row(ref, pid)], status="failed", receipt=False)
+    held = [("creator", did, "fx_unreconciled", "settlement evidence withdrawn")]
+    assert _blocks(sid) == held and _alerts(did) == ["evidence_withdrawn"]
+    _synced([_row(_ref("setl_TEST"), pid)])  # with its own verified receipt
+    assert _blocks(sid) == held and _final(did) == "evidence_withdrawn"
+    with fixture_db() as conn:
+        own, = conn.execute("SELECT id FROM public.ledger_settlement_receipts WHERE settlement_ref = %s", (ref,)).fetchone()
+    _receipt_call(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET, supersedes=own)
+    assert _blocks(sid) == [] and _final(did) == "already_final"
+
+
 def test_rule_10_a_contradiction_stored_before_0122_holds_from_its_installation_on():
     """Two matches as the earlier class rule stored them. 0122's upgrade ends with this rematch: the lines are classed by the
     new rule, the contradiction stays and is reported."""
