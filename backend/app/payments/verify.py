@@ -2864,7 +2864,7 @@ HEAD_DELTAS = {
         "payout fence joins the ten tables they read. Same signatures, owners and ACLs. Settlement evidence counts only "
         "when it is complete and consistent (Q-115): five owner-only rules (no definers; the one that says whether a bank "
         "receipt is verified answers no for every receipt), read by 0094's ready, rematch, "
-        "receipt record and preview and by 0098's settle and walker, whose bodies are replaced; the switch row carries the owner's "
+        "receipt record and preview and by 0098's settle and walker, whose bodies are replaced, as is 0099's sync apply; the switch row carries the owner's "
         "limit for the rate. The three administrator reads replaced here ask admin_session_present, which nobody may "
         "run and which is VOLATILE so that a STABLE read sees the sessions as they are now.",
         functions={"admin_session_present": _fn("p_actor uuid", "boolean", "plpgsql", _SPT_ONLY),
@@ -2888,13 +2888,13 @@ HEAD_DELTAS = {
               "ledger_fx_shares_settle": "7e659a02b6c1395892da0583066216be",  # md5(prosrc), PostgreSQL 17
               "ledger_fx_shares_settle_pending": "7178f2259dee8bc6f97c53250c8cab84",
               "ledger_fx_refund_settle": "b4d380f4888326e5d830e8c5e4fdcb04",
-              "ledger_fx_evidence_state": "cd53055a0702d5078c451503d0d4517a",
+              "ledger_fx_evidence_state": "1eef28ed92db00a18a8ae9f55e6c66d9",
               "ledger_fx_account_holds": "24bc3f5b2eb69c7308a8b2e63c0142a3",
               "ledger_set_fx_shares": "ff544a386ddc6f8c8783e339572ac608",
               "ledger_fx_shares_pending_gated": "de0ad97622fb9ae39d739bdbd27a4aab",
               "ledger_settlement_confirmed": "558d3f5a55f6969b3ead5dc7be49ee7e",
               "ledger_settlement_receipt_verified": "ad050583cbed71a40ce7b7aab54337d0",
-              "ledger_fx_settlement_usable": "d808384f1129d7d2476807fc4eec223d",
+              "ledger_fx_settlement_usable": "f52f27b511f4b03e66aa85ee603220dd",
               "ledger_fx_line_usable": "0385e6a24170ee53d4ffe95a873f2050",
               "ledger_fx_rate_state": "b186784c714dfa14943bdcd6511e7f09",
               "ledger_post_donation": "46e58a110844d70cda54e1fd2bdb282a",  # from here on: replaced bodies
@@ -2909,8 +2909,9 @@ HEAD_DELTAS = {
               "ledger_payout_batch_close": "bc9be829744512186617b8b609d164f2",
               "ledger_fx_settle_pending": "781cfacfde515fce2cb59cbee20af41b",
               "ledger_settlement_ready": "1a97917abecfe782f260adb3aed75bfd",
-              "ledger_settlement_rematch": "1d37bb3ae7a8ffaebc6f91d394c8d11f",
-              "ledger_settlement_receipt_record": "730f5165853cacdebb190f2e2cce8f4b",
+              "ledger_settlement_rematch": "e9c34dc13d20db130b92473b1e385e12",
+              "ledger_settlement_receipt_record": "6defcee410572a4b473f4cde982d03b6",
+              "ledger_settlement_sync_apply": "e998315733546cf88eab2dac8c15a636",
               "ledger_settlement_preview": "be36c04536873fd48b9544e7229c3e81",
               "ledger_admin_summary": "49bdfd88b808bb807b606ba29babc2f3",
               "ledger_admin_entries": "a6bce77b25c170f8c8573d9d55307c24"},
@@ -2972,7 +2973,7 @@ HEAD_DELTAS = {
             _SPT_ONLY, volatile="s")},
         pins={"ledger_settlement_row_ok": "485aafd529f887259877541a66bf4642",  # re-pinned; md5(prosrc), PostgreSQL 17
               "ledger_settlement_import": "10115d69a93e7fb6f3146428dbc26a25",
-              "ledger_settlement_sync_apply": "07c44ca3e9d5038f2de494a7ae2dfc67",
+              "ledger_settlement_sync_apply": "27906f920ee56562711ed4006a720d16",
               "ledger_settlement_discrepancies_list": "f6048f95ebff6143d1bb0ff4ddd8a6ac",
               "ledger_admin_settlement_lines": "6f17d72952215b9a405ea38db99f5989"},
         definers=frozenset({"ledger_admin_settlement_lines"}),
@@ -2998,7 +2999,7 @@ HEAD_DELTAS = {
         pins={"ledger_settlement_sync_switch_set": "f15a03ed0a82762559c62ea7ecde1b35",  # md5(prosrc), PostgreSQL 17
               "ledger_settlement_sync_config_report": "33375f40737967d6fdee4bf83a4ef34e",
               "ledger_settlement_sync_start": "57f3b4d75a72f1192e8f58360b33ef1a",  # re-pinned
-              "ledger_settlement_sync_apply": "787284bf2924fd7080441fdb918b5a52",
+              "ledger_settlement_sync_apply": "42302df189eb0b936b37b3685ecdde29",
               "ledger_settlement_sync_report": "06645a94d6d31baf1e342a695db0c486",
               "ledger_settlement_sync_request": "b9db1a19809b54522b70edf15eed5202",
               "ledger_settlement_sync_check_stale": "04298d911fa7d52c2b12f4f8f7f3d461",
