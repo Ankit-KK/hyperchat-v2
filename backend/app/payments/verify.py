@@ -2995,7 +2995,7 @@ HEAD_DELTAS = {
         "the history of the settlement-evidence hold: ledger_fx_hold_events (append-only through 0067's "
         "ledger_entries_append_only; hyperchat_readonly SELECT; in 0097's payout fence, because payout_blocks_in_force reads "
         "it from here on) and ledger_fx_hold_pending (one transaction's notes, nobody's). One owner-only trigger function "
-        "notes what each INSERT into the twelve tables of the calculation touched; one DEFERRED constraint trigger (6a-3.2) "
+        "notes what each INSERT into the eleven tables of the calculation touched; one DEFERRED constraint trigger (6a-3.2) "
         "judges it before the commit. ledger_fx_hold_gaps is the ledger check's read (hyperchat_readonly). "
         "ledger_fx_hold_alert writes one fixed alert at most once an hour (hyperchat_app and hyperchat_ledger_poster). "
         "payout_blocks_in_force is replaced with one branch more; same signature, owner and ACL. The verifier reads no row "
