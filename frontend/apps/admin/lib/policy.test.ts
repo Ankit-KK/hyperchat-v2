@@ -25,6 +25,13 @@ describe("admin host only", () => {
 });
 
 describe("admin headers", () => {
+  it("allows pictures from the page itself and data: addresses only (the agency's logo is one)", () => {
+    const csp = adminHeaders("n", "https://api.quicktestspace.site", { dev: false, https: true })[
+      "Content-Security-Policy"
+    ];
+    expect(csp?.split(";").map((rule) => rule.trim())).toContain("img-src 'self' data:");
+  });
+
   it("is strict: nonce scripts, no inline style attributes, never indexed or framed", () => {
     const h = adminHeaders("n", "https://api.quicktestspace.site", { dev: false, https: true });
     expect(h["Content-Security-Policy"]).toContain("default-src 'self'");

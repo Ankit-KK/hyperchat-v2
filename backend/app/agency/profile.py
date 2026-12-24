@@ -27,7 +27,7 @@ from app.agency.applications import https_link, https_links, no_control, text_li
 from app.agency.auth import AgencyPrincipal, agency_auth
 from app.auth.service import AuthError
 from app.core.errors import ApiError
-from app.onboarding.images import DECODE_SLOTS, check_declared, process, too_large
+from app.onboarding.images import DECODE_SLOTS, SPECS, check_declared, process, too_large
 from app.public.signups import EMAIL
 from app.routers.uploads import _read_body
 from app.security.audit import security_event
@@ -35,7 +35,10 @@ from app.storage.r2 import AGENCY_LOGO_SECONDS, ObjectStore, StorageError, agenc
 
 PHONE = r"^[+(]?[0-9][0-9 ()-]{3,30}[0-9]$"
 LOGO_UPLOADS = ("upload:agency-logo", 10, 24 * 3600)  # per agency per day, refused attempts included
-LOGO_KEY = "agency-assets/{agency}/logo/{sha}.webp"
+LOGO_READS = ("media:agency-logo", 60, 60)  # per agency or administrator: each one reads the store
+LOGO_READ_SLOTS = 2  # logos one process reads from the store at a time, both routes together
+LOGO_PREFIX = "agency-assets/{agency}/logo/"
+LOGO_KEY = LOGO_PREFIX + "{sha}.webp"
 _REFUSALS = {
     "not_authorized": (403, "Only the owner of an active agency can change its profile", "not_authorized"),
     "not_full": (403, "This agency's portal access does not allow profile changes", "agency_restricted"),
@@ -143,6 +146,44 @@ async def read_profile(request: Request, agency_id: str) -> dict | None:
         await cur.execute(PROFILE_SQL, (agency_id,))
         row = await cur.fetchone()
     return profile_view(row, media_store(request)) if row else None
+
+
+async def read_logo(request: Request, agency_id: str, reader: str) -> bytes | None:
+    """The stored WebP of this agency's logo; None without a logo (or an agency). The key comes from the agency's own
+    profile row only and must be under its own prefix. `reader` is whom the read is counted against."""
+    if not await request.app.state.auth.repo.hit_rate_limit(reader, *LOGO_READS):
+        raise ApiError(429, "Too many requests. Please try again shortly.", "logo_rate_limited")
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(PROFILE_SQL, (agency_id,))
+        row = await cur.fetchone()
+    if not row or not row["logo_variants"]:
+        return None
+    key, store = row["logo_variants"][0]["key"], media_store(request)
+    try:
+        if store is None:
+            raise StorageError("not_configured")
+        if not key.startswith(LOGO_PREFIX.format(agency=agency_id)):
+            raise ValueError("not this agency's logo")
+        return await _read_in_slot(request, store, key)
+    except (StorageError, ValueError) as exc:  # the reason is secret-free and names no key
+        security_event("agency_logo_unavailable", level=logging.WARNING, agency_id=agency_id, reason=str(exc))
+        raise ApiError(503, "The logo cannot be shown right now. Please try again shortly.",
+                       "logo_unavailable") from None
+
+
+async def _read_in_slot(request: Request, store: ObjectStore, key: str) -> bytes:
+    """One storage read in one of the process's LOGO_READ_SLOTS; 503 at once when none is free. The slot belongs to the
+    read, not to the request: a cancelled request leaves its thread running, so the slot is free when the read ends
+    (done, failed or cancelled at shutdown)."""
+    slots = getattr(request.app.state, "agency_logo_reads", None)
+    if slots is None:
+        slots = request.app.state.agency_logo_reads = asyncio.Semaphore(LOGO_READ_SLOTS)
+    if slots.locked():
+        raise ApiError(503, "Too many logos are being loaded. Please try again shortly.", "logo_busy")
+    await slots.acquire()  # one is free: this does not wait
+    read = asyncio.ensure_future(store.get_agency_logo(key, max_bytes=SPECS["profile"].max_bytes))
+    read.add_done_callback(lambda _: slots.release())
+    return await asyncio.shield(read)
 
 
 async def update_profile(request: Request, principal: AgencyPrincipal, patch: dict[str, Any]) -> list[str]:

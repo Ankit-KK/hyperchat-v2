@@ -169,6 +169,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Get Logo
+         * @description An agency's logo as an image (404 without one, or without the agency).
+         */
+        get: operations["admin_get_logo_api_v1_admin_agencies__agency_id__logo_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agencies/{agency_id}/margins": {
         parameters: {
             query?: never;
@@ -1400,9 +1420,10 @@ export interface paths {
          * Creator Summary
          * @description A creator's shadow ledger balance BEFORE payout blocks and exclusions (as of now), their ledger totals per kind
          *     and component in INR paise, and what would still stop a payout of that balance: the payout blocks in force (scope,
-         *     reason, count; no payment id), the batch exclusion (account_missing, account_unverified, fx_unreconciled,
+         *     reason, count; no payment id), the batch exclusion (account_missing, account_unverified,
          *     payout_gate_closed, payout_block or null; the first that applies) and the payout gate per provider (while none is
-         *     ok, the whole batch is refused).
+         *     ok, the whole batch is refused). held_inr_paise includes foreign donations whose final
+         *     exchange rate is not applied yet (0122), at their provisional rate.
          */
         get: operations["creator_summary_api_v1_admin_ledger_creators__streamer_id__summary_get"];
         put?: never;
@@ -2370,7 +2391,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get Logo
+         * @description The signed-in owner's own logo as an image (404 without one), for the portal page to show.
+         */
+        get: operations["get_logo_api_v1_agency_profile_logo_get"];
         /**
          * Put Logo
          * @description Set or replace the logo: the request body is the image (JPEG, PNG or WebP up to 5 MB), validated and re-encoded
@@ -4792,6 +4817,16 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /**
+         * BoardPlayRequest
+         * @description Creator preview: one slot of their own board, by its id or (as above) by its audio_url.
+         */
+        BoardPlayRequest: {
+            /** Slot Id */
+            slot_id?: string | null;
+            /** Sound Url */
+            sound_url?: string | null;
+        };
         /** Budget */
         Budget: {
             /** Next Budget Slot Frees At */
@@ -4857,15 +4892,21 @@ export interface components {
             gateway: "razorpay" | "stripe";
             /** Hypersound Url */
             hypersound_url?: string | null;
+            /** Media Upload Id */
+            media_upload_id?: string | null;
             /** Media Url */
             media_url?: string | null;
             /** Message */
             message?: string | null;
             /** Name */
             name: string;
+            /** Sound Id */
+            sound_id?: string | null;
             viewer_terms?: components["schemas"]["ViewerTermsConfirmation"] | null;
             /** Voice Message Url */
             voice_message_url?: string | null;
+            /** Voice Upload Id */
+            voice_upload_id?: string | null;
         };
         /** CommissionRateIn */
         CommissionRateIn: {
@@ -5263,6 +5304,8 @@ export interface components {
             display_name: string;
             /** Id */
             id: string;
+            /** Sound Id */
+            sound_id: string | null;
             /** Thumb Url */
             thumb_url: string | null;
         };
@@ -5522,11 +5565,13 @@ export interface components {
         };
         /**
          * PlayRequest
-         * @description The stored (identifier) URL of one sound, as a list returned it.
+         * @description Anonymous preview: one sound, by its sound_id or (until every page sends that) by the URL a list returned.
          */
         PlayRequest: {
+            /** Sound Id */
+            sound_id?: string | null;
             /** Sound Url */
-            sound_url: string;
+            sound_url?: string | null;
         };
         /** PlayUrl */
         PlayUrl: {
@@ -5970,10 +6015,14 @@ export interface components {
         Sound: {
             /** Audio Url */
             audio_url: string;
+            /** Buyable */
+            buyable: boolean;
             /** Display Name */
             display_name: string;
             /** Id */
             id: string;
+            /** Sound Id */
+            sound_id: string | null;
             /** Thumb Url */
             thumb_url: string | null;
         };
@@ -6543,6 +6592,37 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_get_logo_api_v1_admin_agencies__agency_id__logo_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The logo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": unknown;
                 };
             };
             /** @description Validation Error */
@@ -8767,7 +8847,7 @@ export interface operations {
         parameters: {
             query?: {
                 streamer_id?: string | null;
-                kind?: ("gross_recognized" | "platform_allocation" | "creator_entitlement" | "tds_withheld" | "agency_commission_accrued" | "component_reversal" | "fx_settlement_adjustment") | null;
+                kind?: ("gross_recognized" | "platform_allocation" | "creator_entitlement" | "tds_withheld" | "agency_commission_accrued" | "component_reversal" | "fx_settlement_adjustment" | "fx_final_share" | "fx_refund_difference") | null;
                 date_from?: string | null;
                 date_to?: string | null;
                 limit?: number;
@@ -10422,6 +10502,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_logo_api_v1_agency_profile_logo_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The logo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": unknown;
                 };
             };
         };
@@ -12116,7 +12216,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PlayRequest"];
+                "application/json": components["schemas"]["BoardPlayRequest"];
             };
         };
         responses: {

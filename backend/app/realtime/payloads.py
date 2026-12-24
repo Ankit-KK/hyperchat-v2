@@ -2,12 +2,13 @@
 
 Every payload carries event_id (consumers drop duplicates by it) and v (contract version). Fields are
 allow-listed per event; never: session/CSRF/status/upload tokens, order/payment/provider ids, streamer or user
-ids, emails, secrets, provider responses, moderator identities.
+ids, emails, secrets, provider responses, moderator identities, or where a file is stored (has_* says that there is one;
+the picture route and the dashboard's media route sign it).
 
   new-donation / donation-updated (private dashboard)
       {event_id, v, action?, previous_status?, donation{id, name, amount, currency, message, message_visible,
-       moderation_status, voice_message_url, tts_audio_url, hypersound_url, media_url, media_type, ai_kind,
-       created_at}}       message is null while hidden (message_visible = false)
+       moderation_status, media_type, ai_kind, created_at, has_voice, has_tts, has_hypersound, has_media}}
+                          message is null while hidden (message_visible = false)
   goal-progress (PUBLIC {slug}-goal)  {event_id, v, active, name, target_amount_inr, progress_inr, brand_color,
                                        goal_overlay_id}: exactly GET /api/v1/public/streamers/{slug}/goal (all
                                       null while no goal is active); active creators only
@@ -38,8 +39,10 @@ APPROVED = ("approved", "auto_approved")
 # ai_kind (migration 0047: 'sfx' | 'music', the overlay's label) but never ai_prompt: the donor's prompt is shown on the
 # creator's dashboard only, never on stream (the realtime and OBS payloads are the stream's)
 _DONATION_FIELDS = ("id", "name", "amount", "currency", "message", "message_visible", "moderation_status",
-                    "voice_message_url", "tts_audio_url", "hypersound_url", "media_url", "media_type", "ai_kind",
-                    "created_at")
+                    "media_type", "ai_kind", "created_at")
+# A stored file, never its address. Unlike payments.repository.moderation_facts, has_hypersound is false for an AI sound.
+_HAS = {"has_voice": "voice_message_url", "has_tts": "tts_audio_url", "has_hypersound": "hypersound_url",
+        "has_media": "media_url"}
 
 
 @dataclass(frozen=True)
@@ -67,19 +70,15 @@ def _time(value):
 AUDIO_KINDS = ("hypersound", "voice", "tts", "silence")
 
 
-def audio_url_for(d: dict, kind: str, silence_url: str | None) -> str | None:
-    """The URL a claimed item plays, for its kind (chosen and allow-listed by the claim)."""
-    return {"hypersound": d.get("hypersound_url"), "voice": d.get("voice_message_url"),
-            "tts": d.get("tts_audio_url"), "silence": silence_url}.get(kind)
-
-
-def now_playing(d: dict, kind: str, audio_url: str | None) -> dict:
+def now_playing(d: dict, kind: str) -> dict:
     """The donation as the alerts overlay shows it while its audio plays (claim response and audio-now-playing).
     A hidden message is null."""
+    # media_url: a marker, never an address. An OBS source still on the overlay page from before has_media only checks
+    # that it is a string, then asks the picture route. Remove it once those sources have been reloaded.
     return {"id": d["id"], "name": d["name"], "amount": _number(d["amount"]), "currency": d["currency"],
             "message": d["message"] if d["message_visible"] else None,
-            "kind": kind, "audio_url": audio_url, "voice_message_url": d["voice_message_url"],
-            "hypersound_url": d["hypersound_url"], "media_url": d["media_url"], "media_type": d["media_type"],
+            "kind": kind, "has_media": bool(d["media_url"]),
+            "media_url": "stored" if d["media_url"] else None, "media_type": d["media_type"],
             "ai_kind": d["ai_kind"], "created_at": _time(d["created_at"])}
 
 
@@ -191,9 +190,10 @@ class RealtimeRepository:
 class Renderer:
     def __init__(self, repo: RealtimeRepository, silence_url: str | None = None,
                  admin_session_hours: tuple[int, int] = (2, 12)) -> None:
-        """admin_session_hours: (idle, absolute) limits of an administrator's session, as Settings
+        """silence_url: unused; app.worker still passes it.
+        admin_session_hours: (idle, absolute) limits of an administrator's session, as Settings
         admin_session_idle_hours / admin_session_absolute_hours (their defaults here)."""
-        self.repo, self.silence_url, self.admin_session_hours = repo, silence_url, admin_session_hours
+        self.repo, self.admin_session_hours = repo, admin_session_hours
 
     async def render(self, event: Event) -> Rendered | Skip:
         s = await self.repo.streamer(event.streamer_id)
@@ -243,7 +243,7 @@ class Renderer:
             return Skip("subject_missing")
         if d["payment_status"] != "success":
             return Skip("not_paid")
-        donation = {k: d[k] for k in _DONATION_FIELDS}
+        donation = {k: d[k] for k in _DONATION_FIELDS} | {k: bool(d[column]) for k, column in _HAS.items()}
         donation["amount"] = _number(d["amount"])
         donation["created_at"] = _time(d["created_at"])
         if not d["message_visible"]:
@@ -273,7 +273,7 @@ class Renderer:
         d = await self._on_stream(event)
         if isinstance(d, Skip):
             return d
-        return {**base, "donation": now_playing(d, kind, audio_url_for(d, kind, self.silence_url))}
+        return {**base, "donation": now_playing(d, kind)}
 
     async def _vaani(self, event: Event, base: dict) -> dict | Skip:
         d = await self._on_stream(event)
