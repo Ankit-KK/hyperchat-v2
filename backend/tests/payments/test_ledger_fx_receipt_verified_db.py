@@ -206,6 +206,59 @@ def _still_open(sid: str, did: str, before: dict, contradicted: bool) -> None:
         _walk()
 
 
+def test_one_settlement_that_comes_back_and_a_refund_in_another_one_contradict_nothing():
+    sid, did, pid, ref = _donation()
+    _synced([_row(ref, pid)])
+    for hold in (True, False):
+        _synced([_row(ref, pid, on_hold=hold)], receipt=False)
+        assert _blocks(sid) == [] and _alerts(did) == []
+    refs: list = []
+    _refund(did, pid, 5000, refs, "USD")
+    assert _post(did) == "reversed"
+    _refund_settlement(_ref("setl_TEST"), refs[0][0], pid, 445000)
+    assert _blocks(sid) == [] and _alerts(did) == [] and _final(did) == "awaiting_evidence"
+
+
+def test_a_settlement_that_counts_again_after_another_one_ends_no_hold_by_itself(
+        importer, test_only_receipts_count_as_verified):  # noqa: F811
+    """Owner 2026-12-24: a contradiction ends with verified evidence. The hold began when the second settlement came; it ends
+    when the first one's receipt is verified AND the provider calls the second one failed AND no receipt of that one is open."""
+    answers = test_only_receipts_count_as_verified
+    answers("false")
+    sid, did, pid, ref = _donation()
+    second = _ref("setl_TEST")
+    alerts: list = []
+
+    def held() -> None:
+        assert _blocks(sid) == [("creator", did, "fx_unreconciled", "settlement evidence unresolved")]
+        assert _final(did) == "refused_unresolved_evidence" and _alerts(did) == alerts
+
+    _synced([_row(ref, pid)], receipt=False)
+    own = _receipt(importer, ref)
+    _synced([_row(ref, pid, on_hold=True)], receipt=False)
+    assert _blocks(sid) == [] and _alerts(did) == []
+    _synced([_row(second, pid)], receipt=False)
+    alerts.append("refused_unresolved_evidence")
+    held()
+    _synced([_row(second, pid, on_hold=True)], receipt=False)
+    _synced([_row(ref, pid)], receipt=False)  # the first one counts again: new evidence, and alerted as such
+    alerts.append("refused_unresolved_evidence")
+    held()
+    answers(f"p_receipt = {own}")  # verified, but the second one is only on hold
+    held()
+    answers("false")
+    _synced([_row(second, pid, on_hold=True)], status="failed", receipt=False)  # failed, but nothing is verified
+    held()
+    answers(f"p_receipt = {own}")
+    assert _blocks(sid) == []
+    late = _receipt(importer, second)
+    alerts.append("refused_unresolved_evidence")
+    held()
+    answers(f"p_receipt <> {late}")
+    _receipt(importer, _ref("setl_TEST"), supersedes=late)
+    assert _blocks(sid) == [] and _final(did) == "final" and _alerts(did) == alerts
+
+
 @pytest.mark.parametrize("contradicted", [True, False], ids=["contradicted", "one_settlement"])
 @pytest.mark.parametrize("names, amount", [("another", NET), ("another", 0), ("the_second", NET), ("the_second", 0),
                                            ("the_same", 0), ("none", 0)])

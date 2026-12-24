@@ -69,7 +69,8 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   exposure: the provider calls it failed, and every bank receipt it ever had (by reference or UTR, in any case) was corrected to a
   verified one that names another settlement. An entry of zero does not do that. No receipt can be verified yet, so no such
   hold ends under this migration. It is read from the matches, which are never changed;
-  two settlements that never counted at the same time (one failed, then the next one came) are no contradiction. Matches
+  two settlements that never counted at the same time (one failed, then the next one came) are no contradiction, unless the
+  earlier one was ever named by a bank receipt: then two settlements claim the money, in whichever order they came. Matches
   from before this migration count as they were classed then, so an account can be held from its installation on.
 * The critical alert of an evidence hold is written by ledger_settlement_rematch, which every import, every sync that
   reads a settlement (0099's function, replaced here: also when it stores no batch) and every recorded receipt or
@@ -657,7 +658,13 @@ EVIDENCE_SQL = f"""
                   -- two lines counted at the same time once. One that dropped out before the other came is no contradiction
                   EXISTS (SELECT 1 FROM m x JOIN m y ON y.line_id <> x.line_id AND y.id > x.id
                                                     AND (x.next_id IS NULL OR y.id < x.next_id)
-                          WHERE x.counts AND y.counts) AS contradicted,
+                          WHERE x.counts AND y.counts)
+                  -- unless a bank receipt ever named the earlier one: a corrected receipt stays in the record, so it counts
+                  OR EXISTS (SELECT 1 FROM m x JOIN m y ON y.settlement_id <> x.settlement_id AND y.id > x.id
+                             JOIN public.ledger_settlements s ON s.id = x.settlement_id
+                             JOIN public.ledger_settlement_receipts r ON r.provider = s.provider AND r.amount_minor > 0
+                                                                      AND {_names("r")}
+                             WHERE x.counts AND y.counts) AS contradicted,
                   -- a settlement that dropped out still speaks against the one left while its money can still come (the
                   -- provider does not call it failed) or may have come (a bank receipt of it stands, or ended unverified)
                   EXISTS (SELECT 1 FROM m JOIN public.ledger_settlements s ON s.id = m.settlement_id
