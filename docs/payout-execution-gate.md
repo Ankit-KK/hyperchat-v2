@@ -141,7 +141,7 @@ reconciler findings and ledger rows. So the fence is on the sources.
 
 * **Writers.** Every source table carries the statement trigger `<table>_payout_fence`:
   * The tables are 0097's `FENCED` and, since 0122, the settlement batches, settlements, lines, their states, matches,
-    discrepancies, reconciliations, bank receipts, FX records and final shares, and since 0123 the
+    discrepancies, bank receipts, FX records and final shares, and since 0123 the
     batch lines and events and what each instruction included. They are every base table read by `payment_payout_block_rows`,
     `payment_payout_gate`, `payout_blocks_in_force`, `payment_stripe_coverage` and `ledger_payout_figures`.
   * Each statement that writes one takes `pg_advisory_xact_lock_shared(1887003233, 0)` (key 'pyba') until commit,
