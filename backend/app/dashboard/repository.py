@@ -18,7 +18,7 @@ from psycopg import errors as pg_errors
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from app.dashboard.moderation import Step, transition
+from app.dashboard.moderation import Step, TextShown, transition
 from app.dashboard.validation import WRITABLE_SETTINGS
 from app.jobs.queue import enqueue
 from app.payments import figures
@@ -285,7 +285,8 @@ class DashboardRepository:
         return row["n"]
 
     async def moderate(self, streamer_id: str, donation_id: str, action: str, *, actor_user_id: str | None,
-                       actor_label: str, notes: str | None, bot: BotActor | None = None) -> tuple[str, Step, dict] | None:
+                       actor_label: str, notes: str | None, bot: BotActor | None = None,
+                       only_if_hidden: bool = False) -> tuple[str, Step, dict] | None:
         """One action in ONE transaction: lock the donation (scoped to the creator), decide with
         transition(), then write the donation, the donor total, the ban and the audit row.
 
@@ -293,7 +294,8 @@ class DashboardRepository:
         all moderate through here, with the same state machine, audio job and realtime events.
 
         Returns (previous status, step, donation row), or None when this creator has no such donation.
-        NotPaid (raised by transition) rolls back with nothing written; so does any other error.
+        only_if_hidden (the bots' approve_hidden button): TextShown instead of an approval when the text is visible.
+        NotPaid (raised by transition) and TextShown roll back with nothing written; so does any other error.
         Concurrent actions on one donation serialise on the row lock: the second sees the new state.
         """
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
@@ -312,6 +314,8 @@ class DashboardRepository:
             step = transition(action, payment_status=current["payment_status"],
                               moderation_status=current["moderation_status"],
                               message_visible=current["message_visible"], donor_banned=banned)
+            if step.approve and only_if_hidden and current["message_visible"]:
+                raise TextShown()  # under the row lock: an unhide has either committed before this or waits
             if step.result == "applied":
                 # The audit row is written BEFORE _write_donation: migration 0055's donations_moderation_audit_guard
                 # refuses a runtime-role moderation_status change (the UPDATE in _write_donation) that has no matching

@@ -139,7 +139,8 @@ class ModeratorNotifyHandler:
         for action in BOT_ACTIONS:
             if fmt.can_offer(action, d, link_buttons) and allowed_by(action):
                 actions[action] = await self.repo.create_callback(
-                    platform, donation_id=d["id"], streamer_id=d["streamer_id"], action=action,
+                    platform, donation_id=d["id"], streamer_id=d["streamer_id"],
+                    action=fmt.button_action(action, d),
                     recipient_id=recipient_id, moderator_id=moderator_id)
         return actions
 

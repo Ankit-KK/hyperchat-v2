@@ -8,6 +8,8 @@ donation that needs no approval is cut to 200 (Telegram) / 900 (Discord) charact
 Link buttons use only allow-listed objects of this environment's bucket (app.obs.media rules / Phase 6 keys), as a
 signed GET valid LINK_SECONDS (never the stored URL, never logged), and the dashboard URL built from
 HYPERCHAT_FRONTEND_URL.
+A pending donation whose text is hidden says that there is one, and its Approve is stored as approve_hidden
+(button_action).
 A pending donation with a file that has no link says so and is sent without Approve too.
 """
 
@@ -18,6 +20,7 @@ from datetime import datetime
 from decimal import Decimal
 from urllib.parse import quote
 
+from app.bots.permissions import APPROVE_HIDDEN
 from app.core.errors import ApiError
 from app.core.timezones import IST
 from app.obs.media import choose
@@ -64,6 +67,7 @@ FILES = {"voice": ("🎵 Listen Voice", "voice_message_url"), "media": ("📎 Vi
          "hypersound": ("🔊 Listen HyperSound", "hypersound_url")}
 AI_SOUND = {"sfx": "AI sound effect", "music": "AI music"}
 UNOPENED = "Could not be opened"
+HIDDEN = "Hidden, not shown here"
 NO_FILE = "A file could not be opened, so there is no Approve button here. Try the dashboard."
 TOO_LONG = "The text is too long to be shown whole, so there is no Approve button here. Use the dashboard."
 
@@ -88,6 +92,16 @@ def no_approve(d: dict, link_buttons: list[tuple[str, str]]) -> str | None:
         return NO_FILE
     texts = (d.get("message") if d.get("message_visible", True) else None, d.get("ai_prompt") if d.get("ai_kind") else None)
     return TOO_LONG if any(len(text or "") > WHOLE for text in texts) else None
+
+
+def text_hidden(d: dict) -> bool:
+    """Whether a pending donation has a message that this notification does not show."""
+    return d["moderation_status"] == "pending" and bool(d.get("message")) and not d.get("message_visible", True)
+
+
+def button_action(action: str, d: dict) -> str:
+    """The action to store for a button of the message built from this same read `d`."""
+    return APPROVE_HIDDEN if action == "approve" and text_hidden(d) else action
 
 
 def shown_message(d: dict, limit: int) -> str:
@@ -137,6 +151,8 @@ def telegram_text(d: dict, link_buttons: list[tuple[str, str]] = ()) -> str:
              f"📅 <b>Time:</b> {esc_html(when(d['created_at']))}"]
     if d.get("message") and d.get("message_visible", True):
         lines.append(f"💬 <b>Message:</b> {esc_html(shown_message(d, TELEGRAM_EXCERPT))}")
+    elif text_hidden(d):
+        lines.append(f"💬 <b>Message:</b> {HIDDEN}")
     if d.get("voice_message_url"):
         lines.append(f"🎵 <b>Voice:</b> {UNOPENED if 'voice' in missing else 'Linked'}")
     if d.get("media_url"):
@@ -172,6 +188,8 @@ def discord_payload(d: dict, actions: dict[str, str], link_buttons: list[tuple[s
     if d.get("message") and d.get("message_visible", True):
         fields.append({"name": "💬 Message", "value": esc_md(shown_message(d, DISCORD_EXCERPT))[:1024],
                        "inline": False})
+    elif text_hidden(d):
+        fields.append({"name": "💬 Message", "value": HIDDEN, "inline": False})
     if d.get("voice_message_url"):
         fields.append({"name": "🎵 Voice", "value": UNOPENED if "voice" in missing else "Linked", "inline": True})
     if d.get("media_url"):

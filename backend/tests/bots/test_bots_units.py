@@ -25,7 +25,8 @@ from app.bots.notify import ModeratorNotifyHandler
 from app.bots.permissions import can
 from app.bots.repository import MAX_ASSIGNMENTS, Target, new_callback_id
 from app.bots.telegram import TelegramBot
-from app.dashboard.moderation import NotPaid, Step
+from app.dashboard.moderation import NotPaid, Step, TextShown
+from app.dashboard.repository import BotActor, DashboardRepository
 from app.jobs.queue import Job
 from app.jobs.retry import Permanent, Retryable
 from app.security.nonce_store import NonceReplayError
@@ -148,6 +149,9 @@ FILES = {"voice_message_url": VOICE_URL, "media_url": MEDIA_URL, "hypersound_url
 CANNOT_OPEN = "Could not be opened"
 
 
+STORED = []  # the actions the last message's buttons were stored with
+
+
 def telegram_message(d, store):
     """What the job sends one Telegram moderator: (text, the action buttons, the links)."""
     repo = FakeRepo(d, [moderator(can_ban=True)])
@@ -155,6 +159,7 @@ def telegram_message(d, store):
     assert finish(run(handler(repo, tg=tg, store=store).run(job())), repo)["sent"] == 1
     buttons = [b for r in sent[0]["reply_markup"]["inline_keyboard"] for b in r]
     assert len(repo.callbacks) == len([b for b in buttons if "callback_data" in b])  # no unused Approve row either
+    STORED[:] = [kw["action"] for _, kw in repo.callbacks]
     return sent[0]["text"], {b["text"] for b in buttons if "callback_data" in b}, [b["url"] for b in buttons if "url" in b]
 
 
@@ -168,6 +173,7 @@ def pending_message(d, store):
     body = next(b for b in sent if b.get("reply_markup"))
     buttons = [b for r in body["reply_markup"]["inline_keyboard"] for b in r]
     assert len(repo.callbacks) == len([b for b in buttons if "callback_data" in b])
+    STORED[:] = [kw["action"] for kw in repo.callbacks]
     return body["text"], {b["text"] for b in buttons if "callback_data" in b}, [b["url"] for b in buttons if "url" in b]
 
 
@@ -183,6 +189,7 @@ def discord_message(d, store, channel):
     dc = DiscordClient(TOKEN, httpx.MockTransport(answer))
     assert finish(run(handler(repo, dc=dc, store=store).run(job())), repo)["sent"] == 1
     buttons = [b for r in sent[0]["components"] for b in r["components"]]
+    STORED[:] = [kw["action"] for _, kw in repo.callbacks]
     text = "\n".join(f"{f['name']}: {f['value']}" for f in sent[0]["embeds"][0]["fields"])
     return text, {b["label"] for b in buttons if "custom_id" in b}, [b["url"] for b in buttons if "url" in b]
 
@@ -256,6 +263,17 @@ def test_a_pending_text_that_cannot_be_shown_whole_has_no_approve_button(route, 
     assert "<" * 500 + "..." in as_read(route, text) and "<" * 501 not in as_read(route, text)
     assert TOO_LONG in text and "Approve" in text
     assert actions == ({"🙈 Hide Msg", *OTHERS} if long["message"] else OTHERS)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("message, visible, hidden", [
+    (MESSAGE, False, True), (MESSAGE, True, False), (None, False, False), ("x" * 501, False, True),
+], ids=["hidden", "shown", "none", "long"])
+def test_a_message_says_hidden_exactly_when_its_approve_button_is_the_hidden_one(route, message, visible, hidden):
+    text, actions, _ = ROUTES[route](donation(message=message, message_visible=visible), media_store())
+    assert (fmt.HIDDEN in text) is hidden and "✅ Approve" in actions
+    assert ("approve_hidden" in STORED, "approve" in STORED) == (hidden, not hidden)
+    assert visible or ("script" not in text and "xxx" not in text)  # the hidden text itself is never sent
 
 
 @pytest.mark.parametrize("filler", ["<", "\U0001f600"], ids=["escaped", "emoji"])
@@ -761,6 +779,30 @@ def test_telegram_not_paid_and_unchanged():
     assert "No change" in body["text"]
 
 
+def test_telegram_hidden_approve_is_an_approve_only_while_the_text_is_hidden():
+    moderation = Moderation()
+    for stored, flag in (("approve_hidden", True), ("approve", False)):
+        run(tbot(BotRepo(row(action_type=stored), moderator()), moderation=moderation).handle(callback_update()))
+        args, kwargs = moderation.calls.pop()
+        assert args == (SID, DID, "approve") and kwargs["only_if_hidden"] is flag
+
+
+def test_telegram_hidden_approve_needs_the_approve_permission():
+    moderation = Moderation()
+    bot = tbot(BotRepo(row(action_type="approve_hidden"), moderator(can_approve=False)), moderation=moderation)
+    assert "No permission" in run(bot.handle(callback_update()))[1]["text"] and moderation.calls == []
+
+
+def test_telegram_refuses_when_the_text_was_made_visible_and_keeps_the_buttons():
+    sent = []
+    bot = tbot(BotRepo(row(action_type="approve_hidden"), moderator()), sent=sent,
+               moderation=Moderation(error=TextShown()))
+    for update_id in (1, 2):  # a second press is refused too
+        answer = run(bot.handle(callback_update(update_id=update_id)))[1]["text"]
+        assert "message has changed" in answer and "/pending" in answer
+    assert sent == []  # the clicked message is not edited: nothing was decided
+
+
 def test_telegram_duplicate_updates_are_ignored():
     moderation = Moderation()
     bot = tbot(BotRepo(row(), moderator()), moderation=moderation)
@@ -893,6 +935,82 @@ def test_discord_button_for_a_creator_outside_the_allowlist_never_moderates():
                creators=frozenset({"authtest-p11-bots"}))
     status, body = call(bot, private, interaction(iid="3003"))
     assert status == 200 and body["type"] == 4 and body["data"]["flags"] == 64 and moderation.calls == []
+
+
+def test_discord_hidden_approve():
+    private, public = keypair()
+    stored = row(recipient_id="777777777777777777", moderator_id=None, action_type="approve_hidden")
+    moderation = Moderation()
+    call(dbot(BotRepo(stored, moderator()), public, moderation), private, interaction(iid="4001"))
+    (args, kwargs), = moderation.calls
+    assert args == (SID, DID, "approve") and kwargs["only_if_hidden"] is True
+    denied = Moderation()
+    bot = dbot(BotRepo(stored, moderator(can_approve=False)), public, denied)
+    _, body = call(bot, private, interaction(iid="4002"))
+    assert "permission" in body["data"]["content"] and denied.calls == []
+    bot = dbot(BotRepo(stored, moderator()), public, Moderation(error=TextShown()))
+    for iid in ("4003", "4004"):
+        _, body = call(bot, private, interaction(iid=iid))
+        assert body["type"] == 4 and body["data"]["flags"] == 64  # only the presser sees it; the post stays
+        assert "message has changed" in body["data"]["content"] and "dashboard" in body["data"]["content"]
+
+
+class ScriptedDb:
+    """The connection DashboardRepository.moderate uses: one donation; records every statement and the outcome."""
+
+    def __init__(self, **kw):
+        self.donation = dict(id=DID, donor_name="Asha", amount_inr=100, payment_status="success",
+                             moderation_status="pending", message_visible=True, realtime_emit=True) | kw
+        self.sql, self.rolled_back = [], None
+
+    def __call__(self):
+        return self
+
+    def transaction(self):
+        return self
+
+    def cursor(self, **kw):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, kind, exc, tb):
+        self.rolled_back = kind is not None
+
+    async def execute(self, sql, params=None):
+        self.sql.append((" ".join(sql.split()), params))
+
+    async def fetchone(self):
+        return self.donation
+
+
+def approve(db, **kw):
+    return run(DashboardRepository(db).moderate(SID, DID, "approve", actor_user_id=None, actor_label="Mod", notes=None,
+                                                bot=BotActor("telegram", str(uuid.uuid4()), "111111111"), **kw))
+
+
+def test_the_core_refuses_a_hidden_approve_once_the_text_is_visible_and_writes_nothing():
+    db = ScriptedDb(message_visible=True)
+    for _ in range(2):
+        with pytest.raises(TextShown):
+            approve(db, only_if_hidden=True)
+        assert db.rolled_back
+    assert len(db.sql) == 2 and all(s.startswith("SELECT") and s.endswith("FOR UPDATE") for s, _ in db.sql)
+
+
+@pytest.mark.parametrize("visible, only_if_hidden", [(False, True), (True, False), (False, False)])
+def test_the_core_approves_otherwise_and_audits_approve(visible, only_if_hidden):
+    db = ScriptedDb(message_visible=visible)
+    step = approve(db, only_if_hidden=only_if_hidden)[1]
+    assert step == Step("applied", "approved", visible, approve=True, totals_delta=1)
+    audit, = [params for sql, params in db.sql if sql.startswith("INSERT INTO public.moderation_actions")]
+    assert "approve" in audit and "approve_hidden" not in audit
+
+
+def test_a_hidden_approve_on_a_donation_someone_else_approved_is_unchanged():
+    db = ScriptedDb(message_visible=True, moderation_status="approved")
+    assert approve(db, only_if_hidden=True)[1].result == "unchanged"
 
 
 def test_discord_unchanged_is_reported_honestly():
