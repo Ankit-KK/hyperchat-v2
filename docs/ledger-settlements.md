@@ -38,8 +38,8 @@ hold counts as no hold, and the confirmation below is not asked. Its INR is fina
 figure reads its class.
 
 **Who may read** (0122, owner 2026-12-23). The import preview, like the administrators' ledger summary, entry list and fee
-read (0129), asks `admin_session_present(actor)`: this active administrator has a session that is live at that moment. The reads are STABLE and
-the check is VOLATILE on purpose, so a statement or a cursor that began earlier is not answered from before the session
+read (0129) and the settlement lines read (0130), asks `admin_session_present(actor)`: this active administrator has a
+session that is live at that moment. The reads are STABLE and the check is VOLATILE on purpose, so a statement or a cursor that began earlier is not answered from before the session
 ended. The function is for reads only and holds nothing; a write needs the check that a later migration (0135) adds. No runtime role
 may run it. This change does not claim complete protection against concurrent changes; the documented limits are in the
 internal design record.
@@ -126,6 +126,11 @@ report as the request body (at most 10 MB and 50,000 rows). Admin session, CSRF 
   strings), **required even while enforcement is draft**. The actor is the grant's user and must be an active admin. The file
   is accepted **whole or not at all**: any bad row, unknown type or category, missing column, duplicate line, two UTRs for one
   settlement, or a line whose immutable facts disagree with the stored line refuses it, writes nothing and spends no grant.
+  Directly before the first write the database locks the administrator's row and the row of the session the grant was
+  given in, and checks both again (active administrator; session not revoked, not expired by the clock). Another live
+  session of the same administrator does not count. If not: `not_authorized`, nothing stored (0130). A sign-out at the
+  same time either comes first, and the import is refused, or waits until it is stored. This change does not claim
+  complete protection against concurrent changes; the documented limits are in the internal design record.
   The same SHA-256 answers `already_imported` without spending a grant. An identical overlap with an earlier file adds no
   second line; a changed settled/available state is **appended**, never a conflict.
 - Errors name a row number and a column, never a cell value (the reports can hold donor-identifying fields).
@@ -247,3 +252,51 @@ database function asks for a live session of that administrator itself.
 
 `changes_active` refuses nothing by itself: `ledger_creator_rate_set` keeps its own passkey rule (0102). Only a later
 migration that records L-FEE-2 can make it `true`.
+
+## Fee and tax evidence, the settlement lines read, discrepancy currencies (0130)
+
+Read only, and it changes no figure: nothing in the ledger, the matcher, FX or reconciliation reads a line's fee or tax.
+
+**Whether the provider reported each value.** Every line now records `fee_reported` and `tax_reported`:
+
+| Stored | Meaning | The read returns |
+|---|---|---|
+| `true` | the provider gave a value, **0 included** | `status: reported`, `minor` = the value |
+| `false` | the cell was blank or the column absent (stored as 0, a CHECK says so) | `status: not_reported_by_provider`, `minor: null` |
+| `NULL` | stored before 0130, when a blank was also stored as 0 | `status: unverified_historical`, `minor: null`, the stored value apart as `unverified_stored_minor` |
+
+- Stripe's report has no tax column, so a Stripe line's tax is always `not_reported_by_provider`, old or new. It is never
+  assumed to be 0.
+- Nothing is backfilled and no stored line changes.
+- Lines are immutable, so **the first write stands**. A later report that omits a reported value does not erase it: an equal
+  amount is a no-op, and a different one is a refused `line_conflict`, as before.
+- The reverse also holds: a value first stored as not reported stays not reported, even when a later report gives it.
+- `ledger_settlement_row_ok` refuses a row whose flags are missing or not JSON booleans, and a row that says a value was not
+  reported but carries a non-zero one.
+
+**The read**: `GET /api/v1/admin/ledger/settlements/{provider}/{settlement_ref}/lines?limit=&offset=`, for a signed-in
+active admin only (`ledger_admin_settlement_lines`, 0093's style, `no-store`; the function asks for a live session itself, see "Who may read").
+
+- `lines` are returned by line, paged (at most 200).
+- `totals_by_currency` covers the whole settlement. A fee or tax total is given only when every line's value is
+  `reported`; otherwise it is `null`, with the count of lines in each status.
+- `provider_hold` comes from the newest state that reported a hold; a later state that omits it does not erase it.
+  - `status` is `on_hold`, `not_on_hold` or `not_reported_by_provider`.
+  - `reason` is always `null`, with `reason_status: not_reported_by_provider`: neither provider gives a reason.
+- `hyperchat_hold` covers the matched donation. It uses `payout_blocks_in_force(creator, now())`, the payout build's own
+  predicate (this donation's blocks and the creator-wide ones), and `agency_commission_block_reason`.
+  - With no matched donation: `status: no_linked_donation`, `reasons: null`.
+- `payout_gate` is `payment_payout_gate()` for the provider.
+- Every hold is labelled with its `source`. Nothing is released or changed.
+
+**Discrepancy currencies.** `reported_currency` and `computed_currency` are written when the row is made:
+
+| Code | Amounts | Currency |
+|---|---|---|
+| `total_mismatch` | both in the settlement's currency | that currency |
+| `unmatched`, `unexplained` | INR paise | `INR` |
+| `line_conflict` | a **count** of lines | never (a CHECK) |
+| any other code | none | none |
+
+`/settlements/sync` lists them with `amount_kind` (`money`, `count`, `none`) and `currency_status` (`recorded`,
+`not_applicable`, or `unknown` for a row stored before 0130).

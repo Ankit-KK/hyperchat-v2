@@ -1569,6 +1569,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/ledger/settlements/{provider}/{settlement_ref}/lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Settlement Lines
+         * @description One settlement's lines (0130), by line, with the totals per currency over all of them. Fee and tax each carry a
+         *     status: reported (0 included), not_reported_by_provider (amount null; Stripe's tax always) or unverified_historical
+         *     (stored before 0130: amount null, the stored value apart as unverified_stored_minor). A total is given only when
+         *     every line's value is reported. Each line's provider hold and
+         *     HyperChat hold are labelled by source; neither provider gives a hold reason. Read only: nothing is released.
+         */
+        get: operations["settlement_lines_api_v1_admin_ledger_settlements__provider___settlement_ref__lines_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/onboarding": {
         parameters: {
             query?: never;
@@ -9026,6 +9050,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    settlement_lines_api_v1_admin_ledger_settlements__provider___settlement_ref__lines_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                provider: "razorpay" | "stripe";
+                settlement_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

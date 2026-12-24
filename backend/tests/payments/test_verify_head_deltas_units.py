@@ -2719,3 +2719,31 @@ def test_the_fee_read_head_adds_one_reader_and_changes_nothing_else():
     assert set(snap["definers"]) - set(before["definers"]) == {reader}
     assert all(snap[k] == before[k] for k in ("triggers", "runtime_rights", "roles"))
     assert found(at(FEE_READ_HEAD), FEE_READ_HEAD) == []
+
+
+EVIDENCE_HEAD = "0130"  # settlement fee and tax evidence, settlement lines read, discrepancy currencies
+FIXTURE_EVIDENCE = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{EVIDENCE_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_evidence_head_re_pins_four_settlement_functions_and_adds_one_reader():
+    """Head 0130: row_ok, import, sync_apply and discrepancies_list get new bodies (same signatures, definers and ACLs)
+    and ledger_admin_settlement_lines joins as a hyperchat_app-only definer; nothing else changes."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(EVIDENCE_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(EVIDENCE_HEAD))
+    assert list(FIXTURE_EVIDENCE["heads"]) == [EVIDENCE_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_EVIDENCE["heads"][EVIDENCE_HEAD]
+    assert snap == FIXTURE_EVIDENCE["snapshots"][FIXTURE_EVIDENCE["heads"][EVIDENCE_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, EVIDENCE_HEAD) == FIXTURE_EVIDENCE["behaviours"][
+        FIXTURE_EVIDENCE["behaviour_heads"][EVIDENCE_HEAD]]
+    reader = "ledger_admin_settlement_lines"
+    changed = {"ledger_settlement_row_ok", "ledger_settlement_import", "ledger_settlement_sync_apply",
+               "ledger_settlement_discrepancies_list"}
+    for k in ("functions", "pins", "fn_acls"):
+        assert set(snap[k]) - set(before[k]) == {reader}, k
+        assert {n for n in before[k] if snap[k][n] != before[k][n]} == (changed if k == "pins" else set()), k
+    assert snap["fn_acls"][reader] == ["hyperchat_app"]
+    assert set(snap["definers"]) - set(before["definers"]) == {reader}
+    assert all(snap[k] == before[k] for k in ("triggers", "runtime_rights", "roles"))
+    assert found(at(EVIDENCE_HEAD), EVIDENCE_HEAD) == []
