@@ -16,7 +16,8 @@ attempt; an attempt is a donations row. The database allows at most one open and
   any attempt paid                          409 already_paid
 
 The checks of PaymentService.recheck run before an open Razorpay order is handed back, before an open Stripe page is
-closed, and again before a new order.
+closed, and again before a new order. PaymentService.ready (account and launch switch) runs before that page is closed
+and again before the order. A provider that refuses or does not answer when the order is made cannot be known before.
 
 What is relied on, and its status: Stripe documents that an expired Checkout Session can no longer be completed
 (https://docs.stripe.com/api/checkout/sessions/expire) and that a canceled PaymentIntent cannot be confirmed. That an
@@ -242,6 +243,7 @@ async def new_attempt(service, order_id: str, token: str | None, gateway: str, c
                 "amount_subunits": rules.subunits(current["amount"]), "currency": current["currency"],
                 "reused": True}  # OD-S01-1: the same order; the donor's status token is unchanged
     if current is not None:
-        await service.next_fields(src, gateway, client_ip)  # a refusal must leave the donor's page open
+        creator, _ = await service.next_fields(src, gateway, client_ip)  # a refusal must leave the donor's page open
+        await service.ready(creator, gateway)
         await close_stripe_attempt(service, current)
     return await service.next_attempt(src, gateway, client_ip)

@@ -24,7 +24,7 @@ from app.core.logging import JsonFormatter
 from app.payments.accounts import AccountHealth, PaymentAccounts
 from app.payments.attempts import ATTEMPT_FIELDS
 from app.payments.razorpay import signature_matches
-from app.payments.service import NOT_CONTINUED, PaymentService
+from app.payments.service import NOT_CONTINUED, ON_HOLD, UNAVAILABLE, PaymentService
 from app.payments.stripe import Session, SessionState, StaticCountry
 from app.public.exchange_rates import BUILT_IN, Rates
 from app.public.service import PublicService
@@ -1807,13 +1807,48 @@ def test_a_stripe_method_that_is_not_offered_any_more_leaves_the_open_page_open(
     assert later.ask("stripe").status_code == 400 and later.pages.closed == []
 
 
+def _launch(client, *closed: str) -> None:
+    async def gate(gateway):
+        return gateway not in closed, []
+    client.app.state.payments.launch_gate = gate
+
+
+@pytest.mark.parametrize("change, gateway, status, error", [
+    (lambda c, w: w.repo.settings["id-a"].update(razorpay_account=None), "razorpay", 503, ON_HOLD),
+    (lambda c, w: setattr(w.razorpay, "probe_result", "invalid_key"), "razorpay", 503, ON_HOLD),
+    (lambda c, w: setattr(w.razorpay, "probe_result", "network_error"), "razorpay", 502, UNAVAILABLE),
+    (lambda c, w: w.repo.settings["id-a"].update(order_prefix=None), "stripe", 503, ON_HOLD),
+    (lambda c, w: _launch(c, "razorpay"), "razorpay", 503, ON_HOLD),
+    (lambda c, w: _launch(c, "stripe"), "stripe", 503, ON_HOLD),
+], ids=["account_missing", "account_on_hold", "account_unknown", "no_order_prefix", "switch_closed_razorpay",
+        "switch_closed_stripe"])
+def test_an_account_or_launch_switch_that_refuses_leaves_the_open_stripe_page_open(client, world, change, gateway,
+                                                                                  status, error):
+    later = Later(client, world, "stripe")
+    change(client, world)
+    r = later.ask(gateway)
+    assert (r.status_code, r.json()) == (status, {"error": error})
+    assert later.pages.closed == [] and later.attempts.final == set()
+    assert later.pages.state[world.repo.donations[0]["provider_order_id"]].status == "open"
+    assert len(later.pages.state) == len(world.repo.donations) == 1 and world.razorpay.count("create_order") == 0
+
+
+@pytest.mark.parametrize("gateway", ["razorpay", "stripe"])
+def test_a_launch_switch_closed_while_the_stripe_page_is_closed_gets_no_new_order(client, world, gateway):
+    later = Later(client, world, "stripe")
+    later.attempts.while_closing = lambda world: _launch(client, gateway)
+    r = later.ask(gateway)
+    assert (r.status_code, r.json()) == (503, {"error": ON_HOLD}) and len(later.pages.closed) == 1
+    assert len(later.pages.state) == len(world.repo.donations) == 1 and world.razorpay.count("create_order") == 0
+
+
 def test_sounds_switched_off_while_the_stripe_page_is_closed_get_no_new_order(client, world):
     later = Later(client, world, "stripe", **RETRY_KINDS["hypersound"])
-    made = later.made()
     later.attempts.while_closing = _creator(hypersound_enabled=False)
     r = later.ask()
     assert (r.status_code, r.json()) == (403, {"error": NOT_CONTINUED})
-    assert len(later.pages.closed) == 1 and later.made() == made
+    assert len(later.pages.closed) == 1 and world.razorpay.count("create_order") == 0
+    assert len(later.pages.state) == len(world.repo.donations) == 1
 
 
 @pytest.mark.parametrize("gateway", ["razorpay", "stripe"])

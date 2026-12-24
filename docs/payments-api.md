@@ -159,11 +159,16 @@ intent's advisory lock) and refuses a Stripe attempt for an India-routed or unkn
 
   They run before an open Razorpay order is handed back (with that order's stored INR amount), before an open Stripe
   page is closed, and again before a new order (with today's rate). Before a Stripe page is closed and before a new
-  order, the gateway, the rate, the amount and the creator's minimum are checked as well. If a check fails, no order
-  and no donation row is created; a Stripe page that is still open stays open. When only a new donation helps, the text is
+  order, the gateway, the rate, the amount, the creator's minimum, the creator's payment account (missing, refused or on
+  hold) and the launch readiness are checked as well. If a check fails, no order and no donation row is created; a
+  Stripe page that is still open stays open. When only a new donation helps, the text is
   `This donation can't be continued as it is. If you haven't paid yet, please start a new donation.`; when trying
-  again later can help, it is the checkout's own. They do not act on a payment window that is already open. An AI
-  sound keeps the length stored at the first attempt. The list of sounds is cached for a short time, as at checkout.
+  again later can help, it is the checkout's own.
+
+  Whether the payment provider refuses the new order, or does not answer, is known only when the order is made: the
+  earlier page is closed by then, and the donor can ask for another attempt. The checks do not act on a payment window
+  that is already open. An AI sound keeps the length stored at the first attempt. The list of sounds is cached for a
+  short time, as at checkout.
 - **Duplicate capture (OD-A3 a)**: a capture of an attempt whose sibling is already paid is recorded as
   `duplicate_intent_capture`, credits nothing and raises the critical `captured_without_donation` alert, so it is in
   `public.payment_refund_queue` (`queued` → `operator_confirmed` → `refunded` / `refund_partial` only from signed

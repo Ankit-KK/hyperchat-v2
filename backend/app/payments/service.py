@@ -237,16 +237,9 @@ class PaymentService:
         """The provider order and the pending donation: a checkout's first attempt (routing: a new intent) or a later
         attempt of an intent (intent_id and the donor's existing token hash; migration 0076)."""
         amount, currency = fields["amount"], fields["currency"]
-        settings = await self.repo.payment_settings(creator["id"])
         stripe = gateway == "stripe"
-        account = None if stripe else await self._checkout_account(creator, settings)
-        if not settings["order_prefix"]:  # never expected since migration 0049; the payout system could not match it
-            security_event("payment_on_hold", reason="order_prefix_missing", streamer_slug=creator["streamer_slug"])
-            raise ApiError(503, ON_HOLD, "payments_on_hold")
-        if self.launch_gate is not None and not (await self.launch_gate(gateway))[0]:  # 0054 / SEC-06 / W8
-            security_event("payment_on_hold", reason="checkout_not_ready", streamer_slug=creator["streamer_slug"])
-            raise ApiError(503, ON_HOLD, "checkout_not_ready")
-        order_id = rules.new_order_id(settings["order_prefix"], self._now_ms())
+        order_prefix, account = await self.ready(creator, gateway)
+        order_id = rules.new_order_id(order_prefix, self._now_ms())
         row = {"streamer_id": creator["id"], "order_id": order_id, **fields, "routing": routing, "intent_id": intent_id}
         if stripe:
             return await self._stripe_checkout(creator, order_id, amount, currency, row, token_hash)
@@ -267,6 +260,20 @@ class PaymentService:
             **row, "provider_order_id": order.id, "payment_account": account.name}, token_hash)
         return _with_token({"order_id": order_id, "razorpay_order_id": order.id, "razorpay_key_id": account.key_id,
                             "amount": float(amount), "amount_subunits": order.amount, "currency": currency}, token)
+
+    async def ready(self, creator: dict, gateway: str) -> tuple[str, RazorpayAccount | None]:
+        """The creator's order prefix and Razorpay account (None for Stripe), or the refusal: the account, the prefix
+        and the launch switch. new_attempt asks it before it closes an open Stripe page, _start_attempt before every
+        order."""
+        settings = await self.repo.payment_settings(creator["id"])
+        account = None if gateway == "stripe" else await self._checkout_account(creator, settings)
+        if not settings["order_prefix"]:  # never expected since migration 0049; the payout system could not match it
+            security_event("payment_on_hold", reason="order_prefix_missing", streamer_slug=creator["streamer_slug"])
+            raise ApiError(503, ON_HOLD, "payments_on_hold")
+        if self.launch_gate is not None and not (await self.launch_gate(gateway))[0]:  # 0054 / SEC-06 / W8
+            security_event("payment_on_hold", reason="checkout_not_ready", streamer_slug=creator["streamer_slug"])
+            raise ApiError(503, ON_HOLD, "checkout_not_ready")
+        return settings["order_prefix"], account
 
     @staticmethod
     def _attached(attachment: dict) -> dict:
