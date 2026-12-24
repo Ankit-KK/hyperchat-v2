@@ -218,8 +218,15 @@ def test_a_hundredfold_amount_is_refused_reported_and_never_recorded():
     for _ in range(2):
         _unsettled(sid, did, before, "refused_rate_limit")
     assert _alerts(did) == ["refused_rate_limit"]
-    _synced([_row(ref, pid, INR * 100)], status="failed", receipt=False)  # it never arrived; the real one does
-    _synced([_row(_ref("setl_TEST"), pid)])
+    _synced([_row(ref, pid, INR * 100)], status="failed", receipt=False)  # failed, and the bank credited it
+    _synced([_row(_ref("setl_TEST"), pid)])  # another one, with its own receipt: the first receipt is unexplained
+    assert _blocks(sid) == [("creator", did, "fx_unreconciled", "settlement evidence unresolved")]
+    assert _alerts(did) == ["refused_rate_limit", *["refused_unresolved_evidence"] * 2]  # the settlement, then its receipt
+    _unsettled(sid, did, before, "refused_unresolved_evidence")
+    with fixture_db() as conn:
+        own, = conn.execute("SELECT id FROM public.ledger_settlement_receipts WHERE settlement_ref = %s", (ref,)).fetchone()
+    _receipt_call(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=INR * 100 - 2360, supersedes=own)
+    assert _blocks(sid) == []
     assert _final(did) == "final" and _payable(sid)[0] == _shares(INR)["creator"]
 
 
