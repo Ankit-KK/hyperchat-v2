@@ -4,6 +4,10 @@ name: Migration order
 # from main, not from the pull request. That event is safe only as long as nothing of the pull request is checked out or
 # run here: its commit is fetched into git's object store and read as text. Keep it so: no install, no secret, no other
 # permission, no checkout with a ref.
+#
+# It is a help against mistakes, not enforcement, and nothing may make it a required check before a real run of it was
+# seen on a pull request. GitHub's documented default does not run pull_request_target in public repositories, and which
+# of two results of one name GitHub counts, on the head and on the test merge commit, is to be seen in that trial.
 on:
   pull_request_target:
     branches: [main]
