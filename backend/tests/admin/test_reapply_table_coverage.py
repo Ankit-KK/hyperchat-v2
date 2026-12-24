@@ -49,6 +49,9 @@ REMOVES = {
 GRANTS_OR_NEUTRAL = {
     # 0113: after a restore a lost release means the commission is held again (the safe side): repeat it
     ("POST", "/api/v1/admin/agencies/{agency_id}/held-commission/release"): "lifts a hold (no money moves)",
+    # 9021: reports are information only; a restore loses versions made after it (ask again, the owner corrects again)
+    ("POST", "/api/v1/admin/reports"): "stores a report of past figures",
+    ("POST", "/api/v1/admin/reports/{report_id}/correct"): "stores a corrected version; removes no authority",
     # 0099: records a read-only sync request; a restore loses only the request (the unit syncs again on schedule)
     ("POST", "/api/v1/admin/ledger/settlements/sync"): "requests a read-only settlement sync",
     ("POST", "/api/v1/admin/creators"): "creates a creator",

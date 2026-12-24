@@ -2109,6 +2109,25 @@ def test_the_fee_hardening_head_re_pins_the_rate_definer_and_adds_one_reader_onl
     assert found(at(FEE_HEAD), FEE_HEAD) == []
 
 
+REPORTS_HEAD = "9021"  # monthly reports and agency statements (Q-13)
+FIXTURE_REPORTS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{REPORTS_HEAD}.json"))
+                             .read_text(encoding="utf-8"))
+
+
+def test_the_monthly_reports_head_moves_no_payment_expectation():
+    """Head 9021 (reports, information only): none of its objects is a PAY-15 payment object; its expectations are the
+    preceding head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(REPORTS_HEAD))
+    assert list(FIXTURE_REPORTS["heads"]) == [REPORTS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_REPORTS["heads"][REPORTS_HEAD]
+    assert snap == FIXTURE_REPORTS["snapshots"][FIXTURE_REPORTS["heads"][REPORTS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, REPORTS_HEAD) == FIXTURE_REPORTS["behaviours"][
+        FIXTURE_REPORTS["behaviour_heads"][REPORTS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(REPORTS_HEAD) - 1]))
+    assert found(at(REPORTS_HEAD), REPORTS_HEAD) == []
+
+
 COUNTRIES_HEAD = "0103"  # Partner Program international agency support
 FIXTURE_COUNTRIES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{COUNTRIES_HEAD}.json")).read_text(
     encoding="utf-8"))

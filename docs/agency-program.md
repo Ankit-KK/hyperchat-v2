@@ -110,6 +110,8 @@ append-only and keeps the administrator, the approval and the reason.
 - An agency is **not classified** until an administrator marks it: no default, no backfill.
 - The public figures (`/api/v1/metrics/*`) leave out the creators of every agency not marked `real`. A refused
   partnership excludes nobody; an ended one still does.
+- The platform financial report (migration 9021) prints real, test and unclassified figures apart: see "Platform report"
+  below. The agency's own statement never shows or uses the mark.
 - Nothing else reads it: affiliations, commission, accruals, invoices, holds and payouts are the same for all. Only
   administrators see it, never the agency or its creators.
 
@@ -123,10 +125,24 @@ newest row is the value. `GET /api/v1/admin/creators` shows it and filters by it
 - A creator is **not classified** until an administrator marks it, an automatically activated one too.
 - The public figures count a creator only when it is marked `real` **and** every agency it belongs to is marked `real`.
   Neither mark sets the other. They use today's marks for all donations, also the old ones.
+- The platform financial report (migration 9021) reads it too: see "Platform report" below.
 - Nothing else reads it: checkout, fees, the ledger, commission, KYC, activation and payouts are the same for all. Only
   administrators see it, never the creator, its linked accounts, its agency or the public.
 - The mark follows the creator page: it stays when the owner changes.
 - With no creator marked, all five public figures are 0. Not to be used before gate P-8 is passed.
+
+### Platform report: real, test and unclassified apart (migration 9021)
+
+- Every figure is printed for `all_accounts` and once each for `real_accounts`, `test_accounts` and
+  `unclassified_accounts`. No mark means unclassified, never real. The categories must add up to `all_accounts`, or no report is stored and
+  `report_not_reconciled` is written.
+- Donations, provisional rates and exported payouts follow the creator's mark; agency payments follow the agency's. A
+  commission belongs to both: where the marks differ it stands in `creator_and_agency_marks_differ` and nowhere else.
+- The marks are those stored when the version is made, for old donations too. A stored version never changes. If a mark
+  was changed since, the next monthly report (its opening) or a corrected version (its closing) prints the amount before
+  and now under `changed_since_an_earlier_report`. A custom range has no earlier report to compare with.
+- The public figures are stricter: they also leave out a real creator of an agency that
+  is not marked real; here that creator's donations are real money and only the commission is shown apart.
 
 ### Suspension, reinstatement and holds (migration 0080; OD-P4, OD-P5)
 

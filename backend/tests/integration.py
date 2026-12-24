@@ -453,6 +453,10 @@ def cleanup_synthetic_agencies(owner) -> None:
         owner.execute("DELETE FROM public.agency_profile_events WHERE agency_id = ANY(%s)", (agencies,))
         owner.execute("ALTER TABLE public.agency_profile_events ENABLE TRIGGER agency_profile_events_append_only")
         owner.execute("DELETE FROM public.agency_profiles WHERE agency_id = ANY(%s)", (agencies,))
+    if owner.execute("SELECT to_regclass('public.report_versions')").fetchone()[0] is not None:  # 9021
+        owner.execute("ALTER TABLE public.report_versions DISABLE TRIGGER report_versions_append_only")
+        owner.execute("DELETE FROM public.report_versions WHERE agency_id = ANY(%s)", (agencies,))
+        owner.execute("ALTER TABLE public.report_versions ENABLE TRIGGER report_versions_append_only")
     if owner.execute("SELECT to_regclass('public.agency_for_cause_holds')").fetchone()[0] is not None:
         for table, where in (  # 0080: append-only for every role; releases and decisions name holds and events
                 ("agency_commission_hold_lift_items", "lift_id IN (SELECT id FROM "

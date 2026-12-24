@@ -70,6 +70,7 @@ ROUTES = {
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/approve"): "payout.batch.approve",  # 0090, shadow
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/reject"): "payout.batch.reject",
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/manifest"): "payout.manifest.export",
+    ("POST", "/api/v1/admin/reports/{report_id}/correct"): "report.correct",  # 9021
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/export"): "payout.batch.export",  # 0097, export only
     ("POST", "/api/v1/admin/agencies/{agency_id}/verification"): "agency.verification.record",  # 0104
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/activate"): "agency.affiliation.activate",  # 0104

@@ -66,6 +66,8 @@ OPEN = ("full", "restricted")  # agency_portal_access values that let an agency 
 RESTRICTED_ROUTES = frozenset({
     ("GET", "/api/v1/agency/auth/session"), ("POST", "/api/v1/agency/auth/logout"), ("GET", "/api/v1/agency/me"),
     ("GET", "/api/v1/agency/invoices"), ("POST", "/api/v1/agency/invoices/documents"),
+    # 9021 (Q-13): its statements stay readable after a closure not for cause (the database limits the periods)
+    ("GET", "/api/v1/agency/statements"), ("GET", "/api/v1/agency/statements/{report_id}"),
     ("POST", "/api/v1/agency/invoices"), ("GET", "/api/v1/agency/invoices/{invoice_id}/document"),
 })
 NOT_CONFIGURED = AuthError(503, "The agency portal is not configured", "agency_portal_not_configured")

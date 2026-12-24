@@ -1885,6 +1885,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Reports
+         * @description Stored reports, newest period first: identity and hashes (not the figures).
+         */
+        get: operations["list_reports_api_v1_admin_reports_get"];
+        put?: never;
+        /**
+         * Request Report
+         * @description A report for a range of completed Asia/Kolkata days. The same range again answers the stored version (200).
+         */
+        post: operations["request_report_api_v1_admin_reports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/reports/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Report
+         * @description One version: the stored JSON and CSV text exactly as hashed.
+         */
+        get: operations["get_report_api_v1_admin_reports__report_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/reports/{report_id}/correct": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Correct Report
+         * @description Make a corrected NEW version from the ledger as it is now (step-up report.correct on report:{id}; the recorded
+         *     owner only). The older versions stay. The same figures again create nothing.
+         */
+        post: operations["correct_report_api_v1_admin_reports__report_id__correct_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users": {
         parameters: {
             query?: never;
@@ -2377,6 +2442,47 @@ export interface paths {
          *     as a creator's profile picture is, stored privately and shown as a signed link valid ten minutes.
          */
         put: operations["put_logo_api_v1_agency_profile_logo_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/statements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Statements
+         * @description This agency's statements, newest period first.
+         */
+        get: operations["list_statements_api_v1_agency_statements_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/statements/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Statement
+         * @description One statement: the stored JSON and CSV. Another agency's, an unknown one and one outside this agency's access
+         *     answer exactly the same 404.
+         */
+        get: operations["get_statement_api_v1_agency_statements__report_id__get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -4906,36 +5012,6 @@ export interface components {
             /** Phone */
             phone?: string | null;
         };
-        /**
-         * CorrectionIn
-         * @description A NEW payment record replacing a voided one of the same invoice, with the same reference. Nothing is sent to
-         *     a bank; the voided record and its void stay as they are.
-         */
-        CorrectionIn: {
-            /** Correction Reason */
-            correction_reason: string;
-            /**
-             * Corrects Payment Id
-             * Format: uuid
-             */
-            corrects_payment_id: string;
-            /**
-             * Method
-             * @enum {string}
-             */
-            method: "bank_transfer" | "wire" | "other";
-            /** Note */
-            note?: string | null;
-            /**
-             * Paid On
-             * Format: date
-             */
-            paid_on: string;
-            /** Payout Line Ref */
-            payout_line_ref?: string | null;
-            /** Reference */
-            reference: string;
-        };
         /** CreatorAgency */
         CreatorAgency: {
             partnership: components["schemas"]["AgencyPartnership"] | null;
@@ -5711,6 +5787,26 @@ export interface components {
             /** Pending Count */
             pending_count: number;
         };
+        /** RangeIn */
+        RangeIn: {
+            /** Agency Id */
+            agency_id?: string | null;
+            /**
+             * From
+             * Format: date
+             */
+            from: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "platform" | "agency";
+            /**
+             * To
+             * Format: date
+             */
+            to: string;
+        };
         /** RefundConfirmation */
         RefundConfirmation: {
             /** Reason */
@@ -6215,6 +6311,36 @@ export interface components {
             /** Is Admin */
             is_admin: boolean;
         };
+        /**
+         * CorrectionIn
+         * @description A NEW payment record replacing a voided one of the same invoice, with the same reference. Nothing is sent to
+         *     a bank; the voided record and its void stay as they are.
+         */
+        app__routers__agency_invoices__CorrectionIn: {
+            /** Correction Reason */
+            correction_reason: string;
+            /**
+             * Corrects Payment Id
+             * Format: uuid
+             */
+            corrects_payment_id: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "bank_transfer" | "wire" | "other";
+            /** Note */
+            note?: string | null;
+            /**
+             * Paid On
+             * Format: date
+             */
+            paid_on: string;
+            /** Payout Line Ref */
+            payout_line_ref?: string | null;
+            /** Reference */
+            reference: string;
+        };
         /** DecisionIn */
         app__routers__agency_invoices__DecisionIn: {
             /**
@@ -6224,6 +6350,11 @@ export interface components {
             action: "review" | "approve" | "reject" | "invalidate";
             /** Reason */
             reason?: string | null;
+        };
+        /** CorrectionIn */
+        app__routers__reports__CorrectionIn: {
+            /** Reason */
+            reason: string;
         };
         /** TermsStatus */
         app__soundboard__models__TermsStatus: {
@@ -7353,7 +7484,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CorrectionIn"];
+                "application/json": components["schemas"]["app__routers__agency_invoices__CorrectionIn"];
             };
         };
         responses: {
@@ -9550,6 +9681,139 @@ export interface operations {
             };
         };
     };
+    list_reports_api_v1_admin_reports_get: {
+        parameters: {
+            query?: {
+                kind?: ("platform" | "agency") | null;
+                agency_id?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_report_api_v1_admin_reports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RangeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_report_api_v1_admin_reports__report_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    correct_report_api_v1_admin_reports__report_id__correct_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["app__routers__reports__CorrectionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_users_api_v1_admin_users_get: {
         parameters: {
             query?: {
@@ -10418,6 +10682,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    list_statements_api_v1_agency_statements_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_statement_api_v1_agency_statements__report_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

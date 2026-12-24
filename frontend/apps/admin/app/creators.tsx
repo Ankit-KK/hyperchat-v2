@@ -289,8 +289,8 @@ function Classify({
         Classify {chosen.length} creator(s) (at most {MOST})
       </h3>
       <p className="text-muted-foreground">
-        Only for the public statistics. Your passkey approves exactly this list and value; all are marked, or
-        none.
+        Only for the public statistics and the financial reports. Your passkey approves exactly this list and
+        value; all are marked, or none.
       </p>
       <ul className="divide-y divide-border">
         {chosen.map((c) => (

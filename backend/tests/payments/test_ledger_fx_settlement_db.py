@@ -421,3 +421,30 @@ def test_settle_and_a_concurrent_poster_reversal_serialise_on_the_ledger_lock(im
         kinds = {r[0] for r in conn.execute("SELECT entry_kind FROM public.ledger_entries WHERE donation_id = %s",
                                             (did,))}
     assert "component_reversal" in kinds
+
+
+def _report_figures() -> tuple[int, set, int]:
+    """Migration 9021: (provisional records not yet settled, statuses of the adjustment rows, provisional INR recognized)
+    over everything so far."""
+    with fixture_db() as conn:
+        lines = conn.execute("SELECT public.report_build_platform('2000-01-01', now() + interval '1 day') -> 'lines'"
+                             ).fetchone()[0]
+    unsettled = [x["note"] for x in lines if x["key"] == "records_not_yet_settled_at_period_end"]
+    prov = [x["amount_inr_paise"] for x in lines if x["key"] == "provisional_inr_recognized_in_period"]
+    return int(unsettled[0].removeprefix("records ")), {x["status"] for x in lines
+                                                        if "/fx_settlement_adjustment/" in x["key"]}, int(prov[0])
+
+
+@pytest.mark.parametrize("gross", [PROVISIONAL, 891500])
+def test_a_report_counts_a_settlement_by_its_record_and_calls_the_difference_final(importer, gross):  # noqa: F811
+    sid = _creator()
+    base, _, base_inr = _report_figures()
+    did, pid = _rzp_usd(sid)
+    before, _, before_inr = _report_figures()
+    assert (before, before_inr) == (base + 1, base_inr + PROVISIONAL)  # a Razorpay donation is provisional too (0098)
+    _settled_line(importer, pid, gross)
+    _settle(did)
+    after, statuses, _ = _report_figures()
+    assert after == before - 1  # a zero difference writes no ledger entry and is settled all the same
+    if gross != PROVISIONAL:
+        assert statuses == {"final_settlement_adjustment"}

@@ -87,12 +87,12 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Close ${who} for good (cause: ${s("cause")}). It can never reopen; every partnership it has with a creator ends; its open invitations are withdrawn; everyone signed in to its portal is signed out and cannot sign in again. No money moves: invoices already submitted stay reviewable and nothing it has earned is cancelled.`;
     case "agency.classify":
       return p.classification === "real"
-        ? `Mark ${who} as a real agency: the public statistics count it and its creators. Nothing else changes: not its partnerships, commission, invoices or holds.`
-        : `Mark ${who} as a test agency: the public statistics leave it and its creators out. Nothing else changes: not its partnerships, commission, invoices or holds.`;
+        ? `Mark ${who} as a real agency: the public statistics count it and its creators, and financial reports made from now on show its money as real. Nothing else changes: not its partnerships, commission, invoices or holds.`
+        : `Mark ${who} as a test agency: the public statistics leave it and its creators out, and financial reports made from now on show its money apart, as test. Nothing else changes: not its partnerships, commission, invoices or holds.`;
     case "creator.classify":
       return p.classification === "real"
-        ? `Mark ${s("creators")} creator(s) as real: ${who}. The public statistics count a real creator unless it belongs to an agency that is not marked real. Nothing else changes: not its page, donations, fees, commission or payouts.`
-        : `Mark ${s("creators")} creator(s) as a test: ${who}. The public statistics leave them and all their donations out. Nothing else changes: not their pages, donations, fees, commission or payouts.`;
+        ? `Mark ${s("creators")} creator(s) as real: ${who}. The public statistics count a real creator unless it belongs to an agency that is not marked real, and financial reports made from now on show their money as real. Nothing else changes: not its page, donations, fees, commission or payouts.`
+        : `Mark ${s("creators")} creator(s) as a test: ${who}. The public statistics leave them and all their donations out, and financial reports made from now on show their money apart, as test. Nothing else changes: not their pages, donations, fees, commission or payouts.`;
     case "agency.commission.release":
       return `Release ${s("count")} held commission${p.count === 1 ? "" : "s"} of ${who}, ${major(Number(p.net_minor), s("currency"))} in total. This only lifts the hold: the agency can then count the amount toward an invoice. Nothing is paid, and a release cannot be taken back here. Reason: ${s("reason")}`;
     case "agency.affiliation.clear":

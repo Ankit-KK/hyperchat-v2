@@ -98,6 +98,8 @@ ACTIONS = {
     "agency.classify": "action",
     # migration 0110: an admin marks a list of creators real or test (public statistics only; no money moves)
     "creator.classify": "action",
+    # migration 9021 (Q-13): the owner corrects a financial report (a new version; nothing is rewritten)
+    "report.correct": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")

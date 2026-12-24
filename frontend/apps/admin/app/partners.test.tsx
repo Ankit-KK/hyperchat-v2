@@ -229,7 +229,9 @@ describe("partners and agencies", () => {
       fireEvent.click(mark);
     });
     expect(
-      confirmPanel().getByText(/public statistics leave it and its creators out. Nothing else changes/),
+      confirmPanel().getByText(
+        /leave it and its creators out, and financial reports .* as test. Nothing else changes/,
+      ),
     ).toBeTruthy();
     expect(stepUps[0]!.expect).toEqual({ action: "agency.classify", target: "agency:g1" });
     expect(names()).not.toContain("classify");

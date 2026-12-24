@@ -99,7 +99,11 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          "settlement_sync_failed", "settlement_sync_stale", "settlement_discrepancy",
          # migration 0113, written only by agency_commission_release as the owner, in the release's own transaction
          # (source admin; agency id, release id and count): one row per release, outside the hourly limit
-         "agency_commission_released")
+         "agency_commission_released",
+         # migration 9021 (Q-13), written only by the report definers as the owner (source reports; the period
+         # and ids only): a report that does not reconcile with the ledger, or whose opening differs from the
+         # previous month's stored closing; nothing was stored
+         "report_not_reconciled", "report_opening_mismatch")
 DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_monitor_failed", "payment_recovered",
                  "payment_recovery_refused", "alert_rearmed", "alert_acknowledged", "exchange_rates_recorded_move",
                  "exchange_rates_refused", "exchange_rates_not_current", "exchange_rates_fetch_failing", "exchange_rates_owner_override",
@@ -110,7 +114,8 @@ DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_
                  "payment_payout_gate_closed", "payment_reconciliation_mismatch", "payment_early_fraud_warning",
                  "stripe_reconciliation_unmatched", "stripe_expiry_unsignaled", "fx_settlement_conflict",
                  "settlement_sync_failed", "settlement_sync_stale", "settlement_discrepancy",
-                 "agency_commission_released")
+                 "agency_commission_released",
+                 "report_not_reconciled", "report_opening_mismatch")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
 RESOLVE_REASONS = ("refunded", "not_charged", "duplicate")
 # record()'s kinds; the capture kinds have their own methods (one per payment id, a resolution only of an open one)

@@ -2823,6 +2823,10 @@ HEAD_DELTAS = {
                              "obs_link_restore_checks which database's links were verified, and a trigger on "
                              "streamers ends every link on an owner change. No PAY-15 payment "
                              "object, role or grant on one changes"),
+    "9021": no_payment_delta("monthly reports and agency statements (Q-13): report_settings and report_versions "
+                             "(append-only; readonly SELECT only), information-only definers for hyperchat_app and "
+                             "hyperchat_ledger that read the ledger and write only report rows and two alert kinds. "
+                             "No PAY-15 payment object, role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
