@@ -258,22 +258,39 @@ def test_rule_10_a_bank_credit_for_the_settlement_that_dropped_out_keeps_the_hol
     assert _blocks(sid) == [] and _final(did) == ("already_final" if final else "final")
 
 
-def test_rule_10_a_bank_credit_with_the_reference_of_the_failed_settlement_holds_the_account():
-    """The receipt names no settlement; its bank reference is the UTR the provider gave the failed one."""
+@pytest.mark.parametrize("names", ["utr", "utr_other_case", "reference_other_case"])
+def test_rule_10_a_bank_credit_with_the_reference_of_the_failed_settlement_holds_the_account(names):
+    """Its bank reference is the UTR the provider gave the failed settlement, or it names that one; in any case."""
     sid, did, pid, ref = _donation()
     _synced([_row(ref, pid)])
     utr = _ref("UTRTEST")
-    again = [_row(_ref("setl_TEST"), pid, utr=utr)]
+    second = _ref("setl_TEST")
+    again = [_row(second, pid, utr=utr)]
     _synced(again, receipt=False)
     _synced(again, status="failed", receipt=False)
     assert _blocks(sid) == []  # reconciled so far
     alerts = _alerts(did)
-    late = _receipt_call(settlement_ref=None, reference=utr, amount=NET)
+    typed = {"utr": (None, utr), "utr_other_case": (None, utr.swapcase()),
+             "reference_other_case": (second.swapcase(), _ref("BANK"))}[names]
+    late = _receipt_call(settlement_ref=typed[0], reference=typed[1], amount=NET)
     assert _blocks(sid) == [_unresolved(did)] and _final(did) == "refused_unresolved_evidence"
     assert _alerts(did) == [*alerts, "refused_unresolved_evidence"]
     assert _receipt_call(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET,
                          supersedes=late["receipt_id"])["result"] == "recorded"
     assert _blocks(sid) == [] and _final(did) == "final"
+
+
+@pytest.mark.parametrize("case", [str, str.swapcase], ids=["same_case", "other_case"])
+def test_a_bank_credit_with_the_utr_of_a_settlement_that_ends_in_zero_stops_it(case):
+    """Also for the settlement that is left: a credit with its UTR that nobody explained is no reconciled evidence."""
+    sid, did, pid, ref = _donation()
+    utr = _ref("UTRTEST")
+    _synced([_row(ref, pid, utr=utr)])
+    assert _final(did) == "final" and _blocks(sid) == []
+    late = _receipt_call(settlement_ref=None, reference=case(utr), amount=NET)
+    _receipt_call(settlement_ref=None, amount=0, supersedes=late["receipt_id"])
+    assert _blocks(sid) == [("creator", did, "fx_unreconciled", "settlement evidence withdrawn")]
+    assert _alerts(did) == ["evidence_withdrawn"]
 
 
 def test_a_second_correction_of_a_receipt_reaches_the_settlement_it_named_first():
