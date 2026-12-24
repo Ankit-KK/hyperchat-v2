@@ -1939,3 +1939,36 @@ def test_the_voice_limit_uses_the_amount_in_inr_of_the_order_it_is_for(client, w
         assert r.json() == {"error": NOT_CONTINUED} and later.pages.closed == []
     if status == 201:
         assert world.repo.donations[-1]["amount_inr"] == Decimal("320.00")
+
+
+def _named_by_id(world, kind: str) -> tuple[dict, str]:
+    """The checkout's identifier for a sound or an uploaded file, and that object's key."""
+    if kind == "hypersound":
+        return {"sound_id": IDS.sound_id("hypersounds/Air Horn.mp3")}, "hypersounds/Air Horn.mp3"
+    upload_id, key = seed_upload(world, kind)
+    return {UPLOADS[kind][2]: upload_id}, key
+
+
+@pytest.mark.parametrize("kind", ["hypersound", "voice", "media"])
+@pytest.mark.parametrize("first", ["stripe", "razorpay"])
+def test_a_donation_made_by_identifier_gets_a_later_attempt_with_the_same_file(client, world, kind, first):
+    """The first attempt stores the file's address, never the identifier; the later one is checked and made from that."""
+    named, key = _named_by_id(world, kind)
+    later = Later(client, world, first, **named)
+    (row,) = world.repo.donations
+    column = "hypersound_url" if kind == "hypersound" else UPLOADS[kind][3]
+    assert row[column] == world.store.public_url(key) and not set(named) & set(row)
+    world.clock[0] += 30 * HOUR_MS  # an upload is too old for a new donation by now
+    saved = world.store.objects.pop(key)
+    r = later.ask()
+    assert (r.status_code, r.json()["error"]) == (400, NOT_CONTINUED), r.text
+    assert world.repo.donations == [row] and later.pages.closed == []
+    world.store.objects[key] = saved
+    r = later.ask()
+    assert r.status_code in (200, 201), r.text
+    if first == "razorpay":  # the open order itself is handed back
+        assert r.json()["order_id"] == later.first["order_id"] and world.repo.donations == [row]
+        return
+    _, second = world.repo.donations
+    assert {f: second.get(f) for f in ATTEMPT_FIELDS} == {f: row.get(f) for f in ATTEMPT_FIELDS}
+    assert second["order_id"] == r.json()["order_id"] != row["order_id"] and len(later.pages.closed) == 1
