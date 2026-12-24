@@ -85,8 +85,8 @@ def actor_label(user) -> str:
 
 
 class ModerationService:
-    def __init__(self, repo) -> None:
-        self.repo = repo
+    def __init__(self, repo, review=None) -> None:
+        self.repo, self.review = repo, review
 
     async def queue(self, access: StreamerAccess, *, status: str, limit: int, cursor: str | None) -> QueuePage:
         """Paid donations by moderation status (approved = approved + auto_approved), newest first."""
@@ -124,10 +124,11 @@ class ModerationService:
         if donation_id is None:
             raise ApiError(404, "Donation not found", "donation_not_found")
         notes = ((reason or "").strip() or None) if action == "ban_donor" else None
+        look = await self.review.look(access, donation_id) if self.review and action == "approve" else None
         try:
             outcome = await self.repo.moderate(access.streamer.id, donation_id, action,
                                                actor_user_id=access.current.user.id,
-                                               actor_label=actor_label(access.current.user), notes=notes)
+                                               actor_label=actor_label(access.current.user), notes=notes, look=look)
         except NotPaid:
             raise ApiError(409, "Donation is not paid", "donation_not_paid") from None
         if outcome is None:

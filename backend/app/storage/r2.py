@@ -13,6 +13,8 @@ Every operation is limited to the key patterns it needs, so a bug can never touc
   write (put_object)                + generated donation audio tts-audio/<creator uuid>/<donation uuid>-<tag>.mp3
                                     and the silent fallback system/silence.mp3 (Phase 8 worker)
   metadata (head_generated)         generated audio + silence: lets a retried job reuse an existing object
+  metadata (head_media)             one stored media URL of this bucket: existence, size, type and ETag, with the
+                                    READ-ONLY credential (the media check at approval)
   read (get_voice)                  donor voice messages only, size-capped (Phase 8 transcription)
   delete (delete_object)            creator soundboard keys ONLY (never hypersounds/, hypersound-thumbs/,
                                     voice-messages/, donation-media/ or anything else)
@@ -129,6 +131,7 @@ class ObjectHead:
     content_type: str
     metadata: dict[str, str] = field(default_factory=dict)  # user metadata (head_upload only)
     modified: datetime | None = None  # LastModified (head_object only)
+    etag: str = ""  # the storage's content mark (head_media only)
 
 
 @dataclass(frozen=True)
@@ -209,6 +212,8 @@ class ObjectStore(Protocol):
                     expires_in: int = PRESIGN_SECONDS) -> str: ...
 
     async def head_object(self, key: str) -> ObjectHead | None: ...
+
+    async def head_media(self, url: str) -> ObjectHead | None: ...
 
     async def head_upload(self, key: str) -> ObjectHead | None: ...
 
@@ -388,6 +393,7 @@ class R2Store:
         self._config = config
         self._client = client
         self._read_client = read_client
+        self._head_client = None
         self.signed_images: dict[str, tuple[str, float]] = {}
         self._lock = threading.Lock()
 
@@ -399,7 +405,8 @@ class R2Store:
             raise ValueError("the private invoice store has no public URL")
         return public_url_for(self._config.public_base, key)
 
-    def _new_client(self, access_key_id: SecretStr, secret_access_key: SecretStr):
+    def _new_client(self, access_key_id: SecretStr, secret_access_key: SecretStr, *, quick: bool = False):
+        """quick: one short attempt, for a person who waits (head_media); no thread hangs on when the storage is down."""
         return boto3.session.Session().client(
             "s3",
             endpoint_url=self._config.endpoint_url,
@@ -409,9 +416,9 @@ class R2Store:
             config=Config(
                 signature_version="s3v4",
                 s3={"addressing_style": "path"},
-                retries={"max_attempts": 3, "mode": "standard"},
-                connect_timeout=5,
-                read_timeout=30,
+                retries={"max_attempts": 0 if quick else 3, "mode": "standard"},
+                connect_timeout=1 if quick else 5,
+                read_timeout=2 if quick else 30,
                 # R2 does not need the newer default CRC trailers; only send checksums when required.
                 request_checksum_calculation="when_required",
                 response_checksum_validation="when_required",
@@ -491,6 +498,27 @@ class R2Store:
                 raise
             return ObjectHead(int(r.get("ContentLength", 0)), str(r.get("ContentType", "")),
                               modified=r.get("LastModified"))
+        return await self._call(head)
+
+    async def head_media(self, url: str) -> ObjectHead | None:
+        """Size, type and ETag of one stored media URL's object, with the READ-ONLY credential that also signs its link;
+        None when the storage says it does not exist (any other failure is a StorageError)."""
+        key = playable_key(url, self._config.public_base)
+        if not self.can_sign:
+            raise StorageError("r2_read_credential_missing")
+
+        def head():
+            with self._lock:
+                if self._head_client is None:
+                    self._head_client = self._new_client(self._config.read_access_key_id,
+                                                         self._config.read_secret_access_key, quick=True)
+            try:
+                r = self._head_client.head_object(Bucket=self._config.bucket, Key=key)
+            except Exception as exc:  # noqa: BLE001
+                if _not_found(exc):
+                    return None
+                raise
+            return ObjectHead(int(r.get("ContentLength", 0)), str(r.get("ContentType", "")), etag=str(r.get("ETag", "")))
         return await self._call(head)
 
     async def head_upload(self, key: str) -> ObjectHead | None:

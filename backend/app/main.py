@@ -17,6 +17,7 @@ from app.core.config import get_settings
 from app.core.errors import install_api_error_handler
 from app.core.logging import configure_logging
 from app.core.proxy import UnixSocketProxyHeaders
+from app.dashboard.media_review import MediaReview
 from app.dashboard.repository import DashboardRepository
 from app.dashboard.service import DashboardService
 from app.db.pool import Database, single_connection_factory
@@ -163,7 +164,8 @@ async def lifespan(app: FastAPI):
                 settings, AgencyAuthRepository(agency_db, touch_seconds=settings.session_touch_seconds),
                 app.state.auth.repo) if agency_db is not None else None)
             app.state.partners = PartnerRepository(conn)
-            app.state.dashboard = DashboardService(DashboardRepository(conn))
+            media_review = MediaReview(conn, store)  # migration 0144: which media link was issued to whom
+            app.state.dashboard = DashboardService(DashboardRepository(conn), review=media_review)
             app.state.legal = LegalRepository(conn)  # migration 0091: the creator gate fails closed without it
             # S2: the isolated passkey verifier, over its Unix socket only (None: the passkey endpoints answer 503).
             stepup = StepupClient(settings.stepup_socket) if settings.stepup_socket else None
@@ -215,7 +217,7 @@ async def lifespan(app: FastAPI):
                 store=store)
             app.state.playback = PlaybackService(
                 public=app.state.public, soundboard=app.state.soundboard, library=app.state.hypersounds, store=store,
-                repo=PlaybackRepository(conn), limiter=app.state.auth.repo)
+                repo=PlaybackRepository(conn), limiter=app.state.auth.repo, review=media_review)
             # Phase 11: bot webhooks only exist while bots are enabled AND the platform is configured (D13).
             bot_repo, moderation_repo = BotRepository(conn), DashboardRepository(conn)
             public_base = settings.r2_public_base if store is not None else None

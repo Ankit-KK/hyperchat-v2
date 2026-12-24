@@ -274,3 +274,40 @@ def test_head_object_reports_last_modified():
     with stub:
         head = asyncio.run(store.head_object(sound))
     assert (head.size, head.content_type, head.modified) == (5, "audio/mpeg", when)
+
+
+# ── head_media: the file behind a donation, for the media check at approval ──
+def media_head_store():
+    store = R2Store(R2Config.from_settings(Settings(**FULL, r2_read_access_key_id="TEST-ONLY-read-id",
+                                                    r2_read_secret_access_key="TEST-ONLY-read-secret")))
+    client = store._new_client(store._config.read_access_key_id, store._config.read_secret_access_key, quick=True)
+    store._new_client = lambda *args, **kwargs: client  # what the store makes on first use, with the stub on it
+    return store, client
+
+
+def test_head_media_returns_the_etag_and_tells_missing_from_forbidden():
+    store, client = media_head_store()
+    url = store.public_url(VOICE_KEY)
+    want = {"Bucket": "hyperchat-dev-media", "Key": VOICE_KEY}
+    with Stubber(client) as stub:
+        stub.add_response("head_object", {"ContentLength": 7, "ContentType": "audio/webm", "ETag": '"abc"'}, want)
+        head = asyncio.run(store.head_media(url))
+        assert (head.size, head.content_type, head.etag) == (7, "audio/webm", '"abc"')
+        stub.add_client_error("head_object", "404", http_status_code=404, expected_params=want)
+        assert asyncio.run(store.head_media(url)) is None
+        stub.add_client_error("head_object", "403", http_status_code=403, expected_params=want)
+        with pytest.raises(StorageError):
+            asyncio.run(store.head_media(url))
+    with pytest.raises(StorageError, match="not_playable"):
+        asyncio.run(store.head_media("https://evil.example/a.mp3"))
+
+
+def test_head_media_uses_the_read_only_credential_and_gives_up_quickly():
+    store, client = media_head_store()
+    assert client._request_signer._credentials.access_key == "TEST-ONLY-read-id"
+    config = client.meta.config
+    assert config.connect_timeout + config.read_timeout <= 3 and config.retries["total_max_attempts"] == 1
+    usual = R2Store(store._config)._s3().meta.config  # every other call keeps its patience
+    assert (usual.connect_timeout, usual.read_timeout, usual.retries["total_max_attempts"]) == (5, 30, 4)
+    with pytest.raises(StorageError, match="r2_read_credential_missing"):
+        asyncio.run(R2Store(R2Config.from_settings(Settings(**FULL))).head_media(store.public_url(VOICE_KEY)))

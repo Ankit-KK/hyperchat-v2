@@ -35,10 +35,10 @@ def streamer_gone() -> ApiError:
 
 
 class DashboardService:
-    def __init__(self, repo: DashboardRepository, clock: Callable[[], datetime] | None = None) -> None:
+    def __init__(self, repo: DashboardRepository, clock: Callable[[], datetime] | None = None, review=None) -> None:
         self.repo = repo
         self.clock = clock or (lambda: datetime.now(UTC))
-        self.moderation = ModerationService(repo)
+        self.moderation = ModerationService(repo, review)
 
     # ── G1 settings ────────────────────────────────────────────────────────
     async def settings(self, access: StreamerAccess) -> DashboardSettings:
