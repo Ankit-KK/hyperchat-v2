@@ -902,6 +902,11 @@ export type AgencyProfile = {
 export const agencyDetail = {
   profile: async (id: string) =>
     cast<AgencyProfile>(await adminApi.get("/api/v1/admin/agencies/{agency_id}/profile", agencyPath(id))),
+  /** The logo as a data: URL. */
+  logo: async (id: string) =>
+    cast<string>(
+      await adminApi.get("/api/v1/admin/agencies/{agency_id}/logo", { ...agencyPath(id), picture: true }),
+    ),
   suspend: async (id: string, body: { cause: string; note: string }, grant: string | null) =>
     cast<{ agency: Agency }>(
       await adminApi.post("/api/v1/admin/agencies/{agency_id}/suspend", body as never, {
@@ -1277,7 +1282,9 @@ export type LedgerKind =
   | "tds_withheld"
   | "agency_commission_accrued"
   | "component_reversal"
-  | "fx_settlement_adjustment";
+  | "fx_settlement_adjustment"
+  | "fx_final_share"
+  | "fx_refund_difference";
 export type LedgerTotal = {
   entry_kind: string;
   component: string;

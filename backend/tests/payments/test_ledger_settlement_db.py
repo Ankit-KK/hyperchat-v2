@@ -26,6 +26,7 @@ CORE = ("ledger_settlement_matches", "ledger_settlement_lines", "ledger_settleme
 DELETE_ORDER = ("ledger_settlement_reconciliations", "ledger_settlement_receipts", "ledger_settlement_matches",
                 "ledger_settlement_line_states", "ledger_settlement_lines", "ledger_settlement_states",
                 "ledger_settlements", "ledger_settlement_batches")
+SYNCED = ("ledger_settlement_discrepancies", "ledger_settlement_sync_runs")
 TABLES = DELETE_ORDER + ("ledger_settlement_policy",)
 APP_FUNCTIONS = {"public.ledger_settlement_import(text, text, text, bigint, text, text, jsonb)",
                  "public.ledger_settlement_preview(uuid, text, text, jsonb)",
@@ -37,6 +38,8 @@ OWNER_FUNCTIONS = {"public.ledger_settlement_receipt_record(text, text, text, te
                    "public.ledger_settlement_diff(text, jsonb)",
                    "public.ledger_settlement_ready(text, boolean, boolean, text)",
                    "public.ledger_settlement_classify(text, text, text, text, bigint, boolean)",
+                   "public.ledger_settlement_confirmed(bigint)",  # 0122
+                   "public.ledger_settlement_receipt_verified(bigint)",  # 0122
                    "public.ledger_settlement_rematch(bigint, bigint[])",
                    "public.ledger_settlement_reconcile(text, text)",
                    "public.ledger_settlement_status(uuid, timestamp with time zone)"}
@@ -47,11 +50,12 @@ REFUSED = psycopg.errors.InsufficientPrivilege
 def _clean():
     yield
     with fixture_db() as conn, conn.transaction():  # TEST-ONLY evidence goes after each test
-        for t in DELETE_ORDER:
+        for t in SYNCED + DELETE_ORDER:
             conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER {t}_append_only")
             conn.execute(f"DELETE FROM public.{t}")
             conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER {t}_append_only")
         conn.execute("UPDATE public.ledger_settlement_policy SET receipt_grace_days = 3")
+        conn.execute("DELETE FROM public.system_alerts WHERE source = 'settlement_sync'")  # _synced's discrepancies
 
 
 def _ref(prefix: str) -> str:
@@ -63,15 +67,33 @@ def _when(hours_ago: float = 1) -> str:
 
 
 def _line(ref: str, pid: str | None, gross: int, *, kind: str = "payment", settlement: str = "setl_TEST1",
-          currency: str = "INR", fee: int = 0, tax: int = 0, utr: str | None = "UTRTEST1", settled=True, on_hold=None,
+          currency: str = "INR", fee: int = 0, tax: int = 0, utr: str | None = "UTRTEST1", settled=True, on_hold=False,
           status: str | None = None, when: str | None = None, **extra) -> dict:
-    """A parsed row. By default the line is SETTLED an hour ago; pass settled=False/None for a pending one."""
+    """A parsed row. By default the line is SETTLED an hour ago and not on hold; pass settled=False/None for a pending one,
+    on_hold=None for a hold nobody stated (0122: not ready, except for a rupee donation through Razorpay)."""
     when = when or _when()
     return {"settlement_ref": settlement, "utr": utr, "line_ref": ref, "kind": kind, "provider_payment_id": pid,
             "currency": currency, "gross_minor": gross, "fee_minor": fee, "tax_minor": tax,
             "net_minor": gross - fee - tax, "customer_facing_minor": None, "customer_facing_currency": None,
             "exchange_rate": None, "occurred_at": when, "settled": settled, "on_hold": on_hold,
             "provider_status": status, "available_on": None, "settled_at": when if settled else None, **extra}
+
+
+def _synced(rows: list[dict], *, provider="razorpay", status: str | None = "processed", reported: int | None = None,
+            receipt=True) -> dict:
+    """One settlement as the settlement sync stores it (0099, its own run), and, unless receipt=False, the owner's bank
+    receipt of its net."""
+    ref, net = rows[0]["settlement_ref"], sum(r["net_minor"] for r in rows)
+    with fixture_db() as conn:
+        run = conn.execute("INSERT INTO public.ledger_settlement_sync_runs (run_id, provider, event, trigger, "
+                           "interval_hours, fetch_from) VALUES (gen_random_uuid(), %s, 'started', 'schedule', 1, now()) "
+                           "RETURNING run_id", (provider,)).fetchone()[0]
+        out = conn.execute("SELECT public.ledger_settlement_sync_apply(%s, %s, %s, %s, %s, %s, %s)",
+                           (run, ref, status, rows[0]["utr"], rows[0]["currency"], net if reported is None else reported,
+                            Jsonb(rows))).fetchone()[0]
+    if receipt and provider == "razorpay" and net > 0:
+        assert _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=net)["result"] == "recorded"
+    return out
 
 
 def _pay_id(did: str) -> str:
@@ -348,9 +370,15 @@ def test_stripe_fx_differences_are_evidence_but_the_donation_stays_unsettled(imp
     with fixture_db() as conn:
         assert dict(conn.execute(status_sql, (sid,)).fetchall())["fx_unsettled_without_evidence"] == 1
     # the payout settled in INR at another rate: 100.00 USD recognised as 890740 paise, settled as 889900
-    result, _ = importer([_line(inr, pid, 889900, settlement="po_TEST1", utr=None, fee=1000, settled=None,
-                                status="available")], provider="stripe", fmt="stripe-itemised-1")
-    assert result["classes"] == {"fx_difference": 1} and _matches(inr) == [("fx_difference", -840, 890740, 889900)]
+    rows = [_line(inr, pid, 889900, settlement="po_TEST1", utr=None, fee=1000, settled=None, status="available")]
+    result, _ = importer(rows, provider="stripe", fmt="stripe-itemised-1")
+    # the file alone is not evidence for a foreign donation (owner 2026-12-23): nothing is compared
+    assert result["classes"] == {"pending": 1} and _matches(inr) == [("pending", None, 890740, None)]
+    with fixture_db() as conn:
+        assert dict(conn.execute(status_sql, (sid,)).fetchall())["fx_unsettled_without_evidence"] == 1
+        assert [r[0] for r in conn.execute(unsettled, (sid,)).fetchall()] == [did]
+    assert _synced(rows, provider="stripe", status="paid")["result"] == "applied"  # Stripe itself reports the payout paid
+    assert _matches(inr)[1:] == [("fx_difference", -840, 890740, 889900)]
     with fixture_db() as conn:
         status = dict(conn.execute(status_sql, (sid,)).fetchall())
         assert status["fx_difference"] == 1 and status["fx_unsettled_without_evidence"] == 0
@@ -359,14 +387,18 @@ def test_stripe_fx_differences_are_evidence_but_the_donation_stays_unsettled(imp
         assert conn.execute("SELECT count(*) FROM public.ledger_entries WHERE entry_kind = 'fx_settlement_adjustment'"
                             ).fetchone()[0] == 0
     # a payout line in USD: the INR value is unknown (G4), so it needs evidence and never counts as settled FX
-    result, _ = importer([_line(usd, pid, 10000, currency="USD", settlement="po_TEST2", utr=None, settled=None,
-                                status="available")], provider="stripe", fmt="stripe-itemised-1")
-    assert result["classes"] == {"needs_fx_evidence": 1} and _matches(usd) == [("needs_fx_evidence", None, 890740, None)]
+    rows = [_line(usd, pid, 10000, currency="USD", settlement="po_TEST2", utr=None, settled=None, status="available")]
+    result, _ = importer(rows, provider="stripe", fmt="stripe-itemised-1")
+    assert result["classes"] == {"pending": 1}
+    assert _synced(rows, provider="stripe", status="paid")["result"] == "applied"
+    assert _matches(usd)[1:] == [("needs_fx_evidence", None, 890740, None)]
     # a Stripe balance transaction still pending is never compared, whatever its amount
     pending = _ref("txn_")
-    result, _ = importer([_line(pending, pid, 1, settlement="po_TEST3", utr=None, settled=None, status="pending")],
-                         provider="stripe", fmt="stripe-itemised-1")
+    rows = [_line(pending, pid, 1, settlement="po_TEST3", utr=None, settled=None, status="pending")]
+    result, _ = importer(rows, provider="stripe", fmt="stripe-itemised-1")
     assert result["classes"] == {"pending": 1}
+    _synced(rows, provider="stripe", status="paid")  # not even in a payout Stripe calls paid
+    assert {m[0] for m in _matches(pending)} == {"pending"}
 
 
 # ── a file is accepted whole or not at all ──────────────────────────────────────────────────────────────────────────
@@ -538,6 +570,7 @@ def test_a_receipt_is_refused_when_it_is_malformed_duplicated_or_for_another_pro
     base = {"settlement_ref": "setl_TEST1", "reference": "UTRDUP1", "amount": 100}
     assert importer.receipt(**base)["result"] == "recorded"
     assert _receipt_refusal(**base) == "duplicate_reference"  # one bank reference, one receipt
+    assert _receipt_refusal(**{**base, "reference": "utrDup1"}) == "duplicate_reference"  # 0122: whatever its case
     for bad, want in (({"stage": "partner_received"}, "bad_request"),  # Razorpay has no US partner stage
                       ({"provider": "stripe"}, "bad_request"),  # Stripe has no bank_credit stage
                       ({"currency": "inr"}, "bad_request"), ({"amount": -1}, "bad_request"),
@@ -662,6 +695,11 @@ def test_an_import_and_a_receipt_change_no_ledger_entry_payout_rule_instruction_
 # 0098 (A1): the only readers outside the family, by exact signature. They write FX settlement records only (and a
 # difference's fx entry and alert); test_ledger_fx_settlement_db pins that they touch no payout table, rule or function.
 FX_SETTLEMENT_READERS = ("ledger_fx_settle(uuid)", "ledger_fx_settle_pending(integer)")
+# 0122 (owner Q-133, Q-135): a BLOCK (the evidence no longer agrees with the record: the account is held) and what a
+# refund really cost HyperChat. Neither authorizes a payout; test_ledger_fx_shares_db pins what each does.
+FINAL_RATE_READERS = ("ledger_fx_evidence_state(uuid)", "ledger_fx_refund_settle(uuid)",
+                      # its two rules for which evidence counts: true or false, and they write nothing
+                      "ledger_fx_line_usable(bigint)", "ledger_fx_settlement_usable(bigint)")
 HISTORY_READER = "admin_closed_history(timestamp with time zone, timestamp with time zone)"
 
 
@@ -669,7 +707,7 @@ def test_no_function_outside_the_settlement_family_reads_the_settlement_tables()
     """A settlement, a receipt or a reconciliation never authorizes a creator or agency payout. Nothing reads them today
     (0075's eligibility is its own rules); a later payout PR may add a BLOCK on them, never an authorization, and edits
     this guard in the same reviewed change. 0098 (A1) did so for its two FX settlement writers only: they record the
-    actual settlement rate and authorize nothing. 0114 adds the administrators' history: it answers when and by whom
+    actual settlement rate and authorize nothing. 0122 adds a block and the cost of a refund. 0114 adds the administrators' history: it answers when and by whom
     something was recorded, has no column for an amount or a reference, and no database function may use it, so no
     payout decision can rest on it. Any other reader still fails here."""
     with fixture_db() as conn:
@@ -681,7 +719,7 @@ def test_no_function_outside_the_settlement_family_reads_the_settlement_tables()
         history = conn.execute("SELECT pg_get_function_result(%s::regprocedure), provolatile::text, (SELECT count(*) "
                                "FROM pg_proc WHERE prosrc ~* 'admin_closed_history') FROM pg_proc WHERE oid = "
                                "%s::regprocedure", (f"public.{HISTORY_READER}",) * 2).fetchone()
-    assert sorted(r[0] for r in readers) == sorted((*FX_SETTLEMENT_READERS, HISTORY_READER))
+    assert sorted(r[0] for r in readers) == sorted((*FX_SETTLEMENT_READERS, *FINAL_RATE_READERS, HISTORY_READER))
     assert history == ("TABLE(created_at timestamp with time zone, action text, actor_user_id uuid, actor_type text, "
                        "creator_id uuid)", "s", 0)
 
