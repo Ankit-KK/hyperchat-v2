@@ -34,6 +34,22 @@ open | approved | manifested --window (3 days max)--> expired
   * A re-delivery returns the identical stored bytes, and it is not a retry.
   * Tests assert that a reject and an expiry both refuse an exported batch.
 
+* **What the payout page shows (0141).** `GET /api/v1/admin/payouts/batches` and `GET .../batches/{id}` add
+  `approver_recorded` and `you_are_approver`, and for each batch `window_ends_at` and `window_has_passed`. The approver
+  is never named. Each event has `actor`: `you`, `another administrator`, or null for an expiry. No answer contains
+  another administrator's account id; the operator reads the ids as `operations/payout-identities.md` describes.
+  * **`window_has_passed` is information only and does not mean "expired".** It says the time is over by the database's
+    clock. The batch is expired only when the payout run has recorded it (`closed_as` = `expired`). Until then its amounts
+    stay held. The value changes no batch, releases no money and authorizes nothing: every step checks the window again.
+  * At the exact end the window has not passed yet; a moment later it has. Both fields are null once the batch is
+    rejected, expired or exported.
+  * **The end can still move.** A rule the owner records later applies to open batches too.
+  * The page hides who acted; it does not make anyone anonymous. With two administrators, "another administrator" is the
+    other one.
+  * The read asks for a live administrator session (0122). This change does not claim complete protection against
+    concurrent changes; the documented limits are in the internal design record.
+  * Before a deployment, `SHOW timezone` must be `UTC` for the API's role and for the payout run's role: in a zone with
+    summer time a day can have 23 or 25 hours, and the two could then disagree.
 * `exported` is the last state. There is no `paid`, `executed`, `settled` or `failed` state, table, column, route, job,
   switch or role in the payout schema, and no code path calls a bank or payment-provider API. A test asserts all of it.
 * The export is the **neutral CSV `export-1`**: no bank format is decided. It carries the batch id, the instruction id

@@ -1048,7 +1048,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0123: likewise, and readonly's EXECUTE on the two functions behind the payout figures
                 "ledger_held_moves", "ledger_payout_instruction_donations", "ledger_held_pending_gated(integer)",
                 "ledger_payout_exported(uuid,timestamp with time zone)",
-                "ledger_payout_donations(uuid,timestamp with time zone)")
+                "ledger_payout_donations(uuid,timestamp with time zone)",
+                # 0141 (payout window read): EXECUTE hyperchat_app; test_0141 pins it
+                "ledger_admin_payout_windows(uuid,bigint[])")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -9300,6 +9302,43 @@ def test_0123_round_trip_restores_every_body_and_check_and_refuses_while_held_fu
             conn.execute("DELETE FROM public.ledger_held_moves")
         command.downgrade(cfg, base)
         assert _held_funds_0123() == before
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0141: the payout window read ──
+def test_0141_round_trip_adds_only_the_window_reader(monkeypatch):
+    """0141 adds ledger_admin_payout_windows with 0093's reader's owner, ACL and settings, STABLE, and changes no other
+    function and no table right; the downgrade drops only it. (The answers:
+    backend/tests/payments/test_payout_window_read_db.py.) Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0141").down_revision
+
+    def state() -> tuple[dict, dict]:
+        with _owner() as conn:
+            functions = {r[0]: r[1:] for r in conn.execute(
+                "SELECT oid::regprocedure::text, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, "
+                "provolatile FROM pg_proc WHERE pronamespace = 'public'::regnamespace")}
+            tables = dict(conn.execute("SELECT oid::regclass::text, relacl::text FROM pg_class "
+                                       "WHERE relnamespace = 'public'::regnamespace").fetchall())
+        return functions, tables
+    try:
+        command.downgrade(cfg, base)
+        before = state()
+        for _ in range(2):  # up, down and up again
+            command.upgrade(cfg, "0141")
+            functions, tables = state()
+            (name,) = set(functions) - set(before[0])
+            assert name.endswith("ledger_admin_payout_windows(uuid,bigint[])")
+            reader = functions.pop(name)
+            assert (functions, tables) == before
+            summary = next(v for k, v in functions.items() if k.endswith("ledger_admin_summary(uuid,uuid)"))
+            assert reader[1:5] == summary[1:5] and reader[5] == "s"  # owner, ACL, settings, definer
+            command.downgrade(cfg, base)
+            assert state() == before
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD

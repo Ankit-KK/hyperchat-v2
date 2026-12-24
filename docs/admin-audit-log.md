@@ -54,6 +54,6 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
   SELECT only the times, administrator ids and fixed codes it lists, and write nothing. Nothing logs in as that role, and
   no API role can become it; only the root-only migration login can, through `hyperchat_owner` (owner decision Q-87).
 - **Left out on purpose:** the payout steps (batch events, exports, voids, approval rule, clearances), until the owner has
-  a sign-in of their own; payment integrity and credit events (provider data, nobody's decision); a creator's own PAN and
+  a sign-in of their own (the operator reads who acted: `operations/payout-identities.md`); payment integrity and credit events (provider data, nobody's decision); a creator's own PAN and
   legal acceptances.
 - **Who sent an invitation before 0114, if that account was deleted:** the id is lost and the entry says `unknown`.
