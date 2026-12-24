@@ -6,8 +6,8 @@ name: Migration order
 # permission, no checkout with a ref.
 #
 # It is a help against mistakes, not enforcement, and nothing may make it a required check before a real run of it was
-# seen on a pull request. GitHub's documented default does not run pull_request_target in public repositories, and which
-# of two results of one name GitHub counts, on the head and on the test merge commit, is to be seen in that trial.
+# seen on a pull request. GitHub's documented default does not run pull_request_target in public repositories. Before a
+# merge, confirm that this workflow itself ran on the pull request's present head and is green.
 on:
   pull_request_target:
     branches: [main]
