@@ -9236,9 +9236,11 @@ def test_0122_round_trip_restores_every_body_and_check_and_refuses_while_a_final
             conn.execute("DELETE FROM public.ledger_fx_share_settlements WHERE settlement_id = -122")
         command.downgrade(cfg, base)  # drops the altered table; the upgrade below creates it anew
         assert _final_shares_0122() == before
+        command.upgrade(cfg, "0122")
+        assert _final_shares_0122() == after
     finally:
         command.upgrade(cfg, "head")
-    assert _version() == HEAD and _final_shares_0122() == after
+    assert _version() == HEAD
 
 
 def test_0122_re_evaluates_the_matches_stored_before_it_and_the_downgrade_restores_them(monkeypatch):
@@ -9299,6 +9301,16 @@ def test_0122_re_evaluates_the_matches_stored_before_it_and_the_downgrade_restor
 
 
 # ── 0130: settlement fee and tax evidence, the settlement lines read, discrepancy currencies ──
+def _verifier_pin(head: str, function: str) -> str:
+    """The body md5 the payment verifier expects of a function that migration `head` replaces."""
+    sys.path.insert(0, str(DATABASE.parent / "backend"))
+    try:
+        from app.payments import verify
+    finally:
+        sys.path.pop(0)
+    return verify.HEAD_DELTAS[head]["pins"][function]
+
+
 def test_0130_round_trip_adds_nullable_evidence_never_backfills_and_restores_0094_and_0099s_bodies(monkeypatch):
     """0130 adds four nullable columns, re-renders row_ok, import and sync_apply, re-creates the discrepancy list with
     the same ACL and adds the admin reader. A line and a discrepancy stored before it keep every value and read NULL
@@ -9342,6 +9354,7 @@ def test_0130_round_trip_adds_nullable_evidence_never_backfills_and_restores_009
         after = functions()
         assert set(after) == set(before) | {"ledger_admin_settlement_lines"}
         assert all(after[k][0] != before[k][0] and after[k][1:] == before[k][1:] for k in before)  # body only
+        assert after["ledger_settlement_sync_apply"][0] == _verifier_pin("0130", "ledger_settlement_sync_apply")
         reader = after["ledger_admin_settlement_lines"]
         assert reader[1:5] == (before["ledger_settlement_discrepancies_list"][1:4] + (True,)) and reader[5] == "s"
         with _owner() as conn:
