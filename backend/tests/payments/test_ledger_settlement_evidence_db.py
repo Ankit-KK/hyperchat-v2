@@ -16,7 +16,7 @@ from tests.integration import db, fixture_db, requires_db
 from tests.payments.settlement_sync_fakes import FakeProvider, load
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_creator_fee_read_db import _not_signed_in_administrators, _signed_in_admin
-from tests.payments.test_ledger_settlement_db import _inr_donation, _line, _ref, importer  # noqa: F401
+from tests.payments.test_ledger_settlement_db import _inr_donation, _line, _ref, _when, importer  # noqa: F401
 from tests.payments.test_settlement_sync_db import _age_runs, _clean, _rows, _small_pages, _sync  # noqa: F401
 from tests.stepup import session_read_check
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (the fixture)
@@ -128,8 +128,9 @@ def test_a_later_explicit_zero_does_not_upgrade_a_line_stored_as_not_reported(im
     """The first write stands both ways: a value the provider did not report stays not reported."""
     ref = _ref("pay_")
     pid = _ref("pay_")
-    importer([_line(ref, pid, 10000, fee_reported=False, tax_reported=False)])
-    again, _ = importer([_line(ref, pid, 10000)])
+    when = _when()  # the same line twice
+    importer([_line(ref, pid, 10000, when=when, fee_reported=False, tax_reported=False)])
+    again, _ = importer([_line(ref, pid, 10000, when=when)])
     assert again["result"] == "imported" and again["lines_new"] == 0 and _flags(ref) == (False, False)
 
 
@@ -190,8 +191,9 @@ def test_provider_and_hyperchat_holds_are_labelled_and_a_missing_reason_is_said(
 
 def test_a_newer_state_that_omits_the_hold_does_not_erase_it(importer):  # noqa: F811
     ref, pid = _ref("pay_"), _ref("pay_")
-    importer([_line(ref, pid, 10000, settled=False, on_hold=True)])
-    importer([_line(ref, pid, 10000, settled=True, on_hold=None)])
+    when = _when()  # the same line twice
+    importer([_line(ref, pid, 10000, when=when, settled=False, on_hold=True)])
+    importer([_line(ref, pid, 10000, when=when, settled=True, on_hold=None)])
     assert _lines("razorpay", "setl_TEST1")[ref]["provider_hold"]["status"] == "on_hold"
 
 
