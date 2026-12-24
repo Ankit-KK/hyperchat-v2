@@ -90,6 +90,17 @@ export function DonatePanel({ creator, pricing, accent }: Props) {
 
 const noSubscribe = () => () => {};
 
+/**
+ * The API's refusals of the uploaded file itself. It sends no reason code, only these texts (ATTACHMENT_ERRORS and
+ * check_upload_age in backend/app/payments/rules.py, _attachment in service.py).
+ */
+const FILE_REFUSED = [
+  "Invalid voice message",
+  "Invalid media",
+  "This upload has expired. Please upload the file again.",
+  "Attachment not found",
+];
+
 const REPORTED_NOT_CONFIRMED: Outcome = {
   tone: "error",
   text: "Your payment was reported, but this page could not confirm it yet. Please don't pay again; it keeps checking.",
@@ -221,8 +232,8 @@ function DonateForm({
       if (!result.ok) {
         const refused =
           result.error.kind === "http" && result.error.status === 400 ? result.error.error : null;
-        // The API sends no reason code, only these texts (backend/app/payments/rules.py ATTACHMENT_ERRORS).
-        if (refused === "Invalid voice message" || refused === "Invalid media") uploaded.current = null;
+        // Forgotten, so the next try uploads the same file again without the donor picking it again.
+        if (refused && FILE_REFUSED.includes(refused)) uploaded.current = null;
         if (refused !== "Invalid HyperSound") return setOutcome(failure(result));
         setSound("");
         setRefusedSounds((n) => n + 1);

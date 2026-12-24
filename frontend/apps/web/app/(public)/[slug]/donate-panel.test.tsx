@@ -683,6 +683,34 @@ describe("sounds", () => {
     });
   });
 
+  it("marks only the chosen row and only the playing one when two rows are the same sound", async () => {
+    const twice = { ...lib("boom"), id: "boom-2", display_name: "boom again", buyable: true };
+    answers.soundboard = () => ok({ sounds: [{ ...lib("boom"), buyable: true }, twice] });
+    answers.preview = () => new Promise(() => {}) as unknown as Result; // still being asked for
+    await open({ ...soundCreator, soundboard_enabled: true } as Creator);
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    const row = (name: string) => screen.getByRole("radio", { name }) as HTMLInputElement;
+    await screen.findByRole("radio", { name: "boom" });
+    for (const [chosen, other] of [
+      ["boom again", "boom"],
+      ["boom", "boom again"],
+    ] as const) {
+      fireEvent.click(row(chosen));
+      expect([row(chosen).checked, row(other).checked]).toEqual([true, false]);
+      fireEvent.click(screen.getByRole("button", { name: `Play ${chosen}` }));
+      expect(screen.getByRole("button", { name: `Stop ${chosen}` })).toBeTruthy();
+      expect(screen.getByRole("button", { name: `Play ${other}` })).toBeTruthy();
+    }
+    // Back from another kind the list is new: the choice still shows, on one row.
+    fireEvent.click(screen.getByRole("radio", { name: "Message" }));
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    await screen.findByRole("radio", { name: "boom" });
+    expect([row("boom"), row("boom again")].filter((r) => r.checked)).toHaveLength(1);
+    send();
+    await vi.waitFor(() => expect(names()).toContain("checkout"));
+    expect(body()).toMatchObject({ sound_id: "id-boom" });
+  });
+
   it("asks for a sound before any checkout", async () => {
     answers.hypersounds = () => ok({ sounds: [lib("boom")] });
     await open();
@@ -885,21 +913,48 @@ describe("uploads", () => {
     expect(names().filter((x) => x === "uploadGrant")).toHaveLength(1);
   });
 
-  it("uploads the picture again after the API refused its identifier", async () => {
+  // Every refusal of the file itself: a voice message gets the last two in the same words (backend/app/payments).
+  const REFUSED = ["This upload has expired. Please upload the file again.", "Attachment not found"];
+
+  it.each(["Invalid media", ...REFUSED])("uploads the same picture again after %s", async (refusal) => {
     let n = 0;
     answers.upload = () => ok({ upload_id: `up-${++n}`, media_type: "image" }, 201);
-    answers.checkout = () => (n === 1 ? fail(400, "Invalid media") : ok(rzpOrder, 201));
+    answers.checkout = () => (n === 1 ? fail(400, refusal) : ok(rzpOrder, 201));
     answers.status = () => status("pending");
     await open();
     fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
     fireEvent.change(fileInput(), { target: { files: [png()] } });
     send();
-    expect(await screen.findByText(/Invalid media/)).toBeTruthy();
-    send();
+    expect(await screen.findByText(new RegExp(refusal))).toBeTruthy();
+    send(); // the very same file: the browser reports no change when it is picked again
     await vi.waitFor(() => expect(names().filter((x) => x === "checkout")).toHaveLength(2));
     const sent = calls.filter((c) => c.name === "checkout").map((c) => c.args[1]);
     expect(sent).toMatchObject([{ media_upload_id: "up-1" }, { media_upload_id: "up-2" }]);
   });
+
+  it.each(["Invalid voice message", ...REFUSED])(
+    "uploads the same recording again after %s",
+    async (refusal) => {
+      let n = 0;
+      answers.upload = () => ok({ upload_id: `up-${++n}` }, 201);
+      answers.checkout = () => (n === 1 ? fail(400, refusal) : ok(rzpOrder, 201));
+      answers.status = () => status("pending");
+      await open();
+      fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+      });
+      send();
+      expect(await screen.findByText(new RegExp(refusal))).toBeTruthy();
+      send();
+      await vi.waitFor(() => expect(names().filter((x) => x === "checkout")).toHaveLength(2));
+      const sent = calls.filter((c) => c.name === "checkout").map((c) => c.args[1]);
+      expect(sent).toMatchObject([{ voice_upload_id: "up-1" }, { voice_upload_id: "up-2" }]);
+    },
+  );
 
   it("starts no payment when the upload's answer has no identifier, whatever address it has", async () => {
     answers.upload = () => ok({ media_url: MEDIA_URL, media_type: "image" }, 201);

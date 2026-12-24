@@ -36,7 +36,9 @@ export function SoundPicker({
 }) {
   const [sounds, setSounds] = useState<Sound[] | null>(null);
   const [problem, setProblem] = useState<Outcome>(null);
-  const [playing, setPlaying] = useState<string | null>(null);
+  // Rows, not identifiers: two rows of a board can be the same sound.
+  const [playing, setPlaying] = useState<number | null>(null);
+  const [picked, setPicked] = useState<number | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   // Every click, Stop and unmount moves this on: an answer or audio event from an older preview then does nothing.
   const turn = useRef(0);
@@ -65,13 +67,13 @@ export function SoundPicker({
     };
   }, [creator.slug, creator.soundboard_enabled, fresh]);
 
-  async function preview(sound: Sound) {
+  async function preview(sound: Sound, row: number) {
     const mine = ++turn.current;
     const current = () => turn.current === mine;
     audio.current?.pause();
-    if (playing === sound.sound_id) return setPlaying(null); // Stop
+    if (playing === row) return setPlaying(null); // Stop
     setProblem(null);
-    setPlaying(sound.sound_id); // Stop is offered while the signed URL is asked for
+    setPlaying(row); // Stop is offered while the signed URL is asked for
     const result = await donorApi.preview(creator.slug, sound.sound_id);
     if (!current()) return;
     if (!result.ok) {
@@ -93,20 +95,25 @@ export function SoundPicker({
   if (problem && !sounds) return <Alert tone={problem.tone}>{problem.text}</Alert>;
   if (!sounds) return <p className="text-sm text-muted-foreground">Loading sounds…</p>;
   if (!sounds.length) return <Alert tone="info">No HyperSounds are available right now.</Alert>;
+  // A choice made before this list was loaded shows on its first row.
+  const chosen = picked ?? sounds.findIndex((s) => s.sound_id === value);
   return (
     <fieldset className="space-y-2">
       <legend className="text-sm font-medium">Choose a sound</legend>
       <ul className="max-h-64 space-y-1 overflow-y-auto rounded-md border border-border p-2">
-        {sounds.map((sound) => (
-          <li key={sound.sound_id} className="flex items-center justify-between gap-3">
+        {sounds.map((sound, row) => (
+          <li key={row} className="flex items-center justify-between gap-3">
             <label className="flex min-w-0 items-center gap-2 text-sm">
               <input
                 type="radio"
                 name="hypersound"
                 value={sound.sound_id}
                 required
-                checked={value === sound.sound_id}
-                onChange={() => onChange(sound.sound_id)}
+                checked={chosen === row}
+                onChange={() => {
+                  setPicked(row);
+                  onChange(sound.sound_id);
+                }}
               />
               {imageSrc(sound.thumb_url) && (
                 // eslint-disable-next-line @next/next/no-img-element -- signed, short-lived URL: next/image would cache it
@@ -124,10 +131,10 @@ export function SoundPicker({
               type="button"
               variant="secondary"
               size="sm"
-              aria-label={`${playing === sound.sound_id ? "Stop" : "Play"} ${sound.display_name}`}
-              onClick={() => void preview(sound)}
+              aria-label={`${playing === row ? "Stop" : "Play"} ${sound.display_name}`}
+              onClick={() => void preview(sound, row)}
             >
-              {playing === sound.sound_id ? "Stop" : "Play"}
+              {playing === row ? "Stop" : "Play"}
             </Button>
           </li>
         ))}
