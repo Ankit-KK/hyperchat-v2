@@ -29,6 +29,15 @@ The payout figures follow the moderation status of each donation, and the money 
   (agency_commission_block_reason: donation_not_approved) for the invoice balance, the eligibility writer and the margins.
 * Donations booked before the owner first switches the walker on are listed by app.ledger.check, never moved.
 
+Payouts stay closed until their safeguards are installed. payout_safeguards_missing() names what is still required for
+creator payouts, agency_payment_safeguards_missing() for agency payments. A trigger before every INSERT into the tables of
+SAFEGUARDED refuses the row (SQLSTATE HC123) while its list is not empty or not known: no approver is recorded, no manifest,
+export, delivery or clearance is written, no agency payment is recorded and the agency payment switch is not turned on
+(turning it off, and the eligibility switch, stay possible). Rupee and foreign donations alike. No setting, table or switch
+changes an answer: only a later migration takes out the entry it brings, and no entry opens the other list. The database
+owner can still remove a trigger; app.payments.verify reports that. An empty list does not authorize a payout. The upgrade
+stops while a payout clearance is still valid or the agency payment switch is on.
+
 Activation: ledger_held_funds_switch, 0096's pattern (owner-only writer, append-only, no row = off, no row is inserted).
 hyperchat_ledger_poster may execute the gated walker only. No program calls it yet. The figures are the same with the
 walker off and on. Pending donations move nothing.
@@ -73,6 +82,17 @@ SYNC = "public.ledger_held_sync(uuid)"
 SETTER = "public.ledger_set_held_funds(boolean, text, text, text)"
 GATED = "public.ledger_held_pending_gated(integer)"
 APPROVED = "('approved', 'auto_approved')"
+MISSING = "public.payout_safeguards_missing()"
+GUARD = "public.payout_safeguard_guard()"
+AGENCY_MISSING = "public.agency_payment_safeguards_missing()"
+AGENCY_GUARD = "public.agency_payment_safeguard_guard()"
+# every table a creator payout or an agency payment has to write before anything leaves or counts as paid
+SAFEGUARDED = {
+    "public.ledger_payout_approval_policy": GUARD, "public.ledger_payout_manifests": GUARD,
+    "public.ledger_payout_exports": GUARD, "public.ledger_payout_export_deliveries": GUARD,
+    "public.payment_payout_clearances": GUARD,
+    "public.agency_finance_switches": AGENCY_GUARD, "public.agency_invoice_payments": AGENCY_GUARD,
+}
 
 TABLE_SQL = (f"""
     CREATE TABLE {MOVES} (
@@ -374,6 +394,63 @@ GATED_SQL = f"""
 # the administrators' entry list accepts the new kind as a filter
 ENTRIES_SQL = _once(_FX.ENTRIES_SQL, _KINDS, _WITH_KIND)
 
+# One entry per safeguard; the migration that brings it replaces the function without its entry.
+MISSING_SQL = f"""
+    CREATE FUNCTION {MISSING} RETURNS text[] LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+        SELECT ARRAY['hold_history', 'refund_dispute_reconciliation', 'provider_evidence_resolution',
+                     'provider_format_verified', 'funds_control', 'receipt_verification']::text[]
+    $$
+"""
+
+AGENCY_MISSING_SQL = f"""
+    CREATE FUNCTION {AGENCY_MISSING} RETURNS text[] LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+        SELECT ARRAY['payee_verification_bound', 'voided_payment_kept', 'payment_evidence', 'check_before_transfer',
+                     'refund_dispute_reconciliation']::text[]
+    $$
+"""
+
+GUARD_SQL = f"""
+    CREATE FUNCTION {GUARD} RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+    DECLARE v_missing text[] := {MISSING};
+    BEGIN
+        IF cardinality(v_missing) = 0 THEN
+            RETURN NEW;
+        END IF;  -- an unknown answer (NULL) refuses as well
+        RAISE EXCEPTION 'payouts are closed: % needs %', TG_TABLE_NAME, COALESCE(array_to_string(v_missing, ', '), 'a known list')
+            USING ERRCODE = 'HC123';
+    END $$
+"""
+
+AGENCY_GUARD_SQL = f"""
+    CREATE FUNCTION {AGENCY_GUARD} RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+    DECLARE v_missing text[];
+    BEGIN
+        IF TG_TABLE_NAME = 'agency_finance_switches' THEN  -- off is always possible, and the other switch is not a payment
+            IF NEW.switch = 'eligibility' OR NOT NEW.enabled THEN
+                RETURN NEW;
+            END IF;
+        END IF;
+        v_missing := {AGENCY_MISSING};
+        IF cardinality(v_missing) = 0 THEN
+            RETURN NEW;
+        END IF;  -- an unknown answer (NULL) refuses as well
+        RAISE EXCEPTION 'agency payments are closed: % needs %', TG_TABLE_NAME,
+            COALESCE(array_to_string(v_missing, ', '), 'a known list') USING ERRCODE = 'HC123';
+    END $$
+"""
+
+# after the triggers exist: their locks keep a concurrent writer out, and this statement sees what was committed before
+OPEN_CHECK_SQL = """
+    DO $$
+    BEGIN
+        IF EXISTS (SELECT 1 FROM public.payment_payout_clearances c WHERE c.valid_until >= clock_timestamp()) THEN
+            RAISE EXCEPTION '0123 stopped: a payout clearance is still valid (at most 7 days); upgrade after it has expired';
+        ELSIF public.agency_finance_switch_on('payments') THEN
+            RAISE EXCEPTION '0123 stopped: the agency payment switch is on; record it as off first';
+        END IF;
+    END $$
+"""
+
 SELF_CHECK_SQL = f"""
     DO $$
     DECLARE
@@ -399,7 +476,8 @@ SELF_CHECK_SQL = f"""
                     bad := bad || format('%s EXECUTE %s', g, t);
                 END IF;
             END LOOP;
-            FOREACH t IN ARRAY ARRAY['{SYNC}', '{SETTER}', '{_FX.APPLY}', '{_FX.HOLDS}'] LOOP
+            FOREACH t IN ARRAY ARRAY['{SYNC}', '{SETTER}', '{_FX.APPLY}', '{_FX.HOLDS}', '{MISSING}', '{GUARD}',
+                                     '{AGENCY_MISSING}', '{AGENCY_GUARD}'] LOOP
                 IF has_function_privilege(g, t, 'EXECUTE') THEN
                     bad := bad || format('%s EXECUTE %s', g, t);
                 END IF;
@@ -436,11 +514,17 @@ def upgrade() -> None:
             op.execute(f"ALTER TABLE public.ledger_entries DROP CONSTRAINT {name}")
         op.execute(f"ALTER TABLE public.ledger_entries ADD CONSTRAINT {name} CHECK ({after})")
     for sql in (PAID_SQL, DONATIONS_SQL, FIGURES_SQL, BUILD_SQL, APPLY_SQL, HOLDS_SQL, COMMISSION_SQL, REASON_SQL,
-                MARGIN_SQL, ENTRIES_SQL, SYNC_SQL, SETTER_SQL, GATED_SQL):  # a replaced function keeps its owner and grants
+                MARGIN_SQL, ENTRIES_SQL, SYNC_SQL, SETTER_SQL, GATED_SQL, MISSING_SQL, AGENCY_MISSING_SQL, GUARD_SQL,
+                AGENCY_GUARD_SQL):  # a replaced function keeps its owner and grants
         op.execute(sql)
-    op.execute(f"REVOKE ALL ON FUNCTION {PAID}, {DONATIONS}, {SYNC}, {SETTER}, {GATED} FROM {EVERYONE}")
+    op.execute(f"REVOKE ALL ON FUNCTION {PAID}, {DONATIONS}, {SYNC}, {SETTER}, {GATED}, {MISSING}, {AGENCY_MISSING}, {GUARD}, "
+               f"{AGENCY_GUARD} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {PAID}, {DONATIONS} TO {READER}")  # the figures run with their caller's rights
     op.execute(f"GRANT EXECUTE ON FUNCTION {GATED} TO {POSTER}")
+    for table, guard in SAFEGUARDED.items():
+        op.execute(f"CREATE TRIGGER {table.removeprefix('public.')}_safeguard BEFORE INSERT ON {table} "
+                   f"FOR EACH ROW EXECUTE FUNCTION {guard}")
+    op.execute(OPEN_CHECK_SQL)
     op.execute(SELF_CHECK_SQL)
 
 
@@ -455,6 +539,9 @@ def downgrade() -> None:
             END IF;
         END $$
     """)
+    for table in SAFEGUARDED:
+        op.execute(f"DROP TRIGGER {table.removeprefix('public.')}_safeguard ON {table}")
+    op.execute(f"DROP FUNCTION {GUARD}, {AGENCY_GUARD}, {MISSING}, {AGENCY_MISSING}")
     op.execute(f"DROP FUNCTION {GATED}, {SETTER}, {SYNC}")
     for sql in (_FX.FIGURES_SQL, _FX.BUILD_SQL, _FX.APPLY_SQL, _FX.HOLDS_SQL, _FX.COMMISSION_SQL,
                 _HOLDS.BLOCK_REASON_SQL, _FX.MARGIN_SQL, _FX.ENTRIES_SQL):

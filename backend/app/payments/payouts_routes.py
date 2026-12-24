@@ -44,9 +44,13 @@ _REFUSALS = {
     "payout_block": (409, "A payment block is in force for a creator in this batch: resolve it, or reject the batch"),
     "payout_gate_closed": (409, "The payout gate is closed: check the payment monitors and evidence, then try again"),
     "busy": (503, "Another payout action or a payment update is in progress: try again in a moment"),
+    "safeguards_missing": (409, "Payouts are closed: a required safeguard is not installed yet"),
     "balance_changed": (409, "A creator's balance fell since the build (refund, hold or dispute): reject the batch "
                              "and walk again"),
 }
+
+
+_SAFEGUARDS_MISSING = "HC123"  # 0123: the database refuses the row while a payout safeguard is missing
 
 
 class _Refused(Exception):
@@ -123,6 +127,10 @@ async def _run(request: Request, stepup: StepUp, target: str, params: dict, sql:
                 raise _Refused(row["o_result"])  # rolls the consumption back: the grant is not spent
     except psycopg.errors.LockNotAvailable:  # the payout lock (L2 fence): nothing written, the grant not spent
         raise AuthError(*_REFUSALS["busy"], "busy", code="busy") from None
+    except psycopg.Error as exc:
+        if exc.sqlstate != _SAFEGUARDS_MISSING:
+            raise
+        raise AuthError(*_REFUSALS["safeguards_missing"], "safeguards_missing", code="safeguards_missing") from None
     except _Refused as refused:
         status, message = _REFUSALS[str(refused)]
         raise AuthError(status, message, str(refused), code=str(refused)) from None

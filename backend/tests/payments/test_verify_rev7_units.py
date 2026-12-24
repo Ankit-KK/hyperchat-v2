@@ -1428,7 +1428,9 @@ def registry_problems(head, statements, text, delta, roles_sql: str) -> list[str
         out.append("pins")
     if not (set(delta["functions"]) <= set(bodies) and set(delta["functions"]) <= set(delta["pins"])):
         out.append("functions")
-    created = {t for t in triggers if t[0] in x.trigger_relations}
+    # 0123: on a table outside the trigger scope (verify.PINNED_TRIGGER_ONLY) only a pinned trigger is registered
+    created = {t for t in triggers if t[0] in x.trigger_relations or (
+        t[0] in verify.PINNED_TRIGGER_ONLY and t in verify.all_heads().triggers)}
     # 0088: a registered trigger this revision does not create belongs to a relation first registered here and was
     # created by an earlier revision (a relation brought into scope late, e.g. payment_integrity_pending)
     earlier = "".join(q.read_text(encoding="utf-8") for q in sorted(VERSIONS_DIR.glob("[0-9]*_*.py"))

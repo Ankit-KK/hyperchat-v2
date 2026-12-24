@@ -61,12 +61,37 @@ open | approved | manifested --window (3 days max)--> expired
     held by a later block is rejected by the owner (allowed until it is exported), which voids its instructions. The
     next walk builds a **new** batch that excludes the blocked creator, and the owner approves that batch afresh.
 
+## Payouts are closed until their safeguards are installed (migration 0123)
+
+`payout_safeguards_missing()` names what creator payouts still need. While the list is not empty, or its answer is unknown,
+the database refuses every new row (SQLSTATE `HC123`) in these tables, for rupee and foreign donations alike:
+
+| Table | What cannot happen |
+|---|---|
+| `ledger_payout_approval_policy` | an approver is recorded |
+| `ledger_payout_manifests` | a manifest is built |
+| `ledger_payout_exports` | a first export |
+| `ledger_payout_export_deliveries` | the same export file again |
+| `payment_payout_clearances` | a payout clearance is issued |
+
+* The routes answer 409 `safeguards_missing`. Nothing is written and the step-up grant stays unspent.
+* The entries are `hold_history` (0145), `refund_dispute_reconciliation` (0146), `provider_evidence_resolution`,
+  `provider_format_verified`, `funds_control` (0143) and `receipt_verification`. Only the migration that brings a safeguard
+  takes out its entry. There is no setting, switch or table for it, and no runtime role can run or replace the function.
+* **An empty list does not authorize a payout.** The owner's separate approval and everything on this page stay required.
+* Agency payments have their own list and guard (docs/agency-program.md). Opening one side does not open the other.
+* The upgrade to 0123 stops while a payout clearance is still valid (at most 7 days).
+* The schema owner can change a trigger or a function; `app.payments.verify` reports it.
+* A new function or route that reaches one of these tables fails `test_payout_safeguards_db.py` or
+  `test_payout_safeguards_units.py` until it is listed there.
+
 ## Every gate a payout passes, with its test
 
 Withholding one unsettled foreign donation (0122) opens none of these. Each still refuses on its own.
 
 | Gate (codes) | Where | Test |
 |---|---|---|
+| **A safeguard is not installed** (`safeguards_missing`, 0123) | approver, manifest, export, re-delivery, clearance | `test_payout_safeguards_db.py` |
 | Accounting not active (`accounting_not_active`) | payout build | `test_ledger_payout_db.py`: `test_a_block_keeps_its_evidence_and_alerts_critically_once_a_day` |
 | Creator not active (`creator_not_active`) | payout build | same file: `test_a_suspended_creator_blocks` |
 | KYC hold (`kyc_payout_hold`) | payout build | same file: `test_a_kyc_hold_blocks_until_it_is_cleared` |

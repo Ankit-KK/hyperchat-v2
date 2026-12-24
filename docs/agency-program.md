@@ -617,6 +617,13 @@ credits; Stripe transfers) re-rendering the seam, and the owner's decision recor
 A payment record writes down what an administrator paid **by hand**. It moves no money, calls no provider, and no code
 path here sends money. Paying any agency still needs the owner's separate approval.
 
+**Closed until its safeguards are installed (0123).** `agency_payment_safeguards_missing()` names what is still required:
+`payee_verification_bound` (0133), `voided_payment_kept` (0138), `payment_evidence`, `check_before_transfer` and
+`refund_dispute_reconciliation` (0146). While the list is not empty the database refuses (SQLSTATE `HC123`) to turn the
+`payments` switch on and to record a payment or a correction. Turning the switch off, voiding, and the `eligibility` switch
+stay possible. Only the migration that brings a safeguard takes out its entry. An empty list does not authorize a payment.
+The upgrade to 0123 stops while the switch is on.
+
 - `POST /api/v1/admin/agency-invoices/{id}/payment` `{paid_on, method, reference, note?, payout_line_ref?}` (201;
   step-up `agency.invoice.pay` on `agency-invoice:{id}` with `{method, reference}`) moves `approved` to `paid` for the
   invoice's **full** amount and currency (OD-P7: never partial).

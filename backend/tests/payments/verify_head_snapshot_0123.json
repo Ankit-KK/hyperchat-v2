@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0123": "3f8d5819cd2d81c4ede31ac53e5206574982f1da04fb8f19cf7c34c9c99837ee"
+  "0123": "69489f91b28520256d6427421ecc4669be59286234f56c6a15a8ee6f9d5cbf65"
  },
  "behaviours": {
-  "3f8d5819cd2d81c4ede31ac53e5206574982f1da04fb8f19cf7c34c9c99837ee": {
+  "69489f91b28520256d6427421ecc4669be59286234f56c6a15a8ee6f9d5cbf65": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -3928,6 +3928,46 @@
       "function|agency_commission_post_pending|function_acl:agency_commission_post_pending(p_max integer):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "exec:agency_payment_safeguard_guard": [
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():PUBLIC:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_alertdelivery:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_app:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_auth:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_history:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_invoice_scan:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_ledger:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_ledger_poster:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_lifecycle:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_migrator:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_paymonitor:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_payrecovery:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_rates:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_readonly:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_settle:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_stepup:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "exec:agency_payment_safeguards_missing": [
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():PUBLIC:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_alertdelivery:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_app:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_auth:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_history:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_invoice_scan:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_ledger:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_ledger_poster:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_lifecycle:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_migrator:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_paymonitor:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_payrecovery:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_rates:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_readonly:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_settle:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_stepup:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "exec:alert_channel_result": [
       "function|alert_channel_result|function_acl:alert_channel_result(p_ok boolean, p_reason text):PUBLIC:EXECUTE",
       "function|alert_channel_result|function_acl:alert_channel_result(p_ok boolean, p_reason text):hyperchat_alertdelivery:EXECUTE",
@@ -6631,6 +6671,46 @@
       "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "exec:payout_safeguard_guard": [
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():PUBLIC:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_alertdelivery:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_app:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_auth:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_history:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_invoice_scan:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_ledger:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_ledger_poster:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_lifecycle:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_migrator:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_paymonitor:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_payrecovery:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_rates:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_readonly:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_settle:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_stepup:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "exec:payout_safeguards_missing": [
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():PUBLIC:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_alertdelivery:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_app:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_auth:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_history:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_invoice_scan:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_ledger:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_ledger_poster:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_lifecycle:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_migrator:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_paymonitor:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_payrecovery:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_rates:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_readonly:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_settle:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_stepup:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "exec:payout_source_fence": [
       "function|payout_source_fence|function_acl:payout_source_fence():PUBLIC:EXECUTE",
       "function|payout_source_fence|function_acl:payout_source_fence():hyperchat_alertdelivery:EXECUTE",
@@ -7491,6 +7571,14 @@
       "function|agency_commission_post_pending|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "proisstrict:agency_payment_safeguard_guard": [
+      "function|agency_payment_safeguard_guard|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "proisstrict:agency_payment_safeguards_missing": [
+      "function|agency_payment_safeguards_missing|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "proisstrict:alert_channel_result": [
       "function|alert_channel_result|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
@@ -8047,6 +8135,14 @@
       "function|payout_blocks_in_force|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "proisstrict:payout_safeguard_guard": [
+      "function|payout_safeguard_guard|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "proisstrict:payout_safeguards_missing": [
+      "function|payout_safeguards_missing|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "proisstrict:payout_source_fence": [
       "function|payout_source_fence|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
@@ -8149,6 +8245,14 @@
      ],
      "prosecdef:agency_commission_post_pending": [
       "function|agency_commission_post_pending|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "prosecdef:agency_payment_safeguard_guard": [
+      "function|agency_payment_safeguard_guard|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "prosecdef:agency_payment_safeguards_missing": [
+      "function|agency_payment_safeguards_missing|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "prosecdef:alert_channel_result": [
@@ -8705,6 +8809,14 @@
      ],
      "prosecdef:payout_blocks_in_force": [
       "function|payout_blocks_in_force|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "prosecdef:payout_safeguard_guard": [
+      "function|payout_safeguard_guard|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "prosecdef:payout_safeguards_missing": [
+      "function|payout_safeguards_missing|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "prosecdef:payout_source_fence": [
@@ -24571,6 +24683,44 @@
       "function|agency_commission_post_pending|function_acl:agency_commission_post_pending(p_max integer):hyperchat_stepup:EXECUTE",
       "function|agency_commission_post_pending|function_acl:agency_commission_post_pending(p_max integer):hyperchat_worker:EXECUTE"
      ],
+     "exec:agency_payment_safeguard_guard": [
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():PUBLIC:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_alertdelivery:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_app:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_auth:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_history:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_invoice_scan:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_ledger:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_ledger_poster:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_lifecycle:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_migrator:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_paymonitor:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_payrecovery:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_rates:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_readonly:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_settle:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_stepup:EXECUTE",
+      "function|agency_payment_safeguard_guard|function_acl:agency_payment_safeguard_guard():hyperchat_worker:EXECUTE"
+     ],
+     "exec:agency_payment_safeguards_missing": [
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():PUBLIC:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_alertdelivery:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_app:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_auth:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_history:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_invoice_scan:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_ledger:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_ledger_poster:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_lifecycle:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_migrator:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_paymonitor:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_payrecovery:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_rates:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_readonly:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_settle:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_stepup:EXECUTE",
+      "function|agency_payment_safeguards_missing|function_acl:agency_payment_safeguards_missing():hyperchat_worker:EXECUTE"
+     ],
      "exec:alert_channel_result": [
       "function|alert_channel_result|function_acl:alert_channel_result(p_ok boolean, p_reason text):PUBLIC:EXECUTE",
       "function|alert_channel_result|function_acl:alert_channel_result(p_ok boolean, p_reason text):hyperchat_alertdelivery:EXECUTE",
@@ -27135,6 +27285,44 @@
       "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_stepup:EXECUTE",
       "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_worker:EXECUTE"
      ],
+     "exec:payout_safeguard_guard": [
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():PUBLIC:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_alertdelivery:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_app:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_auth:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_history:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_invoice_scan:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_ledger:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_ledger_poster:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_lifecycle:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_migrator:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_paymonitor:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_payrecovery:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_rates:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_readonly:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_settle:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_stepup:EXECUTE",
+      "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_worker:EXECUTE"
+     ],
+     "exec:payout_safeguards_missing": [
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():PUBLIC:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_alertdelivery:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_app:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_auth:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_history:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_invoice_scan:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_ledger:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_ledger_poster:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_lifecycle:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_migrator:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_paymonitor:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_payrecovery:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_rates:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_readonly:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_settle:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_stepup:EXECUTE",
+      "function|payout_safeguards_missing|function_acl:payout_safeguards_missing():hyperchat_worker:EXECUTE"
+     ],
      "exec:payout_source_fence": [
       "function|payout_source_fence|function_acl:payout_source_fence():PUBLIC:EXECUTE",
       "function|payout_source_fence|function_acl:payout_source_fence():hyperchat_alertdelivery:EXECUTE",
@@ -27853,6 +28041,12 @@
      "proisstrict:agency_commission_post_pending": [
       "function|agency_commission_post_pending|function_attr:proisstrict"
      ],
+     "proisstrict:agency_payment_safeguard_guard": [
+      "function|agency_payment_safeguard_guard|function_attr:proisstrict"
+     ],
+     "proisstrict:agency_payment_safeguards_missing": [
+      "function|agency_payment_safeguards_missing|function_attr:proisstrict"
+     ],
      "proisstrict:alert_channel_result": [
       "function|alert_channel_result|function_attr:proisstrict"
      ],
@@ -28270,6 +28464,12 @@
      "proisstrict:payout_blocks_in_force": [
       "function|payout_blocks_in_force|function_attr:proisstrict"
      ],
+     "proisstrict:payout_safeguard_guard": [
+      "function|payout_safeguard_guard|function_attr:proisstrict"
+     ],
+     "proisstrict:payout_safeguards_missing": [
+      "function|payout_safeguards_missing|function_attr:proisstrict"
+     ],
      "proisstrict:payout_source_fence": [
       "function|payout_source_fence|function_attr:proisstrict"
      ],
@@ -28347,6 +28547,12 @@
      ],
      "prosecdef:agency_commission_post_pending": [
       "function|agency_commission_post_pending|security"
+     ],
+     "prosecdef:agency_payment_safeguard_guard": [
+      "function|agency_payment_safeguard_guard|security"
+     ],
+     "prosecdef:agency_payment_safeguards_missing": [
+      "function|agency_payment_safeguards_missing|security"
      ],
      "prosecdef:alert_channel_result": [
       "function|alert_channel_result|security"
@@ -28764,6 +28970,12 @@
      ],
      "prosecdef:payout_blocks_in_force": [
       "function|payout_blocks_in_force|security"
+     ],
+     "prosecdef:payout_safeguard_guard": [
+      "function|payout_safeguard_guard|security"
+     ],
+     "prosecdef:payout_safeguards_missing": [
+      "function|payout_safeguards_missing|security"
      ],
      "prosecdef:payout_source_fence": [
       "function|payout_source_fence|security"
@@ -40635,10 +40847,10 @@
   }
  },
  "heads": {
-  "0123": "80d96fec6897f0cf198331a3a619a186e8da9039b778a884af7ebb0568664402"
+  "0123": "4710452163e4b2f374fea426ab8716ef5d738e1138ba03541a05ea89ea67e93d"
  },
  "snapshots": {
-  "80d96fec6897f0cf198331a3a619a186e8da9039b778a884af7ebb0568664402": {
+  "4710452163e4b2f374fea426ab8716ef5d738e1138ba03541a05ea89ea67e93d": {
    "column_acl": [
     [
      "donations",
@@ -41075,6 +41287,8 @@
      "hyperchat_ledger",
      "hyperchat_ledger_poster"
     ],
+    "agency_payment_safeguard_guard": [],
+    "agency_payment_safeguards_missing": [],
     "alert_channel_result": [],
     "alert_delivery_health": [
      "hyperchat_app",
@@ -41353,6 +41567,8 @@
     ],
     "payment_webhook_secrets_audit": [],
     "payout_blocks_in_force": [],
+    "payout_safeguard_guard": [],
+    "payout_safeguards_missing": [],
     "payout_source_fence": [],
     "razorpay_integrity_parse": [
      "hyperchat_app"
@@ -41450,6 +41666,26 @@
      ],
      "provolatile": "v",
      "returns": "jsonb",
+     "strict": false
+    },
+    "agency_payment_safeguard_guard": {
+     "args": "",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "trigger",
+     "strict": false
+    },
+    "agency_payment_safeguards_missing": {
+     "args": "",
+     "lanname": "sql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "s",
+     "returns": "text[]",
      "strict": false
     },
     "alert_channel_result": {
@@ -42841,6 +43077,26 @@
      "returns": "record",
      "strict": false
     },
+    "payout_safeguard_guard": {
+     "args": "",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "trigger",
+     "strict": false
+    },
+    "payout_safeguards_missing": {
+     "args": "",
+     "lanname": "sql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "s",
+     "returns": "text[]",
+     "strict": false
+    },
     "payout_source_fence": {
      "args": "",
      "lanname": "plpgsql",
@@ -43345,6 +43601,8 @@
     "admin_session_present": "71d25a9f4dce00ae1156e194ba974c49",
     "agency_commission_post": "f2aa601bbaf903b362a9cf47f34ca95a",
     "agency_commission_post_pending": "9595d4f6b87bd45c0abb176f6398bfbb",
+    "agency_payment_safeguard_guard": "f2bc0d87f17c6b85f0548d7fc055deb5",
+    "agency_payment_safeguards_missing": "18d3311ef8e6e6d0c65702e81f35135c",
     "alert_channel_result": "eb12e8f4556e97b5c8127f83e0bde4f2",
     "alert_delivery_health": "9f1488bb5f0db792c473663364b66178",
     "alert_next_attempt_at": "62eea038c50cd1b0ff77e3e1b0bd12b3",
@@ -43484,6 +43742,8 @@
     "payment_stripe_coverage": "57840401b6da46409aaa81b7f96f7da7",
     "payment_webhook_secrets_audit": "7fc398d569f81166a1ac4a5cf3152b63",
     "payout_blocks_in_force": "bc2f19fef1a4bc62510320f33201ccc5",
+    "payout_safeguard_guard": "1f8c2c924f7ea38e9107dda3b978cd7d",
+    "payout_safeguards_missing": "3ec3696ae9f5fcdfe85d23337fd578de",
     "payout_source_fence": "911b4f82a13a5ed0b3b0fe1e614d8e38",
     "razorpay_integrity_parse": "ed630ac38aaec84517bb2abc05379a47",
     "razorpay_webhook_receive": "be0b7eb31b3d028e0643d136289edf00",
@@ -50246,6 +50506,22 @@
       "TRUNCATE"
      ]
     ],
+    "agency_finance_switches.agency_finance_switches_safeguard": [
+     "agency_payment_safeguard_guard",
+     "BEFORE",
+     "ROW",
+     [
+      "INSERT"
+     ]
+    ],
+    "agency_invoice_payments.agency_invoice_payments_safeguard": [
+     "agency_payment_safeguard_guard",
+     "BEFORE",
+     "ROW",
+     [
+      "INSERT"
+     ]
+    ],
     "donation_accounting_evaluations.donation_accounting_evaluations_ack_guard": [
      "payment_accounting_ack_guard",
      "BEFORE",
@@ -50678,6 +50954,14 @@
       "INSERT"
      ]
     ],
+    "ledger_payout_approval_policy.ledger_payout_approval_policy_safeguard": [
+     "payout_safeguard_guard",
+     "BEFORE",
+     "ROW",
+     [
+      "INSERT"
+     ]
+    ],
     "ledger_payout_batch_events.ledger_payout_batch_events_append_only": [
      "ledger_entries_append_only",
      "BEFORE",
@@ -50768,6 +51052,14 @@
       "TRUNCATE"
      ]
     ],
+    "ledger_payout_export_deliveries.ledger_payout_export_deliveries_safeguard": [
+     "payout_safeguard_guard",
+     "BEFORE",
+     "ROW",
+     [
+      "INSERT"
+     ]
+    ],
     "ledger_payout_exports.ledger_payout_exports_append_only": [
      "ledger_entries_append_only",
      "BEFORE",
@@ -50783,6 +51075,14 @@
      "STATEMENT",
      [
       "TRUNCATE"
+     ]
+    ],
+    "ledger_payout_exports.ledger_payout_exports_safeguard": [
+     "payout_safeguard_guard",
+     "BEFORE",
+     "ROW",
+     [
+      "INSERT"
      ]
     ],
     "ledger_payout_instruction_donations.ledger_payout_instruction_donations_append_only": [
@@ -50884,6 +51184,14 @@
      "STATEMENT",
      [
       "TRUNCATE"
+     ]
+    ],
+    "ledger_payout_manifests.ledger_payout_manifests_safeguard": [
+     "payout_safeguard_guard",
+     "BEFORE",
+     "ROW",
+     [
+      "INSERT"
      ]
     ],
     "ledger_payout_rules.ledger_payout_rules_append_only": [
@@ -51451,6 +51759,14 @@
      "STATEMENT",
      [
       "TRUNCATE"
+     ]
+    ],
+    "payment_payout_clearances.payment_payout_clearances_safeguard": [
+     "payout_safeguard_guard",
+     "BEFORE",
+     "ROW",
+     [
+      "INSERT"
      ]
     ],
     "payment_recovery_events.payment_recovery_events_guard": [

@@ -364,6 +364,14 @@
     "hyperchat_auth"
    ]
   },
+  "public.agency_payment_safeguard_guard()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_payment_safeguards_missing()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.agency_payout_availability(uuid)": {
    "from": "0001",
    "roles": [
@@ -1671,6 +1679,14 @@
    "roles": []
   },
   "public.payout_blocks_in_force(uuid,timestamp with time zone)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.payout_safeguard_guard()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.payout_safeguards_missing()": {
    "from": "0001",
    "roles": []
   },

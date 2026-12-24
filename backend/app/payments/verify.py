@@ -2946,7 +2946,9 @@ HEAD_DELTAS = {
         "gated walker over it is off until the owner's switch. The final-share settlement, the account hold and the "
         "commission poster are replaced to leave held money and unapproved donations out; the administrators' entry list knows "
         "the new kind and keeps 0122's session check. No function releases held "
-        "money. 0097's payout fence joins three tables. Same signatures, owners and ACLs of every replaced function.",
+        "money. 0097's payout fence joins three tables. Same signatures, owners and ACLs of every replaced function. Two "
+        "owner-only lists name the safeguards creator payouts and agency payments still need; a trigger before INSERT on "
+        "seven tables refuses the row while its list is not empty.",
         functions={"ledger_payout_exported": _fn("p_donation uuid, p_as_of timestamp with time zone", "boolean", "sql",
                                              _SPT_ONLY, volatile="s"),
                    "ledger_payout_donations": _fn("p_streamer uuid, p_as_of timestamp with time zone", "record", "sql",
@@ -2954,12 +2956,20 @@ HEAD_DELTAS = {
                    "ledger_held_sync": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
                    "ledger_set_held_funds": _fn("p_on boolean, p_operator text, p_approval_reference text, "
                                                 "p_reason text", "boolean", "plpgsql", _SPT_ONLY),
-                   "ledger_held_pending_gated": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
+                   "ledger_held_pending_gated": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY),
+                   "payout_safeguards_missing": _fn("", "text[]", "sql", _SPT_ONLY, volatile="s"),
+                   "agency_payment_safeguards_missing": _fn("", "text[]", "sql", _SPT_ONLY, volatile="s"),
+                   "payout_safeguard_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "agency_payment_safeguard_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
         pins={"ledger_payout_exported": "6d5c303aa50675fac5561f27907843b7",  # md5(prosrc), PostgreSQL 17
               "ledger_payout_donations": "4077ff9673f7212daa80074ec74ed129",
               "ledger_held_sync": "5549c106e93cfb716cdccc7471ed2785",
               "ledger_set_held_funds": "f668633f6a13b0028d7f06b35da54cb9",
               "ledger_held_pending_gated": "eda67229b88d59bf56545e7c4bffe9b4",
+              "payout_safeguards_missing": "3ec3696ae9f5fcdfe85d23337fd578de",
+              "agency_payment_safeguards_missing": "18d3311ef8e6e6d0c65702e81f35135c",
+              "payout_safeguard_guard": "1f8c2c924f7ea38e9107dda3b978cd7d",
+              "agency_payment_safeguard_guard": "f2bc0d87f17c6b85f0548d7fc055deb5",
               "ledger_payout_figures": "5b0ab3e6395877a6f1220136d83752ac",  # from here on: replaced bodies
               "ledger_payout_shadow_build": "f7d335327104159e1311481c9fa125e3",
               "ledger_fx_shares_settle": "ba9f0d98edd55734d3e00ead7700e2d9",
@@ -2975,12 +2985,21 @@ HEAD_DELTAS = {
                   **{(t, f"{t}_payout_fence"): ("payout_source_fence", "AFTER", "STATEMENT",
                                                 frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))
                      for t in ("ledger_payout_instruction_donations", "ledger_payout_batch_lines",
-                               "ledger_payout_batch_events")}},
+                               "ledger_payout_batch_events")},
+                  **{(t, f"{t}_safeguard"): (guard, "BEFORE", "ROW", frozenset({"INSERT"}))
+                     for guard, tables in (
+                         ("payout_safeguard_guard", ("ledger_payout_approval_policy", "ledger_payout_manifests",
+                                                     "ledger_payout_exports", "ledger_payout_export_deliveries",
+                                                     "payment_payout_clearances")),
+                         ("agency_payment_safeguard_guard", ("agency_finance_switches", "agency_invoice_payments")))
+                     for t in tables}},
         definers=frozenset({"ledger_held_sync", "ledger_set_held_funds", "ledger_held_pending_gated"}),
         fn_acls={"ledger_payout_exported": frozenset({"hyperchat_readonly"}),
                  "ledger_payout_donations": frozenset({"hyperchat_readonly"}),
                  "ledger_held_sync": frozenset(), "ledger_set_held_funds": frozenset(),
-                 "ledger_held_pending_gated": frozenset({"hyperchat_ledger_poster"})},
+                 "ledger_held_pending_gated": frozenset({"hyperchat_ledger_poster"}),
+                 "payout_safeguards_missing": frozenset(), "agency_payment_safeguards_missing": frozenset(),
+                 "payout_safeguard_guard": frozenset(), "agency_payment_safeguard_guard": frozenset()},
         relations={"ledger_held_moves": {"data": False}, "ledger_payout_instruction_donations": {"data": False},
                    "ledger_held_funds_switch": {"data": False}},
         table_acls={"ledger_held_moves": {"hyperchat_readonly": ("SELECT",)},
@@ -3130,6 +3149,8 @@ def all_heads() -> Expectations:
 
 
 FN_NAMES_ALL = tuple(sorted(all_heads().functions))
+# tables of another area that carry a pinned trigger (0123): the pinned triggers are compared
+PINNED_TRIGGER_ONLY = frozenset(rel for rel, _ in all_heads().triggers) - frozenset(all_heads().trigger_relations)
 
 
 # ── §6A baseline values (OD-5, owner 2026-11-17): the 0034 values reconciled A = B = C on PG 15.20 / 17.12 (A5a-R2) ──
@@ -3480,8 +3501,9 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
         for entry in sorted(want - held[name]):
             flag("role", name, "role_holding_missing:" + ":".join((name, *entry)))
 
-    # §5.5 triggers: exact binding; any other trigger on these relations is unexpected
-    live = {(t["rel"], t["name"]): t for t in each(cat["triggers"])}
+    # §5.5 triggers: exact binding; any other trigger on these relations is unexpected (PINNED_TRIGGER_ONLY aside)
+    live = {(t["rel"], t["name"]): t for t in each(cat["triggers"])
+            if t["rel"] not in PINNED_TRIGGER_ONLY or (t["rel"], t["name"]) in union.triggers}
     for key, (fn, timing, level, events) in sorted(trigger_pins.items()):
         t, entity = live.get(key), ".".join(key)
         if t is None:
@@ -3634,7 +3656,7 @@ class Verifier:
             "function_rights": q(CAT_FUNCTION_RIGHTS, names), "schema_create": q(CAT_SCHEMA_CREATE),
             "function_acl": q(CAT_FUNCTION_ACL, names), "schema_acl": q(CAT_SCHEMA_ACL),
             "table_acl": q(CAT_TABLE_ACL, rels), "column_acl": q(CAT_COLUMN_ACL, rels),
-            "triggers": q(CAT_TRIGGERS, {"rels": list(union.trigger_relations)}),
+            "triggers": q(CAT_TRIGGERS, {"rels": [*union.trigger_relations, *sorted(PINNED_TRIGGER_ONLY)]}),
             "rules": q(CAT_RULES, {"rels": list(union.read_relations)}),
             "functions": q(CAT_FUNCTIONS, names), "holdings": q(CAT_HOLDINGS, {"roles": sorted(union.holdings)}),
         }
