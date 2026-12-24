@@ -169,6 +169,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Get Logo
+         * @description An agency's logo as an image (404 without one, or without the agency).
+         */
+        get: operations["admin_get_logo_api_v1_admin_agencies__agency_id__logo_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agencies/{agency_id}/margins": {
         parameters: {
             query?: never;
@@ -2370,7 +2390,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get Logo
+         * @description The signed-in owner's own logo as an image (404 without one), for the portal page to show.
+         */
+        get: operations["get_logo_api_v1_agency_profile_logo_get"];
         /**
          * Put Logo
          * @description Set or replace the logo: the request body is the image (JPEG, PNG or WebP up to 5 MB), validated and re-encoded
@@ -6556,6 +6580,37 @@ export interface operations {
             };
         };
     };
+    admin_get_logo_api_v1_admin_agencies__agency_id__logo_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The logo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     agency_margins_api_v1_admin_agencies__agency_id__margins_get: {
         parameters: {
             query?: never;
@@ -10422,6 +10477,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_logo_api_v1_agency_profile_logo_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The logo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": unknown;
                 };
             };
         };

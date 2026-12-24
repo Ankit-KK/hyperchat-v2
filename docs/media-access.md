@@ -1,7 +1,9 @@
 # Private media and signed URLs
 
 **All media buckets are private** (owner decision 2026-12-05): no r2.dev URL, no public custom domain, no Worker, no
-proxy. Every retrieval is a presigned S3 `GET` issued by the backend. No migration; uploads and storage are unchanged.
+proxy. Every retrieval by a browser or player is a presigned S3 `GET` issued by the backend, with **one approved
+exception** (owner decision 2026-12-23): the agency's logo, which the API answers itself. Any other exception needs the
+owner's approval. No migration; uploads and storage are unchanged.
 
 The database keeps the same URL as before, `<HYPERCHAT_R2_PUBLIC_BASE_URL>/<key>`. It is now an **identifier**: the
 setting is a fixed prefix and need not resolve. **Do not change it** on an environment that already has rows.
@@ -17,6 +19,7 @@ setting is a fixed prefix and need not resolve. **Do not change it** on an envir
 | One donation's media | `POST /api/v1/dashboard/streamers/{s}/donations/{id}/media` | same; that creator's paid donation | 120 s |
 | Telegram / Discord buttons | moderation messages | the creator's moderators, as before | 1 h |
 | Pictures: logos, backgrounds, sound thumbnails and images | inside the responses that list them (public ones need no registration) | same as the response | 24 h, the same URL reused for 12 h |
+| An agency's logo | `GET /api/v1/agency/profile/logo`, `GET /api/v1/admin/agencies/{id}/logo` | the agency's owner (own logo only), or an administrator | the approved exception, no URL: the API answers the image, `no-store` |
 | Silent file | `GET /obs/silence.mp3` (served by the API; generated, not from R2) | none: 4 KB of silence | never expires |
 
 Audio and donor media stay identifiers in lists; one request gets one item. Anonymous previews are limited per IP
@@ -51,12 +54,11 @@ and then runs every check it runs for a URL. The donation always stores the serv
 - **Release 1 sends and accepts both forms.** Release 2: the pages send identifiers. Release 3a: answers stop carrying
   URLs. Release 3b: URLs are refused as input. 3a and 3b each need the owner's approval. Going back: the pages first, then
   the API (an older API refuses the new fields).
-- **Limits that stay:** the donor has no account, so whoever holds an `upload_id` can attach that file to more than one
-  donation to the same creator within 23 hours (as with the URL); preventing it needs a table and its own approval. A
-  library file must never be overwritten with another sound under the same name: its `sound_id` would not change.
-- **Later payment attempts** (`PaymentService.next_attempt`, older than the identifiers) copy the stored file and do not
-  repeat these checks before the new order: a sound hidden or replaced since the first attempt can still be paid for (the
-  file the donor chose, never another), and an upload that has expired is refused only after the order exists.
+- **Limits that stay:** an `upload_id` is valid for 23 hours, for one creator and one kind of file, and is not tied to a
+  single donation (the URL is not either); tying it needs a table and its own approval. A library file must never be
+  overwritten with another sound under the same name: its `sound_id` would not change.
+- **Later payment attempts** (`PaymentService.next_attempt`) use the file recorded with the donation, never another one.
+  They take no identifier and are not part of this change.
 
 ## Anonymous previews
 
