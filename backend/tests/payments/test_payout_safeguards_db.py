@@ -231,15 +231,14 @@ RUN_TIME_SQL = {"payment_accounting_append_only", "payment_evidence_guard"}
 DYNAMIC = re.compile(r"\bexecute\s+(?!function\b|procedure\b)", re.I)  # SQL a function puts together cannot be searched
 
 
-def _functions() -> dict[str, str]:
+def _functions(conn) -> dict[str, str]:
     """{name: definition without comments} of every function outside the system schemas."""
-    with fixture_db() as conn:
-        rows = conn.execute(
-            "SELECT p.proname || CASE WHEN n.nspname = 'public' THEN '' ELSE '@' || n.nspname END, "
-            "string_agg(pg_get_functiondef(p.oid), E'\\n') FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
-            "WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%' AND "
-            "p.prokind IN ('f', 'p') AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass "
-            "AND d.objid = p.oid AND d.deptype = 'e') GROUP BY 1").fetchall()
+    rows = conn.execute(
+        "SELECT p.proname || CASE WHEN n.nspname = 'public' THEN '' ELSE '@' || n.nspname END, "
+        "string_agg(pg_get_functiondef(p.oid), E'\\n') FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+        "WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%' AND "
+        "p.prokind IN ('f', 'p') AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass "
+        "AND d.objid = p.oid AND d.deptype = 'e') GROUP BY 1").fetchall()
     return {name: re.sub(r"/\*.*?\*/", " ", re.sub(r"--[^\n]*", " ", text), flags=re.S) for name, text in rows}
 
 
@@ -248,21 +247,34 @@ def _writes(text: str, table: str) -> bool:
                           text, re.I))
 
 
-def test_every_function_that_reaches_a_guarded_table_is_known():
-    """A new function that names, writes or leads to a guarded table fails here until it is listed; so does a function
-    that puts SQL together at run time."""
-    functions = _functions()
-    assert len(functions) > 300
+def _differences(functions: dict[str, str]) -> list[str]:
+    """Every difference between these functions and the lists above, of all tables together ([] = exactly the lists)."""
+    out, reach = [], set()
+
+    def compare(what: str, found: set, listed: set) -> None:
+        out.extend([f"{what}: {n} is not listed" for n in sorted(found - listed)]
+                   + [f"{what}: {n} is listed but not found" for n in sorted(listed - found)])
     for table in GUARDED:
-        assert {n for n, t in functions.items() if _writes(t, table)} == WRITERS[table], table
-        assert {n for n, t in functions.items() if re.search(rf"\b{table}\b", t)} == (
-            WRITERS[table] | READERS.get(table, set())), table
-    reach = set().union(*WRITERS.values())
+        writers = {n for n, t in functions.items() if _writes(t, table)}
+        reach |= writers
+        compare(f"writes {table}", writers, WRITERS[table])
+        compare(f"reads {table}", {n for n, t in functions.items() if re.search(rf"\b{table}\b", t)} - writers,
+                READERS.get(table, set()))
     while more := {n for n, t in functions.items() if any(re.search(rf"\b{r}\b", t) for r in reach)} - reach:
         reach |= more
-    assert reach == set(REACH)
-    assert {n for n, t in functions.items() if DYNAMIC.search(t)} == RUN_TIME_SQL
+    compare("leads to a writer", reach, set(REACH))
+    compare("SQL put together at run time", {n for n, t in functions.items() if DYNAMIC.search(t)}, RUN_TIME_SQL)
+    return out
+
+
+def test_every_function_that_reaches_a_guarded_table_is_known():
+    """A new function that names, writes or leads to a guarded table fails here until it is listed; so does a function
+    that puts SQL together at run time, and a listed one that is gone. All differences are shown at once."""
     with fixture_db() as conn:
+        functions = _functions(conn)
+        assert len(functions) > 300
+        differences = _differences(functions)
+        assert not differences, "\n".join(differences)
         for fn, expected in REACH.items():
             allowed = {r for (r,) in conn.execute(
                 "SELECT r.rolname FROM pg_roles r, pg_proc p WHERE p.proname = %s AND r.rolname LIKE 'hyperchat\\_%%' "
@@ -271,13 +283,45 @@ def test_every_function_that_reaches_a_guarded_table_is_known():
             assert allowed == expected, fn
 
 
-def test_the_search_notices_a_new_writer_and_a_new_caller():
+def test_the_search_notices_new_functions_in_the_database():
+    """A new writer, a caller of it, a reader and one that puts SQL together, each created for real and rolled back."""
     with fixture_db() as conn, conn.transaction(force_rollback=True):
-        conn.execute("CREATE FUNCTION public.zz_new_way() RETURNS void LANGUAGE sql AS $$ "
+        conn.execute("CREATE FUNCTION public.zz_writer() RETURNS void LANGUAGE sql AS $$ "
                      "INSERT  INTO ledger_payout_exports (body) VALUES ('x') $$")
-        text = conn.execute("SELECT pg_get_functiondef('public.zz_new_way()'::regprocedure)").fetchone()[0]
+        conn.execute("CREATE FUNCTION public.zz_caller() RETURNS void LANGUAGE plpgsql AS $$ "
+                     "BEGIN PERFORM public.zz_writer(); END $$")
+        conn.execute("CREATE FUNCTION public.zz_reader() RETURNS bigint LANGUAGE sql AS $$ "
+                     "SELECT count(*) FROM public.agency_invoice_payments $$")
+        conn.execute("CREATE FUNCTION public.zz_run_time() RETURNS void LANGUAGE plpgsql AS $$ "
+                     "BEGIN EXECUTE format('SELECT %s', 1); END $$")
+        text = conn.execute("SELECT pg_get_functiondef('public.zz_writer()'::regprocedure)").fetchone()[0]
+        assert _differences(_functions(conn)) == [
+            "writes ledger_payout_exports: zz_writer is not listed",
+            "reads agency_invoice_payments: zz_reader is not listed",
+            "leads to a writer: zz_caller is not listed", "leads to a writer: zz_writer is not listed",
+            "SQL put together at run time: zz_run_time is not listed"]
     assert _writes(text, "ledger_payout_exports") and not _writes(text, "ledger_payout_export_deliveries")
     assert DYNAMIC.search("BEGIN EXECUTE format('x'); END") and not DYNAMIC.search("EXECUTE FUNCTION public.x()")
+
+
+def _assert_each_change_is_reported(functions: dict[str, str]) -> None:
+    for table in GUARDED:  # on every table, not only the first
+        assert not WRITERS[table] & READERS.get(table, set()), table
+        assert _differences({**functions, "zz_new": f"SELECT 1 FROM public.{table}"}) == [
+            f"reads {table}: zz_new is not listed"]
+        assert _differences({**functions, "zz_new": f"INSERT INTO public.{table} DEFAULT VALUES"}) == [
+            f"writes {table}: zz_new is not listed", "leads to a writer: zz_new is not listed"]
+        for kind, names in (("writes", WRITERS[table]), ("reads", READERS.get(table, set()))):
+            for name in names:
+                gone = {n: t for n, t in functions.items() if n != name}
+                assert f"{kind} {table}: {name} is listed but not found" in _differences(gone), name
+
+
+def test_the_search_notices_a_new_and_a_missing_function_on_every_table():
+    with fixture_db() as conn:
+        functions = _functions(conn)
+    assert _differences(functions) == []
+    _assert_each_change_is_reported(functions)
 
 
 def test_every_guarded_table_has_its_guard_and_no_other_way_in():
