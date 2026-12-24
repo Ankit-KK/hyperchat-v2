@@ -2989,6 +2989,23 @@ HEAD_DELTAS = {
         runtime_rights={"ledger_held_moves": frozenset(), "ledger_payout_instruction_donations": frozenset(),
                         "ledger_held_funds_switch": frozenset()},
     ),
+    "0134": _delta(
+        "passkeys for confirming a refund and resolving a captured payment (Q-111, SR-C1-8): payment_refund_confirm loses "
+        "its administrator argument and takes the administrator from the step-up grant; the new payment_capture_resolve "
+        "(EXECUTE app only) is the one writer of a resolution, and system_alert_record no longer accepts that kind; "
+        "payment_refund_confirmations keeps the grant, the payment_refund_queue view shows the account.",
+        functions={"payment_refund_confirm": _fn("p_payment_id text, p_reason text, p_reference text", "record", "plpgsql",
+                                                 _SPT_ONLY),
+                   "payment_capture_resolve": _fn("p_payment_id text, p_resolution text, p_refund_id text", "record",
+                                                  "plpgsql", _SPT_ONLY)},
+        pins={"payment_refund_confirm": "ce71e7fce00b9ad64cb4b62940f23e9d",
+              "payment_capture_resolve": "1b6afdc8b80970b19658439caff43d27",
+              "system_alert_record": "e6d2a8051529b006d341415b202e934c"},
+        definers=frozenset({"payment_refund_confirm", "payment_capture_resolve"}),
+        fn_acls={"payment_refund_confirm": frozenset({"hyperchat_app"}),
+                 "payment_capture_resolve": frozenset({"hyperchat_app"})},
+    ),
+
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

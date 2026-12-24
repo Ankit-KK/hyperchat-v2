@@ -152,13 +152,31 @@ intent's advisory lock) and refuses a Stripe attempt for an India-routed or unkn
   `public.payment_refund_queue` (`queued` → `operator_confirmed` → `refunded` / `refund_partial` only from signed
   refund evidence, OD-S01-2; `evidence_overdue` 7 days after confirmation without it). For Stripe the operator asks
   the partner (P-5): no refund API call exists. `operator_confirmed` comes only from
-  `POST /api/v1/admin/payments/refund-queue/{payment_id}/confirm` (admin session + CSRF; `pay_` or `pi_` id; body
+  `POST /api/v1/admin/payments/refund-queue/{payment_id}/confirm` (admin session + CSRF + passkey; `pay_` or `pi_` id; body
   `reason` and `reference`: a Razorpay `rfnd_` id, or for Stripe a `re_` id or the partner's reference). It writes one
   append-only `payment_refund_confirmations` row (who, when, why, provider, reference) through the
-  `payment_refund_confirm` definer, which re-checks an active admin and that the payment is still `queued`; the queue
+  `payment_refund_confirm` definer, which takes the administrator from the approval, re-checks that they are active and
+  that the payment is still `queued`; the queue
   shows `operator_confirmed_by` and `refund_reference`. A payment already resolved through the older
   captured-without-donation resolve route (`pay_` only) shows `resolved` with that resolution's reason, actor and
   refund id, and cannot be confirmed again (409).
+- **Passkeys for both records (Q-111, migration 0134)**: confirming a refund and resolving a captured payment need an
+  approval of exactly that case, while step-up enforcement is `draft` too. Without one the answer is 403
+  `step_up_required` with the action, target and parameters to approve.
+  - The approval covers the provider, its account, the payment, order and donation, the alert, the captured amount and
+    currency, the amount already refunded by signed evidence, and the outcome with its reference and reason. The database
+    compares them with its own rows. An unknown value is bound as `null`: show "not known", never 0.
+  - Both lists (`refund-queue`, `captured-without-donation`) show every value of the case that the approval binds, so a
+    screen can refuse to offer an approval whose values differ from what it shows.
+  - Right before the record is written, after every other lock, the database locks the administrator's row and the row of
+    the session the approval was given in, and checks both again: active administrator, session not revoked and not
+    expired by the clock. Another live session of the same administrator does not count. If not: `not_authorized`.
+    A sign-out at the same time either comes first, and the call is refused, or waits until the record is stored. This change does not claim
+    complete protection against concurrent changes; the documented limits are in the internal design record.
+  - A refused call leaves the approval usable. A signed refund that arrives in between makes it stale.
+  - A payment whose refund is confirmed can no longer be resolved as well (409). It leaves the captured-payment list and
+    stays in the refund queue until the signed refund arrives.
+  - Confirmations from before 0134 have no `grant_id`: the administrator named there was not proven by a passkey.
   Operators list the queue with `GET /api/v1/admin/payments/refund-queue` (admin session, `no-store`; B5): oldest
   first, `state` = `open` (default: `queued`, `operator_confirmed` and `refund_partial`, so a confirmed refund stays
   listed until signed evidence arrives), one state, or `all`; `limit` 1-200, `offset`. The API role has SELECT on

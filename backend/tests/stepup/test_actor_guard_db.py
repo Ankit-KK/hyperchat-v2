@@ -61,7 +61,7 @@ COLUMNS = {
     "ledger_creator_rates.actor_user_id": COMPARED, "agency_classification_events.actor_user_id": COMPARED,
     "creator_classification_events.actor_user_id": COMPARED,
     "ledger_adjustments.actor_user_id": "owner-run, no runtime role may execute its writer",
-    "payment_refund_confirmations.actor_user_id": "confirming a refund needs no passkey today (open owner question)",
+    "payment_refund_confirmations.actor_user_id": FROM_GRANT,  # 0134
     "stepup_actor_records.actor_user_id": "the proof itself",
     "streamer_name_changes.actor_user_id": "no passkey action: the creator or an administrator renames",
     "moderation_actions.actor_user_id": NOT_ADMIN, "moderation_actions.moderator_id": NOT_ADMIN,
@@ -98,6 +98,7 @@ FUNCTIONS = {
     "ledger_settlement_import": GRANT_USER, "ledger_settlement_sync_request": GRANT_USER,
     "kyc_identity_match_resolve": GRANT_USER, "agency_classify": GRANT_USER, "creator_classify": GRANT_USER,
     "agency_commission_release": GRANT_USER,
+    "payment_refund_confirm": GRANT_USER, "payment_capture_resolve": GRANT_USER,  # 0134
 }
 UNGUARDED_FUNCTIONS = {
     "agency_owner_invite_withdraw": "records no name: withdraws only the administrator's own invitation",
@@ -106,7 +107,6 @@ UNGUARDED_FUNCTIONS = {
     "ledger_settlement_preview": "reads only", "ledger_admin_creator_rates": "reads only",
     "ledger_creator_rate_set": COLUMNS["ledger_creator_rates.actor_user_id"],
     "ledger_shadow_adjustment_record": COLUMNS["ledger_adjustments.actor_user_id"],
-    "payment_refund_confirm": COLUMNS["payment_refund_confirmations.actor_user_id"],
     "donation_audio_replay": "a creator or moderator replays an alert; no passkey action, records only a label",
 }
 FIND_COLUMNS = """

@@ -631,11 +631,13 @@ export type Capture = {
   created_at: string;
   code: string;
   payment_id: string;
-  order_id: string;
-  account: string;
-  amount_paise: number;
-  currency: string;
+  provider: string;
+  order_id: string | null; // null here and below: not known
+  account: string | null;
+  amount_paise: number | null;
+  currency: string | null;
   imported_donation_id: string | null;
+  refunded_paise: number; // signed refunds only; 0: none on record
 };
 export type Integrity = {
   total: number;
@@ -674,6 +676,7 @@ export type RefundRow = {
   alert_id: string;
   alerted_at: string;
   provider: string;
+  account: string | null; // the provider account (0134)
   payment_id: string;
   order_id: string | null;
   donation_id: string | null;
@@ -746,7 +749,11 @@ export const ops = {
       }),
     ),
   /** Records a refund made (Razorpay) or asked of the partner (Stripe); never refunds. Not a step-up action. */
-  confirmRefund: async (paymentId: string, body: { reason: string; reference: string }) =>
+  confirmRefund: async (
+    paymentId: string,
+    body: { reason: string; reference: string },
+    grant: string | null,
+  ) =>
     cast<{
       payment_id: string;
       state: string;
@@ -757,12 +764,14 @@ export const ops = {
     }>(
       await adminApi.post("/api/v1/admin/payments/refund-queue/{payment_id}/confirm", body, {
         params: { payment_id: paymentId },
+        init: grantHeaders(grant),
       }),
     ),
-  resolve: async (paymentId: string, body: Resolution) =>
+  resolve: async (paymentId: string, body: Resolution, grant: string | null) =>
     cast<{ payment_id: string; reason: string; refund_id: string | null; resolved_at: string }>(
       await adminApi.post("/api/v1/admin/payments/captured-without-donation/{payment_id}/resolve", body, {
         params: { payment_id: paymentId },
+        init: grantHeaders(grant),
       }),
     ),
 };

@@ -3,7 +3,7 @@
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState } from "react";
 import { major, ops, type Ctx, type RefundRow, type RefundView } from "../lib/admin";
-import { refundBody, refundStateText } from "../lib/refunds";
+import { amountText, refundApproval, refundBody, refundStateText } from "../lib/refunds";
 import { when } from "./applications";
 import { useGuard } from "./approval";
 import { useRun } from "./kyc";
@@ -13,7 +13,8 @@ import { Pager, useList } from "./paging";
  * The refund queue (backend B5, 0089): duplicate captures on a paid donation intent that are waiting for a refund.
  * This records; it never refunds. An operator makes the refund (Razorpay dashboard) or asks the partner (Stripe) and
  * records it here, with a reason and the provider's reference. The payment then reads "confirmed", not "refunded": a
- * refund counts only once the provider's signed evidence arrives. The API's own refusal is shown as it is.
+ * refund counts only once the provider's signed evidence arrives. Recording always takes the administrator's passkey
+ * for exactly this payment, amount, reason and reference (0134). The API's own refusal is shown as it is.
  */
 const VIEWS: [RefundView, string][] = [
   ["open", "Open (queued, confirmed, partly refunded)"],
@@ -41,7 +42,8 @@ export function RefundQueue({ ctx }: { ctx: Ctx }) {
     <section aria-label="Refunds" className="space-y-3 text-sm">
       <p className="text-muted-foreground">
         Duplicate payments waiting for a refund. Make the refund yourself (Razorpay dashboard) or ask the
-        partner (Stripe), then record it here. Recording never refunds anything and moves no money.
+        partner (Stripe), then record it here with your passkey. Recording never refunds anything and moves no
+        money.
       </p>
       {panel}
       <div aria-live="polite">{note && <Alert tone={note.tone}>{note.text}</Alert>}</div>
@@ -93,13 +95,16 @@ function RefundItem({
   const [reason, setReason] = useState("");
   const [reference, setReference] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
-  const amount =
-    r.captured_paise != null && r.currency ? major(r.captured_paise, r.currency) : "amount not recorded";
+  const amount = amountText(r.captured_paise, r.currency);
   return (
     <li className="space-y-2 rounded-md border border-border p-3">
       <p>
         <span className="font-medium">{r.payment_id}</span> · {r.provider} · {amount} ·{" "}
         {refundStateText(r.state)} · alerted {when(r.alerted_at)}
+      </p>
+      <p className="text-muted-foreground">
+        Account {r.account ?? "not known"} · order {r.order_id ?? "not known"} · donation{" "}
+        {r.donation_id ?? "not known"}
       </p>
       {r.evidence_overdue && (
         <Alert tone="error">
@@ -138,10 +143,10 @@ function RefundItem({
             void run(
               () =>
                 guard(
-                  { action: "payments.refund.confirm", target: `payment:${r.payment_id}` },
-                  built.body,
-                  () => ops.confirmRefund(r.payment_id, built.body),
-                  { passkey: false, who: `${r.payment_id} (${amount})` },
+                  { action: "payment.refund.confirm", target: `payment:${r.payment_id}` },
+                  refundApproval(r, built.body),
+                  (g) => ops.confirmRefund(r.payment_id, built.body, g),
+                  { always: true },
                 ),
               () => `Recorded for ${r.payment_id}: confirmed, waiting for the provider's signed evidence.`,
             ).then((ok) => ok && (setReason(""), setReference("")));
