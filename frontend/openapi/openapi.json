@@ -10175,7 +10175,8 @@
                     "component_reversal",
                     "fx_settlement_adjustment",
                     "fx_final_share",
-                    "fx_refund_difference"
+                    "fx_refund_difference",
+                    "held_move"
                   ],
                   "type": "string"
                 },

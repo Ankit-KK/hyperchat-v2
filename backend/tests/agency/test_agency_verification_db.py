@@ -429,8 +429,8 @@ def test_a_lift_proves_the_partnership_was_active_at_checkout(portal, identity):
         agency_id, streamer = conn.execute("SELECT f.agency_id::text, u.streamer_id::text FROM "
                                            "public.agency_affiliations f JOIN public.user_signups u ON u.id = f.signup_id "
                                            "WHERE f.id = %s", (aff,)).fetchone()
-    during = make_donation(streamer, at=datetime.now(UTC))
-    before = make_donation(streamer, at=datetime.now(UTC) - timedelta(days=1))
+    during = make_donation(streamer, moderation="approved", at=datetime.now(UTC))
+    before = make_donation(streamer, moderation="approved", at=datetime.now(UTC) - timedelta(days=1))
     assert a.post(f"{AFF}/{aff}/terminate", json={"cause": "creator_request", "note": "ended"},
                   headers=h).status_code == 200
     for did, minor in ((during, 3000), (before, 2000)):  # TEST-ONLY: posted after the termination, as 0073 holds them

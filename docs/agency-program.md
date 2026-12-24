@@ -170,7 +170,8 @@ newest row is the value. `GET /api/v1/admin/creators` shows it and filters by it
     the checkout, is refused as `not_active_at_checkout`. While 0082 is off nothing activates, so nothing is released.
 - **For the funds work:**
   - `agency_commission_block_reason(donation)`: NULL, or `unknown_accrual` | `for_cause_hold` | `withheld` |
-    `agency_suspended` | `agency_closed` | `affiliation_not_active`. The invoice balance counts only NULL.
+    `agency_suspended` | `agency_closed` | `affiliation_not_active` | `donation_not_approved` (0123: the donation is pending or
+    rejected, or its money is still in the held account). The invoice balance counts only NULL.
   - `agency_funds_hold(agency)`: NULL | `suspended` | `for_cause_hold`.
   - `agency_portal_access(agency)`.
   - None of these replaces eligibility or the G7/G8 checks.
@@ -615,6 +616,14 @@ credits; Stripe transfers) re-rendering the seam, and the owner's decision recor
 
 A payment record writes down what an administrator paid **by hand**. It moves no money, calls no provider, and no code
 path here sends money. Paying any agency still needs the owner's separate approval.
+
+**Closed until its safeguards are installed (0123).** `agency_payment_safeguards_missing()` names what is still required:
+`payee_verification_bound` (0133), `voided_payment_kept` (0138), `payment_evidence`, `check_before_transfer` and
+`refund_dispute_reconciliation` (0146). While the list is not empty the database refuses (SQLSTATE `HC123`) to turn the
+`payments` switch on and to record a payment or a correction. Turning the switch off, voiding, and the `eligibility` switch
+stay possible. The payment and correction routes then answer 409 `safeguards_missing`; nothing is written and the step-up
+grant stays unspent. Only the migration that brings a safeguard takes out its entry. An empty list does not authorize a payment.
+The upgrade to 0123 stops while the switch is on.
 
 - `POST /api/v1/admin/agency-invoices/{id}/payment` `{paid_on, method, reference, note?, payout_line_ref?}` (201;
   step-up `agency.invoice.pay` on `agency-invoice:{id}` with `{method, reference}`) moves `approved` to `paid` for the
