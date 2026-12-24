@@ -189,8 +189,7 @@ DUE_SQL = f"""
                           '[]'::jsonb) FROM s),
             'receipts', (WITH RECURSIVE chain (id) AS (  -- every receipt 0122 asks: by reference or UTR, and its corrections
                              SELECT c.id FROM public.ledger_settlement_receipts c JOIN s ON s.provider = c.provider
-                                  AND (c.settlement_ref = s.provider_ref OR c.reference IN (
-                                      SELECT u.utr FROM public.ledger_settlement_states u WHERE u.settlement_id = s.id))
+                                  AND {_FX._names("c")}
                              UNION
                              SELECT x.id FROM public.ledger_settlement_receipts x JOIN chain ON x.supersedes_id = chain.id)
                          SELECT COALESCE(jsonb_agg(jsonb_build_object(
@@ -301,8 +300,7 @@ NOTE_SQL = f"""
                 SELECT c.supersedes_id, c.provider, c.settlement_ref, c.reference
                 FROM public.ledger_settlement_receipts c JOIN chain ON c.id = chain.supersedes_id)
             SELECT TG_TABLE_NAME::text, s.provider, s.provider_ref FROM public.ledger_settlements s
-            WHERE EXISTS (SELECT 1 FROM chain WHERE chain.provider = s.provider AND (chain.settlement_ref = s.provider_ref
-                OR chain.reference IN (SELECT u.utr FROM public.ledger_settlement_states u WHERE u.settlement_id = s.id)));
+            WHERE EXISTS (SELECT 1 FROM chain WHERE chain.provider = s.provider AND {_FX._names("chain")});
         ELSE
             RAISE EXCEPTION 'no rule for the donations of %', TG_TABLE_NAME;
         END IF;

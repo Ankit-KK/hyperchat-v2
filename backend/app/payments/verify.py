@@ -3012,8 +3012,8 @@ HEAD_DELTAS = {
                    "ledger_fx_hold_gaps": _fn("", "record", "sql", _SPT_ONLY, volatile="s"),
                    "ledger_fx_hold_alert": _fn("", "void", "plpgsql", _SPT_ONLY)},
         pins={"ledger_fx_hold_reasons": "9aa8fea1f3171073c205eec5dbbeb2cd",  # md5(prosrc) of the rendered bodies
-              "ledger_fx_hold_due": "046cd1be6ca9bd7a963bcb8f436155ba",
-              "ledger_fx_hold_judge": "a87a0f55cd234ddb4f4fdad85c095f4b", "ledger_fx_hold_note": "cb4200a991f0233a9ceba09df736f6a4",
+              "ledger_fx_hold_due": "a163d384e06846652439c5280c1d6f3b",
+              "ledger_fx_hold_judge": "a87a0f55cd234ddb4f4fdad85c095f4b", "ledger_fx_hold_note": "ba73821cdbe03366222e3af7372e9917",
               "ledger_fx_hold_record": "c8bf44bb300273d5d1510729e26c0f5e", "ledger_fx_recorded_holds": "a729e07ef4b576f828b9f8e7d83c62a7",
               "ledger_fx_hold_reassess": "5692f701c77ed9eef027c6e53c59845a", "ledger_fx_hold_gaps": "80c9700f7e17bd1747f52e55a682a92e",
               "ledger_fx_hold_alert": "bf5f9c6022ed8d3174b6c6d670969880",

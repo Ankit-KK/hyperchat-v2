@@ -42016,10 +42016,10 @@
   }
  },
  "heads": {
-  "0145": "5747042bc3ad8d5c547caad859c938399cfb2ae3802a13998e055eca5daf9ab8"
+  "0145": "ac2cc81d6e0d06afa0c192a0afa9ac0f45447d3f0877e7681770b8694a588304"
  },
  "snapshots": {
-  "5747042bc3ad8d5c547caad859c938399cfb2ae3802a13998e055eca5daf9ab8": {
+  "ac2cc81d6e0d06afa0c192a0afa9ac0f45447d3f0877e7681770b8694a588304": {
    "column_acl": [
     [
      "donations",
@@ -44878,10 +44878,10 @@
     "ledger_fx_account_holds": "77b6ad5635a5b2dd383a530b24b59962",
     "ledger_fx_evidence_state": "3d86941b73906e8e4a3fc9d04b48eef1",
     "ledger_fx_hold_alert": "bf5f9c6022ed8d3174b6c6d670969880",
-    "ledger_fx_hold_due": "046cd1be6ca9bd7a963bcb8f436155ba",
+    "ledger_fx_hold_due": "a163d384e06846652439c5280c1d6f3b",
     "ledger_fx_hold_gaps": "80c9700f7e17bd1747f52e55a682a92e",
     "ledger_fx_hold_judge": "a87a0f55cd234ddb4f4fdad85c095f4b",
-    "ledger_fx_hold_note": "cb4200a991f0233a9ceba09df736f6a4",
+    "ledger_fx_hold_note": "ba73821cdbe03366222e3af7372e9917",
     "ledger_fx_hold_reasons": "9aa8fea1f3171073c205eec5dbbeb2cd",
     "ledger_fx_hold_reassess": "5692f701c77ed9eef027c6e53c59845a",
     "ledger_fx_hold_record": "c8bf44bb300273d5d1510729e26c0f5e",

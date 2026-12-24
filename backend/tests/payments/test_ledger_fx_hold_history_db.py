@@ -90,13 +90,13 @@ def test_a_hold_is_recorded_when_it_starts_changes_and_ends_and_reading_again_ad
 
 
 def test_the_clearance_names_the_failed_settlement_and_every_receipt_it_ever_had():
-    """By its UTR, then corrected twice: each step is recorded, also where the last correction names no settlement at all."""
+    """By its UTR (typed in another case), then corrected twice: each step is recorded, also where the last correction names no settlement at all."""
     sid, did, pid, ref = _donation()
     second, utr = _ref("setl_TEST"), _ref("UTRTEST")
     _synced([_row(ref, pid)])
     _synced([_row(second, pid, utr=utr)], receipt=False)
     _synced([_row(second, pid, utr=utr)], status="failed", receipt=False)
-    late = _receipt_call(settlement_ref=None, reference=utr, amount=NET)["receipt_id"]
+    late = _receipt_call(settlement_ref=None, reference=utr.swapcase(), amount=NET)["receipt_id"]
     zero = _receipt_call(settlement_ref=None, amount=0, supersedes=late)["receipt_id"]
     moved = _receipt_call(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET, supersedes=zero)["receipt_id"]
     assert [h[:2] for h in _history(did)] == [("placed", ["duplicate"]), ("cleared", []), ("placed", ["unresolved"]),
