@@ -11,9 +11,8 @@ migration. An overlay asks for it each time it (re)subscribes.
 
 - The token's creator's newest `audio-now-playing` or `vaani-celebration` event, if it is at most **30 seconds** old: the
   age at which the publisher already drops a late `audio-now-playing` (P10-D11). Only the newest one, never a backlog.
-- `data` is that event rendered **now** by the publisher's renderer, with the same `event_id` (only a silent item's
-  `audio_url` differs: the API's own `/obs/silence.mp3`; overlays do not use it). So a
-  donation that has since been rejected or fully reversed gives `null`, and a hidden message is `null`. An older alert
+- `data` is that event rendered **now** by the publisher's renderer, with the same `event_id`. So a donation that
+  has since been rejected or fully reversed gives `null`, and a hidden message is `null`. An older alert
   is never offered in its place.
 - Same rules as the other overlay reads: a valid token whose scope allows the alerts channel, the overlay origin, 60 reads
   a minute per token, `no-store`. Nothing is signed here: the picture still comes only from

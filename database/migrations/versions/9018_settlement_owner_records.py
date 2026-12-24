@@ -2,7 +2,7 @@
 needs its own go, and real use waits for the private evidence storage.
 
 Revision ID: 9018 (placeholder for 0124)
-Revises: 0122
+Revises: 0123
 
 SHADOW EVIDENCE ONLY, as 0094: nothing here moves money, posts to the ledger or changes a payout figure.
 
@@ -43,7 +43,7 @@ import re
 from alembic import op
 
 revision = "9018"
-down_revision = "0122"
+down_revision = "0123"
 branch_labels = None
 depends_on = None
 

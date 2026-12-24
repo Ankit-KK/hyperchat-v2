@@ -188,6 +188,10 @@ class InMemoryObjectStore:
         self.deleted.append(key)
         self.objects.pop(key, None)
 
+    async def get_agency_logo(self, key: str, *, max_bytes: int) -> bytes:
+        check_agency_logo_key(key)
+        return await self._get(key, max_bytes)
+
     async def get_voice(self, key: str, *, max_bytes: int) -> bytes:
         check_voice_key(key)
         return await self._get(key, max_bytes)

@@ -158,10 +158,11 @@ def test_the_replaced_reads_check_the_session_as_it_is_now(which, case):
     session_read_check.CASES[case](_reader(which))
 
 
-# The three reads with the check written into the read itself, as before admin_session_present: md5(prosrc). The summary and
-# the entry list are the texts of then; the preview is today's text (its rupee classes came later) with that check.
+# The three reads with the check written into the read itself, as before admin_session_present: md5(prosrc). The summary is
+# the text of then, the entry list that text with 0123's new kind; the preview is today's text (its rupee classes came
+# later) with that check.
 INLINE = {"summary": ("ledger_admin_summary", "94bafe381b252e5aa39350fa96f1700b"),
-          "entries": ("ledger_admin_entries", "2b328a8ba52760ae333b2d0b7ac8e508"),
+          "entries": ("ledger_admin_entries", "af83023b72ef45c352c444f6835b3d8b"),
           "preview": ("ledger_settlement_preview", "2f37748355b745f87d868f7c262fca3d")}
 
 

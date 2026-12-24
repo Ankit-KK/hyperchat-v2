@@ -1,0 +1,771 @@
+"""Q-92 (owner 2026-12-16): webhooks that fail while payment_webhook_events is locked are recovered, by the provider's
+retries or by the reconciliation paths, with no missing and no duplicate ledger entry. Razorpay and Stripe, through the
+real webhook routes, receive definers, PAY-15, the monitors, the recovery tools and the ledger poster. Synthetic data;
+no provider is ever called. A "redelivery" is the same event id and body (Stripe signs each attempt with a new time).
+
+A test whose last check needs migration 0128 or 0132 ends with needs_later_migration(): everything before it must
+pass, and once the check holds the test passes by itself. The measure is always the same: what the provider holds for
+the donation equals what the ledger holds, or a payout block or an alert says why not."""
+
+import asyncio
+import secrets
+import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager, contextmanager
+from types import SimpleNamespace
+
+import psycopg
+import pytest
+
+from app.core.config import Settings
+from app.payments.accounts import PaymentAccounts
+from app.payments.reconcile import Reconciler
+from app.payments.repository import PaymentRepository
+from tests import test_launch_hardening_0054_db as monitors
+from tests.integration import db, fixture_db, make_streamer, requires_db
+from tests.jobs.test_jobs_db import factory
+from tests.payments import test_payments_db as rz
+from tests.payments import test_recover_db as rz_recovery
+from tests.payments import test_stripe_db as st
+from tests.payments import test_stripe_reversals_db as st_reversals
+from tests.payments import test_w8_stripe_monitor_db as w8
+from tests.payments.fakes import integrity_body, sign, webhook_body
+from tests.payments.stripe_integrity_corpus import event as stripe_event
+from tests.payments.stripe_integrity_corpus import raw as stripe_raw
+from tests.payments.test_ledger_db import _assert_mirrors_pay15, _check, _entries, _sums
+from tests.payments.test_ledger_stripe_switch_db import _pass, switched_on
+from tests.payments.test_payments_db import client, rz_env  # noqa: F401 (fixtures)
+from tests.payments.test_reversals_b_db import _blocks
+from tests.payments.test_stripe_db import stripe  # noqa: F401 (the fixture sapp needs)
+from tests.payments.test_stripe_reversals_db import sapp  # noqa: F401 (fixture)
+from tests.payments.test_w8_stripe_monitor_db import w8_clean  # noqa: F401 (fixture)
+
+pytestmark = [requires_db, pytest.mark.usefixtures("accounting_active", "w8_clean")]
+EVENTS = "payment_webhook_events"
+PAID, REFUND = 10000, 2500
+FOUR = {"gross_recognized": 1, "platform_allocation": 1, "creator_entitlement": 1, "tds_withheld": 1}
+WATCHED = (EVENTS, "payment_integrity_events", "payment_integrity_pending", "stripe_charge_snapshots",
+           "payment_recovery_events", "donation_reversals", "donation_credit_events", "streamer_donator_totals", "jobs",
+           "realtime_outbox", "ledger_entries", "agency_commission_accruals")
+
+
+def needs_later_migration() -> None:
+    """An expected failure: the last check of this test is completed by migration 0128 or 0132."""
+    pytest.xfail("completed by migration 0128 or 0132")
+
+
+# ── the two providers behind one interface ─────────────────────────────────────────────────────────────────────────
+
+class Razorpay:
+    name = "razorpay"
+
+    def __init__(self, request):
+        self.client = request.getfixturevalue("client")
+
+    def order(self) -> SimpleNamespace:
+        slug = "authtest-q92-" + secrets.token_hex(4)
+        sid = make_streamer(slug)
+        out = rz.checkout(self.client, slug)
+        rz.aged(out["order_id"], 30)
+        payment = self.client.fake.captured(out["razorpay_order_id"], PAID)
+        return SimpleNamespace(sid=sid, order_id=out["order_id"], session=out["razorpay_order_id"], pid=payment.id,
+                               did=rz.donation(out["order_id"])["id"], payment=payment, held=PAID)
+
+    @staticmethod
+    def _event(body: bytes) -> tuple[str, bytes]:
+        return "authtest-q92-" + secrets.token_hex(8), body
+
+    def capture(self, o):
+        return self._event(webhook_body("payment.captured", o.session, o.pid, PAID))
+
+    def refund(self, o, ref: str, amount: int = REFUND, status: str = "processed", total: int | None = None):
+        return self._event(integrity_body({"pending": "refund.created"}.get(status, f"refund.{status}"), ref=ref,
+                                          payment_id=o.pid, order_id=o.session, amount=amount,
+                                          payment={"amount": PAID, "amount_refunded": total or amount}))
+
+    def dispute(self, o, ref: str, status: str = "lost"):
+        return self._event(integrity_body({"open": "payment.dispute.created"}.get(status, f"payment.dispute.{status}"),
+                                          ref=ref, payment_id=o.pid, order_id=o.session, amount=PAID,
+                                          amount_deducted=PAID if status == "lost" else 0))
+
+    def ref(self, kind: str) -> str:
+        return {"refund": "rfnd_TEST", "dispute": "disp_TEST"}[kind] + secrets.token_hex(5)
+
+    def deliver(self, delivery):
+        event_id, body = delivery
+        return self.client.post(rz.W, content=body, headers={
+            "x-razorpay-signature": sign(rz.secret(self.client, "PRIMARY_WEBHOOK_SECRET"), body),
+            "x-razorpay-event-id": event_id, "content-type": "application/json"})
+
+    def monitor(self, *orders, **_) -> dict:
+        """The scheduled monitor, with Razorpay listing the payments (a partly refunded payment stays 'captured')."""
+        return asyncio.run(monitors.monitor(monitors.FakeRazorpay([o.payment for o in orders])).run_once())
+
+    def recover(self, o) -> tuple:
+        code, printed = rz_recovery.recover_cli(self.client, o.order_id, [o.order_id])
+        return code, printed[-1]["result"], printed[-1].get("refusal") or printed[-1].get("reason")
+
+    def resent(self, delivery):
+        """The same body under another event id header: the signed body alone must be enough to know it."""
+        return "authtest-q92-" + secrets.token_hex(8), delivery[1]
+
+    def refunded_at_the_provider(self, o) -> None:
+        """GET /payments/{id} of a partly refunded payment: still 'captured', with amount_refunded."""
+        fake, evidence = self.client.fake, self.client.fake.evidence
+
+        async def with_refund(account, path):
+            data, sha, rid = await evidence(account, path)
+            return (data | {"amount_refunded": REFUND, "refund_status": "partial"} if path.startswith("/payments/")
+                    else data), sha, rid
+        fake.evidence = with_refund
+
+
+class Stripe:
+    name = "stripe"
+
+    def __init__(self, request):
+        self.client = request.getfixturevalue("sapp")
+
+    def order(self) -> SimpleNamespace:
+        out, did, api, pi = w8._recovery_world(self.client, "authtest-q92-" + secrets.token_hex(4))
+        with db() as conn:
+            sid = conn.execute("SELECT streamer_id::text FROM public.donations WHERE id = %s", (did,)).fetchone()[0]
+        return SimpleNamespace(sid=sid, order_id=out["order_id"], session=st.state(out["order_id"])[5], pid=pi, did=did,
+                               api=api, held=PAID)
+
+    @staticmethod
+    def _event(kind: str, obj: dict) -> tuple[str, bytes]:
+        event_id = st.STRIPE_TEST_EVENT_PREFIX + secrets.token_hex(8)
+        return event_id, stripe_raw(stripe_event(kind, obj, id=event_id, created=int(time.time())))
+
+    def capture(self, o):
+        event_id = st.STRIPE_TEST_EVENT_PREFIX + secrets.token_hex(8)
+        return event_id, st.event(o.session, o.order_id, PAID, intent=o.pid, event_id=event_id)
+
+    def refund(self, o, ref: str, amount: int = REFUND, status: str = "processed", total: int | None = None):
+        return self._event("refund.failed" if status == "failed" else "refund.updated", st_reversals.refund(
+            o.pid, ref, {"processed": "succeeded"}.get(status, status), amount))
+
+    def dispute(self, o, ref: str, status: str = "lost"):
+        return self._event("charge.dispute.created" if status == "open" else "charge.dispute.closed",
+                           st_reversals.dispute(o.pid, ref, {"open": "needs_response"}.get(status, status)))
+
+    def ref(self, kind: str) -> str:
+        return st_reversals.ref({"refund": "re_", "dispute": "du_"}[kind])
+
+    def deliver(self, delivery):
+        return st.post(self.client, delivery[1], st.header(self.client.secret, delivery[1]))
+
+    def monitor(self, *orders, refunds=(), disputes=()) -> dict:
+        """The scheduled monitor: Stripe lists the paid sessions, and the (order, ref, status) refunds and disputes."""
+        api, at = w8.FakeStripe(), int(time.time()) - 1800
+        api.sessions = [w8._session(o.session, o.pid, at, order_id=o.order_id) for o in orders]
+        api.refunds = [w8._refund_obj(o.pid, r, at, amount=REFUND, status=s) for o, r, s in refunds]
+        api.disputes = [w8._object("21-charge.dispute.created-needs_response.json", id=r, payment_intent=o.pid,
+                                   created=at, amount=PAID, currency="inr", status=s) for o, r, s in disputes]
+        return w8._run(api)
+
+    def recover(self, o) -> tuple:
+        code, result = w8._recover(o.api, o.order_id)
+        return code, result["result"], result.get("refusal") or result.get("reason")
+
+    def resent(self, delivery):
+        """Stripe's event id is part of the signed body; only the signature's time is new."""
+        return delivery
+
+    def refunded_at_the_provider(self, o) -> None:
+        charge = next(c for path, c in o.api.objects.items() if path.startswith("/charges/"))
+        charge["amount_refunded"] = REFUND
+
+
+@pytest.fixture(params=[Razorpay, Stripe], ids=["razorpay", "stripe"])
+def provider(request, monkeypatch):
+    """The real app behind one provider's route. A failed delivery is an HTTP answer, as the provider sees it, and
+    `failures` holds the name of every error the payment repository raised."""
+    return ready(request.param(request), monkeypatch)
+
+
+@pytest.fixture
+def razorpay_only(request, monkeypatch):
+    return ready(Razorpay(request), monkeypatch)
+
+
+@pytest.fixture
+def stripe_only(request, monkeypatch):
+    return ready(Stripe(request), monkeypatch)
+
+
+def ready(p, monkeypatch):
+    p.repo, p.failures = p.client.app_state.payments.repo, []
+    p.repo.accounting = True  # injected: the setting itself refuses to be enabled
+    monkeypatch.setattr(p.client._transport, "raise_server_exceptions", False)
+    for name in ("signers", "stripe_signers", "_receive"):
+        monkeypatch.setattr(p.repo, name, _noting(p.failures, getattr(p.repo, name)))
+    return p
+
+
+def _noting(failures: list, call):
+    async def noting(*args):
+        try:
+            return await call(*args)
+        except Exception as exc:
+            failures.append(type(exc).__name__)
+            raise
+    return noting
+
+
+# ── the lock ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+SLOTS = Settings().db_pool_payments or Settings().db_pool_general  # gate P-12: connections webhooks share per process
+
+
+@contextmanager
+def locked(table: str = EVENTS):
+    with fixture_db() as conn, conn.transaction():
+        conn.execute(f"LOCK TABLE public.{table} IN ACCESS EXCLUSIVE MODE")
+        yield
+
+
+def waiting(n: int) -> None:
+    """Until n backends wait for a lock (pg_locks shows every role's)."""
+    with db() as conn:
+        for _ in range(200):
+            if conn.execute("SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted").fetchone()[0] >= n:
+                return
+            time.sleep(0.05)
+    raise AssertionError(f"fewer than {n} deliveries reached the lock")
+
+
+def lose(p, delivery, table: str = EVENTS) -> None:
+    """One delivery that fails on the lock. The statement timeout is 1 s here, only to keep the suite quick: the test
+    below meets the role's real one."""
+    connect = p.repo._conn
+
+    @asynccontextmanager
+    async def impatient():
+        async with connect() as conn:
+            await conn.execute("SET statement_timeout = '1s'")
+            await conn.commit()
+            try:
+                yield conn
+            finally:
+                await conn.execute("RESET statement_timeout")
+                await conn.commit()
+
+    p.failures.clear()
+    p.repo._conn = impatient
+    try:
+        with locked(table):
+            answer = p.deliver(delivery)
+    finally:
+        p.repo._conn = connect
+    assert answer.status_code == 500 and p.failures == ["QueryCanceled"]
+
+
+def redeliver(p, delivery, expected: str) -> None:
+    answer = p.deliver(delivery)
+    assert (answer.status_code, answer.json()) == (200, {"status": expected})
+
+
+# ── what is stored ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+def world(*orders) -> tuple:
+    """Every row a delivery can write: whole-table counts, the donations, the donor totals and the payment alerts."""
+    with fixture_db() as conn:
+        counts = {t: conn.execute(f"SELECT count(*) FROM public.{t}").fetchone()[0] for t in WATCHED}
+        alerts = conn.execute("SELECT count(*) FROM public.system_alerts WHERE source LIKE 'payment%'").fetchone()[0]
+        rows = conn.execute("SELECT to_jsonb(d) FROM public.donations d WHERE id = ANY (%s::uuid[]) ORDER BY id",
+                            ([o.did for o in orders],)).fetchall()
+    return counts, alerts, rows, [rz.totals(o.sid) for o in orders]
+
+
+def post_twice(p, *orders) -> None:
+    """The ledger poster as deployed: the second pass finds nothing to do and changes no entry."""
+    if p.name == "stripe":
+        with switched_on():
+            _pass(True)
+            before = [_entries(o.did) for o in orders]
+            again = _pass(True)
+    else:
+        _pass(False)
+        before = [_entries(o.did) for o in orders]
+        again = _pass(False)
+    assert {step: r["posted"] for step, r in again.items()} == dict.fromkeys(again, 0)
+    assert [_entries(o.did) for o in orders] == before
+    report = _check()
+    assert report["ok"], report
+
+
+def in_ledger(o) -> int:
+    """The donation's gross in the ledger, net of reversals (paise)."""
+    sums = _sums(o.did)
+    return (sums.get(("gross_recognized", "gross"), (0, 0))[0] - sums.get(("component_reversal", "gross"), (0, 0))[0])
+
+
+def recognized_once(o) -> None:
+    """One completion, one credit, and exactly one set of recognition entries with the right amounts."""
+    with fixture_db() as conn:
+        assert conn.execute("SELECT payment_status, provider_payment_id FROM public.donations WHERE id = %s",
+                            (o.did,)).fetchone() == ("success", o.pid)
+        assert conn.execute("SELECT count(*) FROM public.realtime_outbox WHERE subject_id = %s AND event = "
+                            "'new-donation'", (o.did,)).fetchone()[0] == 1
+        assert dict(conn.execute("SELECT kind, count(*) FROM public.jobs WHERE dedupe_key = %s GROUP BY kind",
+                                 (o.did,)).fetchall()) == {"donation_audio": 1, "moderator_notify": 1}
+    if in_ledger(o):  # a fully reversed donation no longer counts for the donor
+        assert [t[2] for t in rz.totals(o.sid)] == [1]
+    kinds = Counter(e[0] for e in _entries(o.did))
+    kinds.pop("component_reversal", None)
+    assert kinds == FOUR
+    sums = _sums(o.did)
+    assert sums[("gross_recognized", "gross")] == (PAID, PAID)
+    assert sums[("creator_entitlement", "creator")] == (8900, 8900)  # the platform fee is 11 %
+    assert sums[("platform_allocation", "platform")] == (1100, 1100)
+    _assert_mirrors_pay15(o.did)
+
+
+def alerts_for(*refs: str) -> list[str]:
+    """The kinds of every alert that names one of these provider ids."""
+    with fixture_db() as conn:
+        return [r[0] for r in conn.execute(
+            "SELECT context ->> 'kind' FROM public.system_alerts WHERE EXISTS (SELECT 1 FROM jsonb_each_text(context) "
+            "WHERE value = ANY (%s)) ORDER BY id", (list(refs),)).fetchall()]
+
+
+def reasons(o) -> list[str]:
+    return [b[0] for b in _blocks(o.did)]
+
+
+def paid(p) -> SimpleNamespace:
+    """A donation completed by its webhook and posted to the ledger."""
+    o = p.order()
+    redeliver(p, p.capture(o), "completed")
+    post_twice(p, o)
+    recognized_once(o)
+    return o
+
+
+def lost_event(p, o, kind: str, ref: str):
+    """A refund or a lost dispute, and what the provider holds afterwards."""
+    o.held = PAID - REFUND if kind == "refund" else 0
+    return p.refund(o, ref) if kind == "refund" else p.dispute(o, ref)
+
+
+def corrected(p, o, kind: str) -> None:
+    """After the evidence arrived: the ledger equals the provider, or (a Stripe lost dispute, by the owner's decision of
+    2026-12-04) the loss is held for the owner and the donation cannot be paid out."""
+    post_twice(p, o)
+    recognized_once(o)
+    if (p.name, kind) == ("stripe", "dispute"):
+        assert in_ledger(o) == PAID and "accounting_hold" in reasons(o)
+    else:
+        assert in_ledger(o) == o.held
+
+
+# ── 1. a delivery that fails writes nothing ────────────────────────────────────────────────────────────────────────
+
+def test_deliveries_stuck_on_the_locked_table_fail_with_500_and_write_nothing(provider):
+    """The role's real 15 s statement timeout, and the second way to fail: every connection of the payments pool waits
+    on the lock, so the other deliveries get none. Then the lock goes and the same five events are each processed
+    once."""
+    p = provider
+    with db() as conn:
+        assert conn.execute("SHOW statement_timeout").fetchone()[0] == "15s"
+    refunded, disputed, *pending = paid(p), paid(p), p.order(), p.order(), p.order()
+    orders = (refunded, disputed, *pending)
+    deliveries = [lost_event(p, refunded, "refund", p.ref("refund")),
+                  lost_event(p, disputed, "dispute", p.ref("dispute")), *(p.capture(o) for o in pending)]
+    before = world(*orders)
+    with locked(), ThreadPoolExecutor(5) as pool:
+        answers = [pool.submit(p.deliver, d) for d in deliveries[:SLOTS]]
+        waiting(SLOTS)
+        answers += [pool.submit(p.deliver, d) for d in deliveries[SLOTS:]]
+        assert [a.result(60).status_code for a in answers] == [500] * 5
+    assert Counter(p.failures) == {"QueryCanceled": SLOTS, "PoolTimeout": 5 - SLOTS}
+    assert world(*orders) == before
+    for d, status in zip(deliveries, ["integrity_recorded"] * 2 + ["completed"] * 3):
+        redeliver(p, d, status)
+    post_twice(p, *orders)
+    for o in pending:
+        recognized_once(o)
+        assert in_ledger(o) == PAID
+    corrected(p, refunded, "refund")
+    corrected(p, disputed, "dispute")
+
+
+@pytest.mark.parametrize("kind, table", [("capture", "realtime_outbox"), ("refund", "donation_reversals"),
+                                         ("dispute", "donation_reversals")])
+def test_a_failure_after_the_event_row_was_written_takes_that_row_back(provider, kind, table):
+    """The harder half of "no partial row": the event and the donation or evidence are already written when a later
+    step of the same transaction meets a lock."""
+    p = provider
+    o = p.order() if kind == "capture" else paid(p)
+    delivery = p.capture(o) if kind == "capture" else lost_event(p, o, kind, p.ref(kind))
+    before = world(o)
+    lose(p, delivery, table)
+    assert world(o) == before
+    redeliver(p, delivery, "completed" if kind == "capture" else "integrity_recorded")
+    corrected(p, o, kind)
+
+
+# ── 2. and 3. redeliveries ─────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("kind", ["capture", "refund", "dispute"])
+def test_an_event_lost_on_the_lock_is_processed_as_new_when_redelivered_and_only_once(provider, kind):
+    p = provider
+    o = p.order() if kind == "capture" else paid(p)
+    delivery = p.capture(o) if kind == "capture" else lost_event(p, o, kind, p.ref(kind))
+    before = world(o)
+    lose(p, delivery)
+    lose(p, delivery)  # the provider's first retry comes too early
+    assert world(o) == before
+    redeliver(p, delivery, "completed" if kind == "capture" else "integrity_recorded")
+    corrected(p, o, kind)
+    after = world(o)
+    redeliver(p, delivery, "duplicate")
+    post_twice(p, o)
+    assert world(o) == after
+
+
+@pytest.mark.parametrize("kind", ["capture", "refund", "dispute"])
+def test_a_committed_delivery_the_provider_saw_fail_is_a_duplicate_when_redelivered(provider, kind, monkeypatch):
+    """The transaction commits, then the answer is lost."""
+    p = provider
+    o = p.order() if kind == "capture" else paid(p)
+    delivery = p.capture(o) if kind == "capture" else lost_event(p, o, kind, p.ref(kind))
+    receive = p.repo._receive
+
+    async def committed_but_unanswered(*args):
+        await receive(*args)
+        raise ConnectionResetError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(p.repo, "_receive", committed_but_unanswered)
+        assert p.deliver(delivery).status_code == 500
+    after = world(o)
+    redeliver(p, delivery, "duplicate")
+    redeliver(p, delivery, "duplicate")
+    assert world(o) == after
+    corrected(p, o, kind)
+
+
+@pytest.mark.parametrize("kind", ["capture", "refund", "dispute"])
+def test_redeliveries_at_the_same_time_are_processed_once(provider, kind):
+    """Four deliveries of one event race when the lock goes: as many as the payments pool has connections wait on the
+    lock together, the others for a connection."""
+    p = provider
+    o = p.order() if kind == "capture" else paid(p)
+    delivery = p.capture(o) if kind == "capture" else lost_event(p, o, kind, p.ref(kind))
+    with ThreadPoolExecutor(4) as pool:
+        with locked():
+            answers = [pool.submit(p.deliver, delivery) for _ in range(4)]
+            waiting(min(4, SLOTS))
+        answers = [a.result(60) for a in answers]
+    assert [a.status_code for a in answers] == [200] * 4
+    assert Counter(a.json()["status"] for a in answers) == {
+        "completed" if kind == "capture" else "integrity_recorded": 1, "duplicate": 3}
+    corrected(p, o, kind)
+
+
+# ── 4. a payment whose webhook never comes again ───────────────────────────────────────────────────────────────────
+
+def test_a_capture_that_is_never_redelivered_is_alerted_once_recovered_and_a_late_delivery_adds_nothing(provider):
+    p = provider
+    o = p.order()
+    delivery = p.capture(o)
+    lose(p, delivery)
+    post_twice(p, o)
+    assert _entries(o.did) == []
+    for _ in range(2):
+        assert p.monitor(o)["error"] is None
+    assert alerts_for(o.pid) == ["payment_capture_unfinalized"]
+    with db() as conn:  # the monitor only reports
+        assert conn.execute("SELECT payment_status FROM public.donations WHERE id = %s", (o.did,)).fetchone() == (
+            "pending",)
+    assert p.recover(o) == (0, "recovered", None)
+    post_twice(p, o)
+    recognized_once(o)
+    entries, totals = _entries(o.did), rz.totals(o.sid)
+    assert p.recover(o) == (2, "stopped", "payment_status_success")  # the operator runs it again
+    post_twice(p, o)
+    assert (_entries(o.did), rz.totals(o.sid)) == (entries, totals)
+    redeliver(p, delivery, "already_paid")
+    redeliver(p, delivery, "duplicate")
+    post_twice(p, o)
+    recognized_once(o)
+    assert (_entries(o.did), rz.totals(o.sid)) == (entries, totals) and in_ledger(o) == PAID
+    assert p.monitor(o)["error"] is None
+    assert alerts_for(o.pid).count("payment_capture_unfinalized") == 1
+
+
+# ── 5. a refund or a dispute whose webhook never comes again ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("kind", ["refund", "dispute"])
+def test_a_refund_or_dispute_completed_by_the_operators_resend(provider, kind):
+    """Stripe: the reconciler lists it, blocks the payout at once and alerts at its next run. For both providers the
+    event itself corrects the ledger, so the test ends with the operator's resend."""
+    p = provider
+    o, ref = paid(p), p.ref(kind)
+    delivery = lost_event(p, o, kind, ref)
+    lose(p, delivery)
+    listed = {} if p.name == "razorpay" else {
+        kind + "s": [(o, ref, "succeeded" if kind == "refund" else "lost")]}
+    for _ in range(2):
+        summary = p.monitor(o, **listed)
+        assert summary["error"] is None and not summary.get("reversal_error")
+    post_twice(p, o)  # the poster and the ledger checker are content: both mirror PAY-15, which never heard of it
+    assert in_ledger(o) == PAID != o.held
+    seen = {"alerts": alerts_for(ref, o.pid), "blocks": reasons(o), "reports": reports(p, o, ref, kind)}
+    if p.name == "stripe":
+        assert seen["alerts"] == ["stripe_reconciliation_unmatched"] and seen["blocks"] == ["reconciler_unmatched"]
+    redeliver(p, delivery, "integrity_recorded")
+    corrected(p, o, kind)
+    assert "reconciler_unmatched" not in reasons(o)
+    if not any(seen.values()):
+        needs_later_migration()
+
+
+def reports(p, o, ref: str, kind: str) -> list[str]:
+    """The operator's read-only reports and the settlement records: the names of those that show the lost event."""
+    repo, shown = PaymentRepository(factory()), []
+    if any(row["provider_ref"] == ref for row in asyncio.run(repo.integrity_report(None))):
+        shown.append("payment-integrity-report")
+    snapshots = asyncio.run(repo.refund_snapshot_report())
+    if any(row["provider_payment_id"] == o.pid for row in snapshots["missing_refund_evidence"]):
+        shown.append("refund_snapshots")
+    if p.name == "razorpay":
+
+        async def no_wait(_):
+            return None
+        report = asyncio.run(Reconciler(repo, PaymentAccounts.from_settings(Settings()), p.client.fake,
+                                        sleep=no_wait).run())
+        if any(row["order_id"] == o.order_id for row in report.orders):
+            shown.append("payment-reconcile")
+    with fixture_db() as conn:  # the provider's settlement line for it, matched with the ledger (0094)
+        (cls,) = conn.execute("SELECT o_class FROM public.ledger_settlement_classify(%s, %s, %s, 'INR', %s, true)",
+                              (p.name, "refund" if kind == "refund" else
+                               "adjustment" if p.name == "razorpay" else "dispute", o.pid, o.held - PAID)).fetchone()
+    if cls != "not_compared":
+        shown.append(f"settlement:{cls}")
+    return shown
+
+
+def test_two_razorpay_refunds_of_one_payment_when_the_first_event_comes_last(razorpay_only):
+    """Razorpay's payment entity carries the total refunded, so payment-integrity-report names the missing refund; its
+    event, sent again, corrects the ledger."""
+    p = razorpay_only
+    o, first, second = paid(p), p.ref("refund"), p.ref("refund")
+    delivery = p.refund(o, first)
+    lose(p, delivery)
+    redeliver(p, p.refund(o, second, 1000, total=REFUND + 1000), "integrity_recorded")
+    o.held = PAID - REFUND - 1000
+    post_twice(p, o)
+    assert in_ledger(o) == PAID - 1000 != o.held
+    assert reports(p, o, first, "refund") == ["refund_snapshots"]
+    for _ in range(2):
+        assert p.monitor(o)["error"] is None
+    flagged = reasons(o) + [a for a in alerts_for(first, o.pid) if a != "payment_refund_succeeded"]
+    redeliver(p, delivery, "integrity_recorded")
+    corrected(p, o, "refund")
+    if not flagged:
+        needs_later_migration()
+
+
+@pytest.mark.parametrize("kind", ["refund", "dispute"])
+def test_a_final_status_that_never_arrives_keeps_the_payout_blocked(provider, kind):
+    """The first event (a pending refund, an open dispute) arrived; the one that says the money left did not. The
+    ledger is late, but the open evidence itself blocks the payout."""
+    p = provider
+    o, ref = paid(p), p.ref(kind)
+    opening = p.refund(o, ref, status="pending") if kind == "refund" else p.dispute(o, ref, "open")
+    redeliver(p, opening, "integrity_recorded")
+    delivery = lost_event(p, o, kind, ref)
+    lose(p, delivery)
+    listed = {} if p.name == "razorpay" else {
+        kind + "s": [(o, ref, "succeeded" if kind == "refund" else "lost")]}
+    for _ in range(2):
+        assert p.monitor(o, **listed)["error"] is None
+    post_twice(p, o)
+    assert in_ledger(o) == PAID and reasons(o) == [{"refund": "refund_pending", "dispute": "chargeback_open"}[kind]]
+    redeliver(p, delivery, "integrity_recorded")
+    corrected(p, o, kind)
+
+
+def test_a_stripe_refund_that_changes_its_status_later(stripe_only):
+    """The refund succeeds and fails later; the second event is sent again by the operator."""
+    p = stripe_only
+    o, ref = paid(p), p.ref("refund")
+    redeliver(p, p.refund(o, ref), "integrity_recorded")
+    delivery = p.refund(o, ref, status="failed")
+    lose(p, delivery)
+    for _ in range(2):
+        assert p.monitor(o, refunds=[(o, ref, "failed")])["error"] is None
+    post_twice(p, o)
+    assert in_ledger(o) == PAID - REFUND != o.held
+    flagged = reasons(o) + [a for a in alerts_for(ref, o.pid) if a != "payment_refund_succeeded"]
+    redeliver(p, delivery, "integrity_recorded")
+    corrected(p, o, "refund")
+    if not flagged:
+        needs_later_migration()
+
+
+def test_the_owners_release_of_a_stripe_finding(stripe_only):
+    """stripe_reconciler_resolutions: one release per finding."""
+    p = stripe_only
+    o, ref = paid(p), p.ref("refund")
+    lose(p, lost_event(p, o, "refund", ref))
+    p.monitor(o, refunds=[(o, ref, "succeeded")])
+    assert reasons(o) == ["reconciler_unmatched"]
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.stripe_reconciler_resolutions (finding_id, reason) SELECT id, 'authtest: the "
+                     "event can no longer be resent' FROM public.stripe_reconciler_findings WHERE provider_ref = %s",
+                     (ref,))
+        with pytest.raises(psycopg.errors.UniqueViolation), conn.transaction():  # once per finding
+            conn.execute("INSERT INTO public.stripe_reconciler_resolutions (finding_id, reason) SELECT id, 'authtest: "
+                         "the same release again' FROM public.stripe_reconciler_findings WHERE provider_ref = %s",
+                         (ref,))
+    post_twice(p, o)
+    if in_ledger(o) != o.held and not reasons(o):
+        needs_later_migration()
+
+
+@pytest.mark.parametrize("kind", ["refund", "dispute"])
+def test_a_refund_or_dispute_recorded_without_its_event(provider, kind):
+    """The recovery command and the accounting sweep leave a completed payment as it is."""
+    p = provider
+    o = paid(p)
+    lose(p, lost_event(p, o, kind, p.ref(kind)))
+    assert p.recover(o) == (2, "stopped", "payment_status_success")
+    repo = PaymentRepository(factory())
+    repo.accounting = True
+    asyncio.run(repo.sweep_accounting())  # app.cli payment-accounting-sweep
+    post_twice(p, o)
+    if in_ledger(o) != o.held and "accounting_hold" not in reasons(o):
+        needs_later_migration()
+
+
+# ── the operator procedure (docs/operations/lost-payment-webhooks.md) ─────────────────────────────────────────────
+
+@pytest.mark.parametrize("first", ["recovery", "webhook"])
+def test_the_recovery_command_racing_a_late_redelivery_completes_the_payment_once(provider, first):
+    """Both are inside their transactions at the same time; whoever is second finds the donation paid."""
+    p = provider
+    o = p.order()
+    delivery = p.capture(o)
+    lose(p, delivery)
+    with ThreadPoolExecutor(2) as pool:
+        with locked(EVENTS if first == "recovery" else "realtime_outbox"):
+            started = [pool.submit(p.recover, o) if first == "recovery" else pool.submit(p.deliver, delivery)]
+            waiting(1)
+            started.append(pool.submit(p.deliver, delivery) if first == "recovery" else pool.submit(p.recover, o))
+            waiting(2)
+        results = [s.result(60) for s in started]
+    recovery, answer = results if first == "recovery" else results[::-1]
+    assert answer.status_code == 200
+    assert (recovery, answer.json()["status"]) == (((0, "recovered", None), "already_paid") if first == "recovery"
+                                                   else ((0, "already_paid", None), "completed"))
+    post_twice(p, o)
+    recognized_once(o)
+    assert in_ledger(o) == PAID
+
+
+@pytest.mark.parametrize("kind", ["capture", "refund", "dispute"])
+def test_an_operators_resend_done_twice_and_racing_a_late_retry_counts_once(provider, kind):
+    p = provider
+    o = p.order() if kind == "capture" else paid(p)
+    delivery = p.capture(o) if kind == "capture" else lost_event(p, o, kind, p.ref(kind))
+    lose(p, delivery)
+    with ThreadPoolExecutor(2) as pool:
+        with locked():
+            racing = [pool.submit(p.deliver, d) for d in (delivery, p.resent(delivery))]
+            waiting(2)
+        racing = [r.result(60) for r in racing]
+    assert sorted(r.json()["status"] for r in racing) == sorted([
+        "duplicate", "completed" if kind == "capture" else "integrity_recorded"])
+    redeliver(p, p.resent(delivery), "duplicate")
+    corrected(p, o, kind)
+
+
+@pytest.mark.parametrize("kind", ["refund", "dispute"])
+def test_the_opening_event_resent_after_the_final_one_changes_no_entry(provider, kind):
+    """An operator resends every failed event of a refund or dispute, in any order."""
+    p = provider
+    o, ref = paid(p), p.ref(kind)
+    opening = p.refund(o, ref, status="pending") if kind == "refund" else p.dispute(o, ref, "open")
+    final = lost_event(p, o, kind, ref)
+    for delivery in (opening, final):
+        lose(p, delivery)
+    redeliver(p, final, "integrity_recorded")
+    corrected(p, o, kind)
+    entries = _entries(o.did)
+    redeliver(p, opening, "integrity_recorded")
+    corrected(p, o, kind)
+    assert _entries(o.did) == entries
+
+
+def test_recovery_refuses_a_payment_with_a_recorded_refund_and_the_resend_completes_it(provider):
+    """The capture was lost, its refund was not: only the resend of the capture is left (OD-S08-4)."""
+    p = provider
+    o = p.order()
+    capture = p.capture(o)
+    lose(p, capture)
+    assert p.deliver(lost_event(p, o, "refund", p.ref("refund"))).status_code == 200
+    for _ in range(2):
+        assert p.recover(o) == (1, "refused", "evidence_present")
+    post_twice(p, o)
+    assert _entries(o.did) == []
+    redeliver(p, capture, "completed")
+    corrected(p, o, "refund")
+
+
+def test_recovery_of_a_payment_whose_partial_refund_was_lost_too(provider):
+    """One lock can lose both events. The provider's own answer to the recovery names the refunded amount."""
+    p = provider
+    o = p.order()
+    capture, refund = p.capture(o), lost_event(p, o, "refund", p.ref("refund"))
+    for delivery in (capture, refund):
+        lose(p, delivery)
+    p.refunded_at_the_provider(o)
+    outcome = p.recover(o)
+    post_twice(p, o)
+    # Q92-G3 (closed by PR 406): it never credits the full amount of a payment that was partly refunded
+    assert outcome in ((1, "refused", "charge_refunded_or_disputed"), (2, "stopped", "payment_refunded"))
+    assert _entries(o.did) == []
+    redeliver(p, capture, "completed")
+    redeliver(p, refund, "integrity_recorded")
+    corrected(p, o, "refund")
+
+
+# ── 6. the provider's books against the ledger ─────────────────────────────────────────────────────────────────────
+
+def test_after_every_kind_of_loss_and_recovery_the_ledger_equals_the_provider(provider):
+    p = provider
+    on_time, retried, unanswered, recovered, refunded = paid(p), p.order(), p.order(), p.order(), paid(p)
+    orders = (on_time, retried, unanswered, recovered, refunded)
+    captures = {o.order_id: p.capture(o) for o in (retried, unanswered, recovered)}
+    for delivery in captures.values():
+        lose(p, delivery)
+    redeliver(p, captures[retried.order_id], "completed")
+    redeliver(p, captures[unanswered.order_id], "completed")
+    redeliver(p, captures[unanswered.order_id], "duplicate")
+    assert p.recover(recovered) == (0, "recovered", None)
+    refund = lost_event(p, refunded, "refund", p.ref("refund"))
+    lose(p, refund)
+    redeliver(p, refund, "integrity_recorded")
+    post_twice(p, *orders)
+    for o in orders:
+        recognized_once(o)
+    assert {o.order_id: in_ledger(o) for o in orders} == {o.order_id: o.held for o in orders}
+    assert sum(in_ledger(o) for o in orders) == 5 * PAID - REFUND
+
+
+def test_the_database_itself_refuses_a_second_set_of_entries(provider):
+    """ledger_entries_once: the guard behind every "once" above, met directly by the table's owner."""
+    o = paid(provider)
+    with fixture_db() as conn:
+        columns = ", ".join(r[0] for r in conn.execute(
+            "SELECT quote_ident(attname) FROM pg_attribute WHERE attrelid = 'public.ledger_entries'::regclass "
+            "AND attnum > 0 AND NOT attisdropped AND attname <> 'id' AND attgenerated = ''").fetchall())
+        with pytest.raises(psycopg.errors.UniqueViolation, match="ledger_entries_once"), conn.transaction():
+            conn.execute(f"INSERT INTO public.ledger_entries ({columns}) SELECT {columns} FROM public.ledger_entries "
+                         "WHERE donation_id = %s", (o.did,))

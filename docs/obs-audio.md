@@ -43,7 +43,7 @@ OBS Media Source (compatibility):  GET /api/v1/obs/audio/next?token=obs_…  →
 Stored URLs are identifiers (docs/media-access.md). The claim and `/audio/next` return a signed URL valid 120 s, signed
 inside the claim transaction: a URL that cannot be signed for that item is skipped like any unservable item; if signing
 itself is unavailable the answer is 503 and nothing is marked played. The silent file is the API's own `/obs/silence.mp3` (never expires). Realtime
-events keep identifiers.
+events carry no address at all.
 
 ## The queue
 
@@ -82,7 +82,7 @@ UPDATE donations SET audio_played_at = now() WHERE id = <it> AND NOT <fully reve
   slug-keyed table (soundboard slots, swap log, terms acceptances, API keys), for every role. No owner decision provides
   a change path; one would need its own decision and migration.
 - **Answer:**
-  - `200 {donation_id, kind: hypersound|voice|tts|silence, audio_url, display}`. `display` is the `audio-now-playing` donation object.
+  - `200 {donation_id, kind: hypersound|voice|tts|silence, audio_url, display}`. `display` is the `audio-now-playing` donation object; the signed `audio_url` is the answer's only address.
   - `204` with `Retry-After` when the next item is due within 60 s (for example, the 10 s auto-approve delay).
 - **Replay:** `POST /api/v1/dashboard/streamers/{streamer}/donations/{id}/replay`
   (paid, approved, not fully reversed, with audio). It sets `audio_played_at = NULL` and
@@ -92,12 +92,17 @@ UPDATE donations SET audio_played_at = now() WHERE id = <it> AND NOT <fully reve
 
 | Event | Channel | Written | Payload |
 |---|---|---|---|
-| `audio-now-playing` | `private-{slug}-alerts` | in the claim transaction | `{event_id, v, donation: {id, name, amount, currency, message (null when hidden), kind, audio_url, voice_message_url, hypersound_url, media_url, media_type, created_at}}` |
+| `audio-now-playing` | `private-{slug}-alerts` | in the claim transaction | `{event_id, v, donation: {id, name, amount, currency, message (null when hidden), kind, has_media, media_url (`"stored"` or null), media_type, ai_kind, created_at}}` |
 | `vaani-celebration` | `private-{slug}-alerts` | in the payment-completion transaction | `{event_id, v, donation_id, name, amount, currency, created_at}` |
 | `audio-ready` | `private-{slug}-audio` | audio job completion (Phase 9) and replay | `{event_id, v, donation_id}` |
 
-`audio-now-playing` is expired after 30 s (a late "now playing" is worse than none). Generated TTS URLs contain the
-creator id (`tts-audio/<creator id>/…`, Phase 8 key layout); they are sent on the creator's private channels only.
+`audio-now-playing` is expired after 30 s (a late "now playing" is worse than none). It says
+what plays (`kind`) and whether a donor picture is stored (`has_media`, always a boolean), never where a file is stored:
+the player gets its audio from the claim, the overlay its picture from the picture route. `has_media` does not promise a
+picture: that route answers 404 for one that is not this creator's own upload.
+`media_url` is a transition marker, never an address: the word `"stored"` when `has_media` is true, else null. An OBS
+source keeps the overlay page it loaded, and the page from before `has_media` asks for the picture only when `media_url`
+is a string. A later change removes the field, once such sources have been reloaded.
 
 ## Overlay contract (for the frontend)
 
@@ -152,7 +157,7 @@ creator id (`tts-audio/<creator id>/…`, Phase 8 key layout); they are sent on 
   refused by the API itself.
 
 **Donor picture** (`POST /api/v1/obs/donations/{donation_id}/picture`, `x-obs-token`): `{media_url, expires_in: 120}`,
-`no-store`. The alerts overlay asks for it when `audio-now-playing` names a donation (events carry identifiers only).
+`no-store`. The alerts overlay asks for it when `audio-now-playing` names a donation with `has_media: true`.
 Only the token's own creator, only that creator's paid and approved donation whose audio was claimed in the last
 5 minutes (`audio_played_at`), and only the creator's own upload (`payments/rules.upload_key` "media", as the claim).
 Every other case is the same `404 {"error": "Picture not found"}`; `503` ("Media playback is not available") without signing (the reason codes are internal: error bodies carry the message only). The URL is never

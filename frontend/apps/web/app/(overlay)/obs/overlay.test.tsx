@@ -185,14 +185,17 @@ describe("alerts overlay", () => {
     expect(screen.queryByText(/ sent /)).toBeNull(); // a truncated payload shows nothing
   });
 
-  it("shows the text at once and adds the donor picture when the API signs it, asking the token's own route", async () => {
+  const stored = "https://media.example/donation-media/tsukii_1_x.png"; // never loaded
+  it.each([
+    ["the new answer", { has_media: true }],
+    ["an API from before has_media", { media_url: stored }],
+  ])("shows the text at once and adds the donor picture when the API signs it: %s", async (_, says) => {
     const signedPicture =
       "https://acct.r2.cloudflarestorage.com/bucket/donation-media/x.png?X-Amz-Signature=s";
     answers["/api/v1/obs/donations/d1/picture"] = () => json({ media_url: signedPicture, expires_in: 120 });
     const { AlertsOverlay } = await import("./alerts/alerts");
     render(<AlertsOverlay />);
     const ws = await live();
-    const stored = "https://media.example/donation-media/tsukii_1_x.png"; // private: never loaded
     const donation = {
       id: "d1",
       name: "Asha",
@@ -200,7 +203,7 @@ describe("alerts overlay", () => {
       currency: "INR",
       message: null,
       kind: "tts",
-      media_url: stored,
+      ...says,
     };
     act(() => ws.receive("audio-now-playing", { event_id: "p1", v: 1, donation }, CH.alerts));
     expect(screen.getByText(/Asha sent/)).toBeTruthy(); // the text does not wait for the picture
@@ -310,6 +313,15 @@ describe("alerts overlay", () => {
       ),
     );
     await flush();
+    act(() =>
+      ws.receive(
+        "audio-now-playing",
+        { event_id: "p4", v: 1, donation: { ...base, id: "d4", name: "Di", has_media: false } },
+        CH.alerts,
+      ),
+    );
+    await flush();
+    expect(screen.getByText(/Di sent/)).toBeTruthy();
     expect(paths().filter((p) => p.includes("/picture"))).toEqual(["/api/v1/obs/donations/d2/picture"]);
   });
 

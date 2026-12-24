@@ -41,23 +41,6 @@ def _row(iid: int) -> dict:
         return dict(zip([c.name for c in cur.description], cur.fetchone()))
 
 
-def record_owner(owner: str, expiry: str = "3 days") -> None:
-    """The recorded owner account (0090) from now on, as the schema owner enters it. End with forget_owners()."""
-    with fixture_db() as conn:
-        conn.execute("INSERT INTO public.ledger_payout_approval_policy (approver_user_id, batch_expiry, "
-                     "effective_from, reason) VALUES (%s, %s::interval, clock_timestamp(), "
-                     "'test: a payout approval policy')", (owner, expiry))
-
-
-def forget_owners() -> None:
-    with fixture_db() as conn, conn.transaction():
-        conn.execute("ALTER TABLE public.ledger_payout_approval_policy DISABLE TRIGGER "
-                     "ledger_payout_approval_policy_append_only")
-        conn.execute("DELETE FROM public.ledger_payout_approval_policy WHERE reason = 'test: a payout approval policy'")
-        conn.execute("ALTER TABLE public.ledger_payout_approval_policy ENABLE TRIGGER "
-                     "ledger_payout_approval_policy_append_only")
-
-
 def _admin() -> str:
     return make_user(f"payout-admin-{secrets.token_hex(4)}{DOMAIN}", role="admin")
 

@@ -18,6 +18,7 @@ from tests.agency.test_agency_payout_countries_db import _forget_countries, coun
 from tests.agency.test_agency_portal_db import portal  # noqa: F401
 from tests.agency.test_agency_verification_db import EVIDENCE, FIELDS, D, fingerprint, identity, onboarded  # noqa: F401
 from tests.integration import DOMAIN, db, fixture_db, make_streamer, make_user, requires_db, update_streamer
+from tests.payments.safeguard_standin import AGENCY as AGENCY_SAFEGUARDS, safeguards_present
 from tests.stepup.test_mfa_api import ceremony, enroll
 from tests.stepup.test_sec_a_f_db import GRANT, A, api, browser, rejected_application, review_status  # noqa: F401
 from tests.stepup.test_stepup_db import CONSUME, guards_off, verifier  # noqa: F401
@@ -196,6 +197,14 @@ def test_no_runtime_role_writes_a_record_or_calls_the_guard_and_the_history_is_a
 
 # ── every function, called directly with its own valid grant ─────────────────────
 
+@pytest.fixture
+def agency_safeguards():
+    """One of the recorded actions is an agency payment, which 0123 keeps closed."""
+    with safeguards_present(AGENCY_SAFEGUARDS):
+        yield
+
+
+@pytest.mark.usefixtures("agency_safeguards")
 def test_a_grant_of_one_administrator_never_records_another(portal, store, identity, mode):  # noqa: F811
     """For each function: A's grant for exactly this operation, B (also an active administrator) as the recorded name.
     Refused, nothing written, A's grant unspent; the same call with A's name then succeeds and is recorded as proven."""

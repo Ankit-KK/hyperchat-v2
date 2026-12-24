@@ -19,6 +19,7 @@ import uuid
 from datetime import date
 from typing import Literal
 
+import psycopg
 from fastapi import APIRouter, Depends, Header, Query, Request
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
@@ -439,7 +440,9 @@ _PAYMENT_REFUSALS = {
     "correction_not_latest": (409, "Correct the newest voided payment of this invoice"),
     "correction_required": (409, "This invoice has a voided payment: record the next payment as a correction of it, "
                                  "with a reason (a returned transfer and a second real one included)"),
+    "safeguards_missing": (409, "Agency payments are closed: a required safeguard is not installed yet"),
 }
+_SAFEGUARDS_MISSING = "HC123"  # 0123: the database refuses the row while an agency payment safeguard is missing
 
 
 def _payments_enabled(request: Request) -> None:
@@ -455,6 +458,10 @@ async def _payment_call(request: Request, grant, sql: str, args: tuple, ok: str)
             result, payment_id = await cur.fetchone()
             if result != ok:
                 raise _Refused(result)
+    except psycopg.Error as exc:  # nothing written, the grant not spent
+        if exc.sqlstate != _SAFEGUARDS_MISSING:
+            raise
+        raise AuthError(*_PAYMENT_REFUSALS["safeguards_missing"], "safeguards_missing", "safeguards_missing") from None
     except _Refused as refused:
         status, message = _PAYMENT_REFUSALS[str(refused)]
         raise AuthError(status, message, str(refused), str(refused)) from None

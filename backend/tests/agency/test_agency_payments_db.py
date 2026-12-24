@@ -18,6 +18,7 @@ from tests.agency.test_agency_invoicing_db import ADMIN_INV, AG, INV, balance, c
 from tests.agency.test_agency_payout_countries_db import _forget_countries, country, relocate  # noqa: F401
 from tests.agency.test_agency_portal_db import AGENCY, portal  # noqa: F401 (portal: the fixture)
 from tests.integration import DOMAIN, db, fixture_db, make_user, requires_db
+from tests.payments.safeguard_standin import AGENCY as AGENCY_SAFEGUARDS, safeguards_present
 from tests.payments.test_ledger_db import LEDGER, as_role
 
 pytestmark = requires_db
@@ -44,8 +45,9 @@ def enabled(portal):  # noqa: F811
     """HYPERCHAT_AGENCY_PAYMENTS_ENABLED=true for the app (TEST-ONLY), and the database's switch record on."""
     before = portal.app_state.settings
     portal.app_state.settings = before.model_copy(update={"agency_payments_enabled": True})
-    payments_switch(True)
-    yield portal
+    with safeguards_present(AGENCY_SAFEGUARDS):
+        payments_switch(True)
+        yield portal
     portal.app_state.settings = before
 
 

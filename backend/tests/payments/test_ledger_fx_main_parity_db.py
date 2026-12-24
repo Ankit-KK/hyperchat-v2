@@ -189,6 +189,9 @@ def test_rupee_donations_through_razorpay_have_the_figures_of_before_0122_and_th
         finally:
             conn.rollback()
 
+    for name in creators:
+        for row in now["instruction", name]:  # 0123's own column: no earlier revision has it to compare with
+            assert row.pop("donations_recorded") is True, name
     refs = {paid[name][1] for name in same}
     compared = {k for k in now if k[0] != "preview" and k[1] in same | {"rupee", "clean", "partnered"} or k[1] in refs
                 or k in ("reconciliation", "margins", "closed")}
