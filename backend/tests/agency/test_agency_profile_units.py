@@ -11,6 +11,9 @@ from app.storage.r2 import (
     AGENCY_LOGO_KEY,
     AGENCY_LOGO_SECONDS,
     WRITABLE_KEY,
+    R2Config,
+    R2Store,
+    StorageError,
     agency_logo_link,
     check_agency_logo_key,
     image_url,
@@ -78,6 +81,19 @@ def test_a_logo_is_signed_for_ten_minutes_by_its_own_signer_only():
     assert agency_logo_link(store, "creator-assets/x.webp") is None  # never another kind of object
     store.can_sign = False
     assert agency_logo_link(store, KEY) is None  # a store that cannot sign yields no link, never a bare URL
+
+
+def test_the_store_reads_only_agency_logo_keys_and_never_past_the_cap():
+    for store in (InMemoryObjectStore(public_base="https://media.example.test"),
+                  R2Store(R2Config("https://e", "media", "https://m", "k", "s"), client=object())):
+        for bad in (f"creator-assets/{AGENCY}/logo/{'a' * 64}.webp", "voice-messages/x.webm", KEY + "/../x", ""):
+            with pytest.raises(ValueError):  # refused before any call to the store
+                asyncio.run(store.get_agency_logo(bad, max_bytes=10))
+    store = InMemoryObjectStore(public_base="https://media.example.test")
+    asyncio.run(store.put_object(KEY, b"0123456789", content_type="image/webp"))
+    assert asyncio.run(store.get_agency_logo(KEY, max_bytes=10)) == b"0123456789"
+    with pytest.raises(StorageError, match="too_large"):
+        asyncio.run(store.get_agency_logo(KEY, max_bytes=9))
 
 
 def test_the_store_writes_and_deletes_only_agency_logo_keys():

@@ -73,9 +73,18 @@ export type RequestOptions = {
   credentials?: RequestCredentials;
   /** A raw request body with its own Content-Type (donor uploads), sent instead of a JSON body. */
   raw?: { body: Blob; type: string };
+  /** The success answer is a WebP picture, handed back as a data: URL (the apps' policies load no other foreign one). */
+  picture?: boolean;
   /** This request's timeout, for a large upload; the client's default otherwise. */
   timeoutMs?: number;
 };
+
+/** A WebP answer as a data: URL; undefined for anything else (a proxy's page), so it never counts as a picture. */
+async function webp(response: Response): Promise<string | undefined> {
+  if (response.headers.get("content-type") !== "image/webp") return undefined;
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return `data:image/webp;base64,${btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""))}`;
+}
 
 const WRITES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -100,7 +109,7 @@ export function createApiClient({
       (opts.query ? `?${new URLSearchParams(opts.query)}` : "");
     const headers = new Headers(init?.headers);
     new Headers(opts.init?.headers).forEach((value, key) => headers.set(key, value));
-    headers.set("accept", "application/json");
+    headers.set("accept", opts.picture ? "image/webp, application/json" : "application/json");
     if (opts.raw) headers.set("content-type", opts.raw.type);
     else if (body !== undefined) headers.set("content-type", "application/json");
     if (WRITES.has(method) && csrfToken) headers.set("x-csrf-token", csrfToken);
@@ -125,7 +134,9 @@ export function createApiClient({
       return fail({ kind: "network", error: "The API could not be reached" });
     }
 
-    const parsed: unknown = await response.json().catch(() => undefined);
+    const parsed: unknown = await (opts.picture && response.ok ? webp(response) : response.json()).catch(
+      () => undefined,
+    );
     if (timeout.aborted) return fail({ kind: "timeout", error: `No answer within ${ms} ms` });
     if (response.ok) {
       if (parsed === undefined && response.status !== 204) {

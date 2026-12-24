@@ -6324,6 +6324,45 @@
         ]
       }
     },
+    "/api/v1/admin/agencies/{agency_id}/logo": {
+      "get": {
+        "description": "An agency's logo as an image (404 without one, or without the agency).",
+        "operationId": "admin_get_logo_api_v1_admin_agencies__agency_id__logo_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {}
+            },
+            "description": "The logo"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Get Logo",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
     "/api/v1/admin/agencies/{agency_id}/margins": {
       "get": {
         "description": "Estimated and actual commission margins of one agency (0081, admin only; nothing of this reaches the agency\nportal or a creator): per partnership and currency, the summary, and the agency's renegotiation warnings. The cost\nis estimated on the gross as recognized, before refunds (a provider may keep its fee); platform and commission are\nnet of refunds.",
@@ -12449,6 +12488,22 @@
       }
     },
     "/api/v1/agency/profile/logo": {
+      "get": {
+        "description": "The signed-in owner's own logo as an image (404 without one), for the portal page to show.",
+        "operationId": "get_logo_api_v1_agency_profile_logo_get",
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {}
+            },
+            "description": "The logo"
+          }
+        },
+        "summary": "Get Logo",
+        "tags": [
+          "agency"
+        ]
+      },
       "put": {
         "description": "Set or replace the logo: the request body is the image (JPEG, PNG or WebP up to 5 MB), validated and re-encoded\nas a creator's profile picture is, stored privately and shown as a signed link valid ten minutes.",
         "operationId": "put_logo_api_v1_agency_profile_logo_put",
