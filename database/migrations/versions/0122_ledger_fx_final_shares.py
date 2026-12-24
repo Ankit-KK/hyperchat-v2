@@ -353,7 +353,7 @@ VERIFIED_SQL = """
 
 def _names(receipt: str) -> str:
     """`receipt` names settlement s, by its reference or its UTR. Both are typed in: compared whatever their case. What
-    counts as the money received (ledger_fx_settlement_usable) keeps the exact reference."""
+    is added up as the money received (ledger_fx_settlement_usable) must also name it exactly."""
     return (f"(upper({receipt}.settlement_ref) = upper(s.provider_ref) OR upper({receipt}.reference) IN (\n"
             "                          SELECT upper(u.utr) FROM public.ledger_settlement_states u WHERE u.settlement_id = s.id))")
 
@@ -390,9 +390,10 @@ USABLE_SQL = f"""
                                 FROM public.ledger_settlement_lines l WHERE l.settlement_id = s.id) n
             CROSS JOIN LATERAL (
                 SELECT sum(c.amount_minor) AS total, min(c.currency::text) AS lowest, max(c.currency::text) AS highest,
-                       bool_and({VERIFIED.replace("(bigint)", "(c.id)")} IS TRUE) AS verified
+                       -- a credit that names it in another case is in the total, but proves nothing until it is corrected
+                       bool_and({VERIFIED.replace("(bigint)", "(c.id)")} IS TRUE AND c.settlement_ref = s.provider_ref) AS verified
                 FROM public.ledger_settlement_receipts c
-                WHERE c.provider = s.provider AND c.settlement_ref = s.provider_ref AND c.stage = 'bank_credit'
+                WHERE c.provider = s.provider AND upper(c.settlement_ref) = upper(s.provider_ref) AND c.stage = 'bank_credit'
                   AND c.amount_minor > 0
                   AND NOT EXISTS (SELECT 1 FROM public.ledger_settlement_receipts x WHERE x.supersedes_id = c.id)) r
             WHERE s.id = p_settlement), false)
