@@ -84,9 +84,16 @@ export const admin = {
         },
       ),
     ),
-  reject: async (signupId: string, reason: string) =>
+  reject: async (signupId: string, reason: string, grant: string | null) =>
     cast<ApplicationDetail>(
-      await adminApi.post("/api/v1/admin/applications/{signup_id}/reject", { reason }, id(signupId)),
+      await adminApi.post(
+        "/api/v1/admin/applications/{signup_id}/reject",
+        { reason },
+        {
+          ...id(signupId),
+          init: grantHeaders(grant),
+        },
+      ),
     ),
   reopen: async (signupId: string, note: string | null, grant: string | null) =>
     cast<ApplicationDetail>(
@@ -283,6 +290,15 @@ export const creators = {
           ...creator(id),
           init: grantHeaders(grant),
         },
+      ),
+    ),
+  /** The owner's own route: for an administrator it needs a passkey for exactly the old and the new name. */
+  rename: async (slug: string, name: string, grant: string | null) =>
+    cast<components["schemas"]["DisplayNameResult"]>(
+      await adminApi.put(
+        "/api/v1/dashboard/streamers/{streamer}/name",
+        { name },
+        { params: { streamer: slug }, init: grantHeaders(grant) },
       ),
     ),
   assignOwner: async (id: string, user_id: string, grant: string | null) =>
@@ -664,6 +680,9 @@ export type PaymentHealth = {
   status: string;
   checked_at: string;
 };
+/** Runs of spaces as one: how the API keeps these texts, so what is approved is what is sent. */
+export const oneLine = (text: string) => text.trim().replace(/\s+/g, " ");
+
 export type AuditEvent = components["schemas"]["AuditEvent"];
 export type AuditPage = { events: AuditEvent[]; total: number; accounts_since: string };
 export type AuditFilters = { area: string; subject: string; from: string; to: string };
@@ -994,13 +1013,14 @@ export const partners = {
         init: grantHeaders(grant),
       }),
     ),
-  reject: async (id: string, reason: string) =>
+  reject: async (id: string, reason: string, grant: string | null) =>
     cast<AgencyApplicationDetail>(
       await adminApi.post(
         "/api/v1/admin/agency-applications/{application_id}/reject",
         { reason },
         {
           params: { application_id: id },
+          init: grantHeaders(grant),
         },
       ),
     ),

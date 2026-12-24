@@ -248,7 +248,9 @@ def test_a_caller_the_database_cannot_vouch_for_changes_nothing(env, kind):
                    lambda: repo.set_soundboard_eligibility(by, free, True),
                    lambda: partners.create_key(by, "authtest-histk", uuid.uuid4().hex * 2, "hc_authtest"),
                    lambda: partners.revoke_key(by, key)):
-        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="live session of an active administrator"):
+        # 9025: ending a KYC grace refuses first when the account is no signed-in administrator
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="live session of an active administrator"
+                           "|KYC restriction names an administrator who is signed in"):
             asyncio.run(change())
         assert state() == before
 

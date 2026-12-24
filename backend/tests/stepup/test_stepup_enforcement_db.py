@@ -14,7 +14,7 @@ import pytest
 
 from app.auth.tokens import sha256_hex
 from app.stepup.canonical import canonical_json
-from tests.integration import DOMAIN, db, fixture_db, make_streamer, make_user, requires_db, update_streamer
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_streamer, make_user, requires_db, update_streamer
 from tests.stepup.test_stepup_db import (  # noqa: F401  (verifier: the fixture)
     CONSUME,
     REFUSED,
@@ -48,6 +48,10 @@ def active(verifier):  # noqa: F811
 def draft(verifier):  # noqa: F811
     set_enforcement("draft")
     return verifier
+
+# as ApplicationRepository.approve: the decision with who made it and when (9025 refuses it without them)
+APPROVE = ("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s, reviewed_by = %s, "
+           "reviewed_at = now() WHERE id = %s")
 
 
 @pytest.fixture(params=["draft", "active"])
@@ -187,7 +191,7 @@ def test_a_compromised_api_role_cannot_perform_any_sensitive_write_without_a_gra
     unclaimed, claimed = make_streamer("authtest-s3-unclaimed"), make_streamer("authtest-s3-claimed", owner)
     suspended = make_streamer("authtest-s3-suspended", owner)
     update_streamer(suspended, status="suspended")
-    actor = make_user("s3-actor" + DOMAIN, role="admin")  # p_actor is only consistency (0023): the grant is not
+    actor = acting_admin().user.id  # signed in: only the missing grant is left to refuse
     attempts = [
         ("hyperchat_app", OWNER, (other, unclaimed)),                              # creator.owner.assign
         ("hyperchat_app", OWNER, (other, claimed)),                                # creator.owner.transfer
@@ -399,16 +403,14 @@ def test_an_approval_claims_its_grant_and_records_the_creator_it_creates(mode):
                         {"slug": slug, "name": name, "razorpay_account": account, "email": params["email"]})
     with refused_tx("hyperchat_app") as conn:  # an approval never adopts an existing creator, even one it names
         assert conn.execute(CONSUME, adopt).fetchone()[0] == "ok"
-        conn.execute("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s",
-                     (old, app))
+        conn.execute(APPROVE, (old, adopt[1], app))
     with refused_tx("hyperchat_app") as conn:  # a creator without its approval: creator.create, not this grant
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
         conn.execute(NEW_CREATOR, (params["slug"], params["name"]))
     with db() as conn, conn.transaction():
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
         cid = conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0]
-        conn.execute("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s",
-                     (cid, app))
+        conn.execute(APPROVE, (cid, args[1], app))
     assert grant_row(g["grant_id"]) == (True, "user_signups.review_status")
     with fixture_db() as conn:
         assert conn.execute("SELECT effect FROM public.stepup_grant_effects WHERE grant_id = %s",
@@ -435,22 +437,24 @@ def test_an_approval_binds_the_applicants_address(mode):
     app = signup("S3-NV3")  # mixed case: the binding is lower(email)
     params = {"slug": "authtest-s3-nv3", "name": "NV3", "razorpay_account": "primary"}
     _, three_keys = approved(active, "s3-nv3-old", "application.approve", f"application:{app}", params)
-    approve = "UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s"
     with refused_tx("hyperchat_app") as conn:  # the pre-0037 parameter set
         assert conn.execute(CONSUME, three_keys).fetchone()[0] == "ok"
-        conn.execute(approve, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0], app))
+        conn.execute(APPROVE, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0],
+                               three_keys[1], app))
     bound = {**params, "email": ("S3-NV3" + DOMAIN).lower()}
     g, args = approved(active, "s3-nv3-new", "application.approve", f"application:{app}", bound)
     with fixture_db() as conn:  # the address changes after the administrator signed (as the owner: no guard)
         conn.execute("UPDATE public.user_signups SET email = %s WHERE id = %s", ("s3-nv3-swapped" + DOMAIN, app))
     with refused_tx("hyperchat_app") as conn:
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
-        conn.execute(approve, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0], app))
+        conn.execute(APPROVE, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0],
+                               args[1], app))
     with fixture_db() as conn:
         conn.execute("UPDATE public.user_signups SET email = %s WHERE id = %s", ("S3-NV3" + DOMAIN, app))
     with db() as conn, conn.transaction():  # the exact grant: approval and its creator_created effect both claim it
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
-        conn.execute(approve, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0], app))
+        conn.execute(APPROVE, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0],
+                               args[1], app))
     assert grant_row(g["grant_id"]) == (True, "user_signups.review_status")
     other = signup("s3-nv3-freeze")
     for role in ("hyperchat_app", "hyperchat_worker"):  # never from an API role, approved or not
@@ -471,18 +475,19 @@ def test_deleting_and_reinserting_an_application_cannot_redirect_a_signed_approv
     params = {"slug": "authtest-s3-nv3-del", "name": "Del", "razorpay_account": "primary",
               "email": ("s3-nv3-victim" + DOMAIN).lower()}
     _, args = approved(active, "s3-nv3-del", "application.approve", f"application:{victim}", params)
-    approve = "UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s"
     with db() as conn:  # the runtime role swaps the row, keeping its id
         conn.execute("DELETE FROM public.user_signups WHERE id = %s", (victim,))
         conn.execute("INSERT INTO public.user_signups (id, name, email, mobile_number) VALUES (%s, 'S', %s, "
                      "'+91 90000 00009')", (victim, "s3-nv3-attacker" + DOMAIN))
     with refused_tx("hyperchat_app") as conn:  # same id, another address: the signed hash does not match
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
-        conn.execute(approve, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0], victim))
+        conn.execute(APPROVE, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0],
+                               args[1], victim))
     fresh = signup("s3-nv3-attacker2")  # a new id: the grant names application:<victim>, never this one
     with refused_tx("hyperchat_app") as conn:
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
-        conn.execute(approve, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0], fresh))
+        conn.execute(APPROVE, (conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0],
+                               args[1], fresh))
     with refused_tx("hyperchat_app") as conn:  # and a re-insert can never arrive already approved
         conn.execute("INSERT INTO public.user_signups (name, email, mobile_number, review_status) VALUES "
                      "('S', %s, '+91 90000 00009', 'approved')", ("s3-nv3-preapproved" + DOMAIN,))
@@ -620,10 +625,13 @@ def test_no_api_role_can_call_the_guards_and_every_guard_pins_its_search_path():
                                     'stepup_guard_effects', 'stepup_guard_assurance', 'stepup_guard_events',
                                     'stepup_guard_enforcement')
         """).fetchall()
-        assert len(rows) == 13  # 0027's ten, 0037's stepup_guard_soundboard and stepup_guard_reopen (SEC-A), and
-        #                         0044's stepup_guard_streamer_insert_columns (audit run-4)
+        assert len(rows) == 14  # 0027's ten, 0037's stepup_guard_soundboard and stepup_guard_reopen (SEC-A), and
+        #                         0044's stepup_guard_streamer_insert_columns (audit run-4), 9026's
+        #                         stepup_guard_application_reject
         for fn, definer, config, owner in rows:
-            assert owner == "hyperchat_owner" and any(c.startswith("search_path=pg_catalog, public") for c in config), fn
+            # or 9026's narrower path: no public, every name written out
+            assert owner == "hyperchat_owner" and any(c.startswith("search_path=pg_catalog, public")
+                                                      or c == "search_path=pg_catalog, pg_temp" for c in config), fn
             for role in (*API_ROLES, "hyperchat_readonly", "public"):
                 assert not conn.execute("SELECT has_function_privilege(%s, %s, 'EXECUTE')", (role, fn)).fetchone()[0], \
                     (role, fn)

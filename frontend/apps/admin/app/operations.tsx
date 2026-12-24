@@ -407,6 +407,12 @@ const ACTOR: Record<AuditEvent["actor_type"], string> = {
   automatic: "automatic",
   unknown: "not recorded",
 };
+/** How the account was established. "Session" is what HyperChat's server said; only a passkey proves who it was. */
+const PROOF = {
+  passkey: "proved by passkey",
+  session: "named by the server, no passkey",
+  unknown: "no proof recorded",
+};
 const words = (code: string) => code.replaceAll("_", " ");
 const NO_FILTERS: AuditFilters = { area: "", subject: "", from: "", to: "" };
 
@@ -492,6 +498,7 @@ function Audit({ ctx }: { ctx: Ctx }) {
               </p>
               <p className="break-all text-muted-foreground">
                 {words(e.subject_type)} {e.subject_id ?? ""} · by {ACTOR[e.actor_type]} {e.actor_id ?? ""}
+                {e.actor_type === "account" && ` · ${PROOF[e.proof ?? "unknown"]}`}
                 {e.has_note ? " · has a note" : ""}
               </p>
             </li>

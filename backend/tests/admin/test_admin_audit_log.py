@@ -26,7 +26,7 @@ from tests.integration import (
 pytestmark = requires_db
 AUDIT = "/api/v1/admin/audit"
 FIELDS = {"created_at", "area", "action", "actor_type", "actor_id", "subject_type", "subject_id", "from_status",
-          "to_status", "has_note"}
+          "to_status", "has_note", "proof"}
 PII = "Personal Data leak@example.invalid"  # planted in every free-text, name and address column
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
 
@@ -74,7 +74,7 @@ def test_a_real_change_shows_who_and_what_but_not_the_note(app):
     assert (moderation["area"], moderation["action"], moderation["actor_type"]) == ("moderation", "approve", "unknown")
     assert {k: v for k, v in suspended.items() if k != "created_at"} == {
         "area": "creators", "action": "suspend", "actor_type": "account", "actor_id": boss, "subject_type": "creator",
-        "subject_id": sid, "from_status": "active", "to_status": "suspended", "has_note": True}
+        "subject_id": sid, "from_status": "active", "to_status": "suspended", "has_note": True, "proof": "session"}
     assert PII not in str(body)
 
     both = _get(app, actor_id=boss, action="suspend", area="creators")
@@ -253,6 +253,8 @@ def test_every_table_shows_its_events_and_never_a_name_a_note_or_a_payment_id(ev
     assert {e["area"] for e in events} == set(audit_log.AREAS)
     assert {t for t, _, _ in ROWS} == set(re.findall(r"FROM audit_fixture\.(\w+) t ", audit_log._EVENTS))
     [change] = every_table(action="account_changed")[0]
+    assert change["proof"] == "session"  # that table's own word; the rest have no record here
+    assert {e["proof"] for e in events if e["action"] != "account_changed"} == {None}
     assert (change["from_status"], change["to_status"]) == ("streamer/active", "user/inactive/creator_link_changed")
     assert every_table(subject=CREATOR, area="accounts")[1] == 1  # the linked creator finds it
 

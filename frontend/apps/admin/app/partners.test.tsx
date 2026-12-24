@@ -167,6 +167,28 @@ async function open(ctx: typeof draft, view: string) {
 }
 
 describe("partners and agencies", () => {
+  it("rejects an agency application with a passkey for exactly the reason typed, also in draft", async () => {
+    await open(draft, "Agency applications");
+    fireEvent.click(await screen.findByRole("button", { name: "Open Bright Talent" }));
+    fireEvent.change(await screen.findByLabelText("Reason for rejecting (required)"), {
+      target: { value: " Not   enough detail" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Reject…" }));
+    });
+    expect(confirmPanel().getByText(/Reject the agency application of "Bright Talent"/)).toBeTruthy();
+    expect(calls.some((c) => c.name === "reject")).toBe(false);
+    await act(async () => {
+      fireEvent.click(confirmPanel().getByRole("button", { name: "Approve with passkey" }));
+    });
+    expect(stepUps.at(-1)!.expect).toEqual({
+      action: "agency.application.reject",
+      target: "agency-application:a1",
+      params: { reason: "Not enough detail" },
+    });
+    expect(calls.find((c) => c.name === "reject")!.args).toEqual(["a1", "Not enough detail", "grant-1"]);
+  });
+
   it("approves an agency application through its passkey action, saying it creates no account, rate or email", async () => {
     await open(active, "Agency applications");
     fireEvent.click(await screen.findByRole("button", { name: "Open Bright Talent" }));

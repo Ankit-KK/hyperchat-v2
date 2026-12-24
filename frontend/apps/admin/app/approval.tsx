@@ -76,7 +76,11 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
     case "agency.application.approve":
       return `Approve the agency application of "${s("organization_name")}" (contact ${s("email")}): an active agency is created. It gets no account, no commission rate and no right to invoice yet, and no email is sent.`;
     case "agency.application.reject":
-      return `Reject the agency application of ${who}, with the reason given. No email is sent, and they may apply again.`;
+      return `Reject the agency application of ${who} (${s("email")}). No email is sent from here, and they may apply again. Reason: ${s("reason")}`;
+    case "application.reject":
+      return `Reject the creator application of ${who} (${s("email")}). No creator is made, and the application can be reopened later. Reason: ${s("reason")}`;
+    case "creator.rename":
+      return `Rename the creator "${s("old_name")}" to "${s("name")}", shown at once on its public page. Its page address stays. Its owner has not asked for this here: the record says an administrator did it.`;
     case "agency.owner.invite":
       return `Email an owner invitation for ${who} to ${s("email")}. Any earlier open owner invitation stops working. The owner account is created only if they accept within 7 days.`;
     case "agency.suspend":

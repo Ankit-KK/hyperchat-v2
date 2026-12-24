@@ -64,7 +64,7 @@ OTHER_OWNER = ("public.admin_closed_history(timestamp with time zone,timestamp w
 # never from the database being checked. An object the file does not know, or a set newer than PROTECTED_THROUGH, fails
 # the check (unknown_objects); a listed object absent from an older set is simply not there.
 PROTECTED_OBJECTS = Path(__file__).with_name("protected_objects.json")
-PROTECTED_THROUGH = "0121"
+PROTECTED_THROUGH = "9026"
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
 # Migration 0118 (Q-16): the columns of the sign-in tables each runtime role but hyperchat_auth may use. The file above
 # holds table privileges only, so a restored grant on password_hash alone would pass without this.
@@ -86,6 +86,15 @@ SIGN_IN_COLUMNS = {
     ("hyperchat_readonly", "SELECT", "user_invites"): _INVITE,
     ("hyperchat_stepup", "SELECT", "users"): "id email role is_active",
     ("hyperchat_stepup", "SELECT", "sessions"): "id user_id revoked_at idle_expires_at absolute_expires_at",
+}
+# Migration 9025: who may write which columns of the audit records and of an account. A restore must
+# give back exactly these.
+RECORD_FROM = "9025"
+RECORD_TABLES = ("application_events", "creator_status_events", "streamer_name_changes")
+RECORD_COLUMNS = {
+    ("hyperchat_app", "application_events"): "signup_id action actor_user_id note streamer_id invite_id",
+    ("hyperchat_auth", "application_events"): "signup_id action actor_user_id note streamer_id invite_id",
+    ("hyperchat_app", "streamer_name_changes"): "streamer_id old_name new_name actor_user_id actor_via",
 }
 
 
@@ -135,6 +144,25 @@ def sign_in_column_leaks(conn: psycopg.Connection, version: str, roles: set[str]
           AND has_column_privilege(r.oid, c.oid, a.attnum, v.priv)""",
         (list(SIGN_IN_TABLES), sorted(roles - {"hyperchat_auth"})))}
     expected = {(r, p, t, c) for (r, p, t), columns in SIGN_IN_COLUMNS.items() if r in roles for c in columns.split()}
+    return sorted([f"{r} {p} {t}.{c}" for (r, p, t, c), whole in held.items()
+                   if not whole and (r, p, t, c) not in expected]
+                  + [f"missing: {r} {p} {t}.{c}" for r, p, t, c in expected - held.keys()])
+
+
+def record_column_leaks(conn: psycopg.Connection, version: str, roles: set[str]) -> list[str]:
+    """The same for RECORD_TABLES (INSERT and UPDATE) and for the account id, with 'missing: ...' for a lost one."""
+    if version < RECORD_FROM:
+        return []
+    held = {(r, p, t, c): whole for r, p, t, c, whole in conn.execute("""
+        SELECT r.rolname, v.priv, c.relname, a.attname, has_table_privilege(r.oid, c.oid, v.priv)
+        FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+        CROSS JOIN pg_catalog.pg_roles r CROSS JOIN unnest(ARRAY['INSERT', 'UPDATE']) v(priv)
+        WHERE c.relnamespace = 'public'::regnamespace AND r.rolname = ANY(%s)
+          AND (c.relname = ANY(%s) OR c.relname = 'users' AND a.attname = 'id')
+          AND has_column_privilege(r.oid, c.oid, a.attnum, v.priv)""", (sorted(roles), list(RECORD_TABLES)))}
+    expected = {(r, "INSERT", t, c) for (r, t), columns in RECORD_COLUMNS.items() if r in roles
+                for c in columns.split()}
     return sorted([f"{r} {p} {t}.{c}" for (r, p, t, c), whole in held.items()
                    if not whole and (r, p, t, c) not in expected]
                   + [f"missing: {r} {p} {t}.{c}" for r, p, t, c in expected - held.keys()])
@@ -271,7 +299,8 @@ def invariants(conn: psycopg.Connection, bset: BackupSet, head: str | None) -> d
                              FROM pg_trigger WHERE NOT tgisinternal AND tgname ~ '^aa[abc]_'""").fetchone()
     out["guard_triggers_enabled"], out["guard_triggers_disabled"] = guards
     roles = {r[0] for r in conn.execute("SELECT rolname FROM pg_roles WHERE rolname = ANY(%s)", (list(RUNTIME_ROLES),))}
-    leaks = privilege_leaks(conn, version, roles) + sign_in_column_leaks(conn, version, roles)
+    leaks = (privilege_leaks(conn, version, roles) + sign_in_column_leaks(conn, version, roles)
+             + record_column_leaks(conn, version, roles))
     out["runtime_role_privilege_leaks"] = leaks
     out["runtime_roles_present"] = sorted(roles)
     out["runtime_roles_missing"] = sorted(set(RUNTIME_ROLES) - roles)  # their privileges could not be checked

@@ -23,6 +23,7 @@ from tests.integration import (
     requires_db,
     signed_in,
 )
+from tests.stepup.test_stepup_db import with_passkey
 
 pytestmark = requires_db
 FORM = "/api/v1/public/agency-applications"
@@ -132,7 +133,7 @@ def test_rejection_keeps_history_and_the_applicant_may_apply_again(agency_app):
     headers = admin(agency_app)
     aid = apply(agency_app, "agency-no")
     assert agency_app.post(f"{AP}/{aid}/reject", json={"reason": "  "}, headers=headers).status_code == 400
-    r = agency_app.post(f"{AP}/{aid}/reject", json={"reason": "Not enough detail"}, headers=headers)
+    r = with_passkey(agency_app, "POST", f"{AP}/{aid}/reject", json={"reason": "Not enough detail"}, headers=headers)
     assert r.status_code == 200 and r.json()["application"]["review_status"] == "rejected"
     assert agency_app.post(f"{AP}/{aid}/approve", headers=headers).status_code == 409
     second = apply(agency_app, "agency-no")
@@ -164,7 +165,7 @@ def test_the_applicant_gets_a_receipt_and_the_decision(agency_app, mail):
     aid = apply(agency_app, "agency-mail")
     _told(mail, "submitted")
     headers = admin(agency_app)
-    r = agency_app.post(f"{AP}/{aid}/reject", json={"reason": "Internal: looks fake"}, headers=headers)
+    r = with_passkey(agency_app, "POST", f"{AP}/{aid}/reject", json={"reason": "Internal: looks fake"}, headers=headers)
     assert r.status_code == 200
     _told(mail, "submitted", "rejected")
     second = apply(agency_app, "agency-mail")

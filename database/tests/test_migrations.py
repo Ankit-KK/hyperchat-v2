@@ -665,7 +665,7 @@ def test_0024_admin_auth_boundary_round_trip(monkeypatch):
               "aaa_auth_guard_password_reset_tokens", "aaa_auth_guard_user_invites"}
     assert _auth_guards() == guards
     with _owner() as conn:
-        assert conn.execute("SELECT has_table_privilege('hyperchat_auth', 'public.users', 'UPDATE'), "
+        assert conn.execute("SELECT has_column_privilege('hyperchat_auth', 'public.users', 'email', 'UPDATE'), "
                             "has_table_privilege('hyperchat_auth', 'public.donations', 'SELECT'), "
                             "has_column_privilege('hyperchat_auth', 'public.streamers', 'status', 'UPDATE'), "
                             "has_column_privilege('hyperchat_auth', 'public.streamers', 'user_id', 'UPDATE')"
@@ -1038,7 +1038,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_termination_request_withdraw(uuid,uuid,uuid)",
                 "agency_termination_request_decide(uuid,uuid,text,text)",
                 # 0121 (own OBS links): the reveal records, the restore checks and the link's home; test_0121 pins them
-                "obs_link_reveals", "obs_link_restore_checks", "obs_link_home()")
+                "obs_link_reveals", "obs_link_restore_checks", "obs_link_home()",
+                # 9026: how an administrator was established, for the audit log; test_9026 pins the round trip
+                "admin_record_proof(text,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -1055,8 +1057,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
               if not (role == "hyperchat_app" and priv == "DELETE" and t in ("sessions", "user_invites"))}
     moved |= {("hyperchat_app", "d1_hash_import_ledger", priv) for priv in ("SELECT", "INSERT")}
     moved |= {("hyperchat_readonly", t, "SELECT") for t in sign_in}
-    given = {("hyperchat_auth", "application_events", "INSERT"),
-             ("hyperchat_auth", "kyc_revoke_grace(uuid,text,uuid)", "EXECUTE"),
+    # 9025: whole-table writes become column writes (or none), which its downgrade restores; test_9025 pins both sides
+    moved |= {("hyperchat_app", "application_events", "INSERT"), ("hyperchat_app", "creator_status_events", "INSERT"),
+              ("hyperchat_app", "streamers", "DELETE"), ("hyperchat_worker", "streamers", "DELETE"),
+              ("hyperchat_auth", "users", "INSERT"), ("hyperchat_auth", "users", "UPDATE")}
+    given = {("hyperchat_auth", "kyc_revoke_grace(uuid,text,uuid)", "EXECUTE"),
              ("hyperchat_auth", "d1_hash_import_ledger", "SELECT"), ("hyperchat_auth", "d1_hash_import_ledger", "INSERT"),
              ("hyperchat_app", "password_reset_tokens_purge(boolean)", "EXECUTE"),
              ("hyperchat_app", "user_email_tokens_purge(boolean)", "EXECUTE")}
@@ -9106,5 +9111,246 @@ def test_obs_links_round_trip_keeps_existing_links_and_refuses_while_a_reveal_is
                                 ).fetchone() == (True,)
             conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
     finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 9025: audit records only as the API's own transaction made them ──
+RECORDS_9025 = "9025"
+EVENT_COLUMNS_9025 = {"signup_id", "action", "actor_user_id", "note", "streamer_id", "invite_id"}
+KEPT_9025 = (("user_signups", "reviewed_by"), ("agency_applications", "reviewed_by"), ("agencies", "created_by"),
+             ("agency_affiliations", "decided_by"))
+
+
+def _whole_schema() -> dict[str, set]:
+    """Everything in public that a migration can change, but rows: every runtime role's effective rights on every table,
+    column, sequence and function; the stored grants; and the text of functions, triggers, constraints, indexes and
+    columns."""
+    roles = ("(SELECT oid, rolname::text AS r FROM pg_roles WHERE rolname LIKE 'hyperchat\\_%' "
+             "AND rolname NOT IN ('hyperchat_owner', 'hyperchat_migrator'))")
+    ours = "c.relnamespace = 'public'::regnamespace"
+    queries = {
+        "tables": f"SELECT r.r, c.relname::text, p FROM pg_class c, {roles} r, unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', "
+                  "'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN']) p "
+                  f"WHERE {ours} AND c.relkind IN ('r', 'p', 'v', 'm') AND has_table_privilege(r.oid, c.oid, p)",
+        "columns": f"SELECT r.r, c.relname::text, a.attname::text, p FROM pg_class c JOIN pg_attribute a "
+                   "ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped, "
+                   f"{roles} r, unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) p "
+                   f"WHERE {ours} AND c.relkind IN ('r', 'p') AND has_column_privilege(r.oid, c.oid, a.attnum, p)",
+        "sequences": f"SELECT r.r, c.relname::text, p FROM pg_class c, {roles} r, unnest(ARRAY['USAGE', 'SELECT', "
+                     f"'UPDATE']) p WHERE {ours} AND c.relkind = 'S' AND has_sequence_privilege(r.oid, c.oid, p)",
+        "execute": f"SELECT r.r, f.oid::regprocedure::text FROM pg_proc f, {roles} r WHERE f.pronamespace = "
+                   "'public'::regnamespace AND has_function_privilege(r.oid, f.oid, 'EXECUTE')",
+        "grants": f"SELECT c.relname::text, '', x.grantee::regrole::text, x.privilege_type FROM pg_class c, "
+                  f"aclexplode(c.relacl) x WHERE {ours} AND c.relkind IN ('r', 'p') UNION ALL "
+                  "SELECT c.relname::text, a.attname::text, x.grantee::regrole::text, x.privilege_type FROM pg_class c "
+                  f"JOIN pg_attribute a ON a.attrelid = c.oid AND NOT a.attisdropped, aclexplode(a.attacl) x WHERE {ours}",
+        "functions": "SELECT f.oid::regprocedure::text, md5(pg_get_functiondef(f.oid)), f.proowner::regrole::text, "
+                     "f.proacl::text FROM pg_proc f WHERE f.pronamespace = 'public'::regnamespace AND f.prokind = 'f'",
+        "triggers": f"SELECT c.relname::text, t.tgname::text, pg_get_triggerdef(t.oid), t.tgenabled::text FROM pg_trigger t "
+                    f"JOIN pg_class c ON c.oid = t.tgrelid WHERE {ours} AND NOT t.tgisinternal",
+        "constraints": f"SELECT c.relname::text, k.conname::text, pg_get_constraintdef(k.oid) FROM pg_constraint k "
+                       f"JOIN pg_class c ON c.oid = k.conrelid WHERE {ours}",
+        "indexes": "SELECT indexname::text, indexdef FROM pg_indexes WHERE schemaname = 'public'",
+        "shape": f"SELECT c.relname::text, a.attname::text, format_type(a.atttypid, a.atttypmod), a.attnotnull, "
+                 "pg_get_expr(d.adbin, d.adrelid) FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 "
+                 "AND NOT a.attisdropped LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum "
+                 f"WHERE {ours} AND c.relkind IN ('r', 'p')",
+    }
+    with _owner() as conn:
+        return {name: set(conn.execute(sql).fetchall()) for name, sql in queries.items()}
+
+
+def test_9025_changes_exactly_the_listed_rights_and_its_downgrade_restores_everything(monkeypatch):
+    """The whole schema before, after, after the downgrade and after a second upgrade: first and third are equal, second
+    and fourth too, and the second differs from the first only as listed. (What the rules refuse:
+    backend/tests/stepup/test_audit_record_rights_db.py.)"""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(RECORDS_9025).down_revision
+    try:
+        command.downgrade(cfg, base)
+        before = _whole_schema()
+        command.upgrade(cfg, RECORDS_9025)
+        after = _whole_schema()
+        lost = {k: before[k] - after[k] for k in before}
+        new = {k: after[k] - before[k] for k in before}
+        app, auth, worker = "hyperchat_app", "hyperchat_auth", "hyperchat_worker"
+        assert lost["tables"] == {
+            (app, "application_events", "INSERT"), (auth, "application_events", "INSERT"),
+            (app, "creator_status_events", "INSERT"), (app, "streamer_name_changes", "INSERT"),
+            (app, "streamers", "DELETE"), (worker, "streamers", "DELETE"),
+            (auth, "users", "INSERT"), (auth, "users", "UPDATE")}
+        assert new["tables"] == set() == new["execute"] == lost["execute"] == new["sequences"] == lost["sequences"]
+        status = {c for t, c, *_ in before["shape"] if t == "creator_status_events"}
+        assert lost["columns"] == (
+            {(r, "application_events", c, "INSERT") for r in (app, auth) for c in ("id", "created_at")}
+            | {(app, "streamer_name_changes", c, "INSERT") for c in ("id", "created_at")}
+            | {(app, "creator_status_events", c, "INSERT") for c in status}
+            | {(auth, "users", "id", p) for p in ("INSERT", "UPDATE")})
+        assert new["columns"] == {("hyperchat_readonly", "stepup_actor_records", "xact", "SELECT")}
+        assert {(t, c) for t, c, r, _ in new["grants"]} == {
+            *(("application_events", c) for c in EVENT_COLUMNS_9025),
+            *(("streamer_name_changes", c) for c in ("streamer_id", "old_name", "new_name", "actor_user_id", "actor_via")),
+            *(("users", c) for t, c, *_ in before["shape"] if t == "users" and c != "id")}
+        assert {r for _, _, r, _ in new["grants"]} == {app, auth}
+        bodies = {"stepup_actor_guard()", "stepup_guard_user_signups()", "kyc_revoke_grace(uuid,text,uuid)",
+                  "kyc_restrict_creator(uuid,text,text,uuid)",
+                  "kyc_change_creator_status(uuid,text,text,uuid,text,text)",
+                  "onboarding_issue_invite(uuid,text,integer,uuid,boolean)"}
+        added = {"application_events_guard()", "streamer_name_changes_guard()", "stepup_grant_spend_guard()",
+                 "stepup_grant_proves(text,text,text,jsonb)", "admin_session_hold(uuid)"}
+        assert {f[0] for f in lost["functions"]} == bodies and {f[0] for f in new["functions"]} == bodies | added
+        assert {f[0::2] for f in new["functions"]} >= {f[0::2] for f in lost["functions"]}  # same owners
+        assert {f[0::3] for f in new["functions"]} >= {f[0::3] for f in lost["functions"]}  # and same rights
+        assert lost["triggers"] == set() and {t[:2] for t in new["triggers"]} == {
+            ("application_events", "application_events_guard"), ("streamer_name_changes", "streamer_name_changes_guard"),
+            ("streamer_name_changes", "stepup_actor_guard"), ("stepup_grants", "stepup_grant_spend_guard")}
+        assert new["constraints"] == set()
+        assert {c[:2] for c in lost["constraints"]} == {(t, f"{t}_{c}_fkey") for t, c in KEPT_9025}
+        assert lost["indexes"] == set() and {i[0] for i in new["indexes"]} == {"stepup_actor_records_xact_idx"}
+        assert lost["shape"] == set() and {s[:3] for s in new["shape"]} == {("stepup_actor_records", "xact", "xid8")}
+        command.downgrade(cfg, base)
+        restored = _whole_schema()
+        assert {k: restored[k] ^ before[k] for k in before if restored[k] != before[k]} == {}
+        command.upgrade(cfg, RECORDS_9025)
+        again = _whole_schema()
+        assert {k: again[k] ^ after[k] for k in after if again[k] != after[k]} == {}
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_9025_keeps_every_row_and_its_downgrade_refuses_while_a_deleted_account_is_named(monkeypatch):
+    """Rows from before, also one the new rules would refuse and an emptied reviewer, are the same in both directions.
+    Each of the four columns alone stops the downgrade while it names a deleted account, and then nothing changed."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(RECORDS_9025).down_revision
+    ids: dict = {}
+    mark = "migtest9025"
+
+    def rows() -> list:
+        with _owner() as conn:
+            return [conn.execute(f"SELECT to_jsonb(t) FROM public.{table} t WHERE t.id = ANY(%s::uuid[]) ORDER BY t.id",
+                                 (list(ids.values()),)).fetchall()
+                    for table in ("application_events", *(t for t, _ in KEPT_9025), "users")]
+
+    def one(conn, sql, *args) -> str:
+        return conn.execute(sql + " RETURNING id::text", args).fetchone()[0]
+
+    try:
+        command.downgrade(cfg, base)
+        with _owner() as conn:
+            ids["admin"] = one(conn, "INSERT INTO public.users (email, role) VALUES (%s, 'admin')", mark + "@example.invalid")
+            for name in ("reviewed", "emptied"):
+                ids[name] = one(conn, "INSERT INTO public.user_signups (name, email, mobile_number, review_status, "
+                                      "rejection_reason, reviewed_by, reviewed_at) VALUES ('M', %s, '+91 90000 00009', "
+                                      "'rejected', 'x', %s, '2026-01-01Z')", f"{mark}-{name}@example.invalid",
+                                ids["admin"] if name == "reviewed" else None)
+            ids["event"] = one(conn, "INSERT INTO public.application_events (signup_id, action, created_at) VALUES "
+                                     "(%s, 'approve', '2020-01-01Z')", ids["reviewed"])  # neither true nor named
+            ids["partner"] = one(conn, "INSERT INTO public.agency_applications (organization_name, organization_type, "
+                                       "country_code, representative_name, contact_email, description, terms_version, "
+                                       "terms_sha256) VALUES ('M', 'agency', 'IN', 'M', %s, 'd', 'v1', repeat('a', 64))",
+                                 mark + "-p@example.invalid")
+            ids["agency"] = one(conn, "INSERT INTO public.agencies (name, country_code, created_by) VALUES "
+                                      "('Migtest 9025', 'IN', %s)", ids["admin"])
+            account = one(conn, "INSERT INTO public.agency_accounts (agency_id, email, password_hash) VALUES (%s, %s, "
+                                "repeat('h', 40))", ids["agency"], mark + "-o@example.invalid")
+            invitation = one(conn, "INSERT INTO public.agency_invitations (agency_id, email, token_hash, created_by, "
+                                   "expires_at) VALUES (%s, %s, repeat('9', 64), %s, now() + interval '1 day')",
+                             ids["agency"], f"{mark}-emptied@example.invalid", account)
+            ids["affiliation"] = one(conn, "INSERT INTO public.agency_affiliations (agency_id, invitation_id, signup_id, "
+                                           "state, match_result, agreement_version, agreement_sha256) VALUES (%s, %s, %s, "
+                                           "'pending_identity', 'none', 'v1', repeat('a', 64))",
+                                     ids["agency"], invitation, ids["emptied"])
+        old = rows()
+        command.upgrade(cfg, RECORDS_9025)
+        assert rows() == old
+        live = _whole_schema()
+        for (table, column), row in zip(KEPT_9025, ("reviewed", "partner", "agency", "affiliation"), strict=True):
+            with _owner() as conn:
+                was = conn.execute(f"SELECT {column} FROM public.{table} WHERE id = %s", (ids[row],)).fetchone()[0]
+                conn.execute(f"UPDATE public.{table} SET {column} = gen_random_uuid() WHERE id = %s", (ids[row],))
+            kept = rows()
+            with pytest.raises(Exception, match="downgrade of 9025 stopped: a record names a deleted account"):
+                command.downgrade(cfg, base)
+            assert _version() == RECORDS_9025 and rows() == kept and _whole_schema() == live, table
+            with _owner() as conn:
+                conn.execute(f"UPDATE public.{table} SET {column} = %s WHERE id = %s", (was, ids[row]))
+        assert rows() == old
+        command.downgrade(cfg, base)
+        assert rows() == old
+    finally:
+        command.upgrade(cfg, "head")
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.agency_affiliations WHERE id = %s", (ids.get("affiliation"),))
+            conn.execute("DELETE FROM public.agency_invitations WHERE agency_id = %s", (ids.get("agency"),))
+            conn.execute("DELETE FROM public.agency_accounts WHERE agency_id = %s", (ids.get("agency"),))
+            conn.execute("DELETE FROM public.agencies WHERE id = %s", (ids.get("agency"),))
+            conn.execute("DELETE FROM public.agency_applications WHERE id = %s", (ids.get("partner"),))
+            conn.execute("DELETE FROM public.application_events WHERE id = %s", (ids.get("event"),))
+            conn.execute("DELETE FROM public.user_signups WHERE email LIKE %s", (mark + "%",))
+            conn.execute("DELETE FROM public.users WHERE id = %s", (ids.get("admin"),))
+    assert _version() == HEAD
+
+
+# ── 9026: a passkey for rejections and administrators' renames ──
+def test_9026_changes_exactly_the_listed_objects_and_its_downgrade_restores_everything(monkeypatch):
+    """As 9025's test; and the downgrade refuses, changing nothing, while a challenge for one of its actions exists.
+    (What the rules refuse: backend/tests/stepup/test_decision_passkeys_db.py.)"""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("9026").down_revision
+    user = None
+    try:
+        command.downgrade(cfg, base)
+        before = _whole_schema()
+        command.upgrade(cfg, "9026")
+        after = _whole_schema()
+        lost = {k: before[k] - after[k] for k in before}
+        new = {k: after[k] - before[k] for k in before}
+        for kind in ("tables", "columns", "sequences", "grants", "indexes", "shape"):
+            assert lost[kind] == new[kind] == set(), kind
+        assert lost["execute"] == set() and new["execute"] == {("hyperchat_app", "admin_record_proof(text,text)")}
+        bodies = {"agency_application_reject(uuid,uuid,text)", "streamer_name_changes_guard()",
+                  "stepup_grant_proves(text,text,text,jsonb)"}
+        added = {"stepup_guard_application_reject()", "streamer_rename_recorded()", "admin_record_proof(text,text)"}
+        assert {f[0] for f in lost["functions"]} == bodies and {f[0] for f in new["functions"]} == bodies | added
+        assert {(f[0], *f[2:]) for f in new["functions"]} >= {(f[0], *f[2:]) for f in lost["functions"]}
+        assert lost["triggers"] == set() and {t[:2] for t in new["triggers"]} == {
+            ("user_signups", "zz_stepup_guard_application_reject"), ("streamers", "streamer_rename_recorded")}
+        assert {c[:2] for c in lost["constraints"] | new["constraints"]} - {("streamers", "streamer_rename_recorded")} == {
+            ("stepup_challenges", "stepup_challenges_action_check")}
+        with _owner() as conn:
+            user = conn.execute("INSERT INTO public.users (email, role) VALUES ('migtest9026@example.invalid', 'admin') "
+                                "RETURNING id::text").fetchone()[0]
+            session = conn.execute("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, "
+                                   "absolute_expires_at) VALUES (%s, repeat('9', 64), 'x', now() + interval '1 day', "
+                                   "now() + interval '1 day') RETURNING id::text", (user,)).fetchone()[0]
+            conn.execute("ALTER TABLE public.stepup_challenges DISABLE TRIGGER USER")
+            conn.execute("INSERT INTO public.stepup_challenges (user_id, session_id, purpose, action, target, params_hash, "
+                         "canonical, challenge, expires_at) VALUES (%s, %s, 'action', 'creator.rename', 'creator:x', "
+                         "repeat('a', 64), 'c', decode(repeat('ab', 32), 'hex'), now() + interval '1 minute')",
+                         (user, session))
+            conn.execute("ALTER TABLE public.stepup_challenges ENABLE TRIGGER USER")
+        with pytest.raises(Exception, match="passkey challenges for its actions exist"):
+            command.downgrade(cfg, base)
+        assert _version() == "9026" and _whole_schema() == after
+        with _owner() as conn:
+            conn.execute("ALTER TABLE public.stepup_challenges DISABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.stepup_challenges WHERE user_id = %s", (user,))
+            conn.execute("ALTER TABLE public.stepup_challenges ENABLE TRIGGER USER")
+        command.downgrade(cfg, base)
+        assert _whole_schema() == before
+        command.upgrade(cfg, "9026")
+        assert _whole_schema() == after
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.users WHERE id = %s", (user,))
         command.upgrade(cfg, "head")
     assert _version() == HEAD

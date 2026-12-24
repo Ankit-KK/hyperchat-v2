@@ -110,6 +110,9 @@ async def approve_agency_application(application_id: str, request: Request,
 
 @admin_router.post("/{application_id}/reject")
 async def reject_agency_application(application_id: str, body: AgencyApplicationReject, request: Request,
-                                    current: CurrentUser = Depends(require_admin)) -> dict:
+                                    current: CurrentUser = Depends(require_admin),
+                                    stepup: StepUp = Depends(step_up("agency.application.reject"))) -> dict:
+    """Needs a passkey approval of exactly this reason, in draft too: without one the answer is 403 step_up_required
+    with what to approve."""
     svc = _service(request)
-    return await svc.reject(current.user, application_id, body.reason, client_ip(request))
+    return await svc.reject(current.user, application_id, body.reason, client_ip(request), stepup)

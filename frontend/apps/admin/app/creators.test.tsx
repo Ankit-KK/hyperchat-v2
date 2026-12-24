@@ -12,6 +12,7 @@ const NAMES = [
   "classify",
   "create",
   "status",
+  "rename",
   "assignOwner",
   "transferOwner",
   "soundboard",
@@ -91,6 +92,7 @@ beforeEach(() => {
         active_obs_tokens: 0,
         donation_block: null,
       }),
+    rename: () => ok({ result: "applied", name: "Tsukii Live", changes_remaining: 2 }),
     soundboard: () => ok({ creator_id: "c1", soundboard_enabled: true, changed: true }),
     onboarding: () =>
       ok({
@@ -135,6 +137,28 @@ const confirmPanel = () =>
   within(screen.getByRole("region", { name: /Confirm this change|Approve with your passkey/ }));
 
 describe("creators", () => {
+  it("renames a creator with a passkey for exactly the new name, also in draft", async () => {
+    const panel = await manage();
+    fireEvent.change(panel.getByLabelText("New display name (at most 3 changes in 30 days)"), {
+      target: { value: " Tsukii   Live " },
+    });
+    await act(async () => {
+      fireEvent.click(panel.getByRole("button", { name: "Rename…" }));
+    });
+    expect(names()).not.toContain("rename");
+    expect(confirmPanel().getByText(/Rename the creator/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(confirmPanel().getByRole("button", { name: "Approve with passkey" }));
+    });
+    expect(stepUps.at(-1)!.expect).toEqual({
+      action: "creator.rename",
+      target: "creator:c1",
+      params: { name: "Tsukii Live" },
+    });
+    expect(calls.find((c) => c.name === "rename")!.args).toEqual(["tsukii", "Tsukii Live", "grant-1"]);
+    expect(await screen.findByText("Renamed to Tsukii Live.")).toBeTruthy();
+  });
+
   it("classifies only creators chosen one by one, shown by name, with one reason and one passkey, also in draft", async () => {
     const other = creator({ id: "c2", slug: "mira", name: "Mira", classification: "real" });
     answers.list = () => ok({ total: 2, creators: [other, creator()] });

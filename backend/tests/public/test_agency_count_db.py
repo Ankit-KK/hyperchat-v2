@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from tests.agency.test_agency_applications_db import AP, admin, agency_app, apply  # noqa: F401 (agency_app: fixture)
 from tests.integration import fixture_db, requires_db
+from tests.stepup.test_stepup_db import with_passkey
 
 pytestmark = requires_db
 URL = "/api/v1/metrics/agencies"
@@ -33,7 +34,8 @@ def test_only_approved_active_agencies_are_counted(agency_app):  # noqa: F811
     headers, before = admin(agency_app), _fresh()
     apply(agency_app, "count-pending")
     rejected = apply(agency_app, "count-rejected")
-    assert agency_app.post(f"{AP}/{rejected}/reject", json={"reason": "no"}, headers=headers).status_code == 200
+    r = with_passkey(agency_app, "POST", f"{AP}/{rejected}/reject", json={"reason": "no"}, headers=headers)
+    assert r.status_code == 200, r.text
     assert _fresh() == before
     first, _ = (_approve(agency_app, headers, f"count-{i}") for i in range(2))
     assert _fresh() == before + 2
