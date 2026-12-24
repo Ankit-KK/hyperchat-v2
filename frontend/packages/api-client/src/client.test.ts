@@ -188,6 +188,27 @@ describe("results", () => {
     });
   });
 
+  it("hands back a WebP picture as a data: URL, and never another success page as one", async () => {
+    const route = "/api/v1/agency/profile/logo";
+    const answer = async (body: BodyInit, status: number, type: string) => {
+      server.use(
+        http.get(BASE + route, () => new HttpResponse(body, { status, headers: { "content-type": type } })),
+      );
+      return client().get(route, { picture: true });
+    };
+    expect(await answer(new Uint8Array([82, 73, 70, 70, 0, 255]), 200, "image/webp")).toEqual({
+      ok: true,
+      status: 200,
+      data: "data:image/webp;base64,UklGRgD/",
+    });
+    for (const type of ["text/html", "image/svg+xml"])
+      expect(await answer("<svg/>", 200, type)).toMatchObject({ ok: false, error: { status: 200 } });
+    expect(await answer('{"error":"No logo","code":"not_found"}', 404, "application/json")).toEqual({
+      ok: false,
+      error: { kind: "http", status: 404, error: "No logo", code: "not_found" },
+    });
+  });
+
   it("refuses a 200 whose body is not JSON instead of returning no data", async () => {
     server.use(
       http.get(`${BASE}/api/v1/public/config`, () => new HttpResponse("<html>ok</html>", { status: 200 })),
