@@ -288,7 +288,7 @@ credited at most once.
 
 **How it verifies each order:**
 - With the order's **own** account keys, it calls `GET /orders/{id}/payments`, the call the status poll makes. Nothing from a client is used.
-- **`verified`:** exactly one captured payment that pays exactly this order (order id, `captured`, exact subunit amount, currency). Reported: check the webhook delivery log, resend it from the Razorpay dashboard, and only then recover (§6a).
+- **`verified`:** exactly one captured payment that pays exactly this order (order id, `captured`, exact subunit amount, currency). Reported: follow `docs/operations/lost-payment-webhooks.md` (delivery log, replay through Razorpay support, and only then recover, §6a).
 - **`no_capture`:** none, `created`, `authorized`, `failed` or `refunded`. Nothing changes; an order is never failed or expired here.
 - **`multiple`** (more than one capture) and **`mismatch`:** reported and logged (`payment_reconcile_exception`), never applied, never refunded.
 - **`inconclusive`:** the account is not configured here. Reported.
@@ -339,9 +339,11 @@ auto-approved). It also writes one `payment_recovered` operator alert, the off-h
 `critical` above the threshold. The credit event's actor is `hyperchat_payrecovery`.
 
 Exit codes:
-- `0`: recovered or already paid;
+- `0`: recovered, or a webhook completed it while the command ran (`already_paid`);
 - `1`: refused by the database;
-- `2`: stopped in the tool, with nothing written.
+- `2`: stopped in the tool, with nothing written. A second run after a success stops here (`payment_status_success`).
+
+When to use it, and what to do for lost refunds and disputes: `docs/operations/lost-payment-webhooks.md`.
 
 ## 7. Dispute and provider-refund evidence (C1, migration 0029)
 **Record only.** Provider-initiated disputes (chargebacks) and refunds made at Razorpay are stored as evidence.
