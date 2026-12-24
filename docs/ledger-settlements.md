@@ -96,8 +96,8 @@ reconciled again (0122), and a donation whose evidence hold it causes is alerted
 **A recorded receipt is not a verified one** (0122, owner 2026-12-23). `ledger_settlement_receipt_verified(receipt)` answers **no**
 for every receipt, and no table, setting, role or administrator can change that. A foreign donation, or one through Stripe,
 becomes final only when its settlement has a receipt, the receipts that count now are together exactly its net in its currency,
-and every one of them is verified, so today none can. They are added up at every read; the stored `matched` below is for review only. A later migration replaces that
-one function. It must bring what the owner requires: private stored evidence with its reference and fingerprint, a single-use
+and every one of them is verified, so today none can. They are added up at every read; the stored
+`matched` below is for review only. A later migration replaces that one function. It must bring what the owner requires: private stored evidence with its reference and fingerprint, a single-use
 passkey approval of exactly those facts, refusal of missing or contradictory evidence, no silent replacement, and a permanent
 record. The tables it reads must join 0097's payout fence. Rupee donations through Razorpay do not depend on any of this.
 
