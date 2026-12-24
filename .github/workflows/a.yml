@@ -1,0 +1,11 @@
+name: Trial a
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  trial:
+    name: Name trial
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: sleep 60; exit 1
