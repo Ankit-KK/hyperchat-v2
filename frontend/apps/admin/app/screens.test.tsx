@@ -211,6 +211,33 @@ describe("applications", () => {
     expect(screen.getByText("The action was not approved.")).toBeTruthy();
   });
 
+  it("rejects with a passkey for exactly the reason typed, also while enforcement is draft", async () => {
+    stepUp = {
+      action: "application.reject",
+      target: "application:s1",
+      params: { email: "tsukii@example.invalid", reason: "Not a fit", reviewed_at_us: null },
+    };
+    await openApplication();
+    fireEvent.change(screen.getByLabelText("Reason (the applicant may be told)"), {
+      target: { value: "  Not   a fit " },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    });
+    expect(names()).not.toContain("reject");
+    const panel = within(screen.getByRole("region", { name: "Approve with your passkey" }));
+    expect(panel.getByText(/Reject the creator application of "Tsukii" .* Reason: Not a fit/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(panel.getByRole("button", { name: "Approve with passkey" }));
+    });
+    expect(stepUps.at(-1)!.expect).toEqual({
+      action: "application.reject",
+      target: "application:s1",
+      params: { reason: "Not a fit" },
+    });
+    expect(calls.find((c) => c.name === "reject")!.args).toEqual(["s1", "Not a fit", "grant-1"]);
+  });
+
   it("with no clear answer reads again, says it may have gone through, and never resends", async () => {
     answers.reject = () => noAnswer;
     await openApplication();

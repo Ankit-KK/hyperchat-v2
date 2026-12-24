@@ -5,6 +5,7 @@ import { useId, useState, type FormEvent } from "react";
 import {
   major,
   partners,
+  oneLine,
   type Affiliation,
   type AffiliationDetail,
   type Agency,
@@ -334,15 +335,19 @@ function ApplicationView({
                 className="flex flex-wrap items-end gap-2"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const r = reason.trim();
+                  const r = oneLine(reason);
                   if (!r) return;
                   void run(
                     () =>
                       guard(
-                        { action: "agency.application.reject", target: `agency-application:${a.id}` },
+                        {
+                          action: "agency.application.reject",
+                          target: `agency-application:${a.id}`,
+                          params: { reason: r },
+                        },
                         { reason: r },
-                        () => partners.reject(a.id, r),
-                        { passkey: false, who: `"${a.organization_name}"` },
+                        (g) => partners.reject(a.id, r, g),
+                        { who: `"${a.organization_name}"`, always: true },
                       ),
                     () => "Rejected.",
                   ).then((ok) => ok && setReason(""));

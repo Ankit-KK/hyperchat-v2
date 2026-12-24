@@ -126,6 +126,8 @@ answer carries the exact `{action, target, params}` to approve.
 | `POST /api/v1/admin/agencies/{id}/classification` | `agency.classify` | `agency:{id}` | `{classification}` as sent: `real` or `test`. Required in `draft` too (migration 0108) |
 | `POST /api/v1/admin/creators/classification` | `creator.classify` | `creators:{sha256}`: the creator ids, sorted and joined by `,`, so another list needs another approval | `{classification, creators}`: `real` or `test`, and how many creators (1 to 100). Required in `draft` too (migration 0110) |
 | `POST /api/v1/admin/agencies/{id}/held-commission/release` | `agency.commission.release` | `agency:{id}` | `{count, currency, digest, net_minor, reason}` (migration 0113): `digest` is the SHA-256 of the lines `donation id:net amount`, sorted by id and joined by newlines. Always needs a grant, also while enforcement is draft |
+| `POST /api/v1/admin/agencies/{id}/verification`, `verify` | `agency.verification.record` | `agency:{id}` | `{action, country_code, legal_name, organization_type, registration_id, tax_id_type, tax_id, registered_address, payout_method, account_last4, bank_code, beneficiary_ref, reason, evidence_sha256}` as stored, `null` where absent; `evidence_sha256` is the SHA-256 of the evidence's canonical JSON. Required in `draft` too (migration 9024) |
+| `POST /api/v1/admin/agencies/{id}/verification`, `revoke` | `agency.verification.record` | `agency:{id}` | `{action, reason, evidence_sha256}` as stored, and `verification_id`: the verification it ends. Required in `draft` too (migration 9024) |
 | `POST /api/v1/admin/agency-termination-requests/{id}/approve` | `agency.affiliation.terminate` | `agency-affiliation:{id}` | `{cause}`: `agency_request` or `creator_request`, whichever side the request came from (the one passkey of 0070's termination, called in the same transaction by `agency_termination_request_decide`, migration 0120) |
 | `POST /api/v1/admin/agency-termination-requests/{id}/refuse` | `agency.termination_request.refuse` | `agency-termination-request:{id}` | `{}` (migration 0120 adds the action and anchors `agency_termination_request_decide`) |
 | `POST /api/v1/admin/kyc/identity-matches/{id}/resolve` | `kyc.identity_match.resolve` | `identity-match-case:{id}` | `{decision}`. Required in `draft` too (migration 0082) |
@@ -146,10 +148,21 @@ answer carries the exact `{action, target, params}` to approve.
 | `POST /api/v1/admin/partner-keys` | `partner_key.create` | `partner_key` | `{partner_slug}` |
 | `PUT /api/v1/admin/creators/{id}/soundboard` | `creator.soundboard` | `creator:{id}` | `{enabled}` (SEC-A) |
 | `POST /api/v1/admin/applications/{id}/reopen` | `application.reopen` | `application:{id}` | `{}` (the note only annotates; SEC-A) |
+| `POST /api/v1/admin/applications/{id}/reject` | `application.reject` | `application:{id}` | `{email, reason, reviewed_at_us}`: the applicant's address in lower case, the reason as stored (runs of spaces as one), and when the application was last decided, in microseconds since 1970, or null. Required in `draft` too (migration 0136, `9026` until its turn) |
+| `POST /api/v1/admin/agency-applications/{id}/reject` | `agency.application.reject` | `agency-application:{id}` | `{email, organization_name, reason}`. Required in `draft` too (0136) |
+| `PUT /api/v1/dashboard/streamers/{slug}/name`, an administrator only | `creator.rename` | `creator:{id}` | `{name, old_name}`: the new and the present name. Required in `draft` too (0136). The creator's owner needs no passkey |
 
 - **SEC-A actions:** `creator.soundboard` and `application.reopen` (migration 0037: added to the action CHECK, and
   anchored on `streamers.soundboard_enabled` and on `user_signups.review_status` rejected → submitted). Without
   0037 the verifier cannot issue a challenge for them and `active` refuses both routes.
+- **Rejections and administrators' renames (0136):** the database reads the parameters from the row it writes, so the
+  approval fits only that application or creator in the state the administrator saw. `reviewed_at_us` and `old_name` are
+  that state: after a reopening or another rename an older approval is refused. An agency application is decided once.
+  The stored reason never changes after the approval, and no application can be created already rejected.
+  A creator's name changes only together with its record (checked at commit). The creator's owner renames without a passkey.
+- **Manual invitations and notes need no passkey (owner, 2026-12-22).** An invitation that gives authority (an administrator, or an account linked to a creator) is `admin.invite`. The
+  one without a passkey (`onboarding_issue_invite`) goes only to the address of an application that a passkey approved,
+  for the creator that approval made, and only while that creator has no owner.
 - **Unbound actions:** `mfa.credential.revoke` (passkeys are revoked by the operator only) and `creator.fee_rate.set`
   (0067; no admin route yet).
 - **Not step-up actions (aal2 only once enforcement is active):**
@@ -339,7 +352,8 @@ end to end with real `active` enforcement and deliberately un-normalized input.
 **Still possible for a compromised API process** (unchanged by S3): waiting for a genuine ceremony and then
 performing exactly what it approved (the administrator saw and signed that action); everything in "What each
 compromised identity can and cannot do" above; ordinary-user account takeover (stage 3); and, as before,
-`kyc_change_creator_status`'s `p_actor` is recorded as given (the grant, not `p_actor`, is the authority).
+`kyc_change_creator_status`'s `p_actor` is recorded as given (the grant, not `p_actor`, is the authority). Since migration
+0135 (`9025` until its turn) it must be an administrator who is signed in.
 
 ### Limits
 - A compromised API **process** (not just a database role) sees invitation tokens when it issues them and could
@@ -378,7 +392,10 @@ A grant proves who approved; a record names who did it. `stepup_actor_guard` tie
 a grant, a guarded column (`reviewed_by`, `invited_by`, `actor_user_id`, ...) takes only the grant's administrator,
 whoever writes it. `stepup_actor_records` (append-only, readable by `hyperchat_readonly`) keeps one row per recorded
 name: `grant_id` set = proven by a passkey, NULL = not proven (no passkey needed, or step-up in draft), no row =
-recorded before the migration. Every column and function, with the reason for each one without a guard, is listed in
+recorded before the migration. Migration 0135 (`9025` until its turn) adds three rules. The order no longer matters: a
+grant is refused when another name was recorded before it in the same transaction. Two administrators' grants never go
+into one transaction. And `grant_id` is set only on a row that the grant's own action writes about its own target
+(details: `docs/admin-audit-log.md`). Every column and function, with the reason for each one without a guard, is listed in
 `backend/tests/stepup/test_actor_guard_db.py`; a new one fails there until it is classified.
 
 ## Post-S3 closure: admin assurance everywhere, admin session limits, audited rollback (migration 0028)
@@ -523,3 +540,79 @@ first DEV rehearsal, on the old PostgreSQL 15 cluster; do not run its commands a
    `draft`), then 0028 (the rollback function and the reason column; no grants). With this release administrator
    sessions become 2 h idle / 12 h absolute, existing ones included. Activation is a separate approval:
    "S3: activation prerequisites".
+
+## An approval holds until the action is finished (migrations 0139 and 0140; `9029` and `9030` until their turn)
+
+**Two migrations.** 0139 changes nothing that anybody can notice: it only puts six of the functions under the payment
+verifier's watch, with the text and the rights they have. 0140 has the changes described here.
+
+**What it does.** `stepup_consume` holds the approval, passkey and session it checked until the caller's transaction ends.
+
+**One order for everybody** (one transaction, from first to last):
+
+1. the accounts, in id order: the caller's (shared), and those that are changed (`FOR NO KEY UPDATE`; `FOR UPDATE` only
+   for a new address, which is a unique key)
+2. the approval (`stepup_grants`, for update)
+3. the approval's own passkey (shared)
+4. the approval's own session (shared)
+5. the creator (`FOR NO KEY UPDATE`, so that linking an account to it never waits)
+6. every other row or advisory lock
+
+- **Each check is a new statement after its lock.** It sees everything committed before the lock was granted.
+- **`stepup_consume` takes the approval before the caller's account.** That is safe: an approval belongs to one action,
+  so only the same action sent twice competes for it, in the same order.
+- **A new action keeps this order.**
+
+**Operations that meet.** `backend/tests/stepup/test_authorization_locks_db.py` runs both sides of each pair (11: also
+`tests/test_maintenance.py`).
+
+| Pair | Operations | What orders them |
+|---|---|---|
+| 1, 2 | Two administrators end each other's sessions, or change each other | Both accounts in id order first |
+| 3 | Two account changes read the list of administrators | The same order |
+| 4 | Somebody is promoted between the reading of that list and the locks | Only administrators already locked count (see below) |
+| 5 | An owner transfer, and an action with a passkey on that creator by its old or new owner | The transfer takes the accounts first and compares the owner again under the creator's lock |
+| 6 | The same transfer, and that administrator renames the creator | The rename spends its approval first; name and limit are asked again under the lock |
+| 7 | The same transfer, and that administrator suspends, restricts or invites | `kyc_change_creator_status`, `kyc_restrict_creator` and `onboarding_issue_invite` lock the account first |
+| 8 | The same transfer, and that administrator changes soundboard access or assigns an owner without an approval | The account first: by the record of the change, or directly |
+| 9 | An administrator's account is linked to a creator which that administrator changes | The creator's lock lets the link's foreign key check pass |
+| 10 | The operator approves a passkey and recovers the same administrator | `stepup_approve_credential` locks the account first |
+| 11 | The daily clean-up deletes long-ended sessions while that account's sessions are ended | The clean-up skips a session that is held; the next run deletes it |
+| 12 | The clean-up deletes long-expired links while that account changes | The change marks only links that have not expired |
+
+- **The last administrator (pair 4), a deliberate refusal.** Somebody who becomes an administrator in that instant is not
+  counted. The change is then refused as if it removed the last administrator. Nothing is changed, and the same request
+  succeeds when it is repeated.
+- **A rename that finds the same name, the used-up limit or another old name under the lock** is rolled back. Its
+  approval is not spent.
+
+**Signing out can take longer, or fail.** While an action of the same person runs, their sign-out waits. After 15 seconds
+(`statement_timeout` of the API's roles) it stops with 503 and "You are still signed in, because another action of yours had
+not finished." The session is still live and the cookie stays. A sign-out is never reported as done when it was not.
+
+**Which one wins.**
+
+| First | Then the other |
+|---|---|
+| Passkey withdrawn, signed out, account switched off, role removed or recovery | The action waits, and is refused with `credential_revoked`, `session_invalid` or `not_admin` |
+| The action | The withdrawal waits until the action is committed or rolled back |
+
+- **No substitute.** Only the passkey and the session that the approval names count, also when the administrator has
+  others.
+- **A refusal writes nothing.** The approval stays unspent; whether it can still be used depends on its own rules.
+- **There is no automatic retry.**
+
+**Expiry.** At `expires_at` it is over (`expires_at <= clock_timestamp()`), by the real time and not the start of the
+transaction. The same rule holds in `stepup_consume`, `admin_account_record`, `stepup_session_aal`, the two guards, the
+session check of every request (`app.auth.repository`) and the verifier (`app.stepup.verifier`: session and challenge). It
+is asked again after the locks, so time spent waiting counts. No duration changed. `consumed_at`, `used_at` and
+`created_at` are still the transaction's start: other functions recognise their own transaction by them.
+
+**Isolation.** `stepup_consume` and `admin_account_record` refuse REPEATABLE READ and SERIALIZABLE. Before a deployment,
+`SHOW default_transaction_isolation` as each runtime role must say
+`read committed`.
+
+**Database and API belong to one release:** deploy both together.
+
+This change does not claim complete protection against concurrent changes; the documented limits are in the internal
+design record.

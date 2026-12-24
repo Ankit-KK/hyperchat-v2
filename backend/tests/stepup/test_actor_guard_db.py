@@ -17,10 +17,11 @@ from tests.agency.test_agency_payments_db import approved as approved_invoice
 from tests.agency.test_agency_payout_countries_db import _forget_countries, country, relocate  # noqa: F401
 from tests.agency.test_agency_portal_db import portal  # noqa: F401
 from tests.agency.test_agency_verification_db import EVIDENCE, FIELDS, D, fingerprint, identity, onboarded  # noqa: F401
+from tests.agency.test_payee_approval_binding_db import approval, revocation
 from tests.integration import DOMAIN, db, fixture_db, make_streamer, make_user, requires_db, update_streamer
 from tests.stepup.test_mfa_api import ceremony, enroll
 from tests.stepup.test_sec_a_f_db import GRANT, A, api, browser, rejected_application, review_status  # noqa: F401
-from tests.stepup.test_stepup_db import CONSUME, guards_off, verifier  # noqa: F401
+from tests.stepup.test_stepup_db import CONSUME, admin, guards_off, may_reject, verifier  # noqa: F401
 from tests.stepup.test_stepup_enforcement_db import approved, key_hash, mode, set_enforcement, signup  # noqa: F401
 
 pytestmark = requires_db
@@ -36,6 +37,7 @@ GUARDED = {
     "agency_affiliation_events.actor_user_id", "agency_status_events.actor_user_id", "agency_commission_rates.set_by",
     "agency_invoice_thresholds.set_by", "agency_invoice_events.actor_user_id", "agency_payee_verifications.verified_by",
     "agency_termination_requests.closed_by_user_id",  # 0120
+    "streamer_name_changes.actor_user_id",  # 9025: an administrator's rename; the owner's own is not recorded
 }
 # Columns that name an account and have no guard, each with the reason.
 WITH_EVENT = "a definer function writes it together with the guarded event of the same call; no runtime role may"
@@ -63,7 +65,6 @@ COLUMNS = {
     "ledger_adjustments.actor_user_id": "owner-run, no runtime role may execute its writer",
     "payment_refund_confirmations.actor_user_id": "confirming a refund needs no passkey today (open owner question)",
     "stepup_actor_records.actor_user_id": "the proof itself",
-    "streamer_name_changes.actor_user_id": "no passkey action: the creator or an administrator renames",
     "moderation_actions.actor_user_id": NOT_ADMIN, "moderation_actions.moderator_id": NOT_ADMIN,
     "donations.approved_by_moderator_id": NOT_ADMIN, "banned_donors.banned_by_moderator_id": NOT_ADMIN,
     "banned_donors.unbanned_by_user_id": NOT_ADMIN, "moderator_notifications.moderator_id": NOT_ADMIN,
@@ -107,6 +108,7 @@ UNGUARDED_FUNCTIONS = {
     "ledger_creator_rate_set": COLUMNS["ledger_creator_rates.actor_user_id"],
     "ledger_shadow_adjustment_record": COLUMNS["ledger_adjustments.actor_user_id"],
     "payment_refund_confirm": COLUMNS["payment_refund_confirmations.actor_user_id"],
+    "admin_session_hold": "records nothing: the check before a write (9025); no runtime role may execute it",
     "donation_audio_replay": "a creator or moderator replays an alert; no passkey action, records only a label",
 }
 FIND_COLUMNS = """
@@ -130,7 +132,7 @@ def records(source_id) -> list[tuple]:
 
 
 def other_admin(name: str) -> str:
-    return make_user(name + DOMAIN, role="admin")
+    return admin(name)[0]  # signed in: 9025 refuses the name of one who is not
 
 
 # ── the catalogue ───────────────────────────────────────────────────────────────
@@ -193,9 +195,22 @@ def test_no_runtime_role_writes_a_record_or_calls_the_guard_and_the_history_is_a
 
 def test_a_grant_of_one_administrator_never_records_another(portal, store, identity, mode):  # noqa: F811
     """For each function: A's grant for exactly this operation, B (also an active administrator) as the recorded name.
-    Refused, nothing written, A's grant unspent; the same call with A's name then succeeds and is recorded as proven."""
-    b = other_admin("actor-b")
+    Refused, nothing written, A's grant unspent; the same call with A's name then succeeds and is recorded as proven.
+    9027: before that, the same call with the name of anyone not signed in is refused, and while passkeys are enforced
+    A's own live session does not replace A's passkey."""
+    from tests.stepup.test_audit_record_rights_db import not_present  # it imports this module
+    b, absent = other_admin("actor-b"), not_present("actor-absent")
     numbers = iter(range(100))
+    with fixture_db() as conn:
+        enforced = conn.execute("SELECT state FROM public.stepup_enforcement").fetchone()[0] == "active"
+
+    def without_passkey(sql, values) -> str:
+        """What the function answers, or why the database refuses; rolled back."""
+        try:
+            with db() as conn, conn.transaction(force_rollback=True):
+                return str(conn.execute(sql, values).fetchone()[0])
+        except REFUSED as refused:
+            return str(refused)
 
     def check(action, target, params, sql, args, table, role="hyperchat_app"):
         g, spend = approved(mode, f"actor-a{next(numbers)}", action, target, params)
@@ -203,6 +218,10 @@ def test_a_grant_of_one_administrator_never_records_another(portal, store, ident
         with pytest.raises(REFUSED, match=NOT_THE_PASSKEY), db(role) as conn, conn.transaction():
             assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
             conn.execute(sql, args(b))
+        if role == "hyperchat_app":  # 9025 covers hyperchat_lifecycle (test_audit_record_rights_db.py)
+            assert {without_passkey(sql, args(who)) for who in absent} == {"not_authorized"}, action
+            if enforced:
+                assert "step" in without_passkey(sql, args(a)), action  # "step-up required", "step_up_required"
         with db(role) as conn, conn.transaction():
             assert conn.execute(CONSUME, spend).fetchone()[0] == "ok", action
             result = conn.execute(sql, args(a)).fetchone()
@@ -234,7 +253,8 @@ def test_a_grant_of_one_administrator_never_records_another(portal, store, ident
     country("XY", True)
     verification = "SELECT * FROM public.agency_verification_record(%s, %s, %s, %s, %s, 'x')"
     for action, fields in (("verify", FIELDS), ("revoke", {})):
-        check("agency.verification.record", f"agency:{agency}", {"action": action}, verification,
+        check("agency.verification.record", f"agency:{agency}",
+              approval(FIELDS, "XY", EVIDENCE, "x") if action == "verify" else revocation(agency, EVIDENCE, "x"), verification,
               lambda who, a=action, f=fields: (agency, who, a, Jsonb(f), Jsonb(EVIDENCE)), "agency_payee_verifications")
     check("agency.suspend", f"agency:{agency}", {"cause": "admin_decision"},
           "SELECT public.agency_suspend(%s, %s, 'admin_decision', 'x')", lambda who: (agency, who),
@@ -354,8 +374,8 @@ def test_the_api_cannot_record_another_administrator_with_a_passkey(api, monkeyp
 
 
 def test_a_decision_cannot_keep_or_arrive_with_another_administrators_name(mode):  # noqa: F811
-    """hyperchat_app writes applications itself: with A's passkey, a reopened application that keeps B's name and a new
-    one inserted with B's name are both refused. The trigger without the decision column let both through."""
+    """hyperchat_app writes applications itself: with A's passkey, a reopened application that keeps or takes B's name
+    and a new one inserted with B's name are all refused."""
     b = other_admin("actor-keep-b")
     apps = [rejected_application(f"actor-keep-{i}") for i in range(3)]
     with fixture_db() as conn:
@@ -367,17 +387,21 @@ def test_a_decision_cannot_keep_or_arrive_with_another_administrators_name(mode)
               "VALUES ('K', %s, '+91 90000 41171', %s) RETURNING id::text")
     g, spend = approved(mode, "actor-keep-a", "application.reopen", f"application:{apps[0]}", {})
     a = spend[1]
-    for sql, args in ((reopen, (apps[0],)), (insert, ("actor-keep-new" + DOMAIN, b))):
-        with pytest.raises(REFUSED, match=NOT_THE_PASSKEY), db() as conn, conn.transaction():
+    named = reopen.replace("SET ", "SET reviewed_by = %s, reviewed_at = now(), ")
+    for sql, args, why in (
+            (named, (b, apps[0]), NOT_THE_PASSKEY),
+            (reopen, (apps[0],), "dated now and names"),  # 9025: neither B's old name nor nobody's
+            (named, (None, apps[0]), "dated now and names"),
+            (insert, ("actor-keep-new" + DOMAIN, b), "")):  # nor may a new application arrive reviewed
+        with pytest.raises(REFUSED, match=why), db() as conn, conn.transaction():
             assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
             conn.execute(sql, args)
-    with db() as conn, conn.transaction():  # the reopening administrator's own name, or none: A is recorded
+    with db() as conn, conn.transaction():
         assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
-        conn.execute(reopen.replace("SET ", "SET reviewed_by = NULL, "), (apps[0],))
+        conn.execute(named, (a, apps[0]))
     assert records(apps[0]) == [("user_signups", b, None), ("user_signups", a, g["grant_id"])]
-    with db() as conn:  # no passkey: recorded as not proven, never silently
-        new = conn.execute(insert, ("actor-keep-new" + DOMAIN, b)).fetchone()[0]
-    assert records(new) == [("user_signups", b, None)]
+    with pytest.raises(REFUSED), db() as conn:  # nor without a passkey
+        conn.execute(insert, ("actor-keep-new" + DOMAIN, b))
 
     g, spend = approved(mode, "actor-keep-c", "application.reopen", f"application:{apps[1]}", {})
     with fixture_db() as conn, conn.transaction(force_rollback=True):  # the gap, with the trigger as it was
@@ -402,7 +426,7 @@ def test_a_name_without_a_grant_is_recorded_as_not_proven_and_a_missing_name_is_
     with db() as conn, conn.transaction():
         assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
         hidden = conn.execute(EVENT, (app, None)).fetchone()[0]
-    assert records(hidden) == [("application_events", spend[1], g["grant_id"])]
+    assert records(hidden) == [("application_events", spend[1], None)]  # 9025: a note is not what A approved
     _, again = approved(mode, "actor-draft-c", "application.reopen", f"application:{app}", {})
     with db() as conn, conn.transaction():  # a row created in a passkey transaction is not decided by its administrator
         assert conn.execute(CONSUME, again).fetchone()[0] == "ok"
@@ -415,22 +439,30 @@ def test_the_record_outlives_the_account_and_a_later_change_of_the_name_is_recor
     app, b, c = signup("actor-gone"), other_admin("actor-gone-b"), other_admin("actor-gone-c")
     with db() as conn:
         event = conn.execute(EVENT, (app, b)).fetchone()[0]
-        for who in (b, b, c):  # the same name again is no new record
-            conn.execute("UPDATE public.user_signups SET reviewed_by = %s WHERE id = %s", (who, app))
+        for who, status, reason in ((b, "rejected", "x"), (c, "submitted", None)):
+            with conn.transaction():
+                if status == "rejected":  # 9026: never without its passkey
+                    spend = may_reject(who, app, reason)
+                    assert conn.execute(*spend).fetchone()[0] == "ok"
+                conn.execute("UPDATE public.user_signups SET review_status = %s, rejection_reason = %s, reviewed_by = %s, "
+                             "reviewed_at = now() WHERE id = %s", (status, reason, who, app))
     with fixture_db() as conn:
         conn.execute("DELETE FROM public.users WHERE id = ANY(%s::uuid[])", ([b, c],))
-        assert conn.execute("SELECT reviewed_by FROM public.user_signups WHERE id = %s", (app,)).fetchone()[0] is None
+        assert conn.execute("SELECT reviewed_by::text FROM public.user_signups WHERE id = %s",
+                            (app,)).fetchone()[0] == c  # 9025: the id stays
     assert records(event) == [("application_events", b, None)]
-    assert records(app) == [("user_signups", b, None), ("user_signups", c, None)]
+    assert records(app) == [("user_signups", b, spend[1][0]), ("user_signups", c, None)]
 
 
 # ── transactions ────────────────────────────────────────────────────────────────
 
 def test_two_administrators_at_once_each_prove_only_themselves(mode):  # noqa: F811
-    apps = [signup("actor-race-1"), signup("actor-race-2")]
+    apps = [rejected_application("actor-race-1"), rejected_application("actor-race-2")]
+    reopen = ("UPDATE public.user_signups SET review_status = 'submitted', rejection_reason = NULL, reviewed_by = %s, "
+              "reviewed_at = now() WHERE id = %s")
     grants = [approved(mode, f"actor-race-{i}", "application.reopen", f"application:{app}", {})
               for i, app in enumerate(apps)]
-    barrier, events, errors = threading.Barrier(2, timeout=20), {}, []
+    barrier, errors = threading.Barrier(2, timeout=20), []
 
     def act(i):
         own, other = grants[i][1][1], grants[1 - i][1][1]
@@ -440,7 +472,7 @@ def test_two_administrators_at_once_each_prove_only_themselves(mode):  # noqa: F
                 barrier.wait()  # both grants are spent, neither transaction has committed
                 with pytest.raises(REFUSED, match=NOT_THE_PASSKEY), conn.transaction():
                     conn.execute(EVENT, (apps[i], other))
-                events[i] = conn.execute(EVENT, (apps[i], own)).fetchone()[0]
+                conn.execute(reopen, (own, apps[i]))
                 barrier.wait()
         except BaseException as exc:  # noqa: BLE001 - reported by the main thread
             errors.append(exc)
@@ -453,7 +485,7 @@ def test_two_administrators_at_once_each_prove_only_themselves(mode):  # noqa: F
         t.join(30)
     assert errors == []
     for i in (0, 1):
-        assert records(events[i]) == [("application_events", grants[i][1][1], grants[i][0]["grant_id"])]
+        assert records(apps[i])[-1:] == [("user_signups", grants[i][1][1], grants[i][0]["grant_id"])]
 
 
 def test_an_old_grant_from_a_restored_backup_proves_and_refuses_nothing(verifier):  # noqa: F811

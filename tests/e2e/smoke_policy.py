@@ -25,7 +25,8 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
                "0083", "0084", "0085", "0086", "0087", "0088", "0089", "0090", "0091", "0092", "0093", "0094",
                "0095", "0096", "0097", "0098", "0099", "0100", "0101", "0102",
                "0103", "0104", "0105", "0106", "0107", "0108", "0109", "0110", "0111",
-               "0112", "0113", "0114", "0115", "0116", "0117", "0118", "0119", "0120", "0121", "0122")  # ledger L1, agency rates, F8 monitor, termination, Stripe reversals A,
+               "0112", "0113", "0114", "0115", "0116", "0117", "0118", "0119", "0120", "0121", "0122",
+               "9024", "9025", "9026", "9027", "9029", "9030")  # ledger L1, agency rates, F8 monitor, termination, Stripe reversals A,
                # ledger L2, commission accrual, invoicing, ledger payout shadow (W5), W1 intents and attempts,
                # invoice scan (D2), agency signups wiring (0078), agency password reset (0079),
                # agency suspension and holds (0080), agency margins (0081), PAN identity matching (0082),
@@ -50,7 +51,11 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
                # recorded administrator = passkey holder (0117), creator sign-in data only through its role (0118),
                # agency profile and contacts (0119),
                # termination requests (0120),
-               # own OBS links shown again (0121)
+               # own OBS links shown again (0121),
+               # the payee verification's passkey covers what is recorded (9024),
+               # audit records and who may write them (9025), a passkey for rejections and administrators' renames (9026),
+               # an administrator's name only while they are signed in (9027),
+               # an approval, its passkey and its session valid until the action is finished (9029, 9030)
 # 0018 D6, 0019 D13, 0020-0023 KYC PR1-PR4, 0024 admin auth boundary, 0025-0028 admin step-up (S1-S3, A5),
 # 0029 payment integrity evidence (C1), 0030 donation history guard (D16), 0036 creator pricing limits (PAY-14),
 # 0037 SEC-A step-up anchors + NV-3 applicant address, 0038 onboarding invite guard exception (PDP v1.1),
@@ -602,7 +607,7 @@ def _write_journal(path, record: dict) -> None:
 
 
 JOURNAL_FIELDS = ("suite", "tag", "started", "pid", "boot_id", "proc_start", "api", "db", "state")
-JOURNAL_STATES = ("running", "clean", "dirty")
+JOURNAL_STATES = ("running", "clean", "kept", "dirty")
 
 
 def _journal_problem(path, record, uid: int) -> str | None:
@@ -683,10 +688,11 @@ def journal_update(path, **changes) -> dict:
 
 
 def journal_finish(path, left: dict | None, problems: list[str] | None = None) -> str:
-    """"clean" only after a verified clean cleanup (every leftover count 0, no problem); otherwise "dirty"."""
-    clean = left is not None and not problems and all(v == 0 for v in left.values())
-    journal_update(path, state="clean" if clean else "dirty", leftovers=left, problems=problems or [])
-    return "clean" if clean else "dirty"
+    """"clean" only after a verified clean cleanup (every leftover count 0, no problem); "kept" when the synthetic rows
+    stay by rule and nobody can sign in with them any more (Kept); otherwise "dirty"."""
+    state = cleanup_state(left) if left is not None and not problems else "dirty"
+    journal_update(path, state=state, leftovers=left, problems=problems or [])
+    return state
 
 
 # ── exact test-run identities and their cleanup ───────────────────────────────────────────────────────────────
@@ -707,6 +713,31 @@ EVIDENCE_TABLES = re.compile(r"ledger|payout|kyc_|payment_integrity|stripe_|refu
 # Tables cleanup() deletes from itself (or that are the deleted rows): their keys to the run's rows are handled.
 HANDLED_TABLES = frozenset({"users", "streamers", "donations", "user_signups", "creator_status_events",
                             "donation_intents", "user_invites", "tts_moderation_audit", "jobs"})
+
+
+# The owner's database role deletes a run's rows only in the throwaway database of .github/scripts/setup-test-db.sh, and
+# only once ci-identity-capture.sh has marked it. DEV is not on the list and is not to be added: it holds restored V1
+# records, and an elevated deletion there needs its own reviewed procedure and approval (owner, 2026-12-22), never a
+# database name.
+DISPOSABLE_DATABASES, DISPOSABLE_MARK = frozenset({"hyperchat_ci"}), "hyperchat-ci-disposable:"
+
+
+def disposable(owner) -> bool:
+    name, mark = owner.execute("SELECT datname, shobj_description(oid, 'pg_database') FROM pg_database "
+                               "WHERE datname = current_database()").fetchone()
+    return name in DISPOSABLE_DATABASES and (mark or "").startswith(DISPOSABLE_MARK)
+
+
+class Kept(dict):
+    """What a cleanup left in a database that is not disposable: the synthetic rows, on purpose. `open` counts what must
+    be 0 there: active accounts, live sessions, unused invitations, partner keys and this run's counters."""
+    open: dict
+
+
+def cleanup_state(left: dict) -> str:
+    if isinstance(left, Kept):
+        return "kept" if all(v == 0 for v in left.open.values()) else "dirty"
+    return "clean" if all(v == 0 for v in left.values()) else "dirty"
 
 
 class CleanupError(RuntimeError):
@@ -962,6 +993,17 @@ def delete_donations(conn, r: dict, started: datetime) -> int:
     return n
 
 
+STILL_OPEN = """
+    SELECT (SELECT count(*) FROM public.users WHERE id = ANY(%(users)s::uuid[]) AND is_active),
+           (SELECT count(*) FROM public.sessions WHERE user_id = ANY(%(users)s::uuid[]) AND revoked_at IS NULL),
+           (SELECT count(*) FROM public.user_invites WHERE id = ANY(%(invites)s::uuid[]) AND accepted_at IS NULL
+             AND revoked_at IS NULL),
+           (SELECT count(*) FROM public.partner_api_keys WHERE id = ANY(%(partner_keys)s::uuid[])),
+           (SELECT count(*) FROM public.rate_limits WHERE ip_address = ANY(%(exact)s))
+"""
+STILL_OPEN_LABELS = ("active users", "live sessions", "unused invites", "partner keys", "rate limits (this run)")
+
+
 def cleanup(app, owner, domain: str, started: datetime, *, tag: str, journal=None) -> dict[str, int]:
     """Remove this run's synthetic rows and its own rate-limit rows, and return what is left (verified, by the same
     exact lists). Resolve first (resolve), refuse on any ambiguity (ambiguities: CleanupRefused, nothing deleted), then
@@ -969,6 +1011,9 @@ def cleanup(app, owner, domain: str, started: datetime, *, tag: str, journal=Non
     alerts are kept (the off-host record of the admin actions under test); its creator_created alerts are removed.
     Each statement runs on its own (autocommit) so one failure cannot skip the rest; a failure raises CleanupError
     after the leftover count. The interrupted-run recovery (recover) uses this same path.
+    Only in a disposable database (disposable()). Anywhere else nothing is deleted through the owner: the rows stay,
+    their accounts are switched off, their sessions and invitations revoked, the partner key and the counters removed, and the
+    answer is Kept.
     With `journal`, the identities a previous attempt journaled are unioned in (so user:<id> or obs:<hash> keys and
     creator_created alerts stay findable after their parent rows are gone), and the set is journaled (fsynced) before
     the first delete."""
@@ -1005,7 +1050,8 @@ def cleanup(app, owner, domain: str, started: datetime, *, tag: str, journal=Non
         (owner, intents, "DELETE FROM public.donation_intents", r["creators"]),
         # the status audit is append-only for the runtime roles (0020) and blocks deleting its creator (RESTRICT, 0023)
         (owner, "DELETE FROM public.creator_status_events WHERE streamer_id = ANY(%s::uuid[])", (r["creators"],)),
-        (app, "DELETE FROM public.streamers WHERE id = ANY(%s::uuid[])", (r["creators"],)),  # cascades its rows
+        # cascades its rows; through the owner: no runtime role deletes a creator (9025)
+        (owner, "DELETE FROM public.streamers WHERE id = ANY(%s::uuid[])", (r["creators"],)),
         # 0049: this run's admin creates and approvals each record a creator_created alert (no FK to the creator);
         # the authority_changed alerts stay (retained audit evidence)
         (owner, "DELETE FROM public.system_alerts WHERE context->>'kind' = 'creator_created' "
@@ -1016,6 +1062,17 @@ def cleanup(app, owner, domain: str, started: datetime, *, tag: str, journal=Non
         (app, "DELETE FROM public.partner_signups WHERE id = ANY(%s::uuid[])", (r["partner_signups"],)),
         (app, "DELETE FROM public.partner_api_keys WHERE id = ANY(%s::uuid[])", (r["partner_keys"],)),
     ]
+    keep = not disposable(owner)
+    if keep:
+        steps = [
+            (app, "DELETE FROM public.rate_limits WHERE ip_address = ANY(%(exact)s)", keys),
+            (app, "UPDATE public.user_invites SET revoked_at = now() WHERE id = ANY(%s::uuid[]) AND accepted_at IS NULL "
+                  "AND revoked_at IS NULL", (r["invites"],)),
+            (app, "DELETE FROM public.partner_api_keys WHERE id = ANY(%s::uuid[])", (r["partner_keys"],)),
+            (owner, "UPDATE public.users SET is_active = false WHERE id = ANY(%s::uuid[]) AND is_active", (r["users"],)),
+            (owner, "UPDATE public.sessions SET revoked_at = now() WHERE user_id = ANY(%s::uuid[]) "
+                    "AND revoked_at IS NULL", (r["users"],)),
+        ]
     errors = []
     for conn, statement, *args in steps:
         label = statement if isinstance(statement, str) else args[0]
@@ -1032,6 +1089,9 @@ def cleanup(app, owner, domain: str, started: datetime, *, tag: str, journal=Non
     remaining = left()
     if errors:
         raise CleanupError("cleanup statements failed: " + "; ".join(errors) + f"; left {remaining}", remaining)
+    if keep:
+        remaining = Kept(remaining)
+        remaining.open = dict(zip(STILL_OPEN_LABELS, owner.execute(STILL_OPEN, params).fetchone()))
     return remaining
 
 
@@ -1064,7 +1124,7 @@ def recover(app, owner, d, suite: str, db_name: str, domain: str = DOMAIN, out=p
             continue
         state = journal_finish(path, left)
         out(f"RECOVER {tag}: {state}: " + ", ".join(f"{k}={v}" for k, v in left.items()))
-        failed += state != "clean"
+        failed += state not in ("clean", "kept")
     if not bad:
         out(f"RECOVER: no {suite} run needs recovery")
     return 1 if failed else 0

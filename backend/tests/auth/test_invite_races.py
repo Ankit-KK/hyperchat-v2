@@ -20,7 +20,7 @@ import pytest
 
 from app.auth.passwords import verify_password
 from app.auth.tokens import new_hex_token, sha256_hex
-from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_user, requires_db
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_admin, make_user, requires_db
 
 pytestmark = requires_db
 IP = "203.0.113.140"
@@ -37,7 +37,7 @@ def auth(env):
 
     settings = Settings()
     svc = AuthService.from_settings(settings, AuthRepository(connection_factory(settings), connection_factory(settings, "auth")))
-    svc.admin_id = make_user("inv-admin" + DOMAIN, role="admin")
+    svc.admin_id = make_admin("inv-admin" + DOMAIN)
     return svc
 
 
@@ -401,7 +401,7 @@ def test_a_deactivation_arriving_during_an_acceptance_waits_then_revokes_its_ses
             accepting = asyncio.create_task(accept(auth, token))
             assert await asyncio.to_thread(waiting_on_lock, "UPDATE public.password_reset_tokens")
             deactivating = asyncio.create_task(admin_repo.update_user(acting_admin(), user_id, {"is_active": False}))
-            assert await asyncio.to_thread(waiting_on_lock, "AS can_sign_in FROM public.users u")
+            assert await asyncio.to_thread(waiting_on_lock, "SELECT 1 FROM public.users WHERE id = ")  # 0140: its first lock
             await finish(blocker, commit=False)
         finally:
             await finish(blocker, commit=False)

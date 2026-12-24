@@ -5,6 +5,8 @@ import ipaddress
 import uuid
 from dataclasses import dataclass
 
+import psycopg
+
 from app.auth.email import EmailSender, render, sender_from_settings
 from app.auth.google import GoogleAuthError, GoogleOAuth
 from app.auth.passwords import hash_password, needs_rehash, validate_new_password, verify_password
@@ -30,6 +32,8 @@ from app.stepup.grants import Grant
 # never tells whether the account exists, the password was right, or a limit was hit.
 GENERIC_LOGIN_ERROR = "Invalid email or password, or too many attempts. Please try again later."
 TOO_MANY = "Too many attempts. Please try again later."
+SIGN_OUT_WAITED = ("You are still signed in, because another action of yours had not finished. Please try again in a "
+                   "moment.")
 # Security audit F2: layered sign-in throttling. (key, bucket, attempts, window seconds).
 # Every attempt is counted BEFORE the password check (atomic upsert in rate_limits), so concurrent requests cannot
 # exceed a limit and a throttled request reveals nothing about the password. "account_ip" = the normalized email at
@@ -60,6 +64,7 @@ VERIFY_ACCOUNT_LIMIT = ("auth:verify-email", 3, 3600)  # per account (the #200 e
 VERIFY_CONFIRM_LIMIT = ("auth:verify-confirm", 20, 3600)  # link redemptions per client address per hour
 ADMIN_SITE_ONLY = "Administrators sign in on the admin site."
 CHECK_EMAIL = "Check your email: we sent you a link to confirm your address. Open it, then sign in again."
+INVITER_NOT_SIGNED_IN = "an invitation names an administrator who is signed in"  # migration 9027's trigger
 BAD_VERIFY_LINK = "This confirmation link is invalid or has expired. Sign in again to get a new one."
 RESET_EMAIL_DEADLINE_SECONDS = 15.0
 
@@ -228,11 +233,19 @@ class AuthService:
         security_event("login_succeeded", level=20, reason="password", user_id=user.id, client_ip=ip)
         return user, issued
 
+    async def _sign_out(self, work):
+        """An action of the same person holds their session until it is finished (migration 0140). A sign-out that waited
+        too long for it ended nothing and says so; the route then keeps the cookie."""
+        try:
+            return await work
+        except psycopg.errors.QueryCanceled:
+            raise AuthError(503, SIGN_OUT_WAITED, "sign_out_waited") from None
+
     async def logout(self, session: Session) -> None:
-        await self.repo.revoke_session(session.id)
+        await self._sign_out(self.repo.revoke_session(session.id))
 
     async def logout_all(self, user: User) -> int:
-        return await self.repo.revoke_all_sessions(user.id)
+        return await self._sign_out(self.repo.revoke_all_sessions(user.id))
 
     # ── password reset / change ────────────────────────────────────────────
     async def request_reset(self, email: str, ip: str | None, defer) -> None:
@@ -374,8 +387,13 @@ class AuthService:
         if existing and existing.password_hash:
             raise AuthError(409, "An account with this email already exists", "account_exists")
         token = new_hex_token(32)
-        row = await self.repo.create_invite(email, role, streamer_id, sha256_hex(token), admin.id,
-                                            self.settings.invite_ttl_days, grant)
+        try:
+            row = await self.repo.create_invite(email, role, streamer_id, sha256_hex(token), admin.id,
+                                                self.settings.invite_ttl_days, grant)
+        except psycopg.errors.InsufficientPrivilege as exc:
+            if INVITER_NOT_SIGNED_IN not in str(exc):
+                raise
+            raise AuthError(403, "Only an administrator who is signed in can invite", "not_authorized") from None
         url = f"{self.settings.auth_link_url}/invite?token={token}"
         try:
             await self.sender.send(render("invite", email, url))

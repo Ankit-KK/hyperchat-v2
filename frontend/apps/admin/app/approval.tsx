@@ -5,6 +5,7 @@ import { Button } from "@hyperchat/ui";
 import { useCallback, useRef, useState } from "react";
 import { major, type Ctx } from "../lib/admin";
 import { adminApi } from "../lib/api";
+import { VERIFICATION_FIELDS } from "../lib/funds";
 import { withStepUp, type Expected } from "../lib/stepup";
 
 /**
@@ -76,7 +77,11 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
     case "agency.application.approve":
       return `Approve the agency application of "${s("organization_name")}" (contact ${s("email")}): an active agency is created. It gets no account, no commission rate and no right to invoice yet, and no email is sent.`;
     case "agency.application.reject":
-      return `Reject the agency application of ${who}, with the reason given. No email is sent, and they may apply again.`;
+      return `Reject the agency application of ${who} (${s("email")}). No email is sent from here, and they may apply again. Reason: ${s("reason")}`;
+    case "application.reject":
+      return `Reject the creator application of ${who} (${s("email")}). No creator is made, and the application can be reopened later. Reason: ${s("reason")}`;
+    case "creator.rename":
+      return `Rename the creator "${s("old_name")}" to "${s("name")}", shown at once on its public page. Its page address stays. Its owner has not asked for this here: the record says an administrator did it.`;
     case "agency.owner.invite":
       return `Email an owner invitation for ${who} to ${s("email")}. Any earlier open owner invitation stops working. The owner account is created only if they accept within 7 days.`;
     case "agency.suspend":
@@ -130,8 +135,14 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Record again that the invoice ${who} was paid by ${s("method")} (reference ${s("reference")}), correcting the voided record. The voided record stays; this changes the record only and moves no money.`;
     case "agency.verification.record":
       return s("action") === "revoke"
-        ? `Revoke the verification of ${who}: approving and paying its invoices stops at once.`
-        : `Record that the identity and payment details of ${who} are verified (masked details only). It lets its invoices be approved and, once agency payments are switched on, paid. It pays nothing.`;
+        ? `Revoke the verification of ${who}: approving and paying its invoices stops at once. Reason: ${s("reason")}. The approval covers exactly this verification (${s("verification_id")}), this reason and the evidence recorded with it (fingerprint ${s("evidence_sha256").slice(0, 12)}…).`
+        : `Record that ${who} is verified in ${s("country_code")} with these identity and payment details: ${VERIFICATION_FIELDS.filter(
+            ([key]) => p[key] != null,
+          )
+            .map(([key, label]) => `${label}: ${s(key)}`)
+            .join(
+              "; ",
+            )}.${p.reason == null ? "" : ` Reason: ${s("reason")}.`} The approval covers exactly these details and the evidence you entered (fingerprint ${s("evidence_sha256").slice(0, 12)}…): change anything and it must be approved again. It lets its invoices be approved and, once agency payments are switched on, paid. It pays nothing.`;
     case "agency.affiliation.activate":
       return `Activate the partnership ${who}: it becomes effective from now. No commission is earned for anything before now and no money moves. It is refused while the identity check against existing creators is unavailable or finds a match.`;
     case "payments.refund.confirm":

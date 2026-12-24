@@ -27,7 +27,35 @@ _INVITE_COLS = """id::text, email::text, role, streamer_id::text, invited_by::te
 # the platform without one.
 _SIGN_IN_ADMINS = ("SELECT u.id::text FROM public.users u WHERE u.role = 'admin' AND u.is_active "
                    "AND (u.password_hash IS NOT NULL OR EXISTS "
-                   "(SELECT 1 FROM public.user_identities i WHERE i.user_id = u.id)) FOR UPDATE OF u")
+                   "(SELECT 1 FROM public.user_identities i WHERE i.user_id = u.id))")
+
+
+async def _lock_accounts(cur, by: CurrentUser, *changed: str, may_remove_admin: bool = False,
+                         mode: str = "NO KEY UPDATE") -> list[str]:
+    """Every account an account change needs, in id order and before its approval is spent, so two administrators who
+    change each other (or end each other's sessions) queue instead of crossing: the changed ones for the change, the
+    caller's as stepup_consume and admin_account_record hold it. `may_remove_admin`: when the (only) changed account is
+    an administrator, also the other administrators, who must stay for the last-administrator check. `mode`: "UPDATE"
+    only for a change of the address, a unique key; the default lets the foreign key check of a transaction that already
+    holds the creator pass. Returns the accounts it locked."""
+    locks = {by.user.id: "SHARE"}
+    if may_remove_admin:
+        await cur.execute("SELECT id::text FROM public.users WHERE role = 'admin' AND is_active AND EXISTS "
+                          "(SELECT 1 FROM public.users t WHERE t.id = %s AND t.role = 'admin')", changed)
+        locks |= {r["id"]: "SHARE" for r in await cur.fetchall()}
+    locks |= dict.fromkeys(changed, mode)
+    for user_id in sorted(locks):
+        await cur.execute(f"SELECT 1 FROM public.users WHERE id = %s FOR {locks[user_id]}", (user_id,))
+    return list(locks)
+
+
+async def _keep_an_admin(cur, user_id: str, locked: list[str]) -> None:
+    """LastAdminError unless an administrator other than `user_id` can sign in. Only the `locked` ones count: somebody
+    promoted since then could only be locked out of order. In that instant the change is refused although one more
+    administrator exists; nothing is changed, and a repeated request sees them."""
+    await cur.execute(f"{_SIGN_IN_ADMINS} AND u.id = ANY(%s::uuid[]) AND u.id <> %s LIMIT 1", (locked, user_id))
+    if await cur.fetchone() is None:
+        raise LastAdminError()
 
 
 LEGAL_ACTIVATION_REFUSED = "HCL01"  # migration 0091: streamers_legal_activation
@@ -39,6 +67,10 @@ class LastAdminError(Exception):
 
 class UnknownStreamerError(Exception):
     """users.streamer_id must reference an existing creator."""
+
+
+class _AlreadySet(Exception):
+    """The value was set by another request after this one had read it."""
 
 
 class CreatorConflict(Exception):
@@ -133,6 +165,7 @@ class AdminRepository:
                            grant: Grant | None = None) -> tuple[str, dict | None]:
         async with self._auth() as conn:  # streamers.user_id: hyperchat_auth only (migration 0118)
             async with conn.transaction() as tx, conn.cursor(row_factory=dict_row) as cur:
+                await _lock_accounts(cur, by)  # before the creator, without an approval too
                 await consume(cur, grant)
                 result = await self._assign_owner(cur, streamer_id, user_id)
                 if result[0] == "ok":
@@ -146,7 +179,7 @@ class AdminRepository:
         rules require: an unclaimed creator is admin-only). Never replaces an owner. One transaction with the creator
         row locked, so two concurrent assignments cannot both win. Returns ("ok" | "not_found" | "claimed" |
         "bad_user", the creator row)."""
-        await cur.execute("SELECT user_id FROM public.streamers WHERE id = %s FOR UPDATE", (streamer_id,))
+        await cur.execute("SELECT user_id FROM public.streamers WHERE id = %s FOR NO KEY UPDATE", (streamer_id,))
         current = await cur.fetchone()
         if current is None:
             return "not_found", None
@@ -164,8 +197,7 @@ class AdminRepository:
                              grant: Grant | None = None) -> tuple[str, dict | None, dict]:
         async with self._auth() as conn:  # as assign_owner
             async with conn.transaction() as tx, conn.cursor(row_factory=dict_row) as cur:
-                await consume(cur, grant)
-                result = await self._transfer_owner(cur, streamer_id, user_id, expected_owner_id, by.user.id)
+                result = await self._transfer_owner(cur, by, streamer_id, user_id, expected_owner_id, grant)
                 if result[0] == "ok":
                     await record(cur, by, "creator_owner_transferred", streamer_id, related_id=user_id)
                     await record(cur, by, "creator_owner_removed", streamer_id,
@@ -174,17 +206,19 @@ class AdminRepository:
                     raise psycopg.Rollback(tx)  # a refused operation never spends its grant
         return result
 
-    async def _transfer_owner(self, cur, streamer_id: str, user_id: str, expected_owner_id: str,
-                              actor_id: str | None) -> tuple[str, dict | None, dict]:
+    async def _transfer_owner(self, cur, by: CurrentUser, streamer_id: str, user_id: str, expected_owner_id: str,
+                              grant: Grant | None) -> tuple[str, dict | None, dict]:
         """D13: move a CLAIMED creator from its current owner (who must be `expected_owner_id`) to an active user, in
-        one transaction. Locks: the creator row FOR NO KEY UPDATE (not FOR UPDATE: a concurrent users.streamer_id
-        change takes a key-share lock on it for its foreign key, which this does not block), then both user rows FOR
-        UPDATE in id order (users -> sessions, as every other path). The previous owner loses the creator: their
-        users.streamer_id is cleared only when it links to THIS creator, and their sessions are revoked; nothing else
-        on either account changes (role, email, password, identities, the new owner's link). Creator data (donations,
+        one transaction. Locks: the caller's, the expected owner's and the new owner's rows in id order, the approval's,
+        then the creator row FOR NO KEY UPDATE (not FOR UPDATE: a concurrent users.streamer_id change takes a key-share
+        lock on it for its foreign key, which this does not block), then the sessions: every path takes accounts before
+        a creator. The previous owner loses the creator: their users.streamer_id is cleared only when it links to THIS
+        creator, and their sessions are revoked; nothing else on either account changes (role, email, password, identities, the new owner's link). Creator data (donations,
         payment account, settings, media, soundboard rows) is untouched; its OBS links end (0121 trigger, Q-126 R2);
         the old owner's KYC grace is revoked (migration 0023: grace is bound to its owner). Returns ("ok" | "unchanged" |
         "not_found" | "unclaimed" | "owner_changed" | "bad_user", the creator, the counts)."""
+        await _lock_accounts(cur, by, expected_owner_id, user_id)
+        await consume(cur, grant)
         await cur.execute("SELECT user_id::text FROM public.streamers WHERE id = %s FOR NO KEY UPDATE",
                           (streamer_id,))
         current = await cur.fetchone()
@@ -198,9 +232,8 @@ class AdminRepository:
         if owner == user_id:
             await cur.execute(f"SELECT {_CREATOR_COLS} FROM public.streamers WHERE id = %s", (streamer_id,))
             return "unchanged", await cur.fetchone(), {}
-        await cur.execute("SELECT id::text, is_active FROM public.users WHERE id = ANY(%s::uuid[]) ORDER BY id "
-                          "FOR UPDATE", ([owner, user_id],))
-        target = {r["id"]: r for r in await cur.fetchall()}.get(user_id)
+        await cur.execute("SELECT is_active FROM public.users WHERE id = %s", (user_id,))
+        target = await cur.fetchone()
         if target is None or not target["is_active"]:
             return "bad_user", None, {}
         await cur.execute(f"UPDATE public.streamers SET user_id = %s WHERE id = %s RETURNING {_CREATOR_COLS}",
@@ -209,7 +242,7 @@ class AdminRepository:
         await cur.execute("UPDATE public.users SET streamer_id = NULL WHERE id = %s AND streamer_id = %s",
                           (owner, streamer_id))
         unlinked = cur.rowcount == 1
-        await cur.execute("SELECT public.kyc_revoke_grace(%s, 'owner_changed', %s)", (streamer_id, actor_id))
+        await cur.execute("SELECT public.kyc_revoke_grace(%s, 'owner_changed', %s)", (streamer_id, by.user.id))
         revoked = await self._revoke_sessions(cur, owner)
         await cur.execute("SELECT count(*) AS n FROM public.obs_tokens WHERE streamer_id = %s AND is_active IS TRUE "
                           "AND (expires_at IS NULL OR expires_at > now()) "
@@ -320,22 +353,26 @@ class AdminRepository:
                                          grant: Grant | None = None) -> bool | None:
         """streamers.soundboard_enabled (D3 eligibility only: terms acceptances are never created or removed here).
         Returns the previous value, or None for an unknown creator. A step-up grant (SEC-A) is consumed first, in the
-        same transaction; an unknown creator rolls the consumption back, so the grant is not spent."""
+        same transaction; an unknown creator rolls the consumption back, so the grant is not spent. The record comes before
+        the change: it holds the administrator's account, and every path takes accounts before a creator."""
         try:
             async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
                 await consume(cur, grant)
-                await cur.execute("SELECT soundboard_enabled FROM public.streamers WHERE id = %s FOR UPDATE",
-                                  (streamer_id,))
+                await cur.execute("SELECT soundboard_enabled FROM public.streamers WHERE id = %s", (streamer_id,))
                 row = await cur.fetchone()
                 if row is None:
                     raise UnknownStreamerError
                 if row["soundboard_enabled"] != enabled:
-                    await cur.execute("UPDATE public.streamers SET soundboard_enabled = %s WHERE id = %s",
-                                      (enabled, streamer_id))
                     await record(cur, by, "soundboard_access_changed", streamer_id)
+                    await cur.execute("UPDATE public.streamers SET soundboard_enabled = %s WHERE id = %s AND "
+                                      "soundboard_enabled = %s", (enabled, streamer_id, row["soundboard_enabled"]))
+                    if cur.rowcount != 1:  # another request made this very change meanwhile: undo the record
+                        raise _AlreadySet
                 return row["soundboard_enabled"]
         except UnknownStreamerError:
             return None
+        except _AlreadySet:
+            return enabled
 
     # ── users ──────────────────────────────────────────────────────────────
     async def list_users(self, *, query: str | None, role: str | None, active: bool | None,
@@ -367,14 +404,16 @@ class AdminRepository:
                           grant: Grant | None = None) -> tuple[dict | None, list[str], int]:
         async with self._auth() as conn:
             async with conn.transaction() as tx, conn.cursor(row_factory=dict_row) as cur:
+                locked = await _lock_accounts(cur, by, user_id, may_remove_admin=(
+                    changes.get("role", "admin") != "admin" or changes.get("is_active") is False))
                 await consume(cur, grant)
-                result = await self._update_user(cur, by, user_id, changes)
+                result = await self._update_user(cur, by, user_id, changes, locked)
                 if grant is not None and not result[1]:
                     raise psycopg.Rollback(tx)  # a refused operation never spends its grant
         return result
 
-    async def _update_user(self, cur, by: CurrentUser, user_id: str,
-                           changes: dict) -> tuple[dict | None, list[str], int]:
+    async def _update_user(self, cur, by: CurrentUser, user_id: str, changes: dict,
+                           locked: list[str]) -> tuple[dict | None, list[str], int]:
         """Apply role / is_active / streamer_id changes atomically.
 
         Returns (user, changed_fields, sessions_revoked). Any change revokes the user's sessions, so
@@ -383,7 +422,7 @@ class AdminRepository:
         await cur.execute("SELECT u.id::text, u.role, u.is_active, u.streamer_id::text, "
                           "(u.password_hash IS NOT NULL OR EXISTS (SELECT 1 FROM public.user_identities i "
                           "WHERE i.user_id = u.id)) AS can_sign_in FROM public.users u WHERE u.id = %s "
-                          "FOR UPDATE OF u", (user_id,))
+                          "FOR NO KEY UPDATE OF u", (user_id,))
         current = await cur.fetchone()
         if current is None:
             return None, [], 0
@@ -394,9 +433,7 @@ class AdminRepository:
         loses_admin = (current["role"] == "admin" and current["is_active"] and current["can_sign_in"]
                        and (changes.get("role", "admin") != "admin" or changes.get("is_active", True) is False))
         if loses_admin:
-            await cur.execute(_SIGN_IN_ADMINS)
-            if not [r for r in await cur.fetchall() if r["id"] != user_id]:
-                raise LastAdminError()
+            await _keep_an_admin(cur, user_id, locked)
 
         sets = ", ".join(f"{k} = %({k})s" for k in changed)
         try:
@@ -426,8 +463,9 @@ class AdminRepository:
         try:
             async with self._auth() as conn:
                 async with conn.transaction() as tx, conn.cursor(row_factory=dict_row) as cur:
+                    locked = await _lock_accounts(cur, by, user_id, may_remove_admin=True, mode="UPDATE")
                     await consume(cur, grant)
-                    result = await self._change_email(cur, user_id, email)
+                    result = await self._change_email(cur, user_id, email, locked)
                     if result[0] == "ok":
                         await record(cur, by, "account_email_changed", user_id, sessions=result[2]["sessions_revoked"])
                         if result[1]["role"] == "admin" and result[2]["identities_removed"]:
@@ -438,7 +476,7 @@ class AdminRepository:
         except pg_errors.UniqueViolation:
             return "email_taken", None, {}
 
-    async def _change_email(self, cur, user_id: str, email: str) -> tuple[str, dict | None, dict]:
+    async def _change_email(self, cur, user_id: str, email: str, locked: list[str]) -> tuple[str, dict | None, dict]:
         await cur.execute("SELECT u.role, u.is_active, u.password_hash IS NOT NULL AS has_password, "
                           "u.email = %s AS same FROM public.users u WHERE u.id = %s FOR UPDATE",
                           (email, user_id))
@@ -455,9 +493,7 @@ class AdminRepository:
         identities = (await cur.fetchone())["n"]
         if (identities and current["role"] == "admin" and current["is_active"]
                 and not current["has_password"]):  # Google was this admin's only way in
-            await cur.execute(_SIGN_IN_ADMINS)
-            if not [r for r in await cur.fetchall() if r["id"] != user_id]:
-                raise LastAdminError()
+            await _keep_an_admin(cur, user_id, locked)
         await cur.execute("UPDATE public.users SET email = %s, email_verified_at = NULL, email_verified_via = NULL "
                           "WHERE id = %s", (email, user_id))
         burned = await burn_reset_tokens(cur, user_id)
@@ -468,7 +504,9 @@ class AdminRepository:
             "sessions_revoked": revoked, "reset_tokens_burned": burned, "identities_removed": identities}
 
     async def revoke_sessions(self, by: CurrentUser, user_id: str) -> int:
-        async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        """On hyperchat_auth: hyperchat_app may not lock an account row (migration 0118)."""
+        async with self._auth() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+            await _lock_accounts(cur, by, user_id)
             revoked = await self._revoke_sessions(cur, user_id)
             if revoked:
                 await record(cur, by, "sessions_ended", user_id, sessions=revoked)
@@ -514,7 +552,7 @@ class AdminRepository:
         account with the address, including one inserted concurrently, is refused (account_exists), so no identity,
         reset link or session prepared on an existing row can come with the privilege."""
         async with self._auth() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(_SIGN_IN_ADMINS)
+            await cur.execute(f"{_SIGN_IN_ADMINS} ORDER BY u.id FOR SHARE OF u")
             if await cur.fetchall():
                 raise BootstrapRefused("admin_exists")
             await cur.execute("""

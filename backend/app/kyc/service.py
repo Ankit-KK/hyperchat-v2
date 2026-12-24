@@ -462,6 +462,8 @@ class KycService:
                 await asyncio.sleep(1)
         result = await self.repo.refresh(session_id, decision["status"], check_statuses(decision), asked_at,
                                          admin.id)
+        if result == "not_authorized":  # the session ended while Didit was asked; nothing was written
+            raise ApiError(403, "Admins only", "not_authorized")
         security_event("kyc_refreshed", level=20, user_id=admin.id, target_user_id=user_id, reason=result,
                        client_ip=ip)
         return {**await self.admin_view(user_id), "refresh": result}

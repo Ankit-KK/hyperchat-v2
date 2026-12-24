@@ -9,7 +9,7 @@ import psycopg
 import pytest
 
 from app.kyc.service import PAN_ACK_SHA256, PAN_ACK_VERSION
-from tests.integration import DOMAIN, db, fixture_db, make_streamer, requires_db, signed_in
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_admin, make_streamer, requires_db, signed_in
 from tests.kyc.test_kyc_db import ME, acknowledge, hook, kyc, owner, start  # noqa: F401 (kyc: the fixture)
 
 pytestmark = requires_db
@@ -134,8 +134,8 @@ def test_an_unsigned_refresh_never_changes_the_document_evidence(kyc):
     forged = '{"id_documents": [{"status": "Approved", "document_subtype": "TAX_CARD_STANDARD", ' \
              '"issuing_state": "IND", "verification_method": "document"}]}'
     with db() as conn:  # the API's role, as an admin refresh calls it
-        conn.execute("SELECT public.kyc_apply_refresh(%s, 'In Review', %s::jsonb, clock_timestamp(), NULL)",
-                     (sid, forged))
+        conn.execute("SELECT public.kyc_apply_refresh(%s, 'In Review', %s::jsonb, clock_timestamp(), %s)",
+                     (sid, forged, acting_admin().user.id))
         docs = conn.execute("SELECT check_statuses -> 'id_documents' FROM public.kyc_sessions WHERE session_id = %s",
                             (sid,)).fetchone()[0]
     assert docs[0]["document_subtype"] == "PASSPORT_STANDARD"  # the signed evidence stays
@@ -240,8 +240,7 @@ def test_no_api_role_clears_a_hold_on_its_own_and_active_step_up_needs_the_grant
     with db() as conn:  # the API's role naming a non-admin actor, or no reason
         assert conn.execute("SELECT public.kyc_clear_payout_hold(%s, %s, 'x')", (hold_id, uid)).fetchone()[0] == \
             "not_authorized"
-    from tests.integration import make_user
-    make_user("kyc-pan-clear-db-boss" + DOMAIN, role="admin")
+    make_admin("kyc-pan-clear-db-boss" + DOMAIN)
     with fixture_db() as conn:
         admin_id = conn.execute("SELECT id::text FROM public.users WHERE email = %s",
                                 ("kyc-pan-clear-db-boss" + DOMAIN,)).fetchone()[0]

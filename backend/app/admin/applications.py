@@ -14,7 +14,7 @@ and note is kept in application_events (append-only); no token is ever stored or
 """
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 from psycopg.rows import dict_row
@@ -23,9 +23,10 @@ from app.admin.repository import CreatorConflict, insert_creator
 from app.admin.service import AdminService, creator_conflict
 from app.auth.email import render
 from app.auth.repository import User
-from app.auth.service import AuthError, AuthService
+from app.auth.service import INVITER_NOT_SIGNED_IN, AuthError, AuthService
 from app.auth.tokens import new_hex_token, sha256_hex
 from app.security.audit import security_event
+from app.stepup.actions import StepUp, signable
 from app.stepup.grants import Grant, StepUpRequired, consume
 
 STATUSES = ("legacy_unreviewed", "submitted", "approved", "rejected")
@@ -145,11 +146,15 @@ class ApplicationRepository:
             return creator
         return await self._run(work, grant)
 
-    async def reject(self, signup_id: str, actor_id: str, reason: str):
+    async def reject(self, signup_id: str, actor_id: str, reason: str, stepup: StepUp):
         async def work(cur):
             app = await self._locked(cur, signup_id)
             if app["review_status"] not in REVIEWABLE:
                 raise _Stop("not_reviewable")
+            # as 9026 derives them from the row: a decision since the approval was given makes it stale
+            await consume(cur, stepup.require(f"application:{signup_id}", {
+                "email": app["email"].lower(), "reason": reason,
+                "reviewed_at_us": app["reviewed_at"] and epoch_us(app["reviewed_at"])}))
             await cur.execute("UPDATE public.user_signups SET review_status = 'rejected', rejection_reason = %s, "
                               "reviewed_by = %s, reviewed_at = now() WHERE id = %s", (reason, actor_id, signup_id))
             await self._event(cur, signup_id, "reject", actor_id, note=reason)
@@ -260,6 +265,11 @@ _REFUSALS = {
 }
 
 
+def epoch_us(at: datetime) -> int:
+    """Exact microseconds since 1970, as PostgreSQL computes them (a float would round)."""
+    return (at - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
+
+
 def _text(value: str | None, field: str, limit: int, required: bool) -> str | None:
     value = " ".join((value or "").split()) or None
     if required and value is None:
@@ -328,9 +338,10 @@ class ApplicationService:
         await self.admin.creator_created_alert(creator, "application_approve")
         return {"creator": {**creator, "created_at": _iso(creator["created_at"])}, **await self.get(signup_id)}
 
-    async def reject(self, admin: User, signup_id: str, reason: str | None, ip: str | None) -> dict:
+    async def reject(self, admin: User, signup_id: str, reason: str | None, ip: str | None, stepup: StepUp) -> dict:
         signup_id = self._id(signup_id)
-        self._check((await self.repo.reject(signup_id, admin.id, _text(reason, "reason", 500, True)))[0])
+        reason = signable(_text(reason, "reason", 500, True), "reason")
+        self._check((await self.repo.reject(signup_id, admin.id, reason, stepup))[0])
         self._audit(admin, "reject", ip)
         return await self.get(signup_id)
 
@@ -359,6 +370,8 @@ class ApplicationService:
             try:  # a presented grant is consumed and claimed by 0027's anchor, as before
                 result, invite = await self.repo.issue_invite(signup_id, admin.id, sha256_hex(token), ttl, grant)
             except psycopg.errors.InsufficientPrivilege as exc:
+                if INVITER_NOT_SIGNED_IN in str(exc):
+                    self._check("not_authorized")
                 if "step-up" not in str(exc):
                     raise
                 raise StepUpRequired("application.invite", f"application:{signup_id}", {}) from None

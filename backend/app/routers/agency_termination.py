@@ -218,6 +218,8 @@ async def _decide(request: Request, current: CurrentUser, request_id: str, decis
             if result != ("approved" if decision == "approve" else "refused"):
                 raise _Refused(result)  # rolls back: the grant stays unspent
     except _Refused as refused:
+        if str(refused) == "not_authorized":  # REFUSALS' sentence is the requester's
+            raise AuthError(403, "Only an administrator who is signed in can decide this", "not_authorized") from None
         raise refusal(str(refused)) from None
 
 

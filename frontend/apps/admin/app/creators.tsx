@@ -5,6 +5,7 @@ import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import {
   creators,
+  oneLine,
   outcomeOf,
   type Classification,
   type Creator,
@@ -337,7 +338,7 @@ function Classify({
 }
 
 type Act = <T>(
-  expect: { action: string },
+  expect: { action: string; params?: Record<string, unknown> },
   preview: Record<string, unknown>,
   send: (grant: string | null) => Promise<ApiResult<T>>,
   done: (data: T) => string,
@@ -443,6 +444,23 @@ function CreatorPanel({
           }
         />
       )}
+      <TextAction
+        label="New display name (at most 3 changes in 30 days)"
+        action="Rename…"
+        max={100}
+        busy={busy}
+        onSend={(text) => {
+          const params = { name: oneLine(text) };
+          return act(
+            { action: "creator.rename", params },
+            params,
+            (g) => creators.rename(c.slug, params.name, g),
+            (d) =>
+              d.result === "applied" ? `Renamed to ${d.name}.` : "It already has that name: nothing changed.",
+            { who, always: true },
+          );
+        }}
+      />
       <FeeRate
         busy={busy}
         onSend={(body) =>
@@ -559,11 +577,13 @@ function FeeRate({ busy, onSend }: { busy: boolean; onSend: (body: FeeBody) => P
 function TextAction({
   label,
   action,
+  max = 500,
   busy,
   onSend,
 }: {
   label: string;
   action: string;
+  max?: number;
   busy: boolean;
   onSend: (text: string) => Promise<boolean>;
 }) {
@@ -578,7 +598,7 @@ function TextAction({
     <form method="post" onSubmit={(e) => void submit(e)} className="flex flex-wrap items-end gap-2">
       <div className="flex flex-col gap-1">
         <Label htmlFor={id}>{label}</Label>
-        <Input id={id} value={text} maxLength={500} onChange={(e) => setText(e.target.value)} />
+        <Input id={id} value={text} maxLength={max} onChange={(e) => setText(e.target.value)} />
       </div>
       <Button type="submit" size="sm" variant="secondary" disabled={busy || !text.trim()}>
         {action}

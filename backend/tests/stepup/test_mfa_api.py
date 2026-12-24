@@ -554,6 +554,9 @@ def test_every_action_is_bound_to_a_route_or_explained(api):
                                                        ledger_settlement_sync.router, ledger_fee_rates.router)
               for r in router.routes for m in r.methods}
     for (method, path), action in ROUTES.items():
+        if action == "creator.rename":  # the owner's route too: it asks only an administrator (test_decision_passkeys_db)
+            assert (method, path) == ("PUT", "/api/v1/dashboard/streamers/{streamer}/name")
+            continue
         route = routes[(method, path)]
         names = {getattr(d.call, "__qualname__", "") for d in route.dependant.dependencies}
         assert any(n.startswith("step_up.") for n in names), (path, names)

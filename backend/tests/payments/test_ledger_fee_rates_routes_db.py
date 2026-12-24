@@ -161,7 +161,8 @@ SETTER = "public.ledger_creator_rate_set(uuid, integer, timestamptz, text, uuid)
 
 def _text(old: str, new: str):
     def sql() -> tuple[str, str]:
-        good = migration()._module().SET_SQL
+        with fixture_db() as conn:  # this tree's own text: a migration after 0102 may have changed it
+            good = conn.execute("SELECT pg_get_functiondef(%s::regprocedure)", (SETTER,)).fetchone()[0]
         assert good.count(old) == 1
         return good.replace(old, new), good
     return sql
