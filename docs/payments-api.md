@@ -57,6 +57,7 @@ The copy never promises a refund or a timeline, and never claims "not charged" o
 Request (unknown fields are refused, e.g. `media_type`, `is_hyperemote`, `upload_token`):
 ```json
 {"name": "Ravi", "amount": 100, "currency": "INR", "message": "optional",
+ "voice_upload_id": null, "sound_id": null, "media_upload_id": null,
  "voice_message_url": null, "hypersound_url": null, "media_url": null,
  "ai_kind": null, "ai_prompt": null}
 ```
@@ -73,7 +74,9 @@ Checks, in order:
 5. **Attachments**: at most one of voice / hypersound / media / an AI request (D8; `ai_kind` `sfx` or `music`, migration 0047). `ai_prompt` without `ai_kind` is 400 `ai_kind_required`.
 6. **Minimum**: the one the pricing page shows (`GET …/{slug}/pricing`) for the donation's kind (text, voice, hypersound, media, AI sound effect, AI music), in the donor's currency. The text floor is ₹40 (D3); the AI floors are ₹50 (sound effect) and ₹150 (music), raised by the creator's own minimum.
 7. **Message**: sanitised like the name, cut to 500 characters. Its length must fit the creator's `message_char_tiers` tier for the amount in INR. **Only a text donation carries one** (owner 2026-11-28, migration 0046): with a voice message, media or a HyperSound a message is 400 `Only a text donation carries a message`; one that sanitises to nothing is no message (stored NULL). The database's `donations_attachment_without_message` CHECK refuses such a row too.
-8. **Attachment URLs**:
+8. **Attachments by identifier or URL** (`media-access.md`): `voice_upload_id`, `media_upload_id` and `sound_id` lead to
+   the same checks as the URLs below, and the donation stores the server's own URL. An identifier together with a URL,
+   even of the same file, is two attachments (400).
    - **Voice and media**: uploaded less than 23 hours ago (`voice_expired` / `media_expired`, checked again just before the donation is written), and exactly a URL issued by `docs/uploads-api.md` for **this creator** in this environment's bucket (`<public base>/voice-messages/<slug>_…webm`, `<public base>/donation-media/<slug>_….<ext>`).
      - Anything else is refused: other host, other creator, query, fragment, encoded or relative paths.
      - The object must exist (an R2 HEAD, metadata only).
