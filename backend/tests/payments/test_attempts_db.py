@@ -16,7 +16,7 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from app.payments.service import GATEWAY_UNAVAILABLE
+from app.payments.service import GATEWAY_UNAVAILABLE, NOT_CONTINUED
 from app.payments.stripe import SessionState, StaticCountry, StripeError
 from tests.integration import DOMAIN, ORIGIN, db, fixture_db, make_streamer, make_user, requires_db, signed_in
 from tests.payments.test_payments_db import client, rz_env, update_streamer, webhook  # noqa: F401 (fixtures)
@@ -541,6 +541,11 @@ def test_a_later_attempt_checks_the_sound_again_before_an_order_and_starts_once_
     out = r.json()
     both.tokens.append(out["status_token"])
     intent = row(out["order_id"])["intent_id"]
+    update_streamer(sid, hypersound_enabled=False)
+    r = attempt(both, out, "razorpay")
+    assert (r.status_code, r.json()) == (403, {"error": NOT_CONTINUED})
+    assert both.fake_stripe.expired == [] and row(out["order_id"])["attempt_finality"] is None  # the page stays open
+    update_streamer(sid, hypersound_enabled=True)
     assert attempt(both, out, "razorpay").status_code == 409  # Stripe closes it; its signed expiry is still missing
     expire_signed(both, out)
 
@@ -552,8 +557,16 @@ def test_a_later_attempt_checks_the_sound_again_before_an_order_and_starts_once_
     calls = len(both.fake.calls)
     update_streamer(sid, hypersound_enabled=False)
     r = attempt(both, out, "razorpay")
-    assert (r.status_code, r.json()) == (403, {"error": "HyperSounds are not enabled for this creator"})
+    assert (r.status_code, r.json()) == (403, {"error": NOT_CONTINUED})
     assert len(both.fake.calls) == calls and rows() == [("stripe", url)]
     update_streamer(sid, hypersound_enabled=True)
-    assert attempt(both, out, "razorpay").status_code == 201
-    assert len(both.fake.calls) > calls and rows() == [("stripe", url), ("razorpay", url)]
+    r = attempt(both, out, "razorpay")
+    assert r.status_code == 201 and rows() == [("stripe", url), ("razorpay", url)]
+    second, calls = r.json(), len(both.fake.calls)  # now an open Razorpay order: handed back only while the checks pass
+    update_streamer(sid, hypersound_enabled=False)
+    r = attempt(both, {**out, "order_id": second["order_id"]}, "razorpay")
+    assert (r.status_code, r.json()) == (403, {"error": NOT_CONTINUED})
+    update_streamer(sid, hypersound_enabled=True)
+    r = attempt(both, {**out, "order_id": second["order_id"]}, "razorpay")
+    assert r.status_code == 200 and r.json()["razorpay_order_id"] == second["razorpay_order_id"]
+    assert len(both.fake.calls) == calls and len(rows()) == 2

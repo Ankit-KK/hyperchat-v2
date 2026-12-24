@@ -10,6 +10,7 @@ import re
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import psycopg
 import pytest
@@ -21,7 +22,8 @@ from app.core.errors import ApiError
 from app.payments.accounts import AccountHealth, PaymentAccounts
 from app.payments.attempts import ATTEMPT_FIELDS
 from app.payments.razorpay import signature_matches
-from app.payments.service import PaymentService
+from app.payments.service import NOT_CONTINUED, PaymentService
+from app.payments.stripe import Session, SessionState, StaticCountry
 from app.public.exchange_rates import BUILT_IN, Rates
 from app.public.service import PublicService
 from app.soundboard.library import HypersoundLibrary
@@ -1343,18 +1345,19 @@ def test_an_upload_that_expires_during_a_slow_provider_call_is_not_written(clien
     assert r.status_code == 400 and world.repo.donations == []
 
 
-# ── a later attempt of the same donation: the attachment is checked again before a new order ───────────────────────
+# ── a later attempt of the same donation: the checks run again before a payment is started or handed back ──────────
 
 RETRY_KINDS = {"hypersound": {"hypersound_url": f"{BASE}/hypersounds/Air%20Horn.mp3"},
                "voice": {"voice_message_url": f"{BASE}/{VOICE}"}, "media": {"media_url": f"{BASE}/{MEDIA}"},
-               "ai_sfx": {"ai_kind": "sfx", "ai_prompt": "rain & thunder" + "&" * 90}}  # stored longer than it was typed
+               "ai_sfx": {"ai_kind": "sfx", "ai_prompt": "rain & thunder" + "&" * 90},  # stored longer than it was typed
+               "ai_music": {"ai_kind": "music", "ai_prompt": "slow piano"}}
 
 
 def retry(client, world, kind: str, change=lambda world: None, **stored):
     """A first attempt with the attachment, `change`, then the later attempt as new_attempt starts it."""
     seed_voice(world)
     seed_media(world, MEDIA)
-    r = checkout(client, amount=200, **RETRY_KINDS[kind])
+    r = checkout(client, amount=500, **RETRY_KINDS[kind])
     assert r.status_code == 201, r.text
     first = world.repo.donations[-1]
     src = {**{f: first.get(f) for f in ATTEMPT_FIELDS}, "streamer_slug": "creator-a", "intent_id": "intent-1",
@@ -1392,12 +1395,15 @@ def test_a_later_attempt_keeps_an_attachment_that_still_passes(client, world, ki
     ("hypersound", _creator(soundboard_enabled=True), (400, "hypersound_url_invalid")),  # a board without this sound
     ("voice", _gone(VOICE), (400, "voice_missing")),
     ("voice", lambda w: seed_voice(w, duration_ms="60000"), (400, "voice_too_long")),
-    ("voice", lambda w: w.clock.__setitem__(0, w.clock[0] + 23 * HOUR_MS + 1), (400, "voice_expired")),
+    ("voice", lambda w: setattr(w.store, "fail_with", "r2_down"), (502, "storage_failed")),
     ("media", _gone(MEDIA), (400, "media_missing")),
     ("media", _creator(media_upload_enabled=False), (403, "media_disabled")),
-    ("media", lambda w: w.clock.__setitem__(0, w.clock[0] + 23 * HOUR_MS + 1), (400, "media_expired")),
+    ("media", lambda w: setattr(w.store, "fail_with", "r2_down"), (502, "storage_failed")),
     ("ai_sfx", _creator(ai_sfx_enabled=False), (403, "ai_sfx_disabled")),
     ("ai_sfx", lambda w: w.repo.ai_recent.update({("id-a", "Ravi", "sfx"): (1, True)}), (409, "ai_in_flight")),
+    ("ai_sfx", lambda w: w.repo.ai_recent.update({("id-a", "Ravi", "sfx"): (10, False)}), (409, "ai_rate_limited")),
+    ("ai_music", _creator(ai_music_enabled=False), (403, "ai_music_disabled")),
+    ("ai_music", lambda w: w.repo.ai_recent.update({("id-a", "Ravi", "music"): (5, False)}), (409, "ai_rate_limited")),
 ], ids=lambda v: v[1] if isinstance(v, tuple) else None)
 def test_a_later_attempt_is_refused_before_any_order_when_its_attachment_no_longer_passes(client, world, kind, change,
                                                                                          refusal):
@@ -1422,3 +1428,205 @@ def test_a_later_attempt_finds_a_sound_whose_board_slot_has_an_older_address(cli
                                [{"id": "s1", "platform_slot_id": "p1", "is_visible": True, "order_index": 0,
                                  "display_name": None, "audio_url": None, "audio_key": None, "image_url": None}])
     assert retry(client, world, "hypersound") == "started"
+
+
+@pytest.mark.parametrize("kind", ["voice", "media"])
+def test_a_later_attempt_takes_the_stored_file_of_its_donation_however_old_it_is(client, world, kind):
+    """The clean-up never deletes a file that a donation row names; a first donation's file still has its age limit."""
+    assert retry(client, world, kind, lambda w: w.clock.__setitem__(0, w.clock[0] + 30 * HOUR_MS)) == "started"
+
+
+class FakePages:
+    """The Stripe client and its read-only reader: hosted pages that are open until they are closed."""
+
+    def __init__(self) -> None:
+        self.state: dict[str, SessionState] = {}
+        self.closed: list[str] = []
+
+    async def create_session(self, *, amount, currency, **_kw):
+        sid = f"cs_test_{len(self.state)}"
+        self.state[sid] = SessionState(sid, "open", "unpaid", None)
+        return Session(sid, f"https://checkout.stripe.com/c/pay/{sid}", amount, currency)
+
+    async def session_state(self, sid):
+        return self.state[sid]
+
+    async def expire_session(self, sid):
+        self.closed.append(sid)
+        self.state[sid] = SessionState(sid, "expired", "unpaid", None)
+
+
+class FakeAttempts:
+    """AttemptStore over the fake repository: every donation belongs to one intent."""
+
+    def __init__(self, world) -> None:
+        self.world, self.final, self.while_closing = world, set(), lambda world: None
+
+    async def source(self, order_id):
+        row = next(d for d in self.world.repo.donations if d["order_id"] == order_id)
+        return {**{f: row.get(f) for f in ATTEMPT_FIELDS}, "streamer_slug": "creator-a", "intent_id": "intent-1",
+                "status_token_hash": row["status_token_hash"]}
+
+    async def attempts(self, _intent_id):
+        return [{"order_id": d["order_id"], "payment_provider": d.get("payment_provider", "razorpay"),
+                 "payment_status": "pending", "provider_order_id": d["provider_order_id"],
+                 "account": d["payment_account"], "amount": d["amount"], "amount_inr": d["amount_inr"],
+                 "currency": d["currency"], "final": d["order_id"] in self.final}
+                for d in reversed(self.world.repo.donations)]
+
+    async def mark_final(self, order_id, _attested):
+        self.while_closing(self.world)
+        self.final.add(order_id)
+        return "final"
+
+
+class Later:
+    """A first attempt that is still open (at Stripe or Razorpay), then the donor's later attempts, by the route."""
+
+    def __init__(self, client, world, first: str, **kw) -> None:
+        self.client, self.world, self.pages = client, world, FakePages()
+        payments = client.app.state.payments
+        payments.stripe = payments.stripe_reader = self.pages
+        payments.countries, payments.stripe_minimums = StaticCountry("US"), {"INR": Decimal("1"), "USD": Decimal("1")}
+        payments.attempts = self.attempts = FakeAttempts(world)
+        r = checkout(client, gateway=first, **{"amount": 500, **kw})
+        assert r.status_code == 201, r.text
+        self.first = r.json()
+
+    def ask(self, gateway: str = "razorpay"):
+        self.client.app.state.payments.library._cached = None
+        return self.client.post(f"{D}/{self.first['order_id']}/attempts", json={"gateway": gateway},
+                                headers={**ORIGIN, "x-status-token": self.first["status_token"]})
+
+    def made(self) -> tuple[int, int, int]:
+        return len(self.world.razorpay.calls), len(self.pages.state), len(self.world.repo.donations)
+
+
+SOUND = "hypersounds/Air Horn.mp3"
+
+
+def _rate(value: str, **kw):
+    return lambda world: setattr(world.public_repo, "rates", Rates(
+        {**BUILT_IN.to_inr, "USD": Decimal(value)}, **{"id": 1, "rate_date": date.today(), **kw}))
+
+
+@pytest.mark.parametrize("change, status, error", [
+    (_gone(SOUND), 400, NOT_CONTINUED),
+    (_creator(hypersound_enabled=False), 403, NOT_CONTINUED),
+    (_creator(min_hypersound_amount_inr=Decimal("5000")), 400, "HyperSounds require minimum"),
+    (_rate("100", rate_date=date(2020, 1, 1)), 503, "This currency isn't available right now"),
+    (lambda w: w.public_repo.blocks.update({"id-a": "kyc_required"}), 503, "Donations are temporarily unavailable"),
+], ids=["sound_withdrawn", "switched_off", "minimum_raised", "rate_too_old", "creator_blocked"])
+def test_a_refused_later_attempt_leaves_the_open_stripe_page_open(client, world, change, status, error):
+    _rate("100")(world)
+    later = Later(client, world, "stripe", amount=20, currency="USD", **RETRY_KINDS["hypersound"])
+    made = later.made()
+    change(world)
+    r = later.ask()
+    assert r.status_code == status and r.json()["error"].startswith(error), r.text
+    assert later.pages.closed == [] and later.attempts.final == set() and later.made() == made
+
+
+def test_a_stripe_method_that_is_not_offered_any_more_leaves_the_open_page_open(client, world):
+    later = Later(client, world, "stripe")
+    client.app.state.payments.stripe_minimums = {}
+    assert later.ask("stripe").status_code == 400 and later.pages.closed == []
+
+
+def test_sounds_switched_off_while_the_stripe_page_is_closed_get_no_new_order(client, world):
+    later = Later(client, world, "stripe", **RETRY_KINDS["hypersound"])
+    made = later.made()
+    later.attempts.while_closing = _creator(hypersound_enabled=False)
+    r = later.ask()
+    assert (r.status_code, r.json()) == (403, {"error": NOT_CONTINUED})
+    assert len(later.pages.closed) == 1 and later.made() == made
+
+
+@pytest.mark.parametrize("gateway", ["razorpay", "stripe"])
+def test_a_later_attempt_after_an_open_stripe_page_keeps_the_sound(client, world, gateway):
+    later = Later(client, world, "stripe", **RETRY_KINDS["hypersound"])
+    r = later.ask(gateway)
+    assert r.status_code == 201 and len(later.pages.closed) == 1, r.text
+    first, second = world.repo.donations
+    assert second.get("payment_provider", "razorpay") == gateway
+    assert second["hypersound_url"] == first["hypersound_url"] and second["order_id"] != first["order_id"]
+
+
+@pytest.mark.parametrize("change, undo, status, error", [
+    (_gone(SOUND), lambda w: w.store.seed_library(SOUND), 400, NOT_CONTINUED),
+    (lambda w: w.public_repo.blocks.update({"id-a": "kyc_required"}), lambda w: w.public_repo.blocks.clear(), 503,
+     "Donations are temporarily unavailable")], ids=["sound_withdrawn", "creator_blocked"])
+def test_an_open_razorpay_order_is_handed_back_only_while_the_checks_pass(client, world, change, undo, status, error):
+    later = Later(client, world, "razorpay", **RETRY_KINDS["hypersound"])
+    made = later.made()
+    change(world)
+    r = later.ask()
+    assert (r.status_code, r.json()) == (status, {"error": error})
+    undo(world)
+    r = later.ask()
+    assert r.status_code == 200 and r.json()["reused"] is True and later.made() == made
+    assert {k: r.json()[k] for k in ("order_id", "razorpay_order_id")} == {
+        k: later.first[k] for k in ("order_id", "razorpay_order_id")}
+
+
+@pytest.mark.parametrize("first", ["razorpay", "stripe"])
+@pytest.mark.parametrize("kind, change, status, error", [
+    ("voice", lambda w: setattr(w.store, "fail_with", "r2_down"), 502,
+     "Could not check the attachment. Please try again."),
+    ("ai_music", lambda w: w.repo.ai_recent.update({("id-a", "Ravi", "music"): (5, False)}), 409,
+     "Too many AI sounds from you for this creator in the last hour"),
+    ("ai_sfx", lambda w: w.repo.ai_recent.update({("id-a", "Ravi", "sfx"): (1, True)}), 409,
+     "Your previous AI sound is still being made")], ids=["storage", "hourly_limit", "in_flight"])
+def test_a_refusal_that_may_pass_later_keeps_the_checkouts_own_text(client, world, first, kind, change, status, error):
+    seed_voice(world)
+    later = Later(client, world, first, **RETRY_KINDS[kind])
+    made = later.made()
+    change(world)
+    r = later.ask()
+    assert (r.status_code, r.json()) == (status, {"error": error})
+    assert later.pages.closed == [] and later.made() == made
+
+
+@pytest.mark.parametrize("first", ["razorpay", "stripe"])
+@pytest.mark.parametrize("kw", [{"name": "Zorblat"}, {"message": "a zorblat for you"},
+                                {"ai_kind": "sfx", "ai_prompt": "zorblat in the rain"}],
+                         ids=["name", "message", "prompt"])
+def test_a_later_attempt_runs_the_word_filter_again(client, world, monkeypatch, first, kw):
+    from app.payments import service as payment_service
+
+    later = Later(client, world, first, **kw)
+    made = later.made()
+
+    def tightened(donor, content, *a, **k):
+        if "zorblat" in f"{donor} {content}".lower():
+            return SimpleNamespace(allowed=False, invalid=False, category="term")
+        return moderation.moderate_for_tts(donor, content, *a, **k)
+    monkeypatch.setattr(payment_service, "moderate_for_tts", tightened)
+    r = later.ask()
+    assert (r.status_code, r.json()) == (422, {"error": NOT_CONTINUED})
+    assert later.pages.closed == [] and later.made() == made
+
+
+def _seconds(value: int):
+    return lambda world: seed_voice(world, duration_ms=str(value * 1000))
+
+
+@pytest.mark.parametrize("first, rates, seconds, status", [
+    ("razorpay", ("80", "50"), (15, 15), 200),  # the open order keeps its stored 320 INR: 20 seconds
+    ("razorpay", ("50", "80"), (9, 15), 400),   # its stored 200 INR allow 10 seconds, whatever today's rate is
+    ("stripe", ("80", "50"), (15, 15), 400),    # a new order has today's 200 INR
+    ("stripe", ("50", "80"), (9, 15), 201),     # a new order has today's 320 INR
+], ids=["open_order_rate_fell", "open_order_rate_rose", "new_order_rate_fell", "new_order_rate_rose"])
+def test_the_voice_limit_uses_the_amount_in_inr_of_the_order_it_is_for(client, world, first, rates, seconds, status):
+    _rate(rates[0])(world)
+    _creator(min_voice_amount_inr=Decimal("50"))(world)
+    _seconds(seconds[0])(world)
+    later = Later(client, world, first, amount=4, currency="USD", **RETRY_KINDS["voice"])
+    _rate(rates[1])(world)
+    _seconds(seconds[1])(world)
+    r = later.ask()
+    assert r.status_code == status, r.text
+    if status == 400:
+        assert r.json() == {"error": NOT_CONTINUED} and later.pages.closed == []
+    if status == 201:
+        assert world.repo.donations[-1]["amount_inr"] == Decimal("320.00")
