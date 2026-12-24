@@ -2861,7 +2861,7 @@ HEAD_DELTAS = {
         "not reconciled, and the batch close excludes a creator for that instead of for any foreign donation. An INR donation "
         "paid through Stripe counts as foreign in all of it (Q-115; 0098's settle and list too). The shadow build "
         "alerts for PAY-15 holds only. 0097's "
-        "payout fence joins the eleven tables they read. Same signatures, owners and ACLs. Settlement evidence counts only "
+        "payout fence joins the ten tables they read. Same signatures, owners and ACLs. Settlement evidence counts only "
         "when it is complete and consistent (Q-115): five owner-only rules (no definers; the one that says whether a bank "
         "receipt is verified answers no for every receipt), read by 0094's ready, rematch, "
         "receipt record and preview and by 0098's settle and walker, whose bodies are replaced; the switch row carries the owner's "
@@ -2925,8 +2925,7 @@ HEAD_DELTAS = {
                      for t in ("ledger_fx_share_settlements", "ledger_fx_settlements", "ledger_settlement_lines",
                                "ledger_settlement_matches", "ledger_settlement_batches", "ledger_settlements",
                                "ledger_settlement_states", "ledger_settlement_line_states",
-                               "ledger_settlement_discrepancies", "ledger_settlement_reconciliations",
-                               "ledger_settlement_receipts")}},
+                               "ledger_settlement_discrepancies", "ledger_settlement_receipts")}},
         definers=frozenset({"admin_session_present", "ledger_fx_shares_settle", "ledger_fx_shares_settle_pending",
                             "ledger_fx_refund_settle",
                             "ledger_fx_evidence_state", "ledger_fx_account_holds", "ledger_set_fx_shares",

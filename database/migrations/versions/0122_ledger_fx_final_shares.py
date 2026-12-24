@@ -140,8 +140,7 @@ TABLES = (SHARES, REFUNDS, SWITCH)
 FENCED = (SHARES, "public.ledger_fx_settlements", "public.ledger_settlement_lines", "public.ledger_settlement_matches",
           "public.ledger_settlement_batches", "public.ledger_settlements", "public.ledger_settlement_states",
           "public.ledger_settlement_line_states",
-          "public.ledger_settlement_discrepancies", "public.ledger_settlement_reconciliations",
-          "public.ledger_settlement_receipts")
+          "public.ledger_settlement_discrepancies", "public.ledger_settlement_receipts")
 APPLY = "public.ledger_fx_shares_settle(uuid)"
 PENDING = "public.ledger_fx_shares_settle_pending(integer)"
 REFUND = "public.ledger_fx_refund_settle(uuid)"

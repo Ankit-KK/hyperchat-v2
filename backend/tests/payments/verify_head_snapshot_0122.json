@@ -39012,10 +39012,10 @@
   }
  },
  "heads": {
-  "0122": "cff1b59e09b60a75b95a3e04aba97764027bf62ca4ef8ab77feac3917c5a6c8a"
+  "0122": "1cf791c2933391ef28d901eeba389ee9f7426c237e5df32d0245b4abb324fb07"
  },
  "snapshots": {
-  "cff1b59e09b60a75b95a3e04aba97764027bf62ca4ef8ab77feac3917c5a6c8a": {
+  "1cf791c2933391ef28d901eeba389ee9f7426c237e5df32d0245b4abb324fb07": {
    "column_acl": [
     [
      "donations",
@@ -49125,17 +49125,6 @@
      "STATEMENT",
      [
       "TRUNCATE"
-     ]
-    ],
-    "ledger_settlement_reconciliations.ledger_settlement_reconciliations_payout_fence": [
-     "payout_source_fence",
-     "AFTER",
-     "STATEMENT",
-     [
-      "DELETE",
-      "INSERT",
-      "TRUNCATE",
-      "UPDATE"
      ]
     ],
     "ledger_settlement_states.ledger_settlement_states_append_only": [
