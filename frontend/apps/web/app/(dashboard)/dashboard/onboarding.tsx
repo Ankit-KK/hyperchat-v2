@@ -12,6 +12,7 @@ import {
   type CreatorRef,
   type KycStatus,
 } from "./creator-api";
+import { EndPartnership } from "./end-partnership";
 import { Images } from "./images";
 import { Interactions } from "./interactions";
 import { Moderation } from "./moderation";
@@ -301,7 +302,7 @@ const agencyDay = (iso: string) =>
     timeZone: "Asia/Kolkata",
   });
 
-/** Read only. Nothing is shown for a creator who did not join through an agency. */
+/** Nothing is shown for a creator who did not join through an agency. */
 export function AgencyCard({ creator }: { creator: CreatorRef }) {
   const [agency, setAgency] = useState<CreatorAgency["partnership"]>(null);
   const [problem, setProblem] = useState<Outcome>(null);
@@ -332,6 +333,9 @@ export function AgencyCard({ creator }: { creator: CreatorRef }) {
         You accepted the partnership on {agencyDay(agency.accepted_at)}.
         {agency.terminated_at ? ` It ended on ${agencyDay(agency.terminated_at)}.` : ""}
       </p>
+      {(agency.status === "pending" || agency.status === "active") && (
+        <EndPartnership creator={creator} day={agencyDay} />
+      )}
     </section>
   );
 }

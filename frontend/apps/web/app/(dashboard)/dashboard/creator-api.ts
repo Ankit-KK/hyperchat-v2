@@ -40,6 +40,14 @@ export type Interaction = Schemas["DonationItem"];
 export type InteractionStats = Schemas["DonationStats"];
 export type Settings = Schemas["DashboardSettings"];
 export type CreatorAgency = Schemas["CreatorAgency"];
+/** 0120: the creator's own latest request to end its partnership; never the agency's, and never HyperChat's note. */
+export type TerminationRequest = {
+  id: string;
+  state: string; // open, withdrawn, approved, refused, closed
+  reason: string | null;
+  created_at: string;
+  closed_at: string | null;
+};
 export type SettingsPatch = Schemas["SettingsPatch"];
 export type QueueItem = Schemas["QueueItem"];
 export type QueueStatus = "pending" | "approved" | "rejected" | "all";
@@ -202,6 +210,23 @@ export const creatorApi = watched({
   /** The creator's own agency partnership: its name, status and dates; the API gives no commission or reason. */
   agency: (streamer: string) =>
     browserApi.get("/api/v1/dashboard/streamers/{streamer}/agency", { params: { streamer } }),
+  /** The creator's owner only: a linked account gets 403 owner_only. */
+  termination: async (streamer: string) =>
+    cast<{ request: TerminationRequest | null }>(
+      await browserApi.get("/api/v1/dashboard/streamers/{streamer}/agency/termination-request", {
+        params: { streamer },
+      }),
+    ),
+  requestTermination: (streamer: string, reason: string | null) =>
+    browserApi.post(
+      "/api/v1/dashboard/streamers/{streamer}/agency/termination-request",
+      { reason },
+      { params: { streamer } },
+    ),
+  withdrawTermination: (streamer: string) =>
+    browserApi.post("/api/v1/dashboard/streamers/{streamer}/agency/termination-request/withdraw", undefined, {
+      params: { streamer },
+    }),
   stats: (streamer: string) =>
     browserApi.get("/api/v1/dashboard/streamers/{streamer}/donations/stats", { params: { streamer } }),
   exportCsv,
