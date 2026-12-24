@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 import pytest
 
+from app.auth.tokens import sha256_hex
 from app.ledger import poster
 from tests.agency.test_agency_commission_accrual_db import accrual, seed_rate
 from tests.agency.test_agency_commission_rates_db import _mobile, admin, admin_id, affiliation, ceiling, future
@@ -32,6 +33,8 @@ from tests.integration import DOMAIN, db, fixture_db, make_donation, make_stream
 from tests.kyc.test_enforcement_db import verify as kyc_session
 from tests.kyc.test_kyc_db import configure, unconfigure
 from tests.payments.test_ledger_db import POSTER, _paid_in
+from tests.stepup.test_sec_a_f_db import GRANT
+from tests.stepup.test_stepup_db import approver, grant, present
 
 pytestmark = requires_db
 AG = "/api/v1/admin/agencies"
@@ -42,9 +45,25 @@ FIELDS = {"legal_name": "Northwind Talent LLP", "registered_address": "1 MG Road
 EVIDENCE = {"documents": ["kyb-cert.pdf"], "reviewer_note": "matched registry"}
 
 
+def session_of(browser) -> tuple[str, str]:
+    """(user id, session id) of a signed-in browser."""
+    hashes = [sha256_hex(c.value) for c in browser.cookies.jar]
+    with fixture_db() as conn:
+        return conn.execute("SELECT user_id::text, id::text FROM public.sessions WHERE token_hash = ANY(%s)",
+                            (hashes,)).fetchone()
+
+
 def record(a, h, agency_id: str, action: str = "verify", fields: dict | None = None, reason: str | None = None):
-    return a.post(f"{AG}/{agency_id}/verification", headers=h, json={
+    """As the admin page: the request, then, when the API asks for a passkey (9024: always), once more with a grant for
+    exactly what it named, from this browser's own session."""
+    send = lambda extra: a.post(f"{AG}/{agency_id}/verification", headers={**h, **extra}, json={  # noqa: E731
         "action": action, "fields": FIELDS if fields is None else fields, "evidence": EVIDENCE, "reason": reason})
+    r = send({})
+    if r.status_code != 403 or r.json().get("reason") != "step_up_required":
+        return r
+    uid, sid = session_of(a)
+    v, _, auth = approver(uid)
+    return send({GRANT: grant(v, uid, sid, auth, r.json()["step_up"])["grant_id"]})
 
 
 def test_nothing_is_verifiable_while_the_country_is_not_enabled(portal):  # noqa: F811
@@ -125,9 +144,9 @@ def test_a_closed_not_for_cause_agency_may_still_be_verified(portal):  # noqa: F
     assert record(a, h, other).json()["code"] == "agency_inactive"
 
 
-def _race(start: str, args: tuple, racer) -> dict:
+def _race(start: str, args: tuple, racer, before=lambda conn: None) -> dict:
     """Run `start` (a definer, as hyperchat_app) in an open transaction, start `racer` in a thread, check it waits,
-    commit, and return what the racer saw (0080's race pattern)."""
+    commit, and return what the racer saw (0080's race pattern). `before`: presents the passkey `start` needs."""
     result, done = {}, threading.Event()
 
     def run():
@@ -138,6 +157,7 @@ def _race(start: str, args: tuple, racer) -> dict:
         done.set()
     with db() as conn:
         conn.execute("BEGIN")
+        before(conn)
         result["first"] = conn.execute(start, args).fetchone()[0]
         worker = threading.Thread(target=run)
         worker.start()
@@ -168,6 +188,12 @@ REVOKE = ("SELECT o_result FROM public.agency_verification_record(%s, %s, 'revok
 APPROVE = "SELECT o_result FROM public.agency_invoice_decide(%s, %s, 'approve', NULL)"
 
 
+def _passkey(agency_id: str, actor: str):
+    from tests.agency.test_payee_approval_binding_db import revocation
+    return lambda conn: present(conn, actor, "agency.verification.record", f"agency:{agency_id}",
+                                revocation(agency_id, {"case": "race"}, "race test"))
+
+
 def test_a_revocation_and_an_approval_never_interleave(portal, store):  # noqa: F811
     """Both take 0074's per-agency lock before reading or writing the verification: an approval waiting on a
     revocation sees it, and a revocation waiting on an approval comes after it."""
@@ -176,13 +202,14 @@ def test_a_revocation_and_an_approval_never_interleave(portal, store):  # noqa: 
     def approve():
         with db() as c:
             return c.execute(APPROVE, (invoice, actor)).fetchone()[0]
-    seen = _race(REVOKE, (agency_id, actor), approve)
+    seen = _race(REVOKE, (agency_id, actor), approve, before=_passkey(agency_id, actor))
     assert seen["first"] == "revoked" and seen["value"] == "agency_unverified", seen
 
     agency_id, invoice, actor = _under_review(portal, "aver-race2", "XJ")
 
     def revoke():
-        with db() as c:
+        with db() as c, c.transaction():
+            _passkey(agency_id, actor)(c)
             return c.execute(REVOKE, (agency_id, actor)).fetchone()[0]
     seen = _race(APPROVE, (invoice, actor), revoke)
     assert seen["first"] == "decided" and seen["value"] == "revoked", seen

@@ -2567,3 +2567,22 @@ def test_the_obs_links_head_moves_no_payment_expectation():
         FIXTURE_OBS_LINKS["behaviour_heads"][OBS_LINKS_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(OBS_LINKS_HEAD) - 1]))
     assert found(at(OBS_LINKS_HEAD), OBS_LINKS_HEAD) == []
+
+
+PAYEE_BINDING_HEAD = "9024"  # the payee verification's passkey covers what is recorded
+FIXTURE_PAYEE_BINDING = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PAYEE_BINDING_HEAD}.json"))
+                                   .read_text(encoding="utf-8"))
+
+
+def test_the_payee_binding_head_moves_no_payment_expectation():
+    """Head 9024 (one agency function's body): no PAY-15 payment object; its expectations are the preceding head's
+    exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(PAYEE_BINDING_HEAD))
+    assert list(FIXTURE_PAYEE_BINDING["heads"]) == [PAYEE_BINDING_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_PAYEE_BINDING["heads"][PAYEE_BINDING_HEAD]
+    assert snap == FIXTURE_PAYEE_BINDING["snapshots"][FIXTURE_PAYEE_BINDING["heads"][PAYEE_BINDING_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, PAYEE_BINDING_HEAD) == FIXTURE_PAYEE_BINDING["behaviours"][
+        FIXTURE_PAYEE_BINDING["behaviour_heads"][PAYEE_BINDING_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(PAYEE_BINDING_HEAD) - 1]))
+    assert found(at(PAYEE_BINDING_HEAD), PAYEE_BINDING_HEAD) == []

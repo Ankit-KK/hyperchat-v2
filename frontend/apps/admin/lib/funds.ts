@@ -1,4 +1,5 @@
 import type { Payouts, PaymentBody, VerificationBody } from "./admin";
+import { sha256Hex } from "./canonical";
 
 /**
  * The forms of agency payment records and agency verification (backend 0104, 0106), as plain functions: what is typed
@@ -79,6 +80,28 @@ export function verificationBody(input: {
   return {
     ok: true,
     body: { action: "verify", fields, evidence: { note: evidence }, reason: reason || null },
+  };
+}
+
+/**
+ * What the passkey must cover for this body, worked out here so that an answer naming anything else is refused (backend
+ * verification_params, migration 9024). The country is the API's to add: it is shown, not entered. The evidence is one
+ * text, so its JSON is already canonical; the API refuses control characters in it. `current`: the verification this page
+ * shows as the newest, the only one a revocation may end.
+ */
+export async function verificationApproval(
+  body: VerificationBody,
+  current: string | null,
+): Promise<Record<string, unknown>> {
+  const stored = {
+    action: body.action,
+    reason: body.reason,
+    evidence_sha256: await sha256Hex(JSON.stringify(body.evidence)),
+  };
+  if (body.action === "revoke") return { ...stored, verification_id: current };
+  return {
+    ...stored,
+    ...Object.fromEntries(VERIFICATION_FIELDS.map(([key]) => [key, body.fields[key] ?? null])),
   };
 }
 

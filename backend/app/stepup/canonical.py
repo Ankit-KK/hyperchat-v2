@@ -107,7 +107,7 @@ class CanonicalError(ValueError):
     pass
 
 
-def _check(value, depth: int = 0):
+def _check(value, depth: int = 0, max_string: int = 512):
     if depth > 4:
         raise CanonicalError("nested too deep")
     if value is None or isinstance(value, bool):
@@ -117,14 +117,14 @@ def _check(value, depth: int = 0):
             raise CanonicalError("integer out of the safe range")
         return
     if isinstance(value, str):
-        if len(value) > 512 or any(ord(ch) < 0x20 or 0xD800 <= ord(ch) <= 0xDFFF for ch in value):
+        if len(value) > max_string or any(ord(ch) < 0x20 or 0xD800 <= ord(ch) <= 0xDFFF for ch in value):
             raise CanonicalError("string not allowed")
         return
     if isinstance(value, list):
         if len(value) > 64:
             raise CanonicalError("list too long")
         for item in value:
-            _check(item, depth + 1)
+            _check(item, depth + 1, max_string)
         return
     if isinstance(value, dict):
         if len(value) > 64:
@@ -132,13 +132,14 @@ def _check(value, depth: int = 0):
         for key, item in value.items():
             if not isinstance(key, str) or not _KEY.match(key):
                 raise CanonicalError(f"key not allowed: {key!r}")
-            _check(item, depth + 1)
+            _check(item, depth + 1, max_string)
         return
     raise CanonicalError(f"type not allowed: {type(value).__name__}")
 
 
-def canonical_json(value) -> str:
-    _check(value)
+def canonical_json(value, max_string: int = 512) -> str:
+    """`max_string` is raised only for a value whose HASH is signed, never for the signed text itself."""
+    _check(value, max_string=max_string)
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 

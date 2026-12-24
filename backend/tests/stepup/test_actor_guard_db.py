@@ -17,6 +17,7 @@ from tests.agency.test_agency_payments_db import approved as approved_invoice
 from tests.agency.test_agency_payout_countries_db import _forget_countries, country, relocate  # noqa: F401
 from tests.agency.test_agency_portal_db import portal  # noqa: F401
 from tests.agency.test_agency_verification_db import EVIDENCE, FIELDS, D, fingerprint, identity, onboarded  # noqa: F401
+from tests.agency.test_payee_approval_binding_db import approval, revocation
 from tests.integration import DOMAIN, db, fixture_db, make_streamer, make_user, requires_db, update_streamer
 from tests.stepup.test_mfa_api import ceremony, enroll
 from tests.stepup.test_sec_a_f_db import GRANT, A, api, browser, rejected_application, review_status  # noqa: F401
@@ -233,7 +234,8 @@ def test_a_grant_of_one_administrator_never_records_another(portal, store, ident
     country("XY", True)
     verification = "SELECT * FROM public.agency_verification_record(%s, %s, %s, %s, %s, 'x')"
     for action, fields in (("verify", FIELDS), ("revoke", {})):
-        check("agency.verification.record", f"agency:{agency}", {"action": action}, verification,
+        check("agency.verification.record", f"agency:{agency}",
+              approval(FIELDS, "XY", EVIDENCE, "x") if action == "verify" else revocation(agency, EVIDENCE, "x"), verification,
               lambda who, a=action, f=fields: (agency, who, a, Jsonb(f), Jsonb(EVIDENCE)), "agency_payee_verifications")
     check("agency.suspend", f"agency:{agency}", {"cause": "admin_decision"},
           "SELECT public.agency_suspend(%s, %s, 'admin_decision', 'x')", lambda who: (agency, who),

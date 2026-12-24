@@ -2823,6 +2823,9 @@ HEAD_DELTAS = {
                              "obs_link_restore_checks which database's links were verified, and a trigger on "
                              "streamers ends every link on an owner change. No PAY-15 payment "
                              "object, role or grant on one changes"),
+    "9024": no_payment_delta("the passkey for an agency's payee verification covers exactly the row recorded and is "
+                             "needed in every enforcement state: only the body of 0104's "
+                             "agency_verification_record changes. No PAY-15 payment object, role or grant changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
