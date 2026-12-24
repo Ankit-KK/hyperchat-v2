@@ -55,6 +55,10 @@ def conditions(u):  # an empty line in a later file clears the earlier ones
             found = [*found, line[14:]] if line[14:] else []
     return found
 
+def success_codes(u):  # what counts as success next to 0
+    lines = (units[u]["text"] + "\n" + units[u].get("later", "")).splitlines()
+    return " ".join(line[18:] for line in lines if line.startswith("SuccessExitStatus="))
+
 def start(u, restart=False):
     unit = units[u]
     if (LOCK in unit["loaded"] and not restart) or f"start {u}" in faults:
@@ -62,7 +66,7 @@ def start(u, restart=False):
         return 1
     if u.endswith("-api.service") and u.replace(".service", ".socket") in units and start(u.replace(".service", ".socket"), restart):
         return 1
-    if "/bin/false" in conditions(u):
+    if "/bin/false" in conditions(u) and "1" not in success_codes(u).split():
         m["journal"].append([now, f"Starting {u}..."])
         unit["active"] = "inactive"  # skipped, not failed: Restart= does not try again
         return 0
@@ -78,7 +82,7 @@ def out(lines):
 
 if name == "systemctl":
     verb = args[0]
-    names = [a for a in args[1:] if not a.startswith("-") and a not in ("LoadState", "NeedDaemonReload", "ExecCondition")]
+    names = [a for a in args[1:] if not a.startswith("-") and a not in ("LoadState", "NeedDaemonReload", "ExecCondition", "SuccessExitStatus")]
     if f"{verb}" in faults:
         code = 1
     elif verb == "show" and "LoadState" in args:
@@ -87,6 +91,8 @@ if name == "systemctl":
         for c in conditions(names[0]):
             print(f"ExecCondition={{ path={c.lstrip('-')} ; argv[]={c.lstrip('-')} ; ignore_errors={'yes' if c[0] == '-' else 'no'} ; "
                   "start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }")
+        if "SuccessExitStatus" in args and "no codes" not in faults:  # always a line, also for a unit without any
+            print("SuccessExitStatus=" + success_codes(names[0]))
     elif verb == "show":
         print("\n\n".join("no" if units[u]["loaded"] == disk(u) else "yes" for u in names))
     elif verb == "cat":
@@ -115,6 +121,8 @@ if name == "systemctl":
         for u in names:
             if units[u]["enabled"] != "static":
                 units[u]["enabled"] = verb + "d"
+        with open(home + "/synced", "a") as f:
+            f.write(verb + "\n")  # what a later sync has to cover
         reload()
     else:
         code = 9
@@ -185,13 +193,18 @@ OID = 16500  # the restored database
 class Host:
     def __init__(self, tmp: Path, env: str = "dev", layout: str = "socket") -> None:
         self.home, self.env, self.u = tmp, env, "hyperchat" if env == "dev" else "hyperchat-prod"
-        (tmp / "root/etc/systemd/system").mkdir(parents=True)
+        for target in ("multi-user", "sockets", "timers"):  # where `systemctl enable` puts its links
+            (tmp / f"root/etc/systemd/system/{target}.target.wants").mkdir(parents=True)
         (tmp / "stand_in.py").write_text(STAND_IN)
         (tmp / "bin").mkdir()
         for name in ("systemctl", "ss", "journalctl", "curl", "sudo"):
             self._tool(name, f'exec "{sys.executable}" -S -E -B "{tmp / "stand_in.py"}" {name} "$@"')
-        for name in ("install", "ln", "mv", "rm", "sync"):  # the real ones, only counted
+        for name in ("install", "ln", "mv", "rm"):  # the real ones, only counted
             self._tool(name, f'exec "{shutil.which(name)}" "$@"')
+        # a failing disk is told only with -d: not every `sync` reports it for a plain call
+        self._tool("sync", f'echo "$*" >> "{tmp / "synced"}"\n[ ! -e "{tmp / "lost_power"}" ] || kill -s KILL 0\n'
+                           f'[ ! -e "{tmp / "bad_disk"}" ] || [ "$1" != -d ] || exit 1\n'
+                           f'exec "{shutil.which("sync")}" "$@"')
         self._tool("python3", f'exec "{sys.executable}" "$@"')
         clock, date = tmp / "clock", shutil.which("date")
         clock.write_text("0\n")
@@ -397,6 +410,11 @@ BREAKS = {
     "worker's condition not loaded": (lambda h: h.unit("worker.service", loaded=UNIT_ONLY), "worker.service: lock is not on"),
     "worker's condition may fail": (lambda h: h.unit("worker.service", later="[Service]\nExecCondition=\nExecCondition=-/bin/false"),
                                     "worker.service: lock is not on"),
+    "worker's condition counts as success": (lambda h: h.unit("worker.service", later="[Service]\nSuccessExitStatus=1"),
+                                             "worker.service: lock is not on"),
+    "worker's condition counts as success too": (lambda h: h.unit("worker.service", later="[Service]\nSuccessExitStatus=143 1 SIGTERM"),
+                                                 "worker.service: lock is not on"),
+    "success codes not told": (lambda h: h.set(faults=["no codes"]), "worker.service: lock is not on"),
     "worker runs": (lambda h: h.unit("worker.service", active="active"), "hyperchat-worker.service is active"),
     "timer runs": (lambda h: h.unit("cleanup.timer", active="active"), "hyperchat-cleanup.timer is active"),
     "verifier runs": (lambda h: h.unit("stepup.socket", active="active"), "hyperchat-stepup.socket is active"),
@@ -414,7 +432,8 @@ BREAKS = {
     "list gone": (lambda h: h.record.unlink(), "missing or damaged"),
     "stop time gone": (lambda h: h.stopped.unlink(), "no complete stop is recorded"),
 }
-LATER_FILE = {"assertions cleared", "condition cleared", "worker's condition may fail"}  # not the script's: a person removes it
+LATER_FILE = {"assertions cleared", "condition cleared", "worker's condition may fail", "worker's condition counts as success",
+              "worker's condition counts as success too"}  # not the script's: a person removes it
 ONLY_THE_SCRIPT = {
     "an answer is missing": (lambda h: h.set(faults=["short answer"]), "did not answer for each"),
     "list damaged": (lambda h: h.record.write_text("enabled sshd.service\n"), "missing or damaged"),
@@ -792,6 +811,33 @@ def test_by_hand_the_same_lock_holds_and_a_signal_does_not_end_the_stop_half_way
         if not reached:
             break
     assert n > pasted + 12
+
+
+@needs_bash
+@pytest.mark.parametrize("way", ["script", "by hand"])
+def test_other_success_codes_do_no_harm_and_locked_means_on_disk(tmp_path, way):
+    h = small(tmp_path)
+    h.unit("worker.service", later="[Service]\nSuccessExitStatus=11 143 SIGTERM")
+    h.unit("cleanup.timer", active="inactive", enabled="disabled")  # locked as the enabled ones are
+
+    def do(mode):
+        code, out = h.do(mode) if way == "script" else by_hand(h, "stop_all; check" if mode == "stop" else mode)
+        assert (code == 0) == bool(re.search("^LOCKED", out, re.M)), out
+        return code == 0
+    synced = tmp_path / "synced"
+    system = h.lock_file("api.service").parents[1]
+    locks = [system / f"{u}.d/restore-lock.conf" for u in h.model["units"]]
+    assert do("stop") and do("check")
+    assert "hyperchat-cleanup.timer" not in h.listed() and len(h.listed()) == 5
+    told = set(synced.read_text().split("disable\n")[-1].split())  # after the last change
+    assert "-d" in told and {str(p) for p in (system, *system.glob("*.wants"), *locks, *(f.parent for f in locks), h.record,
+                                              h.record.parent, h.record.parents[1])} <= told
+    for fault in ("bad_disk", "lost_power"):  # in a second stop, which writes the lock again: the first one's proof is over
+        (tmp_path / fault).touch()
+        assert not do("stop"), fault
+        (tmp_path / fault).unlink()
+        assert not do("check") and h.down(), fault
+        assert do("stop") and do("check")
 
 
 @needs_bash

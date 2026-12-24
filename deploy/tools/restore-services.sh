@@ -111,7 +111,8 @@ find_units() {  # UNITS: the installed ones; LOCKED: those a lock fits (all but 
 # The lock: a drop-in with an assertion that never holds, and for a service also a condition that never holds. systemd
 # then refuses to start a unit that is at rest: typed, by a socket or a timer, and after a reboot too. The lock does not
 # hold a unit that is still running: `stop` stops those, and `check` fails while one is active. It counts only as systemd
-# has it: `systemctl cat` shows a drop-in once it is loaded, and `systemctl show` the condition.
+# has it: `systemctl cat` shows a drop-in once it is loaded, and `systemctl show` the condition. The condition ends with
+# exit code 1, so that code must not count as a success of the service (SuccessExitStatus=).
 lock_file() { echo "$P/etc/systemd/system/$1.d/restore-lock.conf"; }
 lock_text() {
   printf '[Unit]\n%s\n' "$ASSERTION"
@@ -125,8 +126,11 @@ lock_is() {  # lock_is on|off <units>
     n="$(grep -A 2 -xF "# $(lock_file "$u")" <<<"$text" | grep -cxF "$ASSERTION")"
     c="$n"  # a socket or a timer has no condition
     if [[ "$u" = *.service ]]; then
-      ask_quietly systemctl show -p ExecCondition "$u" || fail "cannot read the condition of $u"
+      ask_quietly systemctl show -p ExecCondition -p SuccessExitStatus "$u" || fail "cannot read the condition of $u"
       c="$(grep -cF "{ path=${CONDITION#*=} ; argv[]=${CONDITION#*=} ; ignore_errors=no ;" <<<"$OUT")"
+      # systemd answers with this line even when no code is set
+      [ "$want" = off ] || grep '^SuccessExitStatus=' <<<"$OUT" | grep -qvE '[= ]1( |$)' ||
+        { c=0; echo "$u: SuccessExitStatus= has the exit code 1, or cannot be read"; }
     fi
     case "$want $n $c" in
       "on 1 1" | "off 0 0") ok "$u: lock $want" ;;
@@ -137,6 +141,14 @@ lock_is() {  # lock_is on|off <units>
   ! grep -qE '^(Assert[A-Za-z]*|ExecCondition)=[[:space:]]*$' <<<"$text" || fail "a unit file clears the lock"
   per_unit show -p NeedDaemonReload --value -- "$@" || return
   for n in "${ANSWERS[@]}"; do [ "$n" = no ] || fail "systemd asks for a daemon-reload"; done
+}
+on_disk() {  # what `stop` changed: the lock files, the links that enabled a unit, the list; fails when the disk does
+  local u text paths
+  text="$(find "$P/etc/systemd/system" -maxdepth 1 -type d)" || return 1  # each *.d and each *.wants, and their parent
+  mapfile -t paths <<<"$text"
+  for u in "${LOCKED[@]}"; do paths+=("$(lock_file "$u")"); done
+  [ ! -e "$RECORD" ] || paths+=("$RECORD" "$DIR" "${DIR%/*}")
+  run sync "${paths[@]}" && run sync -d "${paths[@]}"  # not every `sync` reports a failed write without -d
 }
 unlock() {  # unlock <units>
   local u files=()
@@ -238,6 +250,8 @@ stop() {  # goes on after a failed step, because the next one still helps; retur
   if [ "${1:-}" != after-start ] && [ -n "$earlier" ] && starts_since "$earlier" && [ -n "$STARTS" ]; then
     echo "NOTE  the API was started after the earlier stop (lines above): tell the owner before going on"
   fi
+  # `check` fails without this file: it comes back only when all that is changed below is on disk
+  run rm -f "$STOPPED" || fail "cannot remove $STOPPED"
   for u in "${LOCKED[@]}"; do dirs+=("$P/etc/systemd/system/$u.d"); done
   run install -d -m 755 "${dirs[@]}" || fail "no directory for the lock"
   for u in "${LOCKED[@]}"; do
@@ -248,7 +262,8 @@ stop() {  # goes on after a failed step, because the next one still helps; retur
   run systemctl stop "${UNITS[@]}" || fail "systemctl stop"
   [ $listed -eq 0 ] || run systemctl disable "${LOCKED[@]}" || fail "systemctl disable"
   run sleep 1  # the time is in whole seconds: a start before the stop is not one after it
-  if per_unit is-active -- "${UNITS[@]}"; then
+  if ! on_disk; then fail "the lock, or that the units are disabled, may not be on disk"
+  elif per_unit is-active -- "${UNITS[@]}"; then
     echo "+ write $STOPPED"
     { echo "stopped $(date +%s)"
       for i in "${!UNITS[@]}"; do [ "${ANSWERS[$i]}" != failed ] || echo "failed ${UNITS[$i]}"; done

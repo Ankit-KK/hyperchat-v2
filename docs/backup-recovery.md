@@ -482,7 +482,8 @@ ORDER BY s.name;
 
      **What the lock does:** systemd refuses to start these units once they are stopped, whether typed, by a request to the API's
      socket, by a timer or at boot. It does not hold a unit that is still running: `stop` stops those, and `check` fails while any
-     unit is active. If `stop` was interrupted, run it again. Without the lock the next request that nginx passes on would start the API, and on a restored database it would
+     unit is active. If `stop` was interrupted, run it again. `LOCKED` also means that the lock, the disabled state and the list
+     of enabled units are on disk, and that no service counts exit code 1 as a success (`SuccessExitStatus=`), because the lock's condition ends with that code. Without the lock the next request that nginx passes on would start the API, and on a restored database it would
      accept every session of the backup, the ended ones included. Visitors get an error from nginx until step 6.
    - **The check stands in front of every restore command:** `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && <command>`.
      It changes nothing and can run at any time. The command after `&&` runs only while every unit is locked, stopped and
@@ -618,6 +619,10 @@ ALL=$(for n in api.socket api.service stepup.socket stepup.service worker.servic
   invscan.timer invscan.service ledger-poster.timer ledger-poster.service settlement-sync.timer settlement-sync.service;
   do [ "$(systemctl show -p LoadState --value $U-$n)" != loaded ] || echo $U-$n; done); echo "$ALL"
 API=$(grep -- '-api\.' <<<"$ALL")
+on_disk() {   # what stop_all changed: the lock files, the links that enabled a unit (*.wants), the list
+  f=$(find $E -maxdepth 1 -type d) || return 1; for n in $ALL; do f="$f $E/$n.d/restore-lock.conf"; done
+  [ ! -e $R/$S.enabled ] || f="$f $R/$S.enabled $R ${R%/*}"; sync $f && sync -d $f
+}
 
 stop_all() { (
   trap '' INT TERM HUP PIPE         # complete it
@@ -627,12 +632,14 @@ stop_all() { (
       enabled) echo "enabled $u" ;; disabled | static) ;; *) echo "UNKNOWN $u" ;; esac; done > $R/$S.new
     grep UNKNOWN $R/$S.new || ln $R/$S.new $R/$S.enabled; rm -f $R/$S.new
   fi
+  rm -f $R/$S.stopped               # back only when all this is on disk
   for u in $ALL; do
     install -d -m 755 $E/$u.d
     { printf '[Unit]\n%s\n' $A; case $u in *.service) printf '[Service]\n%s\n' $C ;; esac; } > $E/$u.d/restore-lock.conf
   done
   systemctl daemon-reload; systemctl stop $ALL
   if [ -e $R/$S.enabled ]; then cat $R/$S.enabled; systemctl disable $ALL; else echo 'NO LIST: not disabled'; fi
+  on_disk || { echo 'NOT ON DISK: run stop_all again'; exit 1; }
   sleep 1; echo "stopped $(date +%s)" > $R/$S.stopped
   for u in $ALL; do [ "$(systemctl is-active $u)" != failed ] || echo "failed $u" >> $R/$S.stopped; done
 ); }
@@ -643,7 +650,8 @@ check() { (
     c=$(systemctl cat $u) || no "$u cannot be read"
     grep -A 2 -xF "# $E/$u.d/restore-lock.conf" <<<"$c" | grep -xF $A > /dev/null || no "$u is not locked"
     ! grep -E '^(Assert[A-Za-z]*|ExecCondition)=[[:space:]]*$' <<<"$c" || no "$u clears the lock"
-    case $u in *.service) c=$(systemctl show -p ExecCondition $u)
+    case $u in *.service) c=$(systemctl show -p ExecCondition -p SuccessExitStatus $u)
+      grep '^SuccessExitStatus=' <<<"$c" | grep -vE '[= ]1( |$)' > /dev/null || no "$u counts exit code 1 as a success"
       grep -F "{ path=${C#*=} ; argv[]=${C#*=} ; ignore_errors=no ;" <<<"$c" > /dev/null || no "$u is not locked" ;; esac
     [ "$(systemctl show -p NeedDaemonReload --value $u)" = no ] || no "$u needs a daemon-reload"
     a=$(systemctl is-active $u)
