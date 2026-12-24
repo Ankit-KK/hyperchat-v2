@@ -52,9 +52,10 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   0094's rematch and import preview class every other line of a CONVERTED donation (foreign, or paid through Stripe)
   `pending`; 0094's ready answers false for an unknown hold. A rupee donation through Razorpay keeps 0094's classes
   exactly (owner 2026-12-23: "Preserve [...] all existing Razorpay INR behaviour"): its INR is final when it is paid, and
-  no money decision reads its class. ledger_fx_settlement_usable adds the owner's bank receipt of exactly the settlement's
-  net, EVERY receipt counted for it verified (owner 2026-12-23), and the
-  recorded limit (max_rate_change_bp of the switch row, newest one given) bounds the final rate and the cost of a refund
+  no money decision reads its class. ledger_fx_settlement_usable adds the owner's bank receipts: at least one that
+  counts now, together exactly the settlement's net in its currency, EVERY one verified (owner 2026-12-23), added up at
+  every read and never taken from 0094's stored comparison. A receipt the settlement ever had must have ended in a
+  verified one: an entry of zero is typed in, not bank evidence (owner 2026-12-24), so it settles nothing. The recorded limit (max_rate_change_bp of the switch row, newest one given) bounds the final rate and the cost of a refund
   around the donation's recorded rate; without a recorded limit nothing is settled (awaiting_limit). The FX readers ask at
   every read, before 0098's permanent record is written; evidence that stops counting later holds the account at once, and
   the walker alerts it daily (evidence_withdrawn) and undoes nothing.
@@ -64,13 +65,17 @@ shares stayed at the provisional rate. This migration moves them, by ADDED entri
   corrects or sets aside a line.
 * A contradiction ends with verified evidence only (owner 2026-12-24). A settlement the provider later reports as failed,
   puts on hold or contradicts no longer counts, but the donation stays `unresolved` and the account held until exactly one
-  line is left, its bank receipt is verified and no bank receipt stands for the settlement that dropped out. No receipt
-  can be verified yet, so no such hold ends under this migration. It is read from the matches, which are never changed;
+  line is left in a confirmed settlement, its bank receipt is verified, and the settlement that dropped out has no open
+  exposure: the provider calls it failed, and every bank receipt it ever had (by its reference or UTR) was corrected to a
+  verified one that names another settlement. An entry of zero does not do that. No receipt can be verified yet, so no such
+  hold ends under this migration. It is read from the matches, which are never changed;
   two settlements that never counted at the same time (one failed, then the next one came) are no contradiction. Matches
   from before this migration count as they were classed then, so an account can be held from its installation on.
-* The critical alert of an evidence hold is written by ledger_settlement_rematch, which every import and every sync ends
-  with, in the same transaction, with the switch off too. The walkers repeat it daily while they run (`unresolved` is
-  repeated by the next change only). Not a second alert channel: the kind, the reasons and the once-a-day rule are 0098's.
+* The critical alert of an evidence hold is written by ledger_settlement_rematch, which every import, every sync that
+  reads a settlement (0099's function, replaced here: also when it stores no batch) and every recorded receipt or
+  correction (0094's, replaced here) ends with, in the same transaction, with the switch off too. The same evidence is
+  alerted once a day at most; new evidence is another incident and is alerted at once. The walkers repeat it daily while
+  they run (`unresolved` is repeated by the next change only). Not a second alert channel: the kind, the reasons and the once-a-day rule are 0098's.
 * ledger_settlement_receipt_verified(receipt) answers NO for every receipt, so after this migration alone no converted
   donation becomes final. No table, setting or grant changes that answer. The migration that brings what the owner requires
   of a verification (stored private evidence, its reference and fingerprint, a passkey approval bound to the facts, a
@@ -123,6 +128,7 @@ _EXPORT = _load(_HERE / "0097_ledger_payout_export.py")
 _BLOCKS = _load(_HERE / "0084_reversal_alerts_payout_blocks.py")
 _SETTLE = _load(_HERE / "0098_ledger_fx_settlements.py")
 _RECORDS = _load(_HERE / "0094_ledger_settlement_records.py")
+_SYNC = _load(_HERE / "0099_settlement_sync.py")
 _SWITCH = _load(_HERE / "0096_ledger_stripe_posting_switch.py")
 _SUMMARY = _load(_HERE / "0100_ledger_payout_block_reasons.py")
 _ROLES = _load(_HERE.parent / "runtime_roles.py")
@@ -138,8 +144,7 @@ TABLES = (SHARES, REFUNDS, SWITCH)
 FENCED = (SHARES, "public.ledger_fx_settlements", "public.ledger_settlement_lines", "public.ledger_settlement_matches",
           "public.ledger_settlement_batches", "public.ledger_settlements", "public.ledger_settlement_states",
           "public.ledger_settlement_line_states",
-          "public.ledger_settlement_discrepancies", "public.ledger_settlement_reconciliations",
-          "public.ledger_settlement_receipts")
+          "public.ledger_settlement_discrepancies", "public.ledger_settlement_receipts")
 APPLY = "public.ledger_fx_shares_settle(uuid)"
 PENDING = "public.ledger_fx_shares_settle_pending(integer)"
 REFUND = "public.ledger_fx_refund_settle(uuid)"
@@ -346,22 +351,45 @@ VERIFIED_SQL = """
     $$
 """
 
-# confirmed, the owner recorded bank receipts of exactly its net (0094's reconciliation; no runtime role writes one), and
-# every receipt that reconciliation counts is verified
+def _open_receipt(or_names: str = "") -> str:
+    """Of settlement s: a bank receipt it ever had, by its reference or its UTR, whose newest correction is no verified
+    receipt. An entry of zero is typed in and proves nothing (owner 2026-12-24), so it is never one.
+    shortcut: reads every receipt of the provider per settlement; index the bank reference if they grow."""
+    return f"""EXISTS (
+                WITH RECURSIVE chain (id, amount_minor, settlement_ref, reference) AS (
+                    SELECT c.id, c.amount_minor, c.settlement_ref, c.reference FROM public.ledger_settlement_receipts c
+                    WHERE c.provider = s.provider AND c.amount_minor > 0
+                      AND (c.settlement_ref = s.provider_ref OR c.reference IN (
+                          SELECT u.utr FROM public.ledger_settlement_states u WHERE u.settlement_id = s.id))
+                    UNION ALL
+                    SELECT x.id, x.amount_minor, x.settlement_ref, x.reference
+                    FROM public.ledger_settlement_receipts x JOIN chain ON x.supersedes_id = chain.id)
+                SELECT 1 FROM chain z
+                WHERE NOT EXISTS (SELECT 1 FROM public.ledger_settlement_receipts x WHERE x.supersedes_id = z.id)
+                  AND (z.amount_minor = 0 OR {VERIFIED.replace("(bigint)", "(z.id)")} IS NOT TRUE{or_names}))"""
+
+
+# confirmed, and the bank receipts that count now (the owner's; no runtime role writes one) are of exactly its net, in its
+# currency, and each one verified. Added up at every read, by 0094's rule for `matched`; its stored class is for review only
 USABLE_SQL = f"""
     CREATE FUNCTION public.ledger_fx_settlement_usable(p_settlement bigint) RETURNS boolean
     LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
         SELECT {CONFIRMED.replace("(bigint)", "(p_settlement)")} AND COALESCE((
-            SELECT q.class = 'matched' FROM public.ledger_settlement_reconciliations q
-            JOIN public.ledger_settlements s ON s.provider = q.provider AND s.provider_ref = q.settlement_ref
-            WHERE s.id = p_settlement AND q.stage = 'bank_credit' AND q.receipt_id IS NULL
-            ORDER BY q.id DESC LIMIT 1), false)
-        AND NOT EXISTS (
-            SELECT 1 FROM public.ledger_settlement_receipts c
-            JOIN public.ledger_settlements s ON s.provider = c.provider AND s.provider_ref = c.settlement_ref
-            WHERE s.id = p_settlement AND c.stage = 'bank_credit' AND c.amount_minor > 0
-              AND NOT EXISTS (SELECT 1 FROM public.ledger_settlement_receipts x WHERE x.supersedes_id = c.id)
-              AND {VERIFIED.replace("(bigint)", "(c.id)")} IS NOT TRUE)
+            SELECT r.total = n.net AND r.verified  -- no receipt: no total, so no
+                   AND n.lowest = n.highest AND r.lowest = n.lowest AND r.highest = n.lowest  -- one currency, the same
+                   AND NOT {_open_receipt()}
+            FROM public.ledger_settlements s
+            CROSS JOIN LATERAL (SELECT sum(l.net_minor) AS net, min(l.currency::text) AS lowest,
+                                       max(l.currency::text) AS highest
+                                FROM public.ledger_settlement_lines l WHERE l.settlement_id = s.id) n
+            CROSS JOIN LATERAL (
+                SELECT sum(c.amount_minor) AS total, min(c.currency::text) AS lowest, max(c.currency::text) AS highest,
+                       bool_and({VERIFIED.replace("(bigint)", "(c.id)")} IS TRUE) AS verified
+                FROM public.ledger_settlement_receipts c
+                WHERE c.provider = s.provider AND c.settlement_ref = s.provider_ref AND c.stage = 'bank_credit'
+                  AND c.amount_minor > 0
+                  AND NOT EXISTS (SELECT 1 FROM public.ledger_settlement_receipts x WHERE x.supersedes_id = c.id)) r
+            WHERE s.id = p_settlement), false)
     $$
 """
 
@@ -417,20 +445,25 @@ REMATCH_SQL = _once(REMATCH_SQL, "public.ledger_settlement_ready(s.provider, st.
                     "public.ledger_settlement_ready(s.provider, st.settled,\n"
                     "                    CASE WHEN k.rupee THEN COALESCE(st.on_hold, false) ELSE st.on_hold END, st.provider_status)\n"
                     "                AND (k.rupee OR s.id IN (SELECT ok.id FROM ok))) c")
-# Every import, every sync and the owner's own call end here, so a contradiction is reported when it is stored: no job, no
-# switch (owner 2026-12-24). The same reasons, and once a day, as settle and the walkers give them.
+# Every import, every sync that stores something, every receipt and the owner's own call end here, so a
+# contradiction is reported when it is stored: no job, no
+# switch (owner 2026-12-24). The same reasons as settle and the walkers give, once a day for the same evidence: a line that
+# counts anew, or a new receipt where a receipt decides, is another incident and is alerted again.
 # shortcut: matches have no index on donation_id; add one if a settlement with many final donations is stored slowly
 REMATCH_SQL = _once(REMATCH_SQL, "        RETURN v;\n", f"""\
         INSERT INTO public.system_alerts (source, severity, message, context)
         SELECT 'ledger', 'critical', a.message, jsonb_strip_nulls(jsonb_build_object(
-                   'kind', '{_SETTLE.ALERT_KIND}', 'donation_id', a.donation_id::text, 'record_id', a.record_id::text))
-        FROM (SELECT h.donation_id, f.id AS record_id, CASE public.ledger_fx_evidence_state(h.donation_id)
+                   'kind', '{_SETTLE.ALERT_KIND}', 'donation_id', a.donation_id::text, 'record_id', a.record_id::text,
+                   'match_id', a.match_id, 'receipt_id', k.receipt_id))
+        FROM (SELECT h.donation_id, f.id AS record_id, h.match_id,
+                     CASE public.ledger_fx_evidence_state(h.donation_id)
                          WHEN 'conflict' THEN CASE WHEN f.id IS NULL THEN 'refused_evidence_conflict'
                                                    ELSE 'refused_conflict' END
                          WHEN 'duplicate' THEN 'refused_duplicate_evidence'
                          WHEN 'unresolved' THEN 'refused_unresolved_evidence'
                          WHEN 'withdrawn' THEN 'evidence_withdrawn' END AS message
-              FROM (SELECT o.donation_id FROM public.ledger_settlement_matches o
+              FROM (SELECT o.donation_id, max(o.id) FILTER (WHERE o.class IN ('exact', 'fx_difference')) AS match_id
+                    FROM public.ledger_settlement_matches o
                     WHERE o.donation_id IN (
                         SELECT m.donation_id FROM public.ledger_settlement_matches m
                         JOIN public.ledger_settlement_lines l ON l.id = m.line_id
@@ -440,13 +473,67 @@ REMATCH_SQL = _once(REMATCH_SQL, "        RETURN v;\n", f"""\
                     GROUP BY o.donation_id
                     HAVING count(DISTINCT o.line_id) > 1 OR EXISTS (  -- one line and no record: nothing to contradict
                         SELECT 1 FROM public.ledger_fx_settlements r WHERE r.donation_id = o.donation_id)) h
-              LEFT JOIN public.ledger_fx_settlements f ON f.donation_id = h.donation_id) a
+              LEFT JOIN public.ledger_fx_settlements f ON f.donation_id = h.donation_id
+              OFFSET 0) a  -- each state is asked once
+        CROSS JOIN LATERAL (  -- the newest receipt or correction of its settlements, where a receipt decides
+            SELECT CASE WHEN a.message IN ('refused_unresolved_evidence', 'evidence_withdrawn') THEN (
+                WITH RECURSIVE chain (id) AS (
+                    SELECT c.id FROM public.ledger_settlement_matches o
+                    JOIN public.ledger_settlement_lines l ON l.id = o.line_id
+                    JOIN public.ledger_settlements s ON s.id = l.settlement_id
+                    JOIN public.ledger_settlement_receipts c ON c.provider = s.provider
+                         AND (c.settlement_ref = s.provider_ref OR c.reference IN (
+                             SELECT u.utr FROM public.ledger_settlement_states u WHERE u.settlement_id = s.id))
+                    WHERE o.donation_id = a.donation_id
+                    UNION
+                    SELECT x.id FROM public.ledger_settlement_receipts x JOIN chain ON x.supersedes_id = chain.id)
+                SELECT max(chain.id) FROM chain) END AS receipt_id) k
         WHERE a.message IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM public.system_alerts x WHERE x.context ->> 'kind' = '{_SETTLE.ALERT_KIND}'
             AND x.context ->> 'donation_id' = a.donation_id::text AND x.message = a.message
+            AND (x.context -> 'match_id', x.context -> 'receipt_id')
+                IS NOT DISTINCT FROM (to_jsonb(a.match_id), to_jsonb(k.receipt_id))
             AND x.created_at > now() - interval '1 day');
         RETURN v;
 """)
+# 0094: a correction can name another settlement than the receipt it replaces. Both are reconciled again, and both end with
+# the rematch, whose alert is the only one a changed receipt gets: no import and no sync follows it. The rematch takes every
+# settlement the corrected receipts ever named, by reference or UTR: how the last correction ends decides for all of them.
+RECEIPT_SQL = _once(_replace_fn(_RECORDS.RECEIPT_SQL), "v_recon integer;\n", "v_recon integer; v_old text;\n")
+RECEIPT_SQL = _once(RECEIPT_SQL, "                RETURN jsonb_build_object('result', 'already_superseded');\n            END IF;\n",
+                    "                RETURN jsonb_build_object('result', 'already_superseded');\n            END IF;\n"
+                    "            v_old := v_prev.settlement_ref;\n")
+RECEIPT_SQL = _once(RECEIPT_SQL, "        v_recon := public.ledger_settlement_reconcile(p_provider, p_settlement_ref);\n", """\
+        v_recon := public.ledger_settlement_reconcile(p_provider, p_settlement_ref);
+        IF p_supersedes IS NOT NULL AND v_old IS DISTINCT FROM p_settlement_ref THEN
+            v_recon := v_recon + public.ledger_settlement_reconcile(p_provider, v_old);
+        END IF;
+        PERFORM public.ledger_settlement_rematch(NULL, ARRAY(
+            WITH RECURSIVE chain (supersedes_id, settlement_ref, reference) AS (
+                SELECT c.supersedes_id, c.settlement_ref, c.reference FROM public.ledger_settlement_receipts c
+                WHERE c.id = v_id
+                UNION ALL
+                SELECT c.supersedes_id, c.settlement_ref, c.reference
+                FROM public.ledger_settlement_receipts c JOIN chain ON c.id = chain.supersedes_id)
+            SELECT s.id FROM public.ledger_settlements s
+            WHERE s.provider = p_provider AND EXISTS (
+                SELECT 1 FROM chain WHERE chain.settlement_ref = s.provider_ref OR chain.reference IN (
+                    SELECT u.utr FROM public.ledger_settlement_states u WHERE u.settlement_id = s.id))));
+""")
+
+# 0099: a sync also changes what counts where it stores no batch (a line in conflict, a total that disagrees), and after its
+# rematch. Those three ends get their own, so the donation's alert does not wait for the next one. A read that changes
+# nothing ends with it too: it finds a donation posted since. A read refused whole for its form changes no evidence.
+_AGAIN = ("PERFORM public.ledger_settlement_rematch(NULL, ARRAY(SELECT s.id FROM public.ledger_settlements s\n"
+          "                WHERE s.provider = v_provider AND s.provider_ref = p_ref));\n            ")
+SYNC_SQL = _replace_fn(_SYNC.APPLY_SQL)
+for _end in ("'conflict', 'conflicts'", "'already_applied', 'batch_id'"):
+    SYNC_SQL = _once(SYNC_SQL, f"RETURN pg_catalog.jsonb_build_object('result', {_end}",
+                     f"{_AGAIN}RETURN pg_catalog.jsonb_build_object('result', {_end}")
+SYNC_SQL = _once(SYNC_SQL, "        RETURN pg_catalog.jsonb_build_object('result', 'applied', 'batch_id'",
+                 f"        IF v_new > 0 THEN\n            {_AGAIN.rstrip()}\n        END IF;\n"
+                 "        RETURN pg_catalog.jsonb_build_object('result', 'applied', 'batch_id'")
+
 # The three administrator reads replaced here (owner 2026-12-23): p_actor is an active administrator with a session that is
 # live now, not when the transaction, the statement or the cursor began; only READ COMMITTED sees one ended since then.
 _ACTIVE_ADMIN = "SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active"
@@ -540,7 +627,10 @@ def _limited(expected: str, actual: str) -> str:
 
 
 # ── the settlement evidence of a foreign donation as it is now (0098's own reading of it, compared with its record) ──
-EVIDENCE_SQL = """
+_STANDS = """
+                       OR COALESCE(z.settlement_ref, s.provider_ref) = s.provider_ref
+                       OR z.reference IN (SELECT u.utr FROM public.ledger_settlement_states u WHERE u.settlement_id = s.id)"""
+EVIDENCE_SQL = f"""
     CREATE FUNCTION public.ledger_fx_evidence_state(p_donation uuid) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
         -- counted before any bank receipt is asked for: the provider alone can already contradict or repeat itself
@@ -562,17 +652,19 @@ EVIDENCE_SQL = """
                   EXISTS (SELECT 1 FROM m x JOIN m y ON y.line_id <> x.line_id AND y.id > x.id
                                                     AND (x.next_id IS NULL OR y.id < x.next_id)
                           WHERE x.counts AND y.counts) AS contradicted,
-                  -- the bank's credit stands for a settlement that dropped out: it still speaks against the one left
+                  -- a settlement that dropped out still speaks against the one left while its money can still come (the
+                  -- provider does not call it failed) or may have come (a bank receipt of it stands, or ended unverified)
                   EXISTS (SELECT 1 FROM m JOIN public.ledger_settlements s ON s.id = m.settlement_id
-                          JOIN public.ledger_settlement_receipts b ON b.provider = s.provider
-                               AND b.settlement_ref = s.provider_ref AND b.stage = 'bank_credit' AND b.amount_minor > 0
                           WHERE m.counts
-                            AND NOT EXISTS (SELECT 1 FROM public.ledger_settlement_receipts w WHERE w.supersedes_id = b.id)
                             AND NOT EXISTS (SELECT 1 FROM m n WHERE n.settlement_id = m.settlement_id
-                                            AND n.counts AND n.next_id IS NULL)) AS banked)
+                                            AND n.counts AND n.next_id IS NULL)
+                            AND ((SELECT t.status FROM public.ledger_settlement_states t
+                                  WHERE t.settlement_id = s.id AND t.status IS NOT NULL ORDER BY t.id DESC LIMIT 1)
+                                     IS DISTINCT FROM 'failed'
+                                 OR {_open_receipt(_STANDS)})) AS exposed)
         SELECT CASE WHEN e.n_values > 1 OR e.gross <> f.settled_inr_paise THEN 'conflict'
                     WHEN e.n_lines > 1 THEN 'duplicate'  -- the same amount in two settlements (owner 2026-12-23)
-                    WHEN e.usable = 1 AND NOT (c.contradicted AND c.banked) THEN 'agrees'
+                    WHEN e.usable = 1 AND NOT (c.contradicted AND c.exposed) THEN 'agrees'
                     WHEN f.id IS NOT NULL THEN 'withdrawn'
                     -- owner 2026-12-24: a contradiction ends with verified evidence, never because a line stopped counting
                     WHEN c.contradicted THEN 'unresolved'
@@ -1055,7 +1147,8 @@ def upgrade() -> None:
     op.execute(PRESENT_SQL)
     op.execute(f"REVOKE ALL ON FUNCTION {PRESENT} FROM {EVERYONE}")
     for sql in (POST_SQL, POST_STRIPE_SQL, STATE_SQL, COMMISSION_SQL, MARGIN_SQL, CONFIRMED_SQL,
-                VERIFIED_SQL, USABLE_SQL, READY_SQL, LINE_USABLE_SQL, RATE_STATE_SQL, REMATCH_SQL, PREVIEW_SQL, EVIDENCE_SQL,
+                VERIFIED_SQL, USABLE_SQL, READY_SQL, LINE_USABLE_SQL, RATE_STATE_SQL, REMATCH_SQL, RECEIPT_SQL, SYNC_SQL, PREVIEW_SQL,
+                EVIDENCE_SQL,
                 FIGURES_SQL, BUILD_SQL, HOLDS_SQL,
                 RATE_SQL, RATES_SQL, UNSETTLED_SQL,
                 BLOCKS_SQL, CLOSE_SQL, SUMMARY_SQL, ENTRIES_SQL, APPLY_SQL, REFUND_SQL, PENDING_SQL, SETTER_SQL,
@@ -1081,7 +1174,8 @@ def downgrade() -> None:
     op.execute(f"DROP FUNCTION {GATED}, {SETTER}, {PENDING}, {REFUND}, {APPLY}")
     for sql in (_LEDGER.POST_SQL, _STRIPE.POST_SQL, _SEAMS.STATE_SQL, _COMMISSION.POST_SQL, _MARGINS.MARGIN_VIEW_SQL,
                 _FIGURES.FIGURES_SQL, _FIGURES.BUILD_SQL, _SETTLE.SETTLE_SQL, _SETTLE.PENDING_SQL,
-                _SETTLE.UNSETTLED_SQL, _RECORDS.READY_SQL, _RECORDS.REMATCH_SQL, _RECORDS.PREVIEW_SQL,
+                _SETTLE.UNSETTLED_SQL, _RECORDS.READY_SQL, _RECORDS.REMATCH_SQL, _RECORDS.RECEIPT_SQL, _SYNC.APPLY_SQL,
+                _RECORDS.PREVIEW_SQL,
                 _BLOCKS.IN_FORCE_SQL, _EXPORT.CLOSE_SQL,
                 _SUMMARY.SUMMARY_SQL, _READS.ENTRIES_SQL):
         op.execute(_replace_fn(sql))

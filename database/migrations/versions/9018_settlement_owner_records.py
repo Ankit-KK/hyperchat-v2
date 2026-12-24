@@ -15,7 +15,8 @@ SHADOW EVIDENCE ONLY, as 0094: nothing here moves money, posts to the ledger or 
   needs the owner's passkey on every value it stores. A new amount needs its bank reference and at least one document.
   A reference is unique whatever its case: once over bank_credit and
   hyperchat_control (the Indian bank side), once over partner_received. A Stripe hyperchat_control receipt is still
-  refused (arrangement_not_approved). A correction that names another settlement reconciles the old one again too.
+  refused (arrangement_not_approved). It ends with 0122's own steps: a correction reconciles the settlement the earlier
+  receipt named too, and every settlement the corrected receipts ever named is matched again, with 0122's alert.
 * A recorded receipt is not a verified one: ledger_settlement_receipt_verified stays as 0122 has it and answers no for
   every receipt. Verifying stored bank evidence is a later migration's.
 * ledger_settlement_documents: which documents a receipt rests on: kind, SHA-256 and file name, never the content.
@@ -291,6 +292,10 @@ DOCUMENTS_BAD = f"""jsonb_array_length(v_docs) > {MAX_DOCUMENTS}
            OR (SELECT count(DISTINCT d ->> 'sha256') FROM jsonb_array_elements(v_docs) x (d) WHERE
                jsonb_typeof(d) = 'object') <> jsonb_array_length(v_docs)"""
 
+# what 0122's receipt function does once the row is stored (reconcile both settlements, rematch, answer), word for word
+_RECORDED = _SHARES.RECEIPT_SQL[_SHARES.RECEIPT_SQL.index("        v_recon := "):_SHARES.RECEIPT_SQL.index("    END $$")]
+assert _RECORDED.count("v_old") == 2 and "ledger_settlement_rematch(" in _RECORDED
+
 RECEIPT_SQL = f"""
     CREATE FUNCTION public.ledger_settlement_receipt_record(
         p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint,
@@ -298,6 +303,7 @@ RECEIPT_SQL = f"""
     RETURNS jsonb LANGUAGE plpgsql {_RECORDS.DEFINER} AS $$
     DECLARE v_note text := nullif(btrim(p_note), ''); v_docs jsonb := COALESCE(p_documents, '[]'::jsonb);
             v_prev {RECEIPTS}; v_sha text; v_result text; v_grant uuid; v_actor uuid; v_id bigint; v_recon integer;
+            v_old text;
     BEGIN
         IF p_provider IS NULL OR p_stage IS NULL
            OR NOT ((p_provider = 'razorpay' AND p_stage = 'bank_credit')
@@ -331,6 +337,7 @@ RECEIPT_SQL = f"""
             ELSIF EXISTS (SELECT 1 FROM {RECEIPTS} WHERE supersedes_id = p_supersedes) THEN
                 RETURN jsonb_build_object('result', 'already_superseded');
             END IF;
+            v_old := v_prev.settlement_ref;
         END IF;
         IF p_amount > 0 AND EXISTS (
                SELECT 1 FROM {RECEIPTS} c WHERE upper(c.reference) = upper(p_reference)
@@ -365,12 +372,7 @@ RECEIPT_SQL = f"""
         INSERT INTO {DOCUMENTS} (receipt_id, kind, sha256, name)
         SELECT v_id, d ->> 'kind', d ->> 'sha256', d ->> 'name'
         FROM jsonb_array_elements(v_docs) WITH ORDINALITY x (d, n) ORDER BY n;
-        v_recon := public.ledger_settlement_reconcile(p_provider, p_settlement_ref);
-        IF v_prev.settlement_ref <> p_settlement_ref THEN  -- the settlement the earlier receipt named has lost it
-            v_recon := v_recon + public.ledger_settlement_reconcile(p_provider, v_prev.settlement_ref);
-        END IF;
-        RETURN jsonb_build_object('result', 'recorded', 'receipt_id', v_id, 'reconciliations_written', v_recon);
-    END $$
+{_RECORDED}    END $$
 """
 
 RECEIPTS_LIST_SQL = f"""
@@ -776,7 +778,7 @@ def downgrade() -> None:
     op.execute(_RECORDS.IMPORT_SQL.replace("CREATE FUNCTION ", "CREATE OR REPLACE FUNCTION "))  # keeps its grants
     op.execute(_SHARES.PREVIEW_SQL)
     op.execute(f"DROP FUNCTION {OWNER_GRANT}")
-    op.execute(_RECORDS.RECEIPT_SQL)
+    op.execute(_SHARES.RECEIPT_SQL)  # 0122's body
     op.execute(_RECORDS.RECEIPTS_LIST_SQL)
     op.execute(f"REVOKE ALL ON FUNCTION {_RECORDS.RECEIPT}, {_RECORDS.RECEIPTS_LIST} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {_RECORDS.RECEIPTS_LIST} TO hyperchat_app")

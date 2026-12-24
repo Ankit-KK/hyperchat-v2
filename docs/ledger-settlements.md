@@ -95,7 +95,11 @@ A receipt is recorded **by the recorded owner account only, with its passkey** (
   amount needs at least one and its bank reference. **The documents themselves are not stored here**, so real use waits
   for the private evidence storage.
 - **Missing stays missing:** an unknown settlement, note or account number is sent as null, never as zero or a guess.
-- **Corrections:** a new receipt with `supersedes`; amount 0 withdraws the old one. Nothing stored is changed or deleted.
+- **Corrections:** a new receipt with `supersedes`; amount 0 withdraws the old one, but proves nothing: until a verified
+  receipt replaces the entry, no settlement that ever had this receipt settles a foreign donation or ends an evidence hold
+  (0122). A correction may name another settlement: both are reconciled again, every settlement the corrected receipts ever
+  named is evaluated again, and a donation whose evidence hold it causes is alerted in the same step. Nothing stored is
+  changed or deleted.
 - **Reference:** unique whatever its case among the receipts that still count, once for the Indian bank side and once for
   the US partner's bank.
 - **In the database:** a trigger refuses a file batch, a receipt or a document written without the owner's grant of the
@@ -136,8 +140,9 @@ Stripe `hyperchat_control` receipts is unchanged.
 
 **A recorded receipt is not a verified one** (0122, owner 2026-12-23). `ledger_settlement_receipt_verified(receipt)` answers **no**
 for every receipt, and no table, setting, role or administrator can change that. A foreign donation, or one through Stripe,
-becomes final only when every receipt counted for its settlement is verified, so today none can. A later migration replaces that
-one function. It must bring what the owner requires: private stored evidence with its reference and fingerprint, a single-use
+becomes final only when its settlement has a receipt, the receipts that count now are together exactly its net in its currency,
+and every one of them is verified, so today none can. They are added up at every read; the stored
+`matched` below is for review only. A later migration replaces that one function. It must bring what the owner requires: private stored evidence with its reference and fingerprint, a single-use
 passkey approval of exactly those facts, refusal of missing or contradictory evidence, no silent replacement, and a permanent
 record. The tables it reads must join 0097's payout fence. 0124 does not change that function: a receipt recorded with the
 owner's passkey is recorded, not verified. Rupee donations through Razorpay do not depend on any of this.

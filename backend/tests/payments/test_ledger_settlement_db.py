@@ -115,7 +115,7 @@ def _synced(rows: list[dict], *, provider="razorpay", status: str | None = "proc
 
 def _bank_receipt(*, settlement_ref: str, amount: int, supersedes: int | None = None) -> int:
     """A Razorpay bank receipt as it is stored, without its passkey (the owner guard is off for this one row; what the
-    passkey needs is tested with `importer.receipt`), then 0094's reconciliation, as the real call does."""
+    passkey needs is tested with `importer.receipt`), then the reconciliations and the rematch, as the real call does."""
     with fixture_db() as conn, conn.transaction():
         conn.execute("ALTER TABLE public.ledger_settlement_receipts DISABLE TRIGGER ledger_settlement_receipts_owner_guard")
         rid = conn.execute(
@@ -124,7 +124,12 @@ def _bank_receipt(*, settlement_ref: str, amount: int, supersedes: int | None = 
             "%s, %s, 'INR', %s, current_date, 'owner_passkey', %s, gen_random_uuid(), gen_random_uuid()) RETURNING id",
             (settlement_ref, _ref("BANK"), amount, supersedes)).fetchone()[0]
         conn.execute("ALTER TABLE public.ledger_settlement_receipts ENABLE TRIGGER ledger_settlement_receipts_owner_guard")
-        conn.execute("SELECT public.ledger_settlement_reconcile('razorpay', %s)", (settlement_ref,))
+        conn.execute("SELECT public.ledger_settlement_reconcile('razorpay', q.ref) FROM (SELECT %s::text AS ref UNION "
+                     "SELECT settlement_ref FROM public.ledger_settlement_receipts WHERE id = %s) q",
+                     (settlement_ref, supersedes))
+        conn.execute("SELECT public.ledger_settlement_rematch(NULL, ARRAY(SELECT s.id FROM public.ledger_settlements s "
+                     "JOIN public.ledger_settlement_receipts c ON c.settlement_ref = s.provider_ref "
+                     "WHERE s.provider = 'razorpay' AND c.id IN (%s, %s)))", (rid, supersedes))
     return rid
 
 
