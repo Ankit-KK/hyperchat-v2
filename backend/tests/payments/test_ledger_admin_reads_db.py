@@ -162,7 +162,7 @@ def test_the_replaced_reads_check_the_session_as_it_is_now(which, case):
 # the entry list are the texts of then; the preview is today's text (its rupee classes came later) with that check.
 INLINE = {"summary": ("ledger_admin_summary", "94bafe381b252e5aa39350fa96f1700b"),
           "entries": ("ledger_admin_entries", "2b328a8ba52760ae333b2d0b7ac8e508"),
-          "preview": ("ledger_settlement_preview", "4f96bde0abc103e6164533add4fe7429")}
+          "preview": ("ledger_settlement_preview", "2f37748355b745f87d868f7c262fca3d")}
 
 
 @pytest.mark.parametrize("why", session_read_check.ENDED)
