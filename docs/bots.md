@@ -58,7 +58,8 @@ How a delivery ends:
 
 - **Files:** a voice message, a picture and, while it is held for approval (a banned donor's), a HyperSound each get a signed link valid for 1 hour.
 - **No link:** if one cannot be made (not this creator's file, no signing key, a storage error, or longer than 512 characters), the message says the file could not be opened and a pending donation has **no Approve button**. Reject, hide and ban stay, as does the dashboard link. This applies to notifications and to `/pending`.
-- **AI sounds** held for approval are named, with the donor's whole prompt. There is no sound before approval.
+- **Text:** a pending donation's message is shown whole, up to 500 characters (the most checkout stores), in notifications and in `/pending`. A longer one is cut, the message says so, and there is **no Approve button**. The message of a donation that needs no approval is cut to 200 characters on Telegram and 900 on Discord.
+- **AI sounds** held for approval are named, with the donor's whole prompt (the same 500 characters and the same rule). There is no sound before approval.
 
 ## Webhooks
 

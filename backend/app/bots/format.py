@@ -2,11 +2,13 @@
 
 Every piece of donor text (name, message) is escaped for its target: Telegram HTML (parse_mode HTML) and Discord
 markdown; Discord messages also carry allowed_mentions limited to the moderators the bot means to ping, so donor
-text can never ping @everyone, a role or a user. Messages are cut to 200 (Telegram) / 1024 (Discord embed) chars.
+text can never ping @everyone, a role or a user. A pending donation's message and AI prompt are shown whole up to
+WHOLE characters, the most checkout stores; a longer one is cut and sent without Approve (no_approve). The message of a
+donation that needs no approval is cut to 200 (Telegram) / 900 (Discord) characters.
 Link buttons use only allow-listed objects of this environment's bucket (app.obs.media rules / Phase 6 keys), as a
 signed GET valid LINK_SECONDS (never the stored URL, never logged), and the dashboard URL built from
 HYPERCHAT_FRONTEND_URL.
-A pending donation with a file that has no link says so and is sent without Approve (can_offer).
+A pending donation with a file that has no link says so and is sent without Approve too.
 """
 
 import html
@@ -23,7 +25,8 @@ from app.payments import rules as payment_rules
 from app.storage.r2 import LINK_SECONDS, ObjectStore, StorageError
 
 CURRENCY = {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£", "AED": "د.إ", "AUD": "A$"}
-TELEGRAM_EXCERPT, DISCORD_EXCERPT = 200, 1024
+TELEGRAM_EXCERPT, DISCORD_EXCERPT = 200, 900
+WHOLE = payment_rules.MESSAGE_MAX  # 500: all escaped and cut it is 1003, within a Discord field's 1024
 log = logging.getLogger("hyperchat.bots")
 MAX_BUTTON_URL = 512  # Discord's link button limit: a longer one would get the whole message refused
 _MD = re.compile(r"([\\*_~`|>#\[\]()<@!:-])")
@@ -61,7 +64,8 @@ FILES = {"voice": ("🎵 Listen Voice", "voice_message_url"), "media": ("📎 Vi
          "hypersound": ("🔊 Listen HyperSound", "hypersound_url")}
 AI_SOUND = {"sfx": "AI sound effect", "music": "AI music"}
 UNOPENED = "Could not be opened"
-NO_APPROVE = "A file could not be opened, so there is no Approve button here. Try the dashboard."
+NO_FILE = "A file could not be opened, so there is no Approve button here. Try the dashboard."
+TOO_LONG = "The text is too long to be shown whole, so there is no Approve button here. Use the dashboard."
 
 
 def files(d: dict) -> list[str]:
@@ -76,11 +80,25 @@ def unopened(d: dict, link_buttons: list[tuple[str, str]]) -> list[str]:
     return [kind for kind in files(d) if FILES[kind][0] not in labels]
 
 
+def no_approve(d: dict, link_buttons: list[tuple[str, str]]) -> str | None:
+    """Why a pending donation's message carries no Approve: something to review is not shown in it. None: all is."""
+    if d["moderation_status"] != "pending":
+        return None
+    if unopened(d, link_buttons):
+        return NO_FILE
+    texts = (d.get("message") if d.get("message_visible", True) else None, d.get("ai_prompt") if d.get("ai_kind") else None)
+    return TOO_LONG if any(len(text or "") > WHOLE for text in texts) else None
+
+
+def shown_message(d: dict, limit: int) -> str:
+    return excerpt(d["message"], WHOLE if d["moderation_status"] == "pending" else limit)
+
+
 def can_offer(action: str, d: dict, link_buttons: list[tuple[str, str]]) -> bool:
     """Whether the message may carry this button, whoever receives it (their permissions are checked besides)."""
     if action == "hide_message":
         return bool(d.get("message"))
-    return action != "approve" or not unopened(d, link_buttons)
+    return action != "approve" or no_approve(d, link_buttons) is None
 
 
 def links(d: dict, public_base: str | None, frontend_url: str,
@@ -118,18 +136,18 @@ def telegram_text(d: dict, link_buttons: list[tuple[str, str]] = ()) -> str:
              f"💰 <b>Amount:</b> {esc_html(amount(d))}", f"👤 <b>From:</b> {esc_html(d['donor_name'])}",
              f"📅 <b>Time:</b> {esc_html(when(d['created_at']))}"]
     if d.get("message") and d.get("message_visible", True):
-        lines.append(f"💬 <b>Message:</b> {esc_html(excerpt(d['message'], TELEGRAM_EXCERPT))}")
+        lines.append(f"💬 <b>Message:</b> {esc_html(shown_message(d, TELEGRAM_EXCERPT))}")
     if d.get("voice_message_url"):
-        lines.append(f"🎵 <b>Voice:</b> {UNOPENED if 'voice' in missing else 'Available'}")
+        lines.append(f"🎵 <b>Voice:</b> {UNOPENED if 'voice' in missing else 'Linked'}")
     if d.get("media_url"):
         kind = esc_html((d.get("media_type") or "media").capitalize())
         lines.append(f"📎 <b>Media:</b> {kind}{f': {UNOPENED}' if 'media' in missing else ' attached'}")
     if "hypersound" in files(d):
-        lines.append(f"🔊 <b>HyperSound:</b> {UNOPENED if 'hypersound' in missing else 'Available'}")
-    if pending and d.get("ai_kind"):  # whole (at most 500 characters): it is all there is to review before approval
-        lines.append(f"🤖 <b>{AI_SOUND[d['ai_kind']]}, prompt:</b> {esc_html(d['ai_prompt'])}")
-    if pending and missing:
-        lines += ["", f"⚠️ {NO_APPROVE}"]
+        lines.append(f"🔊 <b>HyperSound:</b> {UNOPENED if 'hypersound' in missing else 'Linked'}")
+    if pending and d.get("ai_kind"):  # it is all there is to review before approval
+        lines.append(f"🤖 <b>{AI_SOUND[d['ai_kind']]}, prompt:</b> {esc_html(excerpt(d['ai_prompt'], WHOLE))}")
+    if reason := no_approve(d, link_buttons):
+        lines += ["", f"⚠️ {reason}"]
     lines += ["", "⏳ <i>Pending Approval</i>" if pending else "✅ <i>Auto-Approved</i>"]
     return "\n".join(lines)
 
@@ -152,21 +170,22 @@ def discord_payload(d: dict, actions: dict[str, str], link_buttons: list[tuple[s
               {"name": "👤 From", "value": esc_md(d["donor_name"])[:1024] or "-", "inline": True},
               {"name": "📅 Time", "value": when(d["created_at"]), "inline": True}]
     if d.get("message") and d.get("message_visible", True):
-        fields.append({"name": "💬 Message", "value": esc_md(excerpt(d["message"], 900))[:DISCORD_EXCERPT],
+        fields.append({"name": "💬 Message", "value": esc_md(shown_message(d, DISCORD_EXCERPT))[:1024],
                        "inline": False})
     if d.get("voice_message_url"):
-        fields.append({"name": "🎵 Voice", "value": UNOPENED if "voice" in missing else "Available", "inline": True})
+        fields.append({"name": "🎵 Voice", "value": UNOPENED if "voice" in missing else "Linked", "inline": True})
     if d.get("media_url"):
         kind = (d.get("media_type") or "media").capitalize()
         fields.append({"name": "📎 Media", "value": f"{kind}: {UNOPENED}" if "media" in missing else f"{kind} attached",
                        "inline": True})
     if "hypersound" in files(d):
-        fields.append({"name": "🔊 HyperSound", "value": UNOPENED if "hypersound" in missing else "Available",
+        fields.append({"name": "🔊 HyperSound", "value": UNOPENED if "hypersound" in missing else "Linked",
                        "inline": True})
-    if pending and d.get("ai_kind"):  # whole: at most 500 characters, 1000 escaped
-        fields.append({"name": f"🤖 {AI_SOUND[d['ai_kind']]}, prompt", "value": esc_md(d["ai_prompt"]), "inline": False})
-    if pending and missing:
-        fields.append({"name": "⚠️ No Approve button", "value": NO_APPROVE, "inline": False})
+    if pending and d.get("ai_kind"):
+        fields.append({"name": f"🤖 {AI_SOUND[d['ai_kind']]}, prompt", "value": esc_md(excerpt(d["ai_prompt"], WHOLE)),
+                       "inline": False})
+    if reason := no_approve(d, link_buttons):
+        fields.append({"name": "⚠️ No Approve button", "value": reason, "inline": False})
     embed = {"title": "🎁 New Donation - Needs Approval" if pending else "🎁 New Donation Received!",
              "color": 0xFFA500 if pending else 0x00FF00, "fields": fields,
              "footer": {"text": "⏳ Pending Approval" if pending else "✅ Auto-Approved"}}

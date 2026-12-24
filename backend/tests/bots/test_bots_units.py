@@ -3,8 +3,10 @@ classification (mocked transports), Discord signatures, the notification job's d
 authentication, deduplication, callback authorization and logging."""
 
 import asyncio
+import html
 import json
 import logging
+import re
 import time
 import uuid
 from datetime import UTC, datetime
@@ -75,7 +77,7 @@ def test_telegram_text_escapes_all_donor_text():
 
 
 def test_message_excerpt():
-    long = donation(message="x" * 300)
+    long = donation(message="x" * 300, moderation_status="auto_approved")  # nothing left to decide
     assert "x" * 200 + "..." in fmt.telegram_text(long) and "x" * 201 not in fmt.telegram_text(long)
 
 
@@ -208,7 +210,7 @@ def test_a_file_without_a_link_is_said_so_and_has_no_approve_button(route, colum
     store = media_store() if case == "not_this_creators" else NO_MEDIA[case]
     text, actions, urls = ROUTES[route](donation(message=None, media_type="image", **{column: url}), store)
     assert actions == OTHERS and urls == [DASHBOARD[0][1]]  # refusing content always works
-    assert CANNOT_OPEN in text and "Approve" in text and "Available" not in text and "attached" not in text
+    assert CANNOT_OPEN in text and "Approve" in text and "Linked" not in text and "attached" not in text
     assert url not in text
 
 
@@ -216,7 +218,7 @@ def test_a_file_without_a_link_is_said_so_and_has_no_approve_button(route, colum
 def test_one_missing_file_of_two_is_enough_to_withhold_approve(route):
     d = donation(message=None, voice_message_url=VOICE_URL, media_url="https://evil.example/x.png")
     text, actions, _ = ROUTES[route](d, media_store())
-    assert actions == OTHERS and "Available" in text and CANNOT_OPEN in text
+    assert actions == OTHERS and "Linked" in text and CANNOT_OPEN in text
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -226,6 +228,49 @@ def test_a_held_ai_sound_is_named_with_its_whole_prompt_escaped(route, kind, nam
     text, actions, _ = ROUTES[route](donation(message=None, ai_kind=kind, ai_prompt=prompt), None)
     assert name in text and "x" * 492 in text and prompt not in text and "..." not in text
     assert actions == {"✅ Approve", *OTHERS}  # no file exists yet: the prompt is what there is to review
+
+
+TOO_LONG = "too long to be shown whole"
+
+
+def as_read(route, text):
+    """The text as the moderator's app shows it, its escapes taken away."""
+    return re.sub(r"\\(.)", r"\1", text) if route.startswith("discord") else html.unescape(text)
+
+
+# 500 characters, the most checkout stores: plain, all escaped, two UTF-16 units each, stored entities
+@pytest.mark.parametrize("message", ["x" * 499 + "y", "<*_`>" * 100, "\U0001f600" * 500, "&lt;" * 125],
+                         ids=["plain", "escaped", "emoji", "entities"])
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_pending_message_is_shown_whole_with_approve(route, message):
+    text, actions, _ = ROUTES[route](donation(message=message), media_store())
+    assert message in as_read(route, text) and TOO_LONG not in text
+    assert actions == {"✅ Approve", "🙈 Hide Msg", *OTHERS}
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("long", [{"message": "<" * 501},
+                                  {"message": None, "ai_kind": "sfx", "ai_prompt": "<" * 501}], ids=["message", "prompt"])
+def test_a_pending_text_that_cannot_be_shown_whole_has_no_approve_button(route, long):
+    text, actions, _ = ROUTES[route](donation(donor_name="Asha", **long), media_store())
+    assert "<" * 500 + "..." in as_read(route, text) and "<" * 501 not in as_read(route, text)
+    assert TOO_LONG in text and "Approve" in text
+    assert actions == ({"🙈 Hide Msg", *OTHERS} if long["message"] else OTHERS)
+
+
+@pytest.mark.parametrize("filler", ["<", "\U0001f600"], ids=["escaped", "emoji"])
+@pytest.mark.parametrize("size", [500, 501])
+def test_the_longest_message_stays_within_both_services_limits(filler, size):
+    d = donation(donor_name="<" * 100, message=filler * size, ai_kind="music", ai_prompt=filler * size,
+                 voice_message_url="https://evil.example/x.webm", media_url=MEDIA_URL, hypersound_url=LIBRARY_URL)
+
+    def units(text):  # UTF-16, the larger way to count
+        return len(text.encode("utf-16-le")) // 2
+    buttons = fmt.links(d, BASE, FRONT, media_store())
+    assert units(html.unescape(re.sub(r"</?[bi]>", "", fmt.telegram_text(d, buttons)))) <= 4096
+    embed = fmt.discord_payload(d, {}, buttons, [])["embeds"][0]
+    assert all(0 < units(f["value"]) <= 1024 and units(f["name"]) <= 256 for f in embed["fields"])
+    assert units(embed["title"] + embed["footer"]["text"] + "".join(f["name"] + f["value"] for f in embed["fields"])) <= 6000
 
 
 @pytest.mark.parametrize("url", [LIBRARY_URL, f"{BASE}/hypersounds/air horn.mp3", OWN_SOUND_URL])
