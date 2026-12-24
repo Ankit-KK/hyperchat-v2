@@ -2884,7 +2884,7 @@ HEAD_DELTAS = {
               "ledger_fx_shares_pending_gated": "de0ad97622fb9ae39d739bdbd27a4aab",
               "ledger_settlement_confirmed": "558d3f5a55f6969b3ead5dc7be49ee7e",
               "ledger_settlement_receipt_verified": "ad050583cbed71a40ce7b7aab54337d0",
-              "ledger_fx_settlement_usable": "bd5f1d723f6ff67cf8dcb98c7b52bac6",
+              "ledger_fx_settlement_usable": "7ede29b94f5931f3f61c269af209bfe9",
               "ledger_fx_line_usable": "0385e6a24170ee53d4ffe95a873f2050",
               "ledger_fx_rate_state": "b186784c714dfa14943bdcd6511e7f09",
               "ledger_post_donation": "46e58a110844d70cda54e1fd2bdb282a",  # from here on: replaced bodies
