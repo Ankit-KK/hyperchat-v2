@@ -172,10 +172,12 @@ finally:
         left, problems = getattr(exc, "left", None), getattr(exc, "problems", []) or [f"{type(exc).__name__}: {exc}"]
         print(f"cleanup failed: {exc}")
     print("cleanup left:", left)
-    check("cleanup: this run's synthetic account, sessions and counters are gone",
-          left is not None and not problems and all(v == 0 for v in left.values()))
+    kept = isinstance(left, smoke_policy.Kept)  # not a disposable database: the account stays, switched off
+    check("cleanup: this run's synthetic account is " + ("switched off, its sessions and counters are gone" if kept
+                                                        else "gone, with its sessions and counters"),
+          left is not None and not problems and smoke_policy.cleanup_state(left) in ("clean", "kept"))
     state = smoke_policy.journal_finish(JOURNAL, left, problems)
-    print(f"run journal {JOURNAL}: {state}" + ("" if state == "clean" else "; run again with --recover"))
+    print(f"run journal {JOURNAL}: {state}" + ("" if state in ("clean", "kept") else "; run again with --recover"))
 
 journal = subprocess.run(["journalctl", "-u", "hyperchat-api", "--since", "-15min", "-o", "cat"],
                          capture_output=True, text=True).stdout

@@ -12,6 +12,7 @@ from app.admin.applications import ApplicationRepository
 from app.cli import connection_factory
 from app.core.config import Settings
 from tests.integration import (
+    acting_admin,
     fixture_db,
     DOMAIN,
     ORIGIN,
@@ -228,7 +229,7 @@ def test_concurrent_approvals_create_exactly_one_creator(env):
 
     async def scenario():
         apps = ApplicationRepository(connection_factory(Settings()))
-        admin = make_user("apps-race-boss" + DOMAIN, role="admin")
+        admin = acting_admin().user.id
         with fixture_db() as conn:
             sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
                                "('R', %s, '+91 90000 00009') RETURNING id::text", ("apps-race" + DOMAIN,)).fetchone()[0]
@@ -248,7 +249,7 @@ def test_concurrent_approvals_create_exactly_one_creator(env):
 def test_concurrent_approve_and_reject_serialize(env):
     async def scenario():
         apps = ApplicationRepository(connection_factory(Settings()))
-        admin = make_user("apps-ar-boss" + DOMAIN, role="admin")
+        admin = acting_admin().user.id
         with fixture_db() as conn:
             sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
                                "('R', %s, '+91 90000 00008') RETURNING id::text", ("apps-ar" + DOMAIN,)).fetchone()[0]
@@ -395,7 +396,7 @@ def test_existing_applications_are_legacy_unreviewed_by_status_filter(app):
 
 
 def test_database_constraints_keep_states_consistent(env):
-    with db() as conn:
+    with fixture_db() as conn:  # the owner too: an API role is refused before the constraint (0027, 9025)
         sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('C', %s, "
                            "'+91 90000 00006') RETURNING id::text", ("apps-cons" + DOMAIN,)).fetchone()[0]
         for sql in ("UPDATE public.user_signups SET review_status = 'approved' WHERE id = %s",

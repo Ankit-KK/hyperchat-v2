@@ -339,7 +339,8 @@ end to end with real `active` enforcement and deliberately un-normalized input.
 **Still possible for a compromised API process** (unchanged by S3): waiting for a genuine ceremony and then
 performing exactly what it approved (the administrator saw and signed that action); everything in "What each
 compromised identity can and cannot do" above; ordinary-user account takeover (stage 3); and, as before,
-`kyc_change_creator_status`'s `p_actor` is recorded as given (the grant, not `p_actor`, is the authority).
+`kyc_change_creator_status`'s `p_actor` is recorded as given (the grant, not `p_actor`, is the authority). Since migration
+0135 (`9025` until its turn) it must be an administrator who is signed in.
 
 ### Limits
 - A compromised API **process** (not just a database role) sees invitation tokens when it issues them and could
@@ -378,7 +379,10 @@ A grant proves who approved; a record names who did it. `stepup_actor_guard` tie
 a grant, a guarded column (`reviewed_by`, `invited_by`, `actor_user_id`, ...) takes only the grant's administrator,
 whoever writes it. `stepup_actor_records` (append-only, readable by `hyperchat_readonly`) keeps one row per recorded
 name: `grant_id` set = proven by a passkey, NULL = not proven (no passkey needed, or step-up in draft), no row =
-recorded before the migration. Every column and function, with the reason for each one without a guard, is listed in
+recorded before the migration. Migration 0135 (`9025` until its turn) adds three rules. The order no longer matters: a
+grant is refused when another name was recorded before it in the same transaction. Two administrators' grants never go
+into one transaction. And `grant_id` is set only on a row that the grant's own action writes about its own target
+(details: `docs/admin-audit-log.md`). Every column and function, with the reason for each one without a guard, is listed in
 `backend/tests/stepup/test_actor_guard_db.py`; a new one fails there until it is classified.
 
 ## Post-S3 closure: admin assurance everywhere, admin session limits, audited rollback (migration 0028)

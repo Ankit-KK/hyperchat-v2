@@ -24,13 +24,14 @@ FILES = {p.name for p in (MIGRATIONS / "versions").glob("*.py")} | {"runtime_rol
 # upgrade() to collect the old SQL, which it re-renders or restores. The number is the most copies one command (the whole
 # chain up, or down) takes today: more of them, or a copy of another file, fails until it is added here on purpose.
 PRIVATE_COPIES = {
-    "0022": 4,  # 0040 and 0041: the KYC core functions they re-render, and restore on the way down
-    "0023": 2,  # 0045: the enforcement functions it changes
-    "0027": 4,  # 0037, 0038 and 0042: the step-up guard's text
+    "0022": 5,  # 0040 (once more through 0045 for 9025) and 0041: the KYC core functions they re-render, and restore
+    "0023": 4,  # 0045 (once more through 9025) and 9025: the enforcement functions they change
+    "0027": 6,  # 0037 and 0038 (each once more through 9025) and 0042: the step-up guard's text
     "0029": 1,  # 0071: the payment integrity functions it extends to Stripe
     "0032": 1,  # 0034's downgrade: the reversal functions as they were
     "0034": 4,  # 0035, and 0071 and 0085 through 0035: the accounting functions
-    "0040": 2,  # 0045: the provider-account functions it changes
+    "0038": 1,  # 9025: the invitation without a passkey, whose administrator must be signed in
+    "0040": 3,  # 0045 (once more through 9025): the provider-account functions it changes
     "0042": 1,  # 0091: the activation block it extends
     "0050": 3,  # 0052: the exchange-rate writer with its finite-rate check
     "0051": 1,  # 0052's downgrade: the unconfirmed-signup guard as it was

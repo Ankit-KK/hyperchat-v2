@@ -2823,6 +2823,18 @@ HEAD_DELTAS = {
                              "obs_link_restore_checks which database's links were verified, and a trigger on "
                              "streamers ends every link on an owner change. No PAY-15 payment "
                              "object, role or grant on one changes"),
+    "9025": _delta(
+        "audit records only as the API's own transaction made them: narrower writes for "
+        "hyperchat_app, hyperchat_auth and hyperchat_worker on application_events, creator_status_events, "
+        "streamer_name_changes, streamers (DELETE) and users (id), their guards, stepup_actor_records.xact, and four "
+        "administrator columns without a foreign key. admin_session_hold, which no runtime role may run, is pinned: "
+        "every check of a signed-in administrator before a write goes through it. No PAY-15 payment object, role or "
+        "grant on one changes.",
+        functions={"admin_session_hold": _fn("p_actor uuid", "boolean", "plpgsql", _SPT_ONLY)},
+        pins={"admin_session_hold": "178a5c01b764ac49aa8ae9677286c0ed"},  # md5(prosrc) of the rendered body
+        definers=frozenset({"admin_session_hold"}),
+        fn_acls={"admin_session_hold": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

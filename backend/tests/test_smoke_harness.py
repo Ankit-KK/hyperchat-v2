@@ -362,7 +362,7 @@ def test_a_failing_cleanup_statement_does_not_skip_the_rest_and_is_reported(stri
             started = _now(owner)
             _seed(owner, app)
             with pytest.raises(RuntimeError) as exc:
-                sp.cleanup(FailingConn(app, "DELETE FROM public.streamers"), owner, DOMAIN, started, tag=TAG)
+                sp.cleanup(app, FailingConn(owner, "DELETE FROM public.streamers"), DOMAIN, started, tag=TAG)
             message = str(exc.value)
             assert "DELETE FROM public.streamers" in message and "'creators': 0" not in message  # reported, with leftovers
             with db() as check:
@@ -824,7 +824,7 @@ def test_a_partial_cleanup_failure_keeps_every_other_counter(strict_scratch_db, 
         emails, synthetic, unrelated = _seed_rate_limits(owner, app)
         try:
             with pytest.raises(RuntimeError) as exc:
-                sp.cleanup(FailingConn(app, fail_on), owner, DOMAIN, started, tag=TAG)
+                sp.cleanup(FailingConn(app, fail_on), FailingConn(owner, fail_on), DOMAIN, started, tag=TAG)
             assert fail_on in str(exc.value)
             assert _present(app, unrelated) == set(unrelated)
             if fail_on.endswith("rate_limits"):  # reported as left over, never deleted more broadly elsewhere
@@ -2023,6 +2023,46 @@ class CrashAfter(FailingConn):
 
 @requires_db
 @posix
+@pytest.mark.parametrize("why", ["another name", "no mark"])
+def test_a_database_that_is_not_disposable_keeps_every_row_and_nobody_can_sign_in(run_db, tmp_path, monkeypatch, why):
+    """DEV holds real records: the owner's role deletes nothing there, whatever its name says. The run's rows stay and
+    are reported, its accounts are off, and the journal does not block the next run."""
+    import json
+    owner, app = run_db
+    if why == "another name":
+        monkeypatch.setattr(sp, "DISPOSABLE_DATABASES", frozenset({"hyperchat_other"}))
+    else:
+        monkeypatch.setattr(sp, "DISPOSABLE_MARK", "another mark")
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+    owner.execute("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, "
+                  "absolute_expires_at) VALUES (%s, 'smk-kept', 'x', now() + interval '1 day', now() + interval '1 day')",
+                  (ids["admin"],))
+    before = _counts(owner)
+    d = sp.journal_dir(str(tmp_path / "journal"))
+    path = sp.journal_start(d, "smoke_dev_backend", TAG, started, "api", target()[0])
+    left = sp.cleanup(app, owner, DOMAIN, started, tag=TAG, journal=path)
+    assert isinstance(left, sp.Kept) and left["creators"] == 1 and left["users"] == 2, left
+    assert set(left.open.values()) == {0}, left.open
+    after = _counts(owner)
+    assert after[:4] + after[5:] == before[:4] + before[5:]  # all but this run's own counters
+    assert owner.execute("SELECT count(*) FROM public.users u LEFT JOIN public.sessions s ON s.user_id = u.id AND "
+                         "s.revoked_at IS NULL WHERE u.id = ANY(%s::uuid[]) AND (u.is_active OR s.id IS NOT NULL)",
+                         ([ids["owner_a"], ids["admin"]],)).fetchone()[0] == 0
+    assert owner.execute("SELECT is_active FROM public.users WHERE email = 'keep-admin@realkeep.invalid'"
+                         ).fetchone() in (None, (True,))
+    assert sp.journal_finish(path, left) == "kept" and json.loads(path.read_text())["state"] == "kept"
+    assert sp.start_refusal(d, "smoke_dev_backend") is None
+    left.open["active users"] = 1
+    assert sp.journal_finish(path, left) == "dirty"  # access left open is never "kept"
+
+
+def test_only_the_ci_database_is_disposable():
+    assert sp.DISPOSABLE_DATABASES == {"hyperchat_ci"}  # never DEV (owner, 2026-12-22)
+
+
+@requires_db
+@posix
 def test_a_cleanup_killed_midway_is_finished_by_recover_from_the_journaled_identities(run_db, tmp_path):
     import json
     owner, app = run_db
@@ -2032,7 +2072,7 @@ def test_a_cleanup_killed_midway_is_finished_by_recover_from_the_journaled_ident
     name, _ = target()
     path = sp.journal_start(d, "smoke_dev_backend", TAG, started, "api", name)
     with pytest.raises(KeyboardInterrupt):
-        sp.cleanup(CrashAfter(app, "DELETE FROM public.streamers"), owner, DOMAIN, started, tag=TAG, journal=path)
+        sp.cleanup(app, CrashAfter(owner, "DELETE FROM public.streamers"), DOMAIN, started, tag=TAG, journal=path)
     record = json.loads(path.read_text())
     assert record["state"] == "running"  # killed: the run never finished
     journaled = record["identities"]  # written (and fsynced) before the first delete

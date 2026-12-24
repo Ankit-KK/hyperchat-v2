@@ -1,0 +1,322 @@
+"""admin_session_hold (migration 9025): a write that names an administrator holds that administrator's account and session
+until its transaction ends, and decides on what is committed now, by the real clock. Two real connections, the API's own
+login roles, both orders. What one name alone is refused for: test_audit_record_rights_db.py."""
+
+import hashlib
+import threading
+import time
+from collections.abc import Callable
+from contextlib import contextmanager
+from typing import NamedTuple
+
+import psycopg
+import pytest
+
+from app.payments import verify
+from tests.integration import acting_admin, db, fixture_db, make_streamer, requires_db
+from tests.stepup.test_actor_guard_db import REFUSED
+from tests.stepup.test_audit_record_rights_db import RENAME, RENAMED, REOPEN, RUNTIME, event, refused
+from tests.stepup.test_sec_a_f_db import rejected_application
+from tests.stepup.test_stepup_db import CONSUME, verifier  # noqa: F401
+from tests.stepup.test_stepup_enforcement_db import approved, grant_row, key_hash, mode, signup  # noqa: F401
+
+pytestmark = requires_db
+STRICTER = (psycopg.IsolationLevel.REPEATABLE_READ, psycopg.IsolationLevel.SERIALIZABLE)
+# how an administrator stops being one who is signed in; each waits for a write that holds them
+ENDINGS = {
+    "session ended": "UPDATE public.sessions SET revoked_at = now() WHERE user_id = %s",
+    "switched off": "UPDATE public.users SET is_active = false WHERE id = %s",
+    "role removed": "UPDATE public.users SET role = 'user' WHERE id = %s",
+}
+
+
+class Write(NamedTuple):
+    """One write of an API role that names an administrator. `run` raises REFUSED for a refusal, also where the function
+    answers with a code; `rows` is everything it may write."""
+    role: str
+    run: Callable[[psycopg.Connection, str], None]
+    rows: Callable[[], tuple]
+    lock: tuple | None = None  # the row the function waits for between its first check and its write
+
+
+def _answer(got: str) -> None:
+    if got != "ok":
+        assert got == "not_authorized"
+        raise REFUSED(got)
+
+
+def _rows(sql: str, args: tuple) -> Callable[[], tuple]:
+    def rows() -> tuple:
+        with fixture_db() as conn:
+            return conn.execute(sql, args).fetchone()
+    return rows
+
+
+def _application(name: str, role: str, statement: Callable[[str, str], tuple], new=signup) -> Write:
+    app = new(name)
+    return Write(role, lambda conn, who: conn.execute(*statement(app, who)), _rows(
+        "SELECT review_status, reviewed_by, reviewed_at, (SELECT count(*) FROM public.application_events e WHERE "
+        "e.signup_id = a.id) FROM public.user_signups a WHERE a.id = %s", (app,)))
+
+
+def _rename(name: str) -> Write:
+    sid = make_streamer("authtest-" + name)
+
+    def run(conn, who):
+        conn.execute(RENAME, ("Held", sid))
+        conn.execute(RENAMED, (sid, "Auth Test", "Held", who, "admin"))
+    return Write("hyperchat_app", run, _rows("SELECT streamer_name, (SELECT count(*) FROM public.streamer_name_changes n "
+                                             "WHERE n.streamer_id = s.id) FROM public.streamers s WHERE s.id = %s", (sid,)))
+
+
+def _creator(name: str, role: str, sql: str, answers: bool, waits: bool) -> Write:
+    sid = make_streamer("authtest-" + name)
+
+    def run(conn, who):
+        got = conn.execute(sql, (sid, who)).fetchone()[0]
+        if answers:
+            _answer(got)
+    return Write(role, run, _rows(
+        "SELECT status, (SELECT count(*) FROM public.creator_status_events e WHERE e.streamer_id = s.id), (SELECT count(*) "
+        "FROM public.kyc_restrictions r WHERE r.streamer_id = s.id), (SELECT count(*) FROM public.kyc_enforcement_events k "
+        "WHERE k.streamer_id = s.id) FROM public.streamers s WHERE s.id = %s", (sid,)),
+        ("SELECT 1 FROM public.streamers WHERE id = %s FOR UPDATE", (sid,)) if waits else None)
+
+
+def _invite(name: str) -> Write:
+    app, sid = signup(name), make_streamer("authtest-" + name)
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s", (sid, app))
+    return Write("hyperchat_lifecycle", lambda conn, who: _answer(conn.execute(
+        "SELECT o_result FROM public.onboarding_issue_invite(%s, %s, 7, %s, false)", (app, key_hash(), who)).fetchone()[0]),
+        _rows("SELECT invite_id, (SELECT count(*) FROM public.user_invites i WHERE i.signup_id = a.id), (SELECT count(*) "
+              "FROM public.application_events e WHERE e.signup_id = a.id) FROM public.user_signups a WHERE a.id = %s", (app,)),
+        ("SELECT 1 FROM public.user_signups WHERE id = %s FOR UPDATE", (app,)))
+
+
+WRITES: dict[str, Callable[[str], Write]] = {
+    "event": lambda n: _application(n, "hyperchat_app", lambda app, who: event(app, "note", who, "held")),
+    "event, sign-in role": lambda n: _application(n, "hyperchat_auth", lambda app, who: event(app, "note", who, "held")),
+    "decision": lambda n: _application(n, "hyperchat_app", lambda app, who: (REOPEN, (who, app)), rejected_application),
+    "rename": _rename,
+    "restrict": lambda n: _creator(n, "hyperchat_app", "SELECT public.kyc_restrict_creator(%s, 'admin_hold', 'x', %s)",
+                                   answers=False, waits=True),
+    "end grace": lambda n: _creator(n, "hyperchat_auth", "SELECT public.kyc_revoke_grace(%s, 'x', %s)",
+                                    answers=False, waits=False),
+    "suspend": lambda n: _creator(n, "hyperchat_lifecycle", "SELECT public.kyc_change_creator_status(%s, 'suspend', "
+                                  "'active', %s, 'x', NULL)", answers=True, waits=True),
+    "invite": _invite,
+}
+WAITING = ("restrict", "suspend", "invite")
+
+
+@pytest.fixture(params=WRITES)
+def write(request, env) -> Write:
+    return WRITES[request.param]("hold-write")
+
+
+class Later:
+    """`work(conn)` on a connection of its own, in a thread; `blocked()` returns once it waits for a lock."""
+
+    def __init__(self, conn: psycopg.Connection, work: Callable) -> None:
+        self.pid, self.error = conn.info.backend_pid, None
+
+        def run():
+            try:
+                work(conn)
+            except psycopg.Error as exc:
+                self.error = exc
+        self.thread = threading.Thread(target=run, daemon=True)
+        self.thread.start()
+
+    def blocked(self) -> None:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            with fixture_db() as conn:
+                if conn.execute("SELECT cardinality(pg_blocking_pids(%s)) > 0", (self.pid,)).fetchone()[0]:
+                    return
+            time.sleep(0.02)
+        raise AssertionError(f"it did not wait for the first transaction ({self.error!r})")
+
+    def done(self) -> psycopg.Error | None:
+        self.thread.join(20)
+        assert not self.thread.is_alive()
+        return self.error
+
+
+@contextmanager
+def undone(role: str):
+    """A transaction that never commits: a kept enforcement event stops every later test's donations (KYC witness)."""
+    with db(role) as conn, conn.transaction(force_rollback=True):
+        yield conn
+
+
+def expire(column: str, who: str) -> None:
+    with fixture_db() as conn:
+        assert conn.execute(f"UPDATE public.sessions SET {column} = clock_timestamp() WHERE user_id = %s", (who,)).rowcount
+
+
+# ── one transaction ─────────────────────────────────────────────────────────────
+
+def test_a_signed_in_administrator_may_write(write):
+    before = write.rows()
+    with undone(write.role) as conn:
+        write.run(conn, acting_admin().user.id)
+    assert write.rows() == before
+
+
+@pytest.mark.parametrize("column", ["idle_expires_at", "absolute_expires_at"])
+def test_a_transaction_opened_before_the_expiry_gets_no_longer(write, column):
+    who, before = acting_admin().user.id, write.rows()
+    with undone(write.role) as conn:
+        opened = conn.execute("SELECT now()").fetchone()[0]
+        expire(column, who)
+        with fixture_db() as other:  # still in the future for this transaction's now()
+            assert other.execute(f"SELECT {column} > %s FROM public.sessions WHERE user_id = %s", (opened, who)).fetchone()[0]
+        with pytest.raises(REFUSED), conn.transaction():
+            write.run(conn, who)
+    assert write.rows() == before
+
+
+@pytest.mark.parametrize("ending", ENDINGS)
+def test_a_change_during_the_open_transaction_counts(write, ending):
+    who, before = acting_admin().user.id, write.rows()
+    with undone(write.role) as conn:
+        conn.execute("SELECT now()")
+        with fixture_db() as other:
+            other.execute(ENDINGS[ending], (who,))
+        with pytest.raises(REFUSED), conn.transaction():
+            write.run(conn, who)
+    assert write.rows() == before
+
+
+def test_a_session_ended_by_the_same_transaction_is_no_session(env):
+    app, who = signup("hold-own"), acting_admin().user.id
+    refused([(ENDINGS["session ended"], (who,)), event(app, "note", who)], "who is signed in")
+
+
+@pytest.mark.parametrize("level", STRICTER)
+def test_a_stricter_isolation_level_is_refused(write, level):
+    who, before = acting_admin().user.id, write.rows()
+    with db(write.role) as conn:
+        conn.isolation_level = level
+        with pytest.raises(psycopg.errors.InvalidTransactionState, match="READ COMMITTED"), conn.transaction():
+            write.run(conn, who)
+    assert write.rows() == before
+
+
+# ── both orders with a revocation ───────────────────────────────────────────────
+
+@pytest.mark.parametrize("ending", ENDINGS)
+@pytest.mark.parametrize("kept", [True, False], ids=["committed", "rolled back"])
+def test_a_revocation_that_came_first_decides(write, ending, kept):
+    """The write waits for it: refused when it commits, carried out when it is taken back."""
+    who, before = acting_admin().user.id, write.rows()
+    with fixture_db() as first, db(write.role) as conn:
+        first.execute("BEGIN")
+        first.execute(ENDINGS[ending], (who,))
+
+        def late(c):
+            with c.transaction(force_rollback=True):
+                write.run(c, who)
+        second = Later(conn, late)
+        second.blocked()
+        first.execute("COMMIT" if kept else "ROLLBACK")
+        error = second.done()
+    assert isinstance(error, REFUSED) if kept else error is None, error
+    assert write.rows() == before
+
+
+@pytest.mark.parametrize("ending", ENDINGS)
+def test_a_revocation_that_comes_second_waits_for_the_write(write, ending):
+    who = acting_admin().user.id
+    with fixture_db() as conn:
+        with undone(write.role) as first:
+            write.run(first, who)
+            second = Later(conn, lambda c: c.execute(ENDINGS[ending], (who,)))
+            second.blocked()
+        assert second.done() is None
+        assert conn.execute("SELECT NOT EXISTS (SELECT 1 FROM public.sessions s JOIN public.users u ON u.id = s.user_id "
+                            "WHERE u.id = %s AND u.is_active AND u.role = 'admin' AND s.revoked_at IS NULL)",
+                            (who,)).fetchone()[0]
+
+
+def test_a_committed_write_keeps_its_name_when_the_revocation_waited(env):
+    app, who = signup("hold-kept"), acting_admin().user.id
+    with fixture_db() as conn:
+        with db() as first, first.transaction():
+            first.execute(*event(app, "note", who, "held"))
+            second = Later(conn, lambda c: c.execute(ENDINGS["session ended"], (who,)))
+            second.blocked()
+        assert second.done() is None
+        assert conn.execute("SELECT count(*) FROM public.application_events WHERE signup_id = %s AND actor_user_id = %s",
+                            (app, who)).fetchone()[0] == 1
+    refused([event(app, "note", who)], "who is signed in")
+
+
+@pytest.mark.parametrize("change", [*ENDINGS, "idle_expires_at", "absolute_expires_at"])
+@pytest.mark.parametrize("name", WAITING)
+def test_the_check_is_repeated_after_a_wait_for_the_functions_own_lock(env, name, change):
+    write, who = WRITES[name]("hold-wait"), acting_admin().user.id
+    before = write.rows()
+    with fixture_db() as first, db(write.role) as conn:
+        first.execute("BEGIN")
+        first.execute(*write.lock)
+
+        def late(c):
+            with c.transaction():
+                write.run(c, who)
+        second = Later(conn, late)
+        second.blocked()  # its first check has passed
+        if change in ENDINGS:
+            with fixture_db() as other:
+                other.execute(ENDINGS[change], (who,))
+        else:
+            expire(change, who)
+        first.execute("COMMIT")
+        assert isinstance(second.done(), REFUSED)
+    assert write.rows() == before
+
+
+# ── with a passkey ──────────────────────────────────────────────────────────────
+
+def test_with_a_passkey_another_live_session_is_no_substitute(mode):  # noqa: F811
+    app = rejected_application("hold-pk")
+    g, spend = approved(mode, "hold-pk-a", "application.reopen", f"application:{app}", {})
+    who, session = spend[1:3]
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, absolute_expires_at)"
+                     " VALUES (%s, %s, %s, now() + interval '2 hours', now() + interval '2 hours')",
+                     (who, key_hash(), key_hash()))
+        conn.execute("SET lock_timeout = '1s'")
+        with db() as api, api.transaction(force_rollback=True):
+            assert api.execute(CONSUME, spend).fetchone()[0] == "ok"
+            try:
+                conn.execute("UPDATE public.sessions SET revoked_at = now() WHERE id = %s", (session,))
+            except psycopg.errors.LockNotAvailable:
+                return  # the spending itself holds the session (0139): it cannot be ended in between at all
+            with pytest.raises(REFUSED, match="who is signed in"), api.transaction():
+                api.execute(REOPEN, (who, app))
+    assert grant_row(g["grant_id"]) == (False, None)
+
+
+# ── nobody goes around it ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("role", RUNTIME)
+def test_no_runtime_role_runs_it_itself(role):
+    with db(role) as conn, pytest.raises(REFUSED, match="permission denied"):
+        conn.execute("SELECT public.admin_session_hold(%s)", (acting_admin().user.id,))
+
+
+def test_the_verifiers_fingerprint_is_the_installed_text_and_a_weaker_one_differs():
+    """tests/payments/test_verify_head_deltas_units.py shows that the verifier reports a different fingerprint."""
+    pin = verify.head_expectations(verify.EXPECTED_HEADS[-1]).pins["admin_session_hold"]
+    body = "SELECT prosrc FROM pg_proc WHERE oid = 'public.admin_session_hold(uuid)'::regprocedure"
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        text = conn.execute(body).fetchone()[0]
+        assert hashlib.md5(text.encode()).hexdigest() == pin
+        for old, new in ((" FOR SHARE", ""), ("clock_timestamp()", "now()"), ("spent.user_id <> p_actor", "false")):
+            assert old in text
+            conn.execute("CREATE OR REPLACE FUNCTION public.admin_session_hold(p_actor uuid) RETURNS boolean LANGUAGE "
+                         f"plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $${text.replace(old, new)}$$")
+            assert hashlib.md5(conn.execute(body).fetchone()[0].encode()).hexdigest() != pin, old
