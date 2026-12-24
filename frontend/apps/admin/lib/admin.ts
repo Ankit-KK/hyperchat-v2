@@ -1284,7 +1284,8 @@ export type LedgerKind =
   | "component_reversal"
   | "fx_settlement_adjustment"
   | "fx_final_share"
-  | "fx_refund_difference";
+  | "fx_refund_difference"
+  | "held_move";
 export type LedgerTotal = {
   entry_kind: string;
   component: string;

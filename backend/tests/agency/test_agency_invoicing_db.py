@@ -20,6 +20,7 @@ from tests.agency.test_agency_portal_db import AGENCY, owner, portal  # noqa: F4
 from tests.agency.test_agency_commission_rates_db import _mobile, admin
 from app.storage.memory import InMemoryObjectStore
 from tests.integration import DOMAIN, db, fixture_db, make_user, requires_db
+from tests.payments.test_accounting_db import _creator, _paid
 
 pytestmark = requires_db
 INV = "/api/v1/agency/invoices"
@@ -39,7 +40,7 @@ def partner(app, local: str) -> tuple:
 def eligible(agency_id: str, aff: str, minor: int, state: str = "accrued", currency: str = "INR") -> str:
     """TEST-ONLY: an accrual (posted as the owner, not through the poster) marked invoice-eligible, as the future
     funds-control reconciler would. Returns its donation id."""
-    did = str(uuid.uuid4())
+    did, _ = _paid(_creator())  # an approved donation: 0123 blocks the commission of any other
     with fixture_db() as conn:
         conn.execute("INSERT INTO public.agency_commission_accruals (donation_id, affiliation_id, agency_id, streamer_id, "
                      "currency, rate_bp, fee_bp, applied_bp, amount_minor, amount_inr_paise, state, hold_reason, "

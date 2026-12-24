@@ -60,7 +60,12 @@ FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_
              "public.ledger_settlement_confirmed(bigint)": set(), "public.ledger_fx_settlement_usable(bigint)": set(),
              "public.ledger_settlement_receipt_verified(bigint)": set(),
              "public.ledger_fx_line_usable(bigint)": set(), "public.ledger_fx_rate_state(bigint,bigint)": set(),
-             "public.ledger_fx_shares_pending_gated(integer)": {"hyperchat_ledger_poster"}}
+             "public.ledger_fx_shares_pending_gated(integer)": {"hyperchat_ledger_poster"},
+             # 0123: the held funds
+             "public.ledger_held_sync(uuid)": set(), "public.ledger_set_held_funds(boolean,text,text,text)": set(),
+             "public.ledger_held_pending_gated(integer)": {"hyperchat_ledger_poster"},
+             "public.ledger_payout_exported(uuid,timestamp with time zone)": {"hyperchat_readonly"},
+             "public.ledger_payout_donations(uuid,timestamp with time zone)": {"hyperchat_readonly"}}
 
 
 # ── fixtures ────────────────────────────────────────────────────────────────────
