@@ -185,10 +185,10 @@ describe("alerts overlay", () => {
     expect(screen.queryByText(/ sent /)).toBeNull(); // a truncated payload shows nothing
   });
 
-  const stored = "https://media.example/donation-media/tsukii_1_x.png"; // private: never loaded
+  const stored = "https://media.example/donation-media/tsukii_1_x.png"; // never loaded
   it.each([
     ["the new answer", { has_media: true }],
-    ["an API that still sends the stored address", { media_url: stored }],
+    ["an API from before has_media", { media_url: stored }],
   ])("shows the text at once and adds the donor picture when the API signs it: %s", async (_, says) => {
     const signedPicture =
       "https://acct.r2.cloudflarestorage.com/bucket/donation-media/x.png?X-Amz-Signature=s";

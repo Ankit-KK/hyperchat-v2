@@ -65,7 +65,7 @@ function alertFrom(event: string, data: Record<string, unknown>): Alert | null {
     currency: d.currency,
     message: typeof d.message === "string" ? d.message : null,
     kind: event === "vaani-celebration" ? "celebration" : String(d.kind ?? ""),
-    // SRP-RAW-URLS: has_media replaces the stored address; an API from before that change still sends media_url.
+    // has_media says that there is a picture; an API from before has_media sends media_url instead.
     hasPicture:
       event === "audio-now-playing" &&
       typeof d.id === "string" &&
