@@ -132,6 +132,13 @@ export function AgencyProfile({ agencyId, ctx }: { agencyId: string; ctx: Ctx })
   return <Profile agencyId={agencyId} ctx={ctx} />;
 }
 
+function Logo({ agencyId, ctx }: { agencyId: string; ctx: Ctx }) {
+  const { data, retry } = useList(ctx, () => agencyDetail.logo(agencyId), [agencyId]);
+  if (!data) return retry || <p className="text-muted-foreground">Loading the logo…</p>;
+  // eslint-disable-next-line @next/next/no-img-element -- a data: URL read with the session: nothing to optimise
+  return <img src={data} alt="The agency's logo" className="max-h-40 max-w-full rounded-md border" />;
+}
+
 /** The agency's own statements (0119), read only and shown as text: a website it typed is not made a link. */
 function Profile({ agencyId, ctx }: { agencyId: string; ctx: Ctx }) {
   const { data, retry } = useList(ctx, () => agencyDetail.profile(agencyId), [agencyId]);
@@ -148,16 +155,8 @@ function Profile({ agencyId, ctx }: { agencyId: string; ctx: Ctx }) {
           <p>Website: {p.website ?? "none"}</p>
           <p>Social links: {p.social_links.length ? p.social_links.join(", ") : "none"}</p>
           <p className="whitespace-pre-wrap">{p.description}</p>
-          <p>
-            Logo:{" "}
-            {p.logo && /^https:\/\//i.test(p.logo.url) ? (
-              <a href={p.logo.url} target="_blank" rel="noopener noreferrer" className="underline">
-                open it (new tab; the link works for {Math.round(p.logo.expires_in / 60)} minutes)
-              </a>
-            ) : (
-              "none"
-            )}
-          </p>
+          <p>Logo: {p.logo ? `${p.logo.width} × ${p.logo.height} pixels` : "none"}</p>
+          {p.logo && <Logo agencyId={agencyId} ctx={ctx} />}
           <h5 className="font-semibold">Recent changes</h5>
           {data.changes.length === 0 && <p className="text-muted-foreground">No changes by the agency.</p>}
           <ul className="text-muted-foreground">

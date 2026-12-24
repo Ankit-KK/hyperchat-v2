@@ -24,6 +24,11 @@ Every operation is limited to the key patterns it needs, so a bug can never touc
   metadata (head_creator_asset)     creator image keys: an upload skips a content-addressed object that exists
   delete (delete_creator_asset)     creator image .webp keys only; the caller deletes only objects its own failed
                                     upload created (never a legacy copy, never an object that existed before)
+  write (put_object)                + agency logos agency-assets/<agency uuid>/logo/<sha256>.webp
+  read (get_agency_logo)            the same agency logo keys, size-capped: the API shows the logo itself
+  presign GET (agency_logo_link)    the same agency logo keys, through presign_get, for ten minutes
+  delete (delete_agency_logo)       the same agency logo keys; the caller deletes only replaced objects and those its
+                                    own failed upload created
   list (list_uploads)               the donor upload prefixes voice-messages/ and donation-media/: keys and
                                     LastModified only (D9 abandoned-upload cleanup, CLI only)
   list (list_soundboard)            soundboards/: keys, LastModified and sizes (abandoned-soundboard cleanup, CLI
@@ -219,6 +224,8 @@ class ObjectStore(Protocol):
     async def delete_creator_asset(self, key: str) -> None: ...
 
     async def delete_agency_logo(self, key: str) -> None: ...
+
+    async def get_agency_logo(self, key: str, *, max_bytes: int) -> bytes: ...
 
     async def get_voice(self, key: str, *, max_bytes: int) -> bytes: ...
 
@@ -544,6 +551,11 @@ class R2Store:
     async def delete_agency_logo(self, key: str) -> None:
         check_agency_logo_key(key)
         await self._call(lambda: self._s3().delete_object(Bucket=self._config.bucket, Key=key))
+
+    async def get_agency_logo(self, key: str, *, max_bytes: int) -> bytes:
+        """An agency logo's bytes; StorageError("too_large") above max_bytes (never read past it)."""
+        check_agency_logo_key(key)
+        return await self._read(key, max_bytes)
 
     async def get_voice(self, key: str, *, max_bytes: int) -> bytes:
         """A donor voice message's bytes; StorageError("too_large") above max_bytes (never read past it)."""
