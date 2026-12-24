@@ -81,7 +81,7 @@ ACTIONS = {
     "payout.batch.approve": "action",
     "payout.batch.reject": "action",
     "payout.manifest.export": "action",
-    # migrations 0094 and 9018: the recorded owner imports a gateway settlement report, or records or withdraws a bank
+    # migrations 0094 and 0124: the recorded owner imports a gateway settlement report, or records or withdraws a bank
     # receipt, as shadow evidence (no money moves). A transfer's record is refused by the database until gate P-14
     "ledger.settlement.import": "action",
     "ledger.settlement.receipt": "action",

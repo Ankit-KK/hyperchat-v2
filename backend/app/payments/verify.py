@@ -1454,7 +1454,7 @@ _BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledg
                  "ledger_payout_batch_events", "ledger_payout_manifests")  # 0090
 _EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")  # 0097
 _RESERVE_TABLES = ("ledger_platform_reserve_limits", "ledger_platform_reserve_movements")  # 0101
-_OWNER_RECORD_TABLES = ("ledger_settlement_transfers", "ledger_settlement_transfer_payouts",  # 9018
+_OWNER_RECORD_TABLES = ("ledger_settlement_transfers", "ledger_settlement_transfer_payouts",  # 0124
                         "ledger_settlement_transfer_retentions", "ledger_settlement_retention_classes",
                         "ledger_settlement_documents", "ledger_settlement_transfer_deductions")
 _PAYOUT_EXPORT_PINS = {  # md5(prosrc), read on PG17 (CI is PG17 only); the replaced 0090 functions (every payout action
@@ -3027,7 +3027,7 @@ HEAD_DELTAS = {
         runtime_rights={"ledger_held_moves": frozenset(), "ledger_payout_instruction_donations": frozenset(),
                         "ledger_held_funds_switch": frozenset()},
     ),
-    "9018": _delta(  # placeholder for 0124
+    "0124": _delta(
         "settlement evidence is the recorded owner's, with a passkey (item 8.5, Q-11, owner 2026-12-16): shadow "
         "evidence only, no ledger entry, payout figure or payment object changes. ledger_settlement_receipt_record is "
         "now a hyperchat_app definer with a documents argument; it and the file import take the recorded owner's "

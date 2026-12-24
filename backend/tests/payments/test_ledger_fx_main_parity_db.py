@@ -34,7 +34,7 @@ VOLATILE = {"id", "as_of", "recorded_at", "posted_at", "computed_at", "txid", "i
 
 def _before_0122(conn) -> None:
     """This transaction only: undo every migration from the newest down to 0122, with their own downgrades."""
-    # 9018's downgrade refuses while a receipt has the owner's passkey: here they become entries of before it
+    # 0124's downgrade refuses while a receipt has the owner's passkey: here they become entries of before it
     checks = conn.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conname IN "
                           "('ledger_settlement_receipts_actor_check', 'ledger_settlement_receipts_owner_check')").fetchall()
     receipts = "ALTER TABLE public.ledger_settlement_receipts "

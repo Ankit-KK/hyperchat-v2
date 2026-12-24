@@ -1,6 +1,6 @@
 """Ledger item 5 (migration 0094) over HTTP: the real API, cookies, CSRF and Origin, the real step-up verifier with a
 software passkey, and PostgreSQL. The report is the raw request body; the SHA-256 is computed by the server; a dry run
-writes nothing and needs no grant; an import and a bank receipt need the recorded owner's grant even in draft (9018) and
+writes nothing and needs no grant; an import and a bank receipt need the recorded owner's grant even in draft (0124) and
 an already-stored file spends none; the admins read receipts and reconciliations."""
 
 import hashlib
@@ -21,8 +21,8 @@ from tests.payments.test_ledger_settlement_db import (  # noqa: F401 (_clean: th
     _count,
     _document,
     _inr_donation,
+    record_owner,
 )
-from tests.payments.test_ledger_payout_db import record_owner
 from tests.stepup.test_mfa_api import admin_browser, api, ceremony, consumed, enroll  # noqa: F401 (api: the fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]

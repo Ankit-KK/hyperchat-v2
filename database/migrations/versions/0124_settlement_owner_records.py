@@ -1,7 +1,7 @@
 """Settlement evidence is the recorded owner's, with a passkey (item 8.5, Q-11, owner 2026-12-16). Draft: deployment
 needs its own go, and real use waits for the private evidence storage.
 
-Revision ID: 9018 (placeholder for 0124)
+Revision ID: 0124
 Revises: 0123
 
 SHADOW EVIDENCE ONLY, as 0094: nothing here moves money, posts to the ledger or changes a payout figure.
@@ -42,7 +42,7 @@ import re
 
 from alembic import op
 
-revision = "9018"
+revision = "0124"
 down_revision = "0123"
 branch_labels = None
 depends_on = None

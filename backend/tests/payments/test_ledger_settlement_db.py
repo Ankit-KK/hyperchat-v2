@@ -1,8 +1,8 @@
-"""Ledger item 5 (migrations 0094 and 9018) on PostgreSQL: settlement records as SHADOW EVIDENCE. A file is accepted whole or not at
+"""Ledger item 5 (migrations 0094 and 0124) on PostgreSQL: settlement records as SHADOW EVIDENCE. A file is accepted whole or not at
 all, with a step-up grant even in draft; lines are matched to the ledger and to 0083's FX rows only once the provider says
 they are settled; matches are append-only and the newest governs; the BANK RECEIPT is a separate record reconciled against
 the provider's net; a dry run writes nothing; nothing in the ledger, the payout rules or the figures changes, and no payout
-function reads these tables. Since 9018 (Q-11) only the recorded owner account, with its own passkey, records any of it.
+function reads these tables. Since 0124 (Q-11) only the recorded owner account, with its own passkey, records any of it.
 
 Every batch, line, receipt and match here is a TEST-ONLY fixture (provider ids pay_TESTledg... / pi_TEST...), removed after
 each test; the donations are owner fixtures posted by the real ledger posters."""
@@ -20,10 +20,11 @@ from psycopg.types.json import Jsonb
 
 from app.routers.ledger_settlements import ReceiptDocument, documents_sha256
 from tests.integration import acting_admin, db, fixture_db, requires_db
+from tests.payments.safeguard_standin import PAYOUT, safeguards_present
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import LEDGER, ROLES, _check, _paid_in, _post, as_role
-from tests.payments.test_ledger_payout_db import forget_owners, record_owner
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
+from tests.payments.test_payout_batches_db import forget_approvers, record_approver
 from tests.stepup.test_stepup_db import enrolled, grant, verifier  # noqa: F401 (verifier: the fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
@@ -35,7 +36,7 @@ DELETE_ORDER = ("ledger_settlement_reconciliations", "ledger_settlement_document
                 "ledger_settlement_matches",
                 "ledger_settlement_line_states", "ledger_settlement_lines", "ledger_settlement_states",
                 "ledger_settlements", "ledger_settlement_batches")
-TRANSFER_TABLES = ("ledger_settlement_transfers", "ledger_settlement_transfer_payouts",  # 9018, closed (gate P-14)
+TRANSFER_TABLES = ("ledger_settlement_transfers", "ledger_settlement_transfer_payouts",  # 0124, closed (gate P-14)
                    "ledger_settlement_transfer_deductions", "ledger_settlement_transfer_retentions",
                    "ledger_settlement_retention_classes", "ledger_settlement_documents")
 SYNCED = ("ledger_settlement_discrepancies", "ledger_settlement_sync_runs")
@@ -44,9 +45,9 @@ APP_FUNCTIONS = {"public.ledger_settlement_import(text, text, text, bigint, text
                  "public.ledger_settlement_preview(uuid, text, text, jsonb)",
                  "public.ledger_settlement_batches_list()",
                  "public.ledger_settlement_receipt_record(text, text, text, text, text, bigint, date, text, text, bigint, "
-                 "jsonb)",  # 9018: with the owner's passkey, through the API
+                 "jsonb)",  # 0124: with the owner's passkey, through the API
                  "public.ledger_settlement_receipts_list()",
-                 "public.ledger_settlement_transfer_preview(uuid, jsonb)",  # 9018: test_settlement_transfers_db
+                 "public.ledger_settlement_transfer_preview(uuid, jsonb)",  # 0124: test_settlement_transfers_db
                  "public.ledger_settlement_transfer_record(jsonb)", "public.ledger_settlement_transfers_list()",
                  "public.ledger_settlement_reconciliations_list(text, boolean)"}
 OWNER_FUNCTIONS = {"public.ledger_settlement_owner_grant(text, text, jsonb, text)",
@@ -63,6 +64,13 @@ OWNER_FUNCTIONS = {"public.ledger_settlement_owner_grant(text, text, jsonb, text
 REFUSED = psycopg.errors.InsufficientPrivilege
 
 
+def record_owner(uid: str) -> None:
+    """The recorded owner account (0090's approver) from now on. 0123 accepts that row only once the payout safeguards are
+    installed, so they count as installed for this one insert and as missing again afterwards. End with forget_approvers()."""
+    with safeguards_present(PAYOUT):
+        record_approver(uid)
+
+
 @pytest.fixture(autouse=True)
 def _clean():
     yield
@@ -73,7 +81,7 @@ def _clean():
             conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER {t}_append_only")
         conn.execute("UPDATE public.ledger_settlement_policy SET receipt_grace_days = 3")
         conn.execute("DELETE FROM public.system_alerts WHERE source = 'settlement_sync'")  # _synced's discrepancies
-    forget_owners()
+    forget_approvers()
 
 
 def _ref(prefix: str) -> str:
@@ -212,7 +220,7 @@ def importer(verifier):  # noqa: F811
 
     go.uid, go.sid, go.auth, go.receipt, go.present = uid, sid, auth, receipt, present
     yield go
-    forget_owners()
+    forget_approvers()
 
 
 def _preview(uid: str, rows, provider="razorpay", sha=None):
@@ -537,7 +545,7 @@ def test_only_the_recorded_owner_imports_or_records_a_receipt_whoever_else_has_a
     rows = [_line(_ref("pay_"), pid, 10000)]
     assert importer(rows, who=other)[0] == {"result": "not_owner"}
     assert importer.receipt(reference="UTRNOT", amount=5, who=other) == {"result": "not_owner"}
-    forget_owners()  # as V2 ships: no owner is recorded, and no administrator stands in
+    forget_approvers()  # as V2 ships: no owner is recorded, and no administrator stands in
     assert importer(rows)[0] == {"result": "owner_unset"}
     assert importer.receipt(reference="UTRNOT", amount=5) == {"result": "owner_unset"}
     assert _counts() == (0, 0, 0, 0) and _count("ledger_settlement_receipts") == 0
@@ -770,7 +778,7 @@ def test_what_the_api_has_read_no_file_changes_whatever_the_read_stored(importer
 
 @pytest.mark.parametrize("protected", [False, True])
 def test_a_file_never_lifts_a_hold_the_providers_api_reported(importer, protected):
-    """`protected=False` is the control: the same import without 9018's condition."""
+    """`protected=False` is the control: the same import without 0124's condition."""
     _, pid = _inr_donation(_creator())
     ref = _ref("pay_")
     held = _line(ref, pid, 10000, on_hold=True)
@@ -797,7 +805,7 @@ def test_the_preview_classes_a_line_the_api_reported_as_the_import_will(importer
 
 
 def test_the_preview_still_needs_a_signed_in_administrator(importer):
-    """0122's check is still in the text 9018 writes; the recorded owner is signed in throughout."""
+    """0122's check is still in the text 0124 writes; the recorded owner is signed in throughout."""
     rows = [_line(_ref("pay_"), None, 100, kind="adjustment")]
     who = acting_admin()
     assert _preview(who.user.id, rows)["result"] == "preview"

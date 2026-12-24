@@ -1,4 +1,4 @@
-"""Ledger settlement records (migrations 0094 and 9018, ledger item 5): SHADOW EVIDENCE ONLY, fail-closed.
+"""Ledger settlement records (migrations 0094 and 0124, ledger item 5): SHADOW EVIDENCE ONLY, fail-closed.
 
 Nothing here moves money: no ledger entry, payout rule, instruction or figure is written, no outbound client exists, and
 no payout function reads these tables (a settlement, a receipt or a reconciliation never authorizes a payout).
@@ -157,13 +157,13 @@ class TransferIn(BaseModel):
 
 
 def transfer_step_up(record: dict, documents: list[ReceiptDocument]) -> tuple[str, dict]:
-    """(target, params) of the passkey: the whole record, its documents as one hash. Migration 9018 builds the same."""
+    """(target, params) of the passkey: the whole record, its documents as one hash. Migration 0124 builds the same."""
     params = {k: v for k, v in record.items() if k != "documents"} | {"documents_sha256": documents_sha256(documents)}
     return f"settlement-transfer:{sha256_hex(canonical_json(params).encode())}", params
 
 
 def documents_sha256(documents: list[ReceiptDocument]) -> str | None:
-    """The hash the passkey approves the documents by, whatever their order; migration 9018 builds the same one."""
+    """The hash the passkey approves the documents by, whatever their order; migration 0124 builds the same one."""
     if not documents:
         return None
     lines = sorted(f"{d.kind}|{d.sha256}|{d.name}" for d in documents)

@@ -2748,13 +2748,13 @@ def test_the_held_funds_head_adds_its_functions_and_repins_only_the_bodies_it_re
     assert found(at(HELD_FUNDS_HEAD), HELD_FUNDS_HEAD) == []
 
 
-OWNER_RECORDS_HEAD = "9018"  # Q-11: settlement evidence is the recorded owner's (placeholder for 0124)
+OWNER_RECORDS_HEAD = "0124"  # Q-11: settlement evidence is the recorded owner's
 FIXTURE_OWNER_RECORDS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{OWNER_RECORDS_HEAD}.json"))
                                    .read_text(encoding="utf-8"))
 
 
 def test_the_owner_records_head_opens_only_the_receipt_and_the_closed_transfer_to_the_app_and_guards_every_table():
-    """Head 9018: four new app definers (the receipt writer; the closed transfer's preview, record and list), three
+    """Head 0124: four new app definers (the receipt writer; the closed transfer's preview, record and list), three
     owner-only functions, six append-only tables and an insert guard on eight; every other signature, ACL and role is the
     preceding head's."""
     heads = list(verify.HEAD_DELTAS)

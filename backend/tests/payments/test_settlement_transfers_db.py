@@ -1,4 +1,4 @@
-"""The record of an international transfer (migration 9018, gate P-14) on PostgreSQL: CLOSED for every role, the recorded
+"""The record of an international transfer (migration 0124, gate P-14) on PostgreSQL: CLOSED for every role, the recorded
 owner with a passkey and the schema owner included. Behind the block every scenario without approved accounting rules is
 refused with its own reason, both sums must add up, and nothing is ever filled in. What the tables and the record function
 do once a later migration opens them is tested by dropping the CHECK in this disposable database only (`opened`); it is
@@ -19,7 +19,7 @@ from app.routers.ledger_settlements import ReceiptDocument, transfer_step_up
 from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_user, requires_db
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import LEDGER, as_role
-from tests.payments.test_ledger_payout_db import _build, _now, forget_owners
+from tests.payments.test_ledger_payout_db import _build, _now
 from tests.payments.test_ledger_settlement_db import (  # noqa: F401 (_clean, importer: fixtures)
     REFUSED,
     TRANSFER_TABLES,
@@ -33,6 +33,7 @@ from tests.payments.test_ledger_settlement_db import (  # noqa: F401 (_clean, im
     importer,
 )
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
+from tests.payments.test_payout_batches_db import forget_approvers
 from tests.stepup import session_read_check
 from tests.stepup.test_stepup_db import enrolled, verifier  # noqa: F401 (verifier: importer's fixture)
 
@@ -307,7 +308,7 @@ def test_only_a_signed_in_administrator_previews_and_without_a_recorded_owner_no
             conn.execute(change, (absent[name],))
     for name, who in absent.items():
         assert _preview(who, record) == "not_authorized", name
-    forget_owners()
+    forget_approvers()
     assert _preview(importer.uid, record) == "owner_unset" and _bare(record) == "owner_unset"
 
 

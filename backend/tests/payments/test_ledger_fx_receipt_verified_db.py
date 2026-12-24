@@ -52,7 +52,7 @@ def test_an_administrators_import_with_a_passkey_does_not_verify_a_receipt(impor
 
 
 def test_a_receipt_recorded_with_the_owners_passkey_is_not_a_verified_one(importer):  # noqa: F811
-    """9018: the passkey names what was recorded; verifying stored bank evidence is a later step."""
+    """0124: the passkey names what was recorded; verifying stored bank evidence is a later step."""
     sid, did, pid, ref = _donation()
     before = _net(did)
     _synced([_row(ref, pid)], receipt=False)
@@ -71,7 +71,7 @@ def test_no_runtime_role_can_ask_replace_or_write_what_decides_it(role):
     for sql in (ASK.replace("%s", "1"), standin_sql("true"), f"DROP FUNCTION public.{FUNCTION}(bigint)",
                 f"ALTER FUNCTION public.{FUNCTION}(bigint) OWNER TO {role}",
                 "UPDATE public.ledger_settlement_receipts SET note = 'verified'",
-                # the application may ask for this one (9018): without the owner's passkey it records nothing
+                # the application may ask for this one (0124): without the owner's passkey it records nothing
                 *([] if role == "hyperchat_app" else [
                     "SELECT public.ledger_settlement_receipt_record('razorpay', 'bank_credit', 'setl_x', 'UTRX', 'INR', "
                     "1, current_date, NULL, NULL, NULL, '[]')"])):
