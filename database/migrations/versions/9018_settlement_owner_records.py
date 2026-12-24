@@ -17,8 +17,8 @@ SHADOW EVIDENCE ONLY, as 0094: nothing here moves money, posts to the ledger or 
   hyperchat_control (the Indian bank side), once over partner_received. A Stripe hyperchat_control receipt is still
   refused (arrangement_not_approved). It ends with 0122's own steps: a correction reconciles the settlement the earlier
   receipt named too, and every settlement the corrected receipts ever named is matched again, with 0122's alert.
-* A recorded receipt is not a verified one: ledger_settlement_receipt_verified stays as 0122 has it and answers no for
-  every receipt. Verifying stored bank evidence is a later migration's.
+* A recorded receipt is not a verified one: 0122's rule for that stays as it is and answers no for every receipt.
+  Verifying stored bank evidence is a later migration's.
 * ledger_settlement_documents: which documents a receipt rests on: kind, SHA-256 and file name, never the content.
 * ledger_settlement_owner_guard: a file batch, a receipt, a transfer or a document is refused, whoever writes it (the
   database owner too), unless this transaction spent and claimed the recorded owner's grant for that action. API sync
