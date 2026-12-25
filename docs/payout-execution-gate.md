@@ -85,6 +85,33 @@ the database refuses every new row (SQLSTATE `HC123`) in these tables, for rupee
 * A new function or route that reaches one of these tables fails `test_payout_safeguards_db.py` or
   `test_payout_safeguards_units.py` until it is listed there.
 
+## Payouts wait for the confirmation of this database (migration 0125)
+
+The recorded owner confirms once per database, with a passkey, that the reserves and adjustments in it are complete
+(`POST /api/v1/admin/payouts/restore-confirmation`). A restored database is another one, so it needs its own confirmation,
+and so does the first one after the installation. Until then the database refuses (SQLSTATE `HC125`) an approval, a
+manifest, an export, a re-delivery and a payout clearance; the routes answer 409 `restore_unconfirmed`, nothing is written
+and the step-up grant stays unspent. Rejecting a batch and expiring it still work. The steps are in
+[backup-recovery.md](backup-recovery.md), "Payout confirmation after a restore". A confirmation authorizes no payout: every
+gate below stays.
+
+## Creator reserves and adjustments (migration 0125)
+
+Only the recorded owner records one, with a passkey on every stored value. Nothing is recorded by the installation.
+
+* **A percentage** (`kind: rate`) holds that part of every donation that arrives after the step, on top of the provider's
+  reserve and never more than the donation. When it is lowered or released, the lower rate counts for the donations held so
+  far as well; when it is raised, only for later donations.
+* **A fixed amount** (`kind: amount`) answers `amount_not_available` until its calculation is part of the migration.
+* A review date is mandatory. Nothing ends by itself; an overdue review is shown.
+* **An open batch** whose creator got another step since the build is refused (`reserve_changed`), also when the old value
+  was put back: reject it and walk again. A creator whose reserve changes between the build of an instruction and the close
+  gets an excluded line, and the amount stays owed.
+* **An exported batch stays as it is.** The answer and the list name it (`exported_batches`), so that the owner sees it.
+* **Adjustments.** The same request again answers `already_recorded` and writes nothing. A further adjustment on the same
+  evidence must name the newest one with it. A write-off is at most what the creator owes, a fee waiver at most the
+  platform's share.
+
 ## Every gate a payout passes, with its test
 
 Withholding one unsettled foreign donation (0122) opens none of these. Each still refuses on its own.
@@ -92,6 +119,8 @@ Withholding one unsettled foreign donation (0122) opens none of these. Each stil
 | Gate (codes) | Where | Test |
 |---|---|---|
 | **A safeguard is not installed** (`safeguards_missing`, 0123) | approver, manifest, export, re-delivery, clearance | `test_payout_safeguards_db.py` |
+| **Reserves and adjustments of this database not confirmed** (`restore_unconfirmed`, 0125) | approval, manifest, export, re-delivery, clearance | `test_creator_reserves_db.py` |
+| **The creator's reserve changed since the build** (`reserve_changed`, 0125) | close, every later stage | same file |
 | Accounting not active (`accounting_not_active`) | payout build | `test_ledger_payout_db.py`: `test_a_block_keeps_its_evidence_and_alerts_critically_once_a_day` |
 | Creator not active (`creator_not_active`) | payout build | same file: `test_a_suspended_creator_blocks` |
 | KYC hold (`kyc_payout_hold`) | payout build | same file: `test_a_kyc_hold_blocks_until_it_is_cleared` |
@@ -152,7 +181,8 @@ reconciler findings and ledger rows. So the fence is on the sources.
 * **Writers.** Every source table carries the statement trigger `<table>_payout_fence`:
   * The tables are 0097's `FENCED` and, since 0122, the settlement batches, settlements, lines, their states, matches,
     discrepancies, bank receipts, FX records and final shares, and since 0123 the
-    batch lines and events and what each instruction included. They are every base table read by `payment_payout_block_rows`,
+    batch lines and events and what each instruction included, and since 0125
+    the reserve steps and `payment_recovery_events` (when a donation arrived). They are every base table read by `payment_payout_block_rows`,
     `payment_payout_gate`, `payout_blocks_in_force`, `payment_stripe_coverage` and `ledger_payout_figures`.
   * Each statement that writes one takes `pg_advisory_xact_lock_shared(1887003233, 0)` (key 'pyba') until commit,
     whoever writes: a definer, app SQL, the ETL or psql.

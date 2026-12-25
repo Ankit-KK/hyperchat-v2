@@ -385,6 +385,9 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 | Settlement receipts (0094, 0124; the owner's bank receipts have no file here, only their documents' SHA-256s: a restore drops those recorded after its point) | `ledger_settlement_receipt_recorded` log lines (provider and time only, never an amount or a reference); the bank statements are the record | re-enter each from the statement with the recorded owner's passkey (`POST /api/v1/admin/ledger/settlements/receipts`, see `docs/ledger-settlements.md`); a bank reference is unique, so a repeat is refused rather than doubled; until then the settlement reads `no_receipt` or `late`, a status with no payout effect |
 | Settlement transfers (0124: closed, so none exists until a later migration opens the record; a restore would drop those recorded after its point) | `ledger_settlement_transfer_recorded` log lines (time and user only) and the owner's documents | re-enter each from its documents with the recorded owner's passkey (`POST /api/v1/admin/ledger/settlements/transfers`); a bank reference is unique, so a repeat that names one is refused. No payout effect: no figure reads them |
 | Platform reserve records (migration 0101; the owner's entries have no file or route: a restore drops the limits and movements entered after its point) | the owner's approvals and the evidence files they name (each movement holds the file's SHA-256) | re-enter the limits, then each movement **in order, as the owner, with psql**, with its original approval reference (see `docs/ledger-settlements.md`): one that survived answers `already_recorded` and is not doubled. No payout effect: no figure reads them |
+| Creator reserves (migration 0125: a restore drops the steps recorded after its point, so less may be held back) | `ledger_creator_reserve_recorded` log lines (creator, step and administrator, never a value) and the owner's evidence files | the recorded owner records each missing step again, in order (`POST /api/v1/admin/ledger/creators/{id}/reserves`), **before** the confirmation below. A rate counts for donations that arrive after the new step: compare those in between by hand |
+| Creator adjustments (migration 0125: a restore drops those recorded after its point) | `ledger_creator_adjustment_recorded` log lines (creator and administrator, never a value) and the owner's evidence files | the recorded owner records each missing one again (`POST /api/v1/admin/ledger/creators/{id}/adjustments`), also **before** the confirmation. One that survived answers `already_recorded` and writes nothing |
+| Payout confirmation after a restore (migration 0125) | `ledger_payout_restore_confirmed` log lines (administrator) and "Payout confirmation after a restore", below | the recorded owner, last |
 | Payout exports (migration 0097: a restore forgets that a batch was exported, so a second export of the same batch becomes possible) | `payout_export_delivered` security log lines (they name the batch and its sha256) and the off-site copies of `ledger_payout_exports` | before ANY export after a restore, check the log: a batch with a recorded export is never exported again from the restored database; reject it (`POST /api/v1/admin/payouts/batches/{id}/reject`) only after the owner confirms nothing was paid from the earlier file |
 | Creator platform-fee changes (0067: a restore drops a rate set after its point, so later donations are posted at the creator's earlier fee) | `ledger_creator_fee_rate_set` events (they name the creator and the admin, not the fee); the fee, its start and the reason from the owner's records | set each again **before the ledger poster runs**: `POST /api/v1/admin/ledger/creators/{id}/fee-rates`. It starts at the earliest now: a donation created in between keeps the earlier fee, so list those for the owner |
 | Agency payment records (a payment recorded after the backup is gone: the invoice reads approved again, `agency_invoices_payable` lists it and it could be PAID TWICE) | `agency_invoice_paid` events after the backup (they name the invoice) | **the first action after a restore.** Turn the agency payment switches on only for this (`HYPERCHAT_AGENCY_PAYMENTS_ENABLED=true` and a `payments` switch record turned on; the record call needs both), record each payment again from the bank statement (`POST /api/v1/admin/agency-invoices/{id}/payment` with the same date, method and reference), and make no agency payment or payout batch until every lost payment is recorded again (a payment that was later voided or corrected is recorded, voided and corrected again, in event order, per invoice; each void answers the id of the voided record, which the correction then names). Reference check: a reference whose payment record was lost is unknown to the restored database and could be recorded on a DIFFERENT invoice; check every reference in the bank statement against its invoice before recording it. Then turn the switches off again |
@@ -431,6 +434,20 @@ If a proof fails, leave the key out and the worker stopped.
   intended, so never delete records to force it.
 - **A release older than 0116 on a database older than 0116** knows no limit. Never give it the key.
 
+### Payout confirmation after a restore (mandatory, every kind of restore; migration 0125)
+Payouts stay closed in a restored database until the recorded owner has compared its reserves and adjustments with the last
+records and confirmed them. Do it after every kind of restore, whatever `confirmed` shows. It is the last step: the authority
+changes, the missing reserve steps and adjustments and the payout exports above come first.
+
+| Step | What | Proof |
+|---|---|---|
+| 1 | `GET /api/v1/admin/payouts/restore-confirmation` | `intact` is true. If it is false, a record is missing or changed: stop and find the cause |
+| 2 | Compare `reserve_steps`, `adjustments` and `fingerprint_sha256` with the last values kept outside this database, and the two lists with the evidence files | The written comparison; its SHA-256 is the evidence of step 3 |
+| 3 | The recorded owner confirms with the passkey: `POST /api/v1/admin/payouts/restore-confirmation` with the values of step 1 **[APPROVAL]** | `confirmed` is true and `last_confirmed_at` is now |
+
+- Keep the values of step 1 outside the database after every new reserve step and adjustment.
+- A confirmation opens no payout: every other gate stays (`docs/payout-execution-gate.md`).
+
 ### Database corruption (server alive)
 1. **Contain:**
    - `systemctl stop hyperchat[-prod]-api hyperchat[-prod]-worker` **[APPROVAL]**.
@@ -459,6 +476,7 @@ If a proof fails, leave the key out and the worker stopped.
      `"reveal_verified": true`: until the step has recorded that, the API shows no OBS link (Q-126 R3).
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
    - **Transcription [APPROVAL]:** "Transcription after a restore", above.
+   - **Payouts [APPROVAL]:** "Payout confirmation after a restore", above; they stay closed until then.
 6. **Start the services [APPROVAL]:** verifier first, then API, worker, cleanup. **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run: a restored database may not name files that exist in the bucket, and media has no backup. Clear it only after the data is checked.
 7. **Check:** `/health`, `check_isolation.sh`, the KYC admin view `witness.problem`, a test donation path (DEV first).
 

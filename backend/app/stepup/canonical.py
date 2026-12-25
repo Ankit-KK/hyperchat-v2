@@ -86,6 +86,11 @@ ACTIONS = {
     "ledger.settlement.import": "action",
     "ledger.settlement.receipt": "action",
     "ledger.settlement.transfer": "action",
+    # migration 0125: the recorded owner sets, changes or releases a creator's reserve, records an adjustment, or confirms
+    # the reserves and adjustments of this database after a restore
+    "ledger.creator.reserve": "action",
+    "ledger.creator.adjustment": "action",
+    "ledger.payout.restore_confirm": "action",
     "payout.batch.export": "action",  # 0097: the neutral CSV export of a manifested batch
     # migration 0099 (A5): an admin asks for a read-only settlement sync now (the sync unit runs it; no money moves)
     "ledger.settlement.sync": "action",

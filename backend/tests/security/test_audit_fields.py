@@ -25,7 +25,7 @@ SAMPLE = {
     "reason": "for_cause", "status": "active", "path": "/api/v1/x", "method": "POST", "client_ip": "192.0.2.1",
     "streamer_slug": "some-creator", "partner_slug": "some-partner", "account": "primary", "order_id": "order_TEST1",
     "count": 2, "batch_id": 7, "delivery": 1, "rows": 120, "sha256": SHA, "payment_id": "pay_TEST1", "imported": False,
-    "action": "invalidate", "decision": "same_person", "provider": "razorpay", "result": "exported",
+    "action": "invalidate", "step": "imposed", "decision": "same_person", "provider": "razorpay", "result": "exported",
     "agency_redemption": "needs_admin_review",
     "donation_id": UUID, "card_country": "US", "routed_country": "GB",  # P-2 (0109): the card-country review signal
 }
@@ -57,6 +57,9 @@ RECOVERY = {
     "ledger_settlement_receipt_recorded": {"provider", "user_id"},
     "ledger_settlement_transfer_recorded": {"user_id"},
     "ledger_creator_fee_rate_set": {"streamer_id", "user_id"},
+    "ledger_creator_reserve_recorded": {"streamer_id", "user_id", "step"},
+    "ledger_creator_adjustment_recorded": {"streamer_id", "user_id"},
+    "ledger_payout_restore_confirmed": {"user_id"},
     "payout_export_delivered": {"batch_id", "sha256", "result", "delivery"},
     "moderator_removed": {"streamer_id"},
     "creator_owner_transferred": {"streamer_id", "previous_user_id", "target_user_id"},

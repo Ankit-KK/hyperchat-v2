@@ -64,7 +64,8 @@ COLUMNS = {
                                           "live session's (then marked 'session', not 'passkey')",
     "ledger_creator_rates.actor_user_id": COMPARED, "agency_classification_events.actor_user_id": COMPARED,
     "creator_classification_events.actor_user_id": COMPARED,
-    "ledger_adjustments.actor_user_id": "owner-run, no runtime role may execute its writer",
+    "ledger_adjustments.actor_user_id": FROM_GRANT, "ledger_creator_reserve_events.actor_user_id": FROM_GRANT,  # 0125
+    "ledger_payout_restore_confirmations.actor_user_id": FROM_GRANT,
     "payment_refund_confirmations.actor_user_id": "confirming a refund needs no passkey today (open owner question)",
     "stepup_actor_records.actor_user_id": "the proof itself",
     "streamer_name_changes.actor_user_id": "no passkey action: the creator or an administrator renames",
@@ -99,7 +100,7 @@ FUNCTIONS = {
     "kyc_revoke_grace": "kyc_enforcement_log", "onboarding_issue_invite": "application_events",
     "ledger_payout_batch_approve": GRANT_USER, "ledger_payout_batch_reject": GRANT_USER,
     "ledger_payout_manifest_build": GRANT_USER, "ledger_payout_export_batch": GRANT_USER,
-    "ledger_settlement_owner_grant": GRANT_USER,  # for the file import, receipt and transfer (0124)
+    "ledger_settlement_owner_grant": GRANT_USER,  # for the file import, receipt and transfer (0124), and 0125
     "ledger_settlement_sync_request": GRANT_USER,
     "kyc_identity_match_resolve": GRANT_USER, "agency_classify": GRANT_USER, "creator_classify": GRANT_USER,
     "agency_commission_release": GRANT_USER,
@@ -111,7 +112,8 @@ UNGUARDED_FUNCTIONS = {
     "ledger_settlement_transfer_preview": "reads only",
     "ledger_settlement_preview": "reads only", "ledger_admin_creator_rates": "reads only",
     "ledger_creator_rate_set": COLUMNS["ledger_creator_rates.actor_user_id"],
-    "ledger_shadow_adjustment_record": COLUMNS["ledger_adjustments.actor_user_id"],
+    "ledger_creator_reserves_list": "reads only", "ledger_creator_adjustments_list": "reads only",  # 0125
+    "ledger_payout_restore_state": "reads only",
     "payment_refund_confirm": COLUMNS["payment_refund_confirmations.actor_user_id"],
     "donation_audio_replay": "a creator or moderator replays an alert; no passkey action, records only a label",
 }

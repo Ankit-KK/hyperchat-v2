@@ -621,6 +621,7 @@ def cleanup_synthetic_rows() -> None:
                 for table, where in (("ledger_payout_instruction_donations", of_creators),  # 0123
                                      ("ledger_payout_instruction_voids", of_creators),
                                      ("ledger_payout_instructions", f"streamer_id IN {creators}"),
+                                     ("ledger_creator_reserve_events", f"streamer_id IN {creators}"),  # 0125
                                      ("ledger_adjustments", f"streamer_id IN {creators}")):
                     if not owner.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{table}",)).fetchone()[0]:
                         continue

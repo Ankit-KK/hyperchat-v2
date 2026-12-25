@@ -9,18 +9,32 @@ import psycopg
 import pytest
 
 from tests.integration import db, fixture_db, make_user, DOMAIN, requires_db, set_accounting
+from tests.payments.owner_records import adjust, adjust_args, adjust_values, call, recorded_owner
 from tests.payments.test_accounting_db import _apply, _creator, _paid
 from tests.payments.test_ledger_db import LEDGER, ROLES, TABLE_PRIVS, _paid_in, _post, _refund, _set_rate, as_role
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 BUILD = "SELECT o_outcome, o_instruction_id FROM public.ledger_payout_shadow_build(%s, %s)"
-ADJUST = ("SELECT o_result, o_adjustment_id FROM public.ledger_shadow_adjustment_record(%s, %s, %s, %s, %s, %s, %s, "
-          "%s)")
+ADJUST = "SELECT public.ledger_shadow_adjustment_record(%s, %s, %s, %s, %s, %s, %s)"
 TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
-          "ledger_payout_instruction_voids")
+          "ledger_payout_instruction_voids", "ledger_creator_reserve_events", "ledger_payout_restore_confirmations")
+APP_READS = "(uuid, uuid, integer, integer)"
 FUNCTIONS = {"public.ledger_payout_figures(uuid, timestamp with time zone)": {"hyperchat_readonly"},  # 0111
              "public.ledger_payout_shadow_build(uuid, timestamp with time zone)": {LEDGER},
-             "public.ledger_shadow_adjustment_record(uuid, text, bigint, text, text, text, uuid, text)": set(),
+             # 0125: each needs the recorded owner's passkey or a signed-in administrator; what it calls stays closed
+             "public.ledger_shadow_adjustment_record(uuid, text, bigint, text, text, text, bigint)": {"hyperchat_app"},
+             "public.ledger_creator_reserve_record(uuid, text, text, bigint, bigint, integer, text, text, text, date, "
+             "text, text)": {"hyperchat_app"},
+             "public.ledger_payout_restore_confirm(text, text, bigint, bigint, text, text, text)": {"hyperchat_app"},
+             f"public.ledger_creator_reserves_list{APP_READS}": {"hyperchat_app"},
+             f"public.ledger_creator_adjustments_list{APP_READS}": {"hyperchat_app"},
+             "public.ledger_payout_restore_state(uuid)": {"hyperchat_app"},
+             "public.ledger_creator_reserve_own(uuid)": {"hyperchat_app"},
+             "public.ledger_donation_arrived(uuid)": {"hyperchat_readonly"},
+             "public.ledger_creator_reserve_steps(uuid)": {"hyperchat_readonly"},
+             "public.ledger_owner_records_state()": set(), "public.ledger_payout_restore_confirmed()": set(),
+             "public.ledger_payout_restore_guard()": set(),
+             "public.ledger_creator_exported_batches(uuid, timestamp with time zone)": set(),
              "public.ledger_adjustments_guard()": set()}
 SHA = "ab" * 32
 
@@ -45,9 +59,11 @@ def _admin() -> str:
     return make_user(f"payout-admin-{secrets.token_hex(4)}{DOMAIN}", role="admin")
 
 
-def _adjust(sid, kind, amount, actor, approval=None, reason="test: an audited adjustment", sha=SHA) -> tuple:
-    with fixture_db() as conn:  # owner-only: no runtime role holds EXECUTE
-        return conn.execute(ADJUST, (sid, kind, amount, reason, "ticket-1", sha, actor, approval)).fetchone()
+def _adjust(sid, kind, amount, actor, **kw) -> tuple:
+    """(answer, id): `actor` is the recorded owner for this one record and approves it with a passkey."""
+    with recorded_owner(actor):
+        result = adjust(actor, sid, kind, amount, **kw)
+    return result["result"], result.get("id")
 
 
 def _creator_share(did: str) -> int:
@@ -143,11 +159,15 @@ def test_the_tables_are_append_only_and_nothing_can_be_approved_or_executed():
 
 def test_no_runtime_role_can_build_or_adjust():
     sid = _creator()
+    args = adjust_args(sid, adjust_values("adjustment", 1))
     for role in ("hyperchat_app", "hyperchat_worker", "hyperchat_readonly"):
         with db(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(BUILD, (sid, _now()))
-        with db(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
-            conn.execute(ADJUST, (sid, "write_off", 1, "test: a write-off", "x", SHA, _admin(), "owner-go"))
+        if role != "hyperchat_app":
+            with db(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(ADJUST, args)
+    with recorded_owner(_admin()):  # the API role may ask, but never without the owner's passkey
+        assert call("ledger_shadow_adjustment_record", args) == {"result": "step_up_required"}
 
 
 # ── the instruction model ───────────────────────────────────────────────────────
@@ -193,20 +213,25 @@ def test_the_review_threshold_is_strictly_above_inr_5000_and_never_caps_the_bala
 def test_a_write_off_needs_the_owners_approval_and_never_exceeds_the_outstanding_balance():
     sid, admin = _creator(), _admin()
     _adjust(sid, "adjustment", -1000, admin)
-    assert _adjust(sid, "write_off", 1000, admin)[0] == "approval_required"
-    assert _adjust(sid, "write_off", 1001, admin, approval="owner go 2026-12-05")[0] == "above_outstanding"
-    assert _adjust(sid, "adjustment", 5, admin, approval="owner go")[0] == "approval_required"
-    assert _adjust(sid, "write_off", 1000, admin, approval="owner go 2026-12-05")[0] == "recorded"
+    assert _adjust(sid, "write_off", 1001, admin)[0] == "above_outstanding"
+    result, number = _adjust(sid, "write_off", 1000, admin)
+    assert result == "recorded"
+    with fixture_db() as conn:  # the approval is the passkey's
+        assert conn.execute("SELECT approval_ref = 'passkey ' || grant_id, actor_user_id::text FROM "
+                            "public.ledger_adjustments WHERE id = %s", (number,)).fetchone() == (True, admin)
     assert _build(sid)[0] == "nothing_payable"
 
 
 def test_adjustments_validate_their_actor_evidence_and_waiver_cap():
     sid, admin = _creator(), _admin()
-    creator_user = make_user(f"payout-user-{secrets.token_hex(4)}{DOMAIN}")
-    assert _adjust(sid, "adjustment", 1, creator_user)[0] == "not_authorized"
-    assert _adjust(sid, "adjustment", 1, admin, sha="nothex")[0] == "evidence_required"
-    assert _adjust(sid, "adjustment", 1, admin, reason="short")[0] == "reason_required"
-    assert _adjust(sid, "fee_waiver", -1, admin)[0] == "invalid_amount"
+    with recorded_owner(make_user(f"payout-user-{secrets.token_hex(4)}{DOMAIN}")):  # no longer an administrator
+        assert call("ledger_shadow_adjustment_record", adjust_args(sid, adjust_values("adjustment", 1))) == {
+            "result": "owner_inactive"}
+    for kind, amount, kw in (("adjustment", 1, {"evidence_sha256": "nothex"}), ("adjustment", 1, {"reason": "short"}),
+                             ("adjustment", 1, {"evidence_ref": " padded "}), ("adjustment", 0, {}),
+                             ("fee_waiver", -1, {}), ("write_off", -1, {}), ("other", 1, {})):
+        assert call("ledger_shadow_adjustment_record", adjust_args(sid, adjust_values(kind, amount, **kw))) == {
+            "result": "bad_request"}, (kind, amount, kw)
     did, _ = _paid(sid, 100)
     _post(did)  # platform 1100 paise, no commission
     assert _adjust(sid, "fee_waiver", 1101, admin)[0] == "above_platform_share"

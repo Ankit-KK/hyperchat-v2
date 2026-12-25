@@ -254,6 +254,9 @@ class DashboardRepository:
             WHERE s.streamer_id = %s
         """, (streamer_id,))
 
+    async def reserves(self, streamer_id: str) -> list[dict]:
+        return (await self._one("SELECT public.ledger_creator_reserve_own(%s) AS r", (streamer_id,)))["r"]
+
     async def donation_stats(self, streamer_id: str, *, day: tuple[datetime, datetime],
                              month: tuple[datetime, datetime]) -> dict:
         # PAY-15 stage 4 (S4-D2, S4-D4): revenue is NET of applied reversals; the reversed sums are reported next to

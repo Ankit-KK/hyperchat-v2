@@ -19,6 +19,7 @@ from app.dashboard import csv_export
 from app.dashboard.models import (
     BannedDonorList,
     CreatorAgency,
+    CreatorReserves,
     DashboardSettings,
     DisplayNameResult,
     DisplayNameUpdate,
@@ -117,6 +118,14 @@ async def creator_agency(request: Request,
                          access: StreamerAccess = Depends(require_streamer_access)) -> CreatorAgency:
     """The creator's own agency and the partnership's status and dates; never a commission figure or a reason."""
     return await _service(request).agency(access)
+
+
+@dashboard_router.get("/reserves", response_model=CreatorReserves)
+async def creator_reserves(request: Request,
+                           access: StreamerAccess = Depends(require_streamer_access)) -> CreatorReserves:
+    """What HyperChat holds back of the creator's earnings: the amount or rate, what it applies to, the reason, when it
+    ends and the review date. Empty without one."""
+    return await _service(request).reserves(access)
 
 
 # ── G3 moderation ───────────────────────────────────────────────────────────────

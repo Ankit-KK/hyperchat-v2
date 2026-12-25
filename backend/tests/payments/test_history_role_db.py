@@ -24,15 +24,16 @@ EDGE = f"role_edge:{OWNER}->{HISTORY}"
 REFUSED = psycopg.errors.InsufficientPrivilege
 
 
-def _migration():
-    spec = importlib.util.spec_from_file_location(
-        "_m0114", ROOT / "database/migrations/versions/0114_admin_account_history.py")
+def _migration(name: str = "0114_admin_account_history"):
+    spec = importlib.util.spec_from_file_location(f"_m{name[:4]}", ROOT / f"database/migrations/versions/{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 MIGRATION = _migration()
+RESERVES = _migration("0125_ledger_creator_reserves")  # the function's text since then, and three tables more
+CLOSED_COLUMNS = {**MIGRATION.CLOSED_COLUMNS, **RESERVES.HISTORY_COLUMNS}
 
 
 @pytest.fixture
@@ -128,7 +129,7 @@ GRANT_EDGE = f"GRANT {HISTORY} TO {OWNER} WITH "
     (f"GRANT EXECUTE ON FUNCTION {FN} TO PUBLIC", "public_execute"),
     (f"GRANT EXECUTE ON FUNCTION {FN} TO hyperchat_worker", "function_acl:admin_closed_history("),
     (f"REVOKE EXECUTE ON FUNCTION {FN} FROM hyperchat_app", "function_acl_missing:admin_closed_history("),
-    (MIGRATION.CLOSED_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION").replace("'refund_confirmed'", "'x'"),
+    (RESERVES.HISTORY_SQL.replace("'refund_confirmed'", "'x'"),
      "body_drift"),
     # an application role with a direct right on a settlement table
     ("GRANT SELECT ON public.ledger_settlement_sync_requests TO hyperchat_app",
@@ -141,12 +142,12 @@ def test_the_verifier_refuses_everything_beside_the_approved_exception(sup, chan
 
 
 def test_the_role_reads_exactly_its_columns_and_writes_nothing(sup):
-    """As the role itself, over every column of the thirteen tables, and over every relation by the catalog."""
+    """As the role itself, over every column of the sixteen tables, and over every relation by the catalog."""
     columns = sup.execute("SELECT c.relname::text, a.attname::text FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
                           "WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY(%s) AND a.attnum > 0 "
-                          "AND NOT a.attisdropped", (list(MIGRATION.CLOSED_COLUMNS),)).fetchall()
-    allowed = {(t, c) for t, cols in MIGRATION.CLOSED_COLUMNS.items() for c in cols}
-    assert allowed < set(columns) and {t: list(c) for t, c in verify.HISTORY_COLUMNS.items()} == MIGRATION.CLOSED_COLUMNS
+                          "AND NOT a.attisdropped", (list(CLOSED_COLUMNS),)).fetchall()
+    allowed = {(t, c) for t, cols in CLOSED_COLUMNS.items() for c in cols}
+    assert allowed < set(columns) and {t: list(c) for t, c in {**verify.HISTORY_COLUMNS, **verify._HISTORY_OWNER_RECORDS}.items()} == CLOSED_COLUMNS
     sup.execute(f"SET LOCAL ROLE {HISTORY}")
 
     def ok(sql: str) -> bool:
@@ -157,7 +158,7 @@ def test_the_role_reads_exactly_its_columns_and_writes_nothing(sup):
         except REFUSED:
             return False
     assert {(t, c) for t, c in columns if ok(f'SELECT "{c}" FROM public.{t} LIMIT 0')} == allowed
-    for table, cols in MIGRATION.CLOSED_COLUMNS.items():
+    for table, cols in CLOSED_COLUMNS.items():
         assert not any(ok(sql) for sql in (
             f"SELECT * FROM public.{table}", f"INSERT INTO public.{table} DEFAULT VALUES", f"DELETE FROM public.{table}",
             f"UPDATE public.{table} SET {cols[0]} = {cols[0]}", f"TRUNCATE public.{table}")), table
@@ -172,7 +173,7 @@ def test_the_role_reads_exactly_its_columns_and_writes_nothing(sup):
 
 def test_even_a_changed_body_cannot_read_an_amount(sup):
     """The limit is the owner's rights, not the text: the body replaced by one that returns a settlement's size."""
-    body = MIGRATION.CLOSED_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
+    body = RESERVES.HISTORY_SQL
     changed = re.sub(r"\$\$.*\$\$", "$$ SELECT b.imported_at, b.row_count::text, b.imported_by, b.label, NULL::uuid "
                      "FROM public.ledger_settlement_batches b $$", body, flags=re.S)
     assert changed != body
