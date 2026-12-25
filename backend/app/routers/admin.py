@@ -113,6 +113,12 @@ async def list_users(request: Request, q: str | None = Query(None, max_length=25
     return await admin_service(request).list_users(query=q, role=role, active=active, limit=limit, offset=offset)
 
 
+@router.get("/users/{user_id}")
+async def get_user(user_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
+    """One account by id: only its id, email, role and is_active, to name it before a change that takes an id."""
+    return await admin_service(request).account(user_id)
+
+
 @router.patch("/users/{user_id}")
 async def update_user(user_id: str, body: UserPatch, request: Request,
                       current: CurrentUser = Depends(require_admin),
