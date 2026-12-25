@@ -1,4 +1,4 @@
-"""GET /api/v1/admin/users/{user_id} without a database: the real app and route; only the
+"""GET /api/v1/admin/users/{user_id} and the agency list's limit, without a database: the real app and routes; only the
 administrator and the rows are stand-ins. Access through real sessions: test_admin_api.py."""
 
 from types import SimpleNamespace
@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from app.admin.service import AdminService
 from app.auth.dependencies import require_admin
 from app.main import create_app
+from app.routers import agency_portal
 
 ACCOUNT = "12345678-1234-1234-1234-123456789abc"
 ROW = {"id": ACCOUNT, "email": "owner@example.invalid", "role": "streamer", "is_active": False}
@@ -64,3 +65,16 @@ def _routes(app):
             inner = getattr(r, "routes", None) or getattr(getattr(r, "original_router", None), "routes", None)
             yield from walk(inner or [])
     return walk(app.routes)
+
+
+def test_the_agency_list_has_the_users_lists_page_limit(api, monkeypatch):
+    asked = []
+
+    async def agencies(request, where, params, limit=200, offset=0):
+        asked.append(offset)
+        return []
+    monkeypatch.setattr(agency_portal, "_agencies", agencies)
+    assert api.get("/api/v1/admin/agencies", params={"offset": 100_000}).status_code == 200
+    for offset in (100_001, 2**63):
+        assert api.get("/api/v1/admin/agencies", params={"offset": offset}).status_code == 422
+    assert asked == [100_000]
