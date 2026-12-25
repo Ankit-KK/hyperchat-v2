@@ -437,14 +437,16 @@ If a proof fails, leave the key out and the worker stopped.
 ### Payout confirmation after a restore (mandatory, every kind of restore; migration 0125)
 Payouts stay closed in a restored database until the recorded owner has compared its reserves, adjustments, exports and
 voided lines of exported batches with the last records and confirmed them. Until then no batch is closed, expired or
-rejected and no line is voided; only the calculation goes on. Do it after every kind of restore, whatever `confirmed` shows. It is the last step: the authority
-changes, the missing reserve steps and adjustments above and the comparison of the payout exports come first.
+rejected and no line is voided; only the calculation goes on. Do it after every kind of restore, whatever `confirmed`
+shows. It is the last step: the authority changes, the missing reserve steps and adjustments above, the comparison of the
+payout exports and the check of the moderation decisions (step 3) come first.
 
 | Step | What | Proof |
 |---|---|---|
 | 1 | `GET /api/v1/admin/payouts/restore-confirmation` | `intact` is true. If it is false, a record is missing or changed: stop and find the cause |
-| 2 | Compare `reserve_steps`, `adjustments`, `exports`, `exported_voids` and `fingerprint_sha256` with the last values kept outside this database, the two lists with the evidence files, and every `payout_export_delivered` line (batch and sha256) with the exports | The written comparison; its SHA-256 is the evidence of step 3 |
-| 3 | The recorded owner confirms with the passkey: `POST /api/v1/admin/payouts/restore-confirmation` with the values of step 1 **[APPROVAL]** | `confirmed` is true and `last_confirmed_at` is now |
+| 2 | Compare `reserve_steps`, `adjustments`, `exports`, `exported_voids` and `fingerprint_sha256` with the last values kept outside this database, the two lists with the evidence files, and every `payout_export_delivered` line (batch and sha256) with the exports | The written comparison, with the check of step 3; its SHA-256 is the evidence of step 4 |
+| 3 | Check the moderation decisions made after the restore point against a source outside the restored database, for example `moderation_actions` of the replaced database while it can still be read. Reject each donation again whose rejection is missing. Then repeat step 1: its values are the ones to confirm | The written check: the source, its time range and the donations rejected again. **Without a source there is no confirmation** |
+| 4 | The recorded owner confirms with the passkey: `POST /api/v1/admin/payouts/restore-confirmation` with the values of step 1 **[APPROVAL]** | `confirmed` is true and `last_confirmed_at` is now |
 
 - Keep the values of step 1 outside the database after every new reserve step, adjustment and export. A value that is higher
   outside means a lost record: do not confirm.
