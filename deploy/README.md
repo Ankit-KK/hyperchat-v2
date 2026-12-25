@@ -594,7 +594,7 @@ are never edited: record their fingerprints first (`sha256sum /etc/hyperchat/api
 /etc/nginx/sites-available/api.quicktestspace.site /etc/nginx/snippets/hyperchat-public-limit*.conf
 /etc/systemd/system/hyperchat-*.service /etc/postgresql/15/restoretest/*.conf`) and compare at the end.
 
-1. **DNS [YOU]** — `api.hyperchat.space A 129.121.132.159` (DNS only, no proxy; no AAAA: the VPS has
+1. **DNS [YOU]** — `api.hyperchat.space A <server IPv4>` (DNS only, no proxy; no AAAA: the VPS has
    no global IPv6). Check: `getent hosts api.hyperchat.space`.
 2. **User and directories [APPROVAL]** —
    `useradd --system --home-dir /opt/hyperchat-prod --no-create-home --shell /usr/sbin/nologin hyperchat-prod`;

@@ -3,8 +3,10 @@ classification (mocked transports), Discord signatures, the notification job's d
 authentication, deduplication, callback authorization and logging."""
 
 import asyncio
+import html
 import json
 import logging
+import re
 import time
 import uuid
 from datetime import UTC, datetime
@@ -23,7 +25,8 @@ from app.bots.notify import ModeratorNotifyHandler
 from app.bots.permissions import can
 from app.bots.repository import MAX_ASSIGNMENTS, Target, new_callback_id
 from app.bots.telegram import TelegramBot
-from app.dashboard.moderation import NotPaid, Step
+from app.dashboard.moderation import NotPaid, Step, TextShown
+from app.dashboard.repository import BotActor, DashboardRepository
 from app.jobs.queue import Job
 from app.jobs.retry import Permanent, Retryable
 from app.security.nonce_store import NonceReplayError
@@ -45,6 +48,7 @@ def donation(**kw):
     d = dict(id=DID, streamer_id=SID, streamer_slug="ankit", streamer_name="Ankit", donor_name=HOSTILE_NAME,
              amount=Decimal("150.00"), currency="INR", message=MESSAGE, message_visible=True, payment_status="success",
              moderation_status="pending", voice_message_url=None, media_url=None, media_type=None,
+             hypersound_url=None, ai_kind=None, ai_prompt=None,
              created_at=datetime(2026, 1, 1, 12, 0, tzinfo=UTC), mod_notified=False, too_old=False,
              telegram_enabled=True, discord_enabled=True, discord_moderation_channel_id=None,
              text_approval_required=True, voice_approval_required=True, media_approval_required=True)
@@ -74,7 +78,7 @@ def test_telegram_text_escapes_all_donor_text():
 
 
 def test_message_excerpt():
-    long = donation(message="x" * 300)
+    long = donation(message="x" * 300, moderation_status="auto_approved")  # nothing left to decide
     assert "x" * 200 + "..." in fmt.telegram_text(long) and "x" * 201 not in fmt.telegram_text(long)
 
 
@@ -137,6 +141,179 @@ def test_longest_real_r2_signed_url_fits_a_discord_button():
                         ("media_url", f"{BASE}/donation-media/{slug}_1800000000000_{'a' * 32}.webp")):
         buttons = fmt.links(donation(streamer_slug=slug, **{column: url}), BASE, FRONT, store)
         assert len(buttons) == 2 and "X-Amz-Expires=3600" in buttons[0][1] and len(buttons[0][1]) <= 512
+
+
+MEDIA_URL = f"{BASE}/donation-media/ankit_1800000000000_{'a' * 32}.png"
+LIBRARY_URL, OWN_SOUND_URL = f"{BASE}/hypersounds/air%20horn.mp3", f"{BASE}/soundboards/ankit/{uuid.uuid4()}.mp3"
+FILES = {"voice_message_url": VOICE_URL, "media_url": MEDIA_URL, "hypersound_url": LIBRARY_URL}
+CANNOT_OPEN = "Could not be opened"
+
+
+STORED = []  # the actions the last message's buttons were stored with
+
+
+def telegram_message(d, store):
+    """What the job sends one Telegram moderator: (text, the action buttons, the links)."""
+    repo = FakeRepo(d, [moderator(can_ban=True)])
+    tg, sent = sends([])
+    assert finish(run(handler(repo, tg=tg, store=store).run(job())), repo)["sent"] == 1
+    buttons = [b for r in sent[0]["reply_markup"]["inline_keyboard"] for b in r]
+    assert len(repo.callbacks) == len([b for b in buttons if "callback_data" in b])  # no unused Approve row either
+    STORED[:] = [kw["action"] for _, kw in repo.callbacks]
+    return sent[0]["text"], {b["text"] for b in buttons if "callback_data" in b}, [b["url"] for b in buttons if "url" in b]
+
+
+def pending_message(d, store):
+    """The same, from the /pending command."""
+    class Repo(BotRepo):
+        async def pending_donations(self, sid, limit=5):
+            return [d]
+    sent, repo = [], Repo(assignments=[moderator(can_ban=True)])
+    run(tbot(repo, sent=sent, store=store).handle(command("/pending")))
+    body = next(b for b in sent if b.get("reply_markup"))
+    buttons = [b for r in body["reply_markup"]["inline_keyboard"] for b in r]
+    assert len(repo.callbacks) == len([b for b in buttons if "callback_data" in b])
+    STORED[:] = [kw["action"] for kw in repo.callbacks]
+    return body["text"], {b["text"] for b in buttons if "callback_data" in b}, [b["url"] for b in buttons if "url" in b]
+
+
+def discord_message(d, store, channel):
+    """The same, as a Discord direct message or a post in the moderation channel."""
+    sent = []
+
+    def answer(request):
+        if request.url.path.endswith("/messages"):
+            sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "888888888888888888"})
+    repo = FakeRepo({**d, "telegram_enabled": False, "discord_moderation_channel_id": channel}, [moderator(can_ban=True)])
+    dc = DiscordClient(TOKEN, httpx.MockTransport(answer))
+    assert finish(run(handler(repo, dc=dc, store=store).run(job())), repo)["sent"] == 1
+    buttons = [b for r in sent[0]["components"] for b in r["components"]]
+    STORED[:] = [kw["action"] for _, kw in repo.callbacks]
+    text = "\n".join(f"{f['name']}: {f['value']}" for f in sent[0]["embeds"][0]["fields"])
+    return text, {b["label"] for b in buttons if "custom_id" in b}, [b["url"] for b in buttons if "url" in b]
+
+
+ROUTES = {"telegram": telegram_message, "pending_command": pending_message,
+          "discord_dm": lambda d, s: discord_message(d, s, None),
+          "discord_channel": lambda d, s: discord_message(d, s, "777777777777777777")}
+OTHERS = {"❌ Reject", "🚫 Ban"}
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("column", FILES)
+def test_a_file_with_a_link_can_be_opened_and_approved(route, column):
+    store = media_store()
+    text, actions, urls = ROUTES[route](donation(message=None, media_type="image", **{column: FILES[column]}), store)
+    assert actions == {"✅ Approve", *OTHERS} and CANNOT_OPEN not in text
+    assert urls == [store.presign_get(FILES[column], expires_in=3600), DASHBOARD[0][1]]
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("column", FILES)
+@pytest.mark.parametrize("case", [*NO_MEDIA, "not_this_creators"])
+def test_a_file_without_a_link_is_said_so_and_has_no_approve_button(route, column, case):
+    url = "https://evil.example/x.mp3" if case == "not_this_creators" else FILES[column]
+    store = media_store() if case == "not_this_creators" else NO_MEDIA[case]
+    text, actions, urls = ROUTES[route](donation(message=None, media_type="image", **{column: url}), store)
+    assert actions == OTHERS and urls == [DASHBOARD[0][1]]  # refusing content always works
+    assert CANNOT_OPEN in text and "Approve" in text and "Linked" not in text and "attached" not in text
+    assert url not in text
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_one_missing_file_of_two_is_enough_to_withhold_approve(route):
+    d = donation(message=None, voice_message_url=VOICE_URL, media_url="https://evil.example/x.png")
+    text, actions, _ = ROUTES[route](d, media_store())
+    assert actions == OTHERS and "Linked" in text and CANNOT_OPEN in text
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("kind, name", [("sfx", "AI sound effect"), ("music", "AI music")])
+def test_a_held_ai_sound_is_named_with_its_whole_prompt_escaped(route, kind, name):
+    prompt = "<b>*" + "x" * 492 + "</b>"  # 500 characters, the most checkout accepts
+    text, actions, _ = ROUTES[route](donation(message=None, ai_kind=kind, ai_prompt=prompt), None)
+    assert name in text and "x" * 492 in text and prompt not in text and "..." not in text
+    assert actions == {"✅ Approve", *OTHERS}  # no file exists yet: the prompt is what there is to review
+
+
+TOO_LONG = "too long to be shown whole"
+
+
+def as_read(route, text):
+    """The text as the moderator's app shows it, its escapes taken away."""
+    return re.sub(r"\\(.)", r"\1", text) if route.startswith("discord") else html.unescape(text)
+
+
+# 500 characters, the most checkout stores: plain, all escaped, two UTF-16 units each, stored entities
+@pytest.mark.parametrize("message", ["x" * 499 + "y", "<*_`>" * 100, "\U0001f600" * 500, "&lt;" * 125],
+                         ids=["plain", "escaped", "emoji", "entities"])
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_pending_message_is_shown_whole_with_approve(route, message):
+    text, actions, _ = ROUTES[route](donation(message=message), media_store())
+    assert message in as_read(route, text) and TOO_LONG not in text
+    assert actions == {"✅ Approve", "🙈 Hide Msg", *OTHERS}
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("long", [{"message": "<" * 501},
+                                  {"message": None, "ai_kind": "sfx", "ai_prompt": "<" * 501}], ids=["message", "prompt"])
+def test_a_pending_text_that_cannot_be_shown_whole_has_no_approve_button(route, long):
+    text, actions, _ = ROUTES[route](donation(donor_name="Asha", **long), media_store())
+    assert "<" * 500 + "..." in as_read(route, text) and "<" * 501 not in as_read(route, text)
+    assert TOO_LONG in text and "Approve" in text
+    assert actions == ({"🙈 Hide Msg", *OTHERS} if long["message"] else OTHERS)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("message, visible, hidden", [
+    (MESSAGE, False, True), (MESSAGE, True, False), (None, False, False), ("x" * 501, False, True),
+], ids=["hidden", "shown", "none", "long"])
+def test_a_message_says_hidden_exactly_when_its_approve_button_is_the_hidden_one(route, message, visible, hidden):
+    text, actions, _ = ROUTES[route](donation(message=message, message_visible=visible), media_store())
+    assert (fmt.HIDDEN in text) is hidden and "✅ Approve" in actions
+    assert ("approve_hidden" in STORED, "approve" in STORED) == (hidden, not hidden)
+    assert visible or ("script" not in text and "xxx" not in text)  # the hidden text itself is never sent
+
+
+@pytest.mark.parametrize("filler", ["<", "\U0001f600"], ids=["escaped", "emoji"])
+@pytest.mark.parametrize("size", [500, 501])
+def test_the_longest_message_stays_within_both_services_limits(filler, size):
+    d = donation(donor_name="<" * 100, message=filler * size, ai_kind="music", ai_prompt=filler * size,
+                 voice_message_url="https://evil.example/x.webm", media_url=MEDIA_URL, hypersound_url=LIBRARY_URL)
+
+    def units(text):  # UTF-16, the larger way to count
+        return len(text.encode("utf-16-le")) // 2
+    buttons = fmt.links(d, BASE, FRONT, media_store())
+    assert units(html.unescape(re.sub(r"</?[bi]>", "", fmt.telegram_text(d, buttons)))) <= 4096
+    embed = fmt.discord_payload(d, {}, buttons, [])["embeds"][0]
+    assert all(0 < units(f["value"]) <= 1024 and units(f["name"]) <= 256 for f in embed["fields"])
+    assert units(embed["title"] + embed["footer"]["text"] + "".join(f["name"] + f["value"] for f in embed["fields"])) <= 6000
+
+
+@pytest.mark.parametrize("url", [LIBRARY_URL, f"{BASE}/hypersounds/air horn.mp3", OWN_SOUND_URL])
+def test_a_held_hypersound_is_named_and_linked(url):
+    text, _, urls = telegram_message(donation(message=None, hypersound_url=url), media_store())
+    assert "HyperSound" in text and len(urls) == 2
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("url", [
+    OWN_SOUND_URL.replace("/ankit/", "/other/"),               # another creator's sound
+    VOICE_URL, MEDIA_URL,                                      # this creator's files, but not a HyperSound
+    LIBRARY_URL.replace(BASE, "https://evil.example"),         # another host
+    LIBRARY_URL + "?x=1", f"{BASE}/hypersounds/../x.mp3", f"{BASE}/private/x.mp3"],
+    ids=["other_creator", "voice", "picture", "other_host", "query", "relative", "other_folder"])
+def test_a_hypersound_the_player_would_refuse_gets_no_link_and_no_approve(route, url):
+    text, actions, urls = ROUTES[route](donation(message=None, hypersound_url=url), media_store())
+    assert urls == [DASHBOARD[0][1]] and actions == OTHERS and CANNOT_OPEN in text
+
+
+def test_an_auto_approved_sound_message_is_unchanged():
+    plain = donation(moderation_status="auto_approved", message=None)
+    for sound in ({"hypersound_url": LIBRARY_URL}, {"ai_kind": "sfx", "ai_prompt": "a loud horn"}):
+        for store in (media_store(), None):
+            assert telegram_message({**plain, **sound}, store) == telegram_message(plain, store)
 
 
 def test_keyboard_layout():
@@ -403,7 +580,8 @@ def test_job_sends_the_signed_url_or_no_media_button(case, caplog):
     urls = [b["url"] for b in buttons if "url" in b]
     expected = [store.presign_get(VOICE_URL, expires_in=3600)] if case == "signed" else []
     assert urls == [*expected, DASHBOARD[0][1]] and VOICE_URL not in json.dumps(sent)
-    assert len([b for b in buttons if "callback_data" in b]) == 3
+    labels = [b["text"] for b in buttons if "callback_data" in b]
+    assert labels == (["✅ Approve"] if case == "signed" else []) + ["❌ Reject", "🙈 Hide Msg"]
     assert "r2.example.test" not in "".join(r.getMessage() + str(r.__dict__) for r in caplog.records)
 
 
@@ -629,6 +807,30 @@ def test_telegram_not_paid_and_unchanged():
     assert "No change" in body["text"]
 
 
+def test_telegram_hidden_approve_is_an_approve_only_while_the_text_is_hidden():
+    moderation = Moderation()
+    for stored, flag in (("approve_hidden", True), ("approve", False)):
+        run(tbot(BotRepo(row(action_type=stored), moderator()), moderation=moderation).handle(callback_update()))
+        args, kwargs = moderation.calls.pop()
+        assert args == (SID, DID, "approve") and kwargs["only_if_hidden"] is flag
+
+
+def test_telegram_hidden_approve_needs_the_approve_permission():
+    moderation = Moderation()
+    bot = tbot(BotRepo(row(action_type="approve_hidden"), moderator(can_approve=False)), moderation=moderation)
+    assert "No permission" in run(bot.handle(callback_update()))[1]["text"] and moderation.calls == []
+
+
+def test_telegram_refuses_when_the_text_was_made_visible_and_keeps_the_buttons():
+    sent = []
+    bot = tbot(BotRepo(row(action_type="approve_hidden"), moderator()), sent=sent,
+               moderation=Moderation(error=TextShown()))
+    for update_id in (1, 2):  # a second press is refused too
+        answer = run(bot.handle(callback_update(update_id=update_id)))[1]["text"]
+        assert "message has changed" in answer and "/pending" in answer
+    assert sent == []  # the clicked message is not edited: nothing was decided
+
+
 def test_telegram_duplicate_updates_are_ignored():
     moderation = Moderation()
     bot = tbot(BotRepo(row(), moderator()), moderation=moderation)
@@ -761,6 +963,82 @@ def test_discord_button_for_a_creator_outside_the_allowlist_never_moderates():
                creators=frozenset({"authtest-p11-bots"}))
     status, body = call(bot, private, interaction(iid="3003"))
     assert status == 200 and body["type"] == 4 and body["data"]["flags"] == 64 and moderation.calls == []
+
+
+def test_discord_hidden_approve():
+    private, public = keypair()
+    stored = row(recipient_id="777777777777777777", moderator_id=None, action_type="approve_hidden")
+    moderation = Moderation()
+    call(dbot(BotRepo(stored, moderator()), public, moderation), private, interaction(iid="4001"))
+    (args, kwargs), = moderation.calls
+    assert args == (SID, DID, "approve") and kwargs["only_if_hidden"] is True
+    denied = Moderation()
+    bot = dbot(BotRepo(stored, moderator(can_approve=False)), public, denied)
+    _, body = call(bot, private, interaction(iid="4002"))
+    assert "permission" in body["data"]["content"] and denied.calls == []
+    bot = dbot(BotRepo(stored, moderator()), public, Moderation(error=TextShown()))
+    for iid in ("4003", "4004"):
+        _, body = call(bot, private, interaction(iid=iid))
+        assert body["type"] == 4 and body["data"]["flags"] == 64  # only the presser sees it; the post stays
+        assert "message has changed" in body["data"]["content"] and "dashboard" in body["data"]["content"]
+
+
+class ScriptedDb:
+    """The connection DashboardRepository.moderate uses: one donation; records every statement and the outcome."""
+
+    def __init__(self, **kw):
+        self.donation = dict(id=DID, donor_name="Asha", amount_inr=100, payment_status="success",
+                             moderation_status="pending", message_visible=True, realtime_emit=True) | kw
+        self.sql, self.rolled_back = [], None
+
+    def __call__(self):
+        return self
+
+    def transaction(self):
+        return self
+
+    def cursor(self, **kw):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, kind, exc, tb):
+        self.rolled_back = kind is not None
+
+    async def execute(self, sql, params=None):
+        self.sql.append((" ".join(sql.split()), params))
+
+    async def fetchone(self):
+        return self.donation
+
+
+def approve(db, **kw):
+    return run(DashboardRepository(db).moderate(SID, DID, "approve", actor_user_id=None, actor_label="Mod", notes=None,
+                                                bot=BotActor("telegram", str(uuid.uuid4()), "111111111"), **kw))
+
+
+def test_the_core_refuses_a_hidden_approve_once_the_text_is_visible_and_writes_nothing():
+    db = ScriptedDb(message_visible=True)
+    for _ in range(2):
+        with pytest.raises(TextShown):
+            approve(db, only_if_hidden=True)
+        assert db.rolled_back
+    assert len(db.sql) == 2 and all(s.startswith("SELECT") and s.endswith("FOR UPDATE") for s, _ in db.sql)
+
+
+@pytest.mark.parametrize("visible, only_if_hidden", [(False, True), (True, False), (False, False)])
+def test_the_core_approves_otherwise_and_audits_approve(visible, only_if_hidden):
+    db = ScriptedDb(message_visible=visible)
+    step = approve(db, only_if_hidden=only_if_hidden)[1]
+    assert step == Step("applied", "approved", visible, approve=True, totals_delta=1)
+    audit, = [params for sql, params in db.sql if sql.startswith("INSERT INTO public.moderation_actions")]
+    assert "approve" in audit and "approve_hidden" not in audit
+
+
+def test_a_hidden_approve_on_a_donation_someone_else_approved_is_unchanged():
+    db = ScriptedDb(message_visible=True, moderation_status="approved")
+    assert approve(db, only_if_hidden=True)[1].result == "unchanged"
 
 
 def test_discord_unchanged_is_reported_honestly():
