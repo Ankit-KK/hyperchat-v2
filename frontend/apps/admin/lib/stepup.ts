@@ -99,8 +99,8 @@ function same(a: StepUpAction, b: StepUpAction): boolean {
  * request is sent ONCE more with it. Any other answer, a declined approval or a failed check returns without a retry.
  *
  * `preview` (left out only for an action the API binds to a passkey in every enforcement state) is approved before the
- * FIRST request: enforcement may have been set back to draft since the page loaded, and the API would then make the
- * change at once. When the API asks for exactly those values, that approval counts and there is no second one.
+ * FIRST request: the page asks first, so nothing is sent before the approval. When the API asks for exactly those
+ * values, that approval counts and there is no second one.
  */
 export async function withStepUp<T>({
   send,
