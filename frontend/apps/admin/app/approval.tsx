@@ -7,18 +7,35 @@ import { major, type Ctx } from "../lib/admin";
 import { adminApi } from "../lib/api";
 import { withStepUp, type Expected } from "../lib/stepup";
 
+/** 0112: collected from the decision itself and sent by the worker while onboarding email is on. */
+const DECISION_EMAIL =
+  "The applicant is told the decision by email (once onboarding email is on), without any reason.";
+
+const KIND: Record<string, string> = {
+  streamer: "creator account",
+  user: "plain account",
+  admin: "administrator",
+};
+/** The account a new owner's id was read as. */
+export type NewOwner = { id: string; email: string; role: string };
+
 /**
  * What an approval does, in plain words, from the exact values the passkey will sign (never from the form). `who`
- * names the creator or account the caller is acting on, for the words only (the values stay the API's).
+ * names the creator or account the caller is acting on, for the words only (the values stay the API's); `owner` is
+ * named only when the approved values hold exactly its id.
  */
-export function describe({ action, params }: StepUpAction, who = "this creator"): string {
+export function describe({ action, params }: StepUpAction, who = "this creator", owner?: NewOwner): string {
   const p = params as Record<string, unknown>;
   const s = (key: string) => String(p[key] ?? "");
+  const named =
+    owner && owner.id === p.user_id
+      ? ` The new owner is ${owner.email} (${KIND[owner.role] ?? owner.role}).`
+      : "";
   switch (action) {
     case "creator.create":
       return `Create the creator "${s("name")}" at /${s("slug")}, paid into the "${s("razorpay_account")}" payment account. It starts pending: not live and with no owner until someone activates it.`;
     case "creator.activate":
-      return `Activate ${who}: its public page goes live at once and it can take donations.`;
+      return `Activate ${who}: its public page goes live at once and it can take donations. The first time, its owner is told by email (once onboarding email is on).`;
     case "creator.reactivate":
       return `Reactivate ${who}: its public page comes back and it can take donations again.`;
     case "ledger.settlement.import":
@@ -43,24 +60,18 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
     case "creator.suspend":
       return `Suspend ${who}: its public page disappears, as if it did not exist, and it refuses new donations. Its owner keeps the dashboard, the OBS links and the history. Reason: ${s("reason")}`;
     case "creator.owner.assign":
-      return `Make the account ${s("user_id")} the owner of ${who}. Any OBS links ${who} already has stop working. If ${who} is live and that account has no approved identity verification, ${who} stops taking new donations until it has one.`;
+      return `Make the account ${s("user_id")} the owner of ${who}.${named} Any OBS links ${who} already has stop working. If ${who} is live and that account has no approved identity verification, ${who} stops taking new donations until it has one.`;
     case "creator.owner.transfer":
-      return `Move ${who} from the account ${s("expected_owner_id")} to the account ${s("user_id")}. The current owner is signed out everywhere and loses this creator's dashboard. All its OBS links stop working at once: the new owner makes new ones.`;
-    case "admin.user.change": {
-      const role: Record<string, string> = {
-        streamer: "creator account",
-        user: "plain account",
-        admin: "administrator",
-      };
+      return `Move ${who} from the account ${s("expected_owner_id")} to the account ${s("user_id")}.${named} The current owner is signed out everywhere and loses this creator's dashboard. All its OBS links stop working at once: the new owner makes new ones.`;
+    case "admin.user.change":
       return (
-        `Set ${who} to: ${role[s("role")] ?? s("role")}, ${p.is_active === false ? "DEACTIVATED" : "active"}, ` +
+        `Set ${who} to: ${KIND[s("role")] ?? s("role")}, ${p.is_active === false ? "DEACTIVATED" : "active"}, ` +
         `${p.streamer_id ? `linked to the creator ${s("streamer_id")}` : "not linked to any creator"}. ` +
         "They are signed out everywhere." +
         (p.is_active === false
           ? " A deactivated account cannot sign in, and its open password-reset links stop working."
           : "")
       );
-    }
     case "admin.user.email":
       return `Change the email of ${who} to ${s("email")}. They are signed out everywhere, their open reset and verification links stop working, their Google sign-in links are removed, and the new email is unverified. No email is sent.`;
     case "user.sessions.revoke":
@@ -87,17 +98,22 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
     case "partner_key.revoke":
       return `Revoke the API key ${who} for good: requests with it are refused from now on. The partner's other keys keep working.`;
     case "agency.application.approve":
-      return `Approve the agency application of "${s("organization_name")}" (contact ${s("email")}): an active agency is created. It gets no account, no commission rate and no right to invoice yet, and no email is sent.`;
+      return `Approve the agency application of "${s("organization_name")}" (contact ${s("email")}): an active agency is created. It gets no account, no commission rate and no right to invoice yet. ${DECISION_EMAIL}`;
     case "agency.application.reject":
-      return `Reject the agency application of ${who}, with the reason given. No email is sent, and they may apply again.`;
+      return `Reject the agency application of ${who}, with the reason given. ${DECISION_EMAIL} They may apply again.`;
     case "agency.owner.invite":
       return `Email an owner invitation for ${who} to ${s("email")}. Any earlier open owner invitation stops working. The owner account is created only if they accept within 7 days.`;
     case "agency.suspend":
       return `Suspend ${who} (cause: ${s("cause")}). Its commission keeps being recorded but is held, it cannot submit invoices and none is approved.${p.cause === "for_cause" ? " A for-cause hold opens that only the owner's recorded decision can close." : ""}`;
     case "agency.reinstate":
       return `Reinstate ${who}: it can submit invoices again. Held commission is not released by this; the owner records that.`;
-    case "agency.close":
-      return `Close ${who} for good (cause: ${s("cause")}). It can never reopen; every partnership it has with a creator ends; its open invitations are withdrawn; everyone signed in to its portal is signed out and cannot sign in again. No money moves: invoices already submitted stay reviewable and nothing it has earned is cancelled.`;
+    case "agency.close": {
+      // agency_portal_access (0080): only these two causes leave a closed agency its restricted portal
+      const access = ["agency_request", "admin_decision"].includes(s("cause"))
+        ? "is signed out, but can sign in again to see its balance and submit invoices for what it earned, unless a for-cause hold keeps it locked out"
+        : "is signed out and cannot sign in again";
+      return `Close ${who} for good (cause: ${s("cause")}). It can never reopen; every partnership it has with a creator ends; its open invitations are withdrawn; everyone signed in to its portal ${access}. No money moves: invoices already submitted stay reviewable and nothing it has earned is cancelled.`;
+    }
     case "agency.classify":
       return p.classification === "real"
         ? `Mark ${who} as a real agency: the public statistics count it and its creators. Nothing else changes: not its partnerships, commission, invoices or holds.`
@@ -177,14 +193,19 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
 type Mode = "passkey" | "draft" | "confirm";
 
 export function useApproval() {
-  const [asked, setAsked] = useState<{ action: StepUpAction; mode: Mode; who?: string } | null>(null);
+  const [asked, setAsked] = useState<{
+    action: StepUpAction;
+    mode: Mode;
+    who?: string;
+    owner?: NewOwner;
+  } | null>(null);
   const answer = useRef<((yes: boolean) => void) | null>(null);
   const approve = useCallback(
-    (action: StepUpAction, mode: Mode = "passkey", who?: string) =>
+    (action: StepUpAction, mode: Mode = "passkey", who?: string, owner?: NewOwner) =>
       new Promise<boolean>((resolve) => {
         answer.current?.(false); // an approval still open elsewhere on the page is declined, never left hanging
         answer.current = resolve;
-        setAsked({ action, mode, who });
+        setAsked({ action, mode, who, owner });
       }),
     [],
   );
@@ -201,7 +222,7 @@ export function useApproval() {
       <h3 id="approval-heading" className="text-base font-semibold">
         {asked.mode === "passkey" ? "Approve with your passkey" : "Confirm this change"}
       </h3>
-      <p>{describe(asked.action, asked.who)}</p>
+      <p>{describe(asked.action, asked.who, asked.owner)}</p>
       {asked.mode === "draft" && (
         <p className="text-muted-foreground">
           No passkey is used yet: passkey approval is not switched on, so confirming sends it straight away.
@@ -249,11 +270,11 @@ const NOT_CONFIRMED = {
 };
 
 /**
- * A sensitive change. Enforcement "active": withStepUp, whose single approval shows the API's own exact values. Any
- * other state: the API never asks for a passkey, so the same plain-words confirmation is shown first, with the values
- * about to be sent (`preview`), and only a confirmation sends the request (once, no grant). `passkey: false`: a change
+ * A sensitive change. Enforcement "active": withStepUp, asked first with `preview` (the values about to be sent). Any
+ * other state: the API never asks for a passkey, so the same plain-words confirmation is shown first, with the
+ * same values, and only a confirmation sends the request (once, no grant). `passkey: false`: a change
  * no route binds to a passkey (suspend, sessions/revoke) that is still always asked first. `always`: the API asks for
- * the passkey in every enforcement state.
+ * the passkey in every enforcement state, so its first answer comes before any change and gives the exact values.
  */
 export function useGuard(ctx: Ctx) {
   const { approve, panel, cancel } = useApproval();
@@ -261,14 +282,20 @@ export function useGuard(ctx: Ctx) {
     expect: Expected & { target: string },
     preview: Record<string, unknown>,
     send: (grant: string | null) => Promise<ApiResult<T>>,
-    { passkey = true, who, always = false }: { passkey?: boolean; who?: string; always?: boolean } = {},
+    {
+      passkey = true,
+      who,
+      always = false,
+      owner,
+    }: { passkey?: boolean; who?: string; always?: boolean; owner?: NewOwner } = {},
   ): Promise<ApiResult<T>> => {
     // always: a step-up the API requires even while enforcement is draft: never the draft shortcut
     if (always || (passkey && ctx.enforcement === "active"))
       return withStepUp({
         send,
         expect,
-        approve: (a) => approve(a, "passkey", who),
+        preview: always ? undefined : { action: expect.action, target: expect.target, params: preview },
+        approve: (a) => approve(a, "passkey", who, owner),
         api: adminApi,
         admin: ctx.admin,
         credentials: ctx.credentials,
@@ -278,6 +305,7 @@ export function useGuard(ctx: Ctx) {
         { action: expect.action, target: expect.target, params: preview },
         passkey ? "draft" : "confirm",
         who,
+        owner,
       ))
         ? send(null)
         : (NOT_CONFIRMED as ApiResult<T>))();

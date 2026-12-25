@@ -123,6 +123,8 @@ def test_no_sign_in_secret_on_the_general_role_and_the_auth_connections_per_rout
     make_user(admin_email, role="admin")
     admin_headers = csrf_headers(login(admin, admin_email))
     seen["GET /admin/users"] = measure(recorded, lambda: admin.get("/api/v1/admin/users"))
+    account = make_user("secret-account" + DOMAIN)
+    seen["GET /admin/users/{id}"] = measure(recorded, lambda: admin.get(f"/api/v1/admin/users/{account}"))
 
     # moved to this role by migration 0118
     first, second = (make_user(f"secret-owner{n}" + DOMAIN) for n in (1, 2))
@@ -152,6 +154,7 @@ def test_no_sign_in_secret_on_the_general_role_and_the_auth_connections_per_rout
         "GET /auth/google/callback (first, by email)": (3, 1),  # identity, account by email, link + session
         "GET /auth/google/callback (again, by subject)": (2, 1),  # identity, session
         "GET /admin/users": (1, 1),
+        "GET /admin/users/{id}": (0, 0),  # id, email, role and state only
         "POST /admin/creators/{id}/owner": (1, 1),
         "POST /admin/creators/{id}/owner/transfer": (1, 1),
         "POST /admin/applications/{id}/invite": (0, 0),  # hyperchat_lifecycle (0038); with a grant: stepup/test_mfa_api.py
