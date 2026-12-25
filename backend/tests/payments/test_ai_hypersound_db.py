@@ -50,7 +50,7 @@ def test_an_ai_request_is_paid_auto_approved_and_kept_out_of_stream_payloads(cli
     assert row == ("success", "auto_approved", None, kind, SECRET, seconds) and jobs == 1
     stream = asyncio.run(RealtimeRepository(factory()).donation(did, sid))  # the realtime and OBS payload source
     assert stream["ai_kind"] == kind and "ai_prompt" not in stream
-    assert SECRET not in str(now_playing(stream, "tts", None))
+    assert SECRET not in str(now_playing(stream, "tts"))
 
 
 def test_the_dashboard_and_admin_show_the_prompt_and_hide_it_once_moderation_blocked_it(client):  # noqa: F811

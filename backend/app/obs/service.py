@@ -264,7 +264,7 @@ class ObsService:
         by the publisher's renderer, with the same event_id (docs/obs-alert-recovery.md)."""
         await self._overlay_streamer(caller, obs_tokens, "alerts")
         event = await self.realtime.latest_alert(caller.info.streamer_id)
-        rendered = await Renderer(self.realtime, SILENCE_PATH).render(event) if event else None
+        rendered = await Renderer(self.realtime).render(event) if event else None
         return {"alert": {"event": event.event, "data": rendered.data} if isinstance(rendered, Rendered) else None}
 
     async def claim(self, caller: ObsCaller) -> ClaimResult:
@@ -315,4 +315,4 @@ class ObsService:
     def claim_body(result: ClaimResult) -> dict:
         item = result.item
         return {"donation_id": item.donation["id"], "kind": item.kind, "audio_url": item.audio_url,
-                "display": now_playing(item.donation, item.kind, item.audio_url)}
+                "display": now_playing(item.donation, item.kind)}

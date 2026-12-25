@@ -79,8 +79,11 @@ async def streamer_pricing(slug: str, request: Request, response: Response,
 
 @streamers_router.get("/{slug}/soundboard", response_model=Soundboard)
 async def streamer_soundboard(slug: str, request: Request, response: Response) -> Soundboard:
-    result = await _service(request).soundboard(slug)
-    _cache(response, "soundboard")
+    result, complete = await _service(request).soundboard(slug, getattr(request.app.state, "hypersounds", None))
+    if complete:
+        _cache(response, "soundboard")
+    else:  # what is buyable could not be read: do not keep "nothing" for a minute
+        response.headers["Cache-Control"] = "no-store"
     return result
 
 
@@ -133,7 +136,7 @@ async def play_sound(slug: str, body: PlayRequest, request: Request, response: R
     if not origin or origin not in request.app.state.settings.donor_tier:
         security_event("media_access_rejected", reason="bad_origin", client_ip=client_ip(request))
         raise ApiError(403, "Request origin not allowed", "bad_origin")
-    result = await playback.public_preview(slug, body.sound_url, client_ip(request))
+    result = await playback.public_preview(slug, body, client_ip(request))
     response.headers["Cache-Control"] = "no-store"
     return PlayUrl(**result)
 
