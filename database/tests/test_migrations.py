@@ -9656,6 +9656,7 @@ CALLED_9027 = {  # the API's role alone may run them; 0122 has the other three o
     "creator_classify(uuid[],uuid,text,text)",
     "kyc_clear_payout_hold(uuid,uuid,text)", "kyc_apply_refresh(uuid,text,jsonb,timestamp with time zone,uuid)",
 }
+LIST_9027 = "agency_payment_safeguards_missing()"  # test_admin_session_functions.py compares its text
 WRITE_9027 = "agency_invoice_payment_write(uuid,uuid,uuid,text,date,text,text,text,text)"  # what two of them call; no runtime role may
 WRAPPERS_9027 = {f for f in CALLED_9027 if f.startswith(("agency_invoice_payment_record(", "agency_invoice_payment_correct("))}
 
@@ -9675,9 +9676,9 @@ def _execute_9027() -> dict[str, tuple]:
             ([*CALLED_9027, WRITE_9027],))}
 
 
-def test_9027_changes_exactly_24_function_texts_one_trigger_and_no_right(monkeypatch):
+def test_9027_changes_exactly_25_function_texts_one_trigger_and_no_right(monkeypatch):
     """The real rights of the 25 functions and of the writer behind two of them, before, after and after the downgrade:
-    the same. Besides, one trigger and its function, which nobody may run. The downgrade restores everything.
+    the same. Besides, the list that knows one of their texts, and one trigger and its function, which nobody may run. The downgrade restores everything.
     (What the check refuses: backend/tests/stepup/test_admin_session_functions_db.py.)"""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
@@ -9701,8 +9702,8 @@ def test_9027_changes_exactly_24_function_texts_one_trigger_and_no_right(monkeyp
         (guard,) = [f for f in new if f[0] == "user_invites_administrator()"]
         assert guard[2:] == ("hyperchat_owner", "{hyperchat_owner=X/hyperchat_owner}")
         new.remove(guard)
-        assert {f[0] for f in lost} == {f[0] for f in new} == (CALLED_9027 - WRAPPERS_9027) | {WRITE_9027}
-        assert len(new) == 24 and {(f[0], *f[2:]) for f in lost} == {(f[0], *f[2:]) for f in new}  # owner, grants
+        assert {f[0] for f in lost} == {f[0] for f in new} == (CALLED_9027 - WRAPPERS_9027) | {WRITE_9027, LIST_9027}
+        assert len(new) == 25 and {(f[0], *f[2:]) for f in lost} == {(f[0], *f[2:]) for f in new}  # owner, grants
         command.downgrade(cfg, base)
         assert _whole_schema() == before and _execute_9027() == rights
         command.upgrade(cfg, "9027")

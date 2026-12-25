@@ -3051,8 +3051,10 @@ HEAD_DELTAS = {
         "stricter isolation level (same signatures, definers and ACLs), two of them pinned here: "
         "ledger_creator_rate_set and ledger_admin_creator_rates (0102's). 0122 has the check of the ledger's entry list, "
         "summary and settlement preview. A trigger asks the same of an invitation (user_invites is not in TRIGGER_RELS). "
+        "agency_payment_safeguards_missing expects the new text of agency_verification_record, one of the 24. "
         "No table, table grant, role, rate row, ledger entry or rule changes.",
-        pins={"ledger_creator_rate_set": "9967ba7b80cfb48426d1884ea9ee2a49",  # re-pinned; md5(prosrc) of the rendered bodies
+        pins={"agency_payment_safeguards_missing": "11a57361a1d9126984e39a74a477bfae",
+              "ledger_creator_rate_set": "9967ba7b80cfb48426d1884ea9ee2a49",  # re-pinned; md5(prosrc) of the rendered bodies
               "ledger_admin_creator_rates": "418742c24baf988c54c3525c8fe7eea3"},
     ),
 }
