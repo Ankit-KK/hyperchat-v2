@@ -20,10 +20,9 @@ from tests.integration import fixture_db, make_donation, requires_db, target, we
 from tests.jobs.test_jobs_db import factory
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import _paid_in, _post
-from tests.payments.test_ledger_import_0147_db import ACTION, CREATOR_INDEX, IMPORT, PAYMENT_INDEX, fill, imported, lines
+from tests.payments.test_ledger_import_0147_db import CREATOR_INDEX, IMPORT, PAYMENT_INDEX, approval, fill, imported, lines
 from tests.payments.test_payout_batches_db import record_approver
 from tests.payments.test_settlement_history_0124_db import _administrator, old_db  # noqa: F401 (old_db: the fixture)
-from tests.stepup.test_stepup_db import grant, make_verifier
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env"), pytest.mark.timeout(900)]  # the "before" figures take minutes
 INDEXES = {
@@ -66,10 +65,9 @@ def _plans(record, name: str, who: tuple) -> None:
     with fixture_db() as conn:
         for search, sql in SEARCHES.items():
             record(f"plan_{name}_{search}", "\n".join(r[0] for r in conn.execute(f"EXPLAIN (ANALYZE, BUFFERS) {sql}")))
-    uid, sid, auth = who
+    uid, sid, _ = who
     rows, sha = lines(1, 50), secrets.token_hex(32)
-    g = grant(make_verifier(), uid, sid, auth, {"action": ACTION, "target": f"settlement-file:{sha}", "params": {
-        "provider": "razorpay", "rows": "50", "sha256": sha, "amount_unit": "minor"}})
+    g = approval(who, rows, sha)
     seen: dict[str, list] = {}
 
     def noted(diagnostic) -> None:

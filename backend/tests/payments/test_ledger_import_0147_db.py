@@ -83,16 +83,19 @@ def _more(before: dict, after: dict) -> dict:
     return {name: after[name] - before[name] for name in before}
 
 
-def imported(who: tuple, rows: list[dict], *, sha: str | None = None, keep: bool = True, unlimited: bool = False,
-             between=None) -> tuple[dict, float, dict]:
-    """(result, seconds, scans) of one import by `who`, as the API does it: the passkey and the import in one transaction.
-    keep=False rolls it back. `between` runs after the passkey, before the import."""
-    uid, sid, auth = who
-    sha = sha or secrets.token_hex(32)
-    g = grant(make_verifier(), uid, sid, auth, {"action": ACTION, "target": f"settlement-file:{sha}", "params": {
+def approval(who: tuple, rows: list[dict], sha: str) -> dict:
+    """The passkey approval of one file. An administrator gets ten in ten minutes, and each is valid for two minutes."""
+    return grant(make_verifier(), *who, {"action": ACTION, "target": f"settlement-file:{sha}", "params": {
         "provider": "razorpay", "rows": str(len(rows)), "sha256": sha, "amount_unit": "minor"}})
-    if between is not None:
-        between()
+
+
+def imported(who: tuple, rows: list[dict], *, sha: str | None = None, keep: bool = True, unlimited: bool = False,
+             g: dict | None = None) -> tuple[dict, float, dict]:
+    """(result, seconds, scans) of one import by `who`, as the API does it: the passkey and the import in one transaction.
+    keep=False rolls it back. `g`: an approval that was not used yet."""
+    uid, sid, _ = who
+    sha = sha or secrets.token_hex(32)
+    g = g or approval(who, rows, sha)
     with db() as conn, conn.transaction(force_rollback=not keep):
         if unlimited:
             conn.execute("SET LOCAL statement_timeout = 0")
@@ -313,24 +316,27 @@ def stopping(table: str, at: str, how: str):
 
 
 def test_an_import_that_fails_anywhere_leaves_every_table_as_it_was(fresh):
-    """Every row of every table, the passkey included. An error of the database and a stop by it, at each point."""
+    """Every row of every table. An error of the database and a stop by it, at each point. The approval stays unused: the
+    same one is presented again after each failure."""
     fill(400)
     who = owner("atomic")
     with fixture_db() as conn:
         conn.execute(STOP)
     assert imported(who, lines(301, 400))[0]["result"] == "imported"  # one settlement and its reconciliation are there
     rows, sha = lines(1, 200, lambda n: f"setl_STOP{(n - 1) // 40}"), secrets.token_hex(32)  # five settlements
-    points = [("batches", sha), *((table, f"line_VOL{n}") for table in ("lines", "line_states", "matches")
-                                  for n in (1, 100, 200)),
-              *(("reconciliations", str(n)) for n in (1, 3, 5))]  # the first, the third and the last of them
-    for table, at in points:
-        for how in ("53100", "57014"):  # disk full; stopped, as by the statement limit
-            before = {}
-            with stopping(table, at, how), pytest.raises(psycopg.Error) as failed:
-                imported(who, rows, sha=sha, between=lambda: before.update(_rows()))
-            assert failed.value.sqlstate == how, (table, at)
-            assert _rows() == before, (table, at, how)
-    done, _, _ = imported(who, rows, sha=sha)  # the same file afterwards
+    each = ("line_VOL1", "line_VOL100", "line_VOL200")
+    points = {"batches": (sha,), "lines": each, "line_states": each, "matches": each,
+              "reconciliations": ("1", "3", "5")}  # the first, the third and the last of them
+    for table, places in points.items():
+        g = approval(who, rows, sha)
+        before = _rows()
+        for at in places:
+            for how in ("53100", "57014"):  # disk full; stopped, as by the statement limit
+                with stopping(table, at, how), pytest.raises(psycopg.Error) as failed:
+                    imported(who, rows, sha=sha, g=g)
+                assert failed.value.sqlstate == how, (table, at)
+                assert _rows() == before, (table, at, how)
+    done, _, _ = imported(who, rows, sha=sha, g=g)  # the same file and approval afterwards
     assert (done["result"], done["lines_new"], done["reconciliations_written"]) == ("imported", 200, 5)
 
 
