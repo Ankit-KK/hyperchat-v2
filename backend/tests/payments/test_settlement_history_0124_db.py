@@ -220,6 +220,8 @@ class History:
             self.rows[name] = _row(name, pid[name], of="split")
         self.rows["empty"] = {**self.rows["empty"], "occurred_at": None, "settled": None, "on_hold": None, "settled_at": None}
         self.first = _row("first", pid["first"])  # its settlement is not known before the upgrade
+        self.stripe = _line("line_stripeapi", "pi_HISTnobody", 10000, settlement="po_HISTAPI", currency="USD", fee=300,
+                            utr=None, settled=None, on_hold=None, status="pending", when=WHEN)
         self.clerk, self.owner = _administrator("clerk"), _administrator("owner")
         record_approver(self.clerk[0])  # an earlier recorded owner; the newest row counts
         record_approver(self.owner[0])
@@ -254,7 +256,7 @@ class History:
         _old_receipt("setl_HISTunknown", None, 0, supersedes=gone)
         self.orphan = _old_receipt(None, None, 500)
         _old_receipt("setl_HISTapiheld", "UTREARLY", NET)  # no such settlement yet
-        _old_receipt("po_HIST", "UTRPLAIN", 9700, provider="stripe", stage="partner_received", currency="USD")
+        _old_receipt("po_HIST", "UTRFIRST", 9700, provider="stripe", stage="partner_received", currency="USD")
         with fixture_db() as conn:
             self.statement = conn.execute(
                 "INSERT INTO public.ledger_settlement_receipts (provider, stage, settlement_ref, reference, currency, "
@@ -267,6 +269,7 @@ class History:
         for row in (_held(r["filethenapi"]), _held(r["apiheld"]), r["apireleased"], _held(r["lifted"]), r["heldbyfile"],
                     r["agreed"], r["splitA"], r["usdapi"]):
             assert _synced([row], receipt=False)["result"] == "applied"
+        assert _synced([self.stripe], provider="stripe", status="paid", receipt=False)["result"] == "applied"
         assert _synced([r["mismatch"]], reported=1, receipt=False)["discrepancies_new"] == 1
         changed = {**r["refused"], "gross_minor": 12000, "net_minor": 11764}
         assert _synced([changed], receipt=False)["result"] == "conflict"
@@ -325,6 +328,7 @@ def _check_history(h: History) -> None:
     assert [m[0] for m in _matches("line_usd")] == ["fx_difference", "pending"]
     for name, expected in RECONCILED.items():
         assert _recon("razorpay", f"setl_HIST{name}") == [("bank_credit", *expected)], name
+    assert _state("line_stripeapi") == (None, None, "stripe_api")
     assert _recon("stripe", "po_HIST") == [("partner_received", "matched", 9700, 9700, 0)]
     assert _receipt_rows("setl_HISTapiheld") == [("accounted", NET), ("unexpected_receipt", NET)]
     reads = _reads(h)
@@ -394,6 +398,10 @@ def test_the_history_is_the_same_after_0124_and_only_the_owner_adds_to_it(old_db
     for name, case in CASES.items():
         assert (_state(f"line_{name}"), _matches(f"line_{name}")[-1][0]) == (case[5], case[3]), name
     assert _state("line_first") == RELEASED_FILE
+    # the same for Stripe: the file's newer status is not stored
+    assert _import(h.owner, [{**h.stripe, "provider_status": "available"}], provider="stripe", unit_signed=True)[
+        "classes"] == {"unmatched": 1}
+    assert _state("line_stripeapi") == (None, None, "stripe_api")
     later = _reads(h)
     assert [later[k] for k in later if k.startswith(("figures", "holds", "blocks"))] == [
         reads[k] for k in reads if k.startswith(("figures", "holds", "blocks"))]
@@ -408,6 +416,9 @@ def test_the_history_is_the_same_after_0124_and_only_the_owner_adds_to_it(old_db
         assert _receipt(None, None, reference, NET) == {"result": "duplicate_reference"}
     assert _receipt(None, "setl_HISTtwinB", "utrtwin", NET, supersedes=h.twins[1]) == {"result": "duplicate_reference"}
     assert _receipt(None, "setl_HISTfilethenapi", None, NET, supersedes=h.orphan) == {"result": "bad_request"}
+    assert _receipt(h.clerk, "setl_HISTfirst", "UTRFIRST", NET) == {"result": "not_owner"}
+    assert _receipt(None, "setl_HISTfirst", "UTRFIRST", NET) == {"result": "step_up_required"}
+    # UTRFIRST is also on an old receipt of the Stripe partner: that bank has its own list
     for settlement, reference, amount, supersedes, expected in (
             ("setl_HISTtwinB", "UTRTWINB", NET, h.twins[1], ("matched", NET, NET, 0)),
             ("setl_HISTfilethenapi", "UTRORPHAN", NET, h.orphan, ("matched", NET, NET, 0)),
