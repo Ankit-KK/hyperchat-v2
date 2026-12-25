@@ -2,7 +2,8 @@
 test_provider_client_requests.py.
 
 A CHANGE OF THIS FILE NEEDS AN INDEPENDENT REVIEW: by someone other than its author, who reads the new call itself and not
-only this list. No test can enforce that; whoever merges has to check it. Never add an entry only to make a test pass.
+only this list. That also holds for a later change that only adds its new file to CONNECTS or KEYS. No test can enforce
+it; whoever merges has to check it. Never add an entry only to make a test pass.
 
 Every entry says what the call does and why it is allowed. A place is "<file>::<class>.<function>"; line numbers are left
 out on purpose. Plain values only (no import, no computed value), so the file can be compared without running it.
@@ -148,6 +149,40 @@ CONNECTS = {
     ("backend/app/agency/invoice_scan.py", "create_subprocess_exec"): "the file scanner",
     ("deploy/invoice-scan/pdf_check.py", "subprocess"): "qpdf",
     ("deploy/tools/check_media_access.py", "http.client"): "asks our own media address for a file",
+}
+
+# Files that read a provider's key or secret, or get a client or an account that holds one: {(file, what): why}.
+KEYS = {
+    ("backend/app/core/config.py", "secret"): "the settings themselves, and the check of their mode",
+    ("backend/app/main.py", "accounts"): "the API's Razorpay accounts",
+    ("backend/app/main.py", "client"): "builds the API's clients",
+    ("backend/app/main.py", "secret"): "the two Stripe keys for those clients",
+    ("backend/app/cli.py", "accounts"): "the health and reconcile commands; both only read",
+    ("backend/app/cli.py", "client"): "the health and reconcile commands; both only read",
+    ("backend/app/paymonitor.py", "accounts"): "the payment monitor; it only reads",
+    ("backend/app/paymonitor.py", "client"): "the payment monitor; it only reads",
+    ("backend/app/paymonitor.py", "secret"): "the payment monitor's own key",
+    ("backend/app/worker.py", "accounts"): "only the names of the accounts that are set up",
+    ("backend/app/ledger/settlement_sync.py", "client"): "the settlement readers",
+    ("backend/app/ledger/settlement_sync_clients.py", "secret"): "builds the settlement readers with their own keys",
+    ("backend/app/payments/accounts.py", "accounts"): "builds the accounts from the settings",
+    ("backend/app/payments/accounts.py", "client"): "the health check of an account",
+    ("backend/app/payments/accounts.py", "secret"): "builds the accounts from the settings",
+    ("backend/app/payments/attempts.py", "secret"): "the public key id for the donor's page; the secret is not used",
+    ("backend/app/payments/razorpay.py", "accounts"): "the account whose key a request uses",
+    ("backend/app/payments/razorpay.py", "secret"): "signs in at Razorpay; checks signatures",
+    ("backend/app/payments/reconcile.py", "secret"): "the account of a donation, to read its order",
+    ("backend/app/payments/recover.py", "accounts"): "reads one payment again for an operator",
+    ("backend/app/payments/recover.py", "client"): "reads one payment again for an operator",
+    ("backend/app/payments/recover.py", "secret"): "the account of that payment",
+    ("backend/app/payments/service.py", "accounts"): "the donation service",
+    ("backend/app/payments/service.py", "client"): "the donation service",
+    ("backend/app/payments/service.py", "secret"): "the account of a donation; webhook signatures",
+    ("backend/app/payments/verify.py", "secret"): "the names of the webhook secrets' tables, never a row",
+    ("database/etl/mapping.py", "secret"): "names of old columns, no key",
+    ("database/etl/rehearsal.py", "secret"): "names of old columns, no key",
+    ("database/etl/razorpay_webhook_secret.py", "secret"): "an operator stores a webhook secret",
+    ("database/etl/stripe_webhook_secret.py", "secret"): "an operator stores a webhook secret",
 }
 
 # Names looked up while the program runs, which reading cannot follow: {place: (how often, why it is no payment call)}.

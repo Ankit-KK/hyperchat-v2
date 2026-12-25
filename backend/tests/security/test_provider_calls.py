@@ -7,6 +7,7 @@ The rules:
   request  a client sends anything but a plain GET that is not exactly one of the listed requests
   caller   a listed function, or one on the way to it, is used at a place that is not listed (up to the route)
   client   another file uses a client's own request function for anything but a plain GET, or extends a client
+  key      a file that is not listed reads a provider's key or secret, or gets a client or an account that holds one
   lookup   a name is looked up while the program runs, so reading cannot tell what is called
   missing  something listed is no longer there
 
@@ -16,6 +17,7 @@ What reading cannot see:
   - whether a listed call is allowed at that moment: it knows the place, not the situation;
   - a donor paying an order or a page that is already open: that happens between the donor's browser and the provider;
   - payout files: they are exported and paid outside this program, so there is no provider call to find;
+  - a key under a name that mentions neither provider, a key that a service unit or a shell script passes on;
   - a name that a migration looks up while it runs; the website's own code (frontend/); tests.
 It guards against mistakes, not against someone hiding a call. A change of the list needs an independent review, and no
 test can enforce that."""
@@ -48,6 +50,12 @@ SENDERS = HAND_ON | dict.fromkeys(("request", "stream", "build_request"), ["meth
 VERBS = {"post", "put", "patch", "delete", "send"}
 CLIENTS = {"RazorpayClient", "StripeClient", "RazorpaySettlementClient", "StripeSettlementClient", "_ReadOnlyClient"}
 PAYMENT_CLIENTS = {"app.payments.razorpay", "app.payments.stripe"}
+
+SECRET = re.compile(r"\S*(razorpay|stripe)\S*(key|secret|credential)(?!_?id\b)\S*", re.IGNORECASE)
+SECRET_TABLES = re.compile(r"\b(payment|stripe)_webhook_secrets\b")
+HOLDERS = {"PaymentAccounts": "accounts", "RazorpayAccount": "accounts", "for_payments": "secret",
+           "webhook_secrets": "secret", "webhook_secret": "secret", "key_secret": "secret", "configured_clients": "client"}
+A_CLIENT = re.compile(r"\w*(Razorpay|Stripe)\w*Client")
 
 
 def tree() -> dict[str, str]:
@@ -167,7 +175,7 @@ def scan(files: dict[str, str], allowed=ALLOWED, off: tuple[str, ...] = ()) -> s
         if path not in allowed.PROVIDER_FILES:
             found |= {("address", f"{place} (line {line})") for place, line, text in r.texts if ADDRESS.search(text)}
             found |= _client(r)
-    found |= _library(readers, allowed) | _lookup(readers, allowed) | _caller(readers, allowed)
+    found |= _key(readers, allowed) | _library(readers, allowed) | _lookup(readers, allowed) | _caller(readers, allowed)
     for path in allowed.PROVIDER_FILES:
         if path in readers:
             found |= _request(readers[path], allowed)
@@ -205,6 +213,23 @@ def _library(readers: dict, allowed) -> set[tuple[str, str]]:
         for lib, line in used.items():
             seen[(path, lib)], lines[(path, lib)] = 1, line
     return _compare("library", seen, dict.fromkeys(allowed.CONNECTS, 1), lines)
+
+
+def _key(readers: dict, allowed) -> set[tuple[str, str]]:
+    seen, lines = Counter(), {}
+    for path, r in readers.items():
+        names = [(line, full.rpartition(".")[2]) for _, line, full, _ in r.imports]
+        names += [(line, name) for _, line, name, _, _ in r.uses] + [(line, name) for _, line, name in r.names]
+        kinds = [(line, "client" if A_CLIENT.fullmatch(n) else HOLDERS.get(n) or SECRET.fullmatch(n) and "secret")
+                 for line, n in names]
+        if not path.startswith("database/migrations/"):  # they create the table and its columns
+            kinds += [(line, "secret") for _, line, text in r.texts
+                      if SECRET.fullmatch(text) or SECRET_TABLES.search(text)]
+        for line, kind in kinds:
+            if kind and (kind != "client" or path not in allowed.PROVIDER_FILES):  # those define the clients
+                seen[(path, kind)] = 1
+                lines.setdefault((path, kind), line)
+    return _compare("key", seen, dict.fromkeys(allowed.KEYS, 1), lines)
 
 
 def _lookup(readers: dict, allowed) -> set[tuple[str, str]]:
@@ -359,7 +384,7 @@ def test_the_list_is_plain_complete_and_ends_at_the_routes():
     counted = [*ALLOWED.SAME_NAME.values(), *ALLOWED.LOOKUPS.values(),
                *(entry for places in ALLOWED.CALLERS.values() for entry in places.values())]
     assert all(count > 0 and why.strip() for count, why in counted)
-    assert all(why.strip() for why in [*ALLOWED.CONNECTS.values(), *ALLOWED.PROVIDER_FILES.values(),
+    assert all(why.strip() for why in [*ALLOWED.CONNECTS.values(), *ALLOWED.KEYS.values(), *ALLOWED.PROVIDER_FILES.values(),
                                        *(why for _, why in ALLOWED.READS.values())])
     assert all(value.strip() for entry in [*ALLOWED.MUTATIONS.values(), *ALLOWED.ENTRY_POINTS.values()]
                for value in entry.values())
@@ -462,8 +487,8 @@ CASES = {
     "a background task": ("caller", ROUTES, END,
         "\n\ndef made_up(background, service):\n    background.add_task(service.checkout, 'slug')\n"),
     # around the clients
-    "a client extended elsewhere": ("client", NEW, None,
-        "from app.payments.stripe import StripeClient as Base\n\n\nclass MadeUp(Base):\n    pass\n"),
+    "a client extended elsewhere": ("client", SERVICE, END,
+        "\n\nfrom app.payments.stripe import StripeClient as Base\n\n\nclass MadeUp(Base):\n    pass\n"),
     "a client's request function used elsewhere": ("client", NEW, None,
         'async def made_up(client, account):\n    await client._request(account, "POST", "/refunds")\n'),
     "a Stripe client's request function used elsewhere": ("client", NEW, None, "from app.payments.stripe import "
@@ -472,6 +497,21 @@ CASES = {
         'StripeError\n\n\nasync def made_up(client):\n    await client._call("POST", "GET", method="POST")\n'),
     "a client's request function handed on elsewhere": ("client", NEW, None,
         "def made_up(client, run):\n    run(client._exchange)\n"),
+    # a new use of a key
+    **{f"key: {line}": ("key", WORKER, END, f"\n\ndef made_up(settings, accounts, account, os):\n    return {line}\n")
+       for line in ("settings.stripe_secret_key", "settings.razorpay_primary_key_secret", "settings.stripe_readonly_key",
+                    'settings.razorpay_credentials("primary")', 'getattr(settings, "stripe_secret_key")',
+                    'settings.model_dump()["settlement_sync_stripe_key"]', 'os.environ["HYPERCHAT_STRIPE_SECRET_KEY"]',
+                    'open("/run/credentials/x/stripe-monitor-key")', 'accounts.for_payments("primary")',
+                    "account.key_secret", "accounts.webhook_secrets()",
+                    '"SELECT secret FROM public.stripe_webhook_secrets"')},
+    "a client built in the worker": ("key", WORKER, END,
+        "\n\nfrom app.payments.stripe import StripeClient as Made\n\nMADE_UP = Made('x')\n"),
+    "a client built through its module": ("key", NEW, None,
+        "from app.payments import razorpay\n\nMADE_UP = razorpay.RazorpayClient()\n"),
+    "a read-only client built in a new file": ("key", NEW, None,
+        "from app.ledger.settlement_sync_clients import configured_clients\n"),
+    "the accounts in a new file": ("key", NEW, None, "from app.payments.accounts import PaymentAccounts\n"),
     # what reading cannot follow
     "a function looked up by a variable": ("lookup", NEW, None,
         "async def made_up(client, name):\n    await getattr(client, name)()\n"),
