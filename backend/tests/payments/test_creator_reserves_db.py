@@ -822,7 +822,8 @@ def test_the_creator_reads_the_text_written_for_them_and_never_the_internal_part
 
 SHARES = "public.ledger_payout_shares(uuid, timestamptz, bigint, bigint)"
 PROBLEM = "public.ledger_payout_batch_problem(bigint, text)"
-RECORD = "public.ledger_shadow_adjustment_record(uuid, text, bigint, text, text, text, bigint, bigint, timestamptz, text)"
+RECORD = ("public.ledger_shadow_adjustment_record(uuid, text, bigint, text, text, text, bigint, bigint, timestamptz, text, "
+          "bigint)")
 
 
 def test_without_the_lowest_rate_an_earlier_donation_is_held_at_the_new_rate(owner):

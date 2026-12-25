@@ -2443,11 +2443,20 @@ def test_a_role_may_hold_create_on_the_schema_only_between_its_own_grant_and_rev
                 [usage, f"DO $$ BEGIN {give}; END $$", take], [usage, *(s.replace(HISTORY, "hyperchat_app") for s in (give, take))]):
         assert schema_usage_problems(bad, delta), bad
     assert schema_usage_problems([give, take], verify.HEAD_DELTAS["0099"])  # a head that gives no role a function
-    # Q-89 approves it for this role and this schema only: no later head may name another function owner
-    assert {(h, r) for h, d in verify.HEAD_DELTAS.items() for r in d["owners"].values()} == {(ACCOUNT_HISTORY_HEAD, HISTORY)}
+    # Q-89 approves it for this role and this schema at 0114, the owner's approval of 2026-12-26 for this role and this
+    # function at 0125 (upgrade and downgrade): no other head may name a function owner
+    assert {(h, n, r) for h, d in verify.HEAD_DELTAS.items() for n, r in d["owners"].items()} == {
+        (ACCOUNT_HISTORY_HEAD, HISTORY_FN, HISTORY), (RESERVES_HEAD, HISTORY_FN, HISTORY)}
+    assert {p.name[:4] for p in VERSIONS_DIR.glob("*.py") if re.search(r"\bCREATE ON SCHEMA\b", p.read_text(encoding="utf-8"))
+            } == {ACCOUNT_HISTORY_HEAD, RESERVES_HEAD}
     assert schema_usage_problems([usage, give.replace("public", "zz"), take.replace("public", "zz")], delta)
     statements, _ = _head_inputs(ACCOUNT_HISTORY_HEAD)  # the migration itself
     assert [s for s in statements if "CREATE ON SCHEMA" in s] == [give, take]
+    for _, both in _both_directions(RESERVES_HEAD):  # between the two: that one function, as that role
+        assert [s for s in both if "CREATE ON SCHEMA" in s] == [give, take]
+        inside = both[both.index(give) + 1:both.index(take)]
+        assert (inside[0], inside[2:]) == (f"SET LOCAL ROLE {HISTORY}", ["SET LOCAL ROLE hyperchat_owner"])
+        assert re.findall(r"CREATE (?:OR REPLACE )?\w+ (\S+?)\(", inside[1]) == [f"public.{HISTORY_FN}"]
 
 
 AGENCY_SESSION_HEAD = "0115"  # a revoked agency session is final
@@ -2825,7 +2834,7 @@ def test_0125_locks_every_table_it_changes_before_it_asks_and_checks_create_last
 
 
 def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_every_payout_table():
-    """Head 0125: ten app definers, three reader functions, sixteen owner-only ones, five append-only tables, nine replaced
+    """Head 0125: ten app definers, three reader functions, seventeen owner-only ones, five append-only tables, nine replaced
     bodies and one trigger on each of the ten tables that wait for the confirmation; every other signature, ACL and role is
     0124's, except the history reader's columns of the three owner records."""
     heads = list(verify.HEAD_DELTAS)
@@ -2846,7 +2855,7 @@ def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_eve
               "ledger_creator_exported_batches", "ledger_creator_facts", "ledger_standing_rejections",
               "ledger_not_counting", "ledger_creator_debts", "ledger_reinstatements_due", "ledger_reinstatements_missing",
               "ledger_reinstatement_unmarked", "ledger_reinstatement_record", "ledger_debt_problem", "ledger_payout_open",
-              "ledger_payout_stop", "ledger_creator_money"}
+              "ledger_payout_stop", "ledger_creator_money", "ledger_write_offs_open"}
     owner = {"ledger_creator_reserve_events", "ledger_payout_restore_confirmations"}
     calculated = {"ledger_payout_instruction_shares", "ledger_reinstatement_marks", "ledger_reinstatement_notes"}
     tables = owner | calculated

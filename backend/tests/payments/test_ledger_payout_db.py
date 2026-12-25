@@ -16,7 +16,7 @@ from tests.payments.test_ledger_db import LEDGER, ROLES, TABLE_PRIVS, _paid_in, 
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 BUILD = "SELECT o_outcome, o_instruction_id FROM public.ledger_payout_shadow_build(%s, %s)"
-ADJUST = f"SELECT public.ledger_shadow_adjustment_record({', '.join(['%s'] * 10)})"
+ADJUST = f"SELECT public.ledger_shadow_adjustment_record({', '.join(['%s'] * 11)})"
 TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
           "ledger_payout_instruction_voids", "ledger_creator_reserve_events", "ledger_payout_restore_confirmations",
           "ledger_payout_instruction_shares", "ledger_reinstatement_marks", "ledger_reinstatement_notes")
@@ -25,7 +25,7 @@ FUNCTIONS = {"public.ledger_payout_figures(uuid, timestamp with time zone)": {"h
              "public.ledger_payout_shadow_build(uuid, timestamp with time zone)": {LEDGER},
              # 0125: each needs the recorded owner's passkey or a signed-in administrator; what it calls stays closed
              "public.ledger_shadow_adjustment_record(uuid, text, bigint, text, text, text, bigint, bigint, timestamptz, "
-             "text)": {"hyperchat_app"},
+             "text, bigint)": {"hyperchat_app"},
              "public.ledger_creator_reserve_record(uuid, text, text, bigint, bigint, integer, text, text, text, date, "
              "text, text, timestamptz)": {"hyperchat_app"},
              "public.ledger_payout_restore_confirm(text, text, bigint, bigint, bigint, bigint, text, text, text)": {"hyperchat_app"},
@@ -44,6 +44,7 @@ FUNCTIONS = {"public.ledger_payout_figures(uuid, timestamp with time zone)": {"h
                  "ledger_creator_debts(uuid, timestamptz, uuid[], bigint, boolean, boolean)",
                  "ledger_reinstatements_due(uuid)", "ledger_reinstatements_missing(uuid)",
                  "ledger_reinstatement_unmarked(uuid)", "ledger_reinstatement_record(uuid)", "ledger_debt_problem(uuid)",
+                 "ledger_write_offs_open(uuid)",
                  "ledger_payout_open(uuid)", "ledger_payout_stop(uuid)", "ledger_creator_money(uuid, bigint)")},
              "public.ledger_owner_records_state()": set(), "public.ledger_payout_restore_confirmed()": set(),
              "public.ledger_payout_restore_guard()": set(),

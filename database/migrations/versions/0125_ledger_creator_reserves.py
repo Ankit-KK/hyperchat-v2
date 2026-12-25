@@ -27,6 +27,11 @@ before it counts (not voided, or exported), because what that one settled per do
 * The calculation stops a creator (blocked, with an alert) for records_differ, debt_not_explained, written_off_too_much and
   exported_payout_voided. It answers restore_unconfirmed or earlier_payout_open and writes nothing while it has to wait.
   A write-off is refused in all of these cases.
+* written_off_too_much ends by a decision of the recorded owner on that write-off (ledger_adjustments.resolves_id): a
+  deduction that names it, which is the usual way, or kind 'write_off_left', which leaves an exact amount with the creator.
+  The second changes no balance: its amount_inr_paise is 0 by a CHECK, and left_inr_paise only says how much was left. Both
+  may be combined, together at most what is still too much (ledger_write_offs_open), the older write-off first. A larger
+  amount stops the creator again; the same amount does not. Neither one ends another stop.
 * A payout that was exported counts for good, also after a void.
 * An instruction notes the newest step it was calculated with (rules -> creator_reserve, absent without one). A batch
   whose creator has another newest step is refused (reserve_changed); an instruction like that is left out of a new
@@ -130,6 +135,7 @@ DUE = "public.ledger_reinstatements_due(uuid)"
 MISSING = "public.ledger_reinstatements_missing(uuid)"
 UNMARKED = "public.ledger_reinstatement_unmarked(uuid)"
 RECORD = "public.ledger_reinstatement_record(uuid)"
+WRITE_OFFS = "public.ledger_write_offs_open(uuid)"
 DEBT_PROBLEM = "public.ledger_debt_problem(uuid)"
 OPEN_PAYOUT = "public.ledger_payout_open(uuid)"
 STOP = "public.ledger_payout_stop(uuid)"
@@ -137,7 +143,7 @@ SUMMARY = "public.ledger_creator_money(uuid, bigint)"
 RESERVE = ("public.ledger_creator_reserve_record(uuid, text, text, bigint, bigint, integer, text, text, text, date, "
            "text, text, timestamptz)")
 ADJUST = ("public.ledger_shadow_adjustment_record(uuid, text, bigint, text, text, text, bigint, bigint, timestamptz, "
-          "text)")
+          "text, bigint)")
 CONFIRM = "public.ledger_payout_restore_confirm(text, text, bigint, bigint, bigint, bigint, text, text, text)"
 RESERVES_LIST = "public.ledger_creator_reserves_list(uuid, uuid, integer, integer)"
 ADJUSTMENTS_LIST = "public.ledger_creator_adjustments_list(uuid, uuid, integer, integer)"
@@ -150,7 +156,7 @@ OPEN = (RESERVE, ADJUST, CONFIRM, RESERVES_LIST, ADJUSTMENTS_LIST, REINSTATEMENT
         OWN, STOPPED)  # hyperchat_app
 READ_FNS = (ARRIVED, STEPS, SHARES_FN)  # the figures run with their caller's rights (0123)
 CLOSED = (STATE, CONFIRMED, RESTORE_GUARD, EXPORTED_WITH, FACTS, REJECTED, NOT_COUNTING, DEBTS, DUE, MISSING, UNMARKED,
-          RECORD, DEBT_PROBLEM, OPEN_PAYOUT, STOP, SUMMARY)
+          RECORD, WRITE_OFFS, DEBT_PROBLEM, OPEN_PAYOUT, STOP, SUMMARY)
 FENCED = (RESERVES, SHARES, "public.payment_recovery_events")  # what the figures read from now on (0097's fence)
 NEEDS_CONFIRMATION = ("public.ledger_payout_batches", "public.ledger_payout_instruction_voids",
                       "public.ledger_payout_batch_events", "public.ledger_payout_manifests", "public.ledger_payout_exports",
@@ -274,11 +280,18 @@ TABLES_SQL = f"""
         ADD COLUMN covers jsonb,  -- a write-off: the debts it covers, [{{kind, id, amount}}]
         ADD COLUMN held_back uuid[],  -- a write-off: donations that did not count for a payout then
         ADD COLUMN seen_mark bigint,  -- a write-off: the creator's newest mark then
+        ADD COLUMN resolves_id bigint REFERENCES {ADJUSTMENTS} (id),  -- the write-off that was too high
+        ADD COLUMN left_inr_paise bigint CHECK (left_inr_paise BETWEEN 1 AND {MAX_PAISE}),  -- left with the creator: no money
         ADD COLUMN entered_at timestamptz;  -- later than recorded_at: entered again after a restore. NULL: before 0125
     ALTER TABLE {ADJUSTMENTS} ALTER COLUMN entered_at SET DEFAULT clock_timestamp();
     ALTER TABLE {ADJUSTMENTS} ADD CONSTRAINT ledger_adjustments_undoes_check
         CHECK (undoes_id IS NULL OR (kind = 'adjustment' AND amount_inr_paise > 0));
     CREATE INDEX ledger_adjustments_undoes_idx ON {ADJUSTMENTS} (undoes_id) WHERE undoes_id IS NOT NULL;
+    ALTER TABLE {ADJUSTMENTS} ADD CONSTRAINT ledger_adjustments_resolves_check
+        CHECK ((kind = 'write_off_left') = (left_inr_paise IS NOT NULL) AND CASE WHEN resolves_id IS NULL
+            THEN kind <> 'write_off_left'
+            ELSE undoes_id IS NULL AND (kind = 'write_off_left' OR (kind = 'adjustment' AND amount_inr_paise < 0)) END);
+    CREATE INDEX ledger_adjustments_resolves_idx ON {ADJUSTMENTS} (resolves_id) WHERE resolves_id IS NOT NULL;
     -- NOT VALID: the adjustments recorded before the passkey stay as they are, without a grant and a number
     ALTER TABLE {ADJUSTMENTS} ADD CONSTRAINT ledger_adjustments_owner_check
         CHECK (grant_id IS NOT NULL AND entry_no IS NOT NULL AND (entry_no = 1) = (previous_sha256 IS NULL)) NOT VALID;
@@ -307,7 +320,7 @@ ADJUST_SHA = _sha("'adjustment-1'", "e.id::text", "e.entry_no::text", "e.previou
                   "e.amount_inr_paise::text", "e.currency::text", "e.reason", "e.evidence_ref", "e.evidence_sha256",
                   "e.actor_user_id::text", "e.actor_email", "e.approval_ref", "e.follows_id::text", "e.grant_id::text",
                   _utc("e.recorded_at"), "e.undoes_id::text", "e.covers::text", "to_jsonb(e.held_back)::text",
-                  _utc("e.entered_at"))
+                  _utc("e.entered_at"), "e.resolves_id::text", "e.left_inr_paise::text")
 EXPORT_SHA = _sha("'export-1'", "e.batch_id::text", "e.sha256", "e.manifest_sha256", "e.row_count::text",
                   "e.total_inr_paise::text", "e.actor_user_id::text", "e.grant_id::text", _utc("e.recorded_at"))
 VOID_SHA = _sha("'exported-void-1'", "v.instruction_id::text", "v.reason", _utc("v.recorded_at"))
@@ -580,7 +593,8 @@ NOT_COUNTING_SQL = f"""
 # A creator's debts at one moment, the oldest first, and how much of each their money covered. A debt is as old as its newest
 # booking. A credit or a write-off first makes the debt it names smaller; what it does not need for it is money like any other.
 #   p_gone    donations that did not count then. p_skip: leave this adjustment out. p_marked: only facts that have a mark
-#   p_today   a loss that came back since counts as if it had never been
+#   p_today   a loss that came back since counts as if it had never been, and a write-off counts less by the deductions
+#             that name it
 DEBTS_SQL = f"""
     CREATE FUNCTION public.ledger_creator_debts(p_streamer uuid, p_at timestamptz, p_gone uuid[], p_skip bigint,
                                                 p_marked boolean, p_today boolean)
@@ -600,9 +614,14 @@ DEBTS_SQL = f"""
                 AND {_EXPORTED.format("p")}),
         s AS (SELECT h.item_kind AS kind, h.item_id AS id, sum(h.settled_inr_paise) AS settled
               FROM {SHARES} h JOIN x ON x.id = h.instruction_id GROUP BY h.item_kind, h.item_id),
+        cut AS (SELECT k.resolves_id::text AS id, sum(-k.amount_inr_paise - COALESCE((
+                           SELECT sum(b.amount_inr_paise) FROM {ADJUSTMENTS} b WHERE b.undoes_id = k.id), 0)) AS amount
+                FROM {ADJUSTMENTS} k WHERE p_today AND k.streamer_id = p_streamer AND k.resolves_id IS NOT NULL
+                  AND k.recorded_at > p_at GROUP BY k.resolves_id),
         n AS (SELECT c.kind, c.id, c.age, CASE WHEN p_today THEN GREATEST(c.worth, c.worth_today) ELSE c.worth END
-                                          - COALESCE(s.settled, 0) AS net
-              FROM c LEFT JOIN s ON s.kind = c.kind AND s.id = c.id),
+                                          - COALESCE(cut.amount, 0) - COALESCE(s.settled, 0) AS net
+              FROM c LEFT JOIN s ON s.kind = c.kind AND s.id = c.id
+              LEFT JOIN cut ON c.kind = 'adjustment' AND cut.id = c.id),
         u AS (SELECT n.kind, n.id, n.age, CASE WHEN n.id = ANY (p_gone::text[]) THEN LEAST(n.net, 0) ELSE n.net END AS net
               FROM n),
         named AS (
@@ -746,11 +765,40 @@ RECORD_SQL = f"""
     END $$
 """
 
+# Every write-off of a creator, the oldest first: how much of it was too much by what is known today, and what the owner has
+# decided of that: deducted again (less the credits that took such a deduction back) or left with the creator.
+WRITE_OFFS_SQL = f"""
+    CREATE FUNCTION {WRITE_OFFS.replace("(uuid)", "(p_streamer uuid)")}
+    RETURNS TABLE (o_write_off_id bigint, o_recorded_at timestamptz, o_amount bigint, o_too_much bigint, o_deducted bigint,
+                   o_left bigint, o_open bigint)
+    LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+        SELECT j.id, j.recorded_at, j.amount_inr_paise, m.too_much, r.deducted, r.kept,
+               GREATEST(m.too_much - r.deducted - r.kept, 0)
+        FROM {ADJUSTMENTS} j
+        CROSS JOIN LATERAL (
+            SELECT GREATEST(j.amount_inr_paise - GREATEST(-max(d.o_free), 0), 0) AS too_much
+            FROM public.ledger_creator_debts(
+                p_streamer, j.recorded_at,
+                COALESCE(j.held_back, '{{}}') || {REJECTED.replace("(uuid)", "(p_streamer)")}
+                || ARRAY(SELECT unnest(m.held_back) FROM {MARKS} m WHERE m.streamer_id = p_streamer
+                         AND m.event_kind = 'booking' AND m.mark_no > COALESCE(j.seen_mark, 0)),
+                j.id, false, true) d) m
+        CROSS JOIN LATERAL (
+            SELECT COALESCE(sum(-k.amount_inr_paise - COALESCE((SELECT sum(b.amount_inr_paise) FROM {ADJUSTMENTS} b
+                                                                WHERE b.undoes_id = k.id), 0)), 0)::bigint AS deducted,
+                   COALESCE(sum(k.left_inr_paise), 0)::bigint AS kept
+            FROM {ADJUSTMENTS} k WHERE k.resolves_id = j.id) r
+        WHERE j.streamer_id = p_streamer AND j.kind = 'write_off'
+        ORDER BY j.recorded_at, j.id
+    $$
+"""
+
 # Everything known now, whatever period the payout is for. NULL, or why this creator stops:
 #   records_differ        the stored notes are not what the facts give, and no late fact explains it
 #   debt_not_explained    something is owed, and the dated facts give another amount (money paid for what does not count
 #                         now, such as an open dispute, is an explanation of its own)
-#   written_off_too_much  by what is known today, a write-off was larger than what was owed then
+#   written_off_too_much  by what is known today, a write-off was larger than what was owed then, and the owner has not
+#                         decided on all of it
 DEBT_PROBLEM_SQL = f"""
     CREATE FUNCTION {DEBT_PROBLEM.replace("(uuid)", "(p_streamer uuid)")} RETURNS text
     LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp AS $$
@@ -771,15 +819,7 @@ DEBT_PROBLEM_SQL = f"""
                     p_streamer, v_now, public.ledger_not_counting(p_streamer, v_now) || v_rejected, NULL, false, false) d) THEN
             RETURN 'debt_not_explained';
         END IF;
-        IF EXISTS (SELECT 1 FROM {ADJUSTMENTS} j
-                   CROSS JOIN LATERAL public.ledger_creator_debts(
-                       p_streamer, j.recorded_at,
-                       COALESCE(j.held_back, '{{}}') || v_rejected
-                       || ARRAY(SELECT unnest(m.held_back) FROM {MARKS} m WHERE m.streamer_id = p_streamer
-                                AND m.event_kind = 'booking' AND m.mark_no > COALESCE(j.seen_mark, 0)),
-                       j.id, false, true) d
-                   WHERE j.streamer_id = p_streamer AND j.kind = 'write_off'
-                     AND j.amount_inr_paise > GREATEST(-d.o_free, 0)) THEN
+        IF EXISTS (SELECT 1 FROM {WRITE_OFFS.replace("(uuid)", "(p_streamer)")} w WHERE w.o_open > 0) THEN
             RETURN 'written_off_too_much';
         END IF;
         RETURN NULL;
@@ -1035,16 +1075,19 @@ RESERVE_SQL = f"""
 ADJUST_SQL = f"""
     CREATE FUNCTION public.ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint,
         p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint,
-        p_recorded_at timestamptz, p_covers text)
+        p_recorded_at timestamptz, p_covers text, p_resolves bigint)
     RETURNS jsonb LANGUAGE plpgsql {SEC} AS $$
     DECLARE v_result text; v_grant uuid; v_actor uuid; v_no bigint; v_sha text; v_id bigint; v_same bigint[]; f record;
             v_left bigint; v_covers jsonb; v_held uuid[]; v_mark bigint; w record; v_round integer := 0;
     BEGIN
 {_OWNER._isolation_guard("ledger_shadow_adjustment_record")}\
-        IF (p_streamer IS NOT NULL AND p_kind IN ('adjustment', 'fee_waiver', 'write_off')
+        IF (p_streamer IS NOT NULL AND p_kind IN ('adjustment', 'fee_waiver', 'write_off', 'write_off_left')
             AND p_amount_inr_paise BETWEEN -{MAX_PAISE} AND {MAX_PAISE} AND p_amount_inr_paise <> 0
             AND (p_kind = 'adjustment' OR p_amount_inr_paise > 0)
             AND (p_undoes IS NULL OR (p_kind = 'adjustment' AND p_amount_inr_paise > 0))
+            -- a decision on a write-off: a deduction, or an amount that is left; the second always names the write-off
+            AND CASE WHEN p_resolves IS NULL THEN p_kind <> 'write_off_left'
+                     ELSE p_undoes IS NULL AND (p_kind = 'write_off_left' OR (p_kind = 'adjustment' AND p_amount_inr_paise < 0)) END
             -- only a write-off entered again names its debts; every other one gets them from the calculation
             AND (p_covers IS NOT NULL) = (p_kind = 'write_off' AND p_recorded_at IS NOT NULL)
             AND {_text("p_reason", 10, 500)} AND {_text("p_evidence_ref", 1, 500)}
@@ -1073,7 +1116,8 @@ ADJUST_SQL = f"""
             RETURN jsonb_build_object('result', 'time_mismatch');
         END IF;
         SELECT max(j.id) INTO v_id FROM {ADJUSTMENTS} j
-        WHERE j.streamer_id = p_streamer AND j.kind = p_kind AND j.amount_inr_paise = p_amount_inr_paise
+        WHERE j.streamer_id = p_streamer AND j.kind = p_kind
+          AND COALESCE(j.left_inr_paise, j.amount_inr_paise) = p_amount_inr_paise AND j.resolves_id IS NOT DISTINCT FROM p_resolves
           AND j.reason = p_reason AND j.evidence_ref = p_evidence_ref AND j.evidence_sha256 = p_evidence_sha256
           AND j.follows_id IS NOT DISTINCT FROM p_follows AND j.undoes_id IS NOT DISTINCT FROM p_undoes
           AND (p_recorded_at IS NULL OR j.recorded_at = p_recorded_at);
@@ -1109,7 +1153,16 @@ ADJUST_SQL = f"""
             IF f.o_waived + p_amount_inr_paise > f.o_retained_platform THEN
                 RETURN jsonb_build_object('result', 'above_platform_share');  -- never below the commission
             END IF;
-        ELSIF p_kind = 'write_off' AND p_recorded_at IS NULL THEN
+        ELSIF p_resolves IS NOT NULL THEN
+            SELECT r.o_amount - r.o_deducted - r.o_left INTO v_left FROM {WRITE_OFFS.replace("(uuid)", "(p_streamer)")} r
+                WHERE r.o_write_off_id = p_resolves AND r.o_recorded_at < COALESCE(p_recorded_at, 'infinity');
+            IF v_left IS NULL THEN
+                RETURN jsonb_build_object('result', 'write_off_mismatch');
+            ELSIF p_recorded_at IS NOT NULL AND abs(p_amount_inr_paise) > v_left THEN  -- entered again: not measured, but capped
+                RETURN jsonb_build_object('result', 'above_unresolved', 'left_inr_paise', v_left);
+            END IF;
+        END IF;
+        IF p_recorded_at IS NULL AND (p_kind = 'write_off' OR p_resolves IS NOT NULL) THEN
             -- it rests on the calculation's own notes and checks, so it is refused whenever that one waits or stops
             IF NOT {CONFIRMED} THEN
                 RETURN jsonb_build_object('result', 'restore_unconfirmed');
@@ -1136,7 +1189,11 @@ ADJUST_SQL = f"""
                        LEAST(GREATEST(-(g.o_balance + g.o_reserved), 0),  -- OD-L3: a real debt only, a reserve makes none
                              (SELECT COALESCE(sum(e.owed), 0) FROM e)) AS owed,
                        (SELECT jsonb_agg(jsonb_build_object('kind', e.kind, 'id', e.id, 'amount', e.part) ORDER BY e.no)
-                        FROM e WHERE e.part > 0) AS covers
+                        FROM e WHERE e.part > 0) AS covers,
+                       (SELECT r.o_open FROM {WRITE_OFFS.replace("(uuid)", "(p_streamer)")} r
+                        WHERE r.o_write_off_id = p_resolves) AS unresolved,
+                       (SELECT r.o_write_off_id FROM {WRITE_OFFS.replace("(uuid)", "(p_streamer)")} r WHERE r.o_open > 0
+                        ORDER BY r.o_recorded_at, r.o_write_off_id LIMIT 1) AS oldest
                     INTO w FROM b CROSS JOIN LATERAL public.ledger_payout_figures(p_streamer, b.at) g;
                 EXIT WHEN NOT w.unmarked;
                 v_round := v_round + 1;
@@ -1144,14 +1201,21 @@ ADJUST_SQL = f"""
                     RAISE EXCEPTION 'the facts of this creator keep changing';
                 END IF;
             END LOOP;
-            v_result := COALESCE(CASE WHEN w.max_fee > 1100 THEN 'fee_above_ceiling' END, w.problem);
+            v_result := COALESCE(CASE WHEN w.max_fee > 1100 THEN 'fee_above_ceiling' END,
+                                 CASE WHEN p_resolves IS NULL OR w.problem <> 'written_off_too_much' THEN w.problem END);
             IF v_result IS NOT NULL THEN
                 RETURN jsonb_build_object('result', 'payouts_stopped', 'reason', v_result);
-            ELSIF p_amount_inr_paise > w.owed THEN
-                RETURN jsonb_build_object('result', 'above_outstanding');
+            ELSIF p_resolves IS NULL THEN
+                IF p_amount_inr_paise > w.owed THEN
+                    RETURN jsonb_build_object('result', 'above_outstanding');
+                END IF;
+                v_covers := w.covers;
+                v_held := w.held;
+            ELSIF w.unresolved > 0 AND w.oldest <> p_resolves THEN  -- a deduction there changes what is too much here
+                RETURN jsonb_build_object('result', 'earlier_write_off_first', 'id', w.oldest);
+            ELSIF abs(p_amount_inr_paise) > w.unresolved THEN
+                RETURN jsonb_build_object('result', 'above_unresolved', 'left_inr_paise', w.unresolved);
             END IF;
-            v_covers := w.covers;
-            v_held := w.held;
         END IF;
         IF p_kind = 'write_off' THEN
             SELECT COALESCE(max(m.mark_no), 0) INTO v_mark FROM {MARKS} m WHERE m.streamer_id = p_streamer;
@@ -1160,17 +1224,19 @@ ADJUST_SQL = f"""
             '{ADJUST_ACTION}', 'creator-adjustment:' || p_streamer,
             jsonb_build_object('kind', p_kind, 'amount_inr_paise', p_amount_inr_paise, 'currency', 'INR', 'reason', p_reason,
                 'evidence_ref', p_evidence_ref, 'evidence_sha256', p_evidence_sha256, 'follows', p_follows,
-                'undoes', p_undoes, 'recorded_at', {_utc("p_recorded_at")} || 'Z',
+                'undoes', p_undoes, 'resolves', p_resolves, 'recorded_at', {_utc("p_recorded_at")} || 'Z',
                 'covers_sha256', encode(sha256(convert_to(p_covers, 'UTF8')), 'hex')),
             'ledger_adjustments.record\'''')}\
         SELECT e.entry_no, {ADJUST_SHA} INTO v_no, v_sha FROM {ADJUSTMENTS} e WHERE e.entry_no IS NOT NULL
         ORDER BY e.entry_no DESC LIMIT 1;
         INSERT INTO {ADJUSTMENTS} (streamer_id, kind, amount_inr_paise, reason, evidence_ref, evidence_sha256, actor_user_id,
                                    actor_email, approval_ref, follows_id, grant_id, entry_no, previous_sha256, undoes_id,
-                                   covers, held_back, seen_mark, recorded_at)
-            SELECT p_streamer, p_kind, p_amount_inr_paise, p_reason, p_evidence_ref, p_evidence_sha256, v_actor,
+                                   covers, held_back, seen_mark, resolves_id, left_inr_paise, recorded_at)
+            SELECT p_streamer, p_kind, CASE WHEN p_kind = 'write_off_left' THEN 0 ELSE p_amount_inr_paise END, p_reason,
+                   p_evidence_ref, p_evidence_sha256, v_actor,
                    u.email::text, CASE WHEN p_kind = 'write_off' THEN 'passkey ' || v_grant END, p_follows, v_grant,
-                   COALESCE(v_no, 0) + 1, v_sha, p_undoes, v_covers, v_held, v_mark,
+                   COALESCE(v_no, 0) + 1, v_sha, p_undoes, v_covers, v_held, v_mark, p_resolves,
+                   CASE WHEN p_kind = 'write_off_left' THEN p_amount_inr_paise END,
                    COALESCE(p_recorded_at, clock_timestamp())  -- after what it was measured with
             FROM public.users u WHERE u.id = v_actor
             RETURNING id INTO v_id;
@@ -1381,12 +1447,20 @@ ADJUSTMENTS_LIST_SQL = _admin_read("ledger_creator_adjustments_list", _PAGE, _PA
                 SELECT j.id, jsonb_build_object('id', j.id, 'streamer_id', j.streamer_id, 'kind', j.kind,
                            'amount_inr_paise', j.amount_inr_paise, 'currency', j.currency, 'reason', j.reason,
                            'evidence_ref', j.evidence_ref, 'evidence_sha256', j.evidence_sha256, 'follows_id', j.follows_id,
-                           'undoes_id', j.undoes_id, 'covers', j.covers, 'held_back', j.held_back,
+                           'undoes_id', j.undoes_id, 'resolves_id', j.resolves_id, 'left_inr_paise', j.left_inr_paise,
+                           'covers', j.covers, 'held_back', j.held_back,
                            'entered_at', j.entered_at,
                            'actor_user_id', j.actor_user_id, 'with_passkey', j.grant_id IS NOT NULL,
                            'recorded_at', j.recorded_at) AS item
                 FROM {ADJUSTMENTS} j WHERE p_streamer IS NULL OR j.streamer_id = p_streamer
-                ORDER BY j.id DESC LIMIT p_limit OFFSET p_offset) p), '[]'::jsonb))""")
+                ORDER BY j.id DESC LIMIT p_limit OFFSET p_offset) p), '[]'::jsonb),
+            -- the oldest first, as they are decided
+            'written_off_too_much', CASE WHEN p_streamer IS NOT NULL THEN COALESCE((
+                SELECT jsonb_agg(jsonb_build_object('write_off_id', r.o_write_off_id, 'amount_inr_paise', r.o_amount,
+                           'too_much_inr_paise', r.o_too_much, 'deducted_inr_paise', r.o_deducted, 'left_inr_paise', r.o_left,
+                           'unresolved_inr_paise', r.o_open) ORDER BY r.o_recorded_at, r.o_write_off_id)
+                FROM {WRITE_OFFS.replace("(uuid)", "(p_streamer)")} r
+                WHERE r.o_too_much + r.o_deducted + r.o_left > 0), '[]'::jsonb) END)""")
 RESTORE_STATE_SQL = _admin_read("ledger_payout_restore_state", "", "", f"""(SELECT jsonb_build_object(
             'confirmed', {CONFIRMED}, 'database', {IDENTITY_SHA}, 'intact', t.o_intact, 'fingerprint_sha256', t.o_fingerprint,
             'reserve_steps', t.o_reserve_steps, 'adjustments', t.o_adjustments, 'exports', t.o_exports,
@@ -1477,6 +1551,16 @@ def _as_history_reader(sql: str) -> None:
     op.execute(f"REVOKE CREATE ON SCHEMA public FROM {_HISTORY.READER}")
 
 
+def _kinds_check(left: bool) -> None:
+    """0075's two CHECKs, and with `left` the kind that moves no money."""
+    kinds = ("adjustment", "fee_waiver", "write_off", *(("write_off_left",) if left else ()))
+    zero = "WHEN 'write_off_left' THEN amount_inr_paise = 0 " if left else ""
+    op.execute(f"ALTER TABLE {ADJUSTMENTS} DROP CONSTRAINT ledger_adjustments_kind_check, "
+               f"ADD CONSTRAINT ledger_adjustments_kind_check CHECK (kind IN ({_q(kinds)})), "
+               "DROP CONSTRAINT ledger_adjustments_sign, ADD CONSTRAINT ledger_adjustments_sign CHECK (CASE kind "
+               f"WHEN 'adjustment' THEN amount_inr_paise <> 0 {zero}ELSE amount_inr_paise > 0 END)")
+
+
 def _action_check(actions, valid: bool = True) -> None:
     op.execute("ALTER TABLE public.stepup_challenges DROP CONSTRAINT stepup_challenges_action_check")
     op.execute("ALTER TABLE public.stepup_challenges ADD CONSTRAINT stepup_challenges_action_check CHECK (action IN ("
@@ -1501,6 +1585,7 @@ def upgrade() -> None:
         END $$
     """)
     _action_check(ACTIONS)
+    _kinds_check(True)
     op.execute(TABLES_SQL)
     for table in NEW_TABLES:
         name = table.removeprefix("public.")
@@ -1518,7 +1603,8 @@ def upgrade() -> None:
     op.execute(f"DROP FUNCTION {_PAYOUT.ADJUST}")  # the form that took an administrator's id
     _blocks_check(BLOCKS)
     for sql in (STATE_SQL, ARRIVED_SQL, STEPS_SQL, PAID_SQL, SHARES_SQL, FIGURES_SQL, FACTS_SQL, REJECTED_SQL,
-                NOT_COUNTING_SQL, DEBTS_SQL, DUE_SQL, MISSING_SQL, UNMARKED_SQL, RECORD_SQL, DEBT_PROBLEM_SQL,
+                NOT_COUNTING_SQL, DEBTS_SQL, DUE_SQL, MISSING_SQL, UNMARKED_SQL, RECORD_SQL, WRITE_OFFS_SQL,
+                DEBT_PROBLEM_SQL,
                 OPEN_PAYOUT_SQL, STOP_SQL, STOPPED_SQL, CONFIRMED_SQL, BUILD_SQL, PAYMENT_BLOCK_SQL, PROBLEM_SQL, REJECT_SQL,
                 PREPARE_SQL, CLOSE_SQL, EXPORTED_WITH_SQL, RESERVE_SQL, ADJUST_SQL, GUARD_SQL, RESTORE_GUARD_SQL,
                 CONFIRM_SQL, SUMMARY_SQL, RESERVES_LIST_SQL, PREVIEW_SQL, REINSTATEMENTS_LIST_SQL, ADJUSTMENTS_LIST_SQL,
@@ -1577,9 +1663,11 @@ def downgrade() -> None:
     op.execute("DROP INDEX public.payment_webhook_events_completed_idx, public.payment_recovery_events_recovered_idx, "
                "public.ledger_adjustments_evidence_idx")
     op.execute(f"ALTER TABLE {ADJUSTMENTS} DROP CONSTRAINT ledger_adjustments_owner_check, "
-               "DROP CONSTRAINT ledger_adjustments_undoes_check, DROP COLUMN entered_at, DROP COLUMN seen_mark, "
+               "DROP CONSTRAINT ledger_adjustments_undoes_check, DROP CONSTRAINT ledger_adjustments_resolves_check, "
+               "DROP COLUMN left_inr_paise, DROP COLUMN resolves_id, DROP COLUMN entered_at, DROP COLUMN seen_mark, "
                "DROP COLUMN held_back, DROP COLUMN covers, DROP COLUMN undoes_id, DROP COLUMN previous_sha256, "
                "DROP COLUMN entry_no, DROP COLUMN grant_id, DROP COLUMN follows_id, DROP COLUMN currency")
+    _kinds_check(False)
     op.execute(_PAYOUT.ADJUST_SQL)
     op.execute(f"REVOKE ALL ON FUNCTION {_PAYOUT.ADJUST} FROM {EVERYONE}")
     _action_check(OLD_ACTIONS, valid=False)  # challenges already issued stay as history (0113)

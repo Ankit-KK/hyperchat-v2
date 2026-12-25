@@ -9502,9 +9502,10 @@ def _reserves_0125() -> tuple:
             "'ledger_creator_reserve_preview', 'ledger_payout_batch_stopped', 'ledger_payout_shares', 'ledger_creator_facts', "
             "'ledger_standing_rejections', 'ledger_not_counting', 'ledger_creator_debts', 'ledger_reinstatements_due', "
             "'ledger_reinstatements_missing', 'ledger_reinstatement_unmarked', 'ledger_reinstatement_record', "
-            "'ledger_debt_problem', 'ledger_payout_open', 'ledger_payout_stop', 'ledger_creator_money')), (SELECT count(*) FROM pg_class WHERE relname IN "
+            "'ledger_debt_problem', 'ledger_write_offs_open', 'ledger_payout_open', 'ledger_payout_stop', 'ledger_creator_money')), (SELECT count(*) FROM pg_class WHERE relname IN "
             "('payment_webhook_events_completed_idx', 'payment_recovery_events_recovered_idx', "
-            "'ledger_adjustments_evidence_idx', 'ledger_adjustments_undoes_idx')), (SELECT pg_get_constraintdef(oid) LIKE '%ledger.creator.reserve%' FROM "
+            "'ledger_adjustments_evidence_idx', 'ledger_adjustments_undoes_idx', "
+            "'ledger_adjustments_resolves_idx')), (SELECT pg_get_constraintdef(oid) LIKE '%ledger.creator.reserve%' FROM "
             "pg_constraint WHERE conname = 'stepup_challenges_action_check')").fetchone()
     return functions, columns, checks, triggers, reasons, history, create, new
 
@@ -9645,6 +9646,112 @@ def test_0125_stops_when_the_history_reader_still_holds_create(monkeypatch):
         conn.execute(check)
 
 
+# owner, 2026-12-26: what the history reader may read of 0125's records, for good
+APPROVED_READS_0125 = {("ledger_creator_reserve_events", c) for c in ("actor_user_id", "recorded_at", "streamer_id")} | {
+    ("ledger_adjustments", c) for c in ("actor_user_id", "recorded_at", "streamer_id")} | {
+    ("ledger_payout_restore_confirmations", c) for c in ("actor_user_id", "confirmed_at")}
+
+
+def _history_rights_0125() -> tuple:
+    """What hyperchat_history can really do, by whatever way: ({(table, column)} it reads, every right on a whole table, every
+    right to write a column, its grant options, CREATE on the schema for it and for PUBLIC, the roles it is a member of, and
+    everything about its function except the body)."""
+    with _owner() as conn:
+        role, tables = "'hyperchat_history'", "c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f')"
+        columns = (f"FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped, "
+                   f"unnest(%s::text[]) p WHERE {tables} AND has_column_privilege({role}, c.oid, a.attnum, p)")
+        return (set(conn.execute(f"SELECT c.relname::text, a.attname::text {columns}", (["SELECT"],)).fetchall()),
+                conn.execute(f"SELECT c.relname, p FROM pg_class c, unnest(%s::text[]) p WHERE {tables} "
+                             f"AND has_table_privilege({role}, c.oid, p)", (
+                                 ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER", "MAINTAIN"],)
+                             ).fetchall(),
+                conn.execute(f"SELECT c.relname, a.attname, p {columns}", (["INSERT", "UPDATE", "REFERENCES"],)).fetchall(),
+                conn.execute(f"SELECT c.relname, a.attname {columns}", (["SELECT WITH GRANT OPTION"],)).fetchall(),
+                conn.execute(f"SELECT has_schema_privilege({role}, 'public', 'CREATE'), "
+                             "has_schema_privilege('public', 'public', 'CREATE')").fetchone(),
+                conn.execute(f"SELECT roleid::regrole::text FROM pg_auth_members WHERE member = {role}::regrole").fetchall(),
+                conn.execute("SELECT oid::regprocedure::text, pg_get_userbyid(proowner), prosecdef, proconfig, proacl::text, "
+                             f"provolatile FROM pg_proc WHERE proowner = {role}::regrole").fetchall())
+
+
+def test_0125_gives_the_history_reader_exactly_the_approved_columns(monkeypatch):
+    """Effective rights, not only the grants: eight columns more than before, no table, nothing to write, no CREATE, also not
+    by PUBLIC or a membership. The function keeps its owner, SECURITY DEFINER, its search path and who may call it."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0125").down_revision
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, base)
+        before = _history_rights_0125()
+        command.upgrade(cfg, "0125")
+        after = _history_rights_0125()
+        assert after[0] - before[0] == APPROVED_READS_0125 and before[0] <= after[0]
+        assert {(t, c) for t, c in after[0] if t in {t for t, _ in APPROVED_READS_0125}} == APPROVED_READS_0125
+        assert before[1:] == after[1:] == ([], [], [], (False, False), [], after[6])
+        (name, owner, definer, config, acl, _), = after[6]
+        assert (name.split("(")[0], owner, definer) == ("admin_closed_history", "hyperchat_history", True)
+        assert config == ["search_path=pg_catalog, pg_temp"] and "hyperchat_app=X/hyperchat_history" in acl and "{=X" not in acl
+        command.downgrade(cfg, base)
+        assert _history_rights_0125() == before
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+@pytest.mark.parametrize("fails", ["not at all", "after the grant", "in the function", "before the revoke"])
+@pytest.mark.parametrize("way", ["upgrade", "downgrade"])
+def test_0125_lends_create_to_nobody_else_and_an_error_leaves_nothing(monkeypatch, way, fails):
+    """While the migration holds the right: only hyperchat_history has it, no runtime role can act as that role, and another
+    session does not see it. An error in between undoes the whole migration."""
+    from alembic import op
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0125").down_revision
+    start, target = (base, "0125") if way == "upgrade" else ("0125", base)
+    holders = "SELECT rolname::text FROM pg_roles WHERE has_schema_privilege(oid, 'public', 'CREATE')"
+    grant, revoke = (f"{x} hyperchat_history" for x in ("GRANT CREATE ON SCHEMA public TO", "REVOKE CREATE ON SCHEMA public FROM"))
+    real, seen = op.execute, []
+    command.upgrade(cfg, "head")
+    try:
+        if start == base:
+            command.downgrade(cfg, base)
+        state, rights = _reserves_0125(), _history_rights_0125()
+        with _owner() as other:
+            usual = {r for r, in other.execute(holders)}
+            assert usual.isdisjoint({*RUNTIME_52, "hyperchat_history", "public"})
+
+            def execute(sql, *args, **kw):
+                if (sql == revoke and fails == "before the revoke") or (
+                        seen and "FUNCTION public.admin_closed_history" in str(sql) and fails == "in the function"):
+                    real("SELECT 1 / 0")
+                real(sql, *args, **kw)
+                if sql == grant:
+                    ask = op.get_bind().exec_driver_sql
+                    seen.append({r for r, in ask(holders)})
+                    assert {r for r, in ask("SELECT rolname::text FROM pg_roles WHERE NOT rolsuper AND "
+                                            "pg_has_role(oid, 'hyperchat_history', 'MEMBER')")} <= {
+                        "hyperchat_history", "hyperchat_owner", "hyperchat_migrator"}  # who runs migrations
+                    assert {r for r, in other.execute(holders)} == usual  # not committed: nobody else sees it
+                    if fails == "after the grant":
+                        real("SELECT 1 / 0")
+            monkeypatch.setattr(op, "execute", execute)
+            if fails == "not at all":
+                getattr(command, way)(cfg, target)
+            else:
+                with pytest.raises(Exception, match="division by zero"):
+                    getattr(command, way)(cfg, target)
+            monkeypatch.setattr(op, "execute", real)
+            assert seen == [usual | {"hyperchat_history"}]
+            assert {r for r, in other.execute(holders)} == usual
+        if fails != "not at all":
+            assert (_version(), _reserves_0125(), _history_rights_0125()) == (start, state, rights)
+    finally:
+        monkeypatch.setattr(op, "execute", real)
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
 def test_0125_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its_own_exists(monkeypatch):
     """The downgrade restores the earlier functions, columns, CHECKs and rights exactly. An adjustment recorded before 0125
     (without a passkey and a number) survives both ways unchanged; a reserve step, a confirmation, an adjustment with a
@@ -9679,18 +9786,20 @@ def test_0125_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its
         command.upgrade(cfg, "0125")  # one that was voided does not count
         _raw_0125(*FORGET_0125)
         after = _reserves_0125()
-        assert after[3] == 13 and after[5] > 0 and after[6:] == (False, (5, 28, 4, True))
+        assert after[3] == 13 and after[5] > 0 and after[6:] == (False, (5, 29, 5, True))
         assert set(after[1]) - set(before[1]) == {
             "currency", "follows_id", "grant_id", "entry_no", "previous_sha256", "undoes_id", "covers", "held_back", "seen_mark",
-            "entered_at", "reserve_left_inr_paise", "calculated_at"}
+            "entered_at", "resolves_id", "left_inr_paise", "reserve_left_inr_paise", "calculated_at"}
         stops = "ledger_payout_instructions_block_reason_check"  # longer by the new reasons
-        assert {k: v for k, v in before[2].items() if k != stops}.items() <= after[2].items()
+        kinds = {"ledger_adjustments_kind_check", "ledger_adjustments_sign"}  # and by the kind that moves no money
+        assert {k: v for k, v in before[2].items() if k not in {stops, *kinds}}.items() <= after[2].items()
+        assert all("write_off_left" in after[2][k] and "write_off_left" not in before[2][k] for k in kinds)
         assert "records_differ" in after[2][stops] and "records_differ" not in before[2][stops]
         assert "reserve_changed" in after[4] and "reserve_changed" not in before[4]
         with _owner() as conn:
             assert conn.execute(old).fetchone()[0] == {**row, "currency": "INR", **dict.fromkeys(
                 ("follows_id", "grant_id", "entry_no", "previous_sha256", "undoes_id", "covers", "held_back", "seen_mark",
-                 "entered_at"))}
+                 "entered_at", "resolves_id", "left_inr_paise"))}
         for table, values in ROWS_0125.items():
             insert = f"INSERT INTO public.{table} {values} FROM public.streamers s WHERE s.streamer_slug = 'migtest-0125'"
             with _owner() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="passkey of the recorded owner"):

@@ -116,7 +116,7 @@
     "ledger_creator_reserves_list(uuid,uuid,integer,integer)": ["hyperchat_app"],
     "ledger_payout_restore_confirm(text,text,bigint,bigint,bigint,bigint,text,text,text)": ["hyperchat_app"],
     "ledger_payout_restore_state(uuid)": ["hyperchat_app"],
-    "ledger_shadow_adjustment_record(uuid,text,bigint,text,text,text,bigint,bigint,timestamp with time zone,text)": ["hyperchat_app"],
+    "ledger_shadow_adjustment_record(uuid,text,bigint,text,text,text,bigint,bigint,timestamp with time zone,text,bigint)": ["hyperchat_app"],
     "ledger_settlement_preview(uuid,text,text,jsonb)": ["hyperchat_app"],
     "ledger_settlement_receipt_record(text,text,text,text,text,bigint,date,text,text,bigint,jsonb)": ["hyperchat_app"],
     "ledger_settlement_receipts_list()": ["hyperchat_app"],

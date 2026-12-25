@@ -145,6 +145,22 @@ afterwards, the debt stands again. The balance says how much is owed; `ledger_re
   the donation is approved again after the write-off), or when a line of an exported payout was voided
   (`exported_payout_voided`). The first three end when the cause is gone. There is no switch that ends one.
 
+### A write-off that was too high
+
+`written_off_too_much` also ends when the recorded owner decides on the write-off, with a passkey, a reason and evidence.
+`GET /api/v1/admin/ledger/creators/{id}/adjustments` lists each one with what is too much by today's facts, what was decided
+and what is still open. Both ways use `POST /api/v1/admin/ledger/creators/{id}/adjustments` and name the write-off (`resolves`):
+
+* **Deduct it again**, the usual way: an amount below 0. It is a real deduction. A later refund can leave the creator owing it.
+* **Leave it with the creator**: `kind: write_off_left` and the exact amount. It changes no balance; `left_inr_paise` only says
+  how much was left. Never add it up as money. **Not with real money before the accountant has confirmed how it is classified.**
+
+Both may be combined, together never above what is still open; the amount is calculated again under the locks of the payout
+calculation. With several write-offs the oldest comes first, because a deduction there changes what is too much in the later
+ones. If more turns out to be too much later, the creator stops again for the difference; the same amount stays decided. A
+rejection of the late donation ends the stop by itself, a refund does not. Neither way ends another stop, hold or reserve, and
+both are refused while the calculation waits or stops for another reason.
+
 ## Every gate a payout passes, with its test
 
 Withholding one unsettled foreign donation (0122) opens none of these. Each still refuses on its own.
@@ -155,7 +171,7 @@ Withholding one unsettled foreign donation (0122) opens none of these. Each stil
 | **Payout records of this database not confirmed** (`restore_unconfirmed`, 0125) | payout build, write-off, expiry, close, approval, reject, manifest, export, re-delivery, clearance | `test_creator_reserves_db.py`, `test_creator_debt_records_db.py` |
 | **The creator's reserve changed since the build** (`reserve_changed`, 0125) | close, every later stage | same file |
 | **An earlier payout is open** (`earlier_payout_open`, 0125) | payout build, write-off | `test_creator_debt_records_db.py` |
-| **What is owed is not explained** (`debt_not_explained`, `records_differ`, `written_off_too_much`, 0125) | payout build, write-off | same file |
+| **What is owed is not explained** (`debt_not_explained`, `records_differ`, `written_off_too_much`, 0125) | payout build, write-off | same file; the decision on a write-off: `test_write_off_decisions_db.py` |
 | **A line of an exported payout was voided** (`exported_payout_voided` for the creator, `instruction_voided` for the batch, 0125) | payout build, write-off; every later stage of the batch | same file |
 | **Paying the batch would make a fixed reserve smaller** (`reserve_smaller`, 0125) | approval and every later stage | same file |
 | Accounting not active (`accounting_not_active`) | payout build | `test_ledger_payout_db.py`: `test_a_block_keeps_its_evidence_and_alerts_critically_once_a_day` |

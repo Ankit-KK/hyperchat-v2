@@ -1560,7 +1560,7 @@
    "from": "0001",
    "roles": []
   },
-  "public.ledger_shadow_adjustment_record(uuid,text,bigint,text,text,text,bigint,bigint,timestamp with time zone,text)": {
+  "public.ledger_shadow_adjustment_record(uuid,text,bigint,text,text,text,bigint,bigint,timestamp with time zone,text,bigint)": {
    "from": "0001",
    "roles": [
     "hyperchat_app"
@@ -1571,6 +1571,10 @@
    "roles": []
   },
   "public.ledger_standing_rejections(uuid)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_write_offs_open(uuid)": {
    "from": "0001",
    "roles": []
   },

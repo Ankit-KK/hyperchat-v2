@@ -3096,7 +3096,9 @@ HEAD_DELTAS = {
         "ledger_payout_restore_confirm take the same grant, and ledger_adjustments_guard refuses a row of the three "
         "tables without it. The payout figures add up ledger_payout_shares, which gives per donation and adjustment what is settled and "
         "held; every calculation stores them, records which rejection uncovered which debt (a note, no money), and stops a "
-        "creator whose records do not explain what is owed. An exported payout counts for good. The batch check refuses, and "
+        "creator whose records do not explain what is owed; a write-off that was too high stops one until the recorded owner has "
+        "decided on it with a passkey (a deduction that names it, or an amount left, which moves no money). An exported payout "
+        "counts for good. The batch check refuses, and "
         "the batch close leaves out, a creator whose newest reserve step is another one than the instruction's. A trigger "
         "on the payout batches, voids, events, manifests, exports, deliveries, clearances, shares, marks and notes refuses a row until the recorded "
         "owner has confirmed the reserves, adjustments, exports and voided exported lines of this database; until then the "
@@ -3106,7 +3108,7 @@ HEAD_DELTAS = {
         functions={"ledger_shadow_adjustment_record": _fn(
                        "p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, "
                        "p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, "
-                       "p_covers text", "jsonb", "plpgsql", _SPT_ONLY),
+                       "p_covers text, p_resolves bigint", "jsonb", "plpgsql", _SPT_ONLY),
                    "ledger_creator_reserve_record": _fn(
                        "p_streamer uuid, p_kind text, p_step text, p_previous bigint, p_amount_inr_paise bigint, "
                        "p_rate_bp integer, p_reason text, p_creator_text text, p_release_condition text, p_review_on date, "
@@ -3148,6 +3150,7 @@ HEAD_DELTAS = {
                    "ledger_reinstatements_missing": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY, "s"),
                    "ledger_reinstatement_unmarked": _fn("p_streamer uuid", "boolean", "sql", _SPT_ONLY, "s"),
                    "ledger_reinstatement_record": _fn("p_streamer uuid", "void", "plpgsql", _SPT_ONLY),
+                   "ledger_write_offs_open": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY, "s"),
                    "ledger_debt_problem": _fn("p_streamer uuid", "text", "plpgsql", _SPT_ONLY, "s"),
                    "ledger_payout_open": _fn("p_streamer uuid", "boolean", "sql", _SPT_ONLY, "s"),
                    "ledger_payout_stop": _fn("p_streamer uuid", "text", "plpgsql", _SPT_ONLY, "s"),
@@ -3158,16 +3161,16 @@ HEAD_DELTAS = {
                    "ledger_creator_reinstatements_list": _fn(
                        "p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer", "record", "plpgsql", _SPT_ONLY,
                        "s")},
-        pins={"ledger_shadow_adjustment_record": "fb05573c51fb91c5e87bdef21227fc07",  # md5(prosrc)
+        pins={"ledger_shadow_adjustment_record": "a5733a1faf36076b8c8ee701095518e7",  # md5(prosrc)
               "ledger_creator_reserve_record": "a277deced3411bb932ec79c485d89eff",
               "ledger_payout_restore_confirm": "6c9abd597afd50e0a448b94dcfdac2b3",
               "ledger_creator_reserves_list": "322310f16ed2b790841ba48074852c91",
-              "ledger_creator_adjustments_list": "bb62fc44a6267f78bdf4cb38b0589a5e",
+              "ledger_creator_adjustments_list": "fd5ec7c88a2c13b68ca78080132c560e",
               "ledger_payout_restore_state": "5e6198179c7a7f8ff898c1edb03cba9a",
               "ledger_creator_reserve_own": "fb67cf68a85590c1c40fd8fc7d362292",
               "ledger_donation_arrived": "a9d54c9571cb1d90b579ece06aa36548",
               "ledger_creator_reserve_steps": "4620e01879a7917e5ea38447f082ecb4",
-              "ledger_owner_records_state": "4bfcb9915444f4fe121be955ca331abb",
+              "ledger_owner_records_state": "10100d5c58990a02bc27c371065b208e",
               "ledger_payout_restore_confirmed": "120677e96b259cc90d7fc5ae3a3e4638",
               "ledger_payout_restore_guard": "79465085cf3ced6f7ab98c149551d7a4",
               "ledger_creator_exported_batches": "18bce798e591509dc5cc5c42aa39bddb",
@@ -3175,12 +3178,13 @@ HEAD_DELTAS = {
               "ledger_creator_facts": "4bd936e02249b40d6e45e15a9171f7cb",
               "ledger_standing_rejections": "92bc7f62800e399f34082c2e59191319",
               "ledger_not_counting": "3cfd4838d64e29a140b90005aaed9cef",
-              "ledger_creator_debts": "2effeec2a81cfd6c1fd47cc6eb8bd75c",
+              "ledger_creator_debts": "eb8855d7d28e342f75707213b08726f7",
               "ledger_reinstatements_due": "8a610ee9c1e91926d57c40f90803b868",
               "ledger_reinstatements_missing": "24ab31e56ae1f4c8bda31ca91b17cad3",
               "ledger_reinstatement_unmarked": "5ece905921c5911b5f3bc9d96095301b",
               "ledger_reinstatement_record": "8e5d56f3897f22e736826a32f2d52ecf",
-              "ledger_debt_problem": "8c6400e376b8051f59b7e56e2d83b734",
+              "ledger_write_offs_open": "326bfa174e436532dfbcd04fb9de5b40",
+              "ledger_debt_problem": "38bb6b5d3dc797d936281039ca535174",
               "ledger_payout_open": "6145a7ee1c0fbe74098ea12e04af8211",
               "ledger_payout_stop": "3d9c4f7ad79222a23e9a30e97d62f22a",
               "ledger_payout_batch_stopped": "1855ad1e6b00181dc8054d5fec4f168d",
@@ -3233,7 +3237,8 @@ HEAD_DELTAS = {
                                              "ledger_creator_facts", "ledger_standing_rejections", "ledger_not_counting",
                                              "ledger_creator_debts", "ledger_reinstatements_due",
                                              "ledger_reinstatements_missing", "ledger_reinstatement_unmarked",
-                                             "ledger_reinstatement_record", "ledger_debt_problem", "ledger_payout_open",
+                                             "ledger_reinstatement_record", "ledger_write_offs_open",
+                                             "ledger_debt_problem", "ledger_payout_open",
                                              "ledger_payout_stop", "ledger_creator_money")}},
         relations={t: {"data": False} for t in (*_RESERVE_STEP_TABLES, *_DEBT_RECORD_TABLES)},
         table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in (*_RESERVE_STEP_TABLES, *_DEBT_RECORD_TABLES,

@@ -142,6 +142,22 @@ class Creator:
         assert result.get("reason", result["result"]) == want, result
         self.adjustment[k] = result.get("id")
 
+    def decide(self, w, v, *, left=False, name="decision", want="recorded", at=None, **kw) -> dict:
+        """The owner decides on this much of the write-off `w`: it is deducted again, or left with the creator."""
+        result = adjust(self.owner, self.sid, "write_off_left" if left else "adjustment", v * 100 if left else -v * 100,
+                        resolves=self.adjustment[w], recorded_at=_signed(at), **kw)
+        assert result.get("reason", result["result"]) == want, result
+        if want == "recorded":
+            self.adjustment[name] = result["id"]
+        return result
+
+    def too_much(self) -> dict:
+        """{write-off: (too much by what is known today, deducted again, left, still open)}, the oldest first."""
+        with fixture_db() as conn:
+            rows = conn.execute("SELECT o_write_off_id, o_too_much, o_deducted, o_left, o_open FROM "
+                                "public.ledger_write_offs_open(%s)", (self.sid,)).fetchall()
+        return {self._name("adjustment", str(w)): tuple(map(_rupees, x)) for w, *x in rows}
+
     def _step(self, kind, values, at) -> None:
         last, was = self.step.get(kind, (None, "released"))
         step = "released" if values is None else "imposed" if was == "released" else "changed"

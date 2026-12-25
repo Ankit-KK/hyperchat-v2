@@ -35,6 +35,7 @@
       },
       "AdjustmentIn": {
         "additionalProperties": false,
+        "description": "A write-off that was too high (`written_off_too_much` in the list) is resolved with `resolves`: usually a deduction, so\nan amount below 0 without a kind. Leaving the money with the creator needs kind `write_off_left` and the exact amount.",
         "properties": {
           "amount_inr_paise": {
             "maximum": 9999999999999.0,
@@ -78,10 +79,12 @@
             "title": "Follows"
           },
           "kind": {
+            "default": "adjustment",
             "enum": [
               "adjustment",
               "fee_waiver",
-              "write_off"
+              "write_off",
+              "write_off_left"
             ],
             "title": "Kind",
             "type": "string"
@@ -105,6 +108,19 @@
             ],
             "title": "Recorded At"
           },
+          "resolves": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolves"
+          },
           "undoes": {
             "anyOf": [
               {
@@ -120,7 +136,6 @@
           }
         },
         "required": [
-          "kind",
           "amount_inr_paise",
           "reason",
           "evidence_ref",

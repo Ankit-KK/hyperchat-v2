@@ -5,7 +5,7 @@
   POST /api/v1/admin/ledger/creators/{streamer_id}/reserves   sets, changes or releases one. Step-up ledger.creator.reserve
   GET  /api/v1/admin/ledger/creators/{streamer_id}/adjustments
   POST /api/v1/admin/ledger/creators/{streamer_id}/adjustments   Step-up ledger.creator.adjustment. The same request again
-       answers already_recorded (200) and writes nothing
+       answers already_recorded (200) and writes nothing. With `resolves` it decides on a write-off that was too high
   GET  /api/v1/admin/ledger/creators/{streamer_id}/reserve-preview   held and payable now and with another amount
   GET  /api/v1/admin/ledger/creators/{streamer_id}/reinstatements   the notes on debts that stand again, and what is owed now
   GET  /api/v1/admin/payouts/restore-confirmation             what the recorded owner confirms, and whether it is confirmed
@@ -56,7 +56,10 @@ _REFUSALS = {
     "already_confirmed": (409, "An original time can only be entered before the confirmation after a restore"),
     "time_mismatch": (409, "The original time is in the future, or not later than the step before it"),
     "earlier_payout_open": (409, "A payout of this creator is still open: export, reject or expire it first"),
-    "payouts_stopped": (409, "This creator's payouts are stopped, and a write-off with them"),
+    "payouts_stopped": (409, "This creator's payouts are stopped, and a write-off or a decision on one with them"),
+    "write_off_mismatch": (409, "The record named is not an earlier write-off of this creator"),
+    "earlier_write_off_first": (409, "An earlier write-off was too high as well: decide on that one first"),
+    "above_unresolved": (409, "This is more than what is still too much of the write-off"),
     "above_platform_share": (409, "A fee waiver cannot be larger than the platform's share"),
     "database_unknown": (409, "This database cannot be identified, so it cannot be confirmed"),
     "database_changed": (409, "This is another database than the one you looked at: load it again"),
@@ -129,13 +132,16 @@ class CoversIn(_Body):
 
 
 class AdjustmentIn(_Body):
-    kind: Literal["adjustment", "fee_waiver", "write_off"]
+    """A write-off that was too high (`written_off_too_much` in the list) is resolved with `resolves`: usually a deduction, so
+    an amount below 0 without a kind. Leaving the money with the creator needs kind `write_off_left` and the exact amount."""
+    kind: Literal["adjustment", "fee_waiver", "write_off", "write_off_left"] = "adjustment"
     amount_inr_paise: Annotated[StrictInt, Field(ge=-9_999_999_999_999, le=9_999_999_999_999)]
     reason: _Sentence
     evidence_ref: _Reference
     evidence_sha256: _Sha256
     follows: _Id | None = None  # a further adjustment on the same evidence names the newest one with it
     undoes: _Id | None = None  # a credit: the deduction it takes back, which also brings back a fixed reserve on that money
+    resolves: _Id | None = None  # the write-off this deduction or this left amount decides on
     recorded_at: AwareDatetime | None = None  # as for a reserve
     covers: CoversIn | None = None  # only with recorded_at, for a write-off
 
@@ -164,6 +170,10 @@ def _refuse(result: dict) -> AuthError:
         message = f"{message} (number {result['ids'][0]})"
     elif code == "payouts_stopped":
         message = f"{message} ({result['reason']})"
+    elif code == "earlier_write_off_first":
+        message = f"{message} (number {result['id']})"
+    elif code == "above_unresolved":
+        message = f"{message} ({result['left_inr_paise']} paise)"
     return AuthError(status, message, code, code)
 
 
@@ -266,7 +276,7 @@ async def record_adjustment(streamer_id: str, body: AdjustmentIn, request: Reque
         "covers_sha256": covers and hashlib.sha256(covers.encode()).hexdigest()}
     result = await _record(request, stepup, f"creator-adjustment:{creator}", params, "ledger_shadow_adjustment_record",
                            (creator, body.kind, body.amount_inr_paise, body.reason, body.evidence_ref,
-                            body.evidence_sha256, body.follows, body.undoes, body.recorded_at, covers))
+                            body.evidence_sha256, body.follows, body.undoes, body.recorded_at, covers, body.resolves))
     if result["result"] == "already_recorded":
         return JSONResponse(result, headers=NO_STORE)
     security_event("ledger_creator_adjustment_recorded", level=20, user_id=current.user.id, streamer_id=creator,

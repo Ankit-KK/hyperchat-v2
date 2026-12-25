@@ -95,12 +95,12 @@ def reserve(uid: str, sid: str, *, target=None, signed=None, before=None, after=
 
 def adjust_values(kind: str, amount: int, **kw) -> dict:
     return {"kind": kind, "amount_inr_paise": amount, "reason": "test: an audited adjustment", **evidence(), "follows": None,
-            "undoes": None, "recorded_at": None, "covers": None, **kw}
+            "undoes": None, "recorded_at": None, "covers": None, "resolves": None, **kw}
 
 
 def adjust_args(sid: str, v: dict) -> tuple:
     return (sid, *(v[k] for k in ("kind", "amount_inr_paise", "reason", "evidence_ref", "evidence_sha256", "follows", "undoes",
-                                  "recorded_at", "covers")))
+                                  "recorded_at", "covers", "resolves")))
 
 
 def adjust(uid: str, sid: str, kind: str, amount: int, *, target=None, signed=None, before=None, after=None, **kw) -> dict:

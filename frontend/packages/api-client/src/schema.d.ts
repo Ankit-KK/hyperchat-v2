@@ -4622,7 +4622,11 @@ export interface components {
             /** Username */
             username?: string | null;
         };
-        /** AdjustmentIn */
+        /**
+         * AdjustmentIn
+         * @description A write-off that was too high (`written_off_too_much` in the list) is resolved with `resolves`: usually a deduction, so
+         *     an amount below 0 without a kind. Leaving the money with the creator needs kind `write_off_left` and the exact amount.
+         */
         AdjustmentIn: {
             /** Amount Inr Paise */
             amount_inr_paise: number;
@@ -4635,13 +4639,16 @@ export interface components {
             follows?: number | null;
             /**
              * Kind
+             * @default adjustment
              * @enum {string}
              */
-            kind: "adjustment" | "fee_waiver" | "write_off";
+            kind: "adjustment" | "fee_waiver" | "write_off" | "write_off_left";
             /** Reason */
             reason: string;
             /** Recorded At */
             recorded_at?: string | null;
+            /** Resolves */
+            resolves?: number | null;
             /** Undoes */
             undoes?: number | null;
         };

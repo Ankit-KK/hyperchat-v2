@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0125": "ba7c3ac19f494f4362c33a62d2888c176f90f6cb8696da07924ccde91c9fd304"
+  "0125": "8ac5a9d3ce3d48c83aecdd5b288dbd76ba1c2ca7cd9cb767f5b14a500e36a7ea"
  },
  "behaviours": {
-  "ba7c3ac19f494f4362c33a62d2888c176f90f6cb8696da07924ccde91c9fd304": {
+  "8ac5a9d3ce3d48c83aecdd5b288dbd76ba1c2ca7cd9cb767f5b14a500e36a7ea": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -7275,22 +7275,22 @@
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "exec:ledger_shadow_adjustment_record": [
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):PUBLIC:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_alertdelivery:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_auth:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_history:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_invoice_scan:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_ledger:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_ledger_poster:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_lifecycle:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_migrator:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_paymonitor:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_payrecovery:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_rates:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_readonly:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_settle:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_stepup:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_worker:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):PUBLIC:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_auth:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_history:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_ledger:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_migrator:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_rates:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_readonly:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_settle:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_stepup:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "exec:ledger_standing_rejections": [
@@ -7311,6 +7311,26 @@
       "function|ledger_standing_rejections|function_acl:ledger_standing_rejections(p_streamer uuid):hyperchat_settle:EXECUTE",
       "function|ledger_standing_rejections|function_acl:ledger_standing_rejections(p_streamer uuid):hyperchat_stepup:EXECUTE",
       "function|ledger_standing_rejections|function_acl:ledger_standing_rejections(p_streamer uuid):hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "exec:ledger_write_offs_open": [
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):PUBLIC:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_app:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_auth:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_history:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_ledger:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_migrator:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_rates:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_readonly:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_settle:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_stepup:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "exec:order_lookup_delete_guard": [
@@ -9504,6 +9524,10 @@
       "function|ledger_standing_rejections|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "proisstrict:ledger_write_offs_open": [
+      "function|ledger_write_offs_open|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "proisstrict:order_lookup_delete_guard": [
       "function|order_lookup_delete_guard|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
@@ -10326,6 +10350,10 @@
      ],
      "prosecdef:ledger_standing_rejections": [
       "function|ledger_standing_rejections|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "prosecdef:ledger_write_offs_open": [
+      "function|ledger_write_offs_open|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "prosecdef:order_lookup_delete_guard": [
@@ -31416,22 +31444,22 @@
       "function|ledger_settlement_validate|function_acl:ledger_settlement_validate(p_provider text, p_rows jsonb):hyperchat_worker:EXECUTE"
      ],
      "exec:ledger_shadow_adjustment_record": [
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):PUBLIC:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_alertdelivery:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_auth:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_history:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_invoice_scan:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_ledger:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_ledger_poster:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_lifecycle:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_migrator:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_paymonitor:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_payrecovery:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_rates:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_readonly:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_settle:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_stepup:EXECUTE",
-      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text):hyperchat_worker:EXECUTE"
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):PUBLIC:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_auth:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_history:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_ledger:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_migrator:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_rates:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_readonly:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_settle:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_stepup:EXECUTE",
+      "function|ledger_shadow_adjustment_record|function_acl:ledger_shadow_adjustment_record(p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint):hyperchat_worker:EXECUTE"
      ],
      "exec:ledger_standing_rejections": [
       "function|ledger_standing_rejections|function_acl:ledger_standing_rejections(p_streamer uuid):PUBLIC:EXECUTE",
@@ -31451,6 +31479,25 @@
       "function|ledger_standing_rejections|function_acl:ledger_standing_rejections(p_streamer uuid):hyperchat_settle:EXECUTE",
       "function|ledger_standing_rejections|function_acl:ledger_standing_rejections(p_streamer uuid):hyperchat_stepup:EXECUTE",
       "function|ledger_standing_rejections|function_acl:ledger_standing_rejections(p_streamer uuid):hyperchat_worker:EXECUTE"
+     ],
+     "exec:ledger_write_offs_open": [
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):PUBLIC:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_app:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_auth:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_history:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_ledger:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_migrator:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_rates:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_readonly:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_settle:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_stepup:EXECUTE",
+      "function|ledger_write_offs_open|function_acl:ledger_write_offs_open(p_streamer uuid):hyperchat_worker:EXECUTE"
      ],
      "exec:order_lookup_delete_guard": [
       "function|order_lookup_delete_guard|function_acl:order_lookup_delete_guard():PUBLIC:EXECUTE",
@@ -33310,6 +33357,9 @@
      "proisstrict:ledger_standing_rejections": [
       "function|ledger_standing_rejections|function_attr:proisstrict"
      ],
+     "proisstrict:ledger_write_offs_open": [
+      "function|ledger_write_offs_open|function_attr:proisstrict"
+     ],
      "proisstrict:order_lookup_delete_guard": [
       "function|order_lookup_delete_guard|function_attr:proisstrict"
      ],
@@ -33927,6 +33977,9 @@
      ],
      "prosecdef:ledger_standing_rejections": [
       "function|ledger_standing_rejections|security"
+     ],
+     "prosecdef:ledger_write_offs_open": [
+      "function|ledger_write_offs_open|security"
      ],
      "prosecdef:order_lookup_delete_guard": [
       "function|order_lookup_delete_guard|security"
@@ -47768,10 +47821,10 @@
   }
  },
  "heads": {
-  "0125": "a48aefa9664f20b1fed3a8b339a4b43755f4a3a2fee600ef62987e66342c9564"
+  "0125": "416f334f323342f107e3fd33b471e1522bf43d078a91a3fe97c49c90fa9fbd6b"
  },
  "snapshots": {
-  "a48aefa9664f20b1fed3a8b339a4b43755f4a3a2fee600ef62987e66342c9564": {
+  "416f334f323342f107e3fd33b471e1522bf43d078a91a3fe97c49c90fa9fbd6b": {
    "column_acl": [
     [
      "donations",
@@ -48546,6 +48599,7 @@
      "hyperchat_app"
     ],
     "ledger_standing_rejections": [],
+    "ledger_write_offs_open": [],
     "order_lookup_delete_guard": [],
     "order_lookup_insert_guard": [],
     "payment_accounting_ack_guard": [],
@@ -50134,7 +50188,7 @@
      "strict": false
     },
     "ledger_shadow_adjustment_record": {
-     "args": "p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text",
+     "args": "p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, p_covers text, p_resolves bigint",
      "lanname": "plpgsql",
      "proconfig": [
       "search_path=pg_catalog, pg_temp"
@@ -50151,6 +50205,16 @@
      ],
      "provolatile": "s",
      "returns": "uuid[]",
+     "strict": false
+    },
+    "ledger_write_offs_open": {
+     "args": "p_streamer uuid",
+     "lanname": "sql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "s",
+     "returns": "record",
      "strict": false
     },
     "order_lookup_delete_guard": {
@@ -51132,8 +51196,8 @@
     "ledger_admin_entries": "580199c0981e5fef88769a84da63a334",
     "ledger_admin_summary": "49bdfd88b808bb807b606ba29babc2f3",
     "ledger_carry_forward": "f0660f00735cbe371e692b8f8f05ca1d",
-    "ledger_creator_adjustments_list": "bb62fc44a6267f78bdf4cb38b0589a5e",
-    "ledger_creator_debts": "2effeec2a81cfd6c1fd47cc6eb8bd75c",
+    "ledger_creator_adjustments_list": "fd5ec7c88a2c13b68ca78080132c560e",
+    "ledger_creator_debts": "eb8855d7d28e342f75707213b08726f7",
     "ledger_creator_exported_batches": "18bce798e591509dc5cc5c42aa39bddb",
     "ledger_creator_facts": "4bd936e02249b40d6e45e15a9171f7cb",
     "ledger_creator_money": "ee61e058e1ff60bbc55d1fadb7a28137",
@@ -51145,7 +51209,7 @@
     "ledger_creator_reserve_record": "a277deced3411bb932ec79c485d89eff",
     "ledger_creator_reserve_steps": "4620e01879a7917e5ea38447f082ecb4",
     "ledger_creator_reserves_list": "322310f16ed2b790841ba48074852c91",
-    "ledger_debt_problem": "8c6400e376b8051f59b7e56e2d83b734",
+    "ledger_debt_problem": "38bb6b5d3dc797d936281039ca535174",
     "ledger_donation_arrived": "a9d54c9571cb1d90b579ece06aa36548",
     "ledger_entries_append_only": "505d4775cc4212b3465dada2ac70fd95",
     "ledger_fx_account_holds": "77b6ad5635a5b2dd383a530b24b59962",
@@ -51164,7 +51228,7 @@
     "ledger_held_sync": "5549c106e93cfb716cdccc7471ed2785",
     "ledger_holdback_apply": "cdafa8b677f907cace378198a1e29081",
     "ledger_not_counting": "3cfd4838d64e29a140b90005aaed9cef",
-    "ledger_owner_records_state": "4bfcb9915444f4fe121be955ca331abb",
+    "ledger_owner_records_state": "10100d5c58990a02bc27c371065b208e",
     "ledger_payout_account_fingerprint": "852476f13dbcbc611656f98d1b0a6dae",
     "ledger_payout_batch_approve": "c6295e9d28597aec472531df94cee1ac",
     "ledger_payout_batch_close": "c212ca61ae6b36a0987b065eb71e38f2",
@@ -51239,8 +51303,9 @@
     "ledger_settlement_transfer_record": "846f35b38672502d905e65af4aae5f86",
     "ledger_settlement_transfers_list": "21445f5c93db25a92d9cb0ac7a2383ed",
     "ledger_settlement_validate": "11fb855f91d8528f7c5fccb885f39d62",
-    "ledger_shadow_adjustment_record": "fb05573c51fb91c5e87bdef21227fc07",
+    "ledger_shadow_adjustment_record": "a5733a1faf36076b8c8ee701095518e7",
     "ledger_standing_rejections": "92bc7f62800e399f34082c2e59191319",
+    "ledger_write_offs_open": "326bfa174e436532dfbcd04fb9de5b40",
     "order_lookup_delete_guard": "b1b46b0801d4ec1759dec52e48e31086",
     "order_lookup_insert_guard": "0375b55a8d2b3b7e1d97193e06ec78d6",
     "payment_accounting_ack_guard": "68d17111c7148d8235b990dc8cfad4fc",
