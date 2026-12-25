@@ -94,7 +94,7 @@ A failed send is the channel's fault, never the alert's. Before 0107 each alert 
 
 | Discord's answer | What happens |
 |---|---|
-| accepted | `notified_at` set |
+| accepted (any 2xx, even with an answer that cannot be read) | `notified_at` set |
 | 401, 403, 404, 429, 5xx, timeout, network error | recorded on the alert (`delivery_attempts`, `delivery_attempted_at`, `delivery_error`) and on the channel. Everything waits `interval × 2^n`, at most 15 minutes, and as long as a 429 asks for (`not_before`, at most an hour; it holds for every delivery process and after a restart). Then one alert is tried: critical first, then the least tried |
 | another 4xx (the text is refused) | sent once more as a fixed short text with the alert id (`delivery_note: shortened`). Refused too: the channel's fault, as above |
 

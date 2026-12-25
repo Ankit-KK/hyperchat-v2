@@ -219,6 +219,34 @@ def test_discord_client():
     assert exc.value.retry_after == 1.5 and calls[0][2] == f"Bot {TOKEN}"
 
 
+class BrokenBody(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield b'{"id": '
+        raise httpx.ReadError("the connection broke")
+
+
+@pytest.mark.parametrize("answer", [
+    lambda: httpx.Response(200, html="<html>"), lambda: httpx.Response(200, json=[]), lambda: httpx.Response(200, json=None),
+    lambda: httpx.Response(200, json={}), lambda: httpx.Response(200, json={"id": None}), lambda: httpx.Response(204),
+    lambda: httpx.Response(200, stream=BrokenBody()),
+])
+def test_a_discord_message_answered_with_2xx_is_sent_whatever_the_body(answer):
+    c = DiscordClient(TOKEN, httpx.MockTransport(lambda _: answer()))
+    assert run(c.create_message("999999999999999999", {"content": "x"})) == ""
+
+
+def test_an_unreadable_2xx_is_still_an_error_where_the_answer_is_needed():
+    for answer, reason in ((httpx.Response(200, html="<html>"), "discord_malformed"),
+                           (httpx.Response(200, stream=BrokenBody()), "discord_network")):
+        with pytest.raises(Retryable) as exc:
+            run(DiscordClient(TOKEN, httpx.MockTransport(lambda _: answer)).get_application())
+        assert exc.value.reason == reason
+    with pytest.raises(Retryable) as exc:  # not accepted: a broken body changes nothing
+        run(DiscordClient(TOKEN, httpx.MockTransport(lambda _: httpx.Response(503, stream=BrokenBody())))
+            .create_message("999999999999999999", {"content": "x"}))
+    assert exc.value.reason == "discord_network"
+
+
 # ── Discord signatures (D3) ─────────────────────────────────────────────────
 
 def keypair():
