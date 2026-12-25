@@ -343,6 +343,8 @@ export type AdminUser = {
   last_login_at: string | null;
   created_at: string;
 };
+/** One account read by its id: only what identifies it. */
+export type Account = Pick<AdminUser, "id" | "email" | "role" | "is_active">;
 export type Role = "streamer" | "admin" | "user";
 export type UserPatch = { role?: Role; is_active?: boolean; streamer_id?: string | null };
 
@@ -356,6 +358,8 @@ export const users = {
         page(offset, { ...(q ? { q } : {}), ...(role ? { role } : {}), ...(active ? { active } : {}) }),
       ),
     ),
+  one: async (id: string) =>
+    cast<{ user: Account }>(await adminApi.get("/api/v1/admin/users/{user_id}", user(id))),
   change: async (id: string, patch: UserPatch, grant: string | null) =>
     cast<{ user: AdminUser; changed: string[]; sessions_revoked: number }>(
       await adminApi.patch("/api/v1/admin/users/{user_id}", patch, {
