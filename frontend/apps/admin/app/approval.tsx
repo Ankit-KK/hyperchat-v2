@@ -11,13 +11,26 @@ import { withStepUp, type Expected } from "../lib/stepup";
 const DECISION_EMAIL =
   "The applicant is told the decision by email (once onboarding email is on), without any reason.";
 
+const KIND: Record<string, string> = {
+  streamer: "creator account",
+  user: "plain account",
+  admin: "administrator",
+};
+/** The account a new owner's id was read as. */
+export type NewOwner = { id: string; email: string; role: string };
+
 /**
  * What an approval does, in plain words, from the exact values the passkey will sign (never from the form). `who`
- * names the creator or account the caller is acting on, for the words only (the values stay the API's).
+ * names the creator or account the caller is acting on, for the words only (the values stay the API's); `owner` is
+ * named only when the approved values hold exactly its id.
  */
-export function describe({ action, params }: StepUpAction, who = "this creator"): string {
+export function describe({ action, params }: StepUpAction, who = "this creator", owner?: NewOwner): string {
   const p = params as Record<string, unknown>;
   const s = (key: string) => String(p[key] ?? "");
+  const named =
+    owner && owner.id === p.user_id
+      ? ` The new owner is ${owner.email} (${KIND[owner.role] ?? owner.role}).`
+      : "";
   switch (action) {
     case "creator.create":
       return `Create the creator "${s("name")}" at /${s("slug")}, paid into the "${s("razorpay_account")}" payment account. It starts pending: not live and with no owner until someone activates it.`;
@@ -47,24 +60,18 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
     case "creator.suspend":
       return `Suspend ${who}: its public page disappears, as if it did not exist, and it refuses new donations. Its owner keeps the dashboard, the OBS links and the history. Reason: ${s("reason")}`;
     case "creator.owner.assign":
-      return `Make the account ${s("user_id")} the owner of ${who}. Any OBS links ${who} already has stop working. If ${who} is live and that account has no approved identity verification, ${who} stops taking new donations until it has one.`;
+      return `Make the account ${s("user_id")} the owner of ${who}.${named} Any OBS links ${who} already has stop working. If ${who} is live and that account has no approved identity verification, ${who} stops taking new donations until it has one.`;
     case "creator.owner.transfer":
-      return `Move ${who} from the account ${s("expected_owner_id")} to the account ${s("user_id")}. The current owner is signed out everywhere and loses this creator's dashboard. All its OBS links stop working at once: the new owner makes new ones.`;
-    case "admin.user.change": {
-      const role: Record<string, string> = {
-        streamer: "creator account",
-        user: "plain account",
-        admin: "administrator",
-      };
+      return `Move ${who} from the account ${s("expected_owner_id")} to the account ${s("user_id")}.${named} The current owner is signed out everywhere and loses this creator's dashboard. All its OBS links stop working at once: the new owner makes new ones.`;
+    case "admin.user.change":
       return (
-        `Set ${who} to: ${role[s("role")] ?? s("role")}, ${p.is_active === false ? "DEACTIVATED" : "active"}, ` +
+        `Set ${who} to: ${KIND[s("role")] ?? s("role")}, ${p.is_active === false ? "DEACTIVATED" : "active"}, ` +
         `${p.streamer_id ? `linked to the creator ${s("streamer_id")}` : "not linked to any creator"}. ` +
         "They are signed out everywhere." +
         (p.is_active === false
           ? " A deactivated account cannot sign in, and its open password-reset links stop working."
           : "")
       );
-    }
     case "admin.user.email":
       return `Change the email of ${who} to ${s("email")}. They are signed out everywhere, their open reset and verification links stop working, their Google sign-in links are removed, and the new email is unverified. No email is sent.`;
     case "user.sessions.revoke":
@@ -186,14 +193,19 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
 type Mode = "passkey" | "draft" | "confirm";
 
 export function useApproval() {
-  const [asked, setAsked] = useState<{ action: StepUpAction; mode: Mode; who?: string } | null>(null);
+  const [asked, setAsked] = useState<{
+    action: StepUpAction;
+    mode: Mode;
+    who?: string;
+    owner?: NewOwner;
+  } | null>(null);
   const answer = useRef<((yes: boolean) => void) | null>(null);
   const approve = useCallback(
-    (action: StepUpAction, mode: Mode = "passkey", who?: string) =>
+    (action: StepUpAction, mode: Mode = "passkey", who?: string, owner?: NewOwner) =>
       new Promise<boolean>((resolve) => {
         answer.current?.(false); // an approval still open elsewhere on the page is declined, never left hanging
         answer.current = resolve;
-        setAsked({ action, mode, who });
+        setAsked({ action, mode, who, owner });
       }),
     [],
   );
@@ -210,7 +222,7 @@ export function useApproval() {
       <h3 id="approval-heading" className="text-base font-semibold">
         {asked.mode === "passkey" ? "Approve with your passkey" : "Confirm this change"}
       </h3>
-      <p>{describe(asked.action, asked.who)}</p>
+      <p>{describe(asked.action, asked.who, asked.owner)}</p>
       {asked.mode === "draft" && (
         <p className="text-muted-foreground">
           No passkey is used yet: passkey approval is not switched on, so confirming sends it straight away.
@@ -270,7 +282,12 @@ export function useGuard(ctx: Ctx) {
     expect: Expected & { target: string },
     preview: Record<string, unknown>,
     send: (grant: string | null) => Promise<ApiResult<T>>,
-    { passkey = true, who, always = false }: { passkey?: boolean; who?: string; always?: boolean } = {},
+    {
+      passkey = true,
+      who,
+      always = false,
+      owner,
+    }: { passkey?: boolean; who?: string; always?: boolean; owner?: NewOwner } = {},
   ): Promise<ApiResult<T>> => {
     // always: a step-up the API requires even while enforcement is draft: never the draft shortcut
     if (always || (passkey && ctx.enforcement === "active"))
@@ -278,7 +295,7 @@ export function useGuard(ctx: Ctx) {
         send,
         expect,
         preview: always ? undefined : { action: expect.action, target: expect.target, params: preview },
-        approve: (a) => approve(a, "passkey", who),
+        approve: (a) => approve(a, "passkey", who, owner),
         api: adminApi,
         admin: ctx.admin,
         credentials: ctx.credentials,
@@ -288,6 +305,7 @@ export function useGuard(ctx: Ctx) {
         { action: expect.action, target: expect.target, params: preview },
         passkey ? "draft" : "confirm",
         who,
+        owner,
       ))
         ? send(null)
         : (NOT_CONFIRMED as ApiResult<T>))();

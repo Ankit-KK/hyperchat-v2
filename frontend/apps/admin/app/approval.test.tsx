@@ -42,6 +42,17 @@ describe("what an approval says", () => {
   });
 });
 
+describe("the new owner in an approval", () => {
+  const owner = { id: "u1", email: "new@example.invalid", role: "admin" };
+  const said = (user_id: string) =>
+    words({ action: "creator.owner.assign", target: "creator:c1", params: { user_id } }, "Tsukii", owner);
+  it("is named only for exactly the account that was read", () => {
+    expect(said("u1")).toMatch(/The new owner is new@example\.invalid \(administrator\)\./);
+    expect(said("u2")).not.toMatch(/new@example/);
+    expect(said("u2")).toMatch(/account u2/);
+  });
+});
+
 describe("useApproval", () => {
   it("declines an approval that is still open when another one starts, so no caller is left waiting", async () => {
     let approve!: ReturnType<typeof useApproval>["approve"];

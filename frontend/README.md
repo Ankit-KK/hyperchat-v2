@@ -387,7 +387,8 @@ screens yet beyond the signed-in shell; applications and invitations are the nex
 
 - `/admin/users` (search by email or username, kind, state), `PATCH …/{id}` (`admin.user.change` on `user:{id}`,
   with the account's resulting `{role, is_active, streamer_id}`), `PUT …/{id}/email` (`admin.user.email`, `{email}`
-  lower-cased) and `POST …/{id}/sessions/revoke` (no passkey route, always asked first).
+  lower-cased) and `POST …/{id}/sessions/revoke` (no passkey route, always asked first). `GET …/{id}` (id, email, role,
+  active state) names a creator's new owner before the approval; without a usable account nothing is asked or sent.
 - Every change is asked first and says what stops working and for whom: any change signs the account out everywhere;
   deactivating also stops sign-in and open reset links; an email change also ends reset and verification links,
   removes Google sign-in links and leaves the new email unverified (no email is sent).
