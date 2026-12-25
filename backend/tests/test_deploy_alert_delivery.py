@@ -16,7 +16,12 @@ SCRIPT = Path(__file__).resolve().parents[2] / "deploy" / "tools" / "check-alert
 DROPIN = Path(__file__).resolve().parents[2] / "deploy/systemd/hyperchat-alert-delivery.service.d/payment-alert-bot.conf"
 TOKEN_FILE = "etc/hyperchat-alerts/payment-alert-bot.token"
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None or os.name == "nt", reason="needs a POSIX bash")
+START, EARLIER = "a" * 32, "b" * 32  # systemd's id of the unit's present start and of the one before
+STARTED = '{"level": "INFO", "logger": "hyperchat.alerts", "msg": "alert notifier started", "delivery_enabled": true}'
+WAITS = ('{"level": "WARNING", "logger": "hyperchat.alerts", '
+         '"msg": "alert delivery waits: Discord did not confirm the bot", "reason": "discord_timeout"}')
 GOOD_ENV = "HYPERCHAT_DB_USER=hyperchat_alertdelivery\nHYPERCHAT_APP_ENV=production\n"
+UNITS = {"dev": "hyperchat-alert-delivery.service", "prod": "hyperchat-prod-alert-delivery.service"}
 _case = itertools.count()
 
 
@@ -27,23 +32,35 @@ def fake(path: Path, body: str) -> str:
 
 
 def check(tmp_path, mode, *, installed=True, active=True, head="0054", env_text=GOOD_ENV, env="prod",
-          systemctl="fake", trees="ready", owner=True, pgroup=None, unit_text="[Service]\n", token_mode=None):
+          systemctl="fake", trees="ready", owner=True, pgroup=None, unit_text="[Service]\n", token_mode=None,
+          journal=((START, STARTED),), start=START, journalctl="fake", wait="0"):
     """One run of the script in a fresh directory. env_text None = no env file; systemctl 'missing' = no such
     command; systemctl 'broken' = it fails for every call. trees: 'ready' = OLD deployed to the API and both process
     trees; 'missing' = the API's release only; 'differs' = the monitor's copy was changed; 'stale' = the API and alert
-    delivery run NEW, the monitor still OLD. `pre` always checks release OLD."""
+    delivery run NEW, the monitor still OLD. `pre` always checks release OLD. journal: (start id, line) pairs, answered
+    only for the start asked for; a line may come later: (start id, line, reads before it appears)."""
     d = tmp_path / f"case{next(_case)}"
     d.mkdir()
     if systemctl == "fake":
         cat = d / "unit.txt"  # what `systemctl cat` prints: the unit and its drop-ins
         cat.write_text(unit_text)
         cmd = fake(d / "systemctl", f'case "$1" in cat) {f"cat {cat}; exit 0" if installed else "exit 1"};; '
-                                    f'is-active) exit {0 if active else 3};; esac; exit 9')
+                                    f'is-active) exit {0 if active else 3};; '
+                                    f'show) [ "$*" = "show -p InvocationID --value {UNITS[env]}" ] || exit 9; '
+                                    f'echo "{start}"; exit 0;; esac; exit 9')
     elif systemctl == "broken":
         cmd = fake(d / "systemctl", "exit 1")
     else:
         cmd = str(d / "no-such-systemctl")
     psql = fake(d / "psql", f'echo "{head}"')
+    reads = d / "reads.txt"
+    lines = "\n".join(f"""[ "$n" -gt {(*entry, 0)[2]} ] && [ "${{@: -1}}" = "_SYSTEMD_INVOCATION_ID={entry[0]}" ] """
+                      f"""&& echo '{entry[1]}'""" for entry in journal)
+    log = fake(d / "journalctl", f'echo x >>"{reads}"; n=$(wc -l <"{reads}")\n{lines}\nexit 0')
+    if journalctl == "broken":
+        log = fake(d / "journalctl", "exit 1")
+    elif journalctl == "missing":
+        log = str(d / "no-such-journalctl")
     root = d / "root"
     if trees == "missing":  # the API runs OLD; the process trees were never created
         fake_api_release(root, env, OLD)
@@ -68,7 +85,9 @@ def check(tmp_path, mode, *, installed=True, active=True, head="0054", env_text=
     args = [mode, env, OLD] if mode == "pre" else [mode, env]
     out = subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True,
                          env={**tool_env(root, owner=owner, pgroup=pgroup), "HYPERCHAT_CHECK_SYSTEMCTL": cmd,
-                              "HYPERCHAT_CHECK_PSQL": psql, "HYPERCHAT_CHECK_ROOTGROUP": group()})
+                              "HYPERCHAT_CHECK_PSQL": psql, "HYPERCHAT_CHECK_JOURNALCTL": log,
+                              "HYPERCHAT_CHECK_WAIT": wait,
+                              "HYPERCHAT_CHECK_ROOTGROUP": group()})
     return out.returncode, out.stdout
 
 
@@ -122,6 +141,31 @@ def test_post_fails_at_0054_or_later_unless_delivery_is_active(tmp_path):
     assert check(tmp_path, "post", head="", active=True)[0] == 1  # an unreadable head fails closed
     assert check(tmp_path, "post", head="0054", systemctl="missing")[0] == 1
     assert check(tmp_path, "post", head="0054", systemctl="broken")[0] == 1
+
+
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_post_passes_when_the_present_start_passed_its_start_check(tmp_path, env):
+    code, out = check(tmp_path, "post", env=env)  # without a bot id nothing is checked: the line comes at once
+    assert code == 0 and "has passed its start check" in out, out
+    assert check(tmp_path, "post", env=env, journal=((START, WAITS), (START, STARTED)))[0] == 0  # after an outage
+    # just started: the check waits a little for the line
+    assert check(tmp_path, "post", env=env, journal=((START, STARTED, 1),), wait="3")[0] == 0
+
+
+@pytest.mark.parametrize("env", ["dev", "prod"])
+@pytest.mark.parametrize("case, kwargs, says", [
+    ("waiting for Discord", {"journal": ((START, WAITS),)}, "no alert is being sent yet"),
+    ("only an earlier start passed", {"journal": ((EARLIER, STARTED), (START, WAITS))},
+     "no alert is being sent yet"),
+    ("nothing in the journal", {"journal": ()}, "does not show that"),
+    ("only an earlier start in the journal", {"journal": ((EARLIER, STARTED),)}, "does not show that"),
+    ("no start id", {"start": ""}, "could not be identified"),
+    ("journal unreadable", {"journalctl": "broken"}, "journal could not be read"),
+    ("journalctl missing", {"journalctl": "missing"}, "journal could not be read"),
+])
+def test_post_refuses_an_active_unit_not_shown_to_have_passed_its_start_check(tmp_path, env, case, kwargs, says):
+    code, out = check(tmp_path, "post", env=env, **kwargs)
+    assert code == 1 and out.startswith("FAIL") and says in out, (case, out)
 
 
 @pytest.mark.parametrize("env", ["dev", "prod"])
