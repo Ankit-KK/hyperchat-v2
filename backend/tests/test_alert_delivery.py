@@ -3,6 +3,7 @@ network: Discord is a fake client or an httpx.MockTransport."""
 
 import asyncio
 import logging
+import re
 import traceback
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,6 +16,7 @@ import app.alert_delivery as ad
 from app.alert_delivery import Refused, bot_token, build_delivery, check_bot
 from app.bots.clients import DiscordClient
 from app.core.config import Settings
+from app.core.logging import JsonFormatter
 from app.jobs.retry import Permanent, Retryable
 
 TOKEN = "TEST-ONLY.alert-bot.credential-0123456789"  # token-shaped, not a real token
@@ -251,7 +253,7 @@ def test_run_refuses_wrong_bot_and_starts_for_the_right_one(tmp_path, monkeypatc
     assert code == 0 and clients[0].calls == []
 
 
-def outage_run(monkeypatch, status: int, answers_after: int | None):
+def outage_run(monkeypatch, status: int, answers_after: int | None, bot: str | None = BOT):
     """The real process loop and client while GET /users/@me answers `status`, `answers_after` times; then the bot.
     Returns (exit code, the requests Discord saw). Without an end to the outage, a stop arrives during the pause."""
     seen, stop = [], asyncio.Event()
@@ -281,20 +283,35 @@ def outage_run(monkeypatch, status: int, answers_after: int | None):
     monkeypatch.setattr(ad.Alerts, "deliver_batch", no_batch)
 
     async def go():
-        cfg = alert_settings(discord_bot_token=TOKEN, alert_discord_bot_id=BOT)
+        cfg = alert_settings(discord_bot_token=TOKEN, alert_discord_bot_id=bot)
         return await asyncio.wait_for(ad.run(cfg, stop), 20)
     return asyncio.run(go()), seen
 
 
-def test_an_outage_at_the_start_sends_nothing_and_then_delivers(monkeypatch):
+def test_an_outage_at_the_start_sends_nothing_and_then_delivers(monkeypatch, caplog):
     monkeypatch.setattr(ad, "BOT_CHECK_FIRST_WAIT", 0.001, raising=False)
-    code, seen = outage_run(monkeypatch, 503, answers_after=5)
+    with caplog.at_level(logging.INFO):
+        code, seen = outage_run(monkeypatch, 503, answers_after=5)
     assert code == 0 and seen == [("GET", "@me")] * 6 + [("POST", "messages")]
+    # the two lines check-alert-delivery.sh post looks for in the journal
+    script = (DEPLOY / "tools/check-alert-delivery.sh").read_text(encoding="utf-8")
+    started, waits = re.findall(r"""\*'("msg": "[^']+)'\*""", script)
+    logged = [JsonFormatter().format(r) for r in caplog.records if r.name == "hyperchat.alerts"]
+    assert all(waits in line for line in logged[:5]) and started in logged[5]
+    assert sum(started in line for line in logged) == 1
 
 
-def test_a_stop_during_the_outage_ends_the_process_cleanly_and_at_once(monkeypatch):
+def test_without_a_bot_id_nothing_is_checked_and_the_start_line_comes_at_once(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    assert outage_run(monkeypatch, 503, answers_after=0, bot=None) == (0, [("POST", "messages")])
+    assert [r.message for r in caplog.records if r.name == "hyperchat.alerts"][0] == "alert notifier started"
+
+
+def test_a_stop_during_the_outage_ends_the_process_cleanly_and_at_once(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
     monkeypatch.setattr(ad, "BOT_CHECK_FIRST_WAIT", 300, raising=False)
     assert outage_run(monkeypatch, 503, answers_after=None) == (0, [("GET", "@me")])
+    assert "alert notifier started" not in caplog.text  # never logged by a start that did not pass
 
 
 def test_a_refused_token_still_exits_2(monkeypatch):

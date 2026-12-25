@@ -368,7 +368,8 @@ without the header is a local deploy check. No OS user but nginx may be in group
      installed, and step 3 copied `<commit>` intact into both process trees);
    - after migrating and switching the release: `systemctl enable --now hyperchat[-prod]-alert-delivery`, then
      `bash deploy/tools/check-alert-delivery.sh post <dev|prod>` must pass (it also refuses unless the API, alert
-     delivery and the payment monitor run the same, intact release). A FAIL means no alert reaches anyone: fix
+     delivery and the payment monitor run the same, intact release, and unless the running process has passed its
+     start check). A FAIL means it is not shown that alerts reach anyone: fix
      it, or roll back both the release and the migration (`alembic downgrade 0053`), before the window closes.
    Details and the payment monitor: `docs/operations/launch-gate-0054.md`.
 

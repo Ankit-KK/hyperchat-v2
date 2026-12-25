@@ -10,12 +10,14 @@
 #        systemd credential discord-bot-token (DEV drop-in payment-alert-bot.conf), that file is root:root 0600 and
 #        neither the env file nor the unit sets HYPERCHAT_DISCORD_BOT_TOKEN
 #   bash deploy/tools/check-alert-delivery.sh post dev|prod   after the upgrade (and at any time): the database head is
-#        below 0054, or the API, alert delivery and payment monitor run the same, intact release and the delivery
-#        unit is active
+#        below 0054, or the API, alert delivery and payment monitor run the same, intact release, the delivery unit is
+#        active and the journal of its present start says "alert notifier started": the process logs that line only once
+#        its start check (HYPERCHAT_ALERT_DISCORD_BOT_ID) has passed, or at once when no bot id is set. It waits up to
+#        15 seconds for the line. It needs HYPERCHAT_LOG_LEVEL=INFO and a journal that still holds the start
 #
 # The release steps (deploy/README.md, docs/operations/launch-gate-0054.md) run `pre` before migrating and `post`
-# after starting the unit; a FAIL stops the release. HYPERCHAT_CHECK_SYSTEMCTL / _PSQL / _PREFIX / _OWNER / _ROOTGROUP exist only for
-# tests/test_deploy_alert_delivery.py.
+# after starting the unit; a FAIL stops the release. HYPERCHAT_CHECK_SYSTEMCTL / _JOURNALCTL / _PSQL / _PREFIX /
+# _OWNER / _ROOTGROUP / _WAIT exist only for tests/test_deploy_alert_delivery.py.
 set -uo pipefail
 
 MODE="${1:-}"; ENV_="${2:-}"; RELEASE_ID="${3:-}"
@@ -27,6 +29,7 @@ case "$ENV_" in
 esac
 [ "${1:-}" != pre ] || [ -n "$RELEASE_ID" ] || { echo "usage: $0 pre dev|prod <release-id>" >&2; exit 2; }
 SYSTEMCTL="${HYPERCHAT_CHECK_SYSTEMCTL:-systemctl}"
+JOURNALCTL="${HYPERCHAT_CHECK_JOURNALCTL:-journalctl}"
 PSQL="${HYPERCHAT_CHECK_PSQL:-psql}"
 P="${HYPERCHAT_CHECK_PREFIX:-}"
 OWNER="${HYPERCHAT_CHECK_OWNER:-root}"
@@ -81,12 +84,25 @@ case "$MODE" in
     fi
     OUT="$(bash "$TREES_TOOL" verify "$ENV_" 2>&1)"; RC=$?
     [ "$RC" -eq 0 ] || fail "database head $HEAD but the API, alert delivery and payment monitor releases do not match: ${OUT#FAIL  }"
-    if "$SYSTEMCTL" is-active --quiet "$UNIT.service"; then
-      echo "OK    database head $HEAD and $UNIT.service is active"
-    else
-      echo "FAIL  database head $HEAD but $UNIT.service is not active: no operator alert reaches anyone"
-      exit 1
+    for ((LEFT = ${HYPERCHAT_CHECK_WAIT:-15}; ; LEFT--)); do
+      "$SYSTEMCTL" is-active --quiet "$UNIT.service" \
+        || fail "database head $HEAD but $UNIT.service is not active: no operator alert reaches anyone"
+      # active is not enough: the process stays up, sending nothing, while Discord cannot confirm its bot
+      START="$("$SYSTEMCTL" show -p InvocationID --value "$UNIT.service" 2>/dev/null)"
+      [[ "$START" =~ ^[0-9a-f]{32}$ ]] || fail "$UNIT.service is active but its present start could not be identified"
+      LOG="$("$JOURNALCTL" -q --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$START" 2>/dev/null)" \
+        || fail "$UNIT.service is active but its journal could not be read"
+      if [[ "$LOG" == *'"msg": "alert notifier started"'* ]]; then
+        echo "OK    database head $HEAD and $UNIT.service is active and has passed its start check"
+        exit 0
+      fi
+      [ "$LEFT" -gt 0 ] || break
+      sleep 1
+    done
+    if [[ "$LOG" == *'"msg": "alert delivery waits:'* ]]; then
+      fail "$UNIT.service is active but waits for Discord to confirm its bot: no alert is being sent yet"
     fi
+    fail "$UNIT.service is active but its journal does not show that it passed its start check: run this again; if it stays so, check HYPERCHAT_LOG_LEVEL=INFO, or restart the unit when the journal no longer holds its start"
     ;;
   *) echo "usage: $0 pre dev|prod <release-id> | post dev|prod" >&2; exit 2 ;;
 esac
