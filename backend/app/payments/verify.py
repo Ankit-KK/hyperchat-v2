@@ -3024,9 +3024,12 @@ HEAD_DELTAS = {
         runtime_rights={"ledger_held_moves": frozenset(), "ledger_payout_instruction_donations": frozenset(),
                         "ledger_held_funds_switch": frozenset()},
     ),
-    "9024": no_payment_delta("the passkey for an agency's payee verification covers exactly the row recorded and is "
-                             "needed in every enforcement state: only the body of 0104's "
-                             "agency_verification_record changes. No PAY-15 payment object, role or grant changes"),
+    "9024": _delta("the passkey for an agency's payee verification covers exactly the row recorded and is needed in every "
+                   "enforcement state: the body of 0104's agency_verification_record changes (not compared here). 0123's list "
+                   "of the safeguards agency payments still need leaves out payee_verification_bound only while that text and "
+                   "0117's trigger are installed and every verification that counts was approved for its row; the other four "
+                   "entries stay. No other PAY-15 payment object, role or grant changes",
+                   pins={"agency_payment_safeguards_missing": "2f5996e489605866c21e1af46cb44873"}),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

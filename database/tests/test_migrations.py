@@ -9352,15 +9352,22 @@ def test_0123_stops_while_a_clearance_is_valid_or_the_agency_payment_switch_is_o
 PAYEE_BINDING = "9024"
 
 
-def _verification_function() -> tuple:
+def _binding_function(signature: str) -> tuple:
     with _owner() as conn:
         return conn.execute("SELECT p.prosrc, p.proowner::regrole::text, p.proacl::text, p.proconfig, p.prosecdef, "
-                            "p.provolatile, pg_get_function_result(p.oid) FROM pg_proc p WHERE p.oid = "
-                            "'public.agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)'::regprocedure"
-                            ).fetchone()
+                            "p.provolatile, pg_get_function_result(p.oid) FROM pg_proc p WHERE p.oid = %s::regprocedure",
+                            (signature,)).fetchone()
 
 
-def test_9024_changes_one_body_and_nothing_else_and_its_downgrade_restores_0104s(monkeypatch):
+def _verification_function() -> tuple:
+    return _binding_function("public.agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)")
+
+
+def _agency_payment_list() -> tuple:
+    return _binding_function("public.agency_payment_safeguards_missing()")
+
+
+def test_9024_changes_two_bodies_and_nothing_else_and_its_downgrade_restores_both(monkeypatch):
     """Same owner, rights, settings and result; both approvals are refused without a grant; the round trip gives the
     same text again. (What it refuses: backend/tests/agency/test_payee_approval_binding_db.py.) Head-agnostic."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
@@ -9369,15 +9376,17 @@ def test_9024_changes_one_body_and_nothing_else_and_its_downgrade_restores_0104s
     base = ScriptDirectory.from_config(cfg).get_revision(PAYEE_BINDING).down_revision
     try:
         command.downgrade(cfg, base)
-        before = _verification_function()
-        assert "step_up_required" not in before[0]
+        before, before_list = _verification_function(), _agency_payment_list()
+        assert "step_up_required" not in before[0] and "agency_verified" not in before_list[0]
         command.upgrade(cfg, PAYEE_BINDING)
-        after = _verification_function()
+        after, after_list = _verification_function(), _agency_payment_list()
         assert after[1:] == before[1:] and after[0].count("step_up_required") == 2
+        assert after_list[1:] == before_list[1:]
+        assert hashlib.md5(after[0].encode()).hexdigest() in after_list[0]  # the list knows this text of the function
         assert "PERFORM public.stepup_authorize" not in after[0]  # its answer is never discarded
         level = after[0].index("current_setting('transaction_isolation') <> 'read committed'")
         assert level < after[0].index("public.users") and "transaction_isolation" not in before[0]
         command.downgrade(cfg, base)
-        assert _verification_function() == before
+        assert (_verification_function(), _agency_payment_list()) == (before, before_list)
     finally:
         command.upgrade(cfg, "head")
