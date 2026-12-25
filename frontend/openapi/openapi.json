@@ -91,9 +91,26 @@
             "title": "Donor Name",
             "type": "string"
           },
+          "has_hypersound": {
+            "title": "Has Hypersound",
+            "type": "boolean"
+          },
+          "has_media": {
+            "title": "Has Media",
+            "type": "boolean"
+          },
+          "has_tts": {
+            "title": "Has Tts",
+            "type": "boolean"
+          },
+          "has_voice": {
+            "title": "Has Voice",
+            "type": "boolean"
+          },
           "hypersound_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -116,6 +133,7 @@
           "media_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -174,6 +192,7 @@
           "tts_audio_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -185,6 +204,7 @@
           "voice_message_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -202,6 +222,10 @@
           "amount_inr",
           "message",
           "message_visible",
+          "has_voice",
+          "has_tts",
+          "has_hypersound",
+          "has_media",
           "voice_message_url",
           "tts_audio_url",
           "hypersound_url",
@@ -1105,6 +1129,40 @@
         "title": "Board",
         "type": "object"
       },
+      "BoardPlayRequest": {
+        "additionalProperties": false,
+        "description": "Creator preview: one slot of their own board, by its id or (as above) by its audio_url.",
+        "properties": {
+          "slot_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot Id"
+          },
+          "sound_url": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sound Url"
+          }
+        },
+        "title": "BoardPlayRequest",
+        "type": "object"
+      },
       "Budget": {
         "additionalProperties": false,
         "properties": {
@@ -1304,6 +1362,18 @@
             ],
             "title": "Hypersound Url"
           },
+          "media_upload_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Upload Id"
+          },
           "media_url": {
             "anyOf": [
               {
@@ -1333,6 +1403,18 @@
             "title": "Name",
             "type": "string"
           },
+          "sound_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sound Id"
+          },
           "viewer_terms": {
             "anyOf": [
               {
@@ -1354,6 +1436,18 @@
               }
             ],
             "title": "Voice Message Url"
+          },
+          "voice_upload_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Upload Id"
           }
         },
         "required": [
@@ -2144,9 +2238,26 @@
             "title": "Donor Name",
             "type": "string"
           },
+          "has_hypersound": {
+            "title": "Has Hypersound",
+            "type": "boolean"
+          },
+          "has_media": {
+            "title": "Has Media",
+            "type": "boolean"
+          },
+          "has_tts": {
+            "title": "Has Tts",
+            "type": "boolean"
+          },
+          "has_voice": {
+            "title": "Has Voice",
+            "type": "boolean"
+          },
           "hypersound_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -2169,6 +2280,7 @@
           "media_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -2223,6 +2335,7 @@
           "tts_audio_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -2234,6 +2347,7 @@
           "voice_message_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -2251,6 +2365,10 @@
           "amount_inr",
           "message",
           "message_visible",
+          "has_voice",
+          "has_tts",
+          "has_hypersound",
+          "has_media",
           "voice_message_url",
           "tts_audio_url",
           "hypersound_url",
@@ -2632,6 +2750,17 @@
             "title": "Id",
             "type": "string"
           },
+          "sound_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sound Id"
+          },
           "thumb_url": {
             "anyOf": [
               {
@@ -2646,6 +2775,7 @@
         },
         "required": [
           "id",
+          "sound_id",
           "display_name",
           "audio_url",
           "thumb_url"
@@ -3446,18 +3576,35 @@
       },
       "PlayRequest": {
         "additionalProperties": false,
-        "description": "The stored (identifier) URL of one sound, as a list returned it.",
+        "description": "Anonymous preview: one sound, by its sound_id or (until every page sends that) by the URL a list returned.",
         "properties": {
+          "sound_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sound Id"
+          },
           "sound_url": {
-            "maxLength": 1000,
-            "minLength": 1,
-            "title": "Sound Url",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sound Url"
           }
         },
-        "required": [
-          "sound_url"
-        ],
         "title": "PlayRequest",
         "type": "object"
       },
@@ -4024,9 +4171,26 @@
             "title": "Donor Name",
             "type": "string"
           },
+          "has_hypersound": {
+            "title": "Has Hypersound",
+            "type": "boolean"
+          },
+          "has_media": {
+            "title": "Has Media",
+            "type": "boolean"
+          },
+          "has_tts": {
+            "title": "Has Tts",
+            "type": "boolean"
+          },
+          "has_voice": {
+            "title": "Has Voice",
+            "type": "boolean"
+          },
           "hypersound_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -4053,6 +4217,7 @@
           "media_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -4107,6 +4272,7 @@
           "tts_audio_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -4118,6 +4284,7 @@
           "voice_message_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -4135,6 +4302,10 @@
           "amount_inr",
           "message",
           "message_visible",
+          "has_voice",
+          "has_tts",
+          "has_hypersound",
+          "has_media",
           "voice_message_url",
           "tts_audio_url",
           "hypersound_url",
@@ -4192,6 +4363,158 @@
           "has_more"
         ],
         "title": "QueuePage",
+        "type": "object"
+      },
+      "ReceiptDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "bank_receipt",
+              "fira",
+              "partner_statement",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f/\\\\]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "sha256",
+          "name"
+        ],
+        "title": "ReceiptDocument",
+        "type": "object"
+      },
+      "ReceiptIn": {
+        "additionalProperties": false,
+        "description": "One bank receipt. A missing value stays missing: null, never zero or a guess.",
+        "properties": {
+          "amount_minor": {
+            "maximum": 9999999999999.0,
+            "minimum": 0.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "bank_last4": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{4}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Last4"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptDocument"
+            },
+            "maxItems": 20,
+            "title": "Documents",
+            "type": "array"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "pattern": "^[^\\x00-\\x1f]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "provider": {
+            "enum": [
+              "razorpay",
+              "stripe"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "received_on": {
+            "format": "date",
+            "title": "Received On",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_/.-]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "settlement_ref": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_]{1,80}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settlement Ref"
+          },
+          "stage": {
+            "enum": [
+              "bank_credit",
+              "partner_received",
+              "hyperchat_control"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "supersedes": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes"
+          }
+        },
+        "required": [
+          "provider",
+          "stage",
+          "currency",
+          "amount_minor",
+          "received_on"
+        ],
+        "title": "ReceiptIn",
         "type": "object"
       },
       "RefundConfirmation": {
@@ -5105,6 +5428,10 @@
             "title": "Audio Url",
             "type": "string"
           },
+          "buyable": {
+            "title": "Buyable",
+            "type": "boolean"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"
@@ -5112,6 +5439,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "sound_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sound Id"
           },
           "thumb_url": {
             "anyOf": [
@@ -5127,6 +5465,8 @@
         },
         "required": [
           "id",
+          "sound_id",
+          "buyable",
           "display_name",
           "audio_url",
           "thumb_url"
@@ -5389,6 +5729,242 @@
           "reason"
         ],
         "title": "ThresholdIn",
+        "type": "object"
+      },
+      "TransferDeduction": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "maximum": 9999999999999.0,
+            "minimum": 1.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "document_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Document Sha256",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "currency",
+          "amount_minor",
+          "document_sha256"
+        ],
+        "title": "TransferDeduction",
+        "type": "object"
+      },
+      "TransferIn": {
+        "additionalProperties": false,
+        "description": "One international transfer. Every value is required; an unknown one is null, never zero or a guess.",
+        "properties": {
+          "deductions": {
+            "items": {
+              "$ref": "#/components/schemas/TransferDeduction"
+            },
+            "maxItems": 10,
+            "title": "Deductions",
+            "type": "array"
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptDocument"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Documents",
+            "type": "array"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "payouts": {
+            "items": {
+              "$ref": "#/components/schemas/TransferPayout"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Payouts",
+            "type": "array"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "pattern": "^(0|[1-9][0-9]{0,5})([.][0-9]{1,10})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate"
+          },
+          "received_inr_paise": {
+            "anyOf": [
+              {
+                "maximum": 9999999999999.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received Inr Paise"
+          },
+          "received_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received On"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_/.-]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "retentions": {
+            "items": {
+              "$ref": "#/components/schemas/TransferRetention"
+            },
+            "maxItems": 10,
+            "title": "Retentions",
+            "type": "array"
+          },
+          "sent_minor": {
+            "maximum": 9999999999999.0,
+            "minimum": 1.0,
+            "title": "Sent Minor",
+            "type": "integer"
+          },
+          "sent_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent On"
+          },
+          "source_currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Source Currency",
+            "type": "string"
+          },
+          "supersedes": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes"
+          }
+        },
+        "required": [
+          "source_currency",
+          "sent_minor",
+          "received_inr_paise",
+          "rate",
+          "reference",
+          "sent_on",
+          "received_on",
+          "note",
+          "supersedes",
+          "payouts",
+          "deductions",
+          "retentions",
+          "documents"
+        ],
+        "title": "TransferIn",
+        "type": "object"
+      },
+      "TransferPayout": {
+        "additionalProperties": false,
+        "properties": {
+          "covered_minor": {
+            "maximum": 9999999999999.0,
+            "minimum": 1.0,
+            "title": "Covered Minor",
+            "type": "integer"
+          },
+          "payout_ref": {
+            "pattern": "^[A-Za-z0-9_]{1,80}$",
+            "title": "Payout Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payout_ref",
+          "covered_minor"
+        ],
+        "title": "TransferPayout",
+        "type": "object"
+      },
+      "TransferRetention": {
+        "additionalProperties": false,
+        "description": "Money the partner kept: unclassified, never a cost by default.",
+        "properties": {
+          "amount_minor": {
+            "maximum": 9999999999999.0,
+            "minimum": 1.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "amount_minor"
+        ],
+        "title": "TransferRetention",
         "type": "object"
       },
       "UnbanResult": {
@@ -9987,7 +10563,8 @@
                     "component_reversal",
                     "fx_settlement_adjustment",
                     "fx_final_share",
-                    "fx_refund_difference"
+                    "fx_refund_difference",
+                    "held_move"
                   ],
                   "type": "string"
                 },
@@ -10282,6 +10859,44 @@
         "tags": [
           "ledger"
         ]
+      },
+      "post": {
+        "description": "Record, correct or withdraw a bank receipt. Nothing stored before changes: a correction is a new receipt.",
+        "operationId": "record_receipt_api_v1_admin_ledger_settlements_receipts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceiptIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Receipt",
+        "tags": [
+          "ledger"
+        ]
       }
     },
     "/api/v1/admin/ledger/settlements/reconciliations": {
@@ -10429,6 +11044,75 @@
           }
         },
         "summary": "Request Sync",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/transfers": {
+      "get": {
+        "operationId": "settlement_transfers_api_v1_admin_ledger_settlements_transfers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Settlement Transfers",
+        "tags": [
+          "ledger"
+        ]
+      },
+      "post": {
+        "description": "Record or correct an international transfer. Closed until gate P-14: the database refuses every one.",
+        "operationId": "record_transfer_api_v1_admin_ledger_settlements_transfers_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "dry_run",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Dry Run",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Transfer",
         "tags": [
           "ledger"
         ]
@@ -14933,7 +15617,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PlayRequest"
+                "$ref": "#/components/schemas/BoardPlayRequest"
               }
             }
           },

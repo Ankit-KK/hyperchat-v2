@@ -187,8 +187,8 @@ def test_dashboard_donation_payload_contract():
     assert r.channel == "private-ankit-dashboard" and r.event == "donation-updated" and r.pusher_group == 2
     assert set(r.data) == {"event_id", "v", "action", "previous_status", "donation"}
     assert set(r.data["donation"]) == {"id", "name", "amount", "currency", "message", "message_visible",
-                                       "moderation_status", "voice_message_url", "tts_audio_url",
-                                       "hypersound_url", "media_url", "media_type", "ai_kind", "created_at"}
+                                       "moderation_status", "has_voice", "has_tts", "has_hypersound", "has_media",
+                                       "media_type", "ai_kind", "created_at"}
     assert r.data["donation"]["amount"] == 100.0 and r.data["donation"]["message"] == MESSAGE and r.data["v"] == 1
     json.dumps(r.data)  # serialisable as is
 
@@ -290,7 +290,7 @@ def test_settings_payload_is_the_overlay_allowlist():
 
 
 def test_size_guard():
-    big = donation_row(media_url="https://cdn.example/" + "x" * (SIZE_LIMIT + 10))
+    big = donation_row(message="x" * (SIZE_LIMIT + 10))
     r = render(make_event("new-donation"), donation=big)
     assert r.data == {"event_id": r.data["event_id"], "v": 1, "donation_id": DID, "truncated": True}
 
@@ -552,3 +552,15 @@ def test_dashboard_events_fan_out_to_each_session_with_access_and_none_without()
     assert asyncio.run(Renderer(repo).render(event)) == Skip("no_dashboard_session")
     goal = asyncio.run(Renderer(repo).render(make_event("goal-progress", subject_id=None)))
     assert goal.channels == ("ankit-goal",)  # public, unchanged
+
+
+def test_the_worker_gives_the_renderer_no_storage_address():
+    """SRP-RAW-URLS: the worker used to pass the stored address of the silent file, which then went out in events."""
+    from app.core.config import Settings
+    from app.worker import build_publisher
+
+    base = "https://media.example.test"
+    settings = Settings(_env_file=None, r2_public_base_url=base, admin_session_idle_hours=3)
+    renderer = build_publisher(settings, None).renderer
+    assert renderer.admin_session_hours == (3, settings.admin_session_absolute_hours)
+    assert settings.r2_public_base == base and base not in repr(vars(renderer))

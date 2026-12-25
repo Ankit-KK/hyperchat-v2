@@ -17,6 +17,7 @@ from app.payments.repository import PaymentRepository
 from tests.integration import db, fixture_db, requires_db, set_accounting
 from tests.jobs.test_jobs_db import factory, run
 from tests.payments.fakes import integrity_body
+from tests.payments.safeguard_standin import PAYOUT, safeguards_present
 from tests.payments.test_accounting_db import _accounting_on, _creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_integrity_db import paid, post
 from tests.payments.test_ledger_db import as_role
@@ -112,7 +113,7 @@ def _evidence_at(did: str, pid: str, kind: str, ref: str, status: str, minutes_a
 
 
 def _issue(hours: int = 1, valid: str = "1 hour"):
-    with as_role("hyperchat_ledger") as conn:
+    with safeguards_present(PAYOUT), as_role("hyperchat_ledger") as conn:
         return conn.execute(ISSUE, (_ago(hours), _now(), valid)).fetchone()
 
 

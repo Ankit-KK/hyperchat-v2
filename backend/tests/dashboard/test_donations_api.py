@@ -11,7 +11,8 @@ from tests.integration import db, fixture_db, make_donation, make_streamer, owne
 pytestmark = requires_db
 S = "/api/v1/dashboard/streamers"
 ITEM_FIELDS = {"donation_id", "donor_name", "amount", "currency", "amount_inr", "message", "message_visible",
-               "voice_message_url", "tts_audio_url", "hypersound_url", "media_url", "media_type",
+               "has_voice", "has_tts", "has_hypersound", "has_media", "media_type",
+               "voice_message_url", "tts_audio_url", "hypersound_url", "media_url",  # 'stored' or null
                "moderation_status", "created_at",
                "reversed_inr", "net_inr", "reversal_flag",  # PAY-15 stage 5 (additive)
                "ai_kind", "ai_prompt", "ai_blocked"}  # migration 0047 (additive)
@@ -49,8 +50,10 @@ def test_list_shows_paid_approved_donations_newest_first(app):
     assert first["message"] == "hidden one" and first["message_visible"] is False  # hidden messages shown (D8)
     assert second == {"donation_id": auto, "donor_name": "Auto", "amount": 100.0, "currency": "INR",
                       "amount_inr": 100.0, "message": "hi", "message_visible": True,
+                      "has_voice": False, "has_tts": False, "has_hypersound": False,
+                      "has_media": True, "media_type": "gif",
                       "voice_message_url": None, "tts_audio_url": None, "hypersound_url": None,
-                      "media_url": "https://cdn.example.test/m.gif", "media_type": "gif",
+                      "media_url": "stored",
                       "moderation_status": "auto_approved", "created_at": second["created_at"],
                       "reversed_inr": 0.0, "net_inr": 100.0, "reversal_flag": None,  # no reversal state
                       "ai_kind": None, "ai_prompt": None, "ai_blocked": False}

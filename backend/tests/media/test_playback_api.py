@@ -4,15 +4,18 @@ import asyncio
 import secrets
 
 import pytest
+from pydantic import SecretStr
 
 from app.audio.silence import silent_mp3
+from app.security.media_ids import MediaIds
 from app.storage.memory import InMemoryObjectStore
 from tests.integration import (ORIGIN, db, make_donation, make_streamer, requires_db, update_streamer)
 from tests.obs.test_obs_db import obs_token, played, queued
-from tests.soundboard.test_soundboard_api import browser, creator, custom_row
+from tests.soundboard.test_soundboard_api import browser, creator, custom_row, other_creator
 
 pytestmark = requires_db
 BASE = "https://media.example.test"
+IDS = MediaIds(SecretStr("TEST-ONLY-media-ids"))
 S = "/api/v1/dashboard/streamers"
 SIGNATURE = "X-Amz-Signature"
 
@@ -26,7 +29,9 @@ def media(app, strict_scratch_db):
     state.playback.store = state.hypersounds.store = state.soundboard.store = state.obs.store = store
     state.obs.public_base = BASE
     app.store = store
+    ids, state.hypersounds.ids = state.hypersounds.ids, IDS
     yield app
+    state.hypersounds.ids = ids
 
 
 def library(app, *names: str) -> list[str]:
@@ -205,6 +210,66 @@ def test_signing_unavailable_fails_closed(media):
     assert play(media, slug, horn).status_code == 503
 
 
+def play_id(app, slug: str, sound_id: str):
+    return app.post(f"/api/v1/public/streamers/{slug}/sounds/play", json={"sound_id": sound_id}, headers=ORIGIN)
+
+
+def test_a_sound_id_previews_exactly_the_sounds_marked_buyable(media):
+    slug = "authtest-media-ids"
+    buyer(media, slug)
+    library(media, "authtest-idshown", "authtest-idhidden", "authtest-idoff")
+    on_board(slug, "authtest-idshown", order=0)
+    on_board(slug, "authtest-idhidden", order=1, hidden=True)
+    custom(media, slug, order=5)
+    sounds = media.get(f"/api/v1/public/streamers/{slug}/soundboard").json()["sounds"]
+    mine = [s for s in sounds if "authtest-id" in s["audio_url"] or f"/soundboards/{slug}/" in s["audio_url"]]
+    assert [s["buyable"] for s in mine] == [True, False]
+    assert [play_id(media, slug, s["sound_id"]).status_code for s in mine] == [200, 404]
+    shown = play_id(media, slug, IDS.sound_id("hypersounds/authtest-idshown.mp3"))
+    assert shown.json()["expires_in"] == 120 and "authtest-idshown.mp3?" in shown.json()["url"]
+    for refused in (IDS.sound_id("hypersounds/authtest-idhidden.mp3"), IDS.sound_id("hypersounds/authtest-idoff.mp3"),
+                    "0" * 32, "x"):
+        assert play_id(media, slug, refused).status_code == 404
+
+
+def test_one_sound_named_in_two_ways_counts_once(media, monkeypatch):
+    from app.soundboard import playback
+    monkeypatch.setattr(playback, "IP_DISTINCT", ("test:distinct-" + secrets.token_hex(4), 1, 3600))
+    slug = "authtest-media-twoways"
+    buyer(media, slug, board=False)
+    first, second = library(media, "authtest-w1", "authtest-w2")
+    assert play(media, slug, first).status_code == 200
+    assert play_id(media, slug, IDS.sound_id("hypersounds/authtest-w1.mp3")).status_code == 200
+    assert play(media, slug, second).status_code == 429
+
+
+@pytest.mark.parametrize("body", [{}, {"sound_id": None}, {"sound_id": ""},
+                                  {"sound_id": "a", "sound_url": f"{BASE}/hypersounds/a.mp3"}])
+def test_a_preview_names_exactly_one_sound(media, body):
+    r = media.post("/api/v1/public/streamers/authtest-media-any/sounds/play", json=body, headers=ORIGIN)
+    assert r.status_code == 422
+
+
+def test_a_creator_previews_a_slot_by_its_id_and_never_another_creators(media):
+    slug, other = "authtest-media-slot", "authtest-media-slot2"
+    _, h = creator(media, slug)
+    other_creator(media, other)
+    custom(media, slug, visible=False)
+    custom(media, other)
+    with db() as conn:
+        rows = dict(conn.execute("SELECT streamer_slug, id::text FROM public.streamer_soundboard_slots "
+                                 "WHERE source = 'custom' AND streamer_slug = ANY(%s)", ([slug, other],)).fetchall())
+
+    def ask(body):
+        return media.post(f"{S}/{slug}/soundboard/play", json=body, headers=h)
+
+    r = ask({"slot_id": rows[slug]})
+    assert r.status_code == 200 and f"/soundboards/{slug}/" in r.json()["url"], r.text
+    assert [ask({"slot_id": x}).status_code for x in (rows[other], "x", "0" * 36)] == [404] * 3
+    assert ask({"slot_id": rows[slug], "sound_url": f"{BASE}/hypersounds/a.mp3"}).status_code == 422
+    assert ask({}).status_code == 422
+
+
 # ── creator preview and donation media ──────────────────────────────────────
 def test_a_creator_previews_own_sounds_also_hidden_ones_and_nobody_else_does(media):
     slug = "authtest-media-own"
@@ -237,7 +302,9 @@ def test_donation_media_is_signed_only_for_that_creators_paid_donation(media):
     body = r.json()
     assert SIGNATURE in body["voice_url"] and SIGNATURE in body["media_url"] and body["tts_url"] is None
     listed = media.get(f"{S}/{slug}/donations")
-    assert voice in listed.text and SIGNATURE not in listed.text  # the list never issues
+    assert BASE not in listed.text and SIGNATURE not in listed.text  # neither the stored address nor a signed one
+    [row] = listed.json()["donations"]
+    assert (row["has_voice"], row["has_media"], row["has_hypersound"]) == (True, True, False)
     with db() as conn:
         conn.execute("UPDATE public.donations SET media_url = %s WHERE id = %s", (foreign, did))
     assert media.post(f"{S}/{slug}/donations/{did}/media", headers=h).json()["media_url"] is None

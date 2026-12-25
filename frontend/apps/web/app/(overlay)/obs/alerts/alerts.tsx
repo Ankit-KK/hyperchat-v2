@@ -50,7 +50,7 @@ export type Alert = {
   currency: string;
   message: string | null;
   kind: string;
-  /** The donation has a picture of its own (the event's address is private: never loaded, only asked about). */
+  /** The donation has a picture of its own: the event only says so, the address is asked for. */
   hasPicture: boolean;
 };
 
@@ -65,7 +65,11 @@ function alertFrom(event: string, data: Record<string, unknown>): Alert | null {
     currency: d.currency,
     message: typeof d.message === "string" ? d.message : null,
     kind: event === "vaani-celebration" ? "celebration" : String(d.kind ?? ""),
-    hasPicture: event === "audio-now-playing" && typeof d.id === "string" && typeof d.media_url === "string",
+    // has_media says that there is a picture; an API from before has_media sends media_url instead.
+    hasPicture:
+      event === "audio-now-playing" &&
+      typeof d.id === "string" &&
+      (d.has_media === true || typeof d.media_url === "string"),
   };
 }
 

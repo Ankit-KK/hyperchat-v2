@@ -337,7 +337,7 @@ function Import({ ctx, guard, onImported }: { ctx: Ctx; guard: Guard; onImported
                 const sha = await fileSha256(file!);
                 return guard(
                   { action: "ledger.settlement.import", target: `settlement-file:${sha}` },
-                  { sha256: sha },
+                  { sha256: sha, amount_unit: unit },
                   (g) => settlements.importFile(query(), file!, false, g),
                   { who: NAMES[provider], always: true },
                 );

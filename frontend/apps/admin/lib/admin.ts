@@ -549,9 +549,13 @@ export type AdminDonation = {
   net_inr: number;
   message: string | null;
   message_visible: boolean;
-  voice_message_url: string | null;
-  hypersound_url: string | null;
-  media_url: string | null;
+  has_voice: boolean;
+  has_hypersound: boolean;
+  has_media: boolean;
+  /** Only "stored" or null; an API from before has_* sends them without it. */
+  voice_message_url?: string | null;
+  hypersound_url?: string | null;
+  media_url?: string | null;
   ai_kind: string | null;
   moderation_status: string;
   reversal_flag: string | null;
@@ -1284,7 +1288,8 @@ export type LedgerKind =
   | "component_reversal"
   | "fx_settlement_adjustment"
   | "fx_final_share"
-  | "fx_refund_difference";
+  | "fx_refund_difference"
+  | "held_move";
 export type LedgerTotal = {
   entry_kind: string;
   component: string;
