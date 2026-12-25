@@ -10,7 +10,7 @@ import pytest
 
 from tests.integration import db, fixture_db, make_user, DOMAIN, requires_db, set_accounting
 from tests.payments.test_accounting_db import _apply, _creator, _paid
-from tests.payments.test_ledger_db import LEDGER, ROLES, TABLE_PRIVS, _paid_in, _post, _refund, as_role
+from tests.payments.test_ledger_db import LEDGER, ROLES, TABLE_PRIVS, _paid_in, _post, _refund, _set_rate, as_role
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 BUILD = "SELECT o_outcome, o_instruction_id FROM public.ledger_payout_shadow_build(%s, %s)"
@@ -281,6 +281,27 @@ def test_a_suspended_creator_blocks(drop_alerts):
     with fixture_db() as conn:
         conn.execute("UPDATE public.streamers SET status = 'suspended' WHERE id = %s", (other,))
     assert _row(_build(other)[1])["block_reason"] == "creator_not_active"
+
+
+def test_a_kyc_hold_blocks_until_it_is_cleared(drop_alerts):
+    sid = _creator()
+    _post(_paid(sid, 100)[0])
+    with fixture_db() as conn:
+        user = make_user(f"payout-kyc-{secrets.token_hex(4)}{DOMAIN}", role="streamer")
+        conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s", (user, sid))
+        conn.execute("INSERT INTO public.kyc_payout_holds (user_id, reason) VALUES (%s, 'non_pan_kyc')", (user,))
+    assert _row(_build(sid)[1])["block_reason"] == "kyc_payout_hold"
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.kyc_payout_holds SET cleared_at = now(), cleared_reason = 'pan_verified' "
+                     "WHERE user_id = %s", (user,))
+    assert _build(sid)[0] == "instructed"
+
+
+def test_a_fee_above_the_ceiling_blocks(drop_alerts):
+    sid = _creator()
+    _set_rate(sid, 1101, 1)  # TEST-ONLY: written as the owner, past the definer that would refuse it
+    _post(_paid(sid, 100)[0])
+    assert _row(_build(sid)[1])["block_reason"] == "fee_above_ceiling"
 
 
 def test_an_unmirrored_reversal_blocks(drop_alerts):
