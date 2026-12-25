@@ -919,16 +919,48 @@ BUILD_SQL = _once(BUILD_SQL, _INCLUDED_LINE, f"""{_INCLUDED_LINE}\
 
 # ── batches ──────────────────────────────────────────────────────────────────────
 _CHANGED = "p.rules -> 'creator_reserve' IS DISTINCT FROM public.ledger_creator_reserve_steps(p.streamer_id)"
-_BALANCE = """                CROSS JOIN LATERAL public.ledger_payout_figures(l.streamer_id, now()) f
-                WHERE l.batch_id = p_batch AND l.excluded_reason IS NULL AND f.o_balance < 0) THEN"""
-PROBLEM_SQL = _once(_HELD.PROBLEM_SQL, _BALANCE, """\
-                LEFT JOIN LATERAL public.ledger_payout_shares(l.streamer_id, now(), l.instruction_id, NULL) s ON true
-                WHERE l.batch_id = p_batch AND l.excluded_reason IS NULL
-                GROUP BY l.instruction_id, l.amount_inr_paise
-                HAVING COALESCE(max(s.o_free - s.o_by_rates - s.o_by_amount), 0) < l.amount_inr_paise) THEN""")
-PROBLEM_SQL = _once(PROBLEM_SQL, "this batch's own instruction counted as paid", "without this batch's own instruction")
-PROBLEM_SQL = _once(PROBLEM_SQL, "THEN 'balance_changed' END);\n    END $$", f"""\
-THEN 'balance_changed' END,
+# Each creator is calculated once, without this batch's own instruction, and that calculation gives three answers. It stands
+# after every earlier refusal, and one statement makes and uses it, so nothing is kept from an earlier look. Each answer is
+# returned at its own place in the order.
+#   v_short    less than was instructed is payable
+#   v_gone     a donation that the payout included does not count any more, or it is not known what it included (before 0123)
+#   v_smaller  paying it would take a part of the fixed amount: only this needs a second calculation, with the instruction,
+#              and only for a creator with a fixed amount above 0. Without one nothing is held by it on either side
+_ACCOUNTS = ("        ELSIF EXISTS (\n                SELECT 1 FROM public.ledger_payout_batch_lines l\n"
+             "                LEFT JOIN LATERAL public.ledger_payout_account_fingerprint")
+_AGAIN = "        ELSIF EXISTS (\n                -- re-evaluated now, "
+_FIRST, _REST = _HELD.PROBLEM_SQL.split(_AGAIN)
+_REST = _REST[_REST.index(_ACCOUNTS):]
+PROBLEM_SQL = _once(_FIRST, "    DECLARE b public.ledger_payout_batches;\n", """\
+    DECLARE b public.ledger_payout_batches; v_short boolean; v_gone boolean; v_smaller boolean;
+""") + f"""\
+        END IF;
+        -- evaluated now, without this batch's own instruction: a refund, a new PAY-15 hold or an open dispute since the build
+        -- leaves less than was instructed (OD-4 a, OD-7)
+        SELECT bool_or(k.payable < k.amount_inr_paise), bool_or(k.gone), bool_or(k.smaller) INTO v_short, v_gone, v_smaller
+        FROM (SELECT l.amount_inr_paise, w.payable,
+                     NOT p.donations_recorded OR EXISTS (
+                         SELECT i.donation_id::text FROM {_HELD.INCLUDED} i WHERE i.instruction_id = p.id
+                         EXCEPT SELECT unnest(w.counting)) AS gone,
+                     CASE WHEN (SELECT r.amount_inr_paise FROM {RESERVES} r
+                                WHERE r.streamer_id = l.streamer_id AND r.kind = 'amount' ORDER BY r.entry_no DESC LIMIT 1) > 0
+                          THEN (SELECT COALESCE(max(s.o_by_amount), 0)
+                                FROM public.ledger_payout_shares(l.streamer_id, now(), NULL, NULL) s) < w.by_amount
+                     END AS smaller
+              FROM public.ledger_payout_batch_lines l
+              LEFT JOIN public.ledger_payout_instructions p ON p.id = l.instruction_id
+              CROSS JOIN LATERAL (
+                  SELECT COALESCE(max(s.o_free - s.o_by_rates - s.o_by_amount), 0) AS payable,
+                         COALESCE(max(s.o_by_amount), 0) AS by_amount,
+                         array_agg(s.o_item_id) FILTER (WHERE s.o_item_kind = 'donation' AND NOT s.o_withheld) AS counting
+                  FROM public.ledger_payout_shares(l.streamer_id, now(), l.instruction_id, NULL) s) w
+              WHERE l.batch_id = p_batch AND l.excluded_reason IS NULL) k;
+        IF v_short THEN
+            RETURN 'balance_changed';
+""" + _REST
+_INCLUDED_CHECK = PROBLEM_SQL[PROBLEM_SQL.index("CASE WHEN EXISTS (\n            SELECT 1 FROM public.ledger_payout_batch_lines l\n"):]
+PROBLEM_SQL = _once(PROBLEM_SQL, _INCLUDED_CHECK, f"""\
+CASE WHEN v_gone THEN 'balance_changed' END,
             -- a donation it settles more of must still be approved, also one that an exported payout has settled in part
             CASE WHEN EXISTS (SELECT 1 FROM public.ledger_payout_batch_lines l
                               JOIN {SHARES} h ON h.instruction_id = l.instruction_id AND h.item_kind = 'donation'
@@ -936,14 +968,7 @@ THEN 'balance_changed' END,
                                   ON x.id = CASE WHEN h.item_kind = 'donation' THEN h.item_id::uuid END
                               WHERE l.batch_id = p_batch AND l.excluded_reason IS NULL AND h.settled_inr_paise > 0
                                 AND x.moderation_status NOT IN {_HELD.APPROVED}) THEN 'balance_changed' END,
-            -- paying it would take a part of the fixed amount
-            CASE WHEN EXISTS (SELECT 1 FROM public.ledger_payout_batch_lines l
-                              WHERE l.batch_id = p_batch AND l.excluded_reason IS NULL
-                                AND (SELECT COALESCE(max(s.o_by_amount), 0)
-                                     FROM public.ledger_payout_shares(l.streamer_id, now(), NULL, NULL) s)
-                                  < (SELECT COALESCE(max(s.o_by_amount), 0)
-                                     FROM public.ledger_payout_shares(l.streamer_id, now(), l.instruction_id, NULL) s))
-                 THEN 'reserve_smaller' END,
+            CASE WHEN v_smaller THEN 'reserve_smaller' END,
             -- last, so every earlier answer stays what it was; the old value put back is another step too (Q-109)
             CASE WHEN EXISTS (SELECT 1 FROM public.ledger_payout_batch_lines l
                               JOIN public.ledger_payout_instructions p ON p.id = l.instruction_id

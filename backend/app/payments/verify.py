@@ -3193,7 +3193,7 @@ HEAD_DELTAS = {
               "ledger_creator_reinstatements_list": "6be029c456d08a8e97eb64fcdddb2254",
               "ledger_adjustments_guard": "b6f3367cdaecc3a788902fddffe1a539",  # from here on: replaced bodies
               "ledger_payout_figures": "a23d1a673df235ce2fac1000cc901195",
-              "ledger_payout_batch_problem": "f103647e26102c6c66867b37eed998e8",
+              "ledger_payout_batch_problem": "aed40509a9dfc47091321e20fe87fb71",
               "ledger_payout_batch_close": "c212ca61ae6b36a0987b065eb71e38f2",
               "ledger_payout_walk_prepare": "bfe8b31731b4576c8a7b56994226b1f1",
               "ledger_payout_exported": "d90cfe2009438e927c3c1622bb03b757",
