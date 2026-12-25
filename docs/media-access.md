@@ -1,7 +1,9 @@
 # Private media and signed URLs
 
 **All media buckets are private** (owner decision 2026-12-05): no r2.dev URL, no public custom domain, no Worker, no
-proxy. Every retrieval is a presigned S3 `GET` issued by the backend. No migration; uploads and storage are unchanged.
+proxy. Every retrieval by a browser or player is a presigned S3 `GET` issued by the backend, with **one approved
+exception** (owner decision 2026-12-23): the agency's logo, which the API answers itself. Any other exception needs the
+owner's approval. No migration; uploads and storage are unchanged.
 
 The database keeps the same URL as before, `<HYPERCHAT_R2_PUBLIC_BASE_URL>/<key>`. It is now an **identifier**: the
 setting is a fixed prefix and need not resolve. **Do not change it** on an environment that already has rows.
@@ -12,14 +14,16 @@ setting is a fixed prefix and need not resolve. **Do not change it** on an envir
 |---|---|---|---|
 | Alert audio and donor image | `POST /api/v1/obs/audio/claim`, `GET /obs/audio/next` | OBS token | 120 s |
 | The alert overlay's donor picture | `POST /api/v1/obs/donations/{id}/picture` | OBS token; that creator's paid, approved donation claimed for playback in the last 5 minutes, own upload only | 120 s |
-| One sound, anonymous | `POST /api/v1/public/streamers/{slug}/sounds/play` `{sound_url}` | **exactly what checkout sells** (`soundboard/library.buyable_sounds`, used by both); trusted Origin (keeps other sites out, authenticates nobody) | 120 s |
+| One sound, anonymous | `POST /api/v1/public/streamers/{slug}/sounds/play` `{sound_id}` (or `{sound_url}`) | **exactly what checkout sells** (`soundboard/library.buyable_sounds`, used by both); trusted Origin (keeps other sites out, authenticates nobody) | 120 s |
 | One own sound | `POST /api/v1/dashboard/streamers/{s}/soundboard/play` | owner, linked account or admin (CSRF) | 120 s |
 | One donation's media | `POST /api/v1/dashboard/streamers/{s}/donations/{id}/media` | same; that creator's paid donation | 120 s |
 | Telegram / Discord buttons | moderation messages | the creator's moderators, as before | 1 h |
 | Pictures: logos, backgrounds, sound thumbnails and images | inside the responses that list them (public ones need no registration) | same as the response | 24 h, the same URL reused for 12 h |
+| An agency's logo | `GET /api/v1/agency/profile/logo`, `GET /api/v1/admin/agencies/{id}/logo` | the agency's owner (own logo only), or an administrator | the approved exception, no URL: the API answers the image, `no-store` |
 | Silent file | `GET /obs/silence.mp3` (served by the API; generated, not from R2) | none: 4 KB of silence | never expires |
 
-Audio and donor media stay identifiers in lists; one request gets one item. Anonymous previews are limited per IP
+The creator's donation list, the moderation queue and result and the admin donation list say only that a file exists
+(`has_voice`, `has_tts`, `has_hypersound`, `has_media`); other lists still carry the identifier. One request gets one item. Anonymous previews are limited per IP
 (30/min, 200/day, 30 different sounds/hour). Each creator also has a shared budget (600/10 min); once it is used up,
 each IP still gets 5 previews per 10 min for that creator, so a few busy addresses cannot switch previews off for
 everyone (viewers behind one shared address share those 5). A signed URL is a bearer URL: until it expires
@@ -33,6 +37,29 @@ Lifetimes (owner-approved 2026-12-05): pictures 24 h, audio and donor media 120 
 
 Lifetimes against playable length: voice and AI music at most 30 s, AI effects 10 s, generated speech 60 s. A seek or
 Range request after expiry fails.
+
+## Opaque identifiers (SRP-RAW-URLS, release 1)
+
+`app/security/media_ids.py`. An identifier is a **reference, never proof of permission**: the server turns it into a key
+and then runs every check it runs for a URL. The donation always stores the server's own `<base>/<key>`.
+
+| Identifier | Made from | Accepted by |
+|---|---|---|
+| `sound_id` | HMAC of the object key | checkout, anonymous preview: only among the sounds this creator sells now |
+| `upload_id` | `<ms>.<32 hex random>.<ext>`; the key's random part is an HMAC of it with the creator and the folder | checkout, for that creator and that kind of file |
+| slot `id` | the database id | the creator's own preview, on their own board |
+
+- **Secret:** `HYPERCHAT_UPLOAD_GRANT_SECRET`. Without it `sound_id` is null and identifiers are refused; URLs still work.
+  Changing it ends the identifiers in open pages (reload), never a donation already made.
+- **Encoding:** every hashed field is written with its byte length, so two different inputs never give the same message.
+- **Release 1 sends and accepts both forms.** Release 2: the pages send identifiers. Release 3a: answers stop carrying
+  URLs. Release 3b: URLs are refused as input. 3a and 3b each need the owner's approval. Going back: the pages first, then
+  the API (an older API refuses the new fields).
+- **Limits that stay:** an `upload_id` is valid for 23 hours, for one creator and one kind of file, and is not tied to a
+  single donation (the URL is not either); tying it needs a table and its own approval. A library file must never be
+  overwritten with another sound under the same name: its `sound_id` would not change.
+- **Later payment attempts** (`PaymentService.next_attempt`) use the file recorded with the donation, never another one.
+  They take no identifier and are not part of this change.
 
 ## Anonymous previews
 

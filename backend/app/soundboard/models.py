@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
 
 from app.soundboard import rules
 
@@ -48,10 +48,28 @@ class UploadRequest(_Model):
     content_length: StrictInt
 
 
-class PlayRequest(BaseModel):
-    """The stored (identifier) URL of one sound, as a list returned it."""
-    model_config = ConfigDict(extra="forbid")
-    sound_url: str = Field(min_length=1, max_length=1000)
+class PlayRequest(_Model):
+    """Anonymous preview: one sound, by its sound_id or (until every page sends that) by the URL a list returned."""
+    sound_id: str | None = Field(default=None, min_length=1, max_length=64)
+    sound_url: str | None = Field(default=None, min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def _one(self):
+        if (self.sound_id is None) == (self.sound_url is None):
+            raise ValueError("send exactly one of sound_id and sound_url")
+        return self
+
+
+class BoardPlayRequest(_Model):
+    """Creator preview: one slot of their own board, by its id or (as above) by its audio_url."""
+    slot_id: str | None = Field(default=None, min_length=1, max_length=64)
+    sound_url: str | None = Field(default=None, min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def _one(self):
+        if (self.slot_id is None) == (self.sound_url is None):
+            raise ValueError("send exactly one of slot_id and sound_url")
+        return self
 
 
 class PlayUrl(BaseModel):
@@ -148,6 +166,7 @@ class SlotResult(_Model):
 
 class Hypersound(_Model):
     id: str
+    sound_id: str | None  # what checkout and a preview take (app.security.media_ids)
     display_name: str
     audio_url: str
     thumb_url: str | None

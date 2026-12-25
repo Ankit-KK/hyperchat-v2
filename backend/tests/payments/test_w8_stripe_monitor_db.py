@@ -320,6 +320,7 @@ def test_w8_an_attempt_pending_past_its_expiry_without_a_signed_outcome_is_alert
 # ── the clearance (required since 0085: a Stripe clearance is possible once the Stripe gate can open) ────────────
 
 def test_w8_a_clearance_issued_before_a_reconciliation_mismatch_fails_its_check(sapp):
+    from tests.payments.safeguard_standin import PAYOUT, safeguards_present
     from tests.payments.test_reversals_b_db import CHECK, ISSUE, _resolve_mismatches
     from tests.payments.test_ledger_db import as_role
     _resolve_mismatches()
@@ -327,7 +328,7 @@ def test_w8_a_clearance_issued_before_a_reconciliation_mismatch_fails_its_check(
     _reversal_ran()
     _run(FakeStripe())
     assert _gate() == (True, [])
-    with as_role("hyperchat_ledger") as conn:
+    with safeguards_present(PAYOUT), as_role("hyperchat_ledger") as conn:
         cid, _, _, sha, csv = conn.execute(ISSUE, (datetime.now(UTC) - timedelta(hours=1), datetime.now(UTC),
                                                    "1 hour")).fetchone()
         assert did in csv and conn.execute(CHECK, (cid, sha)).fetchone() == (True, [])

@@ -170,7 +170,8 @@ newest row is the value. `GET /api/v1/admin/creators` shows it and filters by it
     the checkout, is refused as `not_active_at_checkout`. While 0082 is off nothing activates, so nothing is released.
 - **For the funds work:**
   - `agency_commission_block_reason(donation)`: NULL, or `unknown_accrual` | `for_cause_hold` | `withheld` |
-    `agency_suspended` | `agency_closed` | `affiliation_not_active`. The invoice balance counts only NULL.
+    `agency_suspended` | `agency_closed` | `affiliation_not_active` | `donation_not_approved` (0123: the donation is pending or
+    rejected, or its money is still in the held account). The invoice balance counts only NULL.
   - `agency_funds_hold(agency)`: NULL | `suspended` | `for_cause_hold`.
   - `agency_portal_access(agency)`.
   - None of these replaces eligibility or the G7/G8 checks.
@@ -227,6 +228,8 @@ private to the owner and to administrators.
 | `GET /api/v1/agency/profile` | agency session | the owner's own profile: `organization` (name, country, status: read only), `website`, `social_links`, `description`, `contact` (`name`, `email`, `phone`), `logo` (a signed link or `null`) |
 | `PATCH /api/v1/agency/profile` | agency session + CSRF | changes only the fields sent; answers the profile and `changed` (the field names that really changed) |
 | `PUT /api/v1/agency/profile/logo` | agency session + CSRF | the request body is the image; sets or replaces the logo |
+| `GET /api/v1/agency/profile/logo` | agency session | the owner's own logo as an image (404 without one) |
+| `GET /api/v1/admin/agencies/{id}/logo` | admin | that agency's logo as an image (404 without one) |
 | `GET /api/v1/admin/agencies/{id}/profile` | admin | the same profile and the last 50 changes (when, and which fields: never a value) |
 
 - **Editable:** `website` (https only, up to 300 characters, `null` removes it), `social_links` (up to 5 https links, `[]`
@@ -247,6 +250,14 @@ private to the owner and to administrators.
   minutes** (`expires_in`); the generic picture signer never signs an agency logo. A replaced logo's objects are deleted
   (never an object the new logo shares); a failed upload deletes what it created. Ten upload attempts per agency per day
   (refused ones included). Without the media store: 503.
+- **Showing the logo:** the two `logo` reads answer the stored WebP itself (`image/webp`, `nosniff`, `private, no-store`, no `ETag`), because
+  the portal's and the admin's security policy loads no picture from the storage address. The object's key comes from the
+  agency's stored profile, never from the request, and must be under that agency's own prefix. At most 5 MB; 60 reads a
+  minute per agency and per administrator (429). Each API process reads two logos from the storage at a time, for both
+  routes together; while both reads run, the next one is answered 503 at once, whichever agency it is for (try again
+  shortly). A logo that cannot be read: 503. Every answer of the two routes, refusals included, carries
+  `Cross-Origin-Resource-Policy: same-origin`: the logo is for the portal's and the admin's own pages, which read it with
+  a CORS request.
 - **Audit:** every change writes one `agency_profile_events` row (append-only for every role): the agency, the owner
   account and the **names** of the changed fields (`website`, `social_links`, `description`, `contact_name`,
   `contact_email`, `contact_phone`, `logo`), never a value. A request that changes nothing writes nothing.
@@ -605,6 +616,14 @@ credits; Stripe transfers) re-rendering the seam, and the owner's decision recor
 
 A payment record writes down what an administrator paid **by hand**. It moves no money, calls no provider, and no code
 path here sends money. Paying any agency still needs the owner's separate approval.
+
+**Closed until its safeguards are installed (0123).** `agency_payment_safeguards_missing()` names what is still required:
+`payee_verification_bound` (0133), `voided_payment_kept` (0138), `payment_evidence`, `check_before_transfer` and
+`refund_dispute_reconciliation` (0146). While the list is not empty the database refuses (SQLSTATE `HC123`) to turn the
+`payments` switch on and to record a payment or a correction. Turning the switch off, voiding, and the `eligibility` switch
+stay possible. The payment and correction routes then answer 409 `safeguards_missing`; nothing is written and the step-up
+grant stays unspent. Only the migration that brings a safeguard takes out its entry. An empty list does not authorize a payment.
+The upgrade to 0123 stops while the switch is on.
 
 - `POST /api/v1/admin/agency-invoices/{id}/payment` `{paid_on, method, reference, note?, payout_line_ref?}` (201;
   step-up `agency.invoice.pay` on `agency-invoice:{id}` with `{method, reference}`) moves `approved` to `paid` for the

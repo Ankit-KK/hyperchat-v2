@@ -549,9 +549,13 @@ export type AdminDonation = {
   net_inr: number;
   message: string | null;
   message_visible: boolean;
-  voice_message_url: string | null;
-  hypersound_url: string | null;
-  media_url: string | null;
+  has_voice: boolean;
+  has_hypersound: boolean;
+  has_media: boolean;
+  /** Only "stored" or null; an API from before has_* sends them without it. */
+  voice_message_url?: string | null;
+  hypersound_url?: string | null;
+  media_url?: string | null;
   ai_kind: string | null;
   moderation_status: string;
   reversal_flag: string | null;
@@ -902,6 +906,11 @@ export type AgencyProfile = {
 export const agencyDetail = {
   profile: async (id: string) =>
     cast<AgencyProfile>(await adminApi.get("/api/v1/admin/agencies/{agency_id}/profile", agencyPath(id))),
+  /** The logo as a data: URL. */
+  logo: async (id: string) =>
+    cast<string>(
+      await adminApi.get("/api/v1/admin/agencies/{agency_id}/logo", { ...agencyPath(id), picture: true }),
+    ),
   suspend: async (id: string, body: { cause: string; note: string }, grant: string | null) =>
     cast<{ agency: Agency }>(
       await adminApi.post("/api/v1/admin/agencies/{agency_id}/suspend", body as never, {
@@ -1277,7 +1286,10 @@ export type LedgerKind =
   | "tds_withheld"
   | "agency_commission_accrued"
   | "component_reversal"
-  | "fx_settlement_adjustment";
+  | "fx_settlement_adjustment"
+  | "fx_final_share"
+  | "fx_refund_difference"
+  | "held_move";
 export type LedgerTotal = {
   entry_kind: string;
   component: string;
