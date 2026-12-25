@@ -7,6 +7,10 @@ import { major, type Ctx } from "../lib/admin";
 import { adminApi } from "../lib/api";
 import { withStepUp, type Expected } from "../lib/stepup";
 
+/** 0112: collected from the decision itself and sent by the worker while onboarding email is on. */
+const DECISION_EMAIL =
+  "The applicant is told the decision by email (once onboarding email is on), without any reason.";
+
 /**
  * What an approval does, in plain words, from the exact values the passkey will sign (never from the form). `who`
  * names the creator or account the caller is acting on, for the words only (the values stay the API's).
@@ -18,7 +22,7 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
     case "creator.create":
       return `Create the creator "${s("name")}" at /${s("slug")}, paid into the "${s("razorpay_account")}" payment account. It starts pending: not live and with no owner until someone activates it.`;
     case "creator.activate":
-      return `Activate ${who}: its public page goes live at once and it can take donations.`;
+      return `Activate ${who}: its public page goes live at once and it can take donations. The first time, its owner is told by email (once onboarding email is on).`;
     case "creator.reactivate":
       return `Reactivate ${who}: its public page comes back and it can take donations again.`;
     case "ledger.settlement.import":
@@ -74,9 +78,9 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
     case "partner_key.revoke":
       return `Revoke the API key ${who} for good: requests with it are refused from now on. The partner's other keys keep working.`;
     case "agency.application.approve":
-      return `Approve the agency application of "${s("organization_name")}" (contact ${s("email")}): an active agency is created. It gets no account, no commission rate and no right to invoice yet, and no email is sent.`;
+      return `Approve the agency application of "${s("organization_name")}" (contact ${s("email")}): an active agency is created. It gets no account, no commission rate and no right to invoice yet. ${DECISION_EMAIL}`;
     case "agency.application.reject":
-      return `Reject the agency application of ${who}, with the reason given. No email is sent, and they may apply again.`;
+      return `Reject the agency application of ${who}, with the reason given. ${DECISION_EMAIL} They may apply again.`;
     case "agency.owner.invite":
       return `Email an owner invitation for ${who} to ${s("email")}. Any earlier open owner invitation stops working. The owner account is created only if they accept within 7 days.`;
     case "agency.suspend":

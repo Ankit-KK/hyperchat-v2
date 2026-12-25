@@ -21,6 +21,20 @@ describe("what an approval says", () => {
     expect(close("for_cause")).toMatch(/is signed out and cannot sign in again/);
     expect(close("for_cause")).not.toMatch(/can sign in again|submit invoices/);
   });
+
+  it.each(["agency.application.approve", "agency.application.reject"])(
+    "%s: the applicant is told the decision by email, without the reason",
+    (action) => {
+      const said = words({ action, target: "agency-application:a1", params: {} });
+      expect(said).toMatch(/told the decision by email .*without/);
+      expect(said).not.toMatch(/no email/i);
+    },
+  );
+  it("only the first activation of a creator emails its owner", () => {
+    const said = (action: string) => words({ action, target: "creator:c1", params: {} });
+    expect(said("creator.activate")).toMatch(/owner is told by email/);
+    expect(said("creator.reactivate")).not.toMatch(/email/);
+  });
 });
 
 describe("useApproval", () => {

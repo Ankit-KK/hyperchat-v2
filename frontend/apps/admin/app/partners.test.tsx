@@ -167,7 +167,7 @@ async function open(ctx: typeof draft, view: string) {
 }
 
 describe("partners and agencies", () => {
-  it("approves an agency application through its passkey action, saying it creates no account, rate or email", async () => {
+  it("approves an agency application through its passkey action, saying it creates no account or rate, and that the applicant is told by email", async () => {
     await open(active, "Agency applications");
     fireEvent.click(await screen.findByRole("button", { name: "Open Bright Talent" }));
     const approve = await screen.findByRole("button", { name: "Approve…" });
@@ -179,7 +179,9 @@ describe("partners and agencies", () => {
       target: "agency-application:a1",
     });
     expect(
-      screen.getByText(/no account, no commission rate and no right to invoice yet, and no email is sent/),
+      screen.getByText(
+        /no account, no commission rate and no right to invoice yet. The applicant is told the decision by email/,
+      ),
     ).toBeTruthy();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
