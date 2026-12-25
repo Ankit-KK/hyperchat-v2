@@ -248,7 +248,9 @@ private to the owner and to administrators.
   and 256 pixels at `agency-assets/<agency uuid>/logo/<sha256>.webp` in the **private media bucket** (no public URL, no
   new bucket, no new setting). The original is never stored. Every response shows a freshly signed link valid **10
   minutes** (`expires_in`); the generic picture signer never signs an agency logo. A replaced logo's objects are deleted
-  (never an object the new logo shares); a failed upload deletes what it created. Ten upload attempts per agency per day
+  (never an object the new logo shares); a failed upload deletes what it created. When the database's
+  answer is lost, the row is read again under the logo lock and only what it does not name is deleted (nothing, and a log
+  line, if it cannot be read). Ten upload attempts per agency per day
   (refused ones included). Without the media store: 503.
 - **Showing the logo:** the two `logo` reads answer the stored WebP itself (`image/webp`, `nosniff`, `private, no-store`, no `ETag`), because
   the portal's and the admin's security policy loads no picture from the storage address. The object's key comes from the

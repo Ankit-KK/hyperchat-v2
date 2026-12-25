@@ -368,7 +368,8 @@ without the header is a local deploy check. No OS user but nginx may be in group
      installed, and step 3 copied `<commit>` intact into both process trees);
    - after migrating and switching the release: `systemctl enable --now hyperchat[-prod]-alert-delivery`, then
      `bash deploy/tools/check-alert-delivery.sh post <dev|prod>` must pass (it also refuses unless the API, alert
-     delivery and the payment monitor run the same, intact release). A FAIL means no alert reaches anyone: fix
+     delivery and the payment monitor run the same, intact release, and unless the running process has passed its
+     start check). A FAIL means it is not shown that alerts reach anyone: fix
      it, or roll back both the release and the migration (`alembic downgrade 0053`), before the window closes.
    Details and the payment monitor: `docs/operations/launch-gate-0054.md`.
 
@@ -523,7 +524,9 @@ DEV alert delivery posts as its own payment-alert bot, never the API's bot. Its 
 - **The process refuses to start (exit 2, a reason code in the journal, never the value) when:**
   - the credential is missing, not a regular file, empty, more than one line or not token-shaped;
   - an environment token is set beside it (`credential_and_env_token`);
-  - Discord says the token belongs to another bot (`wrong_bot`), or that check cannot complete after 3 tries.
+  - Discord says the token belongs to another bot (`wrong_bot`) or refuses it (`bot_check_rejected`).
+
+  While Discord cannot be reached, the process stays up, sends nothing and asks again (`docs/alerting.md`).
 - **Checks:** `check-alert-delivery.sh pre dev <commit>` requires the file to be `root:root 0600` and no environment
   token once the drop-in is installed. `check_isolation.sh dev` audits the file's owner and mode and the path to it,
   and that `hyperchat-alerts` cannot read it.
