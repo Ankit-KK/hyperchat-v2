@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0125": "654f4b3483e637ff5f64cc0d0a26a6019b470dd4897484d3e3eaecbfb0511553"
+  "0125": "b8b7b530ae63fe8d9d7601a506e53ff0ce45a6852115c3ce55a37033662a6045"
  },
  "behaviours": {
-  "654f4b3483e637ff5f64cc0d0a26a6019b470dd4897484d3e3eaecbfb0511553": {
+  "b8b7b530ae63fe8d9d7601a506e53ff0ce45a6852115c3ce55a37033662a6045": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -5515,23 +5515,23 @@
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "exec:ledger_owner_records_state": [
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):PUBLIC:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_alertdelivery:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_app:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_auth:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_history:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_invoice_scan:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_ledger:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_ledger_poster:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_lifecycle:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_migrator:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_paymonitor:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_payrecovery:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_rates:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_readonly:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_settle:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_stepup:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_worker:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):PUBLIC:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_app:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_auth:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_history:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_ledger:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_migrator:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_rates:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_readonly:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_settle:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_stepup:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "exec:ledger_payout_account_fingerprint": [
@@ -5787,22 +5787,22 @@
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "exec:ledger_payout_restore_confirm": [
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):PUBLIC:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_alertdelivery:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_auth:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_history:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_invoice_scan:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_ledger:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_ledger_poster:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_lifecycle:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_migrator:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_paymonitor:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_payrecovery:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_rates:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_readonly:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_settle:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_stepup:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_worker:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):PUBLIC:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_auth:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_history:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_ledger:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_migrator:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_rates:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_readonly:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_settle:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_stepup:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "exec:ledger_payout_restore_confirmed": [
@@ -28610,23 +28610,23 @@
       "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_worker:EXECUTE"
      ],
      "exec:ledger_owner_records_state": [
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):PUBLIC:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_alertdelivery:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_app:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_auth:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_history:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_invoice_scan:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_ledger:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_ledger_poster:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_lifecycle:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_migrator:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_paymonitor:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_payrecovery:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_rates:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_readonly:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_settle:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_stepup:EXECUTE",
-      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text):hyperchat_worker:EXECUTE"
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):PUBLIC:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_app:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_auth:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_history:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_ledger:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_migrator:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_rates:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_readonly:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_settle:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_stepup:EXECUTE",
+      "function|ledger_owner_records_state|function_acl:ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text):hyperchat_worker:EXECUTE"
      ],
      "exec:ledger_payout_account_fingerprint": [
       "function|ledger_payout_account_fingerprint|function_acl:ledger_payout_account_fingerprint(p_streamer uuid):PUBLIC:EXECUTE",
@@ -28868,22 +28868,22 @@
       "function|ledger_payout_manifest_build|function_acl:ledger_payout_manifest_build(p_batch bigint):hyperchat_worker:EXECUTE"
      ],
      "exec:ledger_payout_restore_confirm": [
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):PUBLIC:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_alertdelivery:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_auth:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_history:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_invoice_scan:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_ledger:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_ledger_poster:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_lifecycle:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_migrator:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_paymonitor:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_payrecovery:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_rates:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_readonly:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_settle:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_stepup:EXECUTE",
-      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_worker:EXECUTE"
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):PUBLIC:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_auth:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_history:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_ledger:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_migrator:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_rates:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_readonly:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_settle:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_stepup:EXECUTE",
+      "function|ledger_payout_restore_confirm|function_acl:ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text):hyperchat_worker:EXECUTE"
      ],
      "exec:ledger_payout_restore_confirmed": [
       "function|ledger_payout_restore_confirmed|function_acl:ledger_payout_restore_confirmed():PUBLIC:EXECUTE",
@@ -45566,10 +45566,10 @@
   }
  },
  "heads": {
-  "0125": "e229cccd40d93eefd4ff505458c7cb850a50e0e8e7041ce4a66304ee026afe5e"
+  "0125": "98a7e8cbb6c999e00ceb683797b410d1e29d1e6b714e66a2207c45065ef0e04e"
  },
  "snapshots": {
-  "e229cccd40d93eefd4ff505458c7cb850a50e0e8e7041ce4a66304ee026afe5e": {
+  "98a7e8cbb6c999e00ceb683797b410d1e29d1e6b714e66a2207c45065ef0e04e": {
    "column_acl": [
     [
      "donations",
@@ -47085,7 +47085,7 @@
      "strict": false
     },
     "ledger_owner_records_state": {
-     "args": "OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text",
+     "args": "OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, OUT o_exported_voids bigint, OUT o_fingerprint text",
      "lanname": "sql",
      "proconfig": [
       "search_path=pg_catalog, pg_temp"
@@ -47225,7 +47225,7 @@
      "strict": false
     },
     "ledger_payout_restore_confirm": {
-     "args": "p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text",
+     "args": "p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text",
      "lanname": "plpgsql",
      "proconfig": [
       "search_path=pg_catalog, pg_temp"
@@ -48762,10 +48762,10 @@
     "ledger_held_pending_gated": "eda67229b88d59bf56545e7c4bffe9b4",
     "ledger_held_sync": "5549c106e93cfb716cdccc7471ed2785",
     "ledger_holdback_apply": "cdafa8b677f907cace378198a1e29081",
-    "ledger_owner_records_state": "ad46e0cee230cbf28fd58bbc78e1b13f",
+    "ledger_owner_records_state": "978726a87f30cd298ba7af97445594e1",
     "ledger_payout_account_fingerprint": "852476f13dbcbc611656f98d1b0a6dae",
     "ledger_payout_batch_approve": "c6295e9d28597aec472531df94cee1ac",
-    "ledger_payout_batch_close": "2f13c9e9b91a9d0bfd9cdc2d582e55af",
+    "ledger_payout_batch_close": "c212ca61ae6b36a0987b065eb71e38f2",
     "ledger_payout_batch_payment_block": "4b6d7010ad95cfd11adf7b63d2218319",
     "ledger_payout_batch_problem": "0b2849ad76b461c12b211f18a0db9bf6",
     "ledger_payout_batch_reject": "8559319fb8fe27abf88ce8b61c9ae365",
@@ -48776,13 +48776,13 @@
     "ledger_payout_figures": "717558a4cd0f9e939d098ffbbf7e97ac",
     "ledger_payout_lock": "fe80fc79d14d4870ad78b721c542ff18",
     "ledger_payout_manifest_build": "ca9131bfb76983790105b40f447054e3",
-    "ledger_payout_restore_confirm": "55ccc9f161ea78df74065b13c9d75441",
+    "ledger_payout_restore_confirm": "6c9abd597afd50e0a448b94dcfdac2b3",
     "ledger_payout_restore_confirmed": "120677e96b259cc90d7fc5ae3a3e4638",
-    "ledger_payout_restore_guard": "f9a8d61c6091cb49541357d9e5f0c453",
-    "ledger_payout_restore_state": "473526d640a8c09347cbf81f1aebe6fc",
+    "ledger_payout_restore_guard": "79465085cf3ced6f7ab98c149551d7a4",
+    "ledger_payout_restore_state": "5e6198179c7a7f8ff898c1edb03cba9a",
     "ledger_payout_shadow_build": "f7d335327104159e1311481c9fa125e3",
     "ledger_payout_walk_candidates": "8ddefa171000df48d60a4a8a2cc415f5",
-    "ledger_payout_walk_prepare": "4a4ffe9282e8faf7ec9d1936969ad14a",
+    "ledger_payout_walk_prepare": "6a122747739500f0892300d4818b3e9f",
     "ledger_platform_reserve_limits_set": "937ea2679b00142f5c3f81d0cd4fbafe",
     "ledger_platform_reserve_position": "63ad862d9bdf8e0d19db2308cb55b303",
     "ledger_platform_reserve_record": "5cb2a6c2fd85cb789de50065ea160eee",
@@ -56989,6 +56989,14 @@
       "TRUNCATE"
      ]
     ],
+    "ledger_payout_batches.ledger_payout_batches_unconfirmed": [
+     "ledger_payout_restore_guard",
+     "BEFORE",
+     "ROW",
+     [
+      "INSERT"
+     ]
+    ],
     "ledger_payout_export_deliveries.ledger_payout_export_deliveries_append_only": [
      "ledger_entries_append_only",
      "BEFORE",
@@ -57109,6 +57117,14 @@
       "INSERT",
       "TRUNCATE",
       "UPDATE"
+     ]
+    ],
+    "ledger_payout_instruction_voids.ledger_payout_instruction_voids_unconfirmed": [
+     "ledger_payout_restore_guard",
+     "BEFORE",
+     "ROW",
+     [
+      "INSERT"
      ]
     ],
     "ledger_payout_instructions.ledger_payout_instructions_append_only": [

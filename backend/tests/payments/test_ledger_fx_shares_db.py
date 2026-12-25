@@ -26,7 +26,7 @@ from tests.payments.test_ledger_payout_db import _alerts as _payout_alerts, _bui
 from tests.payments.test_ledger_settlement_db import _clean, _line, _ref, _synced, importer  # noqa: F401 (fixtures)
 from tests.payments.test_ledger_shadow_db import _run, _v1
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
-from tests.payments.test_payout_batches_db import _close, _earn, _lines, gate_open  # noqa: F401 (autouse fixture)
+from tests.payments.test_payout_batches_db import _close, _earn, _lines, confirmed, gate_open  # noqa: F401 (autouse)
 from tests.payments.test_payout_batches_db import _creator as _payout_creator
 from tests.payments.test_payout_batches_db import _voided, policy  # noqa: F401 (policy: the fixture)
 from tests.payments.test_payout_fence_db import _dispute, _staged

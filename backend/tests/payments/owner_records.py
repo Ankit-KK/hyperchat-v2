@@ -111,14 +111,15 @@ def shown() -> dict:
     """What the owner sees and confirms, read as the schema owner."""
     with fixture_db() as conn:
         row = conn.execute("SELECT encode(sha256(convert_to(public.transcription_database(), 'UTF8')), 'hex'), "
-                           "o_fingerprint, o_reserve_steps, o_adjustments FROM public.ledger_owner_records_state()").fetchone()
-    return dict(zip(("database", "fingerprint_sha256", "reserve_steps", "adjustments"), row))
+                           "o_fingerprint, o_reserve_steps, o_adjustments, o_exports, o_exported_voids "
+                           "FROM public.ledger_owner_records_state()").fetchone()
+    return dict(zip(("database", "fingerprint_sha256", "reserve_steps", "adjustments", "exports", "exported_voids"), row))
 
 
 def confirm(uid: str, *, signed=None, before=None, after=None, **kw) -> dict:
     v = {**shown(), "reason": "test: compared with the register", **evidence(), **kw}
     params = {k: x for k, x in v.items() if k != "database"}
     return _record(uid, CONFIRM_ACTION, f"payout-restore:{v['database']}", params, "ledger_payout_restore_confirm",
-                   (v["database"], *(params[k] for k in ("fingerprint_sha256", "reserve_steps", "adjustments", "reason",
-                                                         "evidence_ref", "evidence_sha256"))),
+                   (v["database"], *(params[k] for k in ("fingerprint_sha256", "reserve_steps", "adjustments", "exports",
+                                                         "exported_voids", "reason", "evidence_ref", "evidence_sha256"))),
                    signed=signed, before=before, after=after)

@@ -48,7 +48,7 @@ _REFUSALS = {
     "balance_changed": (409, "A creator's balance fell, or a donation in the batch is no longer payable (refund, hold, "
                              "dispute or rejection): reject the batch and walk again"),
     "reserve_changed": (409, "A creator's reserve changed since the batch was built: reject the batch and walk again"),
-    "restore_unconfirmed": (409, "Payouts wait until the owner has confirmed the reserves and adjustments of this "
+    "restore_unconfirmed": (409, "Payouts wait until the owner has confirmed the payout records of this "
                                  "database"),
 }
 

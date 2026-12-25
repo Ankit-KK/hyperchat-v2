@@ -77,7 +77,7 @@ def test_the_owner_confirms_what_the_page_shows(api):  # noqa: F811
     session = b, *_, uid = _admin_session(api, "confapi")
 
     def confirm(state: dict):
-        params = {k: state[k] for k in ("fingerprint_sha256", "reserve_steps", "adjustments")} | {
+        params = {k: state[k] for k in ("fingerprint_sha256", "reserve_steps", "adjustments", "exports", "exported_voids")} | {
             "reason": "test: compared with the register", "evidence_ref": "ticket", "evidence_sha256": "a" * 64}
         return _send(session, "/payouts/restore-confirmation", {**params, "database": state["database"]},
                      "ledger.payout.restore_confirm", f"payout-restore:{state['database']}", params)

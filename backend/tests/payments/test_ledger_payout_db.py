@@ -25,7 +25,7 @@ FUNCTIONS = {"public.ledger_payout_figures(uuid, timestamp with time zone)": {"h
              "public.ledger_shadow_adjustment_record(uuid, text, bigint, text, text, text, bigint)": {"hyperchat_app"},
              "public.ledger_creator_reserve_record(uuid, text, text, bigint, bigint, integer, text, text, text, date, "
              "text, text)": {"hyperchat_app"},
-             "public.ledger_payout_restore_confirm(text, text, bigint, bigint, text, text, text)": {"hyperchat_app"},
+             "public.ledger_payout_restore_confirm(text, text, bigint, bigint, bigint, bigint, text, text, text)": {"hyperchat_app"},
              f"public.ledger_creator_reserves_list{APP_READS}": {"hyperchat_app"},
              f"public.ledger_creator_adjustments_list{APP_READS}": {"hyperchat_app"},
              "public.ledger_payout_restore_state(uuid)": {"hyperchat_app"},

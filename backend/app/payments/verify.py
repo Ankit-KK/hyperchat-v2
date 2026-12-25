@@ -3095,8 +3095,10 @@ HEAD_DELTAS = {
         "ledger_payout_restore_confirm take the same grant, and ledger_adjustments_guard refuses a row of the three "
         "tables without it. The payout figures add the creator's percentage to the reserve; the batch check refuses, and "
         "the batch close leaves out, a creator whose newest reserve step is another one than the instruction's. A trigger "
-        "on the payout events, manifests, exports, deliveries and clearances refuses a row until the recorded owner has "
-        "confirmed the reserves and adjustments of this database. 0097's payout fence joins the reserve steps and "
+        "on the payout batches, voids, events, manifests, exports, deliveries and clearances refuses a row until the recorded "
+        "owner has confirmed the reserves, adjustments, exports and voided exported lines of this database; until then the "
+        "walk's first step expires and voids nothing and its last one closes no batch. 0097's payout fence joins the reserve "
+        "steps and "
         "payment_recovery_events. admin_closed_history also reads who recorded the three kinds of row and when.",
         functions={"ledger_shadow_adjustment_record": _fn(
                        "p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, "
@@ -3106,8 +3108,9 @@ HEAD_DELTAS = {
                        "p_rate_bp integer, p_reason text, p_creator_text text, p_release_condition text, p_review_on date, "
                        "p_evidence_ref text, p_evidence_sha256 text", "jsonb", "plpgsql", _SPT_ONLY),
                    "ledger_payout_restore_confirm": _fn(
-                       "p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, p_reason text, "
-                       "p_evidence_ref text, p_evidence_sha256 text", "jsonb", "plpgsql", _SPT_ONLY),
+                       "p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, "
+                       "p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, "
+                       "p_evidence_sha256 text", "jsonb", "plpgsql", _SPT_ONLY),
                    "ledger_creator_reserves_list": _fn(
                        "p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer", "record", "plpgsql", _SPT_ONLY,
                        "s"),
@@ -3119,7 +3122,8 @@ HEAD_DELTAS = {
                    "ledger_donation_arrived": _fn("p_donation uuid", "timestamp with time zone", "sql", _SPT_ONLY, "s"),
                    "ledger_creator_reserve_steps": _fn("p_streamer uuid", "jsonb", "sql", _SPT_ONLY, "s"),
                    "ledger_owner_records_state": _fn(
-                       "OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_fingerprint text",
+                       "OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, "
+                       "OUT o_exported_voids bigint, OUT o_fingerprint text",
                        "record", "sql", _SPT_ONLY, "s"),
                    "ledger_payout_restore_confirmed": _fn("", "boolean", "sql", _SPT_ONLY, "s"),
                    "ledger_payout_restore_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
@@ -3127,21 +3131,22 @@ HEAD_DELTAS = {
                                                           "sql", _SPT_ONLY, "s")},
         pins={"ledger_shadow_adjustment_record": "c66cc05091c1fde185c3a5618482ac39",  # md5(prosrc)
               "ledger_creator_reserve_record": "73c7c94002b5ca88841d96760b7012ad",
-              "ledger_payout_restore_confirm": "55ccc9f161ea78df74065b13c9d75441",
+              "ledger_payout_restore_confirm": "6c9abd597afd50e0a448b94dcfdac2b3",
               "ledger_creator_reserves_list": "2893907e916a5c713d7aed471692b08a",
               "ledger_creator_adjustments_list": "371dea3ee4cffa899f98a90ddca5c909",
-              "ledger_payout_restore_state": "473526d640a8c09347cbf81f1aebe6fc",
+              "ledger_payout_restore_state": "5e6198179c7a7f8ff898c1edb03cba9a",
               "ledger_creator_reserve_own": "fb67cf68a85590c1c40fd8fc7d362292",
               "ledger_donation_arrived": "a9d54c9571cb1d90b579ece06aa36548",
               "ledger_creator_reserve_steps": "4620e01879a7917e5ea38447f082ecb4",
-              "ledger_owner_records_state": "ad46e0cee230cbf28fd58bbc78e1b13f",
+              "ledger_owner_records_state": "978726a87f30cd298ba7af97445594e1",
               "ledger_payout_restore_confirmed": "120677e96b259cc90d7fc5ae3a3e4638",
-              "ledger_payout_restore_guard": "f9a8d61c6091cb49541357d9e5f0c453",
+              "ledger_payout_restore_guard": "79465085cf3ced6f7ab98c149551d7a4",
               "ledger_creator_exported_batches": "18bce798e591509dc5cc5c42aa39bddb",
               "ledger_adjustments_guard": "b6f3367cdaecc3a788902fddffe1a539",  # from here on: replaced bodies
               "ledger_payout_figures": "717558a4cd0f9e939d098ffbbf7e97ac",
               "ledger_payout_batch_problem": "0b2849ad76b461c12b211f18a0db9bf6",
-              "ledger_payout_batch_close": "2f13c9e9b91a9d0bfd9cdc2d582e55af",
+              "ledger_payout_batch_close": "c212ca61ae6b36a0987b065eb71e38f2",
+              "ledger_payout_walk_prepare": "6a122747739500f0892300d4818b3e9f",
               "admin_closed_history": "bd27ba6890f9a0782ebed13353b61d87"},
         triggers={**{(t, f"{t}_{suffix}"): spec for t in _RESERVE_STEP_TABLES for suffix, spec in (
                       ("append_only", ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"}))),
@@ -3152,8 +3157,9 @@ HEAD_DELTAS = {
                                                 frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))
                      for t in ("ledger_creator_reserve_events", "payment_recovery_events")},
                   **{(t, f"{t}_unconfirmed"): ("ledger_payout_restore_guard", "BEFORE", "ROW", frozenset({"INSERT"}))
-                     for t in ("ledger_payout_batch_events", "ledger_payout_manifests", "ledger_payout_exports",
-                               "ledger_payout_export_deliveries", "payment_payout_clearances")}},
+                     for t in ("ledger_payout_batches", "ledger_payout_instruction_voids", "ledger_payout_batch_events",
+                               "ledger_payout_manifests", "ledger_payout_exports", "ledger_payout_export_deliveries",
+                               "payment_payout_clearances")}},
         definers=frozenset({"ledger_shadow_adjustment_record", "ledger_creator_reserve_record",
                             "ledger_payout_restore_confirm", "ledger_creator_reserves_list",
                             "ledger_creator_adjustments_list", "ledger_payout_restore_state",

@@ -2792,7 +2792,7 @@ FIXTURE_RESERVES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{
 
 def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_every_payout_table():
     """Head 0125: seven app definers, two reader functions, four owner-only ones, two append-only tables, five replaced
-    bodies and one trigger on each of the five payout tables; every other signature, ACL and role is 0124's, except the
+    bodies and one trigger on each of the seven payout tables; every other signature, ACL and role is 0124's, except the
     history reader's columns of the three owner records."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(RESERVES_HEAD) - 1]))
@@ -2810,9 +2810,11 @@ def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_eve
     closed = {"ledger_owner_records_state", "ledger_payout_restore_confirmed", "ledger_payout_restore_guard",
               "ledger_creator_exported_batches"}
     tables = {"ledger_creator_reserve_events", "ledger_payout_restore_confirmations"}
-    held = {"ledger_payout_batch_events", "ledger_payout_manifests", "ledger_payout_exports",
-            "ledger_payout_export_deliveries", "payment_payout_clearances"}
+    held = {"ledger_payout_batches", "ledger_payout_instruction_voids", "ledger_payout_batch_events",
+            "ledger_payout_manifests", "ledger_payout_exports", "ledger_payout_export_deliveries",
+            "payment_payout_clearances"}
     assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == app | read | closed | {
+        "ledger_payout_walk_prepare",
         "ledger_adjustments_guard", "ledger_payout_figures", "ledger_payout_batch_problem", "ledger_payout_batch_close",
         "admin_closed_history"}
     assert set(snap["definers"]) - set(before["definers"]) == app and set(before["definers"]) <= set(snap["definers"])

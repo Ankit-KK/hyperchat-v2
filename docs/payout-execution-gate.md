@@ -87,11 +87,14 @@ the database refuses every new row (SQLSTATE `HC123`) in these tables, for rupee
 
 ## Payouts wait for the confirmation of this database (migration 0125)
 
-The recorded owner confirms once per database, with a passkey, that the reserves and adjustments in it are complete
+The recorded owner confirms once per database, with a passkey, that the reserves, adjustments, exports and voided lines of
+exported batches in it are complete
 (`POST /api/v1/admin/payouts/restore-confirmation`). A restored database is another one, so it needs its own confirmation,
-and so does the first one after the installation. Until then the database refuses (SQLSTATE `HC125`) an approval, a
-manifest, an export, a re-delivery and a payout clearance; the routes answer 409 `restore_unconfirmed`, nothing is written
-and the step-up grant stays unspent. Rejecting a batch and expiring it still work. The steps are in
+and so does the first one after the installation. Until then the database refuses (SQLSTATE `HC125`) a new
+batch, every event of a batch (also a rejection and an expiry), a void, a manifest, an export, a re-delivery and a payout
+clearance; the routes answer 409 `restore_unconfirmed`, nothing is written and the step-up grant stays unspent. The walk
+still calculates: its first step expires and voids nothing, and its last one answers `restore_unconfirmed` (exit code 2).
+After the confirmation run the same `--as-of` again. The steps are in
 [backup-recovery.md](backup-recovery.md), "Payout confirmation after a restore". A confirmation authorizes no payout: every
 gate below stays.
 
@@ -119,7 +122,7 @@ Withholding one unsettled foreign donation (0122) opens none of these. Each stil
 | Gate (codes) | Where | Test |
 |---|---|---|
 | **A safeguard is not installed** (`safeguards_missing`, 0123) | approver, manifest, export, re-delivery, clearance | `test_payout_safeguards_db.py` |
-| **Reserves and adjustments of this database not confirmed** (`restore_unconfirmed`, 0125) | approval, manifest, export, re-delivery, clearance | `test_creator_reserves_db.py` |
+| **Payout records of this database not confirmed** (`restore_unconfirmed`, 0125) | expiry, close, approval, reject, manifest, export, re-delivery, clearance | `test_creator_reserves_db.py` |
 | **The creator's reserve changed since the build** (`reserve_changed`, 0125) | close, every later stage | same file |
 | Accounting not active (`accounting_not_active`) | payout build | `test_ledger_payout_db.py`: `test_a_block_keeps_its_evidence_and_alerts_critically_once_a_day` |
 | Creator not active (`creator_not_active`) | payout build | same file: `test_a_suspended_creator_blocks` |

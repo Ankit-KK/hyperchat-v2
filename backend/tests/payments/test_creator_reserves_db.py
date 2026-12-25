@@ -6,19 +6,21 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from functools import partial
+from io import StringIO
 
 import psycopg
 import pytest
 
+from app.payments.payouts import walk
 from tests.integration import db, fixture_db, requires_db
 from tests.payments.owner_records import (
     TABLES, adjust, adjust_args, adjust_values, call, confirm, forget_records, recorded_owner, reserve, reserve_args,
     reserve_values, shown)
-from tests.payments.safeguard_standin import PAYOUT, safeguards_present
-from tests.payments.test_ledger_db import _paid_in, _post, _refund
+from tests.payments.safeguard_standin import PAYOUT, restore_confirmed, safeguards_present
+from tests.payments.test_ledger_db import LEDGER, _paid_in, _post, _refund, as_role
 from tests.payments.test_ledger_payout_db import _admin, _build, _now, rule  # noqa: F401 (rule: the fixture)
 from tests.payments.test_payout_batches_db import (  # noqa: F401 (api, gate_open, policy: the fixtures)
-    _admin_session, _approve, _batch, _close, _creator, _digest, _earn, _export, _lines, _post_with, _voided, _written,
+    _admin_session, _approve, _batch, _close, _creator, _digest, _earn, _export, _lines, _post_with, _prepare, _voided, _written,
     api, gate_open, policy)
 from tests.payments.test_payout_fence_db import _Run, _waiting
 from tests.payments.test_payout_safeguards_db import EMPTY
@@ -82,8 +84,8 @@ RESERVE_CHANGES = {"kind": "amount", "step": "changed", "previous": 1, "amount_i
                    "evidence_sha256": SHA_A}
 ADJUST_CHANGES = {"kind": "fee_waiver", "amount_inr_paise": 501, "currency": "USD", "reason": "test: another reason",
                   "evidence_ref": "another", "evidence_sha256": SHA_A, "follows": 1}
-CONFIRM_CHANGES = {"fingerprint_sha256": SHA_A, "reserve_steps": 1, "adjustments": 1, "reason": "test: another reason",
-                   "evidence_ref": "another", "evidence_sha256": SHA_A}
+CONFIRM_CHANGES = {"fingerprint_sha256": SHA_A, "reserve_steps": 1, "adjustments": 1, "exports": 10**6, "exported_voids": 10**6,
+                   "reason": "test: another reason", "evidence_ref": "another", "evidence_sha256": SHA_A}
 
 
 def test_the_lists_of_changed_values_name_every_value_of_each_record():
@@ -129,8 +131,8 @@ def _each(sid: str) -> dict:
     s = shown()
     return {"ledger_creator_reserve_record": reserve_args(sid, reserve_values()),
             "ledger_shadow_adjustment_record": adjust_args(sid, adjust_values("adjustment", 500)),
-            "ledger_payout_restore_confirm": (s["database"], s["fingerprint_sha256"], 0, 0, "test: compared by hand",
-                                              "ticket", SHA_A)}
+            "ledger_payout_restore_confirm": (s["database"], s["fingerprint_sha256"], 0, 0, s["exports"], s["exported_voids"],
+                                              "test: compared by hand", "ticket", SHA_A)}
 
 
 def test_only_the_recorded_owner_with_a_passkey_records_anything():
@@ -296,7 +298,8 @@ def test_a_step_between_the_calculation_and_the_batch_leaves_only_this_creator_o
     as_of = _now()
     assert _build(sid, as_of)[0] == _build(other, as_of)[0] == "instructed"
     _in_force(owner, sid)
-    result, batch = _close(as_of)
+    with restore_confirmed():
+        result, batch = _close(as_of)
     assert result == "closed"
     lines = _lines(batch)
     assert (lines[sid][1], lines[other][1]) == ("reserve_changed", None)
@@ -433,18 +436,17 @@ def _unconfirmed(sql: str) -> None:
 
 NEEDS_IT = {t: sql for t, sql in EMPTY.items() if t != "ledger_payout_approval_policy"} | {
     f"event {e}": f"INSERT INTO public.ledger_payout_batch_events (event) VALUES ('{e}')"
-    for e in ("approved", "manifested", "exported")}
-PAYS_NOBODY = {f"event {e}": f"INSERT INTO public.ledger_payout_batch_events (event) VALUES ('{e}')"
-               for e in ("rejected", "expired")} | {"approver": EMPTY["ledger_payout_approval_policy"]}
+    for e in ("approved", "manifested", "exported", "rejected", "expired")} | {
+    t: f"INSERT INTO public.{t} DEFAULT VALUES" for t in ("ledger_payout_batches", "ledger_payout_instruction_voids")}
+APPROVER = EMPTY["ledger_payout_approval_policy"]  # naming the owner is what the confirmation itself needs
 
 
 def test_nothing_is_paid_before_the_first_confirmation_and_after_a_restore(owner):
     with safeguards_present(PAYOUT, confirmed=False):
         for sql in NEEDS_IT.values():
             _unconfirmed(sql)
-        for sql in PAYS_NOBODY.values():
-            with fixture_db() as conn, pytest.raises(psycopg.errors.NotNullViolation):
-                conn.execute(sql)
+        with fixture_db() as conn, pytest.raises(psycopg.errors.NotNullViolation):
+            conn.execute(APPROVER)
         assert confirm(owner)["result"] == "recorded"
         for sql in NEEDS_IT.values():
             with fixture_db() as conn, pytest.raises(psycopg.errors.NotNullViolation):
@@ -453,9 +455,102 @@ def test_nothing_is_paid_before_the_first_confirmation_and_after_a_restore(owner
             with _identity(answer):
                 for sql in NEEDS_IT.values():
                     _unconfirmed(sql)
-                for sql in PAYS_NOBODY.values():
-                    with fixture_db() as conn, pytest.raises(psycopg.errors.NotNullViolation):
-                        conn.execute(sql)
+                with fixture_db() as conn, pytest.raises(psycopg.errors.NotNullViolation):
+                    conn.execute(APPROVER)
+
+
+def _old_batch(sid: str) -> int:
+    """An open batch past its approval window."""
+    batch = _batch(sid)
+    with guards_off("ledger_payout_batches") as conn:
+        conn.execute("UPDATE public.ledger_payout_batches SET built_at = now() - interval '4 days' WHERE id = %s", (batch,))
+    return batch
+
+
+def _counts() -> list[int]:
+    return [_count(t) for t in ("ledger_payout_batches", "ledger_payout_batch_events", "ledger_payout_instruction_voids")]
+
+
+def test_until_the_confirmation_nothing_expires_or_closes_and_the_calculation_goes_on(owner):
+    """The walk after a restore: no batch, no event, no void; then the same steps after the confirmation."""
+    (sid, _), (stale, _), (new, _) = _creator(), _creator(), _creator()
+    with restore_confirmed():
+        _old_batch(sid)
+        _earn(stale)
+        assert _build(stale)[0] == "instructed"  # its period never closed
+    _earn(new)
+    before, out, as_of = _counts(), StringIO(), _now()
+    with as_role(LEDGER) as conn:
+        assert walk(conn, as_of, out) == 2
+    assert "0 batch(es) expired, 0 stale instruction(s) voided" in out.getvalue()
+    assert "batch: restore_unconfirmed" in out.getvalue()
+    assert _counts() == before and (_voided(sid), _voided(stale)) == (0, 0)
+    with fixture_db() as conn:  # the calculation went on
+        assert conn.execute("SELECT outcome FROM public.ledger_payout_instructions WHERE streamer_id = %s AND as_of = %s",
+                            (new, as_of)).fetchone()[0] == "instructed"
+    assert confirm(owner)["result"] == "recorded"
+    with as_role(LEDGER) as conn:  # the same period again: nothing was lost by waiting
+        assert walk(conn, as_of, out) == 0
+    assert (_voided(sid), _voided(stale), _voided(new)) == (1, 1, 0)
+
+
+def test_after_a_restore_an_old_batch_waits_for_the_new_confirmation(owner):
+    sid, _ = _creator()
+    assert confirm(owner)["result"] == "recorded"
+    _old_batch(sid)
+    with _identity("'another database'"):
+        assert _prepare(_now()) == (0, 0) and _close(_now()) == ("restore_unconfirmed", None) and _voided(sid) == 0
+        assert confirm(owner)["result"] == "recorded"
+        assert _prepare(_now())[0] >= 1 and _voided(sid) == 1
+
+
+def test_a_reject_waits_too_and_keeps_its_passkey_grant(api, policy):  # noqa: F811
+    sid, _ = _creator()
+    batch, reason = _batch(sid), "test: not this batch"
+    a, ha, auth, uid = _admin_session(api, "unc-reject")
+    policy(uid)
+
+    def reject():
+        return _post_with(a, ha, auth, "payout.batch.reject", batch, {"reason": reason}, "reject", {"reason": reason})
+    with _identity("'another database'"):
+        r = reject()
+        assert (r.status_code, r.json()["code"]) == (409, "restore_unconfirmed"), r.text
+    assert _voided(sid) == 0
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.stepup_grants WHERE action = 'payout.batch.reject' AND target = %s "
+                            "AND consumed_at IS NULL", (f"payout-batch:{batch}",)).fetchone()[0] == 1
+    assert reject().status_code == 200 and _voided(sid) == 1
+
+
+def test_the_confirmation_names_the_exports_and_the_voided_exported_lines(api, policy):  # noqa: F811
+    """Neither has a chain of its own: the count and the fingerprint show the owner what the restored database lacks."""
+    sid, batch, uid, steps = _stages(api, policy, "conf-exports")
+    for name in ("approve", "manifest"):
+        assert steps[name]().status_code == 200, name
+    first = shown()
+    assert steps["export"]().status_code == 200
+    exported = shown()
+    assert (exported["exports"], exported["exported_voids"]) == (first["exports"] + 1, first["exported_voids"])
+    assert exported["fingerprint_sha256"] != first["fingerprint_sha256"]
+    assert confirm(uid, **first)["result"] == "records_changed"
+    other, _ = _creator()
+    _earn(other)
+    assert _build(other)[0] == "instructed"
+    void = ("INSERT INTO public.ledger_payout_instruction_voids (instruction_id, reason) SELECT id, 'batch_rejected' "
+            "FROM public.ledger_payout_instructions WHERE streamer_id = %s AND outcome = 'instructed'")
+    with fixture_db() as conn:
+        conn.execute(void, (other,))
+    assert shown() == exported  # never exported: it is not part of what the owner compares
+    with fixture_db() as conn:
+        conn.execute(void, (sid,))
+    voided = shown()
+    assert (voided["exports"], voided["exported_voids"]) == (exported["exports"], exported["exported_voids"] + 1)
+    assert voided["fingerprint_sha256"] != exported["fingerprint_sha256"]
+    with guards_off("ledger_payout_exports") as conn:  # another file under the same batch
+        conn.execute("UPDATE public.ledger_payout_exports SET total_inr_paise = total_inr_paise + 1 WHERE batch_id = %s",
+                     (batch,))
+    changed = shown()
+    assert changed["exports"] == voided["exports"] and changed["fingerprint_sha256"] != voided["fingerprint_sha256"]
 
 
 def test_the_owner_confirms_exactly_what_is_stored_in_this_database(owner):
@@ -466,7 +561,8 @@ def test_the_owner_confirms_exactly_what_is_stored_in_this_database(owner):
     assert confirm(owner, **seen)["result"] == "records_changed"  # recorded since the owner looked
     now = shown()
     assert (now["reserve_steps"], now["adjustments"]) == (1, 1) and now["fingerprint_sha256"] != seen["fingerprint_sha256"]
-    for change in ({"reserve_steps": 2}, {"adjustments": 0}, {"fingerprint_sha256": SHA_A}):
+    for change in ({"reserve_steps": 2}, {"adjustments": 0}, {"exports": now["exports"] + 1},
+                   {"exported_voids": now["exported_voids"] + 1}, {"fingerprint_sha256": SHA_A}):
         assert confirm(owner, **change)["result"] == "records_changed", change
     assert confirm(owner, database=SHA_B)["result"] == "database_changed"
     assert confirm(owner)["result"] == "recorded"
@@ -723,7 +819,8 @@ def test_without_the_limit_both_reserves_together_make_a_debt(owner, rule):  # n
 
 def test_without_the_comparison_a_batch_goes_on_after_a_step(owner):
     sid, _ = _creator()
-    batch = _batch(sid)
+    with restore_confirmed():
+        batch = _batch(sid)
     _in_force(owner, sid)
 
     def problem():

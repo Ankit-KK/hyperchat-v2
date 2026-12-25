@@ -1642,6 +1642,18 @@
             "title": "Evidence Sha256",
             "type": "string"
           },
+          "exported_voids": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Exported Voids",
+            "type": "integer"
+          },
+          "exports": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Exports",
+            "type": "integer"
+          },
           "fingerprint_sha256": {
             "pattern": "^[0-9a-f]{64}$",
             "title": "Fingerprint Sha256",
@@ -1666,6 +1678,8 @@
           "fingerprint_sha256",
           "reserve_steps",
           "adjustments",
+          "exports",
+          "exported_voids",
           "reason",
           "evidence_ref",
           "evidence_sha256"

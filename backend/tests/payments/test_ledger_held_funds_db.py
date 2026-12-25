@@ -19,8 +19,8 @@ from tests.payments.test_ledger_fx_settlement_db import _clean_fx, _rzp_usd, _se
 from tests.payments.test_ledger_fx_shares_db import _clean_shares, _final, _payable, _shares  # noqa: F401
 from tests.payments.test_ledger_payout_db import _admin, _build, _now
 from tests.payments.test_ledger_settlement_db import _clean, importer  # noqa: F401 (fixtures)
-from tests.payments.test_payout_batches_db import (  # noqa: F401 (gate_open, policy: the fixtures)
-    _close, _creator, _earn, _lines, _written, gate_open, policy)
+from tests.payments.test_payout_batches_db import (  # noqa: F401 (confirmed, gate_open, policy: the fixtures)
+    _close, _creator, _earn, _lines, _written, confirmed, gate_open, policy)
 from tests.payments.test_payout_fence_db import _Run, _staged, _waiting
 from tests.stepup.test_sec_a_f_db import api  # noqa: F401 (the fixture)
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)

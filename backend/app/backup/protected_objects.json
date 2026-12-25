@@ -1218,7 +1218,7 @@
     "hyperchat_app"
    ]
   },
-  "public.ledger_payout_restore_confirm(text,text,bigint,bigint,text,text,text)": {
+  "public.ledger_payout_restore_confirm(text,text,bigint,bigint,bigint,bigint,text,text,text)": {
    "from": "0001",
    "roles": [
     "hyperchat_app"

@@ -21,10 +21,12 @@ Nothing here moves money. The installation writes no row and changes no payout f
 * ledger_adjustments (0075): ledger_shadow_adjustment_record no longer takes an administrator's id. It is a hyperchat_app
   function that needs the recorded owner's passkey on every stored value. The same request again gives the first result
   and writes nothing; a further adjustment on the same evidence must name the newest one with it. 0075's limits stay.
-* ledger_payout_restore_confirmations: approving, manifesting and exporting a batch, an export's delivery and a payout
-  clearance need the recorded owner's confirmation of the reserves and adjustments for THIS database
-  (transcription_database(), 0116: another one after a restore). Rejecting and expiring do not. The installation writes no
-  confirmation, so the first one is needed too. docs/backup-recovery.md has the confirmation as a step of its own.
+* ledger_payout_restore_confirmations: a new batch, every event of a batch, a void, a manifest, an export, its delivery
+  and a payout clearance need the recorded owner's confirmation of the reserves, adjustments, exports and voided exported
+  lines for THIS database (transcription_database(), 0116: another one after a restore). Until then
+  ledger_payout_walk_prepare expires and voids nothing, ledger_payout_batch_close answers restore_unconfirmed, and the
+  calculation goes on. The installation writes no confirmation, so the first one is needed too. docs/backup-recovery.md
+  has the confirmation as a step of its own.
 * ledger_adjustments_guard: a row in any of the three tables needs the recorded owner's grant for its action, spent and
   claimed in the same transaction, whoever writes it.
 * admin_closed_history (0114) shows when and by whom a reserve step, an adjustment or a confirmation was recorded; no
@@ -102,7 +104,7 @@ RESTORE_GUARD = "public.ledger_payout_restore_guard()"
 EXPORTED_WITH = "public.ledger_creator_exported_batches(uuid, timestamptz)"
 RESERVE = "public.ledger_creator_reserve_record(uuid, text, text, bigint, bigint, integer, text, text, text, date, text, text)"
 ADJUST = "public.ledger_shadow_adjustment_record(uuid, text, bigint, text, text, text, bigint)"
-CONFIRM = "public.ledger_payout_restore_confirm(text, text, bigint, bigint, text, text, text)"
+CONFIRM = "public.ledger_payout_restore_confirm(text, text, bigint, bigint, bigint, bigint, text, text, text)"
 RESERVES_LIST = "public.ledger_creator_reserves_list(uuid, uuid, integer, integer)"
 ADJUSTMENTS_LIST = "public.ledger_creator_adjustments_list(uuid, uuid, integer, integer)"
 RESTORE_STATE = "public.ledger_payout_restore_state(uuid)"
@@ -111,7 +113,8 @@ OPEN = (RESERVE, ADJUST, CONFIRM, RESERVES_LIST, ADJUSTMENTS_LIST, RESTORE_STATE
 READ_FNS = (ARRIVED, STEPS)  # the figures run with their caller's rights (0123)
 CLOSED = (STATE, CONFIRMED, RESTORE_GUARD, EXPORTED_WITH)
 FENCED = (RESERVES, "public.payment_recovery_events")  # what the figures read from now on (0097's fence)
-NEEDS_CONFIRMATION = ("public.ledger_payout_batch_events", "public.ledger_payout_manifests", "public.ledger_payout_exports",
+NEEDS_CONFIRMATION = ("public.ledger_payout_batches", "public.ledger_payout_instruction_voids",
+                      "public.ledger_payout_batch_events", "public.ledger_payout_manifests", "public.ledger_payout_exports",
                       "public.ledger_payout_export_deliveries", "public.payment_payout_clearances")
 EXCLUDED = (*_EXPORT.EXCLUDED, "reserve_changed")
 
@@ -158,6 +161,8 @@ TABLES_SQL = f"""
         fingerprint_sha256 text NOT NULL CHECK (fingerprint_sha256 ~ '^[0-9a-f]{{64}}$'),
         reserve_steps bigint NOT NULL CHECK (reserve_steps >= 0),
         adjustments bigint NOT NULL CHECK (adjustments >= 0),
+        exports bigint NOT NULL CHECK (exports >= 0),
+        exported_voids bigint NOT NULL CHECK (exported_voids >= 0),
         reason text NOT NULL CHECK ({_text("reason", 10, 500)}),
         evidence_ref text NOT NULL CHECK ({_text("evidence_ref", 1, 500)}),
         evidence_sha256 text NOT NULL CHECK (evidence_sha256 ~ '^[0-9a-f]{{64}}$'),
@@ -199,24 +204,35 @@ ADJUST_SHA = _sha("'adjustment-1'", "e.id::text", "e.entry_no::text", "e.previou
                   "e.amount_inr_paise::text", "e.currency::text", "e.reason", "e.evidence_ref", "e.evidence_sha256",
                   "e.actor_user_id::text", "e.actor_email", "e.approval_ref", "e.follows_id::text", "e.grant_id::text",
                   _utc("e.recorded_at"))
+EXPORT_SHA = _sha("'export-1'", "e.batch_id::text", "e.sha256", "e.manifest_sha256", "e.row_count::text",
+                  "e.total_inr_paise::text", "e.actor_user_id::text", "e.grant_id::text", _utc("e.recorded_at"))
+VOID_SHA = _sha("'exported-void-1'", "v.instruction_id::text", "v.reason", _utc("v.recorded_at"))
 
-# intact: every number from 1 on is there, and every row names the SHA-256 of the row before it
+# intact: every number from 1 on is there, and every row names the SHA-256 of the row before it. Exports and voids have no
+# such chain: only count and fingerprint show a missing one, against the copy kept elsewhere
 STATE_SQL = f"""
     CREATE FUNCTION public.ledger_owner_records_state(OUT o_intact boolean, OUT o_reserve_steps bigint,
-                                                      OUT o_adjustments bigint, OUT o_fingerprint text)
+                                                      OUT o_adjustments bigint, OUT o_exports bigint,
+                                                      OUT o_exported_voids bigint, OUT o_fingerprint text)
     LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
         WITH r AS (SELECT e.entry_no, e.previous_sha256, {RESERVE_SHA} AS sha FROM {RESERVES} e),
         a AS (SELECT e.id, e.entry_no, e.previous_sha256, {ADJUST_SHA} AS sha FROM {ADJUSTMENTS} e),
         rc AS (SELECT r.entry_no = row_number() OVER w AND r.previous_sha256 IS NOT DISTINCT FROM lag(r.sha) OVER w AS ok
                FROM r WINDOW w AS (ORDER BY r.entry_no)),
         ac AS (SELECT a.entry_no = row_number() OVER w AND a.previous_sha256 IS NOT DISTINCT FROM lag(a.sha) OVER w AS ok
-               FROM a WHERE a.entry_no IS NOT NULL WINDOW w AS (ORDER BY a.entry_no))
+               FROM a WHERE a.entry_no IS NOT NULL WINDOW w AS (ORDER BY a.entry_no)),
+        x AS (SELECT e.batch_id, {EXPORT_SHA} AS sha FROM public.ledger_payout_exports e),
+        v AS (SELECT v.instruction_id, {VOID_SHA} AS sha FROM public.ledger_payout_instruction_voids v
+              JOIN public.ledger_payout_batch_lines l ON l.instruction_id = v.instruction_id AND l.excluded_reason IS NULL
+              JOIN public.ledger_payout_exports e ON e.batch_id = l.batch_id)
         SELECT COALESCE((SELECT bool_and(rc.ok) FROM rc), true) AND COALESCE((SELECT bool_and(ac.ok) FROM ac), true),
-               (SELECT count(*) FROM r), (SELECT count(*) FROM a),
+               (SELECT count(*) FROM r), (SELECT count(*) FROM a), (SELECT count(*) FROM x), (SELECT count(*) FROM v),
                {_sha("'owner-records-1'", "(SELECT count(*)::text FROM r)", "(SELECT r.sha FROM r ORDER BY r.entry_no DESC LIMIT 1)",
                      "(SELECT count(*)::text FROM a)",
                      "(SELECT a.sha FROM a WHERE a.entry_no IS NOT NULL ORDER BY a.entry_no DESC LIMIT 1)",
-                     "(SELECT string_agg(a.sha, ',' ORDER BY a.id) FROM a WHERE a.entry_no IS NULL)")}
+                     "(SELECT string_agg(a.sha, ',' ORDER BY a.id) FROM a WHERE a.entry_no IS NULL)",
+                     "(SELECT string_agg(x.sha, ',' ORDER BY x.batch_id) FROM x)",
+                     "(SELECT string_agg(v.sha, ',' ORDER BY v.instruction_id) FROM v)")}
     $$
 """
 
@@ -286,6 +302,17 @@ _GRANT = """        SELECT a.o_result, a.o_grant, a.o_actor INTO v_result, v_gra
             RETURN jsonb_build_object('result', v_result);  -- the caller rolls back: the grant stays unspent
         END IF;
 """
+
+# until this database is confirmed nothing is expired, voided or closed into a batch; the calculation in between goes on
+_LOCKED = "PERFORM public.ledger_payout_lock();"
+PREPARE_SQL = _once(_replace_fn(_EXPORT.PREPARE_SQL), _LOCKED, f"""{_LOCKED}
+        IF NOT {CONFIRMED} THEN
+            RETURN QUERY SELECT 0, 0; RETURN;
+        END IF;""")
+CLOSE_SQL = _once(CLOSE_SQL, _LOCKED, f"""{_LOCKED}
+        IF NOT {CONFIRMED} THEN
+            RETURN QUERY SELECT 'restore_unconfirmed'::text, NULL::bigint; RETURN;
+        END IF;""")
 
 # batches that include this creator and were exported up to p_until: a reserve set later does not change them
 EXPORTED_WITH_SQL = """
@@ -447,15 +474,10 @@ CONFIRMED_SQL = f"""
 RESTORE_GUARD_SQL = f"""
     CREATE FUNCTION {RESTORE_GUARD} RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
     BEGIN
-        IF TG_TABLE_NAME = 'ledger_payout_batch_events' THEN  -- rejecting and expiring pay nobody
-            IF NEW.event IN ('rejected', 'expired') THEN
-                RETURN NEW;
-            END IF;
-        END IF;
         IF {CONFIRMED} THEN
             RETURN NEW;
         END IF;
-        RAISE EXCEPTION 'payouts wait for the recorded owner: the reserves and adjustments of this database are not confirmed (%)',
+        RAISE EXCEPTION 'payouts wait for the recorded owner: the payout records of this database are not confirmed (%)',
             TG_TABLE_NAME USING ERRCODE = '{UNCONFIRMED}';
     END $$
 """
@@ -463,12 +485,14 @@ RESTORE_GUARD_SQL = f"""
 IDENTITY_SHA = "encode(sha256(convert_to(public.transcription_database(), 'UTF8')), 'hex')"
 CONFIRM_SQL = f"""
     CREATE FUNCTION public.ledger_payout_restore_confirm(p_database text, p_fingerprint text, p_reserve_steps bigint,
-        p_adjustments bigint, p_reason text, p_evidence_ref text, p_evidence_sha256 text)
+        p_adjustments bigint, p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text,
+        p_evidence_sha256 text)
     RETURNS jsonb LANGUAGE plpgsql {SEC} AS $$
     DECLARE v_database text; v_now record; v_result text; v_grant uuid; v_actor uuid; v_id bigint;
     BEGIN
         IF (p_database ~ '^[0-9a-f]{{64}}$' AND p_fingerprint ~ '^[0-9a-f]{{64}}$' AND p_reserve_steps >= 0
-            AND p_adjustments >= 0 AND {_text("p_reason", 10, 500)} AND {_text("p_evidence_ref", 1, 500)}
+            AND p_adjustments >= 0 AND p_exports >= 0 AND p_exported_voids >= 0
+            AND {_text("p_reason", 10, 500)} AND {_text("p_evidence_ref", 1, 500)}
             AND p_evidence_sha256 ~ '^[0-9a-f]{{64}}$') IS NOT TRUE THEN
             RETURN jsonb_build_object('result', 'bad_request');
         END IF;
@@ -483,20 +507,21 @@ CONFIRM_SQL = f"""
         SELECT * INTO v_now FROM {STATE};
         IF v_now.o_intact IS NOT TRUE THEN
             RETURN jsonb_build_object('result', 'records_incomplete');
-        ELSIF (v_now.o_fingerprint, v_now.o_reserve_steps, v_now.o_adjustments)
-              IS DISTINCT FROM (p_fingerprint, p_reserve_steps, p_adjustments) THEN
+        ELSIF (v_now.o_fingerprint, v_now.o_reserve_steps, v_now.o_adjustments, v_now.o_exports, v_now.o_exported_voids)
+              IS DISTINCT FROM (p_fingerprint, p_reserve_steps, p_adjustments, p_exports, p_exported_voids) THEN
             RETURN jsonb_build_object('result', 'records_changed');  -- something was recorded since the owner looked
         END IF;
 {_GRANT.format(f'''
             '{CONFIRM_ACTION}', 'payout-restore:' || p_database,
             jsonb_build_object('fingerprint_sha256', p_fingerprint, 'reserve_steps', p_reserve_steps,
-                'adjustments', p_adjustments, 'reason', p_reason, 'evidence_ref', p_evidence_ref,
+                'adjustments', p_adjustments, 'exports', p_exports, 'exported_voids', p_exported_voids,
+                'reason', p_reason, 'evidence_ref', p_evidence_ref,
                 'evidence_sha256', p_evidence_sha256),
             'ledger_payout_restore_confirmations.record\'''')}\
-        INSERT INTO {CONFIRMATIONS} (database_identity, fingerprint_sha256, reserve_steps, adjustments, reason, evidence_ref,
-                                     evidence_sha256, actor_user_id, grant_id)
-            VALUES (public.transcription_database(), p_fingerprint, p_reserve_steps, p_adjustments, p_reason, p_evidence_ref,
-                    p_evidence_sha256, v_actor, v_grant)
+        INSERT INTO {CONFIRMATIONS} (database_identity, fingerprint_sha256, reserve_steps, adjustments, exports, exported_voids,
+                                     reason, evidence_ref, evidence_sha256, actor_user_id, grant_id)
+            VALUES (public.transcription_database(), p_fingerprint, p_reserve_steps, p_adjustments, p_exports,
+                    p_exported_voids, p_reason, p_evidence_ref, p_evidence_sha256, v_actor, v_grant)
             RETURNING id INTO v_id;
         RETURN jsonb_build_object('result', 'recorded', 'id', v_id);
     END $$
@@ -559,7 +584,8 @@ ADJUSTMENTS_LIST_SQL = _admin_read("ledger_creator_adjustments_list", _PAGE, _PA
                 ORDER BY j.id DESC LIMIT p_limit OFFSET p_offset) p), '[]'::jsonb))""")
 RESTORE_STATE_SQL = _admin_read("ledger_payout_restore_state", "", "", f"""(SELECT jsonb_build_object(
             'confirmed', {CONFIRMED}, 'database', {IDENTITY_SHA}, 'intact', t.o_intact, 'fingerprint_sha256', t.o_fingerprint,
-            'reserve_steps', t.o_reserve_steps, 'adjustments', t.o_adjustments,
+            'reserve_steps', t.o_reserve_steps, 'adjustments', t.o_adjustments, 'exports', t.o_exports,
+            'exported_voids', t.o_exported_voids,
             'last_confirmed_at', (SELECT c.confirmed_at FROM {CONFIRMATIONS} c ORDER BY c.id DESC LIMIT 1))
             FROM {STATE} t)""")
 
@@ -652,8 +678,9 @@ def upgrade() -> None:
         op.execute(f"CREATE TRIGGER {table.removeprefix('public.')}_payout_fence AFTER INSERT OR UPDATE OR DELETE "
                    f"OR TRUNCATE ON {table} FOR EACH STATEMENT EXECUTE FUNCTION public.payout_source_fence()")
     op.execute(f"DROP FUNCTION {_PAYOUT.ADJUST}")  # the form that took an administrator's id
-    for sql in (STATE_SQL, ARRIVED_SQL, STEPS_SQL, FIGURES_SQL, PROBLEM_SQL, CLOSE_SQL, EXPORTED_WITH_SQL, RESERVE_SQL,
-                ADJUST_SQL, GUARD_SQL, CONFIRMED_SQL, RESTORE_GUARD_SQL, CONFIRM_SQL, RESERVES_LIST_SQL, ADJUSTMENTS_LIST_SQL,
+    for sql in (STATE_SQL, ARRIVED_SQL, STEPS_SQL, FIGURES_SQL, PROBLEM_SQL, CONFIRMED_SQL, PREPARE_SQL, CLOSE_SQL,
+                EXPORTED_WITH_SQL, RESERVE_SQL, ADJUST_SQL, GUARD_SQL, RESTORE_GUARD_SQL, CONFIRM_SQL, RESERVES_LIST_SQL,
+                ADJUSTMENTS_LIST_SQL,
                 RESTORE_STATE_SQL, OWN_SQL):  # a replaced function keeps its owner and grants
         op.execute(sql)
     op.execute(f"REVOKE ALL ON FUNCTION {', '.join((*OPEN, *READ_FNS, *CLOSED))} FROM {EVERYONE}")
@@ -690,7 +717,8 @@ def downgrade() -> None:
     _excluded_check(_EXPORT.EXCLUDED)
     for table in NEEDS_CONFIRMATION:
         op.execute(f"DROP TRIGGER {table.removeprefix('public.')}_unconfirmed ON {table}")
-    for sql in (_HELD.FIGURES_SQL, _HELD.PROBLEM_SQL, _replace_fn(_SHARES.CLOSE_SQL), _replace_fn(_PAYOUT.GUARD_SQL)):
+    for sql in (_HELD.FIGURES_SQL, _HELD.PROBLEM_SQL, _replace_fn(_SHARES.CLOSE_SQL),
+                _replace_fn(_EXPORT.PREPARE_SQL), _replace_fn(_PAYOUT.GUARD_SQL)):
         op.execute(sql)
     op.execute(f"DROP FUNCTION {', '.join((*OPEN, RESTORE_GUARD, CONFIRMED, STATE, EXPORTED_WITH, STEPS, ARRIVED))}")
     op.execute(f"DROP TABLE {', '.join(NEW_TABLES)}")

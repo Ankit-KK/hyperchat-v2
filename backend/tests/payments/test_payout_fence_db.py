@@ -20,10 +20,10 @@ from tests.payments.test_accounting_db import _paid
 from tests.payments.test_ledger_db import LEDGER, as_role
 from tests.payments.test_ledger_payout_db import _admin, _build, _now
 from tests.payments.test_ledger_stripe_db import _stripe_paid
-from tests.payments.test_payout_batches_db import (  # noqa: F401 (policy, api: the fixtures)
+from tests.payments.test_payout_batches_db import (  # noqa: F401 (confirmed, policy, api: the fixtures)
     _admin_session, _age_event, _approve, _batch, _close, _creator, _digest, _earn, _events, _export, _post_with,
     _prepare, _voided, _written,
-    gate_open, policy)
+    confirmed, gate_open, policy)
 from tests.payments.test_reversals_b_db import _monitor_ran
 from tests.stepup.test_mfa_api import ceremony
 from tests.stepup.test_sec_a_f_db import GRANT, api  # noqa: F401 (api: the fixture)

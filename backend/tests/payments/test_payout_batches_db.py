@@ -16,7 +16,7 @@ import pytest
 from app.core.logging import JsonFormatter
 from app.payments.payouts import walk
 from tests.integration import DOMAIN, fixture_db, make_streamer, make_user, requires_db, db
-from tests.payments.safeguard_standin import PAYOUT, safeguards_present
+from tests.payments.safeguard_standin import PAYOUT, restore_confirmed, safeguards_present
 from tests.payments.test_accounting_db import _paid
 from tests.payments.test_ledger_db import LEDGER, ROLES, _paid_in, _post, _refund, as_role
 from tests.payments.test_ledger_payout_db import _adjust, _admin, _build, _now, drop_alerts  # noqa: F401
@@ -43,6 +43,13 @@ def gate_open():
     """Every step reads W4's gate (0097): fresh monitor runs and no unresolved mismatch left by another suite."""
     _resolve_mismatches()
     _monitor_ran()
+
+
+@pytest.fixture(autouse=True)
+def confirmed():
+    """0125: a batch, its events and its voids need the owner's confirmation of this database."""
+    with restore_confirmed():
+        yield
 
 
 def _creator(account: str | None = "verified") -> tuple[str, str]:

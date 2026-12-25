@@ -113,6 +113,8 @@ class ConfirmationIn(_Body):
     fingerprint_sha256: _Sha256
     reserve_steps: _Count
     adjustments: _Count
+    exports: _Count
+    exported_voids: _Count  # voided lines of exported batches
     reason: _Sentence
     evidence_ref: _Reference
     evidence_sha256: _Sha256
@@ -225,7 +227,7 @@ async def confirm_restore(body: ConfirmationIn, request: Request, current: Curre
                           stepup: StepUp = Depends(step_up(CONFIRM_ACTION))):
     params = body.model_dump(mode="json", exclude={"database"})
     result = await _record(request, stepup, f"payout-restore:{body.database}", params, "ledger_payout_restore_confirm",
-                           (body.database, body.fingerprint_sha256, body.reserve_steps, body.adjustments, body.reason,
-                            body.evidence_ref, body.evidence_sha256))
+                           (body.database, body.fingerprint_sha256, body.reserve_steps, body.adjustments, body.exports,
+                            body.exported_voids, body.reason, body.evidence_ref, body.evidence_sha256))
     security_event("ledger_payout_restore_confirmed", level=20, user_id=current.user.id, client_ip=client_ip(request))
     return JSONResponse(result, status_code=201, headers=NO_STORE)

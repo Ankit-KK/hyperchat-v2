@@ -35,8 +35,9 @@ def restore_confirmed():
     with fixture_db() as conn, conn.transaction():
         conn.execute(f"ALTER TABLE {table} DISABLE TRIGGER ledger_payout_restore_confirmations_owner_guard")
         row, = conn.execute(
-            f"INSERT INTO {table} (database_identity, fingerprint_sha256, reserve_steps, adjustments, reason, evidence_ref, "
-            "evidence_sha256, actor_user_id, grant_id) SELECT public.transcription_database(), repeat('0', 64), 0, 0, %s, "
+            f"INSERT INTO {table} (database_identity, fingerprint_sha256, reserve_steps, adjustments, exports, exported_voids, "
+            "reason, evidence_ref, evidence_sha256, actor_user_id, grant_id) "
+            "SELECT public.transcription_database(), repeat('0', 64), 0, 0, 0, 0, %s, "
             "'test', repeat('0', 64), gen_random_uuid(), gen_random_uuid() RETURNING id", (MARK,)).fetchone()
         conn.execute(f"ALTER TABLE {table} ENABLE TRIGGER ledger_payout_restore_confirmations_owner_guard")
     try:

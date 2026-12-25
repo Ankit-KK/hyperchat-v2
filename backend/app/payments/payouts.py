@@ -15,6 +15,10 @@ Nothing at all is written while W4's payout gate (0084) is closed for every prov
 and ledger_payout_batch_close refuses the same way (LB-0090). A creator with a payout block in force at the close gets an
 excluded line, its instruction voided, so the amount stays owed for a later walk.
 
+Until the recorded owner has confirmed this database (0125; a restored one is another one), the walk only calculates:
+nothing is expired or voided, and the close answers restore_unconfirmed. After the confirmation run the same --as-of
+again, or a later one.
+
 Exit codes: 0 closed or empty, 1 a creator's evaluation raised (the rest still ran; no batch closed), 2 refused.
 """
 

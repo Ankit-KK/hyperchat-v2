@@ -14,11 +14,11 @@ from tests.agency.test_agency_payout_countries_db import _forget_countries  # no
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
 from tests.integration import db, fixture_db, requires_db
 from tests.payments.safeguard_standin import (
-    AGENCY, MARK, PAYOUT, installed, pinned, restore_confirmed, safeguards_present, standin_sql)
+    AGENCY, MARK, PAYOUT, installed, pinned, safeguards_present, standin_sql)
 from tests.payments.test_ledger_db import ROLES, _paid_in, as_role
 from tests.payments.test_ledger_payout_db import drop_alerts  # noqa: F401 (the fixture)
 from tests.payments.test_payout_batches_db import _admin_session, _approve, _batch, _creator, _digest, _events, \
-    _export, _post_with, api, forget_approvers, gate_open, record_approver  # noqa: F401 (api, gate_open: fixtures)
+    _export, _post_with, api, confirmed, forget_approvers, gate_open, record_approver  # noqa: F401 (the fixtures)
 from tests.payments.test_reversals_b_db import ISSUE, _ago, _issue, _now
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
@@ -129,8 +129,7 @@ def test_no_file_leaves_with_an_approver_recorded_before_the_lock(api, approver)
     a, ha, auth, owner = _admin_session(api, "payg-a")
     with safeguards_present(PAYOUT):
         approver(owner)
-    with restore_confirmed():
-        assert _approve(a, ha, auth, batch, _digest(batch)).status_code == 200  # an approval lets nothing out
+    assert _approve(a, ha, auth, batch, _digest(batch)).status_code == 200  # an approval lets nothing out
     r = _post_with(a, ha, auth, "payout.manifest.export", batch, {}, "manifest", None)
     assert _closed(r), r.text
     assert _unspent("payout.manifest.export", batch) and _events(batch) == 1

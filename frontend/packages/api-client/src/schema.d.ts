@@ -5102,6 +5102,10 @@ export interface components {
             evidence_ref: string;
             /** Evidence Sha256 */
             evidence_sha256: string;
+            /** Exported Voids */
+            exported_voids: number;
+            /** Exports */
+            exports: number;
             /** Fingerprint Sha256 */
             fingerprint_sha256: string;
             /** Reason */

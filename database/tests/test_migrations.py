@@ -1064,7 +1064,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_creator_reserve_steps(uuid)",
                 "ledger_creator_reserve_record(uuid,text,text,bigint,bigint,integer,text,text,text,date,text,text)",
                 "ledger_shadow_adjustment_record(uuid,text,bigint,text,text,text,bigint)",
-                "ledger_payout_restore_confirm(text,text,bigint,bigint,text,text,text)",
+                "ledger_payout_restore_confirm(text,text,bigint,bigint,bigint,bigint,text,text,text)",
                 "ledger_creator_reserves_list(uuid,uuid,integer,integer)",
                 "ledger_creator_adjustments_list(uuid,uuid,integer,integer)", "ledger_payout_restore_state(uuid)",
                 "ledger_creator_reserve_own(uuid)")
@@ -9465,6 +9465,7 @@ def _reserves_0125() -> tuple:
             "SELECT oid::regprocedure::text, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, "
             "provolatile, pg_get_function_result(oid) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN "
             "('ledger_payout_figures', 'ledger_payout_batch_problem', 'ledger_payout_batch_close', 'ledger_adjustments_guard', "
+            "'ledger_payout_walk_prepare', "
             "'ledger_shadow_adjustment_record', 'admin_closed_history')")}
         columns = [r[0] for r in conn.execute("SELECT attname FROM pg_attribute WHERE attrelid = "
                                               "'public.ledger_adjustments'::regclass AND attnum > 0 AND NOT attisdropped "
@@ -9500,9 +9501,9 @@ ROWS_0125 = {
                                      "review_on, evidence_ref, evidence_sha256, actor_user_id, grant_id) SELECT 1, s.id, 'rate', "
                                      "'imposed', 100, 'migtest 0125 reason', 'migtest 0125 text', 'migtest 0125 condition', "
                                      "'2099-01-01', 'x', repeat('a', 64), gen_random_uuid(), gen_random_uuid()",
-    "ledger_payout_restore_confirmations": "(database_identity, fingerprint_sha256, reserve_steps, adjustments, reason, "
-                                           "evidence_ref, evidence_sha256, actor_user_id, grant_id) SELECT 'x', "
-                                           "repeat('a', 64), 0, 0, 'migtest 0125 reason', 'x', repeat('a', 64), "
+    "ledger_payout_restore_confirmations": "(database_identity, fingerprint_sha256, reserve_steps, adjustments, exports, "
+                                           "exported_voids, reason, evidence_ref, evidence_sha256, actor_user_id, grant_id) "
+                                           "SELECT 'x', repeat('a', 64), 0, 0, 0, 0, 'migtest 0125 reason', 'x', repeat('a', 64), "
                                            "gen_random_uuid(), gen_random_uuid()",
     "ledger_adjustments": "(entry_no, streamer_id, kind, amount_inr_paise, reason, evidence_ref, evidence_sha256, actor_user_id, "
                           "actor_email, grant_id) SELECT 1, s.id, 'adjustment', 1, 'migtest 0125 reason', 'x', repeat('a', 64), "
@@ -9543,7 +9544,7 @@ def test_0125_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its
             row, = conn.execute(old).fetchone()
         command.upgrade(cfg, "0125")
         after = _reserves_0125()
-        assert after[3] == 7 and after[5] > 0 and after[6:] == (False, (True, True, 12, 3, True))
+        assert after[3] == 9 and after[5] > 0 and after[6:] == (False, (True, True, 12, 3, True))
         assert set(after[1]) - set(before[1]) == {"currency", "follows_id", "grant_id", "entry_no", "previous_sha256"}
         assert before[2].items() <= after[2].items() and "reserve_changed" in after[4] and "reserve_changed" not in before[4]
         with _owner() as conn:

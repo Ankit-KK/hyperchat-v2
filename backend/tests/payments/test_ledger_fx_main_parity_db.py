@@ -23,7 +23,7 @@ from tests.payments.test_ledger_db import _paid_in, _refund
 from tests.payments.test_ledger_fx_settlement_db import _clean_fx, _limit, _rzp_usd  # noqa: F401
 from tests.payments.test_ledger_settlement_db import _clean, _line, _ref, _synced, importer  # noqa: F401
 from tests.payments.test_ledger_stripe_db import _stripe_paid
-from tests.payments.test_payout_batches_db import _creator, gate_open  # noqa: F401 (gate_open: autouse)
+from tests.payments.test_payout_batches_db import _creator, confirmed, gate_open  # noqa: F401 (both fixtures: autouse)
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
