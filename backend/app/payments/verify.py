@@ -3029,7 +3029,7 @@ HEAD_DELTAS = {
                    "of the safeguards agency payments still need leaves out payee_verification_bound only while that text and "
                    "0117's trigger are installed and every verification that counts was approved for its row; the other four "
                    "entries stay. No other PAY-15 payment object, role or grant changes",
-                   pins={"agency_payment_safeguards_missing": "2f5996e489605866c21e1af46cb44873"}),
+                   pins={"agency_payment_safeguards_missing": "602752dca34b5e126c6aed1488218036"}),
     "9025": _delta(
         "audit records only as the API's own transaction made them: narrower writes for "
         "hyperchat_app, hyperchat_auth and hyperchat_worker on application_events, creator_status_events, "
@@ -3053,7 +3053,7 @@ HEAD_DELTAS = {
         "summary and settlement preview. A trigger asks the same of an invitation (user_invites is not in TRIGGER_RELS). "
         "agency_payment_safeguards_missing expects the new text of agency_verification_record, one of the 24. "
         "No table, table grant, role, rate row, ledger entry or rule changes.",
-        pins={"agency_payment_safeguards_missing": "11a57361a1d9126984e39a74a477bfae",
+        pins={"agency_payment_safeguards_missing": "8b71340b0b1b9d028e6695aa4bb5bb18",
               "ledger_creator_rate_set": "9967ba7b80cfb48426d1884ea9ee2a49",  # re-pinned; md5(prosrc) of the rendered bodies
               "ledger_admin_creator_rates": "418742c24baf988c54c3525c8fe7eea3"},
     ),

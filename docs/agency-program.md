@@ -550,6 +550,12 @@ administrator is refused and nothing stays written. The function refuses to run 
 (READ COMMITTED), where what it reads after its locks is current. A `revoke` is approved in the same way for `{action, reason, evidence_sha256, verification_id}`:
 the last one is the verification it ends, so an approval never carries over to one recorded since. Field values, the reason and
 the evidence take no control characters; evidence keys are `[a-z0-9_]` and its numbers whole.
+**No long numbers.** A legal name, organisation type, address, beneficiary reference, reason or evidence with 9 digits in a
+row, or three groups of 3 to 6 digits with one space or hyphen between them, is a `bad_request` (a SHA-256 is no number). The
+API answers so before it asks for a passkey, the database again. It is a check for typing mistakes.
+`tax_id` and `registration_id` may be long: the page only asks to check them.
+A `verify` of an agency that was verified before, revoked since or not, writes the operator alert `agency_payee_changed`
+(docs/alerting.md) in the same transaction: ids and the names of the changed fields, never a value.
 `verify` needs an agency that is active or
 `restricted` (0080: closed not for cause, so it may still invoice what it earned, OD-P5; suspended and closed for cause
 are refused) whose country is enabled (0103), every field the country row requires (`required_fields`: `{field: true}` or `{field: [allowed]}`) and

@@ -4,7 +4,7 @@ deployment needs its own go.
 Revision ID: 9024 (placeholder; 0133 is allocated and is taken at the merge, after 0132)
 Revises: 0123 (temporary)
 
-* agency_verification_record: 0104's text with three changes (same signature, result columns, owner and ACL).
+* agency_verification_record: 0104's text with five changes (same signature, result columns, owner and ACL).
   1. 'verify' is approved for exactly the row it stores. The parameters are read back from the stored row: the action,
      the agency's country, the ten payee fields and the reason as stored (NULL where absent), and evidence_sha256, the
      SHA-256 of the evidence's canonical JSON (stepup_params_hash). Any other value, agency or administrator is refused.
@@ -15,6 +15,10 @@ Revises: 0123 (temporary)
      written, even if the caller commits. Earlier refusals keep their order and need no grant.
   3. It runs only at READ COMMITTED, as 0022, 0097 and 0101 do, so that what it reads after its locks is current. The
      API sets no level and so runs at the default.
+  4. A long number (LONG_NUMBER) in a name, the address, the beneficiary reference, the reason or the evidence is a
+     'bad_request', so that a full account number typed by mistake is not stored. The API asks the same before a passkey.
+  5. A verification of an agency that was verified before, revoked since or not, writes one operator alert in the same
+     transaction: both verifications' ids and the names of the fields that differ, never a value.
   0117's guard on verified_by refuses a recorded administrator who is not the one who gave the passkey, and
   stepup_authorize takes a grant only once, only in the transaction that consumed it.
 
@@ -49,6 +53,13 @@ def _once(sql: str, old: str, new: str) -> str:
     return sql.replace(old, new)
 
 
+# 9 digits in a row, or three groups of 3 to 6 with one space or hyphen between them; app.routers.agency_portal has the
+# same two. A SHA-256 (of a document) is no number.
+LONG_NUMBER = "[0-9]{9}|[0-9]{3,6}([ -][0-9]{3,6}){2}"
+SHA256 = "[0-9A-Fa-f]{64}"
+FREE_TEXT = ("legal_name", "organization_type", "registered_address", "beneficiary_ref")
+ALERT_KIND = "agency_payee_changed"  # app.alerts.DB_ONLY_KINDS
+
 NO_GRANT = "HC403"  # this function's own signal: undo the insert, then answer step_up_required
 _REVOKE = f"""            PERFORM public.stepup_authorize('{_M.VERIFY_ACTION}', 'agency:' || g.id,
                 jsonb_build_object('action', p_action), 'agency_payee_verifications.record');
@@ -59,7 +70,13 @@ _PARAMS = ",\n                   ".join(f"'{f}', r.{f}" for f in ("country_code"
 
 OLD_RECORD_SQL = _once(_M.RECORD_SQL, "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
 RECORD_SQL = _once(OLD_RECORD_SQL, "new_id uuid;",
-                   "r public.agency_payee_verifications%ROWTYPE; current_id uuid;")
+                   "r public.agency_payee_verifications%ROWTYPE; current_id uuid;\n"
+                   "            earlier public.agency_payee_verifications%ROWTYPE;")
+RECORD_SQL = _once(RECORD_SQL, "           OR EXISTS (SELECT 1 FROM jsonb_each(f) e\n", f"""           OR regexp_replace(
+                  concat_ws(E'\\n', {', '.join(f"f ->> '{k}'" for k in FREE_TEXT)}, reason, p_evidence::text),
+                  '{SHA256}', '', 'g') ~ '{LONG_NUMBER}'
+           OR EXISTS (SELECT 1 FROM jsonb_each(f) e
+""")
 RECORD_SQL = _once(RECORD_SQL, """    BEGIN
         IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_actor""", """    BEGIN
         -- what is read after the locks must be what was committed before they were granted
@@ -97,7 +114,19 @@ RECORD_SQL = _once(RECORD_SQL, """            RETURNING id INTO new_id;
         WHEN check_violation""")
 RECORD_SQL = _once(RECORD_SQL, f"""        PERFORM public.stepup_authorize('{_M.VERIFY_ACTION}', 'agency:' || g.id,
             jsonb_build_object('action', p_action), 'agency_payee_verifications.record');
-        RETURN QUERY SELECT 'verified'::text, new_id;""", "        RETURN QUERY SELECT 'verified'::text, r.id;")
+        RETURN QUERY SELECT 'verified'::text, new_id;""", f"""        -- the last details that were verified, also when they were revoked since
+        SELECT x.* INTO earlier FROM public.agency_payee_verifications x
+        WHERE x.agency_id = g.id AND x.action = 'verified' AND x.id <> r.id
+        ORDER BY x.verified_at DESC, x.id DESC LIMIT 1;
+        IF FOUND THEN
+            INSERT INTO public.system_alerts (source, severity, message, context)
+            VALUES ('admin', 'error', '{ALERT_KIND}', jsonb_build_object('kind', '{ALERT_KIND}', 'agency_id', g.id,
+                'verification_id', r.id, 'previous_verification_id', earlier.id, 'changed', COALESCE((
+                    SELECT string_agg(n.key, ',' ORDER BY n.key COLLATE "C") FROM jsonb_each(to_jsonb(r)) n
+                    WHERE n.key IN ({_M._Q(("country_code", *_M.FIELDS))})
+                      AND n.value IS DISTINCT FROM to_jsonb(earlier) -> n.key), 'none')));
+        END IF;
+        RETURN QUERY SELECT 'verified'::text, r.id;""")
 
 
 LIST = "public.agency_payment_safeguards_missing()"
