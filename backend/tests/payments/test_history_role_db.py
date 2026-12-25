@@ -64,7 +64,7 @@ def problems(conn, head: str | None = None) -> list[str]:
             "schema_create": q(verify.CAT_SCHEMA_CREATE), "function_acl": q(verify.CAT_FUNCTION_ACL, names),
             "schema_acl": q(verify.CAT_SCHEMA_ACL), "table_acl": q(verify.CAT_TABLE_ACL, rels),
             "column_acl": q(verify.CAT_COLUMN_ACL, rels),
-            "triggers": q(verify.CAT_TRIGGERS, {"rels": list(union.trigger_relations)}),
+            "triggers": q(verify.CAT_TRIGGERS, {"rels": [*union.trigger_relations, *verify.PINNED_TRIGGER_ONLY]}),
             "rules": q(verify.CAT_RULES, read), "functions": q(verify.CAT_FUNCTIONS, names),
             "holdings": q(verify.CAT_HOLDINGS, {"roles": sorted(union.holdings)})}
     return sorted(p for _, _, p, _ in verify.i10_problems(cat, 170000, head=head)[0])

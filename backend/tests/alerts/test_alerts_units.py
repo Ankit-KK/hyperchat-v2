@@ -1,5 +1,7 @@
-"""Alert message format, the channel setting and the worker's delivery wiring (no database)."""
+"""Alert message format, the channel setting, the worker's delivery wiring and what the payment-hold scan remembers (no
+database)."""
 
+import asyncio
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -7,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from app.alerts import discord_message
+from app.alerts import AlertNotifier, discord_message
 from app.core.config import Settings
 from app.alert_delivery import build_delivery
 from app.worker import build_notifier
@@ -57,3 +59,60 @@ def test_delivery_needs_a_channel_a_token_and_the_allow_list(cfg, enabled):
     assert (delivery is not None and delivery.enabled and not delivery.scan) is enabled
     worker = build_notifier(cfg, connection_factory=None)  # migration 0054: the worker never delivers
     assert worker.scan and not worker.enabled
+
+
+class HoldAlerts:
+    """Alerts for the scan: the holds now, and a recorder with an hourly limit that can fail on one creator."""
+
+    def __init__(self, holds: dict[str, str], alerted: dict[str, str] | None = None, limit: int = 60, broken=None):
+        self.on_hold, self.alerted, self.limit, self.broken, self.written = holds, alerted or {}, limit, broken, []
+
+    async def holds(self):
+        return [{"streamer_id": s, "status": code, "alerted": self.alerted.get(s)} for s, code in self.on_hold.items()]
+
+    async def record(self, *, kind, source, code, streamer_id):
+        if streamer_id == self.broken:
+            raise ConnectionError("the database is gone")
+        if len(self.written) >= self.limit:
+            return None
+        self.written.append((streamer_id, code))
+        return "alert-id"
+
+
+def hold_scan(alerts):
+    notifier = AlertNotifier(alerts, discord=None, channel_id=None, app_env="development")
+    return lambda: asyncio.run(notifier.scan_holds())
+
+
+def test_a_hold_over_the_hourly_limit_is_alerted_once_the_limit_allows_it():
+    alerts = HoldAlerts({f"c{n}": "invalid_key" for n in range(61)})
+    scan = hold_scan(alerts)
+    assert scan() == 60 and scan() == 0
+    alerts.limit = 120
+    assert scan() == 1 and alerts.written[60:] == [("c60", "invalid_key")]
+    assert scan() == 0
+
+
+def test_a_failed_write_repeats_no_alert_already_written():
+    alerts = HoldAlerts(dict.fromkeys("abcd", "missing_key"), alerted={"d": "missing_key"}, broken="c")
+    scan = hold_scan(alerts)
+    for _ in range(2):
+        with pytest.raises(ConnectionError):
+            scan()
+    alerts.broken = None
+    assert scan() == 1  # d has its alert from before the restart
+    assert [s for s, _ in alerts.written] == ["a", "b", "c"]
+
+
+def test_a_changed_reason_over_the_limit_waits_and_a_hold_that_returns_is_alerted_again():
+    alerts = HoldAlerts({"a": "invalid_key"}, limit=1)
+    scan = hold_scan(alerts)
+    assert scan() == 1
+    alerts.on_hold["a"] = "missing_key"
+    assert scan() == 0
+    alerts.limit = 9
+    assert scan() == 1 and alerts.written[-1] == ("a", "missing_key")
+    alerts.on_hold.clear()
+    assert scan() == 0
+    alerts.on_hold["a"] = "missing_key"
+    assert scan() == 1 and len(alerts.written) == 3

@@ -18,6 +18,7 @@ from tests.agency.test_agency_payout_countries_db import _forget_countries, coun
 from tests.agency.test_agency_portal_db import portal  # noqa: F401
 from tests.agency.test_agency_verification_db import EVIDENCE, FIELDS, D, fingerprint, identity, onboarded  # noqa: F401
 from tests.integration import DOMAIN, db, fixture_db, make_streamer, make_user, requires_db, update_streamer
+from tests.payments.safeguard_standin import AGENCY as AGENCY_SAFEGUARDS, safeguards_present
 from tests.stepup.test_mfa_api import ceremony, enroll
 from tests.stepup.test_sec_a_f_db import GRANT, A, api, browser, rejected_application, review_status  # noqa: F401
 from tests.stepup.test_stepup_db import CONSUME, guards_off, verifier  # noqa: F401
@@ -55,7 +56,10 @@ COLUMNS = {
     "ledger_payout_batch_events.actor_user_id": FROM_GRANT, "ledger_payout_manifests.actor_user_id": FROM_GRANT,
     "ledger_payout_exports.actor_user_id": FROM_GRANT, "ledger_payout_export_deliveries.actor_user_id": FROM_GRANT,
     "ledger_settlement_batches.imported_by": FROM_GRANT, "ledger_settlement_sync_requests.requested_by": FROM_GRANT,
-    "agency_commission_releases.actor_user_id": FROM_GRANT,
+    "agency_commission_releases.actor_user_id": FROM_GRANT, "ledger_settlement_receipts.actor_user_id": FROM_GRANT,
+    "ledger_settlement_transfers.actor_user_id": FROM_GRANT,
+    "ledger_settlement_retention_classes.actor_user_id": "nothing writes it: no function, and its insert guard knows no "
+                                                         "passkey action for it (0124, gate P-14)",
     "admin_account_events.actor_user_id": "its writer takes the claimed grant's administrator, or without a grant the "
                                           "live session's (then marked 'session', not 'passkey')",
     "ledger_creator_rates.actor_user_id": COMPARED, "agency_classification_events.actor_user_id": COMPARED,
@@ -95,7 +99,8 @@ FUNCTIONS = {
     "kyc_revoke_grace": "kyc_enforcement_log", "onboarding_issue_invite": "application_events",
     "ledger_payout_batch_approve": GRANT_USER, "ledger_payout_batch_reject": GRANT_USER,
     "ledger_payout_manifest_build": GRANT_USER, "ledger_payout_export_batch": GRANT_USER,
-    "ledger_settlement_import": GRANT_USER, "ledger_settlement_sync_request": GRANT_USER,
+    "ledger_settlement_owner_grant": GRANT_USER,  # for the file import, receipt and transfer (0124)
+    "ledger_settlement_sync_request": GRANT_USER,
     "kyc_identity_match_resolve": GRANT_USER, "agency_classify": GRANT_USER, "creator_classify": GRANT_USER,
     "agency_commission_release": GRANT_USER,
 }
@@ -103,6 +108,7 @@ UNGUARDED_FUNCTIONS = {
     "agency_owner_invite_withdraw": "records no name: withdraws only the administrator's own invitation",
     "admin_session_present": "reads only",
     "ledger_admin_entries": "reads only", "ledger_admin_fx": "reads only", "ledger_admin_summary": "reads only",
+    "ledger_settlement_transfer_preview": "reads only",
     "ledger_settlement_preview": "reads only", "ledger_admin_creator_rates": "reads only",
     "ledger_creator_rate_set": COLUMNS["ledger_creator_rates.actor_user_id"],
     "ledger_shadow_adjustment_record": COLUMNS["ledger_adjustments.actor_user_id"],
@@ -191,6 +197,14 @@ def test_no_runtime_role_writes_a_record_or_calls_the_guard_and_the_history_is_a
 
 # ── every function, called directly with its own valid grant ─────────────────────
 
+@pytest.fixture
+def agency_safeguards():
+    """One of the recorded actions is an agency payment, which 0123 keeps closed."""
+    with safeguards_present(AGENCY_SAFEGUARDS):
+        yield
+
+
+@pytest.mark.usefixtures("agency_safeguards")
 def test_a_grant_of_one_administrator_never_records_another(portal, store, identity, mode):  # noqa: F811
     """For each function: A's grant for exactly this operation, B (also an active administrator) as the recorded name.
     Refused, nothing written, A's grant unspent; the same call with A's name then succeeds and is recorded as proven."""

@@ -1521,7 +1521,11 @@ export interface paths {
         /** Settlement Receipts */
         get: operations["settlement_receipts_api_v1_admin_ledger_settlements_receipts_get"];
         put?: never;
-        post?: never;
+        /**
+         * Record Receipt
+         * @description Record, correct or withdraw a bank receipt. Nothing stored before changes: a correction is a new receipt.
+         */
+        post: operations["record_receipt_api_v1_admin_ledger_settlements_receipts_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1560,6 +1564,27 @@ export interface paths {
         put?: never;
         /** Request Sync */
         post: operations["request_sync_api_v1_admin_ledger_settlements_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/settlements/transfers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Settlement Transfers */
+        get: operations["settlement_transfers_api_v1_admin_ledger_settlements_transfers_get"];
+        put?: never;
+        /**
+         * Record Transfer
+         * @description Record or correct an international transfer. Closed until gate P-14: the database refuses every one.
+         */
+        post: operations["record_transfer_api_v1_admin_ledger_settlements_transfers_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4475,12 +4500,20 @@ export interface components {
             donation_id: string;
             /** Donor Name */
             donor_name: string;
+            /** Has Hypersound */
+            has_hypersound: boolean;
+            /** Has Media */
+            has_media: boolean;
+            /** Has Tts */
+            has_tts: boolean;
+            /** Has Voice */
+            has_voice: boolean;
             /** Hypersound Url */
-            hypersound_url: string | null;
+            hypersound_url: "stored" | null;
             /** Media Type */
             media_type: string | null;
             /** Media Url */
-            media_url: string | null;
+            media_url: "stored" | null;
             /** Message */
             message: string | null;
             /** Message Visible */
@@ -4496,9 +4529,9 @@ export interface components {
             /** Streamer Slug */
             streamer_slug: string;
             /** Tts Audio Url */
-            tts_audio_url: string | null;
+            tts_audio_url: "stored" | null;
             /** Voice Message Url */
-            voice_message_url: string | null;
+            voice_message_url: "stored" | null;
         };
         /** AdminDonationPage */
         AdminDonationPage: {
@@ -5154,12 +5187,20 @@ export interface components {
             donation_id: string;
             /** Donor Name */
             donor_name: string;
+            /** Has Hypersound */
+            has_hypersound: boolean;
+            /** Has Media */
+            has_media: boolean;
+            /** Has Tts */
+            has_tts: boolean;
+            /** Has Voice */
+            has_voice: boolean;
             /** Hypersound Url */
-            hypersound_url: string | null;
+            hypersound_url: "stored" | null;
             /** Media Type */
             media_type: string | null;
             /** Media Url */
-            media_url: string | null;
+            media_url: "stored" | null;
             /** Message */
             message: string | null;
             /** Message Visible */
@@ -5173,9 +5214,9 @@ export interface components {
             /** Reversed Inr */
             reversed_inr: number;
             /** Tts Audio Url */
-            tts_audio_url: string | null;
+            tts_audio_url: "stored" | null;
             /** Voice Message Url */
-            voice_message_url: string | null;
+            voice_message_url: "stored" | null;
         };
         /** DonationMedia */
         DonationMedia: {
@@ -5720,14 +5761,22 @@ export interface components {
             donation_id: string;
             /** Donor Name */
             donor_name: string;
+            /** Has Hypersound */
+            has_hypersound: boolean;
+            /** Has Media */
+            has_media: boolean;
+            /** Has Tts */
+            has_tts: boolean;
+            /** Has Voice */
+            has_voice: boolean;
             /** Hypersound Url */
-            hypersound_url: string | null;
+            hypersound_url: "stored" | null;
             /** Is Donor Banned */
             is_donor_banned: boolean;
             /** Media Type */
             media_type: string | null;
             /** Media Url */
-            media_url: string | null;
+            media_url: "stored" | null;
             /** Message */
             message: string | null;
             /** Message Visible */
@@ -5741,9 +5790,9 @@ export interface components {
             /** Reversed Inr */
             reversed_inr: number;
             /** Tts Audio Url */
-            tts_audio_url: string | null;
+            tts_audio_url: "stored" | null;
             /** Voice Message Url */
-            voice_message_url: string | null;
+            voice_message_url: "stored" | null;
         };
         /** QueuePage */
         QueuePage: {
@@ -5755,6 +5804,55 @@ export interface components {
             next_cursor: string | null;
             /** Pending Count */
             pending_count: number;
+        };
+        /** ReceiptDocument */
+        ReceiptDocument: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "bank_receipt" | "fira" | "partner_statement" | "other";
+            /** Name */
+            name: string;
+            /** Sha256 */
+            sha256: string;
+        };
+        /**
+         * ReceiptIn
+         * @description One bank receipt. A missing value stays missing: null, never zero or a guess.
+         */
+        ReceiptIn: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Bank Last4 */
+            bank_last4?: string | null;
+            /** Currency */
+            currency: string;
+            /** Documents */
+            documents?: components["schemas"]["ReceiptDocument"][];
+            /** Note */
+            note?: string | null;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "razorpay" | "stripe";
+            /**
+             * Received On
+             * Format: date
+             */
+            received_on: string;
+            /** Reference */
+            reference?: string | null;
+            /** Settlement Ref */
+            settlement_ref?: string | null;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "bank_credit" | "partner_received" | "hyperchat_control";
+            /** Supersedes */
+            supersedes?: number | null;
         };
         /** RefundConfirmation */
         RefundConfirmation: {
@@ -6108,6 +6206,66 @@ export interface components {
             minimum_minor: number;
             /** Reason */
             reason: string;
+        };
+        /** TransferDeduction */
+        TransferDeduction: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Currency */
+            currency: string;
+            /** Document Sha256 */
+            document_sha256: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * TransferIn
+         * @description One international transfer. Every value is required; an unknown one is null, never zero or a guess.
+         */
+        TransferIn: {
+            /** Deductions */
+            deductions: components["schemas"]["TransferDeduction"][];
+            /** Documents */
+            documents: components["schemas"]["ReceiptDocument"][];
+            /** Note */
+            note: string | null;
+            /** Payouts */
+            payouts: components["schemas"]["TransferPayout"][];
+            /** Rate */
+            rate: string | null;
+            /** Received Inr Paise */
+            received_inr_paise: number | null;
+            /** Received On */
+            received_on: string | null;
+            /** Reference */
+            reference: string | null;
+            /** Retentions */
+            retentions: components["schemas"]["TransferRetention"][];
+            /** Sent Minor */
+            sent_minor: number;
+            /** Sent On */
+            sent_on: string | null;
+            /** Source Currency */
+            source_currency: string;
+            /** Supersedes */
+            supersedes: number | null;
+        };
+        /** TransferPayout */
+        TransferPayout: {
+            /** Covered Minor */
+            covered_minor: number;
+            /** Payout Ref */
+            payout_ref: string;
+        };
+        /**
+         * TransferRetention
+         * @description Money the partner kept: unclassified, never a cost by default.
+         */
+        TransferRetention: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Currency */
+            currency: string;
         };
         /** UnbanResult */
         UnbanResult: {
@@ -8823,7 +8981,7 @@ export interface operations {
         parameters: {
             query?: {
                 streamer_id?: string | null;
-                kind?: ("gross_recognized" | "platform_allocation" | "creator_entitlement" | "tds_withheld" | "agency_commission_accrued" | "component_reversal" | "fx_settlement_adjustment" | "fx_final_share" | "fx_refund_difference") | null;
+                kind?: ("gross_recognized" | "platform_allocation" | "creator_entitlement" | "tds_withheld" | "agency_commission_accrued" | "component_reversal" | "fx_settlement_adjustment" | "fx_final_share" | "fx_refund_difference" | "held_move") | null;
                 date_from?: string | null;
                 date_to?: string | null;
                 limit?: number;
@@ -8966,6 +9124,39 @@ export interface operations {
             };
         };
     };
+    record_receipt_api_v1_admin_ledger_settlements_receipts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReceiptIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     settlement_reconciliations_api_v1_admin_ledger_settlements_reconciliations_get: {
         parameters: {
             query?: {
@@ -9044,6 +9235,61 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    settlement_transfers_api_v1_admin_ledger_settlements_transfers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    record_transfer_api_v1_admin_ledger_settlements_transfers_post: {
+        parameters: {
+            query?: {
+                dry_run?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

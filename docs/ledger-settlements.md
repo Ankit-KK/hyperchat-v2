@@ -19,12 +19,14 @@ r2). Provider-reported facts and the bank receipt are **separate records, never 
 | `ledger_settlement_lines` | transaction | **immutable money facts only**: kind, payment id, currency, gross, fee, tax, net (= gross - fee - tax), FX facts. A line that disagrees with the stored one is a conflict and refuses the whole batch. |
 | `ledger_settlement_line_states` | observed line facts | settled, on hold, provider status, available on, settled at; appended, newest governs |
 | `ledger_settlement_matches` | match of a line to the ledger | append-only; the newest row per line governs |
-| `ledger_settlement_receipts` | **bank receipt** | provider, stage, the settlement it claims to cover, bank reference, amount, value date, last four of the account, how it arrived (owner entry now, statement import later). A correction supersedes a row; amount 0 withdraws one. |
+| `ledger_settlement_receipts` | **bank receipt** | provider, stage, the settlement it claims to cover, bank reference, amount, value date, last four of the account, how it arrived (the owner's passkey; `owner_entry` before 0124), who and which grant. A correction supersedes a row; amount 0 withdraws one. |
+| `ledger_settlement_documents` | document of a receipt or a transfer | kind, SHA-256 and file name, never the content (0124) |
+| `ledger_settlement_transfers` and its parts | international transfer | closed, see below (0124) |
 | `ledger_settlement_reconciliations` | settlement and stage, or receipt | provider-reported net against the receipts of a stage (newest governs) |
 | `ledger_settlement_policy` | the one owner-set row | `receipt_grace_days` (default 3) |
 
 All are owner-owned; all but the policy row are append-only for every role, the owner too (0067's
-`ledger_entries_append_only`). The only runtime access is `hyperchat_readonly` SELECT and, through five definers,
+`ledger_entries_append_only`). The only runtime access is `hyperchat_readonly` SELECT and, through five definers (nine since 0124),
 `hyperchat_app`. No new database role in this PR. The REVOKEs and the migration's self-check cover every LOGIN runtime
 role (0088's list, `hyperchat_ledger_poster` included) and PUBLIC. All fourteen functions run with
 `search_path = pg_catalog, pg_temp` and name every object by its schema.
@@ -77,22 +79,66 @@ Until it is posted, a Stripe donation stays in `ledger_fx_unsettled`. The payout
 its shares are final (0122, `docs/payments-api.md`).
 
 ## The bank receipt and the reconciliation
-A receipt is entered **by the owner, with psql**, from the bank statement. There is **no app route and no step-up action** for
-it: `ledger_settlement_receipt_record` is a database-owner function with no `hyperchat_app` EXECUTE (the convention of 0080's
-for-cause decisions); an app route can come later, only once an owner identity exists and the owner approves it. Admins read
-the receipts and reconciliations (`GET .../receipts`, `GET .../reconciliations`, `GET .../batches`).
+A receipt is recorded **by the recorded owner account only, with its passkey** (0124, Q-11):
+`POST .../receipts`. Any administrator reads the receipts and reconciliations (`GET .../receipts`, `GET
+.../reconciliations`, `GET .../batches`).
 
-```
-sudo -u postgres psql -X -d <database> -c "SELECT public.ledger_settlement_receipt_record(
-    'razorpay', 'bank_credit', 'setl_XXXX', '<bank reference>', 'INR', <amount in minor units>, DATE '2026-12-09',
-    '<last four of the account>', '<note>', NULL)"
-```
-Arguments: provider, stage, settlement reference, bank reference (unique per provider and stage), currency, amount (minor units),
-value date, last four, note, and the id of the receipt it corrects (NULL for a new one; an amount of 0 withdraws the corrected
-one, but proves nothing: until a verified receipt replaces the entry, no settlement that ever had this receipt settles a
-foreign donation or ends an evidence hold, 0122). The answer is `recorded`, `duplicate_reference`, `already_superseded`, `not_found` or `bad_request`. The row records the
-database login that entered it (`entered_by`). A correction may name another settlement than the receipt it replaces: both are
-reconciled again (0122), every settlement the corrected receipts ever named is evaluated again, and a donation whose evidence hold it causes is alerted in the same step.
+- **Who:** the account named by the newest row of `ledger_payout_approval_policy` (0090), which must be an active
+  administrator. Without such a row the answer is `owner_unset`: that is how V2 ships. Another administrator's passkey is
+  refused (`not_owner`) and stays unspent. The same holds for a file import. The database accepts a new row only once every
+  payout safeguard is installed (0123, `docs/payout-execution-gate.md`); a row recorded before 0123 still counts. Without
+  any row no file or receipt is recorded. The file preview and the API sync do not need the row.
+- **The session:** the passkey's own session must be live, by the clock, when the record is written; another session of the
+  owner is no substitute (`not_authorized`, 403). It stays locked until the transaction ends, so a sign-out either comes
+  first and stops the record, or waits for it. REPEATABLE READ and SERIALIZABLE are refused.
+- **What the passkey names:** every value that is stored, and one SHA-256 over the documents (their kinds, hashes and
+  names, in any order). Step-up `ledger.settlement.receipt`, required in `draft` too.
+- **Documents:** `kind` (`bank_receipt`, `fira`, `partner_statement`, `other`), SHA-256 and file name, up to 20. A new
+  amount needs at least one and its bank reference. **The documents themselves are not stored here**, so real use waits
+  for the private evidence storage.
+- **Missing stays missing:** an unknown settlement, note or account number is sent as null, never as zero or a guess.
+- **Corrections:** a new receipt with `supersedes`; amount 0 withdraws the old one, but proves nothing: until a verified
+  receipt replaces the entry, no settlement that ever had this receipt settles a foreign donation or ends an evidence hold
+  (0122). A correction may name another settlement: both are reconciled again, every settlement the corrected receipts ever
+  named is evaluated again, and a donation whose evidence hold it causes is alerted in the same step. Nothing stored is
+  changed or deleted.
+- **Reference:** unique whatever its case among the receipts that still count, once for the Indian bank side and once for
+  the US partner's bank.
+- **In the database:** a trigger refuses a file batch, a receipt or a document written without the owner's grant of the
+  same transaction, from the database owner too. API sync batches are not affected. Receipts entered before this
+  migration keep `source = 'owner_entry'` and have no passkey.
+- Refusals: `bad_request`, `owner_unset`, `owner_inactive`, `not_owner`, `step_up_required`, `duplicate_reference`,
+  `already_superseded`, `not_found`, `arrangement_not_approved`. None spends a grant.
+
+## The record of an international transfer: closed
+0124 has the tables and functions for a transfer from the US partner to India, and the **database refuses every one** until
+gate P-14 (Q-113, Q-114, Q-116). `ledger_settlement_transfers` has `CHECK (false)`
+(`ledger_settlement_transfers_arrangement_check`), and every part needs a transfer row. It holds for every role, the recorded
+owner with a passkey and the database owner included. There is no switch: only a later migration can open it. 0094's CHECK on
+Stripe `hyperchat_control` receipts is unchanged.
+
+- **Tables:** `transfers` (source currency and amount sent, INR received, rate as typed, bank reference, dates),
+  `transfer_payouts` (how much of each payout is covered: several transfers per payout and several payouts per transfer fit),
+  `transfer_deductions` (each with its own document), `transfer_retentions` (what the partner kept) and
+  `retention_classes`. Kept money is **unclassified, never a cost by default**; nothing can write a classification yet.
+- **Unknown stays empty.** Every value is named in a request, an unknown one is null. No rate, fee, currency or amount is
+  calculated or filled in.
+- **Two sums, never converted into each other.** Source currency: covered = sent + deductions + kept, exactly. INR, only when
+  the rate and the INR received are both known: INR received + INR deductions against sent x rate. The allowed difference is
+  half of the last typed decimal of the rate on the amount sent, plus half a paisa: 5,000.5 paise for USD 10,000.00 at
+  `83.12`, 50.5 at `83.1234`. A larger one is `unexplained_difference`, never booked as FX or a fee.
+- **A payout is final** when the sync read it as `paid` and every line is available. A payout known only from a file has no
+  status, so it is not final. A currency without a known minor unit (`agency_currency_precision`) is refused.
+- **Refusals, in this order:** `bad_request`, `owner_unset`, `owner_inactive`, `bad_currency`, `payout_not_final`,
+  `not_found`, `already_superseded`, `over_allocated`, `unexplained_difference`, `duplicate_reference`,
+  `already_used_for_settlement`, `partial_transfer_rules_not_approved`, `combined_transfer_rules_not_approved`,
+  `deduction_rules_not_approved`, `retention_rules_not_approved`, `arrangement_not_approved`. All come before a passkey is
+  asked for; `?dry_run=true` gives the same answers.
+- **Corrections** are a new linked record. One that replaces a transfer whose payout has a donation with a final settlement
+  record is refused; a reversal mechanism is later work (P-14).
+- **No effect on payouts:** no payout, FX, commission or reconciliation function reads these tables, and recording calls none.
+
+## Stages
 
 **A recorded receipt is not a verified one** (0122, owner 2026-12-23). `ledger_settlement_receipt_verified(receipt)` answers **no**
 for every receipt, and no table, setting, role or administrator can change that. A foreign donation, or one through Stripe,
@@ -100,7 +146,8 @@ becomes final only when its settlement has a receipt, the receipts that count no
 and every one of them is verified, so today none can. They are added up at every read; the stored
 `matched` below is for review only. A later migration replaces that one function. It must bring what the owner requires: private stored evidence with its reference and fingerprint, a single-use
 passkey approval of exactly those facts, refusal of missing or contradictory evidence, no silent replacement, and a permanent
-record. The tables it reads must join 0097's payout fence. Rupee donations through Razorpay do not depend on any of this.
+record. The tables it reads must join 0097's payout fence. 0124 does not change that function: a receipt recorded with the
+owner's passkey is recorded, not verified. Rupee donations through Razorpay do not depend on any of this.
 
 Stages: Razorpay `bank_credit`; Stripe `partner_received` (settlement landing at the **US partner's** bank, a stated fact).
 **A Stripe `hyperchat_control` receipt is refused as `arrangement_not_approved`** (and a CHECK on the table says the same):
@@ -122,12 +169,16 @@ report as the request body (at most 10 MB and 50,000 rows). Admin session, CSRF 
   is refused (`sha256_mismatch`) before anything else.
 - `amount_unit` is never guessed: `minor` = integer subunits, `major` = decimals. It is recorded with the file.
 - `dry_run=true`: parse, validate and classify, **write nothing (no batch row either)**, no grant needed.
-- Without `dry_run`: step-up `ledger.settlement.import` on `settlement-file:{sha256}` with `{provider, rows, sha256}` (all
-  strings), **required even while enforcement is draft**. The actor is the grant's user and must be an active admin. The file
+- Without `dry_run`: step-up `ledger.settlement.import` on `settlement-file:{sha256}` with `{provider, rows, sha256, amount_unit}`
+  (all strings), **required even while enforcement is draft**. Only the recorded owner account (above). The file
   is accepted **whole or not at all**: any bad row, unknown type or category, missing column, duplicate line, two UTRs for one
   settlement, or a line whose immutable facts disagree with the stored line refuses it, writes nothing and spends no grant.
   The same SHA-256 answers `already_imported` without spending a grant. An identical overlap with an earlier file adds no
-  second line; a changed settled/available state is **appended**, never a conflict.
+  second line; a changed settled/available state is **appended**, never a conflict. **Exception (0124):** once the
+  provider's API has read a settlement, no file changes the state of a line already stored in it, whether the API reported
+  the same values, others or none. A file does not say when it was exported, so it counts as older; in particular it never
+  lifts a hold. Only a later API read does. A line the file adds to such a settlement gets the state the file gives, once.
+  The dry run follows the same rule.
 - Errors name a row number and a column, never a cell value (the reports can hold donor-identifying fields).
 - `GET .../batches` lists the stored SHA-256s (newest 1000) for the custody comparison below.
 
@@ -166,8 +217,8 @@ A restore drops the batches imported and the receipts entered after its point. T
    not a SHA-256 the custody store holds is not imported at all. Compare `GET .../batches` with the custody listing; any stored
    hash the custody store lacks is a finding.
 2. **Receipts** are the owner's own entries and have **no file**: re-enter each from the bank statement (a receipt's bank
-   reference is unique, so a repeat is refused rather than doubled), with the psql call above. The bank statements are the
-   record (the database login that entered each receipt is in `entered_by`).
+   reference is unique, so a repeat is refused rather than doubled), with the recorded owner's passkey. The bank statements are
+   the record. Record the owner row again first if the restore dropped it (0090).
    An imported file alone no longer counts for a foreign or a Stripe donation (0122): the settlement sync must have read
    those settlements again before their lines are compared.
 3. As the owner run `SELECT public.ledger_settlement_rematch(NULL, NULL);` and

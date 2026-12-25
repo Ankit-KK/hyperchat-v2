@@ -116,7 +116,7 @@ PAYOUT_STATUSES = ("paid", "draft")  # G5 3.6 item 8; any other is unclassified
 
 def _net(column: str, component: str) -> str:
     return (f"COALESCE(sum(CASE WHEN l.entry_kind = 'component_reversal' THEN -l.{column} ELSE l.{column} END) "
-            f"FILTER (WHERE l.component = '{component}'), 0)::bigint")
+            f"FILTER (WHERE l.component = '{component}' AND l.entry_kind <> 'held_move'), 0)::bigint")
 
 
 # per V2 donation: gross and creator share net of the ledger's cumulative reversal (component_reversal is cumulative-

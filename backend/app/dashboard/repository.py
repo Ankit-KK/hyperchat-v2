@@ -18,7 +18,7 @@ from psycopg import errors as pg_errors
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from app.dashboard.moderation import Step, transition
+from app.dashboard.moderation import Step, TextShown, transition
 from app.dashboard.validation import WRITABLE_SETTINGS
 from app.jobs.queue import enqueue
 from app.payments import figures
@@ -73,9 +73,15 @@ _AI_BLOCKED = ("(d.ai_kind IS NOT NULL AND EXISTS (SELECT 1 FROM public.tts_mode
                "WHERE a.donation_id = d.id AND a.blocked))")
 # PAY-15 stage 5 (S5-D1): reversed_inr / net_inr (stage 4 figures) and the coarse reversal_flag, from the donation's
 # accounting state; every query selecting these columns joins it (figures.REVERSAL_JOIN) inside its creator scope.
+# A stored media address never leaves in a list, only whether there is one (has_*). An empty address counts
+# as none, and an AI sound is ai_kind, not has_hypersound. POST .../donations/{id}/media signs one donation's media.
+# The four old names carry the word 'stored' or null, for pages opened before has_* existed.
+_MEDIA_COLS = ", ".join(
+    f"COALESCE(d.{column}, '') <> '' AS {flag}, CASE WHEN COALESCE(d.{column}, '') <> '' THEN 'stored' END AS {column}"
+    for column, flag in (("voice_message_url", "has_voice"), ("tts_audio_url", "has_tts"),
+                         ("hypersound_url", "has_hypersound"), ("media_url", "has_media")))
 _DONATION_COLS = f"""d.id::text AS donation_id, d.donor_name, d.amount, d.currency, d.amount_inr, d.message,
-    d.message_visible, d.voice_message_url, d.tts_audio_url, d.hypersound_url, d.media_url,
-    d.media_type, d.moderation_status, d.created_at, d.ai_kind,
+    d.message_visible, {_MEDIA_COLS}, d.media_type, d.moderation_status, d.created_at, d.ai_kind,
     CASE WHEN {_AI_BLOCKED} THEN NULL ELSE d.ai_prompt END AS ai_prompt, {_AI_BLOCKED} AS ai_blocked,
     {figures.REVERSED_INR} AS reversed_inr,
     {figures.NET_INR} AS net_inr, {figures.REVERSAL_FLAG} AS reversal_flag"""
@@ -285,7 +291,8 @@ class DashboardRepository:
         return row["n"]
 
     async def moderate(self, streamer_id: str, donation_id: str, action: str, *, actor_user_id: str | None,
-                       actor_label: str, notes: str | None, bot: BotActor | None = None) -> tuple[str, Step, dict] | None:
+                       actor_label: str, notes: str | None, bot: BotActor | None = None,
+                       only_if_hidden: bool = False) -> tuple[str, Step, dict] | None:
         """One action in ONE transaction: lock the donation (scoped to the creator), decide with
         transition(), then write the donation, the donor total, the ban and the audit row.
 
@@ -293,7 +300,8 @@ class DashboardRepository:
         all moderate through here, with the same state machine, audio job and realtime events.
 
         Returns (previous status, step, donation row), or None when this creator has no such donation.
-        NotPaid (raised by transition) rolls back with nothing written; so does any other error.
+        only_if_hidden (the bots' approve_hidden button): TextShown instead of an approval when the text is visible.
+        NotPaid (raised by transition) and TextShown roll back with nothing written; so does any other error.
         Concurrent actions on one donation serialise on the row lock: the second sees the new state.
         """
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
@@ -312,6 +320,8 @@ class DashboardRepository:
             step = transition(action, payment_status=current["payment_status"],
                               moderation_status=current["moderation_status"],
                               message_visible=current["message_visible"], donor_banned=banned)
+            if step.approve and only_if_hidden and current["message_visible"]:
+                raise TextShown()  # under the row lock: an unhide has either committed before this or waits
             if step.result == "applied":
                 # The audit row is written BEFORE _write_donation: migration 0055's donations_moderation_audit_guard
                 # refuses a runtime-role moderation_status change (the UPDATE in _write_donation) that has no matching

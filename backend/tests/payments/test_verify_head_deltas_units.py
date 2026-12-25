@@ -842,7 +842,9 @@ def test_load_reads_the_union_and_row_security_refuses_only_within_the_database_
         assert r["status"] != "refused", r.get("reason")
         union = verify.all_heads()
         assert params[verify.CAT_TABLE_ACL]["rels"] == list(union.rights_relations) and SECRETS in union.rights_relations
-        assert params[verify.CAT_TRIGGERS]["rels"] == list(union.trigger_relations)
+        assert params[verify.CAT_TRIGGERS]["rels"] == [
+            *union.trigger_relations, "agency_finance_switches", "agency_invoice_payment_voids",
+            "agency_invoice_payments"]  # 0123: in scope for their triggers only
         assert params[verify.CAT_RULES]["rels"] == list(union.read_relations)  # 6a-2.11: the widest scope
         assert params[verify.CAT_FUNCTIONS]["names"] == sorted(union.functions) and HMAC in union.functions
     assert SECRETS in params[verify.CAT_RELATIONS]["rels"]
@@ -2690,3 +2692,94 @@ def test_the_session_check_of_the_reads_stays_volatile_and_a_definer(column, val
     (row,) = [r for r in cat["functions"] if r["name"] == "admin_session_present"]
     row[column] = value
     assert found(cat, FINAL_SHARES_HEAD) == [problem]
+
+
+HELD_FUNDS_HEAD = "0123"  # Q-25, Q-132: only an approved donation is payable; a rejected one's money is held apart
+FIXTURE_HELD_FUNDS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{HELD_FUNDS_HEAD}.json"))
+                                .read_text(encoding="utf-8"))
+HELD_FUNDS_ACLS = {"ledger_payout_exported": ["hyperchat_readonly"], "ledger_payout_donations": ["hyperchat_readonly"],
+                   "ledger_held_sync": [], "ledger_set_held_funds": [],
+                   "ledger_held_pending_gated": ["hyperchat_ledger_poster"],
+                   "payout_safeguards_missing": [], "agency_payment_safeguards_missing": [], "payout_safeguard_guard": [],
+                   "agency_payment_safeguard_guard": []}
+HELD_FUNDS_REPLACED = {"ledger_payout_figures", "ledger_payout_shadow_build", "ledger_fx_shares_settle",
+                       "ledger_fx_account_holds", "agency_commission_post", "ledger_admin_entries",
+                       "ledger_payout_batch_problem"}
+# 0106's trigger functions, unchanged, compared from this head on
+HELD_FUNDS_ADOPTED = {"agency_invoice_payment_correction_guard", "agency_invoice_payment_reference_claim",
+                      "agency_invoice_payment_reference_release"}
+
+
+def test_the_held_funds_head_adds_its_functions_and_repins_only_the_bodies_it_replaces():
+    """Head 0123: two reader functions behind the payout figures, two owner-only definers and the poster's gated walker,
+    three append-only tables, the payout fence on three relations, seven replaced bodies, two lists of safeguards with
+    their guard on seven tables, and the triggers of three agency payment tables with their functions; nothing else."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(HELD_FUNDS_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(HELD_FUNDS_HEAD))
+    assert list(FIXTURE_HELD_FUNDS["heads"]) == [HELD_FUNDS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_HELD_FUNDS["heads"][HELD_FUNDS_HEAD]
+    assert snap == FIXTURE_HELD_FUNDS["snapshots"][FIXTURE_HELD_FUNDS["heads"][HELD_FUNDS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, HELD_FUNDS_HEAD) == FIXTURE_HELD_FUNDS["behaviours"][
+        FIXTURE_HELD_FUNDS["behaviour_heads"][HELD_FUNDS_HEAD]]
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == (
+        set(HELD_FUNDS_ACLS) | HELD_FUNDS_REPLACED | HELD_FUNDS_ADOPTED)
+    assert set(snap["definers"]) - set(before["definers"]) == {
+        "ledger_held_sync", "ledger_set_held_funds", "ledger_held_pending_gated"} | HELD_FUNDS_ADOPTED
+    tables = ("ledger_held_moves", "ledger_payout_instruction_donations", "ledger_held_funds_switch")
+    agency = ("agency_finance_switches", "agency_invoice_payments", "agency_invoice_payment_voids")
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        f"{t}.{t}_{s}" for t in tables + agency for s in ("append_only", "append_only_truncate")} | {
+        "agency_invoice_payments.agency_invoice_payments_correction",
+        "agency_invoice_payments.agency_invoice_payments_claim",
+        "agency_invoice_payment_voids.agency_invoice_payment_voids_release"} | {
+        f"{t}.{t}_payout_fence" for t in ("ledger_payout_instruction_donations", "ledger_payout_batch_lines",
+                                          "ledger_payout_batch_events")} | {
+        f"{t}.{t}_safeguard" for t in (
+            "ledger_payout_approval_policy", "ledger_payout_manifests", "ledger_payout_exports",
+            "ledger_payout_export_deliveries", "payment_payout_clearances", "agency_finance_switches",
+            "agency_invoice_payments")}
+    assert all(snap["runtime_rights"][t] == [] for t in tables)
+    assert {n: snap["fn_acls"][n] for n in HELD_FUNDS_ACLS} == HELD_FUNDS_ACLS
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in set(HELD_FUNDS_ACLS) | HELD_FUNDS_ADOPTED} == before[k], k
+    assert all(snap["fn_acls"][n] == [] for n in HELD_FUNDS_ADOPTED)
+    assert snap["roles"] == before["roles"]
+    assert found(at(HELD_FUNDS_HEAD), HELD_FUNDS_HEAD) == []
+
+
+OWNER_RECORDS_HEAD = "0124"  # Q-11: settlement evidence is the recorded owner's
+FIXTURE_OWNER_RECORDS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{OWNER_RECORDS_HEAD}.json"))
+                                   .read_text(encoding="utf-8"))
+
+
+def test_the_owner_records_head_opens_only_the_receipt_and_the_closed_transfer_to_the_app_and_guards_every_table():
+    """Head 0124: four new app definers (the receipt writer; the closed transfer's preview, record and list), three
+    owner-only functions, six append-only tables and an insert guard on eight; every other signature, ACL and role is the
+    preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(OWNER_RECORDS_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(OWNER_RECORDS_HEAD))
+    fixture = FIXTURE_OWNER_RECORDS
+    assert list(fixture["heads"]) == [OWNER_RECORDS_HEAD]
+    assert snapshot.digest(snap) == fixture["heads"][OWNER_RECORDS_HEAD]
+    assert snap == fixture["snapshots"][fixture["heads"][OWNER_RECORDS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, OWNER_RECORDS_HEAD) == fixture["behaviours"][
+        fixture["behaviour_heads"][OWNER_RECORDS_HEAD]]
+    new = {"ledger_settlement_owner_grant", "ledger_settlement_owner_guard", "ledger_settlement_transfer_check"}
+    app = {"ledger_settlement_receipt_record", "ledger_settlement_transfer_preview", "ledger_settlement_transfer_record",
+           "ledger_settlement_transfers_list"}
+    tables = {"ledger_settlement_transfers", "ledger_settlement_transfer_payouts", "ledger_settlement_transfer_retentions",
+              "ledger_settlement_retention_classes", "ledger_settlement_documents", "ledger_settlement_transfer_deductions"}
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == new | app | {
+        "ledger_settlement_import", "ledger_settlement_preview", "ledger_settlement_receipts_list"}
+    assert set(snap["definers"]) - set(before["definers"]) == app
+    assert all(snap["fn_acls"][n] == ["hyperchat_app"] for n in app) and all(snap["fn_acls"][n] == [] for n in new)
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in new | app} == {
+            n: v for n, v in before[k].items() if n not in app}, k
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        *(f"{t}.{t}_{suffix}" for t in tables for suffix in ("append_only", "append_only_truncate")),
+        *(f"{t}.{t}_owner_guard" for t in ("ledger_settlement_batches", "ledger_settlement_receipts", *tables))}
+    assert all(snap["runtime_rights"][t] == [] for t in tables) and snap["roles"] == before["roles"]
+    assert found(at(OWNER_RECORDS_HEAD), OWNER_RECORDS_HEAD) == []

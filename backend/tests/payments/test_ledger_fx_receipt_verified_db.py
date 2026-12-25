@@ -18,7 +18,7 @@ from tests.payments.test_ledger_fx_evidence_db import (INR, WHEN, _donation, _re
 from tests.payments.test_ledger_fx_settlement_db import _alerts, _clean_fx, _limit, _settle  # noqa: F401 (autouse fixture)
 from tests.payments.test_ledger_fx_shares_db import (_blocks, _clean_shares, _final, _marker, _net,  # noqa: F401
                                                      _refund_rows, _refunded)
-from tests.payments.test_ledger_settlement_db import (_clean, _line, _receipt_call, _recon, _ref, _synced,  # noqa: F401
+from tests.payments.test_ledger_settlement_db import (_bank_receipt, _clean, _line, _recon, _ref, _synced,  # noqa: F401
                                                       importer)
 from tests.payments.test_ledger_stripe_db import _spost, _stripe_paid
 from tests.payments.test_payout_batches_db import gate_open  # noqa: F401 (autouse fixture)
@@ -51,6 +51,19 @@ def test_an_administrators_import_with_a_passkey_does_not_verify_a_receipt(impor
     _unsettled(sid, did, before)
 
 
+def test_a_receipt_recorded_with_the_owners_passkey_is_not_a_verified_one(importer):  # noqa: F811
+    """0124: the passkey names what was recorded; verifying stored bank evidence is a later step."""
+    sid, did, pid, ref = _donation()
+    before = _net(did)
+    _synced([_row(ref, pid)], receipt=False)
+    got = importer.receipt(settlement_ref=ref, reference=_ref("BANK"), amount=NET)
+    assert got["result"] == "recorded" and _recon("razorpay", ref)[0][1:] == ("matched", NET, NET, 0)
+    with fixture_db() as conn:
+        assert conn.execute(ASK, (got["receipt_id"],)).fetchone() == (False,)
+    _walk()
+    _unsettled(sid, did, before)
+
+
 @pytest.mark.parametrize("role", RUNTIME)
 def test_no_runtime_role_can_ask_replace_or_write_what_decides_it(role):
     _, _, pid, ref = _donation()
@@ -58,8 +71,10 @@ def test_no_runtime_role_can_ask_replace_or_write_what_decides_it(role):
     for sql in (ASK.replace("%s", "1"), standin_sql("true"), f"DROP FUNCTION public.{FUNCTION}(bigint)",
                 f"ALTER FUNCTION public.{FUNCTION}(bigint) OWNER TO {role}",
                 "UPDATE public.ledger_settlement_receipts SET note = 'verified'",
-                "SELECT public.ledger_settlement_receipt_record('razorpay', 'bank_credit', 'setl_x', 'UTRX', 'INR', 1, "
-                "current_date, NULL, NULL, NULL)"):
+                # the application may ask for this one (0124): without the owner's passkey it records nothing
+                *([] if role == "hyperchat_app" else [
+                    "SELECT public.ledger_settlement_receipt_record('razorpay', 'bank_credit', 'setl_x', 'UTRX', 'INR', "
+                    "1, current_date, NULL, NULL, NULL, '[]')"])):
         with as_role(role) as conn:
             conn.execute("SET default_transaction_read_only = off")  # hyperchat_readonly: the privilege refuses too
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -112,8 +127,7 @@ def test_the_bank_credit_in_two_parts_of_which_one_is_verified(test_only_receipt
     sid, did, pid, ref = _donation()
     before = _net(did)
     _synced([_line(pid, pid, INR, settlement=ref, fee=26745, tax=4814, on_hold=False)], receipt=False)
-    first, second = (_receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=a)["receipt_id"]
-                     for a in (500000, 359941))
+    first, second = (_bank_receipt(settlement_ref=ref, amount=a) for a in (500000, 359941))
     assert _recon("razorpay", ref)[0][1:] == ("matched", 859941, 859941, 0)
     test_only_receipts_count_as_verified(f"p_receipt = {first}")
     _unsettled(sid, did, before)
@@ -126,8 +140,7 @@ def test_every_receipt_counted_for_the_settlement_must_be_verified(test_only_rec
     sid, did, pid, ref = _donation()
     before = _net(did)
     _synced([_row(ref, pid)], receipt=False)
-    first, second = (_receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=a)["receipt_id"]
-                     for a in (NET - 5000, 5000))
+    first, second = (_bank_receipt(settlement_ref=ref, amount=a) for a in (NET - 5000, 5000))
     assert _recon("razorpay", ref)[0][1] == "matched"
     for answer in (f"p_receipt = {first}", f"p_receipt = {second}", f"CASE WHEN p_receipt = {first} THEN true END"):
         test_only_receipts_count_as_verified(answer)
@@ -141,8 +154,8 @@ def test_a_replaced_receipt_is_not_counted_and_its_correction_must_be_verified_i
     sid, did, pid, ref = _donation()
     before = _net(did)
     _synced([_row(ref, pid)], receipt=False)
-    old = _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=NET)["receipt_id"]
-    new = _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=NET, supersedes=old)["receipt_id"]
+    old = _bank_receipt(settlement_ref=ref, amount=NET)
+    new = _bank_receipt(settlement_ref=ref, amount=NET, supersedes=old)
     test_only_receipts_count_as_verified(f"p_receipt = {old}")
     _unsettled(sid, did, before)  # the verification of the old one does not pass to the new one
     test_only_receipts_count_as_verified(f"p_receipt = {new}")
@@ -167,8 +180,8 @@ def verified(request) -> bool:
     return False
 
 
-def _receipt(ref: str | None, amount: int = NET, **kw) -> int:
-    out = _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=amount, **kw)
+def _receipt(importer, ref: str | None, amount: int = NET, **kw) -> int:  # noqa: F811
+    out = importer.receipt(settlement_ref=ref, reference=_ref("BANK"), amount=amount, **kw)
     assert out["result"] == "recorded"
     return out["receipt_id"]
 
@@ -207,7 +220,7 @@ def test_one_settlement_that_comes_back_and_a_refund_in_another_one_contradict_n
 
 
 def test_a_settlement_that_counts_again_after_another_one_ends_no_hold_by_itself(
-        test_only_receipts_count_as_verified):  # noqa: F811
+        importer, test_only_receipts_count_as_verified):  # noqa: F811
     """Owner 2026-12-24: a contradiction ends with verified evidence. The hold began when the second settlement came; it ends
     when the first one's receipt is verified AND the provider calls the second one failed AND no receipt of that one is open."""
     answers = test_only_receipts_count_as_verified
@@ -221,7 +234,7 @@ def test_a_settlement_that_counts_again_after_another_one_ends_no_hold_by_itself
         assert _final(did) == "refused_unresolved_evidence" and _alerts(did) == alerts
 
     _synced([_row(ref, pid)], receipt=False)
-    own = _receipt(ref)
+    own = _receipt(importer, ref)
     _synced([_row(ref, pid, on_hold=True)], receipt=False)
     assert _blocks(sid) == [] and _alerts(did) == []
     _synced([_row(second, pid)], receipt=False)
@@ -238,31 +251,31 @@ def test_a_settlement_that_counts_again_after_another_one_ends_no_hold_by_itself
     held()
     answers(f"p_receipt = {own}")
     assert _blocks(sid) == []
-    late = _receipt(second)
+    late = _receipt(importer, second)
     alerts.append("refused_unresolved_evidence")
     held()
     answers(f"p_receipt <> {late}")
-    _receipt(_ref("setl_TEST"), supersedes=late)
+    _receipt(importer, _ref("setl_TEST"), supersedes=late)
     assert _blocks(sid) == [] and _final(did) == "final" and _alerts(did) == alerts
 
 
 @pytest.mark.parametrize("contradicted", [True, False], ids=["contradicted", "one_settlement"])
 @pytest.mark.parametrize("names, amount", [("another", NET), ("another", 0), ("the_second", NET), ("the_second", 0),
                                            ("the_same", 0), ("none", 0)])
-def test_a_replaced_receipt_counts_for_no_settlement(verified, names, amount, contradicted):
+def test_a_replaced_receipt_counts_for_no_settlement(importer, verified, names, amount, contradicted):  # noqa: F811
     """A correction may name another settlement, or withdraw the receipt. The settlement it named before has none then."""
     sid, did, ref, second, before = _evidence(contradicted)
-    first = _receipt(ref)
+    first = _receipt(importer, ref)
     assert _recon("razorpay", ref)[0][1] == "matched"
     if not verified:
         _still_open(sid, did, before, contradicted)
     else:
         assert _blocks(sid) == []  # the evidence is complete here; nobody has asked for the final rate yet
-    moved = _receipt({"another": _ref("setl_TEST"), "the_second": second, "the_same": ref, "none": None}[names], amount,
+    moved = _receipt(importer, {"another": _ref("setl_TEST"), "the_second": second, "the_same": ref, "none": None}[names], amount,
                      supersedes=first)
     _still_open(sid, did, before, contradicted)
     assert _recon("razorpay", ref)[0][1] in ("no_receipt", "late")  # the administrators' list says so too
-    _receipt(ref, supersedes=moved)  # corrected back
+    _receipt(importer, ref, supersedes=moved)  # corrected back
     assert _recon("razorpay", ref)[0][1] == "matched"
     if verified:
         assert _blocks(sid) == [] and _final(did) == "final"
@@ -273,11 +286,11 @@ def test_a_replaced_receipt_counts_for_no_settlement(verified, names, amount, co
 @pytest.mark.parametrize("contradicted", [True, False], ids=["contradicted", "one_settlement"])
 @pytest.mark.parametrize("amount, currency", [(None, None), (NET - 1, "INR"), (NET + 1, "INR"), (NET, "USD")],
                          ids=["none", "short", "over", "other_currency"])
-def test_a_stored_comparison_is_no_receipt(verified, amount, currency, contradicted):
+def test_a_stored_comparison_is_no_receipt(importer, verified, amount, currency, contradicted):  # noqa: F811
     """TEST-ONLY row: the newest stored comparison says `matched`, the receipts that count now do not."""
     sid, did, ref, _, before = _evidence(contradicted)
     if amount:
-        _receipt(ref, amount, currency=currency)
+        _receipt(importer, ref, amount, currency=currency)
     with fixture_db() as conn:
         conn.execute("INSERT INTO public.ledger_settlement_reconciliations (provider, stage, settlement_ref, basis, "
                      "currency, provider_net_minor, receipt_total_minor, diff_minor, class, receipts_count) VALUES "
@@ -288,14 +301,14 @@ def test_a_stored_comparison_is_no_receipt(verified, amount, currency, contradic
 
 @pytest.mark.parametrize("names, amount", [("another", NET), ("another", 0), ("the_same", 0)])
 def test_a_final_donation_whose_receipt_is_replaced_is_held_and_alerted_at_once(
-        test_only_receipts_count_as_verified, names, amount):  # noqa: F811
+        importer, test_only_receipts_count_as_verified, names, amount):  # noqa: F811
     """The alert comes with the correction: the final-shares switch is off and no walker has run."""
     sid, did, _, ref = _settled()
     with fixture_db() as conn:
         first, = conn.execute("SELECT id FROM public.ledger_settlement_receipts WHERE settlement_ref = %s",
                               (ref,)).fetchone()
     assert _alerts(did) == []
-    _receipt(ref if names == "the_same" else _ref("setl_TEST"), amount, supersedes=first)
+    _receipt(importer, ref if names == "the_same" else _ref("setl_TEST"), amount, supersedes=first)
     assert _alerts(did) == ["evidence_withdrawn"]
     _withdrawn(sid, did)
 
@@ -342,13 +355,13 @@ def test_rules_4_and_9_as_installed(cost, answer):
 
 
 @pytest.mark.parametrize("parts, state", [([NET - 1], "short"), ([NET + 1], "over"), ([NET - 1, 1], "matched")])
-def test_rule_7_as_installed(parts, state):
+def test_rule_7_as_installed(importer, parts, state):  # noqa: F811
     assert installed() == pinned()
     sid, did, pid, ref = _donation()
     before = _net(did)
     _synced([_row(ref, pid)], receipt=False)
     for amount in parts:
-        _receipt(ref, amount)
+        _receipt(importer, ref, amount)
     assert _recon("razorpay", ref)[0][1] == state
     _unsettled(sid, did, before)
 

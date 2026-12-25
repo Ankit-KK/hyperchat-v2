@@ -52,7 +52,7 @@ from app.realtime.outbox import OutboxQueue
 from app.realtime.payloads import Renderer, RealtimeRepository
 from app.realtime.publisher import OutboxPublisher
 from app.realtime.pusher import PusherApps, PusherClient
-from app.storage.r2 import SILENCE_KEY, StorageError, build_object_store
+from app.storage.r2 import StorageError, build_object_store
 
 log = logging.getLogger("hyperchat.worker")
 
@@ -147,9 +147,8 @@ def build_revalidator(settings: Settings, connection_factory) -> Revalidator | N
 
 
 def build_publisher(settings: Settings, connection_factory) -> OutboxPublisher:
-    silence_url = f"{settings.r2_public_base}/{SILENCE_KEY}" if settings.r2_public_base else None  # Phase 10
     return OutboxPublisher(OutboxQueue(connection_factory),
-                           Renderer(RealtimeRepository(connection_factory), silence_url=silence_url,
+                           Renderer(RealtimeRepository(connection_factory),
                                     admin_session_hours=(settings.admin_session_idle_hours,
                                                          settings.admin_session_absolute_hours)),
                            PusherClient(), PusherApps.from_settings(settings), enabled=settings.realtime_enabled,
