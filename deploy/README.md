@@ -523,7 +523,9 @@ DEV alert delivery posts as its own payment-alert bot, never the API's bot. Its 
 - **The process refuses to start (exit 2, a reason code in the journal, never the value) when:**
   - the credential is missing, not a regular file, empty, more than one line or not token-shaped;
   - an environment token is set beside it (`credential_and_env_token`);
-  - Discord says the token belongs to another bot (`wrong_bot`), or that check cannot complete after 3 tries.
+  - Discord says the token belongs to another bot (`wrong_bot`) or refuses it (`bot_check_rejected`).
+
+  While Discord cannot be reached, the process stays up, sends nothing and asks again (`docs/alerting.md`).
 - **Checks:** `check-alert-delivery.sh pre dev <commit>` requires the file to be `root:root 0600` and no environment
   token once the drop-in is installed. `check_isolation.sh dev` audits the file's owner and mode and the path to it,
   and that `hyperchat-alerts` cannot read it.
