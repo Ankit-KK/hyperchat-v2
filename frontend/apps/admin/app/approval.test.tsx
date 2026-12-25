@@ -1,9 +1,27 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { useApproval } from "./approval";
+import { describe as words, useApproval } from "./approval";
 
 afterEach(cleanup);
+
+describe("what an approval says", () => {
+  const close = (cause: string) =>
+    words({ action: "agency.close", target: "agency:g1", params: { cause } }, 'the agency "Bright Talent"');
+  it.each(["agency_request", "admin_decision"])(
+    "closing an agency (%s): its people can still sign in and submit invoices",
+    (cause) => {
+      expect(close(cause)).toMatch(
+        /is signed out, but can sign in again to see its balance and submit invoices for what it earned, unless a for-cause hold keeps it locked out/,
+      );
+      expect(close(cause)).not.toMatch(/cannot sign in/);
+    },
+  );
+  it("closing an agency for cause: its people are locked out", () => {
+    expect(close("for_cause")).toMatch(/is signed out and cannot sign in again/);
+    expect(close("for_cause")).not.toMatch(/can sign in again|submit invoices/);
+  });
+});
 
 describe("useApproval", () => {
   it("declines an approval that is still open when another one starts, so no caller is left waiting", async () => {

@@ -83,8 +83,13 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Suspend ${who} (cause: ${s("cause")}). Its commission keeps being recorded but is held, it cannot submit invoices and none is approved.${p.cause === "for_cause" ? " A for-cause hold opens that only the owner's recorded decision can close." : ""}`;
     case "agency.reinstate":
       return `Reinstate ${who}: it can submit invoices again. Held commission is not released by this; the owner records that.`;
-    case "agency.close":
-      return `Close ${who} for good (cause: ${s("cause")}). It can never reopen; every partnership it has with a creator ends; its open invitations are withdrawn; everyone signed in to its portal is signed out and cannot sign in again. No money moves: invoices already submitted stay reviewable and nothing it has earned is cancelled.`;
+    case "agency.close": {
+      // agency_portal_access (0080): only these two causes leave a closed agency its restricted portal
+      const access = ["agency_request", "admin_decision"].includes(s("cause"))
+        ? "is signed out, but can sign in again to see its balance and submit invoices for what it earned, unless a for-cause hold keeps it locked out"
+        : "is signed out and cannot sign in again";
+      return `Close ${who} for good (cause: ${s("cause")}). It can never reopen; every partnership it has with a creator ends; its open invitations are withdrawn; everyone signed in to its portal ${access}. No money moves: invoices already submitted stay reviewable and nothing it has earned is cancelled.`;
+    }
     case "agency.classify":
       return p.classification === "real"
         ? `Mark ${who} as a real agency: the public statistics count it and its creators. Nothing else changes: not its partnerships, commission, invoices or holds.`

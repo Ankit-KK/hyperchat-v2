@@ -202,7 +202,7 @@ describe("partners and agencies", () => {
     const words = confirmPanel();
     expect(
       words.getByText(
-        /can never reopen; every partnership .* ends; .* signed out .* No money moves: invoices already submitted stay reviewable/,
+        /can never reopen; every partnership .* ends; .* signed out, but can sign in again .* No money moves: invoices already submitted stay reviewable/,
       ),
     ).toBeTruthy();
     expect(words.getByText('"agency_request"')).toBeTruthy();
