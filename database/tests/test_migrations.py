@@ -9562,6 +9562,11 @@ EXPORT_0125 = (
     "INSERT INTO public.ledger_payout_batch_events (batch_id, event, actor_user_id, grant_id) SELECT b.id, 'exported', "
     "gen_random_uuid(), gen_random_uuid() FROM public.ledger_payout_batches b WHERE b.line_digest = repeat('c', 64)")
 
+CALCULATED_0125["a line left out because of a reserve"] = (
+    CALCULATED_0125["what a payout settled"][0], EXPORT_0125[0],
+    "INSERT INTO public.ledger_payout_batch_lines (instruction_id, batch_id, streamer_id, amount_inr_paise, excluded_reason) "
+    f"SELECT p.id, ({_BATCH_0125}), s.id, 1, 'reserve_changed' {_OF_0125}")
+
 
 def _raw_0125(*statements: str, before_commit=None) -> None:
     with _owner() as conn, conn.transaction():
@@ -9664,6 +9669,8 @@ def test_0125_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its
         for rows, found in (((), "1 not voided .* 0 exported"), (EXPORT_0125, "0 not voided .* 1 exported"),
                             ((*EXPORT_0125, VOID_0125), "0 not voided .* 1 exported")):  # an exported one counts for good
             _raw_0125(OLD_PAYOUT_0125, *rows)
+            with _owner() as conn:  # nothing says which donations it included
+                assert conn.execute(f"SELECT p.donations_recorded {_OF_0125}").fetchall() == [(False,)]
             with pytest.raises(Exception, match=f"0125 refused: .* {found}"):
                 command.upgrade(cfg, "0125")
             assert _version() == base and _reserves_0125() == before

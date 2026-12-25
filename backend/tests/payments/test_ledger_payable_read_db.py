@@ -88,15 +88,18 @@ def test_the_reader_can_create_no_payout_instruction():
     """Neither through a function (every ledger_payout_* one but the figures) nor by writing a payout table."""
     sid = _earning()
     with fixture_db() as conn:
-        held = {r[0] for r in conn.execute(
-            "SELECT p.proname FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE "
-            "'ledger%%' AND has_function_privilege(%s, p.oid, 'EXECUTE')", (READER,)).fetchall()}
+        held = dict(conn.execute(
+            "SELECT p.proname, (p.prosecdef, p.provolatile)::text FROM pg_proc p WHERE "
+            "p.pronamespace = 'public'::regnamespace AND p.proname LIKE "
+            "'ledger%%' AND has_function_privilege(%s, p.oid, 'EXECUTE')", (READER,)).fetchall())
         tables = [r[0] for r in conn.execute(
             "SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' "
             "AND c.relname LIKE 'ledger%'").fetchall()]
         before = conn.execute("SELECT count(*) FROM public.ledger_payout_instructions").fetchone()
-    assert held == {"ledger_payout_figures", "ledger_rule_tds",
-                    "ledger_payout_donations", "ledger_payout_exported"}  # 0123: what the figures call, STABLE reads
+    assert held == {  # each with the caller's rights (f), and each a read: STABLE (s) or IMMUTABLE (i), never VOLATILE
+        "ledger_payout_figures": "(f,s)", "ledger_rule_tds": "(f,i)",
+        "ledger_payout_donations": "(f,s)", "ledger_payout_exported": "(f,s)",  # 0123: what the figures call
+        "ledger_payout_shares": "(f,s)", "ledger_donation_arrived": "(f,s)", "ledger_creator_reserve_steps": "(f,s)"}  # 0125
     assert {"ledger_payout_instructions", "ledger_payout_batches"} <= set(tables)
     with db(READER) as conn:
         conn.execute("SET default_transaction_read_only = off")  # the missing right refuses, not the role's default

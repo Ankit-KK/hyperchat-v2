@@ -632,6 +632,7 @@ DEBTS_SQL = f"""
 
 # What should stand, calculated again from the marked facts: for each rejection that stands, how much less of each debt was
 # covered because of it, at its own moment. A donation approved again later counts as never rejected.
+# A rejection from before the creator's first loss is left out: there was no debt yet that it could uncover.
 # shortcut: reads the creator's whole history once per standing rejection since the first loss; keep a running state if a
 # creator with thousands of them ever owes
 DUE_SQL = f"""
