@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
-import { describe as words, useApproval } from "./approval";
+import type { ApiResult } from "@hyperchat/api-client";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { adminApi } from "../lib/api";
+import { describe as words, useApproval, useGuard } from "./approval";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("what an approval says", () => {
   const close = (cause: string) =>
@@ -56,5 +61,82 @@ describe("useApproval", () => {
     await expect(first!).resolves.toBe(false);
     expect(screen.getByText("application:b")).toBeTruthy(); // only the newest one is shown
     expect(screen.queryByText("application:a")).toBeNull();
+  });
+});
+
+describe("useGuard on a page that read enforcement as active", () => {
+  const expected = { action: "agency.close", target: "agency:g1" };
+  const preview = { cause: "agency_request" };
+  const approveButton = () => screen.queryByRole("button", { name: "Approve with passkey" });
+  const press = (name: string) =>
+    act(async () => {
+      fireEvent.click(screen.getByRole("button", { name }));
+    });
+  /** Starts the change; `api` is the API's answer to a request without a grant. */
+  async function start(api: ApiResult<string>) {
+    const send = vi.fn<(grant: string | null) => Promise<ApiResult<string>>>(async () => api);
+    let guard!: ReturnType<typeof useGuard>["guard"];
+    function Host() {
+      const g = useGuard({ admin: "u1", enforcement: "active", recheck: () => {} });
+      guard = g.guard;
+      return <>{g.panel}</>;
+    }
+    render(<Host />);
+    let result!: Promise<ApiResult<string>>;
+    await act(async () => {
+      result = guard(expected, preview, send, { who: "Bright Talent" });
+    });
+    return { send, result };
+  }
+  const needsPasskey = (params: Record<string, unknown>): ApiResult<string> => ({
+    ok: false,
+    error: {
+      kind: "http",
+      status: 403,
+      error: "Approve this action with your passkey",
+      code: null,
+      reason: "step_up_required",
+      step_up: { ...expected, params },
+    },
+  });
+  const options = () =>
+    vi.spyOn(adminApi, "post").mockResolvedValue({ ok: false, error: { kind: "network", error: "stopped" } });
+
+  it("sends nothing before it was approved, also when the API is back in draft", async () => {
+    const { send, result } = await start({ ok: true, status: 200, data: "closed" } as ApiResult<string>);
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.getByText('"agency_request"')).toBeTruthy();
+    await press("Approve with passkey");
+    expect(send.mock.calls).toEqual([[null]]);
+    expect((await result).ok).toBe(true);
+  });
+
+  it("sends nothing at all when it is cancelled", async () => {
+    const { send, result } = await start({ ok: true, status: 200, data: "closed" } as ApiResult<string>);
+    await press("Cancel");
+    expect((await result).ok).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("asks once when the API wants a passkey for the same values", async () => {
+    const post = options();
+    const { result } = await start(needsPasskey(preview));
+    await press("Approve with passkey");
+    await result;
+    expect(approveButton()).toBeNull();
+    expect(post.mock.calls.map((c) => c.slice(0, 2))).toEqual([
+      ["/api/v1/auth/mfa/assertion/options", { ...expected, params: preview }],
+    ]);
+  });
+
+  it("asks again with the API's values when they differ from the ones shown", async () => {
+    const post = options();
+    const { result } = await start(needsPasskey({ cause: "for_cause" }));
+    await press("Approve with passkey");
+    expect(screen.getByText('"for_cause"')).toBeTruthy();
+    expect(post).not.toHaveBeenCalled();
+    await press("Cancel");
+    expect((await result).ok).toBe(false);
+    expect(post).not.toHaveBeenCalled();
   });
 });

@@ -80,16 +80,32 @@ type Refusal = { ok: false; error: Extract<ApiError, { kind: "http" }> };
 /** What the caller knows it is doing: the action name, and the target when it knows it (e.g. "application:<id>"). */
 export type Expected = { action: string; target?: string };
 
+/** The same action, value for value, as the passkey signs it. A value that cannot be signed is never the same. */
+function same(a: StepUpAction, b: StepUpAction): boolean {
+  try {
+    return (
+      a.action === b.action && a.target === b.target && canonicalJson(a.params) === canonicalJson(b.params)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The step-up wrapper. `send(grant)` makes the protected request, with `X-Step-Up-Grant` when a grant is given. On
  * 403 step_up_required the API's {action, target, params} must be the action the caller `expect`s (and its target,
  * when given): anything else stops before the approval is even shown. Then the administrator is shown the exact
  * values (`approve`), a ceremony runs for exactly that, the grant is checked to bind that same action, and the
  * request is sent ONCE more with it. Any other answer, a declined approval or a failed check returns without a retry.
+ *
+ * `preview` (left out only for an action the API binds to a passkey in every enforcement state) is approved before the
+ * FIRST request: enforcement may have been set back to draft since the page loaded, and the API would then make the
+ * change at once. When the API asks for exactly those values, that approval counts and there is no second one.
  */
 export async function withStepUp<T>({
   send,
   expect,
+  preview,
   approve,
   api,
   admin,
@@ -97,22 +113,25 @@ export async function withStepUp<T>({
 }: {
   send: (grant: string | null) => Promise<ApiResult<T>>;
   expect: Expected;
+  preview?: StepUpAction;
   approve: (action: StepUpAction) => Promise<boolean>;
   api: AdminApi;
   admin: string;
   credentials?: CredentialsContainer;
 }): Promise<ApiResult<T> | Refusal> {
-  const first = await send(null);
-  if (first.ok || first.error.kind !== "http" || first.error.reason !== "step_up_required") return first;
-  const want = first.error.step_up;
-  if (!want) return first;
   const stop = (error: string): Refusal => ({
     ok: false,
     error: { kind: "http", status: 403, error, code: "step_up_not_approved" },
   });
+  if (preview && !(await approve(preview))) return stop("The action was not approved.");
+  const first = await send(null);
+  if (first.ok || first.error.kind !== "http" || first.error.reason !== "step_up_required") return first;
+  const want = first.error.step_up;
+  if (!want) return first;
   if (want.action !== expect.action || (expect.target !== undefined && want.target !== expect.target))
     return stop("HyperChat asked to approve a different action, so nothing was approved or sent.");
-  if (!(await approve(want))) return stop("The action was not approved.");
+  if (!(preview && same(preview, want)) && !(await approve(want)))
+    return stop("The action was not approved.");
   const done = await ceremony(api, "action", want, admin, credentials);
   if (!done.ok) return stop(done.text);
   const grant = done.data;

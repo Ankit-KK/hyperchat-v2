@@ -245,11 +245,11 @@ const NOT_CONFIRMED = {
 };
 
 /**
- * A sensitive change. Enforcement "active": withStepUp, whose single approval shows the API's own exact values. Any
- * other state: the API never asks for a passkey, so the same plain-words confirmation is shown first, with the values
- * about to be sent (`preview`), and only a confirmation sends the request (once, no grant). `passkey: false`: a change
+ * A sensitive change. Enforcement "active": withStepUp, asked first with `preview` (the values about to be sent). Any
+ * other state: the API never asks for a passkey, so the same plain-words confirmation is shown first, with the
+ * same values, and only a confirmation sends the request (once, no grant). `passkey: false`: a change
  * no route binds to a passkey (suspend, sessions/revoke) that is still always asked first. `always`: the API asks for
- * the passkey in every enforcement state.
+ * the passkey in every enforcement state, so its first answer comes before any change and gives the exact values.
  */
 export function useGuard(ctx: Ctx) {
   const { approve, panel, cancel } = useApproval();
@@ -264,6 +264,7 @@ export function useGuard(ctx: Ctx) {
       return withStepUp({
         send,
         expect,
+        preview: always ? undefined : { action: expect.action, target: expect.target, params: preview },
         approve: (a) => approve(a, "passkey", who),
         api: adminApi,
         admin: ctx.admin,
