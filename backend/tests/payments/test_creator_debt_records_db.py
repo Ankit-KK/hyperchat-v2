@@ -16,7 +16,7 @@ from tests.payments.owner_records import NOTES, adjust, confirm, forget_records,
 from tests.payments.safeguard_standin import restore_confirmed
 from tests.payments.test_accounting_db import _apply, _evidence, _ref
 from tests.payments.test_creator_reserves_db import (
-    _blocked, _count, _identity, _instead, _listed, _old_batch, _stages, _together, _without)
+    RECORD as ADJUST, _blocked, _count, _identity, _instead, _listed, _old_batch, _stages, _together, _without)
 from tests.payments.test_ledger_db import LEDGER, _paid_in, _post, _set_rate, as_role
 from tests.payments.test_ledger_held_funds_db import _export_event, _problem
 from tests.payments.test_ledger_payout_db import BUILD, _admin, _build, drop_alerts, rule  # noqa: F401 (the fixtures)
@@ -1235,6 +1235,44 @@ def test_a_lost_write_off_is_entered_with_its_debts(new):
     assert c.stands() == (40, {}, "written_off_too_much")
 
 
+def _written_off_and_lost(new) -> tuple[Creator, dict, int]:
+    """A deduction X of 50 and its write-off w, both lost in a restore: (the creator, their times, the old number of X)."""
+    c = _owing(new)
+    c.write_off("w", 50)
+    with fixture_db() as conn:
+        times = {k: conn.execute("SELECT recorded_at FROM public.ledger_adjustments WHERE id = %s", (c.adjustment[k],)
+                                 ).fetchone()[0] for k in ("X", "w")}
+    _forget(*reversed(NOTES), "ledger_adjustments")
+    return c, times, c.adjustment["X"]
+
+
+def test_a_write_off_entered_again_names_the_new_number_of_its_deduction(new):
+    c, times, old = _written_off_and_lost(new)
+    with _unconfirmed():
+        c.adj("X", -50, at=times["X"])
+        number = c.adjustment["X"]
+        assert number != old
+        c.adjustment["X"] = old  # as the register still says
+        c.write_off("w", 50, at=times["w"], covers={"X": 50}, want="deduction_mismatch")
+        c.adjustment["X"] = number
+        c.write_off("w", 50, at=times["w"], covers={"X": 50})
+    assert c.stands() == (0, {}, None)
+    c.adj("Y", 1, of="X", want="above_deduction")  # all of it was written off
+
+
+def test_a_write_off_entered_again_names_only_earlier_deductions_of_its_creator(new):
+    c, times, _ = _written_off_and_lost(new)
+    other = new()
+    with _unconfirmed():
+        c.adj("a credit", 50, at=times["X"])
+        c.adj("a later deduction", -50, at=c.now())
+        other.adj("of another creator", -50, at=times["X"])
+        c.adjustment |= other.adjustment
+        for wrong in ("a credit", "a later deduction", "of another creator"):
+            c.write_off("w", 50, at=times["w"], covers={wrong: 50}, want="deduction_mismatch")
+    assert _count("ledger_adjustments") == 3
+
+
 def test_an_original_time_is_accepted_only_before_the_confirmation_and_never_from_the_future(new):
     c = new()
     at = c.now()
@@ -1488,3 +1526,14 @@ def test_without_the_stop_a_payout_would_follow_one_that_came_back(new):
     assert c.build() == "exported_payout_voided"
     with _instead("public.ledger_payout_stop(uuid)", _without("RETURN 'exported_payout_voided';", "RETURN NULL;")):
         assert c.build() == "instructed"
+
+
+def test_without_the_check_of_its_debts_a_written_off_deduction_could_be_credited(new):
+    c, times, old = _written_off_and_lost(new)
+    with _instead(ADJUST, _without("d.kind = 'adjustment' AND NOT EXISTS (", "false AND NOT EXISTS (")), _unconfirmed():
+        c.adj("X", -50, at=times["X"])
+        number, c.adjustment["X"] = c.adjustment["X"], old
+        c.write_off("w", 50, at=times["w"], covers={"X": 50})
+        c.adjustment["X"] = number
+    c.adj("Y", 50, of="X")
+    assert c.money() == (0, 0, 50)  # the same 50 a second time

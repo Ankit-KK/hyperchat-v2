@@ -45,7 +45,9 @@ before it counts (not voided, or exported), because what that one settled per do
   lines for THIS database (transcription_database(), 0116: another one after a restore). Until then
   ledger_payout_walk_prepare expires and voids nothing, and ledger_payout_batch_close and the calculation answer
   restore_unconfirmed. Only until then can a step or an adjustment that the restore lost be entered with its original time,
-  from the register and with the same passkey. The installation writes no confirmation, so the first one is needed too. docs/backup-recovery.md
+  from the register and with the same passkey. An adjustment entered again gets a new number, and a later record names that
+  one: a write-off whose debts name anything but an earlier deduction of the creator is refused. The installation writes no
+  confirmation, so the first one is needed too. docs/backup-recovery.md
   has the confirmation as a step of its own.
 * ledger_adjustments_guard: a row in any of the three tables needs the recorded owner's grant for its action, spent and
   claimed in the same transaction, whoever writes it.
@@ -1186,6 +1188,11 @@ ADJUST_SQL = f"""
             ELSIF p_recorded_at IS NOT NULL AND abs(p_amount_inr_paise) > v_left THEN  -- entered again: not measured, but capped
                 RETURN jsonb_build_object('result', 'above_unresolved', 'unresolved_inr_paise', v_left);
             END IF;
+        ELSIF EXISTS (SELECT 1 FROM jsonb_to_recordset(v_covers) AS d(kind text, id text)  -- a write-off entered again
+                      WHERE d.kind = 'adjustment' AND NOT EXISTS (
+                          SELECT 1 FROM {ADJUSTMENTS} j WHERE j.id::text = d.id AND j.streamer_id = p_streamer
+                          AND j.kind = 'adjustment' AND j.amount_inr_paise < 0 AND j.recorded_at < p_recorded_at)) THEN
+            RETURN jsonb_build_object('result', 'deduction_mismatch');  -- a deduction entered again has a new number
         END IF;
         IF p_recorded_at IS NULL AND (p_kind = 'write_off' OR p_resolves IS NOT NULL) THEN
             -- it rests on the calculation's own notes and checks, so it is refused whenever that one waits or stops
