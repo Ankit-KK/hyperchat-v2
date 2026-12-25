@@ -3029,7 +3029,7 @@ HEAD_DELTAS = {
                    "of the safeguards agency payments still need leaves out payee_verification_bound only while that text and "
                    "0117's trigger are installed and every verification that counts was approved for its row; the other four "
                    "entries stay. No other PAY-15 payment object, role or grant changes",
-                   pins={"agency_payment_safeguards_missing": "2f5996e489605866c21e1af46cb44873"}),
+                   pins={"agency_payment_safeguards_missing": "602752dca34b5e126c6aed1488218036"}),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

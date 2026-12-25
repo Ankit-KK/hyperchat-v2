@@ -9383,6 +9383,7 @@ def test_9024_changes_two_bodies_and_nothing_else_and_its_downgrade_restores_bot
         assert after[1:] == before[1:] and after[0].count("step_up_required") == 2
         assert after_list[1:] == before_list[1:]
         assert hashlib.md5(after[0].encode()).hexdigest() in after_list[0]  # the list knows this text of the function
+        assert "agency_payee_changed" in after[0] and "agency_payee_changed" not in before[0]
         assert "PERFORM public.stepup_authorize" not in after[0]  # its answer is never discarded
         level = after[0].index("current_setting('transaction_isolation') <> 'read committed'")
         assert level < after[0].index("public.users") and "transaction_isolation" not in before[0]

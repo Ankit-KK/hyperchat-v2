@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { outcomeOf } from "./admin";
-import { payoutText, paymentBody, verificationApproval, verificationBody } from "./funds";
+import { longNumberHint, payoutText, paymentBody, verificationApproval, verificationBody } from "./funds";
 
 describe("a payment record's body", () => {
   const input = { paid_on: "2026-12-09", method: "bank_transfer", reference: " UTR-1 ", note: " " };
@@ -40,6 +40,14 @@ describe("a verification body", () => {
       },
     });
   });
+  it("asks for a second look at a long tax or registration number only", () => {
+    expect(longNumberHint({ tax_id: "29ABCDE1234F1Z5", registration_id: "AAA-1234" })).toBeNull();
+    expect(longNumberHint({ beneficiary_ref: "123456789012" })).toBeNull(); // the API refuses that one
+    expect(longNumberHint({ tax_id: "123456789012", registration_id: "1234 5678 9012" })).toBe(
+      "Long number in: Registration id, Tax id. Check that it is not a bank account number.",
+    );
+  });
+
   it("needs evidence to verify and a reason to revoke", () => {
     expect(verificationBody({ action: "verify", fields: {}, evidence: " ", reason: "" }).ok).toBe(false);
     expect(verificationBody({ action: "revoke", fields: {}, evidence: "", reason: " " }).ok).toBe(false);

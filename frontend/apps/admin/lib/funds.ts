@@ -83,6 +83,18 @@ export function verificationBody(input: {
   };
 }
 
+/** A tax or registration number may be long, so it is never refused: the page only asks for a second look. */
+export function longNumberHint(fields: Record<string, string>): string | null {
+  const long = VERIFICATION_FIELDS.filter(
+    ([key]) =>
+      (key === "tax_id" || key === "registration_id") &&
+      /[0-9]{9}|[0-9]{3,6}([ -][0-9]{3,6}){2}/.test(fields[key] ?? ""),
+  ).map(([, label]) => label);
+  return long.length
+    ? `Long number in: ${long.join(", ")}. Check that it is not a bank account number.`
+    : null;
+}
+
 /**
  * What the passkey must cover for this body, worked out here so that an answer naming anything else is refused (backend
  * verification_params, migration 9024). The country is the API's to add: it is shown, not entered. The evidence is one
