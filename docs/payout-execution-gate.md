@@ -151,7 +151,7 @@ Withholding one unsettled foreign donation (0122) opens none of these. Each stil
 | Gate (codes) | Where | Test |
 |---|---|---|
 | **A safeguard is not installed** (`safeguards_missing`, 0123) | approver, manifest, export, re-delivery, clearance | `test_payout_safeguards_db.py` |
-| **Payout records of this database not confirmed** (`restore_unconfirmed`, 0125) | expiry, close, approval, reject, manifest, export, re-delivery, clearance | `test_creator_reserves_db.py` |
+| **Payout records of this database not confirmed** (`restore_unconfirmed`, 0125) | payout build, write-off, expiry, close, approval, reject, manifest, export, re-delivery, clearance | `test_creator_reserves_db.py`, `test_creator_debt_records_db.py` |
 | **The creator's reserve changed since the build** (`reserve_changed`, 0125) | close, every later stage | same file |
 | **An earlier payout is open** (`earlier_payout_open`, 0125) | payout build, write-off | `test_creator_debt_records_db.py` |
 | **What is owed is not explained** (`debt_not_explained`, `records_differ`, `written_off_too_much`, 0125) | payout build, write-off | same file |
