@@ -1159,7 +1159,7 @@ ADJUST_SQL = f"""
             IF v_left IS NULL THEN
                 RETURN jsonb_build_object('result', 'write_off_mismatch');
             ELSIF p_recorded_at IS NOT NULL AND abs(p_amount_inr_paise) > v_left THEN  -- entered again: not measured, but capped
-                RETURN jsonb_build_object('result', 'above_unresolved', 'left_inr_paise', v_left);
+                RETURN jsonb_build_object('result', 'above_unresolved', 'unresolved_inr_paise', v_left);
             END IF;
         END IF;
         IF p_recorded_at IS NULL AND (p_kind = 'write_off' OR p_resolves IS NOT NULL) THEN
@@ -1214,7 +1214,7 @@ ADJUST_SQL = f"""
             ELSIF w.unresolved > 0 AND w.oldest <> p_resolves THEN  -- a deduction there changes what is too much here
                 RETURN jsonb_build_object('result', 'earlier_write_off_first', 'id', w.oldest);
             ELSIF abs(p_amount_inr_paise) > w.unresolved THEN
-                RETURN jsonb_build_object('result', 'above_unresolved', 'left_inr_paise', w.unresolved);
+                RETURN jsonb_build_object('result', 'above_unresolved', 'unresolved_inr_paise', w.unresolved);
             END IF;
         END IF;
         IF p_kind = 'write_off' THEN

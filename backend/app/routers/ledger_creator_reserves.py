@@ -186,7 +186,7 @@ def _refuse(result: dict) -> AuthError:
     elif code == "earlier_write_off_first":
         message = f"{message} (number {result['id']})"
     elif code == "above_unresolved":
-        message = f"{message} ({result['left_inr_paise']} paise)"
+        message = f"{message} ({result['unresolved_inr_paise']} paise)"
     return AuthError(status, message, code, code)
 
 

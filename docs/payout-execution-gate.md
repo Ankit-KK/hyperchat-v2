@@ -153,7 +153,8 @@ and what is still open. Both ways use `POST /api/v1/admin/ledger/creators/{id}/a
 
 * **Deduct it again**, the usual way: an amount below 0. It is a real deduction. A later refund can leave the creator owing it.
 * **Leave it with the creator**: `kind: write_off_left` and the exact amount. It changes no balance; `left_with_creator` in the
-  list only says how much was left of which write-off, and why. Never add it up as money. It has its own condition, below.
+  list only says how much was left of which write-off, and why. Never add it up as money. It has a condition of its own: "Required before
+  money is left with a creator", below.
 
 Every adjustment needs evidence. For a decision on a write-off a short note by the owner is enough as the file.
 
@@ -169,9 +170,6 @@ again. The list shows both amounts and the difference (`decided_above_inr_paise`
 confirmation after a restore. Repair it with a credit that names the deduction (`undoes`), at most for the difference. An
 amount that was left needs no repair: it moved no money. If the donation is approved again after the credit, the write-off is
 open again.
-
-**Condition for leaving money with a creator:** before `write_off_left` is used with real money, the accountant has confirmed
-how such an amount is classified. The database does not check this. The deduction does not depend on it.
 
 ## Every gate a payout passes, with its test
 
@@ -237,6 +235,11 @@ donations, and before the verification of bank receipts is activated (2026-12-24
 
 - **0145** adds a recorded history of the settlement hold.
 - **0146** adds the reconciliation of settlement refund lines.
+
+## Required before money is left with a creator: the accountant's confirmation
+
+Before `write_off_left` (0125) is used with real money, the accountant has confirmed how such an amount is classified (owner
+2026-12-26). The database does not check this. The deduction does not depend on it.
 
 ## Concurrency: the payout fence (L2, owner 12-13)
 

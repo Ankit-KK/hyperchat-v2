@@ -3161,7 +3161,7 @@ HEAD_DELTAS = {
                    "ledger_creator_reinstatements_list": _fn(
                        "p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer", "record", "plpgsql", _SPT_ONLY,
                        "s")},
-        pins={"ledger_shadow_adjustment_record": "a5733a1faf36076b8c8ee701095518e7",  # md5(prosrc)
+        pins={"ledger_shadow_adjustment_record": "9a0436c518a0551b55210d6094a6f3c0",  # md5(prosrc)
               "ledger_creator_reserve_record": "a277deced3411bb932ec79c485d89eff",
               "ledger_payout_restore_confirm": "6c9abd597afd50e0a448b94dcfdac2b3",
               "ledger_creator_reserves_list": "322310f16ed2b790841ba48074852c91",

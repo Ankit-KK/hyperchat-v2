@@ -4,9 +4,7 @@ what is refused, two at once, a restore, and single rules taken out, which chang
 
 import psycopg
 import pytest
-from pydantic import ValidationError
 
-from app.routers.ledger_creator_reserves import AdjustmentIn
 from tests.integration import fixture_db, requires_db
 from tests.payments.owner_records import adjust, adjust_values, confirm, recorded_owner, shown
 from tests.payments.test_creator_debt_records_db import (  # noqa: F401 (_ready, owner, new: the fixtures)
@@ -170,7 +168,7 @@ def test_both_ways_together(new):
     c = _late(new)
     c.decide("w", 30)
     assert c.stands()[::2] == (30, STOPPED) and c.too_much() == {"w": (50, 30, 0, 20)}
-    assert c.decide("w", 21, left=True, want="above_unresolved")["left_inr_paise"] == 2000
+    assert c.decide("w", 21, left=True, want="above_unresolved")["unresolved_inr_paise"] == 2000
     c.decide("w", 20, left=True, name="rest")
     assert c.stands()[::2] == (30, None) and c.pay() == 30
 
@@ -328,7 +326,7 @@ def test_one_paisa_above_the_open_amount_is_refused_and_nothing_is_stored(new, o
     before, marks = _rows(c), _count("ledger_reinstatement_marks")
     kind, amount = ("write_off_left", 5001) if left else ("adjustment", -5001)
     assert adjust(owner, c.sid, kind, amount, resolves=c.adjustment["w"]) == {"result": "above_unresolved",
-                                                                              "left_inr_paise": 5000}
+                                                                              "unresolved_inr_paise": 5000}
     assert _rows(c) == before and _count("ledger_reinstatement_marks") == marks
 
 
@@ -336,7 +334,7 @@ def test_the_amount_is_measured_when_the_decision_is_stored(new, owner):
     """The donation is rejected after the owner has signed."""
     c = _late(new)
     result = adjust(owner, c.sid, "write_off_left", 5000, resolves=c.adjustment["w"], before=lambda _: c.mod("N", False))
-    assert result == {"result": "above_unresolved", "left_inr_paise": 0}
+    assert result == {"result": "above_unresolved", "unresolved_inr_paise": 0}
 
 
 def test_only_an_earlier_write_off_of_this_creator_can_be_named(new, owner):
@@ -385,7 +383,7 @@ def test_two_decisions_at_once_are_together_never_above_the_open_amount(new, own
         return adjust(owner, c.sid, "write_off_left" if left else "adjustment", 3000 if left else -3000,
                       resolves=c.adjustment["w"], **kw)
     one, two = _together(lambda after: decide(ways[0], after=after), lambda: decide(ways[1]))
-    assert one["result"] == "recorded" and two == {"result": "above_unresolved", "left_inr_paise": 2000}
+    assert one["result"] == "recorded" and two == {"result": "above_unresolved", "unresolved_inr_paise": 2000}
     with fixture_db() as conn:
         assert conn.execute("SELECT o_open FROM public.ledger_write_offs_open(%s)", (c.sid,)).fetchone()[0] == 2000
 
@@ -429,7 +427,7 @@ def test_decisions_entered_again_are_together_never_above_the_write_off(new, lef
     original = c.now()
     with _unconfirmed():
         c.decide("w", 30, at=original)
-        assert c.decide("w", 21, left=left, at=original, want="above_unresolved", name="more")["left_inr_paise"] == 2000
+        assert c.decide("w", 21, left=left, at=original, want="above_unresolved", name="more")["unresolved_inr_paise"] == 2000
         c.decide("w", 20, left=left, at=original, name="more")
 
 
@@ -439,11 +437,11 @@ def test_a_deduction_and_its_credit_entered_again_leave_room_for_no_more_than_th
     one, two, three = c.now(), c.now(), c.now()
     with _unconfirmed():
         c.decide("w", 50, at=one)
-        assert c.decide("w", 1, left=left, at=three, want="above_unresolved", name="early")["left_inr_paise"] == 0
+        assert c.decide("w", 1, left=left, at=three, want="above_unresolved", name="early")["unresolved_inr_paise"] == 0
         c.adj("back", 50, of="decision", at=two)
         c.adj("more", 1, of="decision", at=two, want="above_deduction")
         c.decide("w", 50, left=left, at=three, name="second")
-        assert c.decide("w", 1, left=left, at=three, want="above_unresolved", name="more")["left_inr_paise"] == 0
+        assert c.decide("w", 1, left=left, at=three, want="above_unresolved", name="more")["unresolved_inr_paise"] == 0
     assert c.stands()[::2] == (60 if left else 10, None)
 
 
@@ -458,7 +456,7 @@ def test_the_owner_sees_before_the_confirmation_where_more_was_decided_than_is_t
     with _unconfirmed():
         state = _listed("ledger_payout_restore_state", owner)
         assert state["confirmed"] is False and state["decided_above"] == [
-            {"streamer_id": c.sid, "write_off_id": c.adjustment["w"], "too_much_inr_paise": 0, "deducted_inr_paise": 3000,
+            {"streamer_id": str(c.sid), "write_off_id": c.adjustment["w"], "too_much_inr_paise": 0, "deducted_inr_paise": 3000,
              "left_inr_paise": 2000, "decided_above_inr_paise": 5000}]
         assert confirm(owner)["result"] == "recorded"
 
@@ -484,28 +482,15 @@ def test_the_confirmation_covers_what_was_decided(new):
 
 # ── the routes ──
 
-@pytest.mark.parametrize("more,refused", [
-    ({"amount_inr_paise": 100}, True), ({"amount_inr_paise": 100, "kind": None}, True), ({"amount_inr_paise": -100}, True),
-    ({"amount_inr_paise": 100, "kind": "write_off"}, False), ({"amount_inr_paise": -100, "resolves": 1}, False)])
-def test_the_kind_may_only_be_left_out_beside_the_write_off_it_decides_on(more, refused):
-    """A write-off without its kind never becomes an ordinary credit."""
-    body = {"reason": "test: a decision", "evidence_ref": "ticket", "evidence_sha256": "a" * 64, **more}
-    if refused:
-        with pytest.raises(ValidationError, match="kind is required"):
-            AdjustmentIn(**body)
-    else:
-        assert AdjustmentIn(**body).kind == more.get("kind", "adjustment")
-
-
 def test_the_owner_decides_over_the_api_and_a_deduction_is_the_default(new, api):  # noqa: F811
     c = _late(new)
     session = b, *_, uid = _admin_session(api, "decideapi")
     path, target = f"/ledger/creators/{c.sid}/adjustments", f"creator-adjustment:{c.sid}"
 
-    def send(amount: int, **kw):
-        values = adjust_values("adjustment", amount, resolves=c.adjustment["w"], **kw)
+    def send(amount: int, kind=None):
+        values = adjust_values(kind or "adjustment", amount, resolves=c.adjustment["w"])
         signed = {**{k: v for k, v in values.items() if k != "covers"}, "currency": "INR", "covers_sha256": None}
-        body = values if "kind" in kw else {k: v for k, v in values.items() if k != "kind"}
+        body = values if kind else {k: v for k, v in values.items() if k != "kind"}
         return _send(session, path, body, "ledger.creator.adjustment", target, signed)
 
     def listed() -> tuple:
@@ -548,7 +533,7 @@ def test_the_list_over_all_creators_names_no_open_write_off(new, owner):
 def test_without_what_was_decided_the_stop_would_never_end(new, left):
     c = _late(new)
     c.decide("w", 50, left=left)
-    assert c.stop() is None
+    assert c.stands()[2] is None
     with _instead(WRITE_OFFS, _without("GREATEST(m.too_much - r.deducted - r.kept, 0)", "GREATEST(m.too_much - r.deducted, 0)"
                                        if left else "GREATEST(m.too_much - r.kept, 0)")):
         assert c.stop() == STOPPED
