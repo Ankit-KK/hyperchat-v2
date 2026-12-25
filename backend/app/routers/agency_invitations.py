@@ -98,7 +98,8 @@ async def create_invitation(body: InvitationIn, request: Request,
 
 
 @invitations_router.get("")
-async def list_invitations(request: Request, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+async def list_invitations(request: Request, limit: int = Query(50, ge=1, le=200),
+                           offset: int = Query(0, ge=0, le=100_000),
                            principal: AgencyPrincipal = Depends(require_agency)) -> dict:
     """This agency's invitations, newest first: the address it entered, the dates and a status only."""
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -135,7 +136,7 @@ _AFFILIATION_SQL = """
 
 @affiliations_router.get("")
 async def list_affiliations(request: Request, state: str = "needs_admin_review",
-                            limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                            limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
                             current: CurrentUser = Depends(require_admin)) -> dict:
     """Affiliation records, newest first; state: needs_admin_review (default), pending_identity, active, refused,
     terminated or all."""

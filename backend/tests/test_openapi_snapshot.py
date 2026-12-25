@@ -37,3 +37,13 @@ def test_the_snapshot_holds_the_routes_the_frontend_foundation_reads(rendered):
     for path in ("/api/v1/public/config", "/api/v1/metrics/showcase", "/api/v1/public/streamers/{slug}",
                  "/api/v1/auth/session", "/api/v1/auth/login"):
         assert path in paths, path
+
+
+def test_every_list_offset_has_an_upper_limit(rendered):
+    import json
+
+    offsets = {f"{method} {path}": p["schema"].get("maximum") for path, methods in json.loads(rendered)["paths"].items()
+               for method, operation in methods.items() for p in operation.get("parameters", ())
+               if p["name"] == "offset"}
+    assert offsets  # an empty walk must not pass
+    assert [route for route, maximum in offsets.items() if maximum is None] == []
