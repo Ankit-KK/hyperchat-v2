@@ -4,9 +4,11 @@ what is refused, two at once, a restore, and single rules taken out, which chang
 
 import psycopg
 import pytest
+from pydantic import ValidationError
 
+from app.routers.ledger_creator_reserves import AdjustmentIn
 from tests.integration import fixture_db, requires_db
-from tests.payments.owner_records import adjust, adjust_values, recorded_owner, shown
+from tests.payments.owner_records import adjust, adjust_values, confirm, recorded_owner, shown
 from tests.payments.test_creator_debt_records_db import (  # noqa: F401 (_ready, owner, new: the fixtures)
     Creator, _open, _owing, _ready, _unconfirmed, new, owner)
 from tests.payments.test_creator_reserves_api_db import A, _send
@@ -197,6 +199,60 @@ def test_a_credit_that_takes_the_deduction_back_opens_the_question_again(new):
     assert c.stands()[::2] == (60, STOPPED) and c.too_much() == {"w": (50, 0, 0, 50)}
 
 
+def _credited(new, second_first: bool) -> Creator:
+    """The same facts in two orders: W1 is decided by a deduction, a second write-off follows a deduction of 30, and a credit
+    takes the first deduction back. `second_first`: the second write-off comes before the decision."""
+    c = _owing(new)
+    early = c.early()
+    c.write_off("w", 50)
+
+    def second():
+        c.adj("X2", -30)
+        c.write_off("w2", 20)
+    if second_first:
+        second()
+    c.don("N", 60, late=early)
+    c.decide("w", 50)
+    if not second_first:
+        second()
+    assert c.stands()[2] is None
+    c.adj("back", 50, of="decision")
+    assert c.stands()[2] == STOPPED and c.too_much()["w"] == (50, 0, 0, 50)
+    c.decide("w", 50, left=True, name="kept")
+    return c
+
+
+ORDERS = pytest.mark.parametrize("second_first", [False, True], ids=["decided first", "second write-off first"])
+
+
+@ORDERS
+def test_a_credit_counts_for_a_later_write_off_in_every_order(new, second_first):
+    """Without the second write-off the creator would have 30 now, so its 20 are too much."""
+    c = _credited(new, second_first)
+    assert c.stands()[::2] == (50, STOPPED) and c.too_much() == {"w": (50, 0, 50, 0), "w2": (20, 0, 0, 20)}
+    c.decide("w2", 20, name="last")
+    assert c.stands()[::2] == (30, None)
+
+
+def test_a_rejection_after_the_deduction_is_repaired_by_a_credit(new, owner):
+    c = _late(new)
+
+    def listed() -> tuple:
+        x, = _listed("ledger_creator_adjustments_list", owner, c.sid)["written_off_too_much"]
+        return tuple(x[k] // 100 for k in ("too_much_inr_paise", "deducted_inr_paise", "unresolved_inr_paise",
+                                           "decided_above_inr_paise"))
+    c.decide("w", 50)
+    assert listed() == (50, 50, 0, 0)
+    c.mod("N", False)
+    assert c.stands()[::2] == (-50, None) and listed() == (0, 50, 0, 50)
+    c.adj("above", 51, of="decision", want="above_deduction")
+    c.adj("back", 50, of="decision")
+    assert c.stands() == (0, {("N", "decision"): 50}, None)  # nothing is owed; the note about the rejection stays, as every note
+    assert _listed("ledger_creator_adjustments_list", owner, c.sid)["written_off_too_much"] == []
+    c.mod("N", True)  # and the question is open again
+    assert c.stands()[::2] == (60, STOPPED) and c.too_much() == {"w": (50, 0, 0, 50)}
+
+
 @WAYS
 def test_later_earnings_are_paid_as_ever_and_the_debt_is_explained_once(new, left):
     c = _late(new)
@@ -377,6 +433,36 @@ def test_decisions_entered_again_are_together_never_above_the_write_off(new, lef
         c.decide("w", 20, left=left, at=original, name="more")
 
 
+@WAYS
+def test_a_deduction_and_its_credit_entered_again_leave_room_for_no_more_than_the_write_off(new, left):
+    c = _late(new)
+    one, two, three = c.now(), c.now(), c.now()
+    with _unconfirmed():
+        c.decide("w", 50, at=one)
+        assert c.decide("w", 1, left=left, at=three, want="above_unresolved", name="early")["left_inr_paise"] == 0
+        c.adj("back", 50, of="decision", at=two)
+        c.adj("more", 1, of="decision", at=two, want="above_deduction")
+        c.decide("w", 50, left=left, at=three, name="second")
+        assert c.decide("w", 1, left=left, at=three, want="above_unresolved", name="more")["left_inr_paise"] == 0
+    assert c.stands()[::2] == (60 if left else 10, None)
+
+
+def test_the_owner_sees_before_the_confirmation_where_more_was_decided_than_is_too_much(new, owner):
+    """Shown, not refused."""
+    c, other = _late(new), _late(new)
+    other.decide("w", 50)
+    c.decide("w", 30)
+    c.decide("w", 20, left=True, name="rest")
+    assert _listed("ledger_payout_restore_state", owner)["decided_above"] == []
+    c.mod("N", False)
+    with _unconfirmed():
+        state = _listed("ledger_payout_restore_state", owner)
+        assert state["confirmed"] is False and state["decided_above"] == [
+            {"streamer_id": c.sid, "write_off_id": c.adjustment["w"], "too_much_inr_paise": 0, "deducted_inr_paise": 3000,
+             "left_inr_paise": 2000, "decided_above_inr_paise": 5000}]
+        assert confirm(owner)["result"] == "recorded"
+
+
 def test_a_decision_is_never_entered_with_a_time_before_its_write_off(new):
     c = _owing(new)
     before = c.now()
@@ -398,6 +484,19 @@ def test_the_confirmation_covers_what_was_decided(new):
 
 # ── the routes ──
 
+@pytest.mark.parametrize("more,refused", [
+    ({"amount_inr_paise": 100}, True), ({"amount_inr_paise": 100, "kind": None}, True), ({"amount_inr_paise": -100}, True),
+    ({"amount_inr_paise": 100, "kind": "write_off"}, False), ({"amount_inr_paise": -100, "resolves": 1}, False)])
+def test_the_kind_may_only_be_left_out_beside_the_write_off_it_decides_on(more, refused):
+    """A write-off without its kind never becomes an ordinary credit."""
+    body = {"reason": "test: a decision", "evidence_ref": "ticket", "evidence_sha256": "a" * 64, **more}
+    if refused:
+        with pytest.raises(ValidationError, match="kind is required"):
+            AdjustmentIn(**body)
+    else:
+        assert AdjustmentIn(**body).kind == more.get("kind", "adjustment")
+
+
 def test_the_owner_decides_over_the_api_and_a_deduction_is_the_default(new, api):  # noqa: F811
     c = _late(new)
     session = b, *_, uid = _admin_session(api, "decideapi")
@@ -412,7 +511,12 @@ def test_the_owner_decides_over_the_api_and_a_deduction_is_the_default(new, api)
     def listed() -> tuple:
         x, = b.get(A + path).json()["written_off_too_much"]
         assert (x["write_off_id"], x["amount_inr_paise"], x["too_much_inr_paise"]) == (c.adjustment["w"], 5000, 5000)
-        return x["deducted_inr_paise"], x["left_inr_paise"], x["unresolved_inr_paise"]
+        open_ = x["unresolved_inr_paise"]
+        assert x.get("ways") == ([
+            {"way": "deduct", "default": True, "kind": "adjustment", "amount_inr_paise": -open_},
+            {"way": "leave", "default": False, "kind": "write_off_left", "amount_inr_paise": open_}] if open_ else None)
+        assert "text" not in x
+        return x["deducted_inr_paise"], x["left_inr_paise"], open_
     with recorded_owner(uid):
         assert listed() == (0, 0, 5000)
         r = send(-5001)
@@ -423,8 +527,13 @@ def test_the_owner_decides_over_the_api_and_a_deduction_is_the_default(new, api)
         assert send(100).json()["code"] == "bad_request"  # leaving is never a side effect
         assert send(-3000).status_code == 201 and listed() == (3000, 0, 2000)
         assert send(2000, kind="write_off_left").status_code == 201 and listed() == (3000, 2000, 0)
-    assert [(a["kind"], a["amount_inr_paise"], a["left_inr_paise"]) for a in b.get(A + path).json()["adjustments"]][:2] == [
-        ("write_off_left", 0, 2000), ("adjustment", -3000, None)]
+    kept, deducted, *_ = b.get(A + path).json()["adjustments"]
+    assert (deducted["kind"], deducted["amount_inr_paise"], deducted["left_with_creator"]) == ("adjustment", -3000, None)
+    assert (kept["kind"], kept["amount_inr_paise"]) == ("write_off_left", 0) and "left_inr_paise" not in kept
+    assert kept["left_with_creator"] == {"write_off_id": c.adjustment["w"], "inr_paise": 2000, "reason": kept["reason"]}
+    c.mod("N", False)
+    x, = b.get(A + path).json()["written_off_too_much"]
+    assert (x["decided_above_inr_paise"], "ways" in x) == (5000, False) and "credit that names the deduction" in x["text"]
 
 
 def test_the_list_over_all_creators_names_no_open_write_off(new, owner):
@@ -468,6 +577,14 @@ def test_without_the_effect_on_later_write_offs_the_creator_would_pay_twice(new)
         assert c.too_much()["w2"][3] == 30
         c.decide("w2", 30, name="second")
         assert c.money() == (0, 0, -20)
+
+
+@ORDERS
+def test_without_the_credit_the_answer_would_depend_on_the_order(new, second_first):
+    c = _credited(new, second_first)
+    with _instead(DEBTS, _without("OR v.undoes_id = k.id", "OR (v.undoes_id = k.id AND k.recorded_at > p_at)")):
+        assert c.too_much()["w2"][3] == (20 if second_first else 0)
+        assert c.stop() == (STOPPED if second_first else None)
 
 
 def test_without_the_exception_the_decision_itself_would_be_refused(new):

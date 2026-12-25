@@ -152,14 +152,26 @@ afterwards, the debt stands again. The balance says how much is owed; `ledger_re
 and what is still open. Both ways use `POST /api/v1/admin/ledger/creators/{id}/adjustments` and name the write-off (`resolves`):
 
 * **Deduct it again**, the usual way: an amount below 0. It is a real deduction. A later refund can leave the creator owing it.
-* **Leave it with the creator**: `kind: write_off_left` and the exact amount. It changes no balance; `left_inr_paise` only says
-  how much was left. Never add it up as money. **Not with real money before the accountant has confirmed how it is classified.**
+* **Leave it with the creator**: `kind: write_off_left` and the exact amount. It changes no balance; `left_with_creator` in the
+  list only says how much was left of which write-off, and why. Never add it up as money. It has its own condition, below.
+
+Every adjustment needs evidence. For a decision on a write-off a short note by the owner is enough as the file.
 
 Both may be combined, together never above what is still open; the amount is calculated again under the locks of the payout
 calculation. With several write-offs the oldest comes first, because a deduction there changes what is too much in the later
 ones. If more turns out to be too much later, the creator stops again for the difference; the same amount stays decided. A
 rejection of the late donation ends the stop by itself, a refund does not. Neither way ends another stop, hold or reserve, and
 both are refused while the calculation waits or stops for another reason.
+
+**More decided than is too much.** After a decision the late donation can be rejected, or a refund from before the write-off
+can be booked late. Then the write-off was right after all, but the deduction still counts, so the creator owes that amount
+again. The list shows both amounts and the difference (`decided_above_inr_paise`), and so does the page before the
+confirmation after a restore. Repair it with a credit that names the deduction (`undoes`), at most for the difference. An
+amount that was left needs no repair: it moved no money. If the donation is approved again after the credit, the write-off is
+open again.
+
+**Condition for leaving money with a creator:** before `write_off_left` is used with real money, the accountant has confirmed
+how such an amount is classified. The database does not check this. The deduction does not depend on it.
 
 ## Every gate a payout passes, with its test
 

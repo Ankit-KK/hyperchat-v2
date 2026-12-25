@@ -1389,7 +1389,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Creator Adjustments */
+        /**
+         * Creator Adjustments
+         * @description `written_off_too_much`: write-offs that were too high, the oldest first. The first open one carries the two `ways` to
+         *     decide on it; the deduction is the default, leaving the money is always the owner's own choice.
+         */
         get: operations["creator_adjustments_api_v1_admin_ledger_creators__streamer_id__adjustments_get"];
         put?: never;
         /** Record Adjustment */
@@ -4625,7 +4629,8 @@ export interface components {
         /**
          * AdjustmentIn
          * @description A write-off that was too high (`written_off_too_much` in the list) is resolved with `resolves`: usually a deduction, so
-         *     an amount below 0 without a kind. Leaving the money with the creator needs kind `write_off_left` and the exact amount.
+         *     an amount below 0. Only then the kind may be left out. Leaving the money with the creator needs kind `write_off_left`
+         *     and the exact amount.
          */
         AdjustmentIn: {
             /** Amount Inr Paise */
@@ -4637,12 +4642,8 @@ export interface components {
             evidence_sha256: string;
             /** Follows */
             follows?: number | null;
-            /**
-             * Kind
-             * @default adjustment
-             * @enum {string}
-             */
-            kind: "adjustment" | "fee_waiver" | "write_off" | "write_off_left";
+            /** Kind */
+            kind?: ("adjustment" | "fee_waiver" | "write_off" | "write_off_left") | null;
             /** Reason */
             reason: string;
             /** Recorded At */

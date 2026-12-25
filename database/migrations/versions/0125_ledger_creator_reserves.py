@@ -594,7 +594,7 @@ NOT_COUNTING_SQL = f"""
 # booking. A credit or a write-off first makes the debt it names smaller; what it does not need for it is money like any other.
 #   p_gone    donations that did not count then. p_skip: leave this adjustment out. p_marked: only facts that have a mark
 #   p_today   a loss that came back since counts as if it had never been, and a write-off counts less by the deductions
-#             that name it
+#             that name it, and again more by the credits that take those back, whenever either was recorded
 DEBTS_SQL = f"""
     CREATE FUNCTION public.ledger_creator_debts(p_streamer uuid, p_at timestamptz, p_gone uuid[], p_skip bigint,
                                                 p_marked boolean, p_today boolean)
@@ -614,10 +614,10 @@ DEBTS_SQL = f"""
                 AND {_EXPORTED.format("p")}),
         s AS (SELECT h.item_kind AS kind, h.item_id AS id, sum(h.settled_inr_paise) AS settled
               FROM {SHARES} h JOIN x ON x.id = h.instruction_id GROUP BY h.item_kind, h.item_id),
-        cut AS (SELECT k.resolves_id::text AS id, sum(-k.amount_inr_paise - COALESCE((
-                           SELECT sum(b.amount_inr_paise) FROM {ADJUSTMENTS} b WHERE b.undoes_id = k.id), 0)) AS amount
-                FROM {ADJUSTMENTS} k WHERE p_today AND k.streamer_id = p_streamer AND k.resolves_id IS NOT NULL
-                  AND k.recorded_at > p_at GROUP BY k.resolves_id),
+        cut AS (SELECT k.resolves_id::text AS id, sum(-v.amount_inr_paise) AS amount
+                FROM {ADJUSTMENTS} k JOIN {ADJUSTMENTS} v ON v.id = k.id OR v.undoes_id = k.id
+                WHERE p_today AND k.streamer_id = p_streamer AND k.resolves_id IS NOT NULL
+                  AND v.recorded_at > p_at GROUP BY k.resolves_id),
         n AS (SELECT c.kind, c.id, c.age, CASE WHEN p_today THEN GREATEST(c.worth, c.worth_today) ELSE c.worth END
                                           - COALESCE(cut.amount, 0) - COALESCE(s.settled, 0) AS net
               FROM c LEFT JOIN s ON s.kind = c.kind AND s.id = c.id
@@ -1441,13 +1441,18 @@ REINSTATEMENTS_LIST_SQL = _admin_read("ledger_creator_reinstatements_list", _PAG
                 FROM public.ledger_payout_shares(p_streamer, clock_timestamp(), NULL, NULL) s
                 WHERE s.o_item_kind = 'donation' AND s.o_settled > 0 AND s.o_item_id = ANY (
                     {REJECTED.replace("(uuid)", "(p_streamer)")}::text[])), '[]'::jsonb) END)""")
+# more was decided on a write-off than is too much by today's facts, for example after a rejection
+DECIDED_ABOVE = "GREATEST(r.o_deducted + r.o_left - r.o_too_much, 0)"
 ADJUSTMENTS_LIST_SQL = _admin_read("ledger_creator_adjustments_list", _PAGE, _PAGE_CHECKS, f"""jsonb_build_object(
             'total', (SELECT count(*) FROM {ADJUSTMENTS} j WHERE p_streamer IS NULL OR j.streamer_id = p_streamer),
             'adjustments', COALESCE((SELECT jsonb_agg(p.item ORDER BY p.id DESC) FROM (
                 SELECT j.id, jsonb_build_object('id', j.id, 'streamer_id', j.streamer_id, 'kind', j.kind,
                            'amount_inr_paise', j.amount_inr_paise, 'currency', j.currency, 'reason', j.reason,
                            'evidence_ref', j.evidence_ref, 'evidence_sha256', j.evidence_sha256, 'follows_id', j.follows_id,
-                           'undoes_id', j.undoes_id, 'resolves_id', j.resolves_id, 'left_inr_paise', j.left_inr_paise,
+                           'undoes_id', j.undoes_id, 'resolves_id', j.resolves_id,
+                           -- apart from every amount: it moves no money and is never added up
+                           'left_with_creator', CASE WHEN j.kind = 'write_off_left' THEN jsonb_build_object(
+                               'write_off_id', j.resolves_id, 'inr_paise', j.left_inr_paise, 'reason', j.reason) END,
                            'covers', j.covers, 'held_back', j.held_back,
                            'entered_at', j.entered_at,
                            'actor_user_id', j.actor_user_id, 'with_passkey', j.grant_id IS NOT NULL,
@@ -1458,13 +1463,22 @@ ADJUSTMENTS_LIST_SQL = _admin_read("ledger_creator_adjustments_list", _PAGE, _PA
             'written_off_too_much', CASE WHEN p_streamer IS NOT NULL THEN COALESCE((
                 SELECT jsonb_agg(jsonb_build_object('write_off_id', r.o_write_off_id, 'amount_inr_paise', r.o_amount,
                            'too_much_inr_paise', r.o_too_much, 'deducted_inr_paise', r.o_deducted, 'left_inr_paise', r.o_left,
-                           'unresolved_inr_paise', r.o_open) ORDER BY r.o_recorded_at, r.o_write_off_id)
+                           'unresolved_inr_paise', r.o_open, 'decided_above_inr_paise', {DECIDED_ABOVE})
+                           ORDER BY r.o_recorded_at, r.o_write_off_id)
                 FROM {WRITE_OFFS.replace("(uuid)", "(p_streamer)")} r
                 WHERE r.o_too_much + r.o_deducted + r.o_left > 0), '[]'::jsonb) END)""")
 RESTORE_STATE_SQL = _admin_read("ledger_payout_restore_state", "", "", f"""(SELECT jsonb_build_object(
             'confirmed', {CONFIRMED}, 'database', {IDENTITY_SHA}, 'intact', t.o_intact, 'fingerprint_sha256', t.o_fingerprint,
             'reserve_steps', t.o_reserve_steps, 'adjustments', t.o_adjustments, 'exports', t.o_exports,
             'exported_voids', t.o_exported_voids,
+            -- shown to the owner before the confirmation, and no reason to refuse it
+            'decided_above', COALESCE((
+                SELECT jsonb_agg(jsonb_build_object('streamer_id', c.streamer_id, 'write_off_id', r.o_write_off_id,
+                           'too_much_inr_paise', r.o_too_much, 'deducted_inr_paise', r.o_deducted, 'left_inr_paise', r.o_left,
+                           'decided_above_inr_paise', {DECIDED_ABOVE}) ORDER BY r.o_write_off_id)
+                FROM (SELECT DISTINCT j.streamer_id FROM {ADJUSTMENTS} j WHERE j.resolves_id IS NOT NULL) c
+                CROSS JOIN LATERAL {WRITE_OFFS.replace("(uuid)", "(c.streamer_id)")} r
+                WHERE {DECIDED_ABOVE} > 0), '[]'::jsonb),
             'last_confirmed_at', (SELECT c.confirmed_at FROM {CONFIRMATIONS} c ORDER BY c.id DESC LIMIT 1))
             FROM {STATE} t)""")
 

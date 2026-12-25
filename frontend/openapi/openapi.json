@@ -35,7 +35,7 @@
       },
       "AdjustmentIn": {
         "additionalProperties": false,
-        "description": "A write-off that was too high (`written_off_too_much` in the list) is resolved with `resolves`: usually a deduction, so\nan amount below 0 without a kind. Leaving the money with the creator needs kind `write_off_left` and the exact amount.",
+        "description": "A write-off that was too high (`written_off_too_much` in the list) is resolved with `resolves`: usually a deduction, so\nan amount below 0. Only then the kind may be left out. Leaving the money with the creator needs kind `write_off_left`\nand the exact amount.",
         "properties": {
           "amount_inr_paise": {
             "maximum": 9999999999999.0,
@@ -79,15 +79,21 @@
             "title": "Follows"
           },
           "kind": {
-            "default": "adjustment",
-            "enum": [
-              "adjustment",
-              "fee_waiver",
-              "write_off",
-              "write_off_left"
+            "anyOf": [
+              {
+                "enum": [
+                  "adjustment",
+                  "fee_waiver",
+                  "write_off",
+                  "write_off_left"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Kind",
-            "type": "string"
+            "title": "Kind"
           },
           "reason": {
             "maxLength": 500,
@@ -10851,6 +10857,7 @@
     },
     "/api/v1/admin/ledger/creators/{streamer_id}/adjustments": {
       "get": {
+        "description": "`written_off_too_much`: write-offs that were too high, the oldest first. The first open one carries the two `ways` to\ndecide on it; the deduction is the default, leaving the money is always the owner's own choice.",
         "operationId": "creator_adjustments_api_v1_admin_ledger_creators__streamer_id__adjustments_get",
         "parameters": [
           {

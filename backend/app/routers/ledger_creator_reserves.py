@@ -133,8 +133,9 @@ class CoversIn(_Body):
 
 class AdjustmentIn(_Body):
     """A write-off that was too high (`written_off_too_much` in the list) is resolved with `resolves`: usually a deduction, so
-    an amount below 0 without a kind. Leaving the money with the creator needs kind `write_off_left` and the exact amount."""
-    kind: Literal["adjustment", "fee_waiver", "write_off", "write_off_left"] = "adjustment"
+    an amount below 0. Only then the kind may be left out. Leaving the money with the creator needs kind `write_off_left`
+    and the exact amount."""
+    kind: Literal["adjustment", "fee_waiver", "write_off", "write_off_left"] | None = None
     amount_inr_paise: Annotated[StrictInt, Field(ge=-9_999_999_999_999, le=9_999_999_999_999)]
     reason: _Sentence
     evidence_ref: _Reference
@@ -144,6 +145,14 @@ class AdjustmentIn(_Body):
     resolves: _Id | None = None  # the write-off this deduction or this left amount decides on
     recorded_at: AwareDatetime | None = None  # as for a reserve
     covers: CoversIn | None = None  # only with recorded_at, for a write-off
+
+    @model_validator(mode="after")
+    def _kind_or_a_deduction(self):
+        if self.kind is None:
+            if self.resolves is None:
+                raise ValueError("kind is required")
+            self.kind = "adjustment"
+        return self
 
 
 class ConfirmationIn(_Body):
@@ -157,6 +166,10 @@ class ConfirmationIn(_Body):
     reason: _Sentence
     evidence_ref: _Reference
     evidence_sha256: _Sha256
+
+
+_DECIDED_ABOVE = ("More was decided than is too much by today's facts, so the creator may owe a deduction that is no longer "
+                  "needed. A credit that names the deduction (`undoes`) takes it back. An amount left moves no money.")
 
 
 class _Refused(Exception):
@@ -262,7 +275,18 @@ async def record_reserve(streamer_id: str, body: ReserveIn, request: Request,
 @router.get("/ledger/creators/{streamer_id}/adjustments")
 async def creator_adjustments(streamer_id: str, request: Request, limit: _Limit = 50, offset: _Offset = 0,
                               current: CurrentUser = Depends(require_admin)) -> dict:
-    return await _read(request, "ledger_creator_adjustments_list", current.user.id, _creator(streamer_id), limit, offset)
+    """`written_off_too_much`: write-offs that were too high, the oldest first. The first open one carries the two `ways` to
+    decide on it; the deduction is the default, leaving the money is always the owner's own choice."""
+    data = await _read(request, "ledger_creator_adjustments_list", current.user.id, _creator(streamer_id), limit, offset)
+    for w in data["written_off_too_much"]:
+        if w["decided_above_inr_paise"]:
+            w["text"] = _DECIDED_ABOVE
+    first = next((w for w in data["written_off_too_much"] if w["unresolved_inr_paise"]), None)
+    if first:
+        first["ways"] = [
+            {"way": "deduct", "default": True, "kind": "adjustment", "amount_inr_paise": -first["unresolved_inr_paise"]},
+            {"way": "leave", "default": False, "kind": "write_off_left", "amount_inr_paise": first["unresolved_inr_paise"]}]
+    return data
 
 
 @router.post("/ledger/creators/{streamer_id}/adjustments", status_code=201)

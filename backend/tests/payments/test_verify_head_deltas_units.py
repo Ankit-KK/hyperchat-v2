@@ -2826,7 +2826,8 @@ def test_0125_locks_every_table_it_changes_before_it_asks_and_checks_create_last
         full |= {t for s in re.findall(r"DROP TABLE ([^;]+)", sql) for t in re.findall(r"public\.\w+", s)}
         triggered = set(re.findall(r"CREATE TRIGGER \w+ [A-Z ]+ ON (public\.\w+)", sql))
         new = set(module.NEW_TABLES) if upgrade else set()
-        assert full - new <= {t for t in mode if mode[t] == "ACCESS EXCLUSIVE"} and triggered - new <= set(mode)
+        assert full - new <= {t for t in mode if mode[t] == "ACCESS EXCLUSIVE"}
+        assert triggered - new <= {t for t in mode if mode[t] in ("SHARE ROW EXCLUSIVE", "EXCLUSIVE", "ACCESS EXCLUSIVE")}
         asked = set(re.findall(r"(?:FROM|JOIN) (public\.\w+)", statements[len(locks)]))
         assert asked and asked <= set(mode)
         orders.append(order)
