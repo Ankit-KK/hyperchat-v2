@@ -69,7 +69,7 @@ describe("a failed import of which nothing was stored", () => {
     const failed = (code: string) =>
       ({ ok: false, error: { kind: "http", status: 503, error: "text", code } }) as const;
     expect(outcomeOf(failed("not_stored"))).toEqual({ kind: "refused", text: "text" });
-    expect(outcomeOf(failed("outcome_unknown")).kind).toBe("unsure");
+    expect(outcomeOf(failed("outcome_unknown"))).toEqual({ kind: "unsure", text: "text" }); // the API's words alone
   });
 });
 

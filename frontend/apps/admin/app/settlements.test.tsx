@@ -205,22 +205,45 @@ describe("settlements", () => {
     expect(screen.queryByText(/Stored:/)).toBeNull();
   });
 
+  const noAnswer = (): Answer => {
+    throw new TypeError("no answer");
+  };
+  const UNFINISHED = "The check was not finished. A check never stores anything. Try again.";
+  const UNKNOWN = "HyperChat does not know whether this file was stored. TEST-ONLY: what to do.";
+  const HOW =
+    "HyperChat does not know whether this file was stored. Wait one minute, then choose the same file, unchanged, and press Check the file.";
   it.each([
-    ["not_stored", "The check was not finished. A check never stores anything. Try again.", false],
-    ["outcome_unknown", "HyperChat does not know whether this file was stored.", true],
-  ])(
-    "after a 503 %s it says that it may have gone through: only when that is not known",
-    async (code, error, unsure) => {
-      routes[`POST ${BASE}/import`] = () => answer({ error, code }, 503);
-      await open();
-      choose();
-      await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Check the file" }));
-      });
-      expect(screen.getByText(error, { exact: false })).toBeTruthy();
-      expect(screen.queryByText(/may have gone through/) !== null).toBe(unsure);
-    },
-  );
+    [
+      "Check the file",
+      "not_stored",
+      () => answer({ error: UNFINISHED, code: "not_stored" }, 503),
+      UNFINISHED,
+    ],
+    ["Check the file", "no answer", noAnswer, UNFINISHED],
+    [
+      "Check the file",
+      "502",
+      () => answer({ error: "Bad gateway.", code: null }, 502),
+      `Bad gateway. ${UNFINISHED}`,
+    ],
+    [
+      "Store the file…",
+      "outcome_unknown",
+      () => answer({ error: UNKNOWN, code: "outcome_unknown" }, 503),
+      UNKNOWN,
+    ],
+    ["Store the file…", "no answer", noAnswer, HOW],
+  ])("%s, then %s: says only what is certain and what to do", async (button, _, reply, text) => {
+    routes[`POST ${BASE}/import`] = reply;
+    await open();
+    choose();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: button }));
+    });
+    expect(await screen.findByText(text)).toBeTruthy(); // the whole message
+    expect(screen.queryByText(/may have gone through|details below/)).toBeNull();
+    expect(posts()).toHaveLength(1); // never sent again by itself
+  });
 
   it("says the data is unavailable when the sync read fails", async () => {
     routes[`GET ${BASE}/sync`] = () => answer({ error: "down" }, 503);

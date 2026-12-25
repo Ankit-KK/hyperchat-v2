@@ -327,6 +327,7 @@ function Import({ ctx, guard, onImported }: { ctx: Ctx; guard: Guard; onImported
                 d.result === "already_imported"
                   ? "This file is already stored."
                   : `Checked: ${d.rows} rows can be read. Nothing was stored.`,
+              "The check was not finished. A check never stores anything. Try again.",
             )
           }
         >
@@ -351,6 +352,8 @@ function Import({ ctx, guard, onImported }: { ctx: Ctx; guard: Guard; onImported
                 d.result === "already_imported"
                   ? "This file is already stored; nothing changed."
                   : `Stored: ${d.rows} rows.`,
+              // the import may still be running, so the stored reports cannot tell yet
+              "HyperChat does not know whether this file was stored. Wait one minute, then choose the same file, unchanged, and press Check the file.",
             )
           }
         >
