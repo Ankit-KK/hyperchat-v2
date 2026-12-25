@@ -6,6 +6,8 @@
   GET  /api/v1/admin/ledger/creators/{streamer_id}/adjustments
   POST /api/v1/admin/ledger/creators/{streamer_id}/adjustments   Step-up ledger.creator.adjustment. The same request again
        answers already_recorded (200) and writes nothing
+  GET  /api/v1/admin/ledger/creators/{streamer_id}/reserve-preview   held and payable now and with another amount
+  GET  /api/v1/admin/ledger/creators/{streamer_id}/reinstatements   the notes on debts that stand again, and what is owed now
   GET  /api/v1/admin/payouts/restore-confirmation             what the recorded owner confirms, and whether it is confirmed
   POST /api/v1/admin/payouts/restore-confirmation             Step-up ledger.payout.restore_confirm
 
@@ -13,14 +15,17 @@ The database definers decide every rule. A passkey of the recorded owner is requ
 names every stored value; the actor is the grant's user, never a value the client sends (SEC-09).
 """
 
-from datetime import date
+import hashlib
+import json
+from datetime import UTC, date
 from typing import Annotated, Literal
+from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from psycopg.rows import dict_row
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from app.auth.dependencies import CurrentUser, client_ip, require_admin
 from app.auth.service import AuthError
@@ -38,7 +43,6 @@ _REFUSALS = {
     "bad_request": (400, "Check the values, the review date and the page size"),
     "not_authorized": (403, "Only an administrator who is signed in can read this"),
     "not_found": (404, "Creator not found"),
-    "amount_not_available": (409, "A reserve of a fixed amount is not available yet; use a percentage"),
     "previous_mismatch": (409, "This reserve was changed meanwhile: load it again"),
     "wrong_step": (409, "Only a reserve in force can be changed or released, and only one per kind can be in force"),
     "unchanged": (409, "Nothing would change"),
@@ -46,6 +50,13 @@ _REFUSALS = {
     "evidence_already_used": (409, "An adjustment with this evidence exists. If this is a further one, name the newest"),
     "earlier_mismatch": (409, "The adjustment named is not the newest one with this evidence"),
     "above_outstanding": (409, "A write-off cannot be larger than what the creator owes"),
+    "deduction_mismatch": (409, "The adjustment named is not an earlier deduction of this creator"),
+    "above_deduction": (409, "Together with earlier credits and write-offs this is more than the deduction"),
+    "restore_unconfirmed": (409, "This waits until the owner has confirmed the payout records of this database"),
+    "already_confirmed": (409, "An original time can only be entered before the confirmation after a restore"),
+    "time_mismatch": (409, "The original time is in the future, or not later than the step before it"),
+    "earlier_payout_open": (409, "A payout of this creator is still open: export, reject or expire it first"),
+    "payouts_stopped": (409, "This creator's payouts are stopped, and a write-off with them"),
     "above_platform_share": (409, "A fee waiver cannot be larger than the platform's share"),
     "database_unknown": (409, "This database cannot be identified, so it cannot be confirmed"),
     "database_changed": (409, "This is another database than the one you looked at: load it again"),
@@ -72,8 +83,14 @@ class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)  # as the definers' btrim
 
 
+def _utc(value) -> str | None:
+    """As the definers sign it."""
+    return value and value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
 class ReserveIn(_Body):
-    """One step of a reserve. `rate_bp` holds that part of every donation that arrives after the step."""
+    """One step of a reserve. `rate_bp` holds that part of every donation that arrives after the step;
+    `amount_inr_paise` holds money that had already arrived, never later earnings."""
     kind: Literal["amount", "rate"]
     step: Literal["imposed", "changed", "released"]
     previous: _Id | None  # the step this one follows; null for the creator's first
@@ -85,6 +102,7 @@ class ReserveIn(_Body):
     review_on: date | None = None
     evidence_ref: _Reference
     evidence_sha256: _Sha256
+    recorded_at: AwareDatetime | None = None  # only for a step lost in a restore, before the confirmation
 
     @model_validator(mode="after")
     def _values_of_the_step(self):
@@ -98,6 +116,18 @@ class ReserveIn(_Body):
         return self
 
 
+class DebtIn(_Body):
+    kind: Literal["donation", "adjustment"]
+    id: Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[0-9a-f-]+$")]
+    amount: Annotated[StrictInt, Field(ge=1, le=9_999_999_999_999)]
+
+
+class CoversIn(_Body):
+    """What a lost write-off covered, as the register holds it."""
+    debts: Annotated[list[DebtIn], Field(min_length=1, max_length=1000)]
+    held_back: Annotated[list[UUID], Field(max_length=100_000)]
+
+
 class AdjustmentIn(_Body):
     kind: Literal["adjustment", "fee_waiver", "write_off"]
     amount_inr_paise: Annotated[StrictInt, Field(ge=-9_999_999_999_999, le=9_999_999_999_999)]
@@ -105,6 +135,9 @@ class AdjustmentIn(_Body):
     evidence_ref: _Reference
     evidence_sha256: _Sha256
     follows: _Id | None = None  # a further adjustment on the same evidence names the newest one with it
+    undoes: _Id | None = None  # a credit: the deduction it takes back, which also brings back a fixed reserve on that money
+    recorded_at: AwareDatetime | None = None  # as for a reserve
+    covers: CoversIn | None = None  # only with recorded_at, for a write-off
 
 
 class ConfirmationIn(_Body):
@@ -129,6 +162,8 @@ def _refuse(result: dict) -> AuthError:
     status, message = _REFUSALS[code]
     if code == "evidence_already_used":
         message = f"{message} (number {result['ids'][0]})"
+    elif code == "payouts_stopped":
+        message = f"{message} ({result['reason']})"
     return AuthError(status, message, code, code)
 
 
@@ -175,8 +210,27 @@ async def reserves(request: Request, limit: _Limit = 50, offset: _Offset = 0,
 @router.get("/ledger/creators/{streamer_id}/reserves")
 async def creator_reserves(streamer_id: str, request: Request, limit: _Limit = 50, offset: _Offset = 0,
                            current: CurrentUser = Depends(require_admin)) -> dict:
-    """The creator's reserves in force and every step, newest first."""
+    """The creator's reserves in force and every step, newest first; what is held and payable now; and, for a fixed amount, each
+    event since it was set that can have made it smaller or larger."""
     return await _read(request, "ledger_creator_reserves_list", current.user.id, _creator(streamer_id), limit, offset)
+
+
+@router.get("/ledger/creators/{streamer_id}/reserve-preview")
+async def reserve_preview(streamer_id: str, request: Request,
+                          amount_inr_paise: Annotated[int, Query(ge=1, le=9_999_999_999_999)],
+                          current: CurrentUser = Depends(require_admin)) -> dict:
+    """What a fixed amount would hold and leave payable, beside what it is now. Writes nothing."""
+    return await _read(request, "ledger_creator_reserve_preview", current.user.id, _creator(streamer_id),
+                       amount_inr_paise)
+
+
+@router.get("/ledger/creators/{streamer_id}/reinstatements")
+async def creator_reinstatements(streamer_id: str, request: Request, limit: _Limit = 50, offset: _Offset = 0,
+                                 current: CurrentUser = Depends(require_admin)) -> dict:
+    """Notes on debts that stand again because the donation that covered them was rejected. A note moves no money, and
+    the notes are never added up: `owed_now_inr_paise` comes from the balance."""
+    data = await _read(request, "ledger_creator_reinstatements_list", current.user.id, _creator(streamer_id), limit, offset)
+    return data | {"text": "This note moves no money."}
 
 
 @router.post("/ledger/creators/{streamer_id}/reserves", status_code=201)
@@ -185,11 +239,11 @@ async def record_reserve(streamer_id: str, body: ReserveIn, request: Request,
                          stepup: StepUp = Depends(step_up(RESERVE_ACTION))):
     """The answer lists the batches with this creator that are already exported: they stay as they are."""
     creator = _creator(streamer_id)
-    params = body.model_dump(mode="json")
+    params = body.model_dump(mode="json") | {"recorded_at": _utc(body.recorded_at)}
     result = await _record(request, stepup, f"creator-reserve:{creator}", params, "ledger_creator_reserve_record",
                            (creator, body.kind, body.step, body.previous, body.amount_inr_paise, body.rate_bp, body.reason,
                             body.creator_text, body.release_condition, body.review_on, body.evidence_ref,
-                            body.evidence_sha256))
+                            body.evidence_sha256, body.recorded_at))
     security_event("ledger_creator_reserve_recorded", level=20, user_id=current.user.id, streamer_id=creator,
                    step=body.step, client_ip=client_ip(request))
     return JSONResponse(result, status_code=201, headers=NO_STORE)
@@ -206,10 +260,13 @@ async def record_adjustment(streamer_id: str, body: AdjustmentIn, request: Reque
                             current: CurrentUser = Depends(require_admin),
                             stepup: StepUp = Depends(step_up(ADJUST_ACTION))):
     creator = _creator(streamer_id)
-    params = body.model_dump(mode="json") | {"currency": "INR"}
+    covers = body.covers and json.dumps(body.covers.model_dump(mode="json"), separators=(",", ":"))
+    params = body.model_dump(mode="json", exclude={"covers"}) | {
+        "currency": "INR", "recorded_at": _utc(body.recorded_at),
+        "covers_sha256": covers and hashlib.sha256(covers.encode()).hexdigest()}
     result = await _record(request, stepup, f"creator-adjustment:{creator}", params, "ledger_shadow_adjustment_record",
                            (creator, body.kind, body.amount_inr_paise, body.reason, body.evidence_ref,
-                            body.evidence_sha256, body.follows))
+                            body.evidence_sha256, body.follows, body.undoes, body.recorded_at, covers))
     if result["result"] == "already_recorded":
         return JSONResponse(result, headers=NO_STORE)
     security_event("ledger_creator_adjustment_recorded", level=20, user_id=current.user.id, streamer_id=creator,

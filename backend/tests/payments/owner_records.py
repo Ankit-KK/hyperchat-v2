@@ -12,6 +12,7 @@ from tests.stepup.test_stepup_db import guards_off, present
 
 RESERVE_ACTION, ADJUST_ACTION, CONFIRM_ACTION = ("ledger.creator.reserve", "ledger.creator.adjustment",
                                                  "ledger.payout.restore_confirm")
+NOTES = ("ledger_reinstatement_marks", "ledger_reinstatement_notes")  # the second names the first
 TABLES = ("ledger_creator_reserve_events", "ledger_adjustments", "ledger_payout_restore_confirmations")
 POLICY = "ledger_payout_approval_policy"
 
@@ -31,9 +32,9 @@ def recorded_owner(uid: str):
 
 
 def forget_records() -> None:
-    """TEST-ONLY: the three tables as after the installation. Another test's clean-up may have taken out single rows, and
+    """TEST-ONLY: these tables as after the installation. Another test's clean-up may have taken out single rows, and
     then the numbering has a gap, as it should."""
-    for table in reversed(TABLES):
+    for table in (*reversed(NOTES), *reversed(TABLES)):
         with guards_off(table) as conn:
             conn.execute(f"DELETE FROM public.{table}")
 
@@ -75,7 +76,7 @@ def _record(uid: str, action: str, target: str, params: dict, function: str, arg
 def reserve_values(**kw) -> dict:
     values = {"kind": "rate", "step": "imposed", "previous": None, "amount_inr_paise": None, "rate_bp": 2500,
               "reason": "test: the internal reason", "creator_text": "test: what the creator reads",
-              "release_condition": "test: when it ends", "review_on": "2099-01-31", **evidence()}
+              "release_condition": "test: when it ends", "review_on": "2099-01-31", **evidence(), "recorded_at": None}
     if kw.get("step") == "released":
         values |= dict.fromkeys(("amount_inr_paise", "rate_bp", "creator_text", "release_condition", "review_on"))
     return values | kw
@@ -83,7 +84,7 @@ def reserve_values(**kw) -> dict:
 
 def reserve_args(sid: str, v: dict) -> tuple:
     return (sid, *(v[k] for k in ("kind", "step", "previous", "amount_inr_paise", "rate_bp", "reason", "creator_text",
-                                  "release_condition", "review_on", "evidence_ref", "evidence_sha256")))
+                                  "release_condition", "review_on", "evidence_ref", "evidence_sha256", "recorded_at")))
 
 
 def reserve(uid: str, sid: str, *, target=None, signed=None, before=None, after=None, **kw) -> dict:
@@ -94,16 +95,19 @@ def reserve(uid: str, sid: str, *, target=None, signed=None, before=None, after=
 
 def adjust_values(kind: str, amount: int, **kw) -> dict:
     return {"kind": kind, "amount_inr_paise": amount, "reason": "test: an audited adjustment", **evidence(), "follows": None,
-            **kw}
+            "undoes": None, "recorded_at": None, "covers": None, **kw}
 
 
 def adjust_args(sid: str, v: dict) -> tuple:
-    return (sid, *(v[k] for k in ("kind", "amount_inr_paise", "reason", "evidence_ref", "evidence_sha256", "follows")))
+    return (sid, *(v[k] for k in ("kind", "amount_inr_paise", "reason", "evidence_ref", "evidence_sha256", "follows", "undoes",
+                                  "recorded_at", "covers")))
 
 
 def adjust(uid: str, sid: str, kind: str, amount: int, *, target=None, signed=None, before=None, after=None, **kw) -> dict:
     v = adjust_values(kind, amount, **kw)
-    return _record(uid, ADJUST_ACTION, target or f"creator-adjustment:{sid}", {**v, "currency": "INR"},
+    params = {k: x for k, x in v.items() if k != "covers"} | {
+        "currency": "INR", "covers_sha256": v["covers"] and hashlib.sha256(v["covers"].encode()).hexdigest()}
+    return _record(uid, ADJUST_ACTION, target or f"creator-adjustment:{sid}", params,
                    "ledger_shadow_adjustment_record", adjust_args(sid, v), signed=signed, before=before, after=after)
 
 

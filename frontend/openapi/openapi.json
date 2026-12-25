@@ -42,6 +42,16 @@
             "title": "Amount Inr Paise",
             "type": "integer"
           },
+          "covers": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoversIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "evidence_ref": {
             "maxLength": 500,
             "minLength": 1,
@@ -82,6 +92,31 @@
             "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
             "title": "Reason",
             "type": "string"
+          },
+          "recorded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded At"
+          },
+          "undoes": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undoes"
           }
         },
         "required": [
@@ -1795,6 +1830,36 @@
         "title": "CorrectionIn",
         "type": "object"
       },
+      "CoversIn": {
+        "additionalProperties": false,
+        "description": "What a lost write-off covered, as the register holds it.",
+        "properties": {
+          "debts": {
+            "items": {
+              "$ref": "#/components/schemas/DebtIn"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Debts",
+            "type": "array"
+          },
+          "held_back": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "title": "Held Back",
+            "type": "array"
+          }
+        },
+        "required": [
+          "debts",
+          "held_back"
+        ],
+        "title": "CoversIn",
+        "type": "object"
+      },
       "CreatorAgency": {
         "additionalProperties": false,
         "properties": {
@@ -2353,6 +2418,39 @@
           "preferred_gateway"
         ],
         "title": "DashboardSettings",
+        "type": "object"
+      },
+      "DebtIn": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "maximum": 9999999999999.0,
+            "minimum": 1.0,
+            "title": "Amount",
+            "type": "integer"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[0-9a-f-]+$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "donation",
+              "adjustment"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "amount"
+        ],
+        "title": "DebtIn",
         "type": "object"
       },
       "DisplayNameResult": {
@@ -4812,7 +4910,7 @@
       },
       "ReserveIn": {
         "additionalProperties": false,
-        "description": "One step of a reserve. `rate_bp` holds that part of every donation that arrives after the step.",
+        "description": "One step of a reserve. `rate_bp` holds that part of every donation that arrives after the step;\n`amount_inr_paise` holds money that had already arrived, never later earnings.",
         "properties": {
           "amount_inr_paise": {
             "anyOf": [
@@ -4893,6 +4991,18 @@
             "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
             "title": "Reason",
             "type": "string"
+          },
+          "recorded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded At"
           },
           "release_condition": {
             "anyOf": [
@@ -10962,9 +11072,134 @@
         ]
       }
     },
+    "/api/v1/admin/ledger/creators/{streamer_id}/reinstatements": {
+      "get": {
+        "description": "Notes on debts that stand again because the donation that covered them was rejected. A note moves no money, and\nthe notes are never added up: `owed_now_inr_paise` comes from the balance.",
+        "operationId": "creator_reinstatements_api_v1_admin_ledger_creators__streamer_id__reinstatements_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer_id",
+            "required": true,
+            "schema": {
+              "title": "Streamer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Creator Reinstatements Api V1 Admin Ledger Creators  Streamer Id  Reinstatements Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Reinstatements",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/creators/{streamer_id}/reserve-preview": {
+      "get": {
+        "description": "What a fixed amount would hold and leave payable, beside what it is now. Writes nothing.",
+        "operationId": "reserve_preview_api_v1_admin_ledger_creators__streamer_id__reserve_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer_id",
+            "required": true,
+            "schema": {
+              "title": "Streamer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "amount_inr_paise",
+            "required": true,
+            "schema": {
+              "maximum": 9999999999999,
+              "minimum": 1,
+              "title": "Amount Inr Paise",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reserve Preview Api V1 Admin Ledger Creators  Streamer Id  Reserve Preview Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reserve Preview",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
     "/api/v1/admin/ledger/creators/{streamer_id}/reserves": {
       "get": {
-        "description": "The creator's reserves in force and every step, newest first.",
+        "description": "The creator's reserves in force and every step, newest first; what is held and payable now; and, for a fixed amount, each\nevent since it was set that can have made it smaller or larger.",
         "operationId": "creator_reserves_api_v1_admin_ledger_creators__streamer_id__reserves_get",
         "parameters": [
           {
@@ -12495,7 +12730,7 @@
     },
     "/api/v1/admin/payouts/batches/{batch_id}/manifest": {
       "get": {
-        "description": "The stored bytes, unchanged, so the file's SHA-256 is the recorded one.",
+        "description": "The stored bytes, unchanged, so the file's SHA-256 is the recorded one. X-Batch-Stopped: a line of it was voided.",
         "operationId": "download_manifest_api_v1_admin_payouts_batches__batch_id__manifest_get",
         "parameters": [
           {

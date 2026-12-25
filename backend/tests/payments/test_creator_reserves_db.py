@@ -14,11 +14,11 @@ import pytest
 from app.payments.payouts import walk
 from tests.integration import db, fixture_db, requires_db
 from tests.payments.owner_records import (
-    TABLES, adjust, adjust_args, adjust_values, call, confirm, forget_records, recorded_owner, reserve, reserve_args,
+    NOTES, TABLES, adjust, adjust_args, adjust_values, call, confirm, forget_records, recorded_owner, reserve, reserve_args,
     reserve_values, shown)
 from tests.payments.safeguard_standin import PAYOUT, restore_confirmed, safeguards_present
 from tests.payments.test_ledger_db import LEDGER, _paid_in, _post, _refund, as_role
-from tests.payments.test_ledger_payout_db import _admin, _build, _now, rule  # noqa: F401 (rule: the fixture)
+from tests.payments.test_ledger_payout_db import _admin, _build, _export_event, _now, rule  # noqa: F401 (rule: the fixture)
 from tests.payments.test_payout_batches_db import (  # noqa: F401 (api, gate_open, policy: the fixtures)
     _admin_session, _approve, _batch, _close, _creator, _digest, _earn, _export, _lines, _post_with, _prepare, _voided, _written,
     api, gate_open, policy)
@@ -81,16 +81,17 @@ def _completed(did: str, at: datetime) -> None:
 RESERVE_CHANGES = {"kind": "amount", "step": "changed", "previous": 1, "amount_inr_paise": 1, "rate_bp": 2501,
                    "reason": "test: another reason", "creator_text": "test: another text for them",
                    "release_condition": "test: another condition", "review_on": "2099-02-01", "evidence_ref": "another",
-                   "evidence_sha256": SHA_A}
+                   "evidence_sha256": SHA_A, "recorded_at": "2026-01-01T00:00:00.000000Z"}
 ADJUST_CHANGES = {"kind": "fee_waiver", "amount_inr_paise": 501, "currency": "USD", "reason": "test: another reason",
-                  "evidence_ref": "another", "evidence_sha256": SHA_A, "follows": 1}
+                  "evidence_ref": "another", "evidence_sha256": SHA_A, "follows": 1, "undoes": 1,
+                  "recorded_at": "2026-01-01T00:00:00.000000Z", "covers_sha256": SHA_A}
 CONFIRM_CHANGES = {"fingerprint_sha256": SHA_A, "reserve_steps": 1, "adjustments": 1, "exports": 10**6, "exported_voids": 10**6,
                    "reason": "test: another reason", "evidence_ref": "another", "evidence_sha256": SHA_A}
 
 
 def test_the_lists_of_changed_values_name_every_value_of_each_record():
     assert set(RESERVE_CHANGES) == set(reserve_values())
-    assert set(ADJUST_CHANGES) == {*adjust_values("adjustment", 1), "currency"}
+    assert set(ADJUST_CHANGES) == {*adjust_values("adjustment", 1), "currency", "covers_sha256"} - {"covers"}
     assert set(CONFIRM_CHANGES) == {*shown(), "reason", "evidence_ref", "evidence_sha256"} - {"database"}
 
 
@@ -216,7 +217,9 @@ BAD_RESERVES = {
     "nothing for the creator": {"creator_text": None}, "no release condition": {"release_condition": None},
     "a short reason": {"reason": "short"}, "a line break": {"creator_text": "test: two\nlines of text"},
     "no evidence": {"evidence_ref": ""}, "no checksum": {"evidence_sha256": "x"},
-    "a release with a rate": {"step": "released", "rate_bp": 2500}}
+    "a release with a rate": {"step": "released", "rate_bp": 2500},
+    "an amount of 0": {"kind": "amount", "rate_bp": None, "amount_inr_paise": 0},
+    "a rate for an amount": {"kind": "amount", "rate_bp": 2500}}
 
 
 @pytest.mark.parametrize("change", BAD_RESERVES.values(), ids=BAD_RESERVES)
@@ -225,10 +228,26 @@ def test_an_incomplete_or_contradictory_step_is_refused_before_anything_else(cha
     assert call("ledger_creator_reserve_record", reserve_args(sid, reserve_values(**change))) == {"result": "bad_request"}
 
 
-def test_a_fixed_amount_and_an_unknown_creator_are_refused(owner):
+BAD_ADJUSTMENTS = {
+    "a deduction that undoes one": {"amount": -1, "undoes": 1}, "a waiver that undoes one": {"kind": "fee_waiver", "undoes": 1},
+    "debts without their time": {"kind": "write_off", "covers": '{"debts": [{"kind": "donation", "id": "x", "amount": 1}]}'},
+    "a time without the debts": {"kind": "write_off", "recorded_at": "2026-01-01T00:00:00.000000Z"},
+    "debts of a credit": {"covers": "{}", "recorded_at": "2026-01-01T00:00:00.000000Z"},
+    "debts that are no text of that kind": {"kind": "write_off", "covers": "[", "recorded_at": "2026-01-01T00:00:00.000000Z"},
+    "debts of another amount": {"kind": "write_off", "recorded_at": "2026-01-01T00:00:00.000000Z", "covers":
+                                '{"held_back": [], "debts": [{"kind": "donation", "id": "x", "amount": 2}]}'},
+    "a write-off below 0": {"kind": "write_off", "amount": -1}, "nothing": {"amount": 0}}
+
+
+@pytest.mark.parametrize("change", BAD_ADJUSTMENTS.values(), ids=BAD_ADJUSTMENTS)
+def test_an_incomplete_or_contradictory_adjustment_is_refused_before_anything_else(change):
     sid, _ = _creator()
-    amount = reserve_values(kind="amount", rate_bp=None, amount_inr_paise=4000)
-    assert call("ledger_creator_reserve_record", reserve_args(sid, amount)) == {"result": "amount_not_available"}
+    kw = {"kind": "adjustment", "amount": 1, **change}
+    values = adjust_values(kw.pop("kind"), kw.pop("amount"), **kw)
+    assert call("ledger_shadow_adjustment_record", adjust_args(sid, values)) == {"result": "bad_request"}
+
+
+def test_an_unknown_creator_is_refused(owner):
     nobody = "00000000-0000-4000-8000-000000000125"
     assert reserve(owner, nobody)["result"] == adjust(owner, nobody, "adjustment", 1)["result"] == "not_found"
 
@@ -265,6 +284,9 @@ def test_with_the_providers_reserve_never_more_than_the_donation_is_held(owner, 
     assert _money(sid) == (8900, 8900, 0)  # 8,010 + 2,225 would be 10,235
     rule(reserve_bp=1000, reserve_days=30)
     assert _money(sid) == (8900, 3115, 5785)  # 890 + 2,225
+    with db("hyperchat_readonly") as conn:  # apart: the provider's part first
+        assert conn.execute("SELECT o_provider_rate, o_creator_rate FROM public.ledger_payout_shares(%s, now(), NULL, NULL)",
+                            (sid,)).fetchone() == (890, 2225)
 
 
 def test_a_donation_arrives_when_its_payment_completes(owner):
@@ -296,15 +318,15 @@ def test_a_step_between_the_calculation_and_the_batch_leaves_only_this_creator_o
     (sid, _), (other, _) = _creator(), _creator()
     _earn(sid), _earn(other)
     as_of = _now()
-    assert _build(sid, as_of)[0] == _build(other, as_of)[0] == "instructed"
-    _in_force(owner, sid)
     with restore_confirmed():
+        assert _build(sid, as_of)[0] == _build(other, as_of)[0] == "instructed"
+        _in_force(owner, sid)
         result, batch = _close(as_of)
-    assert result == "closed"
-    lines = _lines(batch)
-    assert (lines[sid][1], lines[other][1]) == ("reserve_changed", None)
-    assert (_voided(sid), _voided(other)) == (1, 0)
-    assert _build(sid)[0] == "instructed"  # the amount stays owed; the next calculation has the new step
+        assert result == "closed"
+        lines = _lines(batch)
+        assert (lines[sid][1], lines[other][1]) == ("reserve_changed", None)
+        assert (_voided(sid), _voided(other)) == (1, 0)
+        assert _build(sid)[0] == "instructed"  # the amount stays owed; the next calculation has the new step
 
 
 def _stages(api, policy, tag: str) -> tuple:  # noqa: F811
@@ -352,6 +374,16 @@ def test_an_exported_batch_stays_as_it_is_and_is_named_to_the_owner(api, policy)
 
 # ── adjustments ──
 
+def _paid_out(sid: str) -> int:
+    """The creator's next payout, exported; the batch."""
+    as_of = _now()
+    assert _build(sid, as_of)[0] == "instructed"
+    result, batch = _close(as_of)
+    assert result == "closed"
+    _export_event(batch)
+    return batch
+
+
 def test_the_same_request_writes_once_and_a_further_one_names_the_newest(owner):
     sid, _ = _creator()
     v = {"evidence_ref": "Bank letter 7", "evidence_sha256": SHA_A}
@@ -386,13 +418,14 @@ def test_what_a_reserve_holds_is_no_debt_to_write_off(owner):
     sid, _ = _creator()
     reserve(owner, sid, rate_bp=5000)
     did, pid = _give(sid)
-    assert _build(sid)[0] == "instructed"  # 4,450
-    _refund(did, pid, 5000, [])
-    assert _post(did) == "reversed"
-    assert adjust(owner, sid, "write_off", 1)["result"] == "above_outstanding"
-    assert adjust(owner, sid, "adjustment", -300)["result"] == "recorded"
-    assert adjust(owner, sid, "write_off", 301)["result"] == "above_outstanding"
-    assert adjust(owner, sid, "write_off", 300)["result"] == "recorded"
+    with restore_confirmed():
+        _paid_out(sid)  # 4,450
+        _refund(did, pid, 5000, [])
+        assert _post(did) == "reversed" and _money(sid) == (4450, 0, 0)  # nothing is left to hold
+        assert adjust(owner, sid, "write_off", 1)["result"] == "above_outstanding"
+        assert adjust(owner, sid, "adjustment", -300)["result"] == "recorded"
+        assert adjust(owner, sid, "write_off", 301)["result"] == "above_outstanding"
+        assert adjust(owner, sid, "write_off", 300)["result"] == "recorded"
 
 
 # ── after a restore ──
@@ -437,7 +470,7 @@ def _unconfirmed(sql: str) -> None:
 NEEDS_IT = {t: sql for t, sql in EMPTY.items() if t != "ledger_payout_approval_policy"} | {
     f"event {e}": f"INSERT INTO public.ledger_payout_batch_events (event) VALUES ('{e}')"
     for e in ("approved", "manifested", "exported", "rejected", "expired")} | {
-    t: f"INSERT INTO public.{t} DEFAULT VALUES" for t in ("ledger_payout_batches", "ledger_payout_instruction_voids")}
+    t: f"INSERT INTO public.{t} DEFAULT VALUES" for t in ("ledger_payout_batches", "ledger_payout_instruction_voids", "ledger_payout_instruction_shares", *NOTES)}
 APPROVER = EMPTY["ledger_payout_approval_policy"]  # naming the owner is what the confirmation itself needs
 
 
@@ -471,8 +504,8 @@ def _counts() -> list[int]:
     return [_count(t) for t in ("ledger_payout_batches", "ledger_payout_batch_events", "ledger_payout_instruction_voids")]
 
 
-def test_until_the_confirmation_nothing_expires_or_closes_and_the_calculation_goes_on(owner):
-    """The walk after a restore: no batch, no event, no void; then the same steps after the confirmation."""
+def test_until_the_confirmation_nothing_expires_closes_or_is_calculated(owner):
+    """The walk after a restore: no payout, no batch, no event, no void; then the same steps after the confirmation."""
     (sid, _), (stale, _), (new, _) = _creator(), _creator(), _creator()
     with restore_confirmed():
         _old_batch(sid)
@@ -485,13 +518,15 @@ def test_until_the_confirmation_nothing_expires_or_closes_and_the_calculation_go
     assert "0 batch(es) expired, 0 stale instruction(s) voided" in out.getvalue()
     assert "batch: restore_unconfirmed" in out.getvalue()
     assert _counts() == before and (_voided(sid), _voided(stale)) == (0, 0)
-    with fixture_db() as conn:  # the calculation went on
-        assert conn.execute("SELECT outcome FROM public.ledger_payout_instructions WHERE streamer_id = %s AND as_of = %s",
-                            (new, as_of)).fetchone()[0] == "instructed"
+    calculated = "SELECT outcome FROM public.ledger_payout_instructions WHERE streamer_id = %s AND as_of = %s"
+    with fixture_db() as conn:
+        assert conn.execute(calculated, (new, as_of)).fetchone() is None and _count(NOTES[0]) == 0
     assert confirm(owner)["result"] == "recorded"
     with as_role(LEDGER) as conn:  # the same period again: nothing was lost by waiting
         assert walk(conn, as_of, out) == 0
     assert (_voided(sid), _voided(stale), _voided(new)) == (1, 1, 0)
+    with fixture_db() as conn:
+        assert conn.execute(calculated, (new, as_of)).fetchone()[0] == "instructed"
 
 
 def test_after_a_restore_an_old_batch_waits_for_the_new_confirmation(owner):
@@ -542,7 +577,7 @@ def test_the_confirmation_names_the_exports_and_the_voided_exported_lines(api, p
         conn.execute(void, (other,))
     assert shown() == exported  # never exported: it is not part of what the owner compares
     with fixture_db() as conn:
-        conn.execute(void, (sid,))
+        conn.execute(void, (sid,))  # its payout was exported
     voided = shown()
     assert (voided["exports"], voided["exported_voids"]) == (exported["exports"], exported["exported_voids"] + 1)
     assert voided["fingerprint_sha256"] != exported["fingerprint_sha256"]
@@ -672,8 +707,9 @@ def test_two_further_adjustments_at_once_cannot_both_follow_the_same_one(owner):
 def test_two_write_offs_at_once_never_exceed_the_debt(owner):
     sid, _ = _creator()
     adjust(owner, sid, "adjustment", -1000)
-    one, two = _together(lambda after: adjust(owner, sid, "write_off", 600, after=after),
-                         lambda: adjust(owner, sid, "write_off", 600))
+    with restore_confirmed():
+        one, two = _together(lambda after: adjust(owner, sid, "write_off", 600, after=after),
+                             lambda: adjust(owner, sid, "write_off", 600))
     assert (one["result"], two["result"]) == ("recorded", "above_outstanding") and _money(sid)[2] == -400
 
 
@@ -731,6 +767,8 @@ def _listed(function: str, actor: str, *args) -> dict:
 
 READS = {"reserves": "ledger_creator_reserves_list(%s, NULL, 50, 0)",
          "adjustments": "ledger_creator_adjustments_list(%s, NULL, 50, 0)",
+         "notes": "ledger_creator_reinstatements_list(%s, NULL, 50, 0)",
+         "preview": "ledger_creator_reserve_preview(%s, (SELECT id FROM public.streamers LIMIT 1), 100)",
          "confirmation": "ledger_payout_restore_state(%s)"}
 
 
@@ -782,9 +820,9 @@ def test_the_creator_reads_the_text_written_for_them_and_never_the_internal_part
 
 # ── each rule is needed: without it the answer changes ──
 
-FIGURES = "public.ledger_payout_figures(uuid, timestamptz)"
+SHARES = "public.ledger_payout_shares(uuid, timestamptz, bigint, bigint)"
 PROBLEM = "public.ledger_payout_batch_problem(bigint, text)"
-RECORD = "public.ledger_shadow_adjustment_record(uuid, text, bigint, text, text, text, bigint)"
+RECORD = "public.ledger_shadow_adjustment_record(uuid, text, bigint, text, text, text, bigint, bigint, timestamptz, text)"
 
 
 def test_without_the_lowest_rate_an_earlier_donation_is_held_at_the_new_rate(owner):
@@ -792,7 +830,7 @@ def test_without_the_lowest_rate_an_earlier_donation_is_held_at_the_new_rate(own
     first = reserve(owner, sid, rate_bp=2500)
     _give(sid)
     reserve(owner, sid, step="changed", previous=first["id"], rate_bp=5000)
-    with _instead(FIGURES, _without("SELECT min(s.rate_bp) FROM s", "SELECT max(s.rate_bp) FROM s")):
+    with _instead(SHARES, _without("SELECT min(rate.rate_bp) FROM rate", "SELECT max(rate.rate_bp) FROM rate")):
         assert _money(sid) == (8900, 4450, 4450)
     assert _money(sid) == (8900, 2225, 6675)
 
@@ -801,19 +839,22 @@ def test_without_the_time_of_arrival_an_earlier_donation_is_held(owner):
     sid, _ = _creator()
     _give(sid)
     reserve(owner, sid, rate_bp=2500)
-    with _instead(FIGURES, _without("q.recorded_at < (SELECT public.ledger_donation_arrived(b.o_donation_id))",
-                                    "q.recorded_at IS NOT NULL")):
+    with _instead(SHARES, _without("q.recorded_at < d.arrived", "q.recorded_at IS NOT NULL")):
         assert _money(sid) == (8900, 2225, 6675)
     assert _money(sid) == (8900, 0, 8900)
 
 
-def test_without_the_limit_both_reserves_together_make_a_debt(owner, rule):  # noqa: F811
+def test_without_the_limit_both_reserves_together_hold_more_than_the_donation(owner, rule):  # noqa: F811
     sid, _ = _creator()
     rule(reserve_bp=9000, reserve_days=30)
     reserve(owner, sid, rate_bp=2500)
     _give(sid)
-    with _instead(FIGURES, _without("THEN LEAST(", "THEN GREATEST(")):
-        assert _money(sid) == (8900, 10235, -1335)
+    parts = "SELECT o_provider_rate + o_creator_rate FROM public.ledger_payout_shares(%s, now(), NULL, NULL)"
+    with _instead(SHARES, _without("LEAST(r.by_creator, GREATEST(r.unsettled, 0) - r.provider_part)", "r.by_creator")):
+        with db("hyperchat_readonly") as conn:
+            assert conn.execute(parts, (sid,)).fetchone()[0] == 10235
+    with db("hyperchat_readonly") as conn:
+        assert conn.execute(parts, (sid,)).fetchone()[0] == 8900
     assert _money(sid) == (8900, 8900, 0)
 
 
@@ -821,7 +862,7 @@ def test_without_the_comparison_a_batch_goes_on_after_a_step(owner):
     sid, _ = _creator()
     with restore_confirmed():
         batch = _batch(sid)
-    _in_force(owner, sid)
+    _in_force(owner, sid)  # the amount is the same as before: only the comparison sees the step
 
     def problem():
         with fixture_db() as conn:
@@ -831,16 +872,15 @@ def test_without_the_comparison_a_batch_goes_on_after_a_step(owner):
     assert problem() == "reserve_changed"
 
 
-def test_without_the_reserve_added_back_a_reserve_could_be_written_off_as_a_debt(owner):
+def test_a_deduction_that_a_reserve_covers_is_no_debt_to_write_off(owner):
     sid, _ = _creator()
     reserve(owner, sid, rate_bp=5000)
-    did, pid = _give(sid)
-    assert _build(sid)[0] == "instructed"
-    _refund(did, pid, 5000, [])
-    assert _post(did) == "reversed"
-    with _instead(RECORD, _without("-(f.o_balance + f.o_reserved)", "-(f.o_balance)")):
-        assert adjust(owner, sid, "write_off", 1)["result"] == "recorded"
-    assert adjust(owner, sid, "write_off", 1)["result"] == "above_outstanding"
+    _give(sid)
+    with restore_confirmed():
+        _paid_out(sid)
+        adjust(owner, sid, "adjustment", -300)
+        assert _money(sid) == (8900, 4150, 0)  # 4,450 less the deduction
+        assert adjust(owner, sid, "write_off", 1)["result"] == "above_outstanding"
 
 
 def test_without_the_shared_lock_two_adjustments_use_one_evidence(owner):

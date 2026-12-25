@@ -113,7 +113,8 @@ UNGUARDED_FUNCTIONS = {
     "ledger_settlement_preview": "reads only", "ledger_admin_creator_rates": "reads only",
     "ledger_creator_rate_set": COLUMNS["ledger_creator_rates.actor_user_id"],
     "ledger_creator_reserves_list": "reads only", "ledger_creator_adjustments_list": "reads only",  # 0125
-    "ledger_payout_restore_state": "reads only",
+    "ledger_payout_restore_state": "reads only", "ledger_creator_reserve_preview": "reads only",
+    "ledger_creator_reinstatements_list": "reads only",
     "payment_refund_confirm": COLUMNS["payment_refund_confirmations.actor_user_id"],
     "donation_audio_replay": "a creator or moderator replays an alert; no passkey action, records only a label",
 }

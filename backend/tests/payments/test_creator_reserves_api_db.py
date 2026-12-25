@@ -44,11 +44,12 @@ def test_the_owner_sets_and_reads_a_reserve(api):  # noqa: F811
         r = _reserve(session, sid)
         assert (r.status_code, r.json()["code"]) == (409, "previous_mismatch"), r.text
         r = _reserve(session, sid, kind="amount", rate_bp=None, amount_inr_paise=4000)
-        assert (r.status_code, r.json()["code"]) == (409, "amount_not_available"), r.text
+        assert r.status_code == 201, r.text
     for path in ("/ledger/reserves", f"/ledger/creators/{sid}/reserves"):
         r = b.get(A + path)
         assert r.status_code == 200 and r.headers["cache-control"] == "no-store", r.text
-        assert [(x["id"], x["rate_bp"]) for x in r.json()["reserves"]] == [(first["id"], 2500)]
+        assert sorted((x["kind"], x["rate_bp"], x["amount_inr_paise"]) for x in r.json()["reserves"]) == [
+            ("amount", None, 4000), ("rate", 2500, None)]
     assert b.get(f"{A}/ledger/creators/00000000-0000-4000-8000-000000000125/reserves").status_code == 404
     r = b.post(f"{A}/ledger/creators/{sid}/reserves", json=reserve_values(rate_bp=None), headers=h)
     assert r.status_code == 422, r.text
@@ -61,7 +62,8 @@ def test_the_same_adjustment_again_answers_with_the_first_one(api):  # noqa: F81
 
     def send(b_: dict):
         return _send(session, f"/ledger/creators/{sid}/adjustments", b_, "ledger.creator.adjustment",
-                     f"creator-adjustment:{sid}", {**b_, "currency": "INR"})
+                     f"creator-adjustment:{sid}", {**{k: v for k, v in b_.items() if k != "covers"}, "currency": "INR",
+                                                    "covers_sha256": None})
     with recorded_owner(uid):
         first, again = send(body), send(body)
         assert (first.status_code, again.status_code) == (201, 200), (first.text, again.text)

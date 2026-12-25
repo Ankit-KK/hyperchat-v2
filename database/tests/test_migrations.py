@@ -116,7 +116,8 @@ EXPECTED_TABLES = {
     "obs_link_reveals", "obs_link_restore_checks",  # 0121 (own OBS links)
     "ledger_fx_share_settlements", "ledger_fx_refund_settlements", "ledger_fx_shares_switch",  # 0122 (final rate for both shares)
     "ledger_held_moves", "ledger_payout_instruction_donations", "ledger_held_funds_switch",  # 0123 (held funds)
-    "ledger_creator_reserve_events", "ledger_payout_restore_confirmations",  # 0125
+    "ledger_creator_reserve_events", "ledger_payout_restore_confirmations", "ledger_payout_instruction_shares",  # 0125
+    "ledger_reinstatement_marks", "ledger_reinstatement_notes",
     "ledger_settlement_transfers", "ledger_settlement_transfer_payouts", "ledger_settlement_transfer_retentions",  # 0124
     "ledger_settlement_retention_classes", "ledger_settlement_documents", "ledger_settlement_transfer_deductions",
 }
@@ -1058,12 +1059,17 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_settlement_transfer_deductions", "ledger_settlement_transfer_preview(uuid,jsonb)",
                 "ledger_settlement_transfer_record(jsonb)", "ledger_settlement_transfers_list()",
                 "ledger_settlement_receipt_record(text,text,text,text,text,bigint,date,text,text,bigint,jsonb)",
-                # 0125: readonly SELECT on the two new tables and EXECUTE on the two functions behind the payout figures,
-                # app's EXECUTE on seven definers; the self-check pins them
+                # 0125: readonly SELECT on the five new tables and EXECUTE on the three functions behind the payout figures,
+                # app's EXECUTE on ten definers; the self-check pins them
                 "ledger_creator_reserve_events", "ledger_payout_restore_confirmations", "ledger_donation_arrived(uuid)",
+                "ledger_payout_instruction_shares", "ledger_reinstatement_marks", "ledger_reinstatement_notes",
+                "ledger_payout_shares(uuid,timestamp with time zone,bigint,bigint)", "ledger_payout_batch_stopped(bigint)",
+                "ledger_creator_reserve_preview(uuid,uuid,bigint)",
+                "ledger_creator_reinstatements_list(uuid,uuid,integer,integer)",
                 "ledger_creator_reserve_steps(uuid)",
-                "ledger_creator_reserve_record(uuid,text,text,bigint,bigint,integer,text,text,text,date,text,text)",
-                "ledger_shadow_adjustment_record(uuid,text,bigint,text,text,text,bigint)",
+                "ledger_creator_reserve_record(uuid,text,text,bigint,bigint,integer,text,text,text,date,text,text,"
+                "timestamp with time zone)",
+                "ledger_shadow_adjustment_record(uuid,text,bigint,text,text,text,bigint,bigint,timestamp with time zone,text)",
                 "ledger_payout_restore_confirm(text,text,bigint,bigint,bigint,bigint,text,text,text)",
                 "ledger_creator_reserves_list(uuid,uuid,integer,integer)",
                 "ledger_creator_adjustments_list(uuid,uuid,integer,integer)", "ledger_payout_restore_state(uuid)",
@@ -9458,22 +9464,25 @@ def test_0124_round_trip_keeps_old_receipts_and_refuses_while_an_owners_receipt_
 
 # ── 0125: creator reserves, adjustments with a passkey, the confirmation after a restore ──
 def _reserves_0125() -> tuple:
-    """(the replaced functions with everything about them, the adjustments' columns and CHECKs, every trigger the migration
-    adds, the reasons a line is left out for, what the history reader holds, the new tables, functions, indexes and actions)."""
+    """(the replaced functions with everything about them, the columns and CHECKs of the adjustments and the payouts, every
+    trigger the migration adds, the reasons a line is left out for, what the history reader holds, the new tables, functions,
+    indexes and actions)."""
     with _owner() as conn:
         functions = {r[0]: r[1:] for r in conn.execute(
             "SELECT oid::regprocedure::text, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, "
             "provolatile, pg_get_function_result(oid) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN "
             "('ledger_payout_figures', 'ledger_payout_batch_problem', 'ledger_payout_batch_close', 'ledger_adjustments_guard', "
-            "'ledger_payout_walk_prepare', "
+            "'ledger_payout_walk_prepare', 'ledger_payout_shadow_build', 'ledger_payout_exported', "
+            "'ledger_payout_batch_payment_block', 'ledger_payout_batch_reject', "
             "'ledger_shadow_adjustment_record', 'admin_closed_history')")}
-        columns = [r[0] for r in conn.execute("SELECT attname FROM pg_attribute WHERE attrelid = "
-                                              "'public.ledger_adjustments'::regclass AND attnum > 0 AND NOT attisdropped "
-                                              "ORDER BY attnum")]
-        checks = dict(conn.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = "
-                                   "'public.ledger_adjustments'::regclass AND contype <> 'n'").fetchall())
+        both = "IN ('public.ledger_adjustments'::regclass, 'public.ledger_payout_instructions'::regclass)"
+        columns = [r[0] for r in conn.execute("SELECT attname FROM pg_attribute WHERE attrelid " + both + " AND attnum > 0 "
+                                              "AND NOT attisdropped ORDER BY attrelid::regclass::text, attnum")]
+        checks = dict(conn.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid " + both +
+                                   " AND contype <> 'n'").fetchall())
         triggers = conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%\\_unconfirmed' OR tgname IN "
-                                "('payment_recovery_events_payout_fence', 'ledger_creator_reserve_events_payout_fence')"
+                                "('payment_recovery_events_payout_fence', 'ledger_creator_reserve_events_payout_fence', "
+                                "'ledger_payout_instruction_shares_payout_fence')"
                                 ).fetchone()[0]
         reasons = conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = "
                                "'ledger_payout_batch_lines_excluded_reason_check'").fetchone()[0]
@@ -9482,15 +9491,20 @@ def _reserves_0125() -> tuple:
                                "'ledger_payout_restore_confirmations')").fetchone()[0]
         create = conn.execute("SELECT has_schema_privilege('hyperchat_history', 'public', 'CREATE')").fetchone()[0]
         new = conn.execute(
-            "SELECT to_regclass('public.ledger_creator_reserve_events') IS NOT NULL, "
-            "to_regclass('public.ledger_payout_restore_confirmations') IS NOT NULL, (SELECT count(*) FROM pg_proc WHERE "
+            "SELECT (SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace AND relname IN "
+            "('ledger_creator_reserve_events', 'ledger_payout_restore_confirmations', 'ledger_payout_instruction_shares', "
+            "'ledger_reinstatement_marks', 'ledger_reinstatement_notes')), (SELECT count(*) FROM pg_proc WHERE "
             "pronamespace = 'public'::regnamespace AND proname IN ('ledger_creator_reserve_record', "
             "'ledger_payout_restore_confirm', 'ledger_creator_reserves_list', 'ledger_creator_adjustments_list', "
             "'ledger_payout_restore_state', 'ledger_creator_reserve_own', 'ledger_donation_arrived', "
             "'ledger_creator_reserve_steps', 'ledger_owner_records_state', 'ledger_payout_restore_confirmed', "
-            "'ledger_payout_restore_guard', 'ledger_creator_exported_batches')), (SELECT count(*) FROM pg_class WHERE relname IN "
+            "'ledger_payout_restore_guard', 'ledger_creator_exported_batches', 'ledger_creator_reinstatements_list', "
+            "'ledger_creator_reserve_preview', 'ledger_payout_batch_stopped', 'ledger_payout_shares', 'ledger_creator_facts', "
+            "'ledger_standing_rejections', 'ledger_not_counting', 'ledger_creator_debts', 'ledger_reinstatements_due', "
+            "'ledger_reinstatements_missing', 'ledger_reinstatement_unmarked', 'ledger_reinstatement_record', "
+            "'ledger_debt_problem', 'ledger_payout_open', 'ledger_payout_stop', 'ledger_creator_money')), (SELECT count(*) FROM pg_class WHERE relname IN "
             "('payment_webhook_events_completed_idx', 'payment_recovery_events_recovered_idx', "
-            "'ledger_adjustments_evidence_idx')), (SELECT pg_get_constraintdef(oid) LIKE '%ledger.creator.reserve%' FROM "
+            "'ledger_adjustments_evidence_idx', 'ledger_adjustments_undoes_idx')), (SELECT pg_get_constraintdef(oid) LIKE '%ledger.creator.reserve%' FROM "
             "pg_constraint WHERE conname = 'stepup_challenges_action_check')").fetchone()
     return functions, columns, checks, triggers, reasons, history, create, new
 
@@ -9510,9 +9524,28 @@ ROWS_0125 = {
                           "gen_random_uuid(), 'x@x.invalid', gen_random_uuid()"}
 
 
+# what the calculation writes; each blocks the downgrade too. The payout under the share is one from before 0125: alone it does not
+_PAYOUT_0125 = ("INSERT INTO public.ledger_payout_instructions (streamer_id, as_of, outcome, {0}) SELECT s.id, now(), {1} "
+                "FROM public.streamers s WHERE s.streamer_slug = 'migtest-0125'")
+CALCULATED_0125 = {
+    "what a payout settled": (_PAYOUT_0125.format("block_reason", "'blocked', 'evaluation_failed'"),
+                              "INSERT INTO public.ledger_payout_instruction_shares SELECT p.id, 'donation', 'x', 0, 0, 0, 0, 0, 0 "
+                              "FROM public.ledger_payout_instructions p JOIN public.streamers s ON s.id = p.streamer_id "
+                              "WHERE s.streamer_slug = 'migtest-0125'"),
+    "a mark": ("INSERT INTO public.ledger_reinstatement_marks (streamer_id, mark_no, event_kind, event_id, occurred_at, held_back) "
+               "SELECT s.id, 1, 'booking', 'migtest 0125', now(), '{}' FROM public.streamers s "
+               "WHERE s.streamer_slug = 'migtest-0125'",),
+    "a new reason to stop": (_PAYOUT_0125.format("block_reason", "'blocked', 'records_differ'"),),
+    "a payout calculated with it": (_PAYOUT_0125.format("block_reason, calculated_at", "'blocked', 'evaluation_failed', now()"),)}
+FORGET_0125 = [f"DELETE FROM public.{t} WHERE {w}" for t, w in (
+    ("ledger_payout_instruction_shares", "item_id = 'x'"), ("ledger_reinstatement_marks", "event_id = 'migtest 0125'"),
+    ("ledger_payout_instruction_voids", "reason = 'migtest 0125 void'"),
+    ("ledger_payout_instructions", "streamer_id = (SELECT s.id FROM public.streamers s WHERE s.streamer_slug = 'migtest-0125')"))]
+
+
 def _raw_0125(*statements: str) -> None:
     with _owner() as conn, conn.transaction():
-        tables = [t for t in ROWS_0125 if conn.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{t}",)).fetchone()[0]]
+        tables = [t for t in (*ROWS_0125, *(sql.split("public.")[1].split()[0] for sql in FORGET_0125)) if conn.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{t}",)).fetchone()[0]]
         for t in tables:
             conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER USER")
         for sql in statements:
@@ -9523,8 +9556,8 @@ def _raw_0125(*statements: str) -> None:
 
 def test_0125_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its_own_exists(monkeypatch):
     """The downgrade restores the earlier functions, columns, CHECKs and rights exactly. An adjustment recorded before 0125
-    (without a passkey and a number) survives both ways unchanged; a reserve step, a confirmation and an adjustment with a
-    passkey each block the downgrade."""
+    (without a passkey and a number) survives both ways unchanged; a reserve step, a confirmation, an adjustment with a
+    passkey and everything the calculation stores each block the downgrade. The upgrade refuses while an earlier payout counts."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     base = ScriptDirectory.from_config(cfg).get_revision("0125").down_revision
@@ -9533,7 +9566,7 @@ def test_0125_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its
     try:
         command.downgrade(cfg, base)
         before = _reserves_0125()
-        assert (before[3], before[5:]) == (0, (0, False, (False, False, 0, 0, False)))
+        assert (before[3], before[5:]) == (0, (0, False, (0, 0, 0, False)))
         with _owner() as conn:
             conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest-0125', 'New')")
         _raw_0125("INSERT INTO public.ledger_adjustments (streamer_id, kind, amount_inr_paise, reason, evidence_ref, "
@@ -9542,14 +9575,30 @@ def test_0125_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its
                   "WHERE s.streamer_slug = 'migtest-0125'")
         with _owner() as conn:
             row, = conn.execute(old).fetchone()
-        command.upgrade(cfg, "0125")
+        _raw_0125(_PAYOUT_0125.format(
+            "amount_inr_paise, eligible_net_inr_paise, reserved_inr_paise, held_inr_paise, adjustments_inr_paise, "
+            "instructed_before_inr_paise, balance_inr_paise", "'instructed', 1, 1, 0, 0, 0, 0, 1"))
+        with pytest.raises(Exception, match="0125 refused: a payout from before it counts"):
+            command.upgrade(cfg, "0125")
+        assert _version() == base and _reserves_0125() == before
+        _raw_0125("INSERT INTO public.ledger_payout_instruction_voids (instruction_id, reason) SELECT p.id, 'migtest 0125 void' "
+                  "FROM public.ledger_payout_instructions p JOIN public.streamers s ON s.id = p.streamer_id "
+                  "WHERE s.streamer_slug = 'migtest-0125'")
+        command.upgrade(cfg, "0125")  # one that was voided does not count
+        _raw_0125(*FORGET_0125)
         after = _reserves_0125()
-        assert after[3] == 9 and after[5] > 0 and after[6:] == (False, (True, True, 12, 3, True))
-        assert set(after[1]) - set(before[1]) == {"currency", "follows_id", "grant_id", "entry_no", "previous_sha256"}
-        assert before[2].items() <= after[2].items() and "reserve_changed" in after[4] and "reserve_changed" not in before[4]
+        assert after[3] == 13 and after[5] > 0 and after[6:] == (False, (5, 28, 4, True))
+        assert set(after[1]) - set(before[1]) == {
+            "currency", "follows_id", "grant_id", "entry_no", "previous_sha256", "undoes_id", "covers", "held_back", "seen_mark",
+            "entered_at", "reserve_left_inr_paise", "calculated_at"}
+        stops = "ledger_payout_instructions_block_reason_check"  # longer by the new reasons
+        assert {k: v for k, v in before[2].items() if k != stops}.items() <= after[2].items()
+        assert "records_differ" in after[2][stops] and "records_differ" not in before[2][stops]
+        assert "reserve_changed" in after[4] and "reserve_changed" not in before[4]
         with _owner() as conn:
-            assert conn.execute(old).fetchone()[0] == {**row, "currency": "INR", "follows_id": None, "grant_id": None,
-                                                       "entry_no": None, "previous_sha256": None}
+            assert conn.execute(old).fetchone()[0] == {**row, "currency": "INR", **dict.fromkeys(
+                ("follows_id", "grant_id", "entry_no", "previous_sha256", "undoes_id", "covers", "held_back", "seen_mark",
+                 "entered_at"))}
         for table, values in ROWS_0125.items():
             insert = f"INSERT INTO public.{table} {values} FROM public.streamers s WHERE s.streamer_slug = 'migtest-0125'"
             with _owner() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="passkey of the recorded owner"):
@@ -9559,13 +9608,21 @@ def test_0125_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its
                 command.downgrade(cfg, base)
             assert _version() == "0125" and _reserves_0125() == after
             _raw_0125(f"DELETE FROM public.{table} WHERE reason = 'migtest 0125 reason'")
-        command.downgrade(cfg, base)
+        for name, rows in CALCULATED_0125.items():
+            _raw_0125(*rows)
+            with pytest.raises(Exception, match="downgrade of 0125 refused"):
+                command.downgrade(cfg, base)
+            assert _version() == "0125" and _reserves_0125() == after, name
+            _raw_0125(*FORGET_0125)
+        _raw_0125(CALCULATED_0125["what a payout settled"][0])
+        command.downgrade(cfg, base)  # a payout row from before it stays
         assert _reserves_0125() == before
         with _owner() as conn:
             assert conn.execute(old).fetchone()[0] == row
     finally:
         _raw_0125(*(f"DELETE FROM public.{t} WHERE reason LIKE 'migtest 0125 %'" for t in ROWS_0125
-                    if t == "ledger_adjustments" or _version() >= "0125"))
+                    if t == "ledger_adjustments" or _version() >= "0125"),
+                  *FORGET_0125[0 if _version() >= "0125" else 2:])
         with _owner() as conn:
             conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest-0125'")
         command.upgrade(cfg, "head")

@@ -93,8 +93,8 @@ exported batches in it are complete
 and so does the first one after the installation. Until then the database refuses (SQLSTATE `HC125`) a new
 batch, every event of a batch (also a rejection and an expiry), a void, a manifest, an export, a re-delivery and a payout
 clearance; the routes answer 409 `restore_unconfirmed`, nothing is written and the step-up grant stays unspent. The walk
-still calculates: its first step expires and voids nothing, and its last one answers `restore_unconfirmed` (exit code 2).
-After the confirmation run the same `--as-of` again. The steps are in
+calculates nothing either: it expires and voids nothing, every creator and the close answer `restore_unconfirmed`, and the
+exit code is 2. After the confirmation run the same `--as-of` again. The steps are in
 [backup-recovery.md](backup-recovery.md), "Payout confirmation after a restore". A confirmation authorizes no payout: every
 gate below stays.
 
@@ -104,8 +104,12 @@ Only the recorded owner records one, with a passkey on every stored value. Nothi
 
 * **A percentage** (`kind: rate`) holds that part of every donation that arrives after the step, on top of the provider's
   reserve and never more than the donation. When it is lowered or released, the lower rate counts for the donations held so
-  far as well; when it is raised, only for later donations.
-* **A fixed amount** (`kind: amount`) answers `amount_not_available` until its calculation is part of the migration.
+  far as well; when it is raised, only for later donations. The provider's part and the creator's part are stored apart, and
+  together they never hold more of a donation than what is not paid out of it.
+* **A fixed amount** (`kind: amount`) holds money that had arrived when the step was recorded, the newest first. Money that
+  arrives later is never used to fill it. A refund, a lost dispute or a deduction uses up the held money first, so the reserve
+  can become smaller than its amount; the list says when and why (`amount_explained`), and the owner may raise it. A donation
+  or a deduction from before the step that counts again may fill it again. `reserve-preview` shows the effect of an amount first.
 * A review date is mandatory. Nothing ends by itself; an overdue review is shown.
 * **An open batch** whose creator got another step since the build is refused (`reserve_changed`), also when the old value
   was put back: reject it and walk again. A creator whose reserve changes between the build of an instruction and the close
@@ -113,7 +117,32 @@ Only the recorded owner records one, with a passkey on every stored value. Nothi
 * **An exported batch stays as it is.** The answer and the list name it (`exported_batches`), so that the owner sees it.
 * **Adjustments.** The same request again answers `already_recorded` and writes nothing. A further adjustment on the same
   evidence must name the newest one with it. A write-off is at most what the creator owes, a fee waiver at most the
-  platform's share.
+  platform's share. A credit that takes a deduction back names it (`undoes`); all credits naming one deduction are together
+  at most that deduction, less what was written off of it. A write-off is refused while the calculation waits or stops.
+
+### One payout at a time, and what each one stores
+
+A creator's next payout is calculated when the earlier one was exported, rejected or expired; until then the answer is
+`earlier_payout_open`. Each payout stores per donation, deduction and credit what it settles and what it holds back
+(`ledger_payout_instruction_shares`), so every result can be calculated again. The installation is refused while a payout
+from before it counts: reject or expire the open ones first.
+
+### Debts that stand again
+
+A creator can owe money (a refund after the payout, a deduction). Later donations pay it. When such a donation is rejected
+afterwards, the debt stands again. The balance says how much is owed; `ledger_reinstatement_notes` says why.
+
+* A note names the debt, the rejected donation, the event that caused it and the amount. It is never changed, moves no money
+  and is no booking. **Never add the notes up as a debt**: `owed_now_inr_paise` comes from the balance.
+* Only an event that changes a donation between rejected and not rejected causes notes, and each event is handled once. A
+  later approval takes the note back with a note of its own. A booking or a decision that becomes visible late, with an
+  earlier time, is an event too: the difference is written with it.
+* The notes are written with the calculation, in one transaction. They are listed at
+  `GET /api/v1/admin/ledger/creators/{id}/reinstatements`.
+* The calculation stops the creator, with an alert, when what is owed has no recorded cause (`debt_not_explained`), when the
+  notes and the facts differ (`records_differ`), when more was written off than was lost (`written_off_too_much`: for example
+  the donation is approved again after the write-off), or when a line of an exported payout was voided
+  (`exported_payout_voided`). The first three end when the cause is gone. There is no switch that ends one.
 
 ## Every gate a payout passes, with its test
 
@@ -124,6 +153,10 @@ Withholding one unsettled foreign donation (0122) opens none of these. Each stil
 | **A safeguard is not installed** (`safeguards_missing`, 0123) | approver, manifest, export, re-delivery, clearance | `test_payout_safeguards_db.py` |
 | **Payout records of this database not confirmed** (`restore_unconfirmed`, 0125) | expiry, close, approval, reject, manifest, export, re-delivery, clearance | `test_creator_reserves_db.py` |
 | **The creator's reserve changed since the build** (`reserve_changed`, 0125) | close, every later stage | same file |
+| **An earlier payout is open** (`earlier_payout_open`, 0125) | payout build, write-off | `test_creator_debt_records_db.py` |
+| **What is owed is not explained** (`debt_not_explained`, `records_differ`, `written_off_too_much`, 0125) | payout build, write-off | same file |
+| **A line of an exported payout was voided** (`exported_payout_voided` for the creator, `instruction_voided` for the batch, 0125) | payout build, write-off; every later stage of the batch | same file |
+| **Paying the batch would make a fixed reserve smaller** (`reserve_smaller`, 0125) | approval and every later stage | same file |
 | Accounting not active (`accounting_not_active`) | payout build | `test_ledger_payout_db.py`: `test_a_block_keeps_its_evidence_and_alerts_critically_once_a_day` |
 | Creator not active (`creator_not_active`) | payout build | same file: `test_a_suspended_creator_blocks` |
 | KYC hold (`kyc_payout_hold`) | payout build | same file: `test_a_kyc_hold_blocks_until_it_is_cleared` |

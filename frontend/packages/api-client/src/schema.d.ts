@@ -1427,6 +1427,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/ledger/creators/{streamer_id}/reinstatements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Creator Reinstatements
+         * @description Notes on debts that stand again because the donation that covered them was rejected. A note moves no money, and
+         *     the notes are never added up: `owed_now_inr_paise` comes from the balance.
+         */
+        get: operations["creator_reinstatements_api_v1_admin_ledger_creators__streamer_id__reinstatements_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/creators/{streamer_id}/reserve-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reserve Preview
+         * @description What a fixed amount would hold and leave payable, beside what it is now. Writes nothing.
+         */
+        get: operations["reserve_preview_api_v1_admin_ledger_creators__streamer_id__reserve_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/ledger/creators/{streamer_id}/reserves": {
         parameters: {
             query?: never;
@@ -1436,7 +1477,8 @@ export interface paths {
         };
         /**
          * Creator Reserves
-         * @description The creator's reserves in force and every step, newest first.
+         * @description The creator's reserves in force and every step, newest first; what is held and payable now; and, for a fixed amount, each
+         *     event since it was set that can have made it smaller or larger.
          */
         get: operations["creator_reserves_api_v1_admin_ledger_creators__streamer_id__reserves_get"];
         put?: never;
@@ -1960,7 +2002,7 @@ export interface paths {
         };
         /**
          * Download Manifest
-         * @description The stored bytes, unchanged, so the file's SHA-256 is the recorded one.
+         * @description The stored bytes, unchanged, so the file's SHA-256 is the recorded one. X-Batch-Stopped: a line of it was voided.
          */
         get: operations["download_manifest_api_v1_admin_payouts_batches__batch_id__manifest_get"];
         put?: never;
@@ -4584,6 +4626,7 @@ export interface components {
         AdjustmentIn: {
             /** Amount Inr Paise */
             amount_inr_paise: number;
+            covers?: components["schemas"]["CoversIn"] | null;
             /** Evidence Ref */
             evidence_ref: string;
             /** Evidence Sha256 */
@@ -4597,6 +4640,10 @@ export interface components {
             kind: "adjustment" | "fee_waiver" | "write_off";
             /** Reason */
             reason: string;
+            /** Recorded At */
+            recorded_at?: string | null;
+            /** Undoes */
+            undoes?: number | null;
         };
         /** AdminDonationItem */
         AdminDonationItem: {
@@ -5155,6 +5202,16 @@ export interface components {
             /** Reference */
             reference: string;
         };
+        /**
+         * CoversIn
+         * @description What a lost write-off covered, as the register holds it.
+         */
+        CoversIn: {
+            /** Debts */
+            debts: components["schemas"]["DebtIn"][];
+            /** Held Back */
+            held_back: string[];
+        };
         /** CreatorAgency */
         CreatorAgency: {
             partnership: components["schemas"]["AgencyPartnership"] | null;
@@ -5329,6 +5386,18 @@ export interface components {
             voice_tiers: {
                 [key: string]: unknown;
             }[];
+        };
+        /** DebtIn */
+        DebtIn: {
+            /** Amount */
+            amount: number;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "donation" | "adjustment";
         };
         /** DisplayNameResult */
         DisplayNameResult: {
@@ -6064,7 +6133,8 @@ export interface components {
         };
         /**
          * ReserveIn
-         * @description One step of a reserve. `rate_bp` holds that part of every donation that arrives after the step.
+         * @description One step of a reserve. `rate_bp` holds that part of every donation that arrives after the step;
+         *     `amount_inr_paise` holds money that had already arrived, never later earnings.
          */
         ReserveIn: {
             /** Amount Inr Paise */
@@ -6086,6 +6156,8 @@ export interface components {
             rate_bp?: number | null;
             /** Reason */
             reason: string;
+            /** Recorded At */
+            recorded_at?: string | null;
             /** Release Condition */
             release_condition?: string | null;
             /** Review On */
@@ -9217,6 +9289,77 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    creator_reinstatements_api_v1_admin_ledger_creators__streamer_id__reinstatements_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                streamer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reserve_preview_api_v1_admin_ledger_creators__streamer_id__reserve_preview_get: {
+        parameters: {
+            query: {
+                amount_inr_paise: number;
+            };
+            header?: never;
+            path: {
+                streamer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

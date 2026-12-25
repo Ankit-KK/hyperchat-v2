@@ -17,7 +17,7 @@ from tests.payments.test_accounting_db import _apply, _paid
 from tests.payments.test_ledger_db import ROLES, _check, _post, _refund, as_role
 from tests.payments.test_ledger_fx_settlement_db import _clean_fx, _rzp_usd, _settled_line  # noqa: F401
 from tests.payments.test_ledger_fx_shares_db import _clean_shares, _final, _payable, _shares  # noqa: F401
-from tests.payments.test_ledger_payout_db import _admin, _build, _now
+from tests.payments.test_ledger_payout_db import _admin, _build, _export_event, _now
 from tests.payments.test_ledger_settlement_db import _clean, importer  # noqa: F401 (fixtures)
 from tests.payments.test_payout_batches_db import (  # noqa: F401 (confirmed, gate_open, policy: the fixtures)
     _close, _creator, _earn, _lines, _written, confirmed, gate_open, policy)
@@ -280,16 +280,6 @@ def test_a_status_change_during_an_open_walk_is_withheld_and_moved_once_next_pas
 
 
 # ── already paid out ─────────────────────────────────────────────────────────────
-
-def _export_event(batch: int) -> None:
-    """TEST-ONLY: the export step's own record, without the passkey round trip (the API path is tested below)."""
-    with fixture_db() as conn, conn.transaction():
-        uid, grant = conn.execute("SELECT gen_random_uuid(), gen_random_uuid()").fetchone()
-        conn.execute("ALTER TABLE public.ledger_payout_batch_events DISABLE TRIGGER USER")
-        conn.execute("INSERT INTO public.ledger_payout_batch_events (batch_id, event, actor_user_id, grant_id) "
-                     "VALUES (%s, 'exported', %s, %s)", (batch, uid, grant))
-        conn.execute("ALTER TABLE public.ledger_payout_batch_events ENABLE TRIGGER USER")
-
 
 def _problem(batch: int) -> str | None:
     with fixture_db() as conn:

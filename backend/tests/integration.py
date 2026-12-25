@@ -619,6 +619,9 @@ def cleanup_synthetic_rows() -> None:
                 of_creators = ("instruction_id IN (SELECT id FROM public.ledger_payout_instructions "
                                f"WHERE streamer_id IN {creators})")
                 for table, where in (("ledger_payout_instruction_donations", of_creators),  # 0123
+                                     ("ledger_payout_instruction_shares", of_creators),  # 0125
+                                     ("ledger_reinstatement_notes", f"streamer_id IN {creators}"),  # before its marks
+                                     ("ledger_reinstatement_marks", f"streamer_id IN {creators}"),
                                      ("ledger_payout_instruction_voids", of_creators),
                                      ("ledger_payout_instructions", f"streamer_id IN {creators}"),
                                      ("ledger_creator_reserve_events", f"streamer_id IN {creators}"),  # 0125

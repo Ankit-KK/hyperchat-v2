@@ -2791,9 +2791,9 @@ FIXTURE_RESERVES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{
 
 
 def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_every_payout_table():
-    """Head 0125: seven app definers, two reader functions, four owner-only ones, two append-only tables, five replaced
-    bodies and one trigger on each of the seven payout tables; every other signature, ACL and role is 0124's, except the
-    history reader's columns of the three owner records."""
+    """Head 0125: ten app definers, three reader functions, sixteen owner-only ones, five append-only tables, nine replaced
+    bodies and one trigger on each of the ten tables that wait for the confirmation; every other signature, ACL and role is
+    0124's, except the history reader's columns of the three owner records."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(RESERVES_HEAD) - 1]))
     snap = snapshot.canonical(after_fields(RESERVES_HEAD))
@@ -2805,16 +2805,23 @@ def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_eve
         fixture["behaviour_heads"][RESERVES_HEAD]]
     app = {"ledger_shadow_adjustment_record", "ledger_creator_reserve_record", "ledger_payout_restore_confirm",
            "ledger_creator_reserves_list", "ledger_creator_adjustments_list", "ledger_payout_restore_state",
-           "ledger_creator_reserve_own"}
-    read = {"ledger_donation_arrived", "ledger_creator_reserve_steps"}
+           "ledger_creator_reserve_own", "ledger_creator_reinstatements_list", "ledger_creator_reserve_preview",
+           "ledger_payout_batch_stopped"}
+    read = {"ledger_donation_arrived", "ledger_creator_reserve_steps", "ledger_payout_shares"}
     closed = {"ledger_owner_records_state", "ledger_payout_restore_confirmed", "ledger_payout_restore_guard",
-              "ledger_creator_exported_batches"}
-    tables = {"ledger_creator_reserve_events", "ledger_payout_restore_confirmations"}
+              "ledger_creator_exported_batches", "ledger_creator_facts", "ledger_standing_rejections",
+              "ledger_not_counting", "ledger_creator_debts", "ledger_reinstatements_due", "ledger_reinstatements_missing",
+              "ledger_reinstatement_unmarked", "ledger_reinstatement_record", "ledger_debt_problem", "ledger_payout_open",
+              "ledger_payout_stop", "ledger_creator_money"}
+    owner = {"ledger_creator_reserve_events", "ledger_payout_restore_confirmations"}
+    calculated = {"ledger_payout_instruction_shares", "ledger_reinstatement_marks", "ledger_reinstatement_notes"}
+    tables = owner | calculated
     held = {"ledger_payout_batches", "ledger_payout_instruction_voids", "ledger_payout_batch_events",
             "ledger_payout_manifests", "ledger_payout_exports", "ledger_payout_export_deliveries",
-            "payment_payout_clearances"}
+            "payment_payout_clearances", *calculated}
     assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == app | read | closed | {
-        "ledger_payout_walk_prepare",
+        "ledger_payout_walk_prepare", "ledger_payout_shadow_build", "ledger_payout_exported",
+        "ledger_payout_batch_payment_block", "ledger_payout_batch_reject",
         "ledger_adjustments_guard", "ledger_payout_figures", "ledger_payout_batch_problem", "ledger_payout_batch_close",
         "admin_closed_history"}
     assert set(snap["definers"]) - set(before["definers"]) == app and set(before["definers"]) <= set(snap["definers"])
@@ -2824,8 +2831,10 @@ def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_eve
         assert {n: v for n, v in snap[k].items() if n not in app | read | closed} == {
             n: v for n, v in before[k].items() if n not in app}, k
     assert set(snap["triggers"]) - set(before["triggers"]) == {
-        *(f"{t}.{t}_{suffix}" for t in tables for suffix in ("append_only", "append_only_truncate", "owner_guard")),
-        *(f"{t}.{t}_payout_fence" for t in ("ledger_creator_reserve_events", "payment_recovery_events")),
+        *(f"{t}.{t}_{suffix}" for t in tables for suffix in ("append_only", "append_only_truncate")),
+        *(f"{t}.{t}_owner_guard" for t in owner),
+        *(f"{t}.{t}_payout_fence" for t in ("ledger_creator_reserve_events", "ledger_payout_instruction_shares",
+                                            "payment_recovery_events")),
         *(f"{t}.{t}_unconfirmed" for t in held)}
     assert set(before["triggers"]) <= set(snap["triggers"])
     assert all(snap["runtime_rights"][t] == [] for t in tables) and snap["roles"] == before["roles"]
