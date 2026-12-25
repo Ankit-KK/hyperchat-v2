@@ -9,7 +9,7 @@ let answers: Record<string, () => Result>;
 vi.mock("../lib/admin", async (original) => ({
   ...(await original<typeof import("../lib/admin")>()),
   agencyDetail: Object.fromEntries(
-    ["suspend", "reinstate", "margins", "warnings", "profile"].map((name) => [
+    ["suspend", "reinstate", "margins", "warnings", "profile", "logo"].map((name) => [
       name,
       async (...args: unknown[]) => {
         calls.push({ name, args });
@@ -68,18 +68,29 @@ describe("agency profile", () => {
         },
         changes: [{ at: "2026-12-02T10:00:00Z", fields: ["contact_email", "logo"] }],
       });
+    answers.logo = () => ({ ok: false, error: { kind: "http", status: 503, error: "down", code: null } });
     render(<AgencyProfile agencyId="g1" ctx={ctx} />);
     expect(calls).toEqual([]);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Show the agency's profile" }));
     });
-    expect(calls).toEqual([{ name: "profile", args: ["g1"] }]);
+    expect(calls).toEqual([
+      { name: "profile", args: ["g1"] },
+      { name: "logo", args: ["g1"] },
+    ]);
     expect(screen.getByText("Contact: Asha · asha@bright.example · no phone")).toBeTruthy();
     expect(screen.getByText("We manage <b>creators</b>")).toBeTruthy();
     expect(screen.getByText(/: contact email, logo$/)).toBeTruthy();
-    expect(screen.getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([
-      "https://store.example/l?sig=1",
-    ]);
+    expect(screen.queryByRole("img")).toBeNull(); // the logo failed: a retry, and the rest of the profile stays
+    answers.logo = () => ok("data:image/webp;base64,AAAA");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    });
+    expect(screen.getByRole("img", { name: "The agency's logo" }).getAttribute("src")).toBe(
+      "data:image/webp;base64,AAAA",
+    );
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(document.body.innerHTML).not.toContain("store.example");
   });
 });
 

@@ -1,6 +1,6 @@
 """Short-lived playable URLs for stored media (the objects themselves are not publicly readable).
 
-Stored URLs are identifiers: lists keep returning them, and nothing here issues more than one sound or one donation per
+A request names a sound by its identifier or, until every page sends that, by its stored URL. Nothing here issues more than one sound or one donation per
 request. Each method checks permission first, then signs with ObjectStore.presign_get (read-only credential,
 PLAY_SECONDS). Signed URLs are never logged or stored.
 
@@ -19,7 +19,8 @@ from app.dashboard.validation import parse_uuid
 from app.obs.media import choose
 from app.payments.rules import upload_key
 from app.security.audit import security_event
-from app.soundboard.library import buyable_sounds
+from app.soundboard.library import buyable_sounds, named_sound
+from app.soundboard.models import BoardPlayRequest, PlayRequest
 from app.storage.r2 import PLAY_SECONDS, NotPlayable, StorageError, playable_key
 
 # (bucket, limit, window seconds), on the existing rate_limits table
@@ -79,7 +80,7 @@ class PlaybackService:
             raise ApiError(503, UNAVAILABLE, "media_signing_unavailable") from None
 
     # ── anonymous viewer ────────────────────────────────────────────────────
-    async def public_preview(self, slug: str, sound_url: str, client_ip: str | None) -> dict:
+    async def public_preview(self, slug: str, sound: PlayRequest, client_ip: str | None) -> dict:
         self._store()
         ip = f"ip:{client_ip}"
         await self._limit(ip, IP_MINUTE, client_ip=client_ip)
@@ -87,13 +88,14 @@ class PlaybackService:
         creator = await self.public.donation_creator(slug)  # as checkout: a creator that cannot be paid sells nothing
         allowed = (await buyable_sounds(creator, self.library, self.public.repo)
                    if creator["hypersound_enabled"] and self.library is not None else {})
-        key = allowed.get(sound_url)
+        key = named_sound(allowed, self.library.ids, sound_id=sound.sound_id, sound_url=sound.sound_url) if allowed else None
         if key is None:
             security_event("media_access_rejected", reason="sound_not_available",
                            streamer_slug=creator["streamer_slug"], client_ip=client_ip)
             raise _not_found()
         # only an allowed sound counts: the first request for it in the window adds one to the IP's distinct count
-        digest = hashlib.sha256(sound_url.encode()).hexdigest()[:24]
+        # by object key: the same sound named in two ways is one sound
+        digest = hashlib.sha256(key.encode()).hexdigest()[:24]
         if await self.limiter.hit_rate_limit(f"{digest}:{ip}", "media:preview-seen", 1, IP_DISTINCT[2]):
             await self._limit(ip, IP_DISTINCT, client_ip=client_ip)
         creator_id = str(creator["id"])
@@ -105,13 +107,15 @@ class PlaybackService:
         return {"url": self._sign_sound(url, creator["streamer_slug"]), "expires_in": PLAY_SECONDS}
 
     # ── signed-in creator side (the router has already run require_streamer_access) ──
-    async def creator_preview(self, access, sound_url: str) -> dict:
+    async def creator_preview(self, access, sound: BoardPlayRequest) -> dict:
         self._store()
         await self._limit(f"user:{access.current.user.id}", USER, user_id=str(access.current.user.id))
         board = await self.soundboard.board(access)  # the same Custom Soundboard gate as reading the board
-        if sound_url not in {s.audio_url for s in (*board.active, *board.hidden)} or not sound_url:
+        url = next((s.audio_url for s in (*board.active, *board.hidden)
+                    if (s.id == sound.slot_id if sound.slot_id else s.audio_url == sound.sound_url)), None)
+        if not url:
             raise _not_found()
-        return {"url": self._sign_sound(sound_url, access.streamer.slug), "expires_in": PLAY_SECONDS}
+        return {"url": self._sign_sound(url, access.streamer.slug), "expires_in": PLAY_SECONDS}
 
     async def donation_media(self, access, donation_id: str) -> dict:
         store = self._store()
