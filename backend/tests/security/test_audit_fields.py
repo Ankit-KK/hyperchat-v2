@@ -54,6 +54,8 @@ RECOVERY = {
     "agency_verification_revoked": {"agency_id"},
     "payout_batch_rejected": {"batch_id"},
     "ledger_settlement_imported": {"provider", "sha256", "rows", "batch_id"},
+    "ledger_settlement_receipt_recorded": {"provider", "user_id"},
+    "ledger_settlement_transfer_recorded": {"user_id"},
     "ledger_creator_fee_rate_set": {"streamer_id", "user_id"},
     "payout_export_delivered": {"batch_id", "sha256", "result", "delivery"},
     "moderator_removed": {"streamer_id"},

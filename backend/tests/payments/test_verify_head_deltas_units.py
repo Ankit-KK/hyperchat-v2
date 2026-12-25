@@ -2746,3 +2746,40 @@ def test_the_held_funds_head_adds_its_functions_and_repins_only_the_bodies_it_re
     assert all(snap["fn_acls"][n] == [] for n in HELD_FUNDS_ADOPTED)
     assert snap["roles"] == before["roles"]
     assert found(at(HELD_FUNDS_HEAD), HELD_FUNDS_HEAD) == []
+
+
+OWNER_RECORDS_HEAD = "0124"  # Q-11: settlement evidence is the recorded owner's
+FIXTURE_OWNER_RECORDS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{OWNER_RECORDS_HEAD}.json"))
+                                   .read_text(encoding="utf-8"))
+
+
+def test_the_owner_records_head_opens_only_the_receipt_and_the_closed_transfer_to_the_app_and_guards_every_table():
+    """Head 0124: four new app definers (the receipt writer; the closed transfer's preview, record and list), three
+    owner-only functions, six append-only tables and an insert guard on eight; every other signature, ACL and role is the
+    preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(OWNER_RECORDS_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(OWNER_RECORDS_HEAD))
+    fixture = FIXTURE_OWNER_RECORDS
+    assert list(fixture["heads"]) == [OWNER_RECORDS_HEAD]
+    assert snapshot.digest(snap) == fixture["heads"][OWNER_RECORDS_HEAD]
+    assert snap == fixture["snapshots"][fixture["heads"][OWNER_RECORDS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, OWNER_RECORDS_HEAD) == fixture["behaviours"][
+        fixture["behaviour_heads"][OWNER_RECORDS_HEAD]]
+    new = {"ledger_settlement_owner_grant", "ledger_settlement_owner_guard", "ledger_settlement_transfer_check"}
+    app = {"ledger_settlement_receipt_record", "ledger_settlement_transfer_preview", "ledger_settlement_transfer_record",
+           "ledger_settlement_transfers_list"}
+    tables = {"ledger_settlement_transfers", "ledger_settlement_transfer_payouts", "ledger_settlement_transfer_retentions",
+              "ledger_settlement_retention_classes", "ledger_settlement_documents", "ledger_settlement_transfer_deductions"}
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == new | app | {
+        "ledger_settlement_import", "ledger_settlement_preview", "ledger_settlement_receipts_list"}
+    assert set(snap["definers"]) - set(before["definers"]) == app
+    assert all(snap["fn_acls"][n] == ["hyperchat_app"] for n in app) and all(snap["fn_acls"][n] == [] for n in new)
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in new | app} == {
+            n: v for n, v in before[k].items() if n not in app}, k
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        *(f"{t}.{t}_{suffix}" for t in tables for suffix in ("append_only", "append_only_truncate")),
+        *(f"{t}.{t}_owner_guard" for t in ("ledger_settlement_batches", "ledger_settlement_receipts", *tables))}
+    assert all(snap["runtime_rights"][t] == [] for t in tables) and snap["roles"] == before["roles"]
+    assert found(at(OWNER_RECORDS_HEAD), OWNER_RECORDS_HEAD) == []
