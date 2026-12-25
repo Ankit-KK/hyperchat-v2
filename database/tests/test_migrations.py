@@ -9250,8 +9250,8 @@ def test_0122_re_evaluates_the_matches_stored_before_it_and_the_downgrade_restor
 
 # ── 0123: held funds of rejected donations ──
 _REPLACED_0123 = ("agency_commission_block_reason", "agency_commission_margins", "agency_commission_post",
-                  "ledger_admin_entries", "ledger_fx_account_holds", "ledger_fx_shares_settle", "ledger_payout_figures",
-                  "ledger_payout_shadow_build")
+                  "ledger_admin_entries", "ledger_fx_account_holds", "ledger_fx_shares_settle",
+                  "ledger_payout_batch_problem", "ledger_payout_figures", "ledger_payout_shadow_build")
 
 
 def _held_funds_0123() -> tuple:
@@ -9265,17 +9265,19 @@ def _held_funds_0123() -> tuple:
                                    "'public.ledger_entries'::regclass AND contype = 'c'").fetchall())
         added = conn.execute(
             "SELECT (SELECT count(*) FROM pg_proc WHERE proname IN ('ledger_payout_exported', 'ledger_payout_donations', "
-            "'ledger_held_sync', 'ledger_set_held_funds', 'ledger_held_pending_gated')), "
+            "'ledger_held_sync', 'ledger_set_held_funds', 'ledger_held_pending_gated', 'payout_safeguards_missing', "
+            "'agency_payment_safeguards_missing', 'payout_safeguard_guard', 'agency_payment_safeguard_guard')), "
             "(SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relname IN ('ledger_held_moves', "
             "'ledger_payout_instruction_donations', 'ledger_held_funds_switch')), "
             "(SELECT count(*) FROM information_schema.columns WHERE table_name = 'ledger_payout_instructions' "
             "AND column_name = 'donations_recorded'), "
-            "(SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%_payout_fence')").fetchone()
+            "(SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%_payout_fence'), "
+            "(SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%_safeguard')").fetchone()
     return functions, checks, added
 
 
 def test_0123_round_trip_restores_every_body_and_check_and_refuses_while_held_funds_exist(monkeypatch):
-    """0123 changes eight bodies (never their signature, owner, ACL or settings) and the entry CHECKs; its downgrade
+    """0123 changes nine bodies (never their signature, owner, ACL or settings) and the entry CHECKs; its downgrade
     restores them exactly, and refuses while a record exists. Head-agnostic."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
@@ -9287,7 +9289,7 @@ def test_0123_round_trip_restores_every_body_and_check_and_refuses_while_held_fu
         assert set(before[0]) == set(_REPLACED_0123) and before[2][:3] == (0, 0, 0)
         command.upgrade(cfg, "0123")
         after = _held_funds_0123()
-        assert after[2] == (5, 3, 1, before[2][3] + 3)
+        assert before[2][4] == 0 and after[2] == (9, 3, 1, before[2][3] + 3, 7)
         assert {n: v[1:] for n, v in after[0].items()} == {n: v[1:] for n, v in before[0].items()}
         assert all(after[0][n][0] != before[0][n][0] for n in _REPLACED_0123)
         assert set(after[1]) - set(before[1]) == {"ledger_entries_held_move"}
@@ -9303,6 +9305,47 @@ def test_0123_round_trip_restores_every_body_and_check_and_refuses_while_held_fu
         command.downgrade(cfg, base)
         assert _held_funds_0123() == before
     finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+@pytest.mark.parametrize("what", ["clearance", "switch"])
+def test_0123_stops_while_a_clearance_is_valid_or_the_agency_payment_switch_is_on(monkeypatch, what):
+    """The upgrade refuses and leaves 0122 as it was; an expired clearance, and a switch recorded as off, let it through."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0123").down_revision
+    clearance = ("INSERT INTO public.payment_payout_clearances (id, issued_at, valid_until, period_from, period_to, providers, "
+                 "items, row_count, sha256, database, issued_by) VALUES (gen_random_uuid(), now() - interval '2 hours', "
+                 "now() + %s::interval, now() - interval '4 hours', now() - interval '3 hours', '{razorpay}', '[]', 0, "
+                 "repeat('a', 64), 'x', 'migration test')")
+    switch = ("INSERT INTO public.agency_finance_switches (switch, enabled, evidence, reason) "
+              "VALUES ('payments', %s, '{\"t\": 1}', 'migration test')")
+
+    def forget() -> None:
+        with _owner() as conn, conn.transaction():
+            for table, column in (("payment_payout_clearances", "issued_by"), ("agency_finance_switches", "reason")):
+                conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER USER")
+                conn.execute(f"DELETE FROM public.{table} WHERE {column} = 'migration test'")
+                conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER USER")
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, base)
+        before = _held_funds_0123()
+        with _owner() as conn:
+            conn.execute(clearance, ("1 hour",)) if what == "clearance" else conn.execute(switch, (True,))
+        with pytest.raises(Exception, match="0123 stopped: " + (
+                "a payout clearance is still valid" if what == "clearance" else "the agency payment switch is on")):
+            command.upgrade(cfg, "0123")
+        assert _version() == base and _held_funds_0123() == before
+        if what == "clearance":
+            forget()
+        with _owner() as conn:
+            conn.execute(clearance, ("-1 hour",)) if what == "clearance" else conn.execute(switch, (False,))
+        command.upgrade(cfg, "0123")
+        assert _version() == "0123"
+    finally:
+        forget()
         command.upgrade(cfg, "head")
     assert _version() == HEAD
 

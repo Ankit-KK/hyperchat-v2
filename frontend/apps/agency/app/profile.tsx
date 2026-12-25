@@ -92,7 +92,6 @@ function Logo({ profile, onSaved, signedOut }: Part) {
   const id = useId();
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>(null);
-  const link = profile.logo && /^https:\/\//i.test(profile.logo.url) ? profile.logo.url : null;
 
   async function upload(file: File | undefined, field: HTMLInputElement) {
     if (!file || pending) return;
@@ -115,19 +114,11 @@ function Logo({ profile, onSaved, signedOut }: Part) {
     <div className="space-y-2">
       <h3 className="font-semibold">Logo</h3>
       <p className="text-sm">
-        {profile.logo ? `Uploaded, ${profile.logo.width} × ${profile.logo.height} pixels. ` : "No logo yet."}
-        {link && (
-          // a link, not a picture: this page's security policy loads pictures from its own address only
-          <a href={link} target="_blank" rel="noopener noreferrer" className="underline">
-            Open the logo (new tab)
-          </a>
-        )}
+        {profile.logo ? `Uploaded, ${profile.logo.width} × ${profile.logo.height} pixels.` : "No logo yet."}
       </p>
-      {link && (
-        <p className="text-xs text-muted-foreground">
-          The link works for {Math.round(profile.logo!.expires_in / 60)} minutes. Reload the page for a new
-          one.
-        </p>
+      {profile.logo && (
+        // the key: a replaced logo is read again
+        <LogoPicture key={profile.updated_at} name={profile.organization.name} signedOut={signedOut} />
       )}
       <Label htmlFor={id}>{profile.logo ? "Replace the logo" : "Upload a logo"}</Label>
       <input
@@ -142,6 +133,24 @@ function Logo({ profile, onSaved, signedOut }: Part) {
       {pending && <p role="status">Uploading…</p>}
       <div aria-live="polite">{message(outcome)}</div>
     </div>
+  );
+}
+
+function LogoPicture({ name, signedOut }: { name: string; signedOut: () => void }) {
+  const { data, failed, reload } = useRead(agency.logo, signedOut);
+  if (data)
+    // eslint-disable-next-line @next/next/no-img-element -- a data: URL read with the session: nothing to optimise
+    return <img src={data} alt={`Logo of ${name}`} className="max-h-40 max-w-full rounded-md border" />;
+  if (!failed) return <p className="text-sm text-muted-foreground">Loading the logo…</p>;
+  return (
+    <>
+      <p role="alert" className="text-sm">
+        The logo could not be shown.
+      </p>
+      <Button size="sm" variant="secondary" onClick={reload}>
+        Show the logo again
+      </Button>
+    </>
   );
 }
 

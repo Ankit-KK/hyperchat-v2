@@ -12,6 +12,7 @@ import psycopg
 import pytest
 
 from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_user, new_browser, requires_db, signed_in
+from tests.payments.safeguard_standin import PAYOUT, safeguards_present
 from tests.payments.test_ledger_db import ROLES
 from tests.payments.test_payout_batches_db import (B, _admin_session, _age_event, _approve, _batch, _creator, _digest,
                                                    _export, _manifested, _now, _post_with, _prepare, gate_open,  # noqa: F401
@@ -44,8 +45,10 @@ def _event(conn, batch: int, event: str, age: str = "0", actor: str | None = Non
 
 
 def _rule(conn, approver: str, expiry: str = "3 days", after: str = "0") -> None:
-    conn.execute("INSERT INTO public.ledger_payout_approval_policy (approver_user_id, batch_expiry, effective_from, reason) "
-                 "VALUES (%s, %s::interval, now() + %s::interval, 'test: rolled back')", (approver, expiry, after))
+    with safeguards_present(PAYOUT):  # 0123 takes this row only once the payout safeguards are installed
+        conn.execute("INSERT INTO public.ledger_payout_approval_policy (approver_user_id, batch_expiry, effective_from, "
+                     "reason) VALUES (%s, %s::interval, now() + %s::interval, 'test: rolled back')",
+                     (approver, expiry, after))
 
 
 def _windows(conn, admin: str, *batches: int) -> dict:
