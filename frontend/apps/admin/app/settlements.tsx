@@ -277,9 +277,9 @@ function Import({ ctx, guard, onImported }: { ctx: Ctx; guard: Guard; onImported
         The file path is for historical records, checks and recovery. Check it first: a check writes nothing.
       </p>
       <p className="text-muted-foreground">
-        Export by settlement date, so that each settlement is in one file. For a larger export, choose a shorter
-        period. If one settlement has more than 10,000 lines, its total is right only when all its files are
-        stored: this page cannot tell that one is missing.
+        Export by settlement date, so that each settlement is in one file. For a larger export, choose a
+        shorter period. If one settlement has more than 10,000 lines, its total is right only when all its
+        files are stored: this page cannot tell that one is missing.
       </p>
       <div aria-live="polite">{note && <Alert tone={note.tone}>{note.text}</Alert>}</div>
       <div className="flex flex-wrap items-end gap-2">

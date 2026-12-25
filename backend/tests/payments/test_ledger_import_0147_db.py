@@ -89,7 +89,7 @@ def approval(who: tuple, rows: list[dict], sha: str) -> dict:
         "provider": "razorpay", "rows": str(len(rows)), "sha256": sha, "amount_unit": "minor"}})
 
 
-def imported(who: tuple, rows: list[dict], *, sha: str | None = None, keep: bool = True, unlimited: bool = False,
+def imported(who: tuple, rows: list[dict], *, sha: str | None = None, keep: bool = True,
              g: dict | None = None) -> tuple[dict, float, dict]:
     """(result, seconds, scans) of one import by `who`, as the API does it: the passkey and the import in one transaction.
     keep=False rolls it back. `g`: an approval that was not used yet."""
@@ -97,8 +97,6 @@ def imported(who: tuple, rows: list[dict], *, sha: str | None = None, keep: bool
     sha = sha or secrets.token_hex(32)
     g = g or approval(who, rows, sha)
     with db() as conn, conn.transaction(force_rollback=not keep):
-        if unlimited:
-            conn.execute("SET LOCAL statement_timeout = 0")
         conn.execute("SELECT public.stepup_consume(%s, %s, %s, %s, %s, %s)",
                      (g["grant_id"], uid, sid, g["action"], g["target"], g["params_hash"]))
         before, started = scans(conn), time.monotonic()

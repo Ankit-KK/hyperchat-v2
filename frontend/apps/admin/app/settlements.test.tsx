@@ -157,7 +157,9 @@ describe("settlements", () => {
 
   const choose = () => {
     const file = new File(["a,b\n"], "report.csv", { type: "text/csv" });
-    fireEvent.change(screen.getByLabelText("Report file (up to 10 MB and 10,000 lines)"), { target: { files: [file] } });
+    fireEvent.change(screen.getByLabelText("Report file (up to 10 MB and 10,000 lines)"), {
+      target: { files: [file] },
+    });
   };
 
   it("checks a file without storing it", async () => {
@@ -206,16 +208,19 @@ describe("settlements", () => {
   it.each([
     ["not_stored", "The check was not finished. A check never stores anything. Try again.", false],
     ["outcome_unknown", "HyperChat does not know whether this file was stored.", true],
-  ])("after a 503 %s it says that it may have gone through: only when that is not known", async (code, error, unsure) => {
-    routes[`POST ${BASE}/import`] = () => answer({ error, code }, 503);
-    await open();
-    choose();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Check the file" }));
-    });
-    expect(screen.getByText(error, { exact: false })).toBeTruthy();
-    expect(screen.queryByText(/may have gone through/) !== null).toBe(unsure);
-  });
+  ])(
+    "after a 503 %s it says that it may have gone through: only when that is not known",
+    async (code, error, unsure) => {
+      routes[`POST ${BASE}/import`] = () => answer({ error, code }, 503);
+      await open();
+      choose();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Check the file" }));
+      });
+      expect(screen.getByText(error, { exact: false })).toBeTruthy();
+      expect(screen.queryByText(/may have gone through/) !== null).toBe(unsure);
+    },
+  );
 
   it("says the data is unavailable when the sync read fails", async () => {
     routes[`GET ${BASE}/sync`] = () => answer({ error: "down" }, 503);
