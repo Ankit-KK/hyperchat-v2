@@ -163,7 +163,7 @@ def test_the_replaced_reads_check_the_session_as_it_is_now(which, case):
 # later) with that check.
 INLINE = {"summary": ("ledger_admin_summary", "94bafe381b252e5aa39350fa96f1700b"),
           "entries": ("ledger_admin_entries", "af83023b72ef45c352c444f6835b3d8b"),
-          "preview": ("ledger_settlement_preview", "b58dac103f15721acb29833f3d8f1dd9")}
+          "preview": ("ledger_settlement_preview", "2f37748355b745f87d868f7c262fca3d")}
 
 
 @pytest.mark.parametrize("why", session_read_check.ENDED)

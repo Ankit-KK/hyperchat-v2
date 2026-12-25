@@ -185,7 +185,7 @@ describe("settlements", () => {
           step_up: {
             action: "ledger.settlement.import",
             target: `settlement-file:${sha}`,
-            params: { provider: "razorpay", rows: "3", sha256: sha },
+            params: { provider: "razorpay", rows: "3", sha256: sha, amount_unit: "minor" },
           },
         },
         403,

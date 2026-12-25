@@ -1,4 +1,4 @@
-"""Ledger settlement records (migration 0094, ledger item 5): SHADOW EVIDENCE ONLY, fail-closed.
+"""Ledger settlement records (migrations 0094 and 0124, ledger item 5): SHADOW EVIDENCE ONLY, fail-closed.
 
 Nothing here moves money: no ledger entry, payout rule, instruction or figure is written, no outbound client exists, and
 no payout function reads these tables (a settlement, a receipt or a reconciliation never authorizes a payout).
@@ -8,11 +8,20 @@ no payout function reads these tables (a settlement, a receipt or a reconciliati
        The server computes the SHA-256, parses the file (app.ledger.settlement_import, pure) and hands the rows to the
        database definers. dry_run=true: the same parsing, validation and classification, WRITES NOTHING (no batch row
        either), no step-up. Otherwise: step-up ledger.settlement.import on settlement-file:{sha256}, required even in
-       draft (0082's rule). expected_sha256 is the re-apply guard: a file whose computed SHA-256 differs from the name the
+       draft (0082's rule) and only from the recorded owner (0090's approver, Q-11); the passkey also names the amount
+       unit. expected_sha256 is the re-apply guard: a file whose computed SHA-256 differs from the name the
        operator gives it (its custody name) is refused.
   GET  /api/v1/admin/ledger/settlements/batches        the stored batches and their SHA-256s (the custody comparison)
-  GET  /api/v1/admin/ledger/settlements/receipts       every bank receipt, current or superseded. There is NO write route:
-       the owner records a receipt with psql (ledger_settlement_receipt_record is owner-only, as 0080's decisions).
+  GET  /api/v1/admin/ledger/settlements/receipts       every bank receipt, current or superseded, with its documents
+  POST /api/v1/admin/ledger/settlements/receipts       the recorded owner records a bank receipt, corrects one (supersedes)
+       or withdraws one (amount 0 and supersedes). Step-up ledger.settlement.receipt on settlement-receipt:{sha256 of the
+       documents}, or settlement-receipt-withdraw:{receipt id}, over every value it stores; required even in draft. Only
+       the documents' SHA-256s and names are kept, never a document. A Stripe hyperchat_control receipt is refused.
+  GET  /api/v1/admin/ledger/settlements/transfers      every recorded international transfer (none: see the next line)
+  POST /api/v1/admin/ledger/settlements/transfers[?dry_run=true]   the record of an international transfer. CLOSED: the
+       database refuses every one until the US partner arrangement is approved (gate P-14), and dry_run gives the same
+       answers. Every value is named; an unknown one is null and never calculated. Once opened: step-up
+       ledger.settlement.transfer on settlement-transfer:{sha256 of the whole record}, the recorded owner only.
   GET  /api/v1/admin/ledger/settlements/reconciliations   the newest reconciliation per settlement and stage, or per
        receipt; open_only lists everything not matched, accounted or withdrawn. A STATUS for review: no payout effect.
 
@@ -20,14 +29,17 @@ The column mapping is PROVISIONAL (every file result says so) until frozen again
 """
 
 import asyncio
+import hashlib
 import re
-from typing import Literal
+from datetime import date
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from app.auth.dependencies import CurrentUser, client_ip, require_admin
 from app.auth.service import AuthError
@@ -35,11 +47,14 @@ from app.ledger.settlement_import import MAPPING, MAX_BYTES, SettlementFileError
 from app.routers.uploads import _read_body
 from app.security.audit import security_event
 from app.stepup.actions import StepUp, step_up
+from app.stepup.canonical import canonical_json
 from app.stepup.grants import StepUpRequired, consume
 
 router = APIRouter(prefix="/api/v1/admin/ledger/settlements", tags=["ledger"])
 NO_STORE = {"Cache-Control": "no-store"}
 ACTION = "ledger.settlement.import"
+RECEIPT_ACTION = "ledger.settlement.receipt"
+TRANSFER_ACTION = "ledger.settlement.transfer"
 _SHA = re.compile(r"^[0-9a-f]{64}\Z")
 
 # the definers' results that are refusals, as (status, message)
@@ -49,13 +64,110 @@ _REFUSALS = {
     "duplicate_line": (422, "The file lists the same settlement line twice; nothing was recorded"),
     "utr_conflict": (422, "The file gives one settlement two different UTRs; nothing was recorded"),
     "conflict": (409, "A line disagrees with the same line already recorded; nothing was recorded"),
-    "not_authorized": (403, "Only an active administrator can record settlement evidence"),
+    "not_authorized": (403, "Only an administrator who is signed in can check or record settlement evidence"),
+    "owner_unset": (409, "No owner account is recorded yet: only the recorded owner can record settlement evidence"),
+    "owner_inactive": (409, "The recorded owner account is not an active administrator"),
+    "not_owner": (403, "Only the recorded owner account can record settlement evidence"),
+    "arrangement_not_approved": (409, "Money from Stripe cannot be recorded as received by HyperChat yet"),
+    "not_found": (404, "The record to correct was not found"),
+    "already_superseded": (409, "That record was already corrected or withdrawn; use the newest one"),
+    "duplicate_reference": (409, "This bank reference is already recorded"),
+    "bad_currency": (409, "The currencies of the transfer, its payouts and its deductions do not fit together"),
+    "payout_not_final": (409, "A payout is unknown, not paid yet or still has pending lines"),
+    "over_allocated": (409, "The transfers of a payout would cover more than the payout"),
+    "unexplained_difference": (409, "The amounts do not add up; the difference needs its own evidence"),
+    "already_used_for_settlement": (409, "This transfer was already used for a final settlement and cannot be corrected"),
+    "partial_transfer_rules_not_approved": (409, "Accounting rules for a partial transfer are not approved yet"),
+    "combined_transfer_rules_not_approved": (409, "Accounting rules for a combined transfer are not approved yet"),
+    "deduction_rules_not_approved": (409, "Accounting rules for a deduction are not approved yet"),
+    "retention_rules_not_approved": (409, "Accounting rules for money the partner kept are not approved yet"),
     "step_up_required": (403, "Approve this action with your passkey"),
 }
 
 
 class _Refused(Exception):
     pass
+
+
+class ReceiptDocument(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["bank_receipt", "fira", "partner_statement", "other"]
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    name: str = Field(min_length=1, max_length=255, pattern=r"^[^\x00-\x1f\x7f/\\]+$")
+
+
+class ReceiptIn(BaseModel):
+    """One bank receipt. A missing value stays missing: null, never zero or a guess."""
+    model_config = ConfigDict(extra="forbid")
+    provider: Literal["razorpay", "stripe"]
+    stage: Literal["bank_credit", "partner_received", "hyperchat_control"]
+    settlement_ref: str | None = Field(None, pattern=r"^[A-Za-z0-9_]{1,80}$")
+    reference: str | None = Field(None, pattern=r"^[A-Za-z0-9_/.-]{1,64}$")
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    amount_minor: StrictInt = Field(ge=0, le=9_999_999_999_999)
+    received_on: date
+    bank_last4: str | None = Field(None, pattern=r"^[0-9]{4}$")
+    note: str | None = Field(None, max_length=500, pattern=r"^[^\x00-\x1f]*$")
+    supersedes: Annotated[StrictInt, Field(ge=1, le=2**53 - 1)] | None = None
+    documents: list[ReceiptDocument] = Field(default_factory=list, max_length=20)
+
+
+_Minor = Annotated[StrictInt, Field(ge=1, le=9_999_999_999_999)]
+_Currency = Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
+_Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class TransferPayout(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    payout_ref: str = Field(pattern=r"^[A-Za-z0-9_]{1,80}$")
+    covered_minor: _Minor
+
+
+class TransferDeduction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f]+$")
+    currency: _Currency
+    amount_minor: _Minor
+    document_sha256: _Sha256
+
+
+class TransferRetention(BaseModel):
+    """Money the partner kept: unclassified, never a cost by default."""
+    model_config = ConfigDict(extra="forbid")
+    currency: _Currency
+    amount_minor: _Minor
+
+
+class TransferIn(BaseModel):
+    """One international transfer. Every value is required; an unknown one is null, never zero or a guess."""
+    model_config = ConfigDict(extra="forbid")
+    source_currency: _Currency
+    sent_minor: _Minor
+    received_inr_paise: _Minor | None
+    rate: Annotated[str, Field(pattern=r"^(0|[1-9][0-9]{0,5})([.][0-9]{1,10})?$")] | None
+    reference: Annotated[str, Field(pattern=r"^[A-Za-z0-9_/.-]{1,64}$")] | None
+    sent_on: date | None
+    received_on: date | None
+    note: Annotated[str, Field(max_length=500, pattern=r"^[^\x00-\x1f\x7f]*$")] | None
+    supersedes: Annotated[StrictInt, Field(ge=1, le=2**53 - 1)] | None
+    payouts: list[TransferPayout] = Field(min_length=1, max_length=10)
+    deductions: list[TransferDeduction] = Field(max_length=10)
+    retentions: list[TransferRetention] = Field(max_length=10)
+    documents: list[ReceiptDocument] = Field(min_length=1, max_length=20)
+
+
+def transfer_step_up(record: dict, documents: list[ReceiptDocument]) -> tuple[str, dict]:
+    """(target, params) of the passkey: the whole record, its documents as one hash. Migration 0124 builds the same."""
+    params = {k: v for k, v in record.items() if k != "documents"} | {"documents_sha256": documents_sha256(documents)}
+    return f"settlement-transfer:{sha256_hex(canonical_json(params).encode())}", params
+
+
+def documents_sha256(documents: list[ReceiptDocument]) -> str | None:
+    """The hash the passkey approves the documents by, whatever their order; migration 0124 builds the same one."""
+    if not documents:
+        return None
+    lines = sorted(f"{d.kind}|{d.sha256}|{d.name}" for d in documents)
+    return hashlib.sha256("\n".join(("documents-1", *lines)).encode()).hexdigest()
 
 
 def _fail(status: int, message: str, code: str, detail: str | None = None) -> AuthError:
@@ -100,7 +212,8 @@ async def import_settlement(request: Request, provider: Literal["razorpay", "str
         if result.get("result") not in ("preview", "already_imported"):
             raise _refuse(result)
         return JSONResponse({**base, **result, "writes": False}, headers=NO_STORE)
-    target, params = f"settlement-file:{sha}", {"provider": provider, "rows": str(len(parsed.rows)), "sha256": sha}
+    target, params = f"settlement-file:{sha}", {"provider": provider, "rows": str(len(parsed.rows)), "sha256": sha,
+                                                "amount_unit": amount_unit}
     grant = stepup.bind(target, params)
     if grant is None:  # a grant is required even while enforcement is draft (as 0082)
         raise StepUpRequired(ACTION, target, params)
@@ -142,10 +255,92 @@ async def settlement_receipts(request: Request, current: CurrentUser = Depends(r
         await cur.execute("SELECT o_id AS id, o_provider AS provider, o_stage AS stage, o_settlement_ref AS settlement_ref, "
                           "o_reference AS reference, o_currency AS currency, o_amount_minor AS amount_minor, "
                           "o_received_on AS received_on, o_last4 AS bank_last4, o_source AS source, o_note AS note, "
-                          "o_supersedes_id AS supersedes_id, o_current AS current, o_entered_at AS entered_at "
+                          "o_supersedes_id AS supersedes_id, o_current AS current, o_entered_at AS entered_at, "
+                          "o_documents AS documents "
                           "FROM public.ledger_settlement_receipts_list()")
         receipts = await cur.fetchall()
     return JSONResponse(jsonable_encoder({"receipts": receipts}), headers=NO_STORE)
+
+
+@router.post("/receipts", status_code=201)
+async def record_receipt(body: ReceiptIn, request: Request, current: CurrentUser = Depends(require_admin),
+                         stepup: StepUp = Depends(step_up(RECEIPT_ACTION))):
+    """Record, correct or withdraw a bank receipt. Nothing stored before changes: a correction is a new receipt."""
+    note, sha = (body.note or "").strip(" ") or None, documents_sha256(body.documents)
+    withdrawal = body.amount_minor == 0
+    if body.supersedes is None if withdrawal else body.reference is None or sha is None:
+        raise _refuse({"result": "bad_request"})
+    target = f"settlement-receipt-withdraw:{body.supersedes}" if withdrawal else f"settlement-receipt:{sha}"
+    params = {"provider": body.provider, "stage": body.stage, "settlement_ref": body.settlement_ref,
+              "reference": body.reference, "currency": body.currency, "amount_minor": body.amount_minor,
+              "received_on": body.received_on.isoformat(), "bank_last4": body.bank_last4, "note": note,
+              "supersedes": body.supersedes, "documents_sha256": sha}
+    grant = stepup.bind(target, params)
+    if grant is None:  # a grant is required even while enforcement is draft (as 0082)
+        raise StepUpRequired(RECEIPT_ACTION, target, params)
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), \
+                conn.cursor(row_factory=dict_row) as cur:
+            await consume(cur, grant)
+            await cur.execute("SELECT public.ledger_settlement_receipt_record(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
+                              "%s) AS r",
+                              (body.provider, body.stage, body.settlement_ref, body.reference, body.currency,
+                               body.amount_minor, body.received_on, body.bank_last4, note, body.supersedes,
+                               Jsonb([d.model_dump() for d in body.documents])))
+            result = (await cur.fetchone())["r"]
+            if result.get("result") != "recorded":
+                raise _Refused  # rolled back: the grant stays unspent
+    except _Refused:
+        raise _refuse(result) from None
+    security_event("ledger_settlement_receipt_recorded", level=20, user_id=current.user.id, provider=body.provider,
+                   client_ip=client_ip(request))
+    return JSONResponse(result, status_code=201, headers=NO_STORE)
+
+
+@router.get("/transfers")
+async def settlement_transfers(request: Request, current: CurrentUser = Depends(require_admin)):
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT o_id AS id, o_source_currency AS source_currency, o_sent_minor AS sent_minor, "
+                          "o_received_inr_paise AS received_inr_paise, o_rate AS rate, o_reference AS reference, "
+                          "o_sent_on AS sent_on, o_received_on AS received_on, o_note AS note, "
+                          "o_supersedes_id AS supersedes_id, o_current AS current, o_recorded_at AS recorded_at, "
+                          "o_payouts AS payouts, o_deductions AS deductions, o_retentions AS retentions, "
+                          "o_documents AS documents FROM public.ledger_settlement_transfers_list()")
+        transfers = await cur.fetchall()
+    return JSONResponse(jsonable_encoder({"transfers": transfers}), headers=NO_STORE)
+
+
+@router.post("/transfers", status_code=201)
+async def record_transfer(body: TransferIn, request: Request, dry_run: bool = Query(False),
+                          current: CurrentUser = Depends(require_admin),
+                          stepup: StepUp = Depends(step_up(TRANSFER_ACTION))):
+    """Record or correct an international transfer. Closed until gate P-14: the database refuses every one."""
+    record = body.model_dump(mode="json")
+    record["note"] = (body.note or "").strip(" ") or None
+    async with request.app.state.db.connection() as conn, conn.cursor() as cur:
+        await cur.execute("SELECT public.ledger_settlement_transfer_preview(%s, %s)", (current.user.id, Jsonb(record)))
+        result = (await cur.fetchone())[0]
+    if result.get("result") != "preview":
+        raise _refuse(result)  # before any passkey is asked for
+    if dry_run:
+        return JSONResponse({**result, "writes": False}, headers=NO_STORE)
+    target, params = transfer_step_up(record, body.documents)
+    grant = stepup.bind(target, params)
+    if grant is None:  # a grant is required even while enforcement is draft (as 0082)
+        raise StepUpRequired(TRANSFER_ACTION, target, params)
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), \
+                conn.cursor(row_factory=dict_row) as cur:
+            await consume(cur, grant)
+            await cur.execute("SELECT public.ledger_settlement_transfer_record(%s) AS r", (Jsonb(record),))
+            result = (await cur.fetchone())["r"]
+            if result.get("result") != "recorded":
+                raise _Refused  # rolled back: the grant stays unspent
+    except _Refused:
+        raise _refuse(result) from None
+    security_event("ledger_settlement_transfer_recorded", level=20, user_id=current.user.id,
+                   client_ip=client_ip(request))
+    return JSONResponse(result, status_code=201, headers=NO_STORE)
 
 
 @router.get("/reconciliations")

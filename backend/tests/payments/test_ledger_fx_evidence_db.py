@@ -19,8 +19,8 @@ from tests.payments.test_ledger_db import _post, _refund
 from tests.payments.test_ledger_fx_settlement_db import _alerts, _clean_fx, _limit, _record, _rzp_usd  # noqa: F401
 from tests.payments.test_ledger_fx_shares_db import (GATED, SWITCH, _blocks, _clean_shares, _final, _marker, _net,  # noqa: F401
                                                      _payable, _refund_rows, _refunded, _shares)
-from tests.payments.test_ledger_settlement_db import (_clean, _inr_donation, _line, _matches, _preview,  # noqa: F401
-                                                      _receipt_call, _ref, _synced, importer)
+from tests.payments.test_ledger_settlement_db import (_bank_receipt, _clean, _inr_donation, _line, _matches,  # noqa: F401
+                                                      _preview, _ref, _synced, importer)
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
 from tests.payments.test_payout_batches_db import gate_open  # noqa: F401 (autouse fixture)
 from tests.stepup.test_mfa_api import admin_browser, api  # noqa: F401 (api: the fixture)
@@ -98,11 +98,11 @@ def test_the_bank_receipt_of_the_whole_settlement_comes_first(arrived):
     sid, did, pid, ref = _donation()
     before = _net(did)
     _synced([_row(ref, pid)], receipt=False)
-    wrong = arrived and _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=arrived)["receipt_id"]
+    wrong = arrived and _bank_receipt(settlement_ref=ref, amount=arrived)
     _unsettled(sid, did, before)
-    good = _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=INR - 2360, supersedes=wrong)["receipt_id"]
+    good = _bank_receipt(settlement_ref=ref, amount=INR - 2360, supersedes=wrong)
     assert _final(did) == "final"
-    _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=0, supersedes=good)  # the owner withdraws it
+    _bank_receipt(settlement_ref=ref, amount=0, supersedes=good)  # the owner withdraws it
     _withdrawn(sid, did)
 
 
@@ -140,7 +140,7 @@ def test_a_settlement_whose_total_is_not_the_sum_of_its_lines_does_not_count():
     # the rest of the lines arrive and the provider's total is their sum
     rest = _row(ref, "pay_TESTledg" + secrets.token_hex(5), 102360)
     _synced([_row(ref, pid), rest], receipt=False)
-    _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=100000)
+    _bank_receipt(settlement_ref=ref, amount=100000)
     assert _final(did) == "final"
 
 
@@ -211,7 +211,7 @@ def test_without_a_recorded_limit_nothing_becomes_final():
     assert _final(did) == "final"
 
 
-def test_a_hundredfold_amount_is_refused_reported_and_never_recorded():
+def test_a_hundredfold_amount_is_refused_reported_and_never_recorded(importer):  # noqa: F811
     sid, did, pid, ref = _donation()
     before = _net(did)
     _synced([_row(ref, pid, INR * 100)])
@@ -225,7 +225,7 @@ def test_a_hundredfold_amount_is_refused_reported_and_never_recorded():
     _unsettled(sid, did, before, "refused_unresolved_evidence")
     with fixture_db() as conn:
         own, = conn.execute("SELECT id FROM public.ledger_settlement_receipts WHERE settlement_ref = %s", (ref,)).fetchone()
-    _receipt_call(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=INR * 100 - 2360, supersedes=own)
+    importer.receipt(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=INR * 100 - 2360, supersedes=own)
     assert _blocks(sid) == []
     assert _final(did) == "final" and _payable(sid)[0] == _shares(INR)["creator"]
 

@@ -1291,6 +1291,14 @@
     "hyperchat_app"
    ]
   },
+  "public.ledger_settlement_owner_grant(text,text,jsonb,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_settlement_owner_guard()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.ledger_settlement_preview(uuid,text,text,jsonb)": {
    "from": "0001",
    "roles": [
@@ -1304,6 +1312,12 @@
   "public.ledger_settlement_receipt_record(text,text,text,text,text,bigint,date,text,text,bigint)": {
    "from": "0001",
    "roles": []
+  },
+  "public.ledger_settlement_receipt_record(text,text,text,text,text,bigint,date,text,text,bigint,jsonb)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
   },
   "public.ledger_settlement_receipt_verified(bigint)": {
    "from": "0001",
@@ -1386,6 +1400,28 @@
    "from": "0001",
    "roles": [
     "hyperchat_settle"
+   ]
+  },
+  "public.ledger_settlement_transfer_check(jsonb)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_settlement_transfer_preview(uuid,jsonb)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_settlement_transfer_record(jsonb)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_settlement_transfers_list()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
    ]
   },
   "public.ledger_settlement_validate(text,jsonb)": {
@@ -4801,6 +4837,30 @@
     "roles": []
    }
   },
+  "ledger_settlement_documents": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "ledger_settlement_line_states": {
    "DELETE": {
     "from": "0001",
@@ -4945,6 +5005,30 @@
     "roles": []
    }
   },
+  "ledger_settlement_retention_classes": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "ledger_settlement_states": {
    "DELETE": {
     "from": "0001",
@@ -4994,6 +5078,102 @@
    }
   },
   "ledger_settlement_sync_runs": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_transfer_deductions": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_transfer_payouts": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_transfer_retentions": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_transfers": {
    "DELETE": {
     "from": "0001",
     "roles": []
@@ -7213,5 +7393,5 @@
    }
   }
  },
- "through": "0123"
+ "through": "0124"
 }

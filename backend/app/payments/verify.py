@@ -1454,6 +1454,9 @@ _BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledg
                  "ledger_payout_batch_events", "ledger_payout_manifests")  # 0090
 _EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")  # 0097
 _RESERVE_TABLES = ("ledger_platform_reserve_limits", "ledger_platform_reserve_movements")  # 0101
+_OWNER_RECORD_TABLES = ("ledger_settlement_transfers", "ledger_settlement_transfer_payouts",  # 0124
+                        "ledger_settlement_transfer_retentions", "ledger_settlement_retention_classes",
+                        "ledger_settlement_documents", "ledger_settlement_transfer_deductions")
 _PAYOUT_EXPORT_PINS = {  # md5(prosrc), read on PG17 (CI is PG17 only); the replaced 0090 functions (every payout action
     # now takes the payout lock through ledger_payout_lock; the close applies 0084's blocks, LB-0090), the W4 check, the
     # export, and the L2 fence's lock helper and trigger function; reject is owner-only (owner decision 12-13)
@@ -3023,6 +3026,59 @@ HEAD_DELTAS = {
                     "ledger_held_funds_switch": OWNER_ONLY},
         runtime_rights={"ledger_held_moves": frozenset(), "ledger_payout_instruction_donations": frozenset(),
                         "ledger_held_funds_switch": frozenset()},
+    ),
+    "0124": _delta(
+        "settlement evidence is the recorded owner's, with a passkey (item 8.5, Q-11, owner 2026-12-16): shadow "
+        "evidence only, no ledger entry, payout figure or payment object changes. ledger_settlement_receipt_record is "
+        "now a hyperchat_app definer with a documents argument; it and the file import take the recorded owner's "
+        "step-up grant through ledger_settlement_owner_grant (owner-only), which holds the grant's own live session until "
+        "the transaction ends and needs READ COMMITTED. The record of an international transfer "
+        "(gate P-14) is closed: ledger_settlement_transfers has a CHECK (false) and every other transfer table needs a "
+        "row of it; the app gets its preview, record and list. The six new tables are append-only and owner-owned "
+        "(hyperchat_readonly SELECT; the verifier reads none of their rows). ledger_settlement_owner_guard refuses a "
+        "file batch, receipt, transfer or document without that grant, the database owner's too. "
+        "ledger_settlement_reconcile, the sync and every FX function are unchanged.",
+        functions={"ledger_settlement_receipt_record": _fn(
+                       "p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, "
+                       "p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint, "
+                       "p_documents jsonb", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_owner_grant": _fn(
+                       "p_action text, p_target text, p_params jsonb, p_anchor text, OUT o_result text, "
+                       "OUT o_grant uuid, OUT o_actor uuid", "record", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_owner_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_transfer_check": _fn("p jsonb", "text", "plpgsql", _SPT_ONLY, "s"),
+                   "ledger_settlement_transfer_preview": _fn("p_actor uuid, p_transfer jsonb", "jsonb", "plpgsql",
+                                                             _SPT_ONLY, "s"),
+                   "ledger_settlement_transfer_record": _fn("p_transfer jsonb", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_transfers_list": _fn("", "record", "sql", _SPT_ONLY, "s")},
+        pins={"ledger_settlement_import": "0c8f04fd7476b38cf9ca3a938a003f22",  # md5(prosrc)
+              "ledger_settlement_preview": "29d695bfe0abe02ba947d2d5cb730927",
+              "ledger_settlement_receipt_record": "3ab6f0c366d319cd5d4c1ee718e49039",
+              "ledger_settlement_receipts_list": "1821b8864e594e8f1fe144777f8d3337",
+              "ledger_settlement_owner_grant": "de35111d773580188bc6e66d3fc6abd2",
+              "ledger_settlement_owner_guard": "c315e197975c24dbcabdd6f7df51227d",
+              "ledger_settlement_transfer_check": "267d8c99e3a01ebfc1d05404e95f28f5",
+              "ledger_settlement_transfer_preview": "9f70ce9538c216f4e20dd0e89a4fa42c",
+              "ledger_settlement_transfer_record": "846f35b38672502d905e65af4aae5f86",
+              "ledger_settlement_transfers_list": "21445f5c93db25a92d9cb0ac7a2383ed"},
+        triggers={**{(t, f"{t}_{suffix}"): spec for t in _OWNER_RECORD_TABLES for suffix, spec in (
+                      ("append_only", ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"}))),
+                      ("append_only_truncate", ("ledger_entries_append_only", "BEFORE", "STATEMENT",
+                                                frozenset({"TRUNCATE"}))))},
+                  **{(t, f"{t}_owner_guard"): ("ledger_settlement_owner_guard", "BEFORE", "ROW", frozenset({"INSERT"}))
+                     for t in ("ledger_settlement_batches", "ledger_settlement_receipts", *_OWNER_RECORD_TABLES)}},
+        definers=frozenset({"ledger_settlement_receipt_record", "ledger_settlement_transfer_preview",
+                            "ledger_settlement_transfer_record", "ledger_settlement_transfers_list"}),
+        fn_acls={"ledger_settlement_receipt_record": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_receipts_list": frozenset({"hyperchat_app"}),  # recreated, same grant
+                 "ledger_settlement_transfer_preview": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_transfer_record": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_transfers_list": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_owner_grant": frozenset(), "ledger_settlement_owner_guard": frozenset(),
+                 "ledger_settlement_transfer_check": frozenset()},
+        relations={t: {"data": False} for t in _OWNER_RECORD_TABLES},
+        table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _OWNER_RECORD_TABLES},
+        runtime_rights={t: frozenset() for t in _OWNER_RECORD_TABLES},
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
