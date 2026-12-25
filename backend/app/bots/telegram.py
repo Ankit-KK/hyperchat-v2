@@ -25,9 +25,9 @@ from datetime import UTC, datetime, timedelta
 from app.bots import format as fmt
 from app.bots.clients import TelegramClient, parse_json
 from app.bots.notify import allowed, creator_allowed
-from app.bots.permissions import BOT_ACTIONS, can
+from app.bots.permissions import BOT_ACTIONS, can, pressed
 from app.bots.repository import MAX_ASSIGNMENTS, BotRepository
-from app.dashboard.moderation import NotPaid
+from app.dashboard.moderation import NotPaid, TextShown
 from app.dashboard.repository import BotActor, DashboardRepository
 from app.jobs.retry import JobError
 from app.security.crypto import sha256_hex
@@ -116,16 +116,18 @@ class TelegramBot:
             return "creator_not_allowlisted", "❌ Invalid or expired action"
         if not moderator["telegram_enabled"]:
             return "telegram_disabled", "❌ Telegram moderation is disabled"
-        action = row["action_type"]
+        action, only_if_hidden = pressed(row["action_type"])
         if action not in BOT_ACTIONS or not can(moderator, action):
             return "not_permitted", "❌ No permission for this action"
         try:
             outcome = await self.moderation.moderate(
                 row["streamer_id"], row["donation_id"], action, actor_user_id=None, actor_label=moderator["mod_name"],
                 notes="Banned via Telegram" if action == "ban_donor" else None,
-                bot=BotActor("telegram", moderator["id"], user_id))
+                bot=BotActor("telegram", moderator["id"], user_id), only_if_hidden=only_if_hidden)
         except NotPaid:
             return "not_paid", "❌ This donation is not paid"
+        except TextShown:
+            return "text_shown", "⚠️ The message has changed. Please look at it again with /pending."
         if outcome is None:
             return "donation_missing", "❌ Donation not found"
         _, step, _ = outcome
@@ -210,14 +212,14 @@ class TelegramBot:
                 total += len(donations)
                 await self._say(chat_id, f"📋 <b>{fmt.esc_html(m['streamer_name'])} - {len(donations)} Pending</b>")
             for d in donations:
-                actions = {}
+                actions, link_buttons = {}, fmt.links(d, self.public_base, self.frontend_url, self.store)
                 for action in BOT_ACTIONS:
-                    if (action != "hide_message" or d.get("message")) and can(m, action):
+                    if fmt.can_offer(action, d, link_buttons) and can(m, action):
                         actions[action] = await self.repo.create_callback(
-                            "telegram", donation_id=d["id"], streamer_id=d["streamer_id"], action=action,
-                            recipient_id=user_id, moderator_id=m["id"])
-                await self._say(chat_id, fmt.telegram_text(d), fmt.telegram_keyboard(
-                    actions, fmt.links(d, self.public_base, self.frontend_url, self.store)))
+                            "telegram", donation_id=d["id"], streamer_id=d["streamer_id"],
+                            action=fmt.button_action(action, d), recipient_id=user_id, moderator_id=m["id"])
+                await self._say(chat_id, fmt.telegram_text(d, link_buttons),
+                                fmt.telegram_keyboard(actions, link_buttons))
         if total == 0:
             await self._say(chat_id, "✅ No pending donations to moderate.")
 

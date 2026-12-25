@@ -18,9 +18,9 @@ from datetime import UTC, datetime, timedelta
 from app.bots import format as fmt
 from app.bots.clients import parse_json, verify_discord
 from app.bots.notify import creator_allowed
-from app.bots.permissions import BOT_ACTIONS, can
+from app.bots.permissions import BOT_ACTIONS, can, pressed
 from app.bots.repository import BotRepository
-from app.dashboard.moderation import NotPaid
+from app.dashboard.moderation import NotPaid, TextShown
 from app.dashboard.repository import BotActor, DashboardRepository
 from app.security.crypto import sha256_hex
 from app.security.nonce_store import NonceReplayError, NonceStore, NonceStoreError
@@ -90,16 +90,18 @@ class DiscordBot:
             return "creator_not_allowlisted", ephemeral("❌ This action has expired or is invalid.")
         if not moderator["discord_enabled"]:
             return "discord_disabled", ephemeral("❌ Discord moderation is disabled.")
-        action = row["action_type"]
+        action, only_if_hidden = pressed(row["action_type"])
         if action not in BOT_ACTIONS or not can(moderator, action):
             return "not_permitted", ephemeral("❌ You do not have permission for this action.")
         try:
             outcome = await self.moderation.moderate(
                 row["streamer_id"], row["donation_id"], action, actor_user_id=None, actor_label=moderator["mod_name"],
                 notes="Banned via Discord" if action == "ban_donor" else None,
-                bot=BotActor("discord", moderator["id"], user_id))
+                bot=BotActor("discord", moderator["id"], user_id), only_if_hidden=only_if_hidden)
         except NotPaid:
             return "not_paid", ephemeral("❌ This donation is not paid.")
+        except TextShown:
+            return "text_shown", ephemeral("⚠️ The message has changed. Please look at it again in the dashboard.")
         if outcome is None:
             return "donation_missing", ephemeral("❌ Donation not found.")
         _, step, _ = outcome
