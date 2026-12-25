@@ -7,14 +7,13 @@ Order of checks for an upload (each step fails closed):
   -> grant: signature, expiry, creator, upload type (403)                   [prepare]
   -> body read with a hard cap (413) -> bytes really are that format, voice duration (415/422)
   -> grant burned in request_nonces (403 replay / 503) -> R2 PutObject (502) [store_*]
-Keys are generated here only: <prefix>/<creator slug>_<epoch ms>_<uuid4 hex>.<ext>. Public URLs are built
-from the configured public base. Nothing here reads, lists or deletes objects.
+Keys are generated here only: <prefix>/<creator slug>_<epoch ms>_<32 hex>.<ext>. The donor gets the upload_id the
+key is computed from (app.security.media_ids) and, until every page sends that to checkout, the URL. Nothing here reads, lists or deletes objects.
 """
 
 import asyncio
 import logging
 import time
-import uuid
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -24,6 +23,7 @@ from app.core.errors import ApiError
 from app.public import pricing
 from app.public.service import PublicService
 from app.security.audit import security_event
+from app.security.media_ids import MediaIds
 from app.security.nonce_store import NonceStore
 from app.security.refusals import anonymous_refusal
 from app.security.upload_grant import GrantCheck, consume_upload_grant, issue_upload_grant, verify_upload_grant
@@ -150,6 +150,7 @@ class UploadService:
                  limits: UploadLimits = UploadLimits()) -> None:
         self.limits = limits
         self._grant_secret = grant_secret
+        self._ids = MediaIds(grant_secret)
         self.creators, self.nonces, self.limiter, self.store = creators, nonces, limiter, store
         self._now_ms = now_ms or (lambda: int(time.time() * 1000))
 
@@ -245,24 +246,21 @@ class UploadService:
         await self._report_usage(ticket, len(data))
         return self.store.public_url(key)
 
-    def _key(self, prefix: str, ticket: UploadTicket, ext: str) -> str:
-        return f"{prefix}/{ticket.creator.slug}_{self._now_ms():013d}_{uuid.uuid4().hex}.{ext}"
-
     async def store_voice(self, ticket: UploadTicket, data: bytes) -> dict:
         if not data:
             raise ApiError(400, "Upload body is empty", "empty_body")
         info = await asyncio.to_thread(validate_voice, data, ticket.max_seconds)
         await self._burn_grant(ticket)
-        key = self._key("voice-messages", ticket, "webm")
+        upload_id, key = self._ids.new_upload("voice", ticket.creator.slug, self._now_ms(), "webm")
         url = await self._put(ticket, key, data, "audio/webm",
                               metadata={"duration-ms": str(round(info.duration_s * 1000))})
-        return {"voice_message_url": url}
+        return {"upload_id": upload_id, "voice_message_url": url}
 
     async def store_media(self, ticket: UploadTicket, data: bytes) -> dict:
         if not data:
             raise ApiError(400, "Upload body is empty", "empty_body")
         kind = validate_image(data, ticket.image)
         await self._burn_grant(ticket)
-        key = self._key("donation-media", ticket, kind.ext)
+        upload_id, key = self._ids.new_upload("media", ticket.creator.slug, self._now_ms(), kind.ext)
         url = await self._put(ticket, key, data, kind.mime)
-        return {"media_url": url, "media_type": kind.media_type}
+        return {"upload_id": upload_id, "media_url": url, "media_type": kind.media_type}

@@ -60,7 +60,7 @@ No decision ever excuses a difference. Both values are still owed by the owner (
 
 The full definitions are in the docstring.
 - **`exact_match`**: every figure, the currency, the creator and the account agree.
-- **`explained_difference`** (L-FX-1): a foreign donation, explained only when the INR difference fully reconciles. The figures in the payment currency must be identical. V1's INR figures must recompute exactly from one listed V1 rate, and V2's from the donation's snapshotted provisional ECB rate and the OD-L1 rule. The row carries the evidence.
+- **`explained_difference`** (L-FX-1): a foreign donation, explained only when the INR difference fully reconciles. The figures in the payment currency must be identical. V1's INR figures must recompute exactly from one listed V1 rate, and V2's from the donation's snapshotted provisional ECB rate (its evidenced settlement rate once 0122 made the shares final) and the OD-L1 rule. The row carries the evidence.
 - **`mismatch`**: any other difference, including an unexplained foreign one.
 - **`unclassified`**: an open decision or missing evidence.
 

@@ -56,8 +56,8 @@ The request body is the raw file; `Content-Type` is the file's type; the grant g
 | Bytes | WebM document, exactly one Opus audio track, no video | JPEG / PNG / WebP / GIF signature matching the declared type |
 | Size | ≤ 5 MB | ≤ creator's `media_max_file_size_mb` (NULL = 10), never above 10 MB |
 | Other | duration ≤ creator's longest voice tier + 2 s | creator must have `media_upload_enabled` |
-| Response 201 | `{"voice_message_url": "<url>"}` | `{"media_url": "<url>", "media_type": "image" \| "gif"}` |
-| Object key | `voice-messages/<slug>_<epoch ms>_<uuid4 hex>.webm` | `donation-media/<slug>_<epoch ms>_<uuid4 hex>.<ext>` |
+| Response 201 | `{"upload_id": "…", "voice_message_url": "<url>"}` | `{"upload_id": "…", "media_url": "<url>", "media_type": "image" \| "gif"}` |
+| Object key | `voice-messages/<slug>_<epoch ms>_<32 hex>.webm` | `donation-media/<slug>_<epoch ms>_<32 hex>.<ext>` |
 
 URLs are `HYPERCHAT_R2_PUBLIC_BASE_URL` + `/` + key. Objects are stored with the sniffed content type and
 `Cache-Control: public, max-age=31536000, immutable`; voice objects carry `x-amz-meta-duration-ms` (the
