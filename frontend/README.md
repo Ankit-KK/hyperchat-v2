@@ -332,10 +332,12 @@ screens yet beyond the signed-in shell; applications and invitations are the nex
   (`lib/canonical.ts`, byte for byte as `backend/app/stepup/canonical.py`; tested against
   `backend/tests/stepup/canonical_vectors.json`) and refuses to sign unless it is exactly the action asked for, for
   this administrator, this site, unexpired, in canonical form, with the challenge as its hash.
-- **Step-up wrapper** (`lib/stepup.ts` `withStepUp`): on `403 step_up_required` it shows the API's exact
-  `{action, target, params}` for approval, runs a ceremony for exactly that, checks the grant binds the same action,
-  target and parameter hash, and sends the request once more with `X-Step-Up-Grant`. Never a second retry. The grant
-  lives in a local variable only: never stored, logged, shown or reused for another request.
+- **Step-up wrapper** (`lib/stepup.ts` `withStepUp`): the values about to be sent (`preview`) are approved before the
+  first request; an action that needs a passkey in every enforcement state has no `preview`, and its first request
+  only gets the API's values. On `403 step_up_required` the API's exact `{action, target, params}` are shown for
+  approval, unless they are the ones just approved. Then it runs a ceremony for exactly that, checks the grant binds
+  the same action, target and parameter hash, and sends the request once more with `X-Step-Up-Grant`. Never a second
+  retry. The grant lives in a local variable only: never stored, logged, shown or reused for another request.
 - The shared client keeps a step-up error's `reason` and `step_up` (backend `app/stepup/grants.py`), which use
   `reason` instead of `code`.
 - **Config before DEV:** the admin host must be in the API's `HYPERCHAT_ADMIN_ORIGINS`, and the verifier's
@@ -354,8 +356,9 @@ screens yet beyond the signed-in shell; applications and invitations are the nex
   whom (`approval.tsx` `describe`), beside the exact values the passkey signs.
 - **While enforcement is not `active`** the API never asks for a passkey, so approving or reopening an application and
   inviting an administrator or a creator-linked account show the same plain-words confirmation, with the values about
-  to be sent and "no passkey is used yet", and only a confirmation sends them. Once it is `active`, the single
-  passkey approval shows the API's own values. The account invitation never needs one (Q3) and names its email.
+  to be sent and "no passkey is used yet", and only a confirmation sends them. Once it is `active`, the passkey
+  approval shows those values before the first request, and asks again only when the API's values differ. The account
+  invitation never needs one (Q3) and names its email.
 - **Failed reads** say "Could not be loaded. Try again." with a retry button; only a change can "have gone through".
 - **Outcomes** (`lib/admin.ts` `outcomeOf`): `mfa_required` sends the administrator back to the passkey step, and a
   lost session to sign-in. No change is shown as done before it is read back: every change re-reads the application
@@ -387,7 +390,8 @@ screens yet beyond the signed-in shell; applications and invitations are the nex
 
 - `/admin/users` (search by email or username, kind, state), `PATCH …/{id}` (`admin.user.change` on `user:{id}`,
   with the account's resulting `{role, is_active, streamer_id}`), `PUT …/{id}/email` (`admin.user.email`, `{email}`
-  lower-cased) and `POST …/{id}/sessions/revoke` (no passkey route, always asked first).
+  lower-cased) and `POST …/{id}/sessions/revoke` (no passkey route, always asked first). `GET …/{id}` (id, email, role,
+  active state) names a creator's new owner before the approval; without a usable account nothing is asked or sent.
 - Every change is asked first and says what stops working and for whom: any change signs the account out everywhere;
   deactivating also stops sign-in and open reset links; an email change also ends reset and verification links,
   removes Google sign-in links and leaves the new email unverified (no email is sent).
@@ -430,8 +434,8 @@ Against main's routes only. Nothing on these screens pays an agency or moves mon
 it does and does not do, checked against its route and database function (migrations 0062-0074).
 
 - **Agency applications** (`/admin/agency-applications[/{id}]`): approve (`agency.application.approve`: an active
-  agency, with no account, rate or invoice right and no email) and reject (asked first; no email; they may apply
-  again).
+  agency, with no account, rate or invoice right) and reject (asked first; they may apply again). Both say that the
+  applicant is told the decision by email, without a reason, once onboarding email is on.
 - **Agencies** (`/admin/agencies[/{id}]`): the owner invitation (`agency.owner.invite`: an email to the contact
   address; an earlier open one stops working) and closing (`agency.close`: final; its partnerships end, invitations are
   withdrawn, its portal sessions end; no money moves, submitted invoices stay reviewable, nothing earned is cancelled).

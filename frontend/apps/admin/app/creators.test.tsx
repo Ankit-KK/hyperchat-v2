@@ -30,6 +30,12 @@ vi.mock("../lib/admin", async (original) => ({
       },
     ]),
   ),
+  users: {
+    one: async (id: string) => {
+      calls.push({ name: "account", args: [id] });
+      return answers.account!(id);
+    },
+  },
 }));
 const stepUps: { expect: unknown }[] = [];
 vi.mock("../lib/stepup", () => ({
@@ -70,6 +76,10 @@ const names = () => calls.map((c) => c.name);
 const recheck = vi.fn();
 const draft = { admin: "u1", enforcement: "draft", recheck };
 const active = { admin: "u1", enforcement: "active", recheck };
+const refused = (status: number, error: string): Result => ({
+  ok: false,
+  error: { kind: "http", status, error, code: null },
+});
 const noAnswer: Result = { ok: false, error: { kind: "network", error: "The API could not be reached" } };
 
 beforeEach(() => {
@@ -77,6 +87,7 @@ beforeEach(() => {
   stepUps.length = 0;
   recheck.mockClear();
   answers = {
+    account: (id) => ok({ user: { id, email: "new@example.invalid", role: "streamer", is_active: true } }),
     list: () => ok({ total: 1, creators: [creator()] }),
     classify: () => ok({ classification: "test", creator_ids: ["c1", "c2"] }),
     status: () => ok({ creator: creator({ status: "active" }), donation_block: "kyc_required" }),
@@ -262,6 +273,80 @@ describe("creators", () => {
     expect(
       screen.getByText(/2 session\(s\) of the old owner were ended. Its OBS links stopped working/),
     ).toBeTruthy();
+  });
+
+  const typeOwner = async (panel: Awaited<ReturnType<typeof manage>>, claimed: boolean, id = "u-new") => {
+    if (claimed)
+      fireEvent.change(panel.getByLabelText("Current owner's account id"), { target: { value: "u-old" } });
+    fireEvent.change(panel.getByLabelText(claimed ? "New owner's account id" : "Owner's account id"), {
+      target: { value: id },
+    });
+    await act(async () => {
+      fireEvent.submit(
+        panel.getByRole("button", { name: claimed ? "Move owner…" : "Make owner…" }).closest("form")!,
+      );
+    });
+  };
+  const manageOwner = async (claimed: boolean, ctx = draft) => {
+    answers.list = () => ok({ total: 1, creators: [creator({ claimed })] });
+    render(<Creators ctx={ctx} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Tsukii" }));
+    return within(screen.getByRole("region", { name: /Tsukii/ }));
+  };
+
+  it.each([true, false])(
+    "shows the new owner's email and kind before it is approved (claimed: %s)",
+    async (claimed) => {
+      await typeOwner(await manageOwner(claimed), claimed);
+      expect(
+        confirmPanel().getByText(/The new owner is new@example\.invalid \(creator account\)\./),
+      ).toBeTruthy();
+      expect(names()).toContain("account");
+      expect(names()).not.toContain(claimed ? "transferOwner" : "assignOwner");
+    },
+  );
+
+  it.each([
+    ["the read fails", () => noAnswer, /could not be read, so nothing was asked or sent/],
+    [
+      "there is no such account",
+      () => refused(404, "User not found"),
+      /could not be read, so nothing was asked or sent/,
+    ],
+    [
+      "the account is deactivated",
+      (id: unknown) => ok({ user: { id, email: "new@example.invalid", role: "streamer", is_active: false } }),
+      /is deactivated, so it cannot own a creator/,
+    ],
+    [
+      "the answer is another account",
+      () => ok({ user: { id: "u-x", email: "x@example.invalid", role: "streamer", is_active: true } }),
+      /could not be read, so nothing was asked or sent/,
+    ],
+  ])("offers no approval when %s", async (_, account, text) => {
+    for (const ctx of [draft, active])
+      for (const claimed of [true, false]) {
+        answers.account = account;
+        await typeOwner(await manageOwner(claimed, ctx), claimed);
+        expect(screen.getByText(text)).toBeTruthy();
+        expect(screen.queryByRole("region", { name: /Confirm this change|Approve with/ })).toBeNull();
+        expect(stepUps).toEqual([]);
+        expect(names()).not.toContain("transferOwner");
+        expect(names()).not.toContain("assignOwner");
+        cleanup();
+      }
+  });
+
+  it("asks nothing when another creator is picked while the new owner is being read", async () => {
+    let answer!: (r: Result) => void;
+    answers.account = () => new Promise<Result>((resolve) => (answer = resolve)) as unknown as Result;
+    await typeOwner(await manageOwner(true), true);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await act(async () => {
+      answer(ok({ user: { id: "u-new", email: "new@example.invalid", role: "user", is_active: true } }));
+    });
+    expect(screen.queryByRole("region", { name: "Confirm this change" })).toBeNull();
+    expect(names()).not.toContain("transferOwner");
   });
 
   it("creates a creator through creator.create on creator:new", async () => {
