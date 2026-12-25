@@ -187,8 +187,8 @@ def test_dashboard_donation_payload_contract():
     assert r.channel == "private-ankit-dashboard" and r.event == "donation-updated" and r.pusher_group == 2
     assert set(r.data) == {"event_id", "v", "action", "previous_status", "donation"}
     assert set(r.data["donation"]) == {"id", "name", "amount", "currency", "message", "message_visible",
-                                       "moderation_status", "voice_message_url", "tts_audio_url",
-                                       "hypersound_url", "media_url", "media_type", "ai_kind", "created_at"}
+                                       "moderation_status", "has_voice", "has_tts", "has_hypersound", "has_media",
+                                       "media_type", "ai_kind", "created_at"}
     assert r.data["donation"]["amount"] == 100.0 and r.data["donation"]["message"] == MESSAGE and r.data["v"] == 1
     json.dumps(r.data)  # serialisable as is
 
@@ -290,7 +290,7 @@ def test_settings_payload_is_the_overlay_allowlist():
 
 
 def test_size_guard():
-    big = donation_row(media_url="https://cdn.example/" + "x" * (SIZE_LIMIT + 10))
+    big = donation_row(message="x" * (SIZE_LIMIT + 10))
     r = render(make_event("new-donation"), donation=big)
     assert r.data == {"event_id": r.data["event_id"], "v": 1, "donation_id": DID, "truncated": True}
 

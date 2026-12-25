@@ -2,7 +2,7 @@
 deployment needs its own go.
 
 Revision ID: 9024 (placeholder; 0133 is allocated and is taken at the merge, after 0132)
-Revises: 0122 (temporary)
+Revises: 0123 (temporary)
 
 * agency_verification_record: 0104's text with three changes (same signature, result columns, owner and ACL).
   1. 'verify' is approved for exactly the row it stores. The parameters are read back from the stored row: the action,
@@ -18,16 +18,23 @@ Revises: 0122 (temporary)
   0117's guard on verified_by refuses a recorded administrator who is not the one who gave the passkey, and
   stepup_authorize takes a grant only once, only in the transaction that consumed it.
 
-No table, role, right or stored row changes. The downgrade restores 0104's text.
+* agency_payment_safeguards_missing: 0123's list without `payee_verification_bound` while this safeguard is complete:
+  the text above is installed, 0117's trigger on the verifications is on, and every verification that counts today was
+  approved for exactly its row. Otherwise, or when the answer is unknown, the entry is in the list. The other four
+  entries stay, so agency payments stay closed. An agency whose verification does not count this way is verified again,
+  or its verification is revoked.
+
+No table, role, right or stored row changes. The downgrade restores the text of 0104 and of 0123.
 """
 
+import hashlib
 import importlib.util
 import pathlib
 
 from alembic import op
 
 revision = "9024"
-down_revision = "0122"
+down_revision = "0123"
 branch_labels = None
 depends_on = None
 
@@ -93,9 +100,50 @@ RECORD_SQL = _once(RECORD_SQL, f"""        PERFORM public.stepup_authorize('{_M.
         RETURN QUERY SELECT 'verified'::text, new_id;""", "        RETURN QUERY SELECT 'verified'::text, r.id;")
 
 
+LIST = "public.agency_payment_safeguards_missing()"
+ENTRY = "payee_verification_bound"
+_BODY = RECORD_SQL[RECORD_SQL.index("$$") + 2:RECORD_SQL.rindex("$$")]
+RECORD_MD5 = hashlib.md5(_BODY.encode()).hexdigest()
+
+# r: the verification that counts today, g: its agency. True only if its passkey approved exactly this row. The
+# canonical form allows no more than four levels: a deeper value is no proof.
+PROVEN = f"""CASE WHEN jsonb_path_exists(r.evidence, 'strict $.**{{5 to last}}') IS NOT FALSE THEN false ELSE EXISTS (
+                SELECT 1 FROM public.stepup_actor_records a JOIN public.stepup_grants s ON s.id = a.grant_id
+                WHERE a.source_table = 'agency_payee_verifications' AND a.source_id = r.id::text
+                  AND a.actor_user_id = r.verified_by AND s.user_id = r.verified_by
+                  AND s.action = '{_M.VERIFY_ACTION}' AND s.target = 'agency:' || g.id
+                  AND s.claimed_at IS NOT NULL AND s.claimed_anchor = 'agency_payee_verifications.record'
+                  AND s.params_hash = public.stepup_params_hash(jsonb_build_object('action', 'verify',
+                   {_PARAMS},
+                   'evidence_sha256', public.stepup_params_hash(r.evidence)))) END"""
+# IS NOT TRUE, never NOT: an unknown answer is a missing proof
+UNPROVEN = f"""FROM public.agencies g
+            CROSS JOIN LATERAL (SELECT x.* FROM public.agency_payee_verifications x WHERE x.agency_id = g.id
+                                ORDER BY x.verified_at DESC, x.id DESC LIMIT 1) r
+            WHERE public.agency_verified(g.id) AND ({PROVEN}) IS NOT TRUE"""
+
+# The entry leaves the list only while everything is there; an unknown answer keeps it.
+# 0123's text, written out: loading 0123 loads its whole chain, for every migration that loads this one. A test compares.
+OLD_LIST_SQL = f"""
+    CREATE OR REPLACE FUNCTION {LIST} RETURNS text[] LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+        SELECT ARRAY['payee_verification_bound', 'voided_payment_kept', 'payment_evidence', 'check_before_transfer',
+                     'refund_dispute_reconciliation']::text[]
+    $$
+"""
+LIST_SQL = _once(OLD_LIST_SQL, f"SELECT ARRAY['{ENTRY}', ", f"""SELECT CASE WHEN
+            (SELECT md5(p.prosrc) FROM pg_proc p WHERE p.oid = to_regprocedure('{_M.RECORD}')) = '{RECORD_MD5}'
+            AND (SELECT count(*) = 1 FROM pg_trigger t WHERE t.tgname = 'stepup_actor_guard'
+                 AND t.tgrelid = 'public.agency_payee_verifications'::regclass AND t.tgenabled IN ('O', 'A'))
+            AND NOT EXISTS (SELECT 1 {UNPROVEN})
+        THEN '{{}}'::text[] ELSE ARRAY['{ENTRY}'] END
+        || ARRAY[""")
+
+
 def upgrade() -> None:
     op.execute(RECORD_SQL)
+    op.execute(LIST_SQL)
 
 
 def downgrade() -> None:
+    op.execute(OLD_LIST_SQL)
     op.execute(OLD_RECORD_SQL)

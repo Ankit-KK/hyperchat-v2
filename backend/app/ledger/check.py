@@ -36,7 +36,7 @@ from psycopg.rows import dict_row
 
 from app.payments.figures import REVERSED_INR
 
-CHECKER_VERSION = "L1.5"
+CHECKER_VERSION = "L1.6"
 ROLE = "hyperchat_readonly"
 MAX_LISTED = 100  # donation ids listed per finding (the count is always complete)
 
@@ -55,11 +55,16 @@ def _sums() -> str:
     reversals; each in minor units and (suffix _inr) INR paise. fg_inr / ...: the INR their final rate added (0122)."""
     out = []
     for short, component in (("g", "gross"), ("p", "platform"), ("c", "creator"), ("t", "tds"), ("k", "commission")):
-        for prefix, kind in (("", "NOT IN ('component_reversal', 'fx_final_share')"), ("r", "= 'component_reversal'"),
+        for prefix, kind in (("", "NOT IN ('component_reversal', 'fx_final_share', 'held_move')"), ("r", "= 'component_reversal'"),
                              ("f", "= 'fx_final_share'")):
             for suffix, column in (("", "amount_minor"), ("_inr", "amount_inr_paise")):
                 out.append(f"COALESCE(sum(l.{column}) FILTER (WHERE l.entry_kind {kind} AND l.component = "
                            f"'{component}'), 0) AS {prefix}{short}{suffix}")
+    # m*: what 0123 moved out of each share, and `held`, into which it went; m*_inr as above
+    for short, component in (("p", "platform"), ("c", "creator"), ("t", "tds"), ("k", "commission"), ("h", "held")):
+        for suffix, column in (("", "amount_minor"), ("_inr", "amount_inr_paise")):
+            out.append(f"COALESCE(sum(l.{column}) FILTER (WHERE l.entry_kind = 'held_move' AND l.component = "
+                       f"'{component}'), 0) AS m{short}{suffix}")
     return ",\n               ".join(out)
 
 
@@ -80,12 +85,14 @@ LEDGER_ROWS = f"""
                {_sums()},
                max(l.source_version) FILTER (WHERE l.entry_kind = 'component_reversal') AS last_source,
                (array_agg(l.reversed_target_minor ORDER BY l.source_version DESC)
-                    FILTER (WHERE l.entry_kind = 'component_reversal'))[1] AS target
+                    FILTER (WHERE l.entry_kind = 'component_reversal'))[1] AS target,
+               max(l.id) FILTER (WHERE l.entry_kind = 'held_move')
+                   > max(l.id) FILTER (WHERE l.entry_kind <> 'held_move' AND l.component <> 'fx') AS move_is_last
         FROM public.ledger_entries l GROUP BY l.donation_id
     )
     SELECT s.*, d.id IS NOT NULL AS found, d.streamer_id::text AS d_streamer, d.payment_status, d.payment_provider,
            d.payment_account, d.provider_payment_id AS d_payment, d.currency::text AS d_currency,
-           d.legacy_source_table IS NOT NULL AS imported,
+           d.legacy_source_table IS NOT NULL AS imported, d.moderation_status,
            (d.amount * 100)::bigint AS d_gross, (d.amount_inr * 100)::bigint AS d_gross_inr,
            (SELECT ({REVERSED_INR} * 100)::bigint
               FROM (SELECT s.target AS applied_reversed_paise) dr) AS want_rg_inr,
@@ -152,6 +159,20 @@ REFUND_COSTS = """
     LEFT JOIN LATERAL (SELECT sum(l.amount_inr_paise) AS booked FROM public.ledger_entries l
                        WHERE l.donation_id = s.donation_id AND l.entry_kind = 'fx_refund_difference') e ON true
     WHERE i.refunded IS NOT NULL OR q.refunded_minor IS NOT NULL OR e.booked IS NOT NULL
+"""
+
+# 0123 (Q-25), per rejected donation the ledger recognized, and per donation whose money is held: what is held, and
+# whether it was already paid out when it was rejected (nothing moves then: the owner decides)
+HELD_FUNDS = """
+    SELECT l.donation_id::text AS donation_id, d.moderation_status = 'rejected' AS rejected,
+           COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.component = 'held'), 0)::bigint AS held_inr_paise,
+           COALESCE(sum(CASE l.entry_kind WHEN 'component_reversal' THEN -l.amount_inr_paise ELSE l.amount_inr_paise END)
+                    FILTER (WHERE l.component = 'gross'), 0)::bigint AS left_inr_paise,
+           d.moderation_status = 'rejected' AND public.ledger_payout_exported(l.donation_id, now()) AS paid_out
+    FROM public.ledger_entries l JOIN public.donations d ON d.id = l.donation_id
+    WHERE d.moderation_status = 'rejected'
+       OR EXISTS (SELECT 1 FROM public.ledger_held_moves m WHERE m.donation_id = l.donation_id)
+    GROUP BY l.donation_id, d.moderation_status
 """
 
 
@@ -228,10 +249,37 @@ def _l7(r) -> bool:
         r["g"], r["g_inr"], r["d_rate_id"], r["d_rate"])
 
 
+def _l9(r) -> bool:
+    """0123: every move is balanced and nothing negative is held; after the newest move a rejected donation keeps nothing
+    in its shares and any other holds nothing. An entry posted since (a refund, a final rate) waits for the next walk."""
+    for u in ("", "_inr"):
+        if r[f"mh{u}"] < 0 or r[f"mh{u}"] + r[f"mc{u}"] + r[f"mt{u}"] + r[f"mp{u}"] != 0:
+            return False
+        if r["move_is_last"] and r["moderation_status"] == "rejected" and any(
+                r[f"{k}{u}"] - r[f"r{k}{u}"] + (r[f"f{k}_inr"] if u else 0) + r[f"m{k}{u}"] for k in ("c", "t", "p", "k")):
+            return False
+    return True
+
+
+def _held_funds(rows: tuple) -> dict:
+    """The held money on its own line, and the rejected donations that hold none of it."""
+    def ids(keep) -> dict:
+        found = sorted(r["donation_id"] for r in rows if keep(r))
+        return {"count": len(found), "donations": found[:MAX_LISTED]}
+    return {"held_inr_paise": sum(r["held_inr_paise"] for r in rows),
+            "held": ids(lambda r: r["held_inr_paise"] != 0),
+            # rejected after an exported payout included it: nothing moves by itself, the owner decides
+            "paid_out_before_rejection": ids(lambda r: r["paid_out"]),
+            # rejected, not payable, still in the shares: the walker is off or waits, or it was booked before its start
+            "not_moved": ids(lambda r: r["rejected"] and not r["paid_out"] and r["held_inr_paise"] == 0
+                             and r["left_inr_paise"] != 0),
+            "awaiting_return": ids(lambda r: not r["rejected"] and r["held_inr_paise"] != 0)}
+
+
 def evaluate(rows: list[dict], unrecognized: int, fx_orphans: tuple = (), settlement_orphans: tuple = (),
-             refund_costs: tuple = ()) -> dict:
+             refund_costs: tuple = (), held_funds: tuple = ()) -> dict:
     """The report body from the checker's rows (pure: unit-tested without a database)."""
-    found = {k: [] for k in ("L1", "L2", "L3", "L4", "L6", "L7", "L8")}
+    found = {k: [] for k in ("L1", "L2", "L3", "L4", "L6", "L7", "L8", "L9")}
     found["L7"].extend(fx_orphans)
     found["L7"].extend(r["donation_id"] for r in refund_costs if r["unfounded"])
     missing = sorted(r["donation_id"] for r in refund_costs if r["missing"])
@@ -251,6 +299,8 @@ def evaluate(rows: list[dict], unrecognized: int, fx_orphans: tuple = (), settle
             found["L6"].append(did)
         if not _l7(r):
             found["L7"].append(did)
+        if not _l9(r):
+            found["L9"].append(did)
     invariants = {k: {"ok": not v, "count": len(v), "donations": sorted(v)[:MAX_LISTED]} for k, v in found.items()}
     invariants["L5"] = {"ok": True, "count": 0, "not_applicable": "no payout instruction exists at L1"}
     return {"checker_version": CHECKER_VERSION, "donations": len(rows),
@@ -258,6 +308,7 @@ def evaluate(rows: list[dict], unrecognized: int, fx_orphans: tuple = (), settle
             "behind": {"unrecognized": unrecognized, "reversal_lag": len(behind),
                        "reversal_lag_donations": sorted(behind)[:MAX_LISTED]},
             "held": {"count": len(held), "donations": sorted(held)[:MAX_LISTED]},
+            "held_funds": _held_funds(held_funds),
             "refund_cost_missing": {"count": len(missing), "donations": missing[:MAX_LISTED]},
             "ok": all(v["ok"] for v in invariants.values())}
 
@@ -276,7 +327,8 @@ def run(conn: psycopg.Connection) -> dict:
         orphans = tuple(r["donation_id"] for r in cur.execute(FX_ORPHANS).fetchall())
         stale = tuple(r["id"] for r in cur.execute(SETTLEMENT_ORPHANS).fetchall())
         costs = tuple(cur.execute(REFUND_COSTS).fetchall())
-    return with_digest(evaluate(rows, unrecognized, orphans, stale, costs))
+        funds = tuple(cur.execute(HELD_FUNDS).fetchall())
+    return with_digest(evaluate(rows, unrecognized, orphans, stale, costs, funds))
 
 
 def main(argv=None) -> int:

@@ -14,6 +14,8 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings, get_settings
 from app.obs.media import choose
+from app.obs.queue import Claimed, ClaimResult
+from app.obs.service import ObsService
 from app.obs.tokens import new_token, obs_urls
 from app.payments.rules import VAANI_CREATORS, is_vaani_celebration
 from app.realtime import outbox
@@ -172,14 +174,14 @@ def donation(**kw):
     return d
 
 
-DISPLAY_KEYS = {"id", "name", "amount", "currency", "message", "kind", "audio_url",
-                "voice_message_url", "hypersound_url", "media_url", "media_type", "ai_kind", "created_at"}
+DISPLAY_KEYS = {"id", "name", "amount", "currency", "message", "kind", "has_media", "media_url", "media_type",
+                "ai_kind", "created_at"}
 
 
 def test_now_playing_display():
-    shown = now_playing(donation(), "tts", TTS)
+    shown = now_playing(donation(), "tts")
     assert set(shown) == DISPLAY_KEYS and shown["message"] == "secret words" and shown["amount"] == 100.0
-    assert now_playing(donation(message_visible=False), "silence", SILENCE)["message"] is None
+    assert now_playing(donation(message_visible=False), "silence")["message"] is None
 
 
 class Repo:
@@ -206,13 +208,13 @@ def event(name, facts=None, subject=DID):
 
 
 def render(e, d):
-    return asyncio.run(Renderer(Repo(d), silence_url=SILENCE).render(e))
+    return asyncio.run(Renderer(Repo(d)).render(e))
 
 
 def test_a_historical_hyperemote_row_plays_without_any_hyperemote_field():
     """HyperEmotes are discontinued (owner decision 2026-11-13): the claim display and audio-now-playing never carry
     the flag, even for an imported row that still has it in the database."""
-    shown = now_playing(donation(is_hyperemote=True), "tts", TTS)
+    shown = now_playing(donation(is_hyperemote=True), "tts")
     assert set(shown) == DISPLAY_KEYS and not any("hyperemote" in k for k in shown)
     r = render(event("audio-now-playing", {"kind": "tts"}), donation(is_hyperemote=True))
     assert "hyperemote" not in json.dumps(r.data).lower()
@@ -221,17 +223,69 @@ def test_a_historical_hyperemote_row_plays_without_any_hyperemote_field():
 def test_audio_now_playing_payload():
     r = render(event("audio-now-playing", {"kind": "tts"}), donation())
     assert r.channel == "private-ankit-alerts" and set(r.data) == {"event_id", "v", "donation"}
-    assert set(r.data["donation"]) == DISPLAY_KEYS and r.data["donation"]["audio_url"] == TTS
+    assert set(r.data["donation"]) == DISPLAY_KEYS and r.data["donation"]["kind"] == "tts"
     silent = render(event("audio-now-playing", {"kind": "silence"}), donation(message_visible=False))
-    assert silent.data["donation"]["audio_url"] == SILENCE and silent.data["donation"]["message"] is None
+    assert silent.data["donation"]["kind"] == "silence" and silent.data["donation"]["message"] is None
     assert render(event("audio-now-playing", {"kind": "tts"}), donation(moderation_status="rejected")) == \
         Skip("not_approved")
     assert render(event("audio-now-playing", {}), donation()) == Skip("subject_missing")
-    # No creator/user id field. Generated TTS keys are tts-audio/<creator id>/<donation id>.mp3 (Phase 8), so the
-    # creator id appears only INSIDE the audio URLs, which the player must fetch (private channel only).
-    assert "streamer_id" not in json.dumps(r.data)
-    without_urls = {k: v for k, v in r.data["donation"].items() if k not in ("audio_url", "tts_audio_url")}
-    assert SID not in json.dumps(without_urls)
+    # No creator id, also not inside an address: generated TTS keys are tts-audio/<creator id>/<donation id>.mp3
+    assert "streamer_id" not in json.dumps(r.data) and SID not in json.dumps(r.data)
+
+
+STORED = {"voice_message_url": VOICE, "tts_audio_url": TTS_KEYED, "hypersound_url": OWN_SOUND,
+          "media_url": f"{BASE}/donation-media/{SLUG}_1800000000000_{'b' * 32}.png", "media_type": "image"}
+HAS = {"has_voice": "voice_message_url", "has_tts": "tts_audio_url", "has_hypersound": "hypersound_url",
+       "has_media": "media_url"}
+
+
+def storage_traces(value) -> list[str]:
+    """What of STORED an answer still shows: an address, the host, a folder or a file name of the bucket."""
+    text = json.dumps(value)
+    parts = {p for k, url in STORED.items() if k in HAS.values()
+             for p in (url, url.removeprefix(BASE + "/").split("/")[0] + "/", url.rsplit("/", 1)[1])}
+    return sorted(p for p in {"http:", "https:", "media.example.test", "r2.", *parts} if p in text)
+
+
+@pytest.mark.parametrize("name", sorted(set(outbox.EVENT_CHANNELS) - outbox.COALESCED))
+@pytest.mark.parametrize("kind", ["hypersound", "voice", "tts", "silence"])
+def test_no_event_says_where_a_file_is_stored(name, kind):
+    """SRP-RAW-URLS: every media bucket is private, and events also pass through Pusher. (The coalesced events render no
+    donation: their exact fields are pinned in tests/realtime.)"""
+    r = render(event(name, {"kind": kind}), donation(**STORED))
+    assert not isinstance(r, Skip) and storage_traces(r.data) == []
+
+
+def test_the_claim_answer_carries_one_signed_address_and_nothing_else_of_the_bucket():
+    signed = "https://r2.example.test/bucket/x.mp3?X-Amz-Signature=test"
+    body = ObsService.claim_body(ClaimResult(Claimed(donation(**STORED), "tts", signed), 0, None))
+    assert body.pop("audio_url") == signed and storage_traces(body) == []
+    assert body["display"] == render(event("audio-now-playing", {"kind": "tts"}), donation(**STORED)).data["donation"]
+
+
+@pytest.mark.parametrize("flag, column", HAS.items())
+@pytest.mark.parametrize("stored", [None, "", "an address"])
+def test_the_flags_are_booleans_that_say_a_file_is_stored(flag, column, stored):
+    """has_hypersound: a stored file only, so an AI sound (ai_kind) does not set it."""
+    columns = {c: None for c in HAS.values()} | {column: stored}
+    for name in ("new-donation", "donation-updated"):
+        shown = render(event(name), donation(**columns, ai_kind="sfx")).data["donation"]
+        assert {f: shown[f] for f in HAS} == {f: f == flag and bool(stored) for f in HAS}
+        assert all(type(shown[f]) is bool for f in HAS)
+        assert "media_url" not in shown
+    playing = now_playing(donation(**columns, ai_kind="sfx"), "tts")
+    assert playing["has_media"] is (flag == "has_media" and bool(stored))
+
+
+@pytest.mark.parametrize("stored, marker", [(None, None), ("", None), (STORED["media_url"], "stored"),
+                                            ("https://elsewhere.example/x.png", "stored")])
+def test_media_url_is_only_a_marker_for_overlay_pages_from_before_has_media(stored, marker):
+    """The event (GET /obs/alerts/current renders the same one) and the claim's display: "stored" or null, whatever the
+    row holds. An OBS source left open on the old page only checks that it is a string."""
+    d = donation(media_url=stored, media_type="image")
+    sent = render(event("audio-now-playing", {"kind": "tts"}), d).data["donation"]
+    assert sent["media_url"] == marker and sent["has_media"] is (marker is not None)
+    assert now_playing(d, "tts")["media_url"] == marker
 
 
 def test_vaani_payload():
@@ -308,5 +362,5 @@ def test_the_obs_queue_never_reads_an_ai_prompt():
     """Migration 0047: the OBS overlay shows an AI sound's kind (its label), never the donor's prompt."""
     from app.obs import queue
     assert "d.ai_kind" in queue._DONATION and "ai_prompt" not in queue._DONATION
-    shown = now_playing(donation(ai_kind="music"), "tts", TTS)
+    shown = now_playing(donation(ai_kind="music"), "tts")
     assert shown["ai_kind"] == "music" and "ai_prompt" not in shown
