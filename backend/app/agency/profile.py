@@ -209,6 +209,7 @@ def slots_for(request: Request) -> asyncio.Semaphore:
 
 LOCK_SQL = "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))"
 UNLOCK_SQL = "SELECT pg_advisory_unlock(hashtextextended(%s, 0))"
+SETTLE_LOCK_SQL = "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))"  # the same lock, for one transaction
 
 
 def lock_key(agency_id: str) -> str:
@@ -244,7 +245,7 @@ async def upload_logo(request: Request, principal: AgencyPrincipal) -> list[str]
                     raise ApiError(409, "Another logo upload is in progress. Please try again shortly.",
                                    "logo_upload_in_progress")
                 try:
-                    row = await _store_logo(conn, store, principal, processed, variants)
+                    row = await _store_logo(conn, request.app.state.db, store, principal, processed, variants)
                 finally:
                     try:
                         await conn.execute(UNLOCK_SQL, (lock,))
@@ -258,34 +259,66 @@ async def upload_logo(request: Request, principal: AgencyPrincipal) -> list[str]
     return [v["key"] for v in variants]
 
 
-async def _store_logo(conn, store: ObjectStore, principal: AgencyPrincipal, processed, variants: list[dict]) -> dict:
-    """The writes and deletes of one upload, under the agency's logo lock."""
+async def _live_keys(conn, agency_id: str) -> set[str]:
     async with conn.cursor() as cur:
-        await cur.execute("SELECT logo_variants FROM public.agency_profiles WHERE agency_id = %s",
-                          (principal.agency_id,))
+        await cur.execute("SELECT logo_variants FROM public.agency_profiles WHERE agency_id = %s", (agency_id,))
         found = await cur.fetchone()
-    current = {v["key"] for v in (found[0] or [])} if found else set()
+    return {v["key"] for v in (found[0] or [])} if found else set()
+
+
+async def _store_logo(conn, db, store: ObjectStore, principal: AgencyPrincipal, processed,
+                      variants: list[dict]) -> dict:
+    """The writes and deletes of one upload, under the agency's logo lock."""
+    current = await _live_keys(conn, principal.agency_id)
     created: list[str] = []
+    unanswered = False  # the database was asked to switch the logo and has not answered: it may have committed
     try:
         for variant, spec in zip(processed.variants, variants):
             await store.put_object(spec["key"], variant.data, content_type="image/webp",
                                    cache_control="private, max-age=600")
             created.append(spec["key"])
+        unanswered = True
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("SELECT * FROM public.agency_profile_logo_set(%s, %s)",
                               (principal.account_id, Jsonb(variants)))
             row = await cur.fetchone()
+        unanswered = False
         if row["o_result"] != "set":
             raise refusal(row["o_result"])
     except StorageError:
         await _discard(store, [k for k in created if k not in current], principal.agency_id)
         raise ApiError(502, "The logo could not be stored", "logo_store_failed") from None
     except BaseException:
-        await _discard(store, [k for k in created if k not in current], principal.agency_id)
+        if unanswered:
+            await _discard_unnamed(conn, db, store, current.union(created), principal.agency_id)
+        else:
+            await _discard(store, [k for k in created if k not in current], principal.agency_id)
         raise
     new_keys = [v["key"] for v in variants]
     await _discard(store, [v["key"] for v in (row["o_previous"] or []) if v["key"] not in new_keys], principal.agency_id)
     return row
+
+
+async def _discard_unnamed(conn, db, store: ObjectStore, keys: set[str], agency_id: str) -> None:
+    """After an unanswered switch: delete those of `keys` the profile row does not name now. The row counts only under
+    the logo lock: a lost connection keeps the lock while its statement can still commit. Without the lock or the row,
+    nothing is deleted."""
+    settled = False
+    try:
+        if not conn.closed:  # it still holds the lock
+            await _discard(store, sorted(keys - await _live_keys(conn, agency_id)), agency_id)
+            settled = True
+        else:
+            async with db.connection() as fresh:  # the lock and the deletes share its one transaction
+                if (await (await fresh.execute(SETTLE_LOCK_SQL, (lock_key(agency_id),))).fetchone())[0]:
+                    await _discard(store, sorted(keys - await _live_keys(fresh, agency_id)), agency_id)
+                    settled = True
+    except Exception:  # noqa: BLE001 - the upload's own error is what the caller reports
+        pass
+    finally:
+        if not settled:
+            security_event("agency_logo_cleanup_failed", level=logging.WARNING, agency_id=agency_id, count=len(keys),
+                           reason="outcome_unknown")
 
 
 async def _discard(store: ObjectStore, keys: list[str], agency_id: str) -> None:

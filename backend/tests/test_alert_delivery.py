@@ -3,7 +3,9 @@ network: Discord is a fake client or an httpx.MockTransport."""
 
 import asyncio
 import logging
+import re
 import traceback
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -14,6 +16,7 @@ import app.alert_delivery as ad
 from app.alert_delivery import Refused, bot_token, build_delivery, check_bot
 from app.bots.clients import DiscordClient
 from app.core.config import Settings
+from app.core.logging import JsonFormatter
 from app.jobs.retry import Permanent, Retryable
 
 TOKEN = "TEST-ONLY.alert-bot.credential-0123456789"  # token-shaped, not a real token
@@ -123,13 +126,13 @@ class FakeDiscord:
 
 
 def bot_check(client, expected=BOT):
-    sleeps = []
+    waits = []
 
-    async def sleep(seconds):
-        sleeps.append(seconds)
+    async def wait(stop, seconds):
+        waits.append(seconds)
 
-    asyncio.run(check_bot(client, expected, sleep=sleep))
-    return sleeps
+    assert asyncio.run(check_bot(client, expected, asyncio.Event(), wait=wait)) is True
+    return waits
 
 
 def test_the_bot_check_passes_only_for_the_expected_bot():
@@ -140,20 +143,20 @@ def test_the_bot_check_passes_only_for_the_expected_bot():
             bot_check(FakeDiscord(me))
 
 
-def test_the_bot_check_waits_out_429s_a_bounded_number_of_times():
-    limited = Retryable("discord_rate_limited", 2.5)
-    client = FakeDiscord(limited, limited, {"id": BOT})
-    assert bot_check(client) == [2.5, 2.5] and len(client.calls) == 3
-    client = FakeDiscord(*[Retryable("discord_rate_limited", 120.0)] * 3)
-    sleeps = []
-    with pytest.raises(Refused, match="^bot_check_unavailable$"):
-        asyncio.run(check_bot(client, BOT, sleep=lambda s: asyncio.sleep(0, sleeps.append(s))))
-    assert len(client.calls) == ad.BOT_CHECK_TRIES and sleeps == [ad.BOT_CHECK_MAX_WAIT] * (ad.BOT_CHECK_TRIES - 1)
-    assert sum(sleeps) < 30  # within the unit's TimeoutStopSec
-    with pytest.raises(Refused, match="^bot_check_unavailable$"):
-        bot_check(FakeDiscord(*[Retryable("discord_timeout")] * 3))
+def test_the_bot_check_goes_on_with_a_growing_pause_until_discord_answers():
+    down = Retryable("discord_server_error")
+    assert bot_check(FakeDiscord(*[down] * 11, {"id": BOT})) == [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300]
+    # a 429's own wait counts when it is longer, at most an hour; a senseless one is ignored
+    asked = [Retryable("discord_rate_limited", s) for s in (2.5, 1.0, 7200.0, float("inf"), float("nan"), -5.0)]
+    assert bot_check(FakeDiscord(*asked, {"id": BOT})) == [2.5, 2, 3600, 3600, 16, 32]
+
+
+def test_a_wrong_or_refused_token_still_refuses_also_after_an_outage():
+    down = Retryable("discord_timeout")
     with pytest.raises(Refused, match="^bot_check_rejected$"):  # 401 etc.: no retry
-        bot_check(FakeDiscord(Permanent("discord_unauthorized"), {"id": BOT}))
+        bot_check(FakeDiscord(down, Permanent("discord_unauthorized"), {"id": BOT}))
+    with pytest.raises(Refused, match="^wrong_bot$"):
+        bot_check(FakeDiscord(down, {"id": "999999999999999999"}))
 
 
 def test_the_bot_check_through_the_real_client_honours_discords_retry_after():
@@ -248,6 +251,71 @@ def test_run_refuses_wrong_bot_and_starts_for_the_right_one(tmp_path, monkeypatc
     assert code == 0 and clients[0].calls == [("GET", "/users/@me")] and TOKEN not in shown
     code, _, clients = run_delivery(monkeypatch, caplog, capsys, alert_settings())  # no bot id: no check
     assert code == 0 and clients[0].calls == []
+
+
+def outage_run(monkeypatch, status: int, answers_after: int | None, bot: str | None = BOT):
+    """The real process loop and client while GET /users/@me answers `status`, `answers_after` times; then the bot.
+    Returns (exit code, the requests Discord saw). Without an end to the outage, a stop arrives during the pause."""
+    seen, stop = [], asyncio.Event()
+
+    def handler(request):
+        seen.append((request.method, request.url.path.rsplit("/", 1)[-1]))
+        if request.method == "POST":
+            stop.set()
+            return httpx.Response(200, json={"id": "1"})
+        if answers_after is None or len(seen) <= answers_after:
+            if answers_after is None:
+                asyncio.get_running_loop().call_later(0.05, stop.set)
+            return httpx.Response(status, json={})
+        return httpx.Response(200, json={"id": BOT})
+
+    async def one_alert(self, send, _):
+        await send({"id": "a", "kind": "job_failed", "source": "worker", "severity": "error", "code": "x",
+                    "context": {}, "created_at": datetime(2026, 12, 25, tzinfo=UTC)})
+        return "sent"
+
+    async def no_batch(self, send):
+        return None
+
+    monkeypatch.setattr(ad, "Database", FakeDatabase)
+    monkeypatch.setattr(ad, "DiscordClient", lambda token: DiscordClient(token, httpx.MockTransport(handler)))
+    monkeypatch.setattr(ad.Alerts, "deliver_one", one_alert)
+    monkeypatch.setattr(ad.Alerts, "deliver_batch", no_batch)
+
+    async def go():
+        cfg = alert_settings(discord_bot_token=TOKEN, alert_discord_bot_id=bot)
+        return await asyncio.wait_for(ad.run(cfg, stop), 20)
+    return asyncio.run(go()), seen
+
+
+def test_an_outage_at_the_start_sends_nothing_and_then_delivers(monkeypatch, caplog):
+    monkeypatch.setattr(ad, "BOT_CHECK_FIRST_WAIT", 0.001, raising=False)
+    with caplog.at_level(logging.INFO):
+        code, seen = outage_run(monkeypatch, 503, answers_after=5)
+    assert code == 0 and seen == [("GET", "@me")] * 6 + [("POST", "messages")]
+    # the two lines check-alert-delivery.sh post looks for in the journal
+    script = (DEPLOY / "tools/check-alert-delivery.sh").read_text(encoding="utf-8")
+    started, waits = re.findall(r"""\*'("msg": "[^']+)'\*""", script)
+    logged = [JsonFormatter().format(r) for r in caplog.records if r.name == "hyperchat.alerts"]
+    assert all(waits in line for line in logged[:5]) and started in logged[5]
+    assert sum(started in line for line in logged) == 1
+
+
+def test_without_a_bot_id_nothing_is_checked_and_the_start_line_comes_at_once(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    assert outage_run(monkeypatch, 503, answers_after=0, bot=None) == (0, [("POST", "messages")])
+    assert [r.message for r in caplog.records if r.name == "hyperchat.alerts"][0] == "alert notifier started"
+
+
+def test_a_stop_during_the_outage_ends_the_process_cleanly_and_at_once(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(ad, "BOT_CHECK_FIRST_WAIT", 300, raising=False)
+    assert outage_run(monkeypatch, 503, answers_after=None) == (0, [("GET", "@me")])
+    assert "alert notifier started" not in caplog.text  # never logged by a start that did not pass
+
+
+def test_a_refused_token_still_exits_2(monkeypatch):
+    assert outage_run(monkeypatch, 401, answers_after=9) == (2, [("GET", "@me")])
 
 
 DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
