@@ -164,7 +164,7 @@ worker PR raises the alert; nothing ever changes a payout).
 
 ## Importing a file
 `POST /api/v1/admin/ledger/settlements/import?provider=razorpay|stripe&amount_unit=minor|major&filename=...` with the raw
-report as the request body (at most 10 MB and 50,000 rows). Admin session, CSRF and Origin as every admin write.
+report as the request body (at most 10 MB and 10,000 lines, blank lines and the header not counted). Admin session, CSRF and Origin as every admin write.
 - The **server** computes the SHA-256. Optional `expected_sha256`: a file whose hash is not the one its custody name gives
   is refused (`sha256_mismatch`) before anything else.
 - `amount_unit` is never guessed: `minor` = integer subunits, `major` = decimals. It is recorded with the file.
@@ -181,6 +181,38 @@ report as the request body (at most 10 MB and 50,000 rows). Admin session, CSRF 
   The dry run follows the same rule.
 - Errors name a row number and a column, never a cell value (the reports can hold donor-identifying fields).
 - `GET .../batches` lists the stored SHA-256s (newest 1000) for the custody comparison below.
+
+### More than 10,000 lines (0147)
+The limit is checked for the check and the import, before either asks the database and before a passkey is spent
+(`too_many_rows`). It is the uploaded file's own: the settlement sync reads at most 50,000 lines of one settlement, as the
+database does.
+- Export **by settlement date**, for a shorter period, so that each settlement is in one file.
+- A settlement of more than 10,000 lines may come in several files, in any order, also overlapping: a line is stored once per
+  settlement, and the result is the one of a single file. **Until all its files are stored its total is not complete, and
+  HyperChat cannot tell that one is missing**: compare the number of lines with the provider's before you use the total.
+- The work grows with the lines the settlement already has, not only with those of the file.
+- For a rupee settlement that only files have reported, import an older export before a newer one: the last file imported gives
+  a line its state.
+- A file stored before this limit and longer than it cannot be imported again after a restore, and a part of it has another
+  SHA-256. `SELECT id, label, row_count FROM public.ledger_settlement_batches WHERE source = 'file' AND row_count > 10000`
+  lists them.
+
+### When an import fails (0147)
+`503`, with one of two codes. The log line `settlement file import not finished` has the SQLSTATE and the error's class.
+
+| Code | When | The passkey approval |
+|---|---|---|
+| `not_stored` | It is certain that nothing was stored: no connection was free, or the database itself reported that it stopped or refused the import and had not been asked to commit it | not used |
+| `outcome_unknown` | The connection broke, or the answer to the commit did not arrive | unknown |
+
+After `outcome_unknown` wait one minute, choose the same file, unchanged, and check it: `already_imported` means that it is stored.
+Otherwise import it again; the same file is never stored twice. A check that fails stored nothing.
+
+### The two indexes (0147)
+`ledger_entries_payment_idx` serves the search for each line's payment, `ledger_entries_streamer_idx` the payout figures and
+holds of one creator. The migration builds them in its own transaction. Meanwhile the ledger can be read and payments are
+confirmed; writing to the ledger waits. Stop the ledger poster's timer first: the migration waits at most 10 seconds for its
+lock, and otherwise fails and changes nothing. The downgrade drops both indexes and nothing else.
 
 ## Column mapping: PROVISIONAL
 Every batch is stored with `mapping = 'provisional'`. The parser (`app/ledger/settlement_import.py`) was written from Stripe's
