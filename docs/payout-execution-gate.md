@@ -125,7 +125,8 @@ Only the recorded owner records one, with a passkey on every stored value. Nothi
 A creator's next payout is calculated when the earlier one was exported, rejected or expired; until then the answer is
 `earlier_payout_open`. Each payout stores per donation, deduction and credit what it settles and what it holds back
 (`ledger_payout_instruction_shares`), so every result can be calculated again. The installation is refused while a payout
-from before it counts: reject or expire the open ones first.
+from before it counts, and says how many. One that is not voided: reject or expire its batch with the installed version
+first. An exported one counts for good, also after a void, so 0125 cannot be installed while one exists.
 
 ### Debts that stand again
 
@@ -218,7 +219,8 @@ reconciler findings and ledger rows. So the fence is on the sources.
   * The tables are 0097's `FENCED` and, since 0122, the settlement batches, settlements, lines, their states, matches,
     discrepancies, bank receipts, FX records and final shares, and since 0123 the
     batch lines and events and what each instruction included, and since 0125
-    the reserve steps and `payment_recovery_events` (when a donation arrived). They are every base table read by `payment_payout_block_rows`,
+    the reserve steps, the shares per payout and `payment_recovery_events` (when a donation arrived). They are every
+    base table read by `payment_payout_block_rows`,
     `payment_payout_gate`, `payout_blocks_in_force`, `payment_stripe_coverage` and `ledger_payout_figures`.
   * Each statement that writes one takes `pg_advisory_xact_lock_shared(1887003233, 0)` (key 'pyba') until commit,
     whoever writes: a definer, app SQL, the ETL or psql.

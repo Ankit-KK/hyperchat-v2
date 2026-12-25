@@ -9537,13 +9537,33 @@ CALCULATED_0125 = {
                "WHERE s.streamer_slug = 'migtest-0125'",),
     "a new reason to stop": (_PAYOUT_0125.format("block_reason", "'blocked', 'records_differ'"),),
     "a payout calculated with it": (_PAYOUT_0125.format("block_reason, calculated_at", "'blocked', 'evaluation_failed', now()"),)}
+_BATCH_0125 = "SELECT b.id FROM public.ledger_payout_batches b WHERE b.line_digest = repeat('c', 64)"
 FORGET_0125 = [f"DELETE FROM public.{t} WHERE {w}" for t, w in (
     ("ledger_payout_instruction_shares", "item_id = 'x'"), ("ledger_reinstatement_marks", "event_id = 'migtest 0125'"),
     ("ledger_payout_instruction_voids", "reason = 'migtest 0125 void'"),
+    ("ledger_payout_batch_events", f"batch_id IN ({_BATCH_0125})"), ("ledger_payout_batch_lines", f"batch_id IN ({_BATCH_0125})"),
+    ("ledger_payout_batches", "line_digest = repeat('c', 64)"),
     ("ledger_payout_instructions", "streamer_id = (SELECT s.id FROM public.streamers s WHERE s.streamer_slug = 'migtest-0125')"))]
 
 
-def _raw_0125(*statements: str) -> None:
+# a payout from before 0125, its void, and its export
+OLD_PAYOUT_0125 = _PAYOUT_0125.format(
+    "amount_inr_paise, eligible_net_inr_paise, reserved_inr_paise, held_inr_paise, adjustments_inr_paise, "
+    "instructed_before_inr_paise, balance_inr_paise", "'instructed', 1, 1, 0, 0, 0, 0, 1")
+_OF_0125 = ("FROM public.ledger_payout_instructions p JOIN public.streamers s ON s.id = p.streamer_id "
+            "WHERE s.streamer_slug = 'migtest-0125'")
+VOID_0125 = ("INSERT INTO public.ledger_payout_instruction_voids (instruction_id, reason) "
+             f"SELECT p.id, 'migtest 0125 void' {_OF_0125}")
+EXPORT_0125 = (
+    "INSERT INTO public.ledger_payout_batches (as_of, line_count, total_inr_paise, excluded_count, line_digest) "
+    "VALUES ('2001-01-01Z', 1, 1, 0, repeat('c', 64))",
+    "INSERT INTO public.ledger_payout_batch_lines (instruction_id, batch_id, streamer_id, amount_inr_paise, payout_account_id, "
+    f"account_fingerprint) SELECT p.id, ({_BATCH_0125}), s.id, 1, gen_random_uuid(), repeat('d', 64) {_OF_0125}",
+    "INSERT INTO public.ledger_payout_batch_events (batch_id, event, actor_user_id, grant_id) SELECT b.id, 'exported', "
+    "gen_random_uuid(), gen_random_uuid() FROM public.ledger_payout_batches b WHERE b.line_digest = repeat('c', 64)")
+
+
+def _raw_0125(*statements: str, before_commit=None) -> None:
     with _owner() as conn, conn.transaction():
         tables = [t for t in (*ROWS_0125, *(sql.split("public.")[1].split()[0] for sql in FORGET_0125)) if conn.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{t}",)).fetchone()[0]]
         for t in tables:
@@ -9552,6 +9572,72 @@ def _raw_0125(*statements: str) -> None:
             conn.execute(sql)
         for t in tables:
             conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER USER")
+        if before_commit:
+            before_commit()
+
+
+@pytest.mark.parametrize("way", ["upgrade", "downgrade"])
+def test_0125_waits_for_a_payout_or_a_record_that_is_being_written_and_then_refuses(monkeypatch, way):
+    """The row is written but not committed when the migration starts. It waits, sees the row, refuses and changes nothing."""
+    import threading
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0125").down_revision
+    start, target, row, refusal = {
+        "upgrade": (base, "0125", OLD_PAYOUT_0125, r"0125 refused: .* 1 not voided .* 0 exported"),
+        "downgrade": ("0125", base, CALCULATED_0125["a mark"][0], "downgrade of 0125 refused")}[way]
+    failed = []
+
+    def migrate():
+        try:
+            getattr(command, way)(cfg, target)
+        except Exception as exc:  # compared below
+            failed.append(str(exc))
+    second = threading.Thread(target=migrate)
+
+    def wait_for_it():
+        before = _lock_waiters_53()
+        second.start()
+        for _ in range(200):
+            if _lock_waiters_53() > before or not second.is_alive():
+                break
+            second.join(0.05)
+        assert second.is_alive(), failed
+    command.upgrade(cfg, "head")
+    try:
+        if start == base:
+            command.downgrade(cfg, base)
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest-0125', 'New')")
+        state = _reserves_0125()
+        _raw_0125(row, before_commit=wait_for_it)
+        second.join(60)
+        assert len(failed) == 1 and re.search(refusal, failed[0]), failed
+        assert _version() == start and _reserves_0125() == state
+    finally:
+        if second.ident:
+            second.join(60)
+        _raw_0125(*FORGET_0125[0 if _version() >= "0125" else 2:])
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest-0125'")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_0125_stops_when_the_history_reader_still_holds_create(monkeypatch):
+    """Both directions ask this last (test_verify_head_deltas_units)."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    check = ScriptDirectory.from_config(cfg).get_revision("0125").module.CREATE_GONE_SQL
+    with _owner() as conn:
+        conn.execute(check)
+        with conn.transaction(force_rollback=True):
+            conn.execute("GRANT CREATE ON SCHEMA public TO hyperchat_history")
+            with pytest.raises(psycopg.errors.RaiseException, match="hyperchat_history still holds CREATE"):
+                with conn.transaction():
+                    conn.execute(check)
+        conn.execute(check)
 
 
 def test_0125_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its_own_exists(monkeypatch):
@@ -9575,15 +9661,14 @@ def test_0125_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its
                   "WHERE s.streamer_slug = 'migtest-0125'")
         with _owner() as conn:
             row, = conn.execute(old).fetchone()
-        _raw_0125(_PAYOUT_0125.format(
-            "amount_inr_paise, eligible_net_inr_paise, reserved_inr_paise, held_inr_paise, adjustments_inr_paise, "
-            "instructed_before_inr_paise, balance_inr_paise", "'instructed', 1, 1, 0, 0, 0, 0, 1"))
-        with pytest.raises(Exception, match="0125 refused: a payout from before it counts"):
-            command.upgrade(cfg, "0125")
-        assert _version() == base and _reserves_0125() == before
-        _raw_0125("INSERT INTO public.ledger_payout_instruction_voids (instruction_id, reason) SELECT p.id, 'migtest 0125 void' "
-                  "FROM public.ledger_payout_instructions p JOIN public.streamers s ON s.id = p.streamer_id "
-                  "WHERE s.streamer_slug = 'migtest-0125'")
+        for rows, found in (((), "1 not voided .* 0 exported"), (EXPORT_0125, "0 not voided .* 1 exported"),
+                            ((*EXPORT_0125, VOID_0125), "0 not voided .* 1 exported")):  # an exported one counts for good
+            _raw_0125(OLD_PAYOUT_0125, *rows)
+            with pytest.raises(Exception, match=f"0125 refused: .* {found}"):
+                command.upgrade(cfg, "0125")
+            assert _version() == base and _reserves_0125() == before
+            _raw_0125(*FORGET_0125[2:])
+        _raw_0125(OLD_PAYOUT_0125, VOID_0125)
         command.upgrade(cfg, "0125")  # one that was voided does not count
         _raw_0125(*FORGET_0125)
         after = _reserves_0125()

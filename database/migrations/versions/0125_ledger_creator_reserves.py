@@ -5,7 +5,7 @@ Revision ID: 0125
 Revises: 0124
 
 Nothing here moves money. The installation writes no row and changes no payout figure. It is refused while a payout from
-before it counts, because what that one settled per donation was not stored.
+before it counts (not voided, or exported), because what that one settled per donation was not stored.
 
 * ledger_creator_reserve_events: every step (imposed, changed, released) of a creator's reserve, one chain per creator and
   kind, append-only. Each step names the one before it, has a gapless number and the SHA-256 of the row before.
@@ -47,8 +47,9 @@ before it counts, because what that one settled per donation was not stored.
 * admin_closed_history (0114) shows when and by whom a reserve step, an adjustment or a confirmation was recorded; no
   amount and no reason.
 
-Locks. A reserve step: the payout lock, then the owner's grant. An adjustment: one lock for all adjustments, the
-creator's lock of 0075, then the grant; the fence's shared payout lock comes with the insert, as in the payout
+Locks. Both directions first lock the tables they change, in one order and in the strongest mode they need, and only then
+ask whether they may go on. A reserve step: the payout lock, then the owner's grant. An adjustment: one lock for all
+adjustments, the creator's lock of 0075, then the grant; the fence's shared payout lock comes with the insert, as in the payout
 calculation. A confirmation: the adjustments' lock, then the payout lock, then the grant. The fence is also on the three
 tables the figures read from now on: the reserve steps, the shares per payout and payment_recovery_events.
 
@@ -154,6 +155,11 @@ FENCED = (RESERVES, SHARES, "public.payment_recovery_events")  # what the figure
 NEEDS_CONFIRMATION = ("public.ledger_payout_batches", "public.ledger_payout_instruction_voids",
                       "public.ledger_payout_batch_events", "public.ledger_payout_manifests", "public.ledger_payout_exports",
                       "public.ledger_payout_export_deliveries", "public.payment_payout_clearances", SHARES, MARKS, NOTES)
+# Lock order: passkeys, payouts, adjustments, payout steps, recovery events; the downgrade goes on with streamers, webhook
+# events and the new tables. The upgrade only references or indexes those two: that statement takes its full lock
+# at once.
+ALTERED = ("public.stepup_challenges", "public.ledger_payout_instructions", "public.ledger_payout_batch_lines", ADJUSTMENTS)
+TRIGGERED = (*(t for t in NEEDS_CONFIRMATION if t not in NEW_TABLES), "public.payment_recovery_events")
 EXCLUDED = (*_EXPORT.EXCLUDED, "reserve_changed")
 BLOCKS = (*_PAYOUT.BLOCKS, "exported_payout_voided", "records_differ", "debt_not_explained", "written_off_too_much")
 
@@ -1438,6 +1444,16 @@ SELF_CHECK_SQL = f"""
     END $$
 """
 
+# The history reader holds CREATE for one statement only (_as_history_reader); asked at the end of both directions.
+CREATE_GONE_SQL = f"""
+    DO $$
+    BEGIN
+        IF has_schema_privilege('{_HISTORY.READER}', 'public', 'CREATE') THEN
+            RAISE EXCEPTION '{revision} stopped: {_HISTORY.READER} still holds CREATE on the schema public';
+        END IF;
+    END $$
+"""
+
 
 def _excluded_check(reasons) -> None:
     name = "ledger_payout_batch_lines_excluded_reason_check"
@@ -1467,13 +1483,19 @@ def _action_check(actions, valid: bool = True) -> None:
 
 
 def upgrade() -> None:
+    op.execute(f"LOCK TABLE {', '.join(ALTERED)} IN ACCESS EXCLUSIVE MODE")
+    op.execute(f"LOCK TABLE {', '.join(TRIGGERED)} IN SHARE ROW EXCLUSIVE MODE")  # nobody writes, everybody may read
     op.execute(f"""
         DO $$
+        DECLARE v_open bigint; v_exported bigint;
         BEGIN
-            IF EXISTS (SELECT 1 FROM public.ledger_payout_instructions p
-                       WHERE p.outcome = 'instructed' AND {_COUNTS.format("p")}) THEN
-                RAISE EXCEPTION '{revision} refused: a payout from before it counts, and what it settled per donation is not '
-                                'stored; void the open ones first';
+            SELECT count(*) FILTER (WHERE NOT q.exported), count(*) FILTER (WHERE q.exported) INTO v_open, v_exported
+            FROM (SELECT {_EXPORTED.format("p")} AS exported FROM public.ledger_payout_instructions p
+                  WHERE p.outcome = 'instructed' AND {_COUNTS.format("p")}) q;
+            IF v_open + v_exported > 0 THEN
+                RAISE EXCEPTION '{revision} refused: what a payout from before it settled per donation is not stored, and % not '
+                                'voided (void these with the installed version first) and % exported (these count for good, a '
+                                'void does not help: no installation while one exists) were found', v_open, v_exported;
             END IF;
         END $$
     """)
@@ -1515,9 +1537,12 @@ def upgrade() -> None:
         op.execute(f"GRANT SELECT ({', '.join(columns)}) ON public.{table} TO {_HISTORY.READER}")
     _as_history_reader(HISTORY_SQL)
     op.execute(SELF_CHECK_SQL)
+    op.execute(CREATE_GONE_SQL)
 
 
 def downgrade() -> None:
+    tables = (*ALTERED, *TRIGGERED, "public.streamers", "public.payment_webhook_events", *NEW_TABLES)
+    op.execute(f"LOCK TABLE {', '.join(tables)} IN ACCESS EXCLUSIVE MODE")
     op.execute(f"""
         DO $$
         BEGIN
@@ -1557,3 +1582,4 @@ def downgrade() -> None:
     op.execute(_PAYOUT.ADJUST_SQL)
     op.execute(f"REVOKE ALL ON FUNCTION {_PAYOUT.ADJUST} FROM {EVERYONE}")
     _action_check(OLD_ACTIONS, valid=False)  # challenges already issued stay as history (0113)
+    op.execute(CREATE_GONE_SQL)
