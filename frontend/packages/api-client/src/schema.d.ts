@@ -4500,12 +4500,20 @@ export interface components {
             donation_id: string;
             /** Donor Name */
             donor_name: string;
+            /** Has Hypersound */
+            has_hypersound: boolean;
+            /** Has Media */
+            has_media: boolean;
+            /** Has Tts */
+            has_tts: boolean;
+            /** Has Voice */
+            has_voice: boolean;
             /** Hypersound Url */
-            hypersound_url: string | null;
+            hypersound_url: "stored" | null;
             /** Media Type */
             media_type: string | null;
             /** Media Url */
-            media_url: string | null;
+            media_url: "stored" | null;
             /** Message */
             message: string | null;
             /** Message Visible */
@@ -4521,9 +4529,9 @@ export interface components {
             /** Streamer Slug */
             streamer_slug: string;
             /** Tts Audio Url */
-            tts_audio_url: string | null;
+            tts_audio_url: "stored" | null;
             /** Voice Message Url */
-            voice_message_url: string | null;
+            voice_message_url: "stored" | null;
         };
         /** AdminDonationPage */
         AdminDonationPage: {
@@ -5179,12 +5187,20 @@ export interface components {
             donation_id: string;
             /** Donor Name */
             donor_name: string;
+            /** Has Hypersound */
+            has_hypersound: boolean;
+            /** Has Media */
+            has_media: boolean;
+            /** Has Tts */
+            has_tts: boolean;
+            /** Has Voice */
+            has_voice: boolean;
             /** Hypersound Url */
-            hypersound_url: string | null;
+            hypersound_url: "stored" | null;
             /** Media Type */
             media_type: string | null;
             /** Media Url */
-            media_url: string | null;
+            media_url: "stored" | null;
             /** Message */
             message: string | null;
             /** Message Visible */
@@ -5198,9 +5214,9 @@ export interface components {
             /** Reversed Inr */
             reversed_inr: number;
             /** Tts Audio Url */
-            tts_audio_url: string | null;
+            tts_audio_url: "stored" | null;
             /** Voice Message Url */
-            voice_message_url: string | null;
+            voice_message_url: "stored" | null;
         };
         /** DonationMedia */
         DonationMedia: {
@@ -5745,14 +5761,22 @@ export interface components {
             donation_id: string;
             /** Donor Name */
             donor_name: string;
+            /** Has Hypersound */
+            has_hypersound: boolean;
+            /** Has Media */
+            has_media: boolean;
+            /** Has Tts */
+            has_tts: boolean;
+            /** Has Voice */
+            has_voice: boolean;
             /** Hypersound Url */
-            hypersound_url: string | null;
+            hypersound_url: "stored" | null;
             /** Is Donor Banned */
             is_donor_banned: boolean;
             /** Media Type */
             media_type: string | null;
             /** Media Url */
-            media_url: string | null;
+            media_url: "stored" | null;
             /** Message */
             message: string | null;
             /** Message Visible */
@@ -5766,9 +5790,9 @@ export interface components {
             /** Reversed Inr */
             reversed_inr: number;
             /** Tts Audio Url */
-            tts_audio_url: string | null;
+            tts_audio_url: "stored" | null;
             /** Voice Message Url */
-            voice_message_url: string | null;
+            voice_message_url: "stored" | null;
         };
         /** QueuePage */
         QueuePage: {

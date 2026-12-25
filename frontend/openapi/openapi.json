@@ -91,9 +91,26 @@
             "title": "Donor Name",
             "type": "string"
           },
+          "has_hypersound": {
+            "title": "Has Hypersound",
+            "type": "boolean"
+          },
+          "has_media": {
+            "title": "Has Media",
+            "type": "boolean"
+          },
+          "has_tts": {
+            "title": "Has Tts",
+            "type": "boolean"
+          },
+          "has_voice": {
+            "title": "Has Voice",
+            "type": "boolean"
+          },
           "hypersound_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -116,6 +133,7 @@
           "media_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -174,6 +192,7 @@
           "tts_audio_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -185,6 +204,7 @@
           "voice_message_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -202,6 +222,10 @@
           "amount_inr",
           "message",
           "message_visible",
+          "has_voice",
+          "has_tts",
+          "has_hypersound",
+          "has_media",
           "voice_message_url",
           "tts_audio_url",
           "hypersound_url",
@@ -2214,9 +2238,26 @@
             "title": "Donor Name",
             "type": "string"
           },
+          "has_hypersound": {
+            "title": "Has Hypersound",
+            "type": "boolean"
+          },
+          "has_media": {
+            "title": "Has Media",
+            "type": "boolean"
+          },
+          "has_tts": {
+            "title": "Has Tts",
+            "type": "boolean"
+          },
+          "has_voice": {
+            "title": "Has Voice",
+            "type": "boolean"
+          },
           "hypersound_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -2239,6 +2280,7 @@
           "media_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -2293,6 +2335,7 @@
           "tts_audio_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -2304,6 +2347,7 @@
           "voice_message_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -2321,6 +2365,10 @@
           "amount_inr",
           "message",
           "message_visible",
+          "has_voice",
+          "has_tts",
+          "has_hypersound",
+          "has_media",
           "voice_message_url",
           "tts_audio_url",
           "hypersound_url",
@@ -4123,9 +4171,26 @@
             "title": "Donor Name",
             "type": "string"
           },
+          "has_hypersound": {
+            "title": "Has Hypersound",
+            "type": "boolean"
+          },
+          "has_media": {
+            "title": "Has Media",
+            "type": "boolean"
+          },
+          "has_tts": {
+            "title": "Has Tts",
+            "type": "boolean"
+          },
+          "has_voice": {
+            "title": "Has Voice",
+            "type": "boolean"
+          },
           "hypersound_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -4152,6 +4217,7 @@
           "media_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -4206,6 +4272,7 @@
           "tts_audio_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -4217,6 +4284,7 @@
           "voice_message_url": {
             "anyOf": [
               {
+                "const": "stored",
                 "type": "string"
               },
               {
@@ -4234,6 +4302,10 @@
           "amount_inr",
           "message",
           "message_visible",
+          "has_voice",
+          "has_tts",
+          "has_hypersound",
+          "has_media",
           "voice_message_url",
           "tts_audio_url",
           "hypersound_url",
