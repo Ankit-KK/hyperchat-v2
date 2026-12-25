@@ -1,0 +1,550 @@
+"""Which code may ask a payment provider (Razorpay, Stripe) to do something. This reads the program text and fails on every
+use that is not in provider_calls_allowlist.py; test_provider_client_requests.py checks what the clients really send.
+
+The rules:
+  address  a provider's address stands in a file other than the clients
+  library  a file that is not listed can open a connection or start a program
+  request  a client sends anything but a plain GET that is not exactly one of the listed requests
+  caller   a listed function, or one on the way to it, is used at a place that is not listed (up to the route)
+  client   another file uses a client's own request function for anything but a plain GET, or extends a client
+  lookup   a name is looked up while the program runs, so reading cannot tell what is called
+  missing  something listed is no longer there
+
+What reading cannot see:
+  - an address, a function name or a program that is put together only while the program runs (settings, files, database
+    rows), what a library does inside, SQL functions, and anything done by hand on a server or in a provider's dashboard;
+  - whether a listed call is allowed at that moment: it knows the place, not the situation;
+  - a donor paying an order or a page that is already open: that happens between the donor's browser and the provider;
+  - payout files: they are exported and paid outside this program, so there is no provider call to find;
+  - a name that a migration looks up while it runs; the website's own code (frontend/); tests.
+It guards against mistakes, not against someone hiding a call. A change of the list needs an independent review, and no
+test can enforce that."""
+
+import ast
+import re
+from collections import Counter
+from functools import lru_cache
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from tests.security import provider_calls_allowlist as ALLOWED
+
+ROOT = Path(__file__).resolve().parents[3]
+PYTHON = ("backend/app", "backend/scripts", "database/etl", "database/migrations", "deploy")
+ADDRESS = re.compile(r"(razorpay|stripe)\.com", re.IGNORECASE)
+LIBRARIES = ("httpx", "requests", "aiohttp", "urllib.request", "urllib3", "http.client", "socket", "pycurl", "boto3",
+             "botocore", "stripe", "razorpay", "subprocess")
+STARTERS = {"create_subprocess_exec", "create_subprocess_shell", "open_connection", "create_connection", "popen",
+            "system", "posix_spawn", "posix_spawnp"}
+LOOKUPS = {"__import__", "import_module", "eval", "exec", "globals", "locals", "vars", "__dict__", "modules", "runpy",
+           "run_module", "run_path", "__getattribute__", "spec_from_file_location"}
+BY_NAME = {"getattr": 1, "setattr": 1, "attrgetter": 0, "methodcaller": 0}  # the position of the looked-up name
+# the clients' own functions that take a method and pass it on, with the order of their values
+HAND_ON = {"_request": ["account", "method", "path"], "_exchange": ["account", "method", "path"],
+           "_call": ["method", "path"]}
+SENDERS = HAND_ON | dict.fromkeys(("request", "stream", "build_request"), ["method", "path"])
+VERBS = {"post", "put", "patch", "delete", "send"}
+CLIENTS = {"RazorpayClient", "StripeClient", "RazorpaySettlementClient", "StripeSettlementClient", "_ReadOnlyClient"}
+PAYMENT_CLIENTS = {"app.payments.razorpay", "app.payments.stripe"}
+
+
+def tree() -> dict[str, str]:
+    files = {}
+    for folder in PYTHON:
+        for path in (ROOT / folder).rglob("*"):
+            if path.is_file() and "__pycache__" not in path.parts and (path.suffix == ".py" or folder == "deploy"):
+                files[path.relative_to(ROOT).as_posix()] = path.read_text(encoding="utf-8")
+    return files
+
+
+def literal(node) -> str | None:
+    """The text of a plain string, also when joined with + or an f-string ({} for each value)."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+        return node.value if isinstance(node.value, str) else node.value.decode("latin-1")
+    if isinstance(node, ast.JoinedStr):
+        return "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = literal(node.left), literal(node.right)
+        return None if left is None or right is None else left + right
+    return None
+
+
+class Reader(ast.NodeVisitor):
+    """One file: every use of a name with the function it stands in."""
+
+    def __init__(self, path: str, text: str) -> None:
+        self.path, self.scope = path, []
+        self.uses = []  # (place, line, name, node, the call it is the function of or None)
+        self.imports = []  # (place, line, full name, local name)
+        self.names, self.texts, self.bases, self.functions = [], [], [], {}
+        self.visit(ast.parse(text))
+
+    @property
+    def place(self) -> str:
+        return f"{self.path}::{'.'.join(self.scope) or '<module>'}"
+
+    def _inside(self, node) -> None:
+        self.scope.append(node.name)
+        self.generic_visit(node)
+        self.scope.pop()
+
+    def visit_ClassDef(self, node) -> None:
+        self.bases += [(self.place, node.lineno, b) for b in node.bases]
+        self._inside(node)
+
+    def visit_FunctionDef(self, node) -> None:
+        self.functions[".".join([*self.scope, node.name])] = node
+        self._inside(node)
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_Import(self, node) -> None:
+        self.imports += [(self.place, node.lineno, a.name, a.asname or a.name) for a in node.names]
+
+    def visit_ImportFrom(self, node) -> None:
+        self.imports += [(self.place, node.lineno, f"{node.module or ''}.{a.name}", a.asname or a.name)
+                         for a in node.names]
+
+    def visit_Expr(self, node) -> None:
+        if not isinstance(node.value, ast.Constant):  # a docstring is no program text
+            self.generic_visit(node)
+
+    def visit_Call(self, node) -> None:
+        name = getattr(node.func, "attr", getattr(node.func, "id", None))
+        if isinstance(node.func, ast.Attribute):
+            self.uses.append((self.place, node.lineno, name, node.func, node))
+            self.visit(node.func.value)
+        else:
+            self.visit(node.func)
+        if name in BY_NAME:
+            asked = node.args[BY_NAME[name]] if len(node.args) > BY_NAME[name] else None
+            self.uses.append((self.place, node.lineno, literal(asked) if isinstance(asked, ast.Constant) else name,
+                              node, None))
+        for child in [*node.args, *node.keywords]:
+            self.visit(child)
+
+    def visit_Attribute(self, node) -> None:
+        self.uses.append((self.place, node.lineno, node.attr, node, None))
+        self.generic_visit(node)
+
+    def visit_Name(self, node) -> None:
+        if isinstance(node.ctx, ast.Load):
+            self.names.append((self.place, node.lineno, node.id))
+
+    def _text(self, node) -> None:
+        value = literal(node)
+        if value is None:
+            self.generic_visit(node)
+        else:
+            self.texts.append((self.place, node.lineno, value))
+            if isinstance(node, ast.JoinedStr):
+                self.generic_visit(node)
+
+    visit_Constant = visit_JoinedStr = visit_BinOp = _text
+
+
+@lru_cache(maxsize=None)
+def read(path: str, text: str) -> Reader:
+    return Reader(path, text)
+
+
+def scan(files: dict[str, str], allowed=ALLOWED, off: tuple[str, ...] = ()) -> set[tuple[str, str]]:
+    """Every finding as (rule, text). `off` leaves rules out: the made-up cases below show that each is needed."""
+    found = set()
+    readers = {}
+    for path, text in files.items():
+        if path.endswith(".py") or text.startswith("#!") and "python" in text.split("\n", 1)[0]:
+            try:
+                readers[path] = read(path, text)
+            except SyntaxError:
+                found.add(("lookup", f"{path}: cannot be read as Python"))
+        else:
+            found |= {("address", f"{path}:{n}") for n, line in enumerate(text.splitlines(), 1)
+                      if ADDRESS.search(line) and not line.lstrip().startswith("#") and not path.endswith(".md")}
+    for path, r in readers.items():
+        if path not in allowed.PROVIDER_FILES:
+            found |= {("address", f"{place} (line {line})") for place, line, text in r.texts if ADDRESS.search(text)}
+            found |= _client(r)
+    found |= _library(readers, allowed) | _lookup(readers, allowed) | _caller(readers, allowed)
+    for path in allowed.PROVIDER_FILES:
+        if path in readers:
+            found |= _request(readers[path], allowed)
+        else:
+            found.add(("missing", path))
+    return {f for f in found if f[0] not in off}
+
+
+def _compare(rule: str, seen: Counter, listed: dict, lines: dict) -> set[tuple[str, str]]:
+    found = set()
+    for key in seen.keys() | listed.keys():
+        have, want = seen[key], listed.get(key, 0)
+        if have > want:
+            found.add((rule, f"{key} (line {lines[key]}): {have} found, {want} listed"))
+        elif have < want:
+            found.add(("missing", f"{key}: {have} found, {want} listed"))
+    return found
+
+
+def _library(readers: dict, allowed) -> set[tuple[str, str]]:
+    seen, lines = Counter(), {}
+    for path, r in readers.items():
+        used = {}
+        for _, line, name, _ in r.imports:
+            if name in ("urllib", "http"):
+                used.setdefault(name, line)
+            for lib in LIBRARIES:
+                if name == lib or name.startswith(lib + "."):
+                    used.setdefault(lib, line)
+            if name.rpartition(".")[2] in STARTERS:
+                used.setdefault(name.rpartition(".")[2], line)
+        for _, line, name, _, _ in r.uses:
+            if name in STARTERS:
+                used.setdefault(name, line)
+        for lib, line in used.items():
+            seen[(path, lib)], lines[(path, lib)] = 1, line
+    return _compare("library", seen, dict.fromkeys(allowed.CONNECTS, 1), lines)
+
+
+def _lookup(readers: dict, allowed) -> set[tuple[str, str]]:
+    seen, lines = Counter(), {}
+    for path, r in readers.items():
+        if path.startswith("database/migrations/"):  # they load each other by number, all the time
+            continue
+        hits = [(place, line) for place, line, name, node, _ in r.uses
+                if name in LOOKUPS or isinstance(node, ast.Call) and name in BY_NAME]
+        hits += [(place, line) for place, line, name in r.names if name in LOOKUPS]
+        hits += [(place, line) for place, line, name, _ in r.imports if name.rpartition(".")[2] in LOOKUPS | {"*"}]
+        for place, line in hits:
+            seen[place] += 1
+            lines[place] = line
+    return _compare("lookup", seen, {place: count for place, (count, _) in allowed.LOOKUPS.items()}, lines)
+
+
+def _client(r: Reader) -> set[tuple[str, str]]:
+    local = {name for _, _, full, name in r.imports if full.rpartition(".")[2] in CLIENTS} | CLIENTS
+    near = any(full.rpartition(".")[0] in PAYMENT_CLIENTS or full in PAYMENT_CLIENTS for _, _, full, _ in r.imports)
+    found = {("client", f"{place} (line {line}): extends a client") for place, line, base in r.bases
+             if getattr(base, "attr", getattr(base, "id", None)) in local}
+    return found | {("client", f"{place} (line {line}): {name}") for place, line, name, _, call in r.uses
+                    if (name in ("_request", "_exchange") or name == "_call" and near) and not _is_get(
+                        (_given(name, call) or {}).get("method"))}
+
+
+def _given(name: str, call) -> dict | None:
+    """The values of a request by name; None when they cannot be read (no direct call, or values unpacked into it)."""
+    if call is None or any(k.arg is None for k in call.keywords) or any(isinstance(a, ast.Starred) for a in call.args):
+        return None
+    given = dict(zip(SENDERS[name], call.args, strict=False)) | {k.arg: k.value for k in call.keywords}
+    return given | ({"path": given["url"]} if "url" in given else {})
+
+
+def _is_get(method) -> bool:
+    return isinstance(method, ast.Constant) and method.value == "GET"
+
+
+def _caller(readers: dict, allowed) -> set[tuple[str, str]]:
+    on_the_way = {**allowed.CALLERS, **dict.fromkeys(allowed.ENTRY_POINTS, {})}
+    listed = {key: count for key, (count, _) in allowed.SAME_NAME.items()}
+    for function, places in on_the_way.items():
+        for place, (count, _) in places.items():
+            key = (place, function.rpartition("::")[2].rpartition(".")[2])
+            listed[key] = listed.get(key, 0) + count
+    names = {f.rpartition("::")[2].rpartition(".")[2] for f in on_the_way}
+    seen, lines, found = Counter(), {}, set()
+
+    def add(place: str, line: int, name: str) -> None:
+        seen[(place, name)] += 1
+        lines[(place, name)] = line
+
+    for path, r in readers.items():
+        # a bare name counts where it is this function: defined in the file, or imported (perhaps under another name)
+        bare = {f.rpartition("::")[2]: f.rpartition("::")[2] for f in on_the_way if f.startswith(path + "::")
+                and "." not in f.rpartition("::")[2]}
+        for place, line, full, local in r.imports:
+            if (name := full.rpartition(".")[2]) in names:
+                add(place, line, name)
+                bare[local] = name
+        for place, line, name, _, _ in r.uses:
+            if name in names:
+                add(place, line, name)
+        for place, line, name in r.names:
+            if name in bare:
+                add(place, line, bare[name])
+    for function in on_the_way:
+        path, _, qualname = function.partition("::")
+        node = readers[path].functions.get(qualname) if path in readers else None
+        if node is None:
+            found.add(("missing", function))
+            continue
+        route = allowed.ENTRY_POINTS.get(function, {}).get("route")
+        decorators = [_decorator(d) for d in node.decorator_list]
+        if decorators != ([route] if route else []):
+            found.add(("caller", f"{function}: decorated with {decorators}, listed {route}"))
+    return found | _compare("caller", seen, listed, lines)
+
+
+def _decorator(node) -> str:
+    if isinstance(node, ast.Call) and node.args and literal(node.args[0]) is not None:
+        return f"{ast.unparse(node.func)} {literal(node.args[0])}"
+    return ast.unparse(node)
+
+
+def _request(r: Reader, allowed) -> set[tuple[str, str]]:
+    """In a client: every request is a plain GET or exactly a listed one, or hands on the caller's method and path."""
+    listed = {(place, m["request"]): 1 for place, m in allowed.MUTATIONS.items() if place.startswith(r.path + "::")}
+    seen, lines, found = Counter(), {}, set()
+    for qualname, node in r.functions.items():
+        if (name := qualname.rpartition(".")[2]) in HAND_ON:
+            if [a.arg for a in node.args.args[1:]][:len(HAND_ON[name])] != HAND_ON[name]:
+                found.add(("request", f"{r.path}::{qualname}: takes its values in another order"))
+    for place, line, full, _ in r.imports:
+        if full.startswith("httpx."):
+            found.add(("request", f"{place} (line {line}): {full} is taken out of httpx"))
+    for place, line, name, _, call in r.uses:
+        if name not in SENDERS and name not in VERBS:
+            continue
+        where = f"{place} (line {line}): {name}"
+        if name in VERBS or (given := _given(name, call)) is None:
+            found.add(("request", f"{where}: cannot be judged by reading"))
+            continue
+        method, path = given.get("method"), given.get("path")
+        if _is_get(method):
+            continue
+        if isinstance(method, ast.Constant) and isinstance(method.value, str) and literal(path) is not None:
+            key = (place, f"{method.value} {literal(path)}")
+            seen[key] += 1
+            lines[key] = line
+        elif not _handed_on(r, place, method, path):
+            found.add(("request", f"{where}: the method or address is not plain text"))
+    return found | _compare("request", seen, listed, lines)
+
+
+def _handed_on(r: Reader, place: str, method, path) -> bool:
+    function = r.functions.get(place.partition("::")[2])
+    if function is None or function.name not in HAND_ON:
+        return False
+    given = {a.arg for a in function.args.args}
+    changed = {n.id for n in ast.walk(function) if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load)}
+    return all(isinstance(n, ast.Name) and n.id == want and want in given - changed
+               for n, want in ((method, "method"), (path, "path")))
+
+
+def report(found: set[tuple[str, str]]) -> str:
+    return "\n".join(["not in tests/security/provider_calls_allowlist.py (a change there needs an independent review):",
+                      *sorted(f"  {rule}: {text}" for rule, text in found)])
+
+
+# ── the repository itself ─────────────────────────────────────────────────────────────────────────────────────────
+@pytest.fixture(scope="module")
+def files() -> dict[str, str]:
+    return tree()
+
+
+def test_every_provider_call_in_the_repository_is_listed(files):
+    assert {"backend/app/worker.py", "backend/app/cli.py", "backend/scripts/legacy_asset_copy.py",
+            "database/etl/rehearsal.py", "deploy/tools/check_media_access.py",
+            "deploy/systemd/hyperchat-worker.service"} <= files.keys()
+    found = scan(files)
+    assert not found, report(found)
+
+
+def test_the_list_is_plain_complete_and_ends_at_the_routes():
+    source = ast.parse(Path(ALLOWED.__file__).read_text(encoding="utf-8"))
+    assert isinstance(source.body[0], ast.Expr)
+    for node in source.body[1:]:
+        assert isinstance(node, ast.Assign), ast.unparse(node)
+        ast.literal_eval(node.value)
+    counted = [*ALLOWED.SAME_NAME.values(), *ALLOWED.LOOKUPS.values(),
+               *(entry for places in ALLOWED.CALLERS.values() for entry in places.values())]
+    assert all(count > 0 and why.strip() for count, why in counted)
+    assert all(why.strip() for why in [*ALLOWED.CONNECTS.values(), *ALLOWED.PROVIDER_FILES.values(),
+                                       *(why for _, why in ALLOWED.READS.values())])
+    assert all(value.strip() for entry in [*ALLOWED.MUTATIONS.values(), *ALLOWED.ENTRY_POINTS.values()]
+               for value in entry.values())
+    assert ALLOWED.MUTATIONS.keys() <= ALLOWED.CALLERS.keys()
+    for places in ALLOWED.CALLERS.values():
+        assert any(not p.endswith("::<module>") for p in places)
+        for place in places:
+            assert place.endswith("::<module>") or place in ALLOWED.CALLERS or place in ALLOWED.ENTRY_POINTS, place
+
+
+# ── made-up cases: each is found by exactly one rule, and by none without it ─────────────────────────────────────
+RAZORPAY, STRIPE = "backend/app/payments/razorpay.py", "backend/app/payments/stripe.py"
+SERVICE, ATTEMPTS = "backend/app/payments/service.py", "backend/app/payments/attempts.py"
+WORKER, CLI, ROUTES = "backend/app/worker.py", "backend/app/cli.py", "backend/app/routers/payments.py"
+NEW = "backend/app/payments/made_up.py"
+END = "\n\n"  # append to the file
+
+METHOD = "    async def made_up(self, account):\n        "
+CASES = {
+    # a new request in a client
+    "refund in the Razorpay client": ("request", RAZORPAY, "    async def probe(", METHOD
+        + 'await self._request(account, "POST", "/payments/pay_1/refund", json={})\n\n    async def probe('),
+    "refund in the Stripe client": ("request", STRIPE, "    async def session_state(", METHOD
+        + 'await self._call("POST", "/refunds", {})\n\n    async def session_state('),
+    "a second request in a listed function": ("request", RAZORPAY, "        if order.amount != amount or",
+        '        await self._request(account, "POST", "/orders", json={})\n        if order.amount != amount or'),
+    **{f"method {m}": ("request", RAZORPAY, "    async def probe(", METHOD
+        + f'await self._request(account, "{m}", "/payments/pay_1")\n\n    async def probe(')
+       for m in ("PUT", "PATCH", "DELETE", "post")},
+    "method as a keyword": ("request", STRIPE, "    async def session_state(", METHOD
+        + 'await self._call(path="/refunds", method="POST")\n\n    async def session_state('),
+    "method in a variable": ("request", STRIPE, "    async def session_state(", METHOD
+        + 'm = "POST"\n        await self._call(m, "/refunds")\n\n    async def session_state('),
+    "method in two pieces": ("request", STRIPE, "    async def session_state(", METHOD
+        + 'await self._call("PO" + "ST", "/refunds")\n\n    async def session_state('),
+    "method by condition": ("request", STRIPE, "    async def session_state(", METHOD
+        + 'await self._call("GET" if account else "POST", "/refunds")\n\n    async def session_state('),
+    "method changed on the way": ("request", STRIPE, "        try:\n            async with httpx.AsyncClient(",
+        '        method = "POST"\n        try:\n            async with httpx.AsyncClient('),
+    "address changed on the way": ("request", STRIPE, "        try:\n            async with httpx.AsyncClient(",
+        '        path = "/refunds"\n        try:\n            async with httpx.AsyncClient('),
+    "values in another order": ("request", RAZORPAY, "    async def probe(",
+        "    async def _call(self, path, method):\n        pass\n\n    async def probe("),
+    "values unpacked into the call": ("request", STRIPE, "    async def session_state(", METHOD
+        + "await self._call(*account)\n\n    async def session_state("),
+    "a direct post in a client": ("request", STRIPE, "    async def session_state(", METHOD
+        + 'await httpx.AsyncClient().post(self._base_url + "/refunds")\n\n    async def session_state('),
+    "the request function handed on in a client": ("request", STRIPE, "    async def session_state(", METHOD
+        + "return self._call\n\n    async def session_state("),
+    "post taken out of the library in a client": ("request", STRIPE, "import httpx\n",
+        "import httpx\nfrom httpx import post as fetch\n"),
+    # a provider's address elsewhere
+    "a provider's address in the worker": ("address", WORKER, END,
+        '\n\ndef made_up():\n    httpx.post("https://api.razorpay.com/v1/payouts")\n'),
+    "an address in two pieces": ("address", WORKER, END, '\n\nMADE_UP = "https://api.razor" + "pay.com/v1"\n'),
+    "an address in an f-string": ("address", WORKER, END, '\n\nMADE_UP = f"https://api.stripe.com/v1/{END}"\n'),
+    "a shell script": ("address", "deploy/tools/made_up.sh", None,
+        "#!/bin/sh\ncurl -X POST https://api.stripe.com/v1/refunds\n"),
+    "a systemd unit": ("address", "deploy/systemd/made-up.service", None,
+        "[Service]\nExecStart=/usr/bin/curl -d x https://api.razorpay.com/v1/payouts\n"),
+    # a new file that can connect
+    **{f"library: {line}": ("library", NEW, None, f"{line}\n") for line in (
+        "import requests", "import httpx as h", "from httpx import post", "import stripe", "import razorpay",
+        "from urllib import request", "from http import client", "import subprocess", "from os import system")},
+    "a library inside a function": ("library", NEW, None, "def made_up():\n    import httpx\n"),
+    "a program started by asyncio": ("library", NEW, None,
+        'import asyncio\n\n\nasync def made_up(url):\n    await asyncio.create_subprocess_exec("curl", url)\n'),
+    "a program started by os": ("library", NEW, None, 'import os\n\n\ndef made_up(url):\n    os.system(url)\n'),
+    # a new use of a listed function
+    "an order from a new file": ("caller", NEW, None,
+        "async def made_up(client, account):\n    await client.create_order(account, amount=1)\n"),
+    "a payment page from a new file": ("caller", NEW, None,
+        'async def made_up(stripe):\n    await stripe.create_session(order_id="x")\n'),
+    "a function handed on": ("caller", NEW, None, "def made_up(client, run):\n    run(client.create_order)\n"),
+    "a function by its name as text": ("caller", NEW, None,
+        'def made_up(client):\n    return getattr(client, "expire_session")\n'),
+    "a second order in a listed place": ("caller", SERVICE, "            order = await self.client.create_order(",
+        "            await self.client.create_order(account)\n            order = await self.client.create_order("),
+    # a new use further up the way
+    "a worker that starts a donation": ("caller", WORKER, END,
+        "\n\nasync def made_up(service, body):\n    await service.checkout('slug', body)\n"),
+    "a command that pays another way": ("caller", CLI, END,
+        "\n\nasync def made_up(service):\n    await service.attempt('id', None, 'razorpay', None)\n"),
+    "a later attempt from the worker": ("caller", WORKER, END,
+        "\n\nasync def made_up(service, src):\n    await service.next_attempt(src, 'stripe', None)\n"),
+    "the inner step from a new method": ("caller", SERVICE, "    async def payment_options(",
+        "    async def made_up(self, creator, row):\n        await self._start_attempt(creator, 'stripe', row)\n\n"
+        "    async def payment_options("),
+    "an imported step under another name": ("caller", NEW, None,
+        "from app.payments.attempts import new_attempt as go\n"),
+    "a step through its module": ("caller", NEW, None,
+        "from app.payments import attempts\n\n\nasync def made_up(s):\n    await attempts.close_stripe_attempt(s, {})\n"),
+    "a second use inside its own file": ("caller", ATTEMPTS, END,
+        "\n\nasync def made_up(service):\n    await new_attempt(service, 'id', None, 'razorpay', None)\n"),
+    "a new route": ("caller", ROUTES, END, "\n\n@donations_router.post('/made-up')\nasync def made_up(body, service):\n"
+        "    return await service.checkout('slug', body)\n"),
+    "a second route on a listed function": ("caller", ROUTES, '@checkout_router.post("/{slug}/donations"',
+        '@donations_router.post("/made-up")\n@checkout_router.post("/{slug}/donations"'),
+    "a route function called directly": ("caller", WORKER, END, "\n\nfrom app.routers.payments import checkout\n"),
+    "a background task": ("caller", ROUTES, END,
+        "\n\ndef made_up(background, service):\n    background.add_task(service.checkout, 'slug')\n"),
+    # around the clients
+    "a client extended elsewhere": ("client", NEW, None,
+        "from app.payments.stripe import StripeClient as Base\n\n\nclass MadeUp(Base):\n    pass\n"),
+    "a client's request function used elsewhere": ("client", NEW, None,
+        'async def made_up(client, account):\n    await client._request(account, "POST", "/refunds")\n'),
+    "a Stripe client's request function used elsewhere": ("client", NEW, None, "from app.payments.stripe import "
+        'StripeError\n\n\nasync def made_up(client):\n    await client._call("POST", "/refunds")\n'),
+    "GET beside another method elsewhere": ("client", NEW, None, "from app.payments.stripe import "
+        'StripeError\n\n\nasync def made_up(client):\n    await client._call("POST", "GET", method="POST")\n'),
+    "a client's request function handed on elsewhere": ("client", NEW, None,
+        "def made_up(client, run):\n    run(client._exchange)\n"),
+    # what reading cannot follow
+    "a function looked up by a variable": ("lookup", NEW, None,
+        "async def made_up(client, name):\n    await getattr(client, name)()\n"),
+    "a function looked up by a made name": ("lookup", NEW, None,
+        'async def made_up(client, name):\n    await getattr(client, f"create_{name}")()\n'),
+    "a module loaded by name": ("lookup", NEW, None,
+        "import importlib\n\n\ndef made_up(name):\n    return importlib.import_module(name)\n"),
+    "everything imported": ("lookup", NEW, None, "from app.payments.attempts import *\n"),
+    "text run as program": ("lookup", NEW, None, "def made_up(text):\n    exec(text)\n"),
+    # something listed that is gone
+    "a listed call is gone": ("missing", SERVICE, "await self.stripe.expire_session(session.id)", "pass"),
+    "a listed request is gone": ("missing", STRIPE,
+        'await self._call("POST", f"/checkout/sessions/{_safe(SESSION_ID, session_id)}/expire")', "pass"),
+}
+
+
+def changed(files: dict[str, str], path: str, old: str | None, new: str) -> dict[str, str]:
+    """The repository with one made-up change; it fails when the text to change is not there (exactly once)."""
+    if old is None:
+        assert path not in files
+        return {**files, path: new}
+    if old == END:
+        return {**files, path: files[path] + new}
+    assert files[path].count(old) == 1, f"{path}: the text of this case is there {files[path].count(old)} times"
+    return {**files, path: files[path].replace(old, new)}
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_made_up_case_is_found_by_its_rule_alone(files, name):
+    rule, path, old, new = CASES[name]
+    case = changed(files, path, old, new)
+    assert {r for r, _ in scan(case)} == {rule}, report(scan(case))
+    assert scan(case, off=(rule,)) == set()
+
+
+def test_another_address_in_a_listed_function_is_new_and_the_listed_one_is_gone(files):
+    case = changed(files, RAZORPAY, '"POST", "/orders"', '"POST", "/payouts"')
+    assert {r for r, _ in scan(case)} == {"request", "missing"}
+    assert scan(case, off=("request", "missing")) == set()
+
+
+def test_a_missing_client_file_is_a_failure(files):
+    assert ("missing", STRIPE) in scan({p: t for p, t in files.items() if p != STRIPE})
+
+
+def test_a_file_that_cannot_be_read_is_a_failure(files):
+    assert {r for r, _ in scan({**files, NEW: "def made_up(:\n"})} == {"lookup"}
+
+
+def test_harmless_code_passes(files):
+    """A client that refuses everything but GET, new reads, an address in a comment or docstring, a sign-in session."""
+    case = changed(files, RAZORPAY, END, '''
+
+class ReadOnlyRazorpayClient(RazorpayClient):
+    async def _exchange(self, account, method, path, *, json=None, params=None):
+        if method != "GET" or json is not None:
+            raise RazorpayError("read_only")
+        return await super()._exchange(account, method, path, params=params)
+''')
+    case = changed(case, STRIPE, "    async def session_state(", '''    async def one_refund(self, refund_id):
+        return await self._call("GET", f"/refunds/{_safe(REFUND_ID, refund_id)}")
+
+    async def session_state(''')
+    case["backend/app/payments/made_up_reads.py"] = (
+        'from app.payments.stripe import StripeError\n\n\nasync def made_up(client, account):\n'
+        '    await client._exchange(account, "GET", "/refunds")\n    await client._call("GET", "/refunds", raw=True)\n')
+    case[NEW] = ('"""See https://docs.stripe.com/refunds."""\n# https://razorpay.com/docs\n\n\n'
+                 'def made_up(session, name="create_session"):\n    """api.stripe.com"""\n    return getattr(session, "id")\n')
+    assert scan(case) == set(), report(scan(case))
+
+
+def test_a_listed_use_must_carry_its_own_entry(files):
+    """The list is what lets a use pass: without the entry the same code fails."""
+    shorter = SimpleNamespace(**{k: getattr(ALLOWED, k) for k in vars(ALLOWED) if k.isupper()})
+    shorter.SAME_NAME = {}
+    assert {r for r, _ in scan(files, shorter)} == {"caller"}
