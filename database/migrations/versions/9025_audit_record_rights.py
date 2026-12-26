@@ -2,7 +2,7 @@
 (owner 2026-12-22). Draft: deployment needs its own go.
 
 Revision ID: 9025 (placeholder; 0135 is allocated and is taken at the merge, after 0134)
-Revises: 0123 (temporary)
+Revises: 0124 (temporary)
 
 What the API's login roles write themselves (owner-rights functions that take an administrator's name check it
 themselves, below):
@@ -51,7 +51,7 @@ import pathlib
 from alembic import op
 
 revision = "9025"
-down_revision = "0123"
+down_revision = "0124"
 branch_labels = None
 depends_on = None
 HERE = pathlib.Path(__file__).resolve()
