@@ -376,7 +376,7 @@ def test_the_passkey_names_every_value(new, owner, signed):
     # the same request with an approval of exactly its values
     assert adjust(owner, c.sid, "write_off_left", 5000, resolves=c.adjustment["w"])["result"] == "recorded"
     assert len(_rows(c)) == len(before[0]) + 1 and c.too_much()["w"] == (50, 0, 50, 0)
-    used, effects, audited = before[1]
+    used, effects, audited = before[1]  # an effect is a second write of the same action; here is only one
     assert _used(owner) == (used + 1, effects, audited + 1)
 
 

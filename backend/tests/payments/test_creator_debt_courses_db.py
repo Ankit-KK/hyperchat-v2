@@ -9,12 +9,12 @@ import pytest
 from tests.integration import db, fixture_db, requires_db
 from tests.payments.owner_records import NOTES, adjust
 from tests.payments.test_creator_debt_records_db import (  # noqa: F401 (_ready, owner, new: the fixtures)
-    PROBLEM, SHARES, Creator, _held_40, _owing, _ready, new, owner)
+    PROBLEM, SHARES, Creator, _forty, _held_40, _owing, _ready, new, owner)
 from tests.payments.test_creator_reserves_db import PROBLEM as BATCH_PROBLEM, RECORD as ADJUST, _count, _instead, _without
 from tests.payments.test_ledger_db import LEDGER, as_role
 from tests.payments.test_ledger_held_funds_db import _export_event, _problem
 from tests.payments.test_ledger_payout_db import BUILD, drop_alerts, rule  # noqa: F401 (the fixtures)
-from tests.payments.test_payout_batches_db import _close, _now, _prepare
+from tests.payments.test_payout_batches_db import _close, _lines, _now, _prepare
 from tests.stepup.test_stepup_db import guards_off, present
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active", "drop_alerts")]
@@ -160,12 +160,12 @@ def _expire(c: Creator, batch: int) -> None:
     assert _prepare(_now())[0] >= 1
 
 
-def _reject(c: Creator, batch: int) -> None:
+def _reject(c: Creator, batch: int, voided: int = 0) -> None:
     reason = "test: not this batch"
     with db() as conn, conn.transaction():
         present(conn, c.owner, "payout.batch.reject", f"payout-batch:{batch}", {"reason": reason})
         assert conn.execute("SELECT o_result, o_voided FROM public.ledger_payout_batch_reject(%s, %s)", (batch, reason)
-                            ).fetchone() == ("rejected", 0)
+                            ).fetchone() == ("rejected", voided)
 
 
 @pytest.mark.parametrize("event,end,function", [("expired", _expire, "public.ledger_payout_walk_prepare(timestamptz)"),
@@ -188,6 +188,40 @@ def test_a_batch_whose_line_was_voided_by_hand_still_ends(new, event, end, funct
         assert conn.execute("SELECT count(*) FROM public.ledger_payout_instruction_voids WHERE instruction_id = %s",
                             (c.paid[-1],)).fetchone()[0] == 1
     assert c.pay() == 100  # owed again, once
+
+
+@pytest.mark.parametrize("end", ["expired", "rejected"])
+def test_a_debt_is_taken_off_once_although_the_first_batch_ends_unpaid(new, end):
+    """40 owed and 100 new: 60, in the batch that ends and in the next one. After that nothing is owed any more."""
+    c = _owing(new, 40)
+    c.don("N", 100)
+    batch = c.batch()
+    assert _lines(batch)[c.sid][0] == 6000
+    if end == "expired":
+        with guards_off("ledger_payout_batches") as conn:
+            conn.execute("UPDATE public.ledger_payout_batches SET built_at = now() - interval '4 days' WHERE id = %s", (batch,))
+        _expire(c, batch)
+    else:
+        _reject(c, batch, voided=1)
+    assert c.money() == (0, 0, 60) and c.pay() == 60
+    c.don("O", 10)
+    assert c.pay() == 10
+
+
+@pytest.mark.parametrize("worth,today", [(60, 0), (80, 20)])
+def test_after_a_refused_batch_for_a_past_period_is_rejected_today_pays_what_is_left(new, worth, today):
+    c = _forty(new)
+    sunday = c.now()
+    assert c.build(sunday) == "instructed"
+    batch = _close(sunday)[1]
+    c.share("F", worth)
+    assert _problem(batch) == "balance_changed"
+    _reject(c, batch, voided=1)
+    assert c.money() == (0, 0, today)
+    if today:
+        assert c.pay() == today
+    else:
+        assert c.build() == "nothing_payable"
 
 
 # ── what the calculation stores ──

@@ -900,9 +900,11 @@ def test_a_deduction_that_a_reserve_covers_is_no_debt_to_write_off(owner):
 def test_without_the_shared_lock_two_adjustments_use_one_evidence(owner):
     """The unique follows_id and entry_no still refuse the second row, with an error instead of an answer."""
     (sid, _), (other, _), v = _creator(), _creator(), {"evidence_ref": "Bank letter 7", "evidence_sha256": SHA_A}
+    first = []
     with fixture_db() as conn:
         lock, = conn.execute("SELECT substring(prosrc FROM 'PERFORM (pg_advisory_xact_lock\\(\\d+, 0\\))') FROM pg_proc "
                              "WHERE oid = %s::regprocedure", (RECORD,)).fetchone()
     with _instead(RECORD, _without(f"PERFORM {lock};", "")), pytest.raises(psycopg.errors.UniqueViolation):
-        _together(lambda after: adjust(owner, sid, "adjustment", -1, after=after, **v),
+        _together(lambda after: first.append(adjust(owner, sid, "adjustment", -1, after=after, **v)),
                   lambda ok: adjust(owner, other, "adjustment", -1, approved=ok, **v), "transactionid")  # the other's number
+    assert first[0]["result"] == "recorded"
