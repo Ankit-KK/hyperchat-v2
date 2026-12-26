@@ -358,6 +358,12 @@ class AdminRepository:
                               "ORDER BY email LIMIT %s OFFSET %s", [*params, limit, offset])
             return await cur.fetchall(), total
 
+    async def account(self, user_id: str) -> dict | None:
+        """What identifies an account to an administrator; reads no sign-in secret, so the general role."""
+        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("SELECT id::text, email::text, role, is_active FROM public.users WHERE id = %s", (user_id,))
+            return await cur.fetchone()
+
     async def user(self, user_id: str) -> dict | None:
         async with self._auth() as conn, conn.cursor(row_factory=dict_row) as cur:  # has_password reads the hash
             await cur.execute(f"SELECT {_ADMIN_USER_COLS} FROM public.users WHERE id = %s", (user_id,))

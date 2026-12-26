@@ -22,7 +22,8 @@ setting is a fixed prefix and need not resolve. **Do not change it** on an envir
 | An agency's logo | `GET /api/v1/agency/profile/logo`, `GET /api/v1/admin/agencies/{id}/logo` | the agency's owner (own logo only), or an administrator | the approved exception, no URL: the API answers the image, `no-store` |
 | Silent file | `GET /obs/silence.mp3` (served by the API; generated, not from R2) | none: 4 KB of silence | never expires |
 
-Audio and donor media stay identifiers in lists; one request gets one item. Anonymous previews are limited per IP
+The creator's donation list, the moderation queue and result and the admin donation list say only that a file exists
+(`has_voice`, `has_tts`, `has_hypersound`, `has_media`); other lists still carry the identifier. One request gets one item. Anonymous previews are limited per IP
 (30/min, 200/day, 30 different sounds/hour). Each creator also has a shared budget (600/10 min); once it is used up,
 each IP still gets 5 previews per 10 min for that creator, so a few busy addresses cannot switch previews off for
 everyone (viewers behind one shared address share those 5). A signed URL is a bearer URL: until it expires

@@ -22,11 +22,29 @@ export const when = (iso: string) =>
     timeZone: "Asia/Kolkata",
   }).format(new Date(iso));
 
+/**
+ * Which files the donor sent. `has_*` says it; an API from before them sends the old field, which is set when there is a
+ * file. null: the API sent neither, so this page cannot tell (never taken for "no file": moderation.tsx).
+ */
+export function filesOf(d: Interaction) {
+  const has = (flag: unknown, old: unknown) =>
+    typeof flag === "boolean" ? flag : old === undefined ? null : !!old;
+  const files = {
+    voice: has(d.has_voice, d.voice_message_url),
+    tts: has(d.has_tts, d.tts_audio_url),
+    hypersound: has(d.has_hypersound, d.hypersound_url),
+    picture: has(d.has_media, d.media_url),
+  };
+  return Object.values(files).includes(null) ? null : files;
+}
+
 /** What the donor sent, in the creator's words (one attachment per interaction, as checkout allows). */
 export function kindOf(d: Interaction): string {
-  if (d.voice_message_url) return "Voice message";
-  if (d.media_url) return d.media_type === "gif" ? "GIF" : "Picture";
-  if (d.hypersound_url) return "HyperSound";
+  const files = filesOf(d);
+  if (!files) return "Kind unknown";
+  if (files.voice) return "Voice message";
+  if (files.picture) return d.media_type === "gif" ? "GIF" : "Picture";
+  if (files.hypersound) return "HyperSound";
   if (d.ai_kind) return d.ai_kind === "sfx" ? "AI sound effect" : "AI music";
   return "Message";
 }

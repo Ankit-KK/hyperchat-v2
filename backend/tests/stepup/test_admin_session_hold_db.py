@@ -17,7 +17,7 @@ from tests.integration import acting_admin, db, fixture_db, make_streamer, requi
 from tests.stepup.test_actor_guard_db import REFUSED
 from tests.stepup.test_audit_record_rights_db import REOPEN, RUNTIME, event, refused
 from tests.stepup.test_sec_a_f_db import rejected_application
-from tests.stepup.test_stepup_db import CONSUME, verifier  # noqa: F401
+from tests.stepup.test_stepup_db import CONSUME, guards_off, verifier  # noqa: F401
 from tests.stepup.test_stepup_enforcement_db import approved, grant_row, key_hash, mode, signup  # noqa: F401
 
 pytestmark = requires_db
@@ -290,6 +290,26 @@ def test_with_a_passkey_another_live_session_is_no_substitute(mode):  # noqa: F8
     assert grant_row(g["grant_id"]) == (False, None)
 
 
+@pytest.mark.parametrize("whose", ["the same administrator's", "another administrator's"])
+def test_only_an_approval_spent_in_this_transaction_counts(verifier, whose):  # noqa: F811
+    """An approval spent at another time says nothing about this write: not its administrator, not its session."""
+    app = signup("hold-old")
+    g, spend = approved(verifier, "hold-old-a", "application.reopen", f"application:{app}", {})
+    who, session = spend[1:3]
+    with fixture_db() as conn:  # the approval's session is over; the administrator is signed in with another one
+        conn.execute("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, absolute_expires_at)"
+                     " VALUES (%s, %s, %s, now() + interval '2 hours', now() + interval '2 hours')",
+                     (who, key_hash(), key_hash()))
+        conn.execute("UPDATE public.sessions SET revoked_at = now() WHERE id = %s", (session,))
+    writer = who if whose.startswith("the same") else acting_admin().user.id
+    with undone("hyperchat_app") as conn:
+        number = conn.execute("SELECT pg_current_xact_id()::text").fetchone()[0]
+        with guards_off("stepup_grants") as owner:
+            assert owner.execute("UPDATE public.stepup_grants SET consumed_at = now() - interval '1 second', "
+                                 "consumed_txid = %s::xid8 WHERE id = %s", (number, g["grant_id"])).rowcount == 1
+        conn.execute(*event(app, "note", writer))
+
+
 # ── nobody goes around it ───────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("role", RUNTIME)
@@ -305,7 +325,8 @@ def test_the_verifiers_fingerprint_is_the_installed_text_and_a_weaker_one_differ
     with fixture_db() as conn, conn.transaction(force_rollback=True):
         text = conn.execute(body).fetchone()[0]
         assert hashlib.md5(text.encode()).hexdigest() == pin
-        for old, new in ((" FOR SHARE", ""), ("clock_timestamp()", "now()"), ("spent.user_id <> p_actor", "false")):
+        for old, new in ((" FOR SHARE", ""), ("clock_timestamp()", "now()"), ("spent.user_id <> p_actor", "false"),
+                         ("AND spent.consumed_at = now()", "")):
             assert old in text
             conn.execute("CREATE OR REPLACE FUNCTION public.admin_session_hold(p_actor uuid) RETURNS boolean LANGUAGE "
                          f"plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $${text.replace(old, new)}$$")

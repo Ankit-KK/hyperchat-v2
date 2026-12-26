@@ -81,8 +81,11 @@ ACTIONS = {
     "payout.batch.approve": "action",
     "payout.batch.reject": "action",
     "payout.manifest.export": "action",
-    # migration 0094: an admin imports a gateway settlement report as shadow evidence (no money moves)
+    # migrations 0094 and 0124: the recorded owner imports a gateway settlement report, or records or withdraws a bank
+    # receipt, as shadow evidence (no money moves). A transfer's record is refused by the database until gate P-14
     "ledger.settlement.import": "action",
+    "ledger.settlement.receipt": "action",
+    "ledger.settlement.transfer": "action",
     "payout.batch.export": "action",  # 0097: the neutral CSV export of a manifested batch
     # migration 0099 (A5): an admin asks for a read-only settlement sync now (the sync unit runs it; no money moves)
     "ledger.settlement.sync": "action",
