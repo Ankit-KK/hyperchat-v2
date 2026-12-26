@@ -3,12 +3,15 @@ when main is merged in at 0147's turn; what stays is test_ledger_import_0147_db.
 
 The figures and plans are the properties of these tests in junit.xml. "After" is 0147 under hyperchat_app's own 15 seconds,
 "before" is the same database taken back to revision 0124, without a limit. Each import is rolled back and the tables are
-vacuumed, so every run starts from the same rows; its seconds do not include the COMMIT. The last test has no "before" and no
-limit: it only records. Every row is invented (TEST-ONLY)."""
+vacuumed, so every run starts from the same rows; its seconds do not include the COMMIT. The target is 7.5 seconds: whether it
+was met is recorded, not asserted; the 15 seconds are asserted. The last test has no "before" and no limit: it only records.
+Every row is invented (TEST-ONLY)."""
 
 import json
+import re
 import secrets
 import time
+from collections import Counter
 
 import psycopg
 import pytest
@@ -16,14 +19,15 @@ from psycopg.types.json import Jsonb
 
 from tests.integration import db, fixture_db, requires_db
 from tests.payments.test_accounting_db import _creator
-from tests.payments.test_ledger_import_0147_db import WHEN, _admin, _more, fill, lines, scans
+from tests.payments.test_ledger_import_0147_db import WHEN, _admin, _mixed, _more, fill, lines, scans
 from tests.payments.test_ledger_settlement_db import ACTION, _line, _synced
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
 from tests.payments.test_payout_batches_db import record_approver
-from tests.payments.test_settlement_history_0124_db import _administrator, old_db  # noqa: F401 (old_db: the fixture)
+from tests.payments.test_settlement_history_0124_db import _administrator, _rows_of, old_db  # noqa: F401 (old_db: the fixture)
 from tests.stepup.test_stepup_db import grant, make_verifier
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env"), pytest.mark.timeout(1500)]  # the "before" figures take minutes
+TARGET_SECONDS = 7.5
 FORMATS = {"razorpay": "razorpay-recon-1", "stripe": "stripe-itemised-1"}
 IMPORT = "SELECT public.ledger_settlement_import(%s, 'TEST-ONLY.csv', %s, 1000, %s, 'minor', %s)"
 WRITTEN = ("settlements", "states", "lines", "line_states", "matches", "reconciliations")
@@ -66,11 +70,27 @@ def _history(record, payments: int = 12_000, files: int = 20, per: int = 10_000)
     assert found == (files * per, files * per)
 
 
-def _stripe(refunds: int) -> tuple[list[dict], dict]:
-    """A file of 100 payouts with 100 lines each, `refunds` of them a partial refund of a payment of the same payout, and the
-    classes it must get. The payouts take turns: rupee payments; dollar payments paid out in rupees at the recorded rate; at
-    another rate; and paid out in dollars. The first 80 payouts are already stored as Stripe's API reported them, paid, which
-    is the evidence a foreign payment needs; the last 20 are known from the file alone."""
+def _payout(n: int, refunds: int, repeats: int, size: int = 100) -> list[dict]:
+    """The lines of payout n. The payouts take turns: rupee payments; dollar payments paid out in rupees at the recorded rate;
+    at another rate; and paid out in dollars. The first `refunds` payments are partly refunded, and the last `repeats` are paid
+    out a second time with the same amount, which is the contradiction that the evidence rule alerts."""
+    currency, gross = (("INR", 10000), ("INR", 890740), ("INR", 889900), ("USD", 10000))[n % 4]
+    payments = size - refunds - repeats
+    each = [("payment", k) for k in range(payments)] + [("refund", k) for k in range(refunds)] + [
+        ("payment", payments - 1 - k) for k in range(repeats)]
+    return [_line(f"txn_VOL{n}x{number}", f"pi_VOL{n * 100 + k + 1}", gross if kind == "payment" else -gross // 2, kind=kind,
+                  settlement=f"po_VOL{n}", currency=currency, fee=300 if kind == "payment" else 0, utr=None, settled=None,
+                  status="available", when=WHEN) for number, (kind, k) in enumerate(each)]
+
+
+def _paid_out(payouts: list[list[dict]]) -> None:
+    """Stored as Stripe's API reported them, paid and complete: only that makes a settlement confirmed (0122)."""
+    for rows in payouts:
+        assert _synced(rows, provider="stripe", status="paid")["result"] == "applied"
+
+
+def _book_stripe(payments: int) -> None:
+    """The ledger rows of the payments pi_VOL1 to pi_VOL<payments>, 100 to a payout of _payout."""
     sid, rate = _creator(), _rate("89.074")
     rupee, dollar = _stripe_paid(sid, "100", "INR"), _stripe_paid(sid, "100", "USD", rate_id=rate, rate="89.074")
     assert _spost(rupee) == _spost(dollar) == "recognized"
@@ -79,23 +99,31 @@ def _stripe(refunds: int) -> tuple[list[dict], dict]:
     with fixture_db() as conn:
         conn.execute(f"INSERT INTO public.ledger_entries (donation_id, streamer_id, provider_payment_id, {columns}) "
                      f"SELECT md5('stripe' || n)::uuid, md5('creator' || mod(n, 200))::uuid, 'pi_VOL' || n, {columns} "
-                     "FROM generate_series(1, 10000) n JOIN public.ledger_entries e ON e.donation_id = "
+                     f"FROM generate_series(1, {payments}) n JOIN public.ledger_entries e ON e.donation_id = "
                      "CASE WHEN mod((n - 1) / 100, 4) = 0 THEN %s::uuid ELSE %s::uuid END", (rupee, dollar))
     _vacuum()
-    rows, payments = [], 100 - refunds
-    for payout in range(100):
-        currency, gross = (("INR", 10000), ("INR", 890740), ("INR", 889900), ("USD", 10000))[payout % 4]
-        ref = f"po_VOL{payout}"
-        own = [_line(f"txn_VOL{payout * 100 + k}", f"pi_VOL{payout * 100 + k % payments + 1}",
-                     gross if k < payments else -gross // 2, kind="payment" if k < payments else "refund", settlement=ref,
-                     currency=currency, fee=300 if k < payments else 0, utr=None, settled=None, status="available",
-                     when=WHEN) for k in range(100)]
-        if payout < 80:
-            assert _synced(own, provider="stripe", status="paid")["result"] == "applied"
-        rows += own
-    _vacuum()
-    return rows, {"exact": 40 * payments, "fx_difference": 20 * payments, "needs_fx_evidence": 20 * payments,
-                  "pending": 20 * payments, "not_compared": 100 * refunds}
+
+
+def _confirmed(conn) -> int:
+    return conn.execute("SELECT count(*) FROM public.ledger_settlements s WHERE s.provider = 'stripe' "
+                        "AND public.ledger_settlement_confirmed(s.id)").fetchone()[0]
+
+
+def _stripe(refunds: int, repeats: int) -> tuple[list[dict], dict]:
+    """A file of 100 payouts with 100 lines each, every one CONFIRMED, and the classes it must get. A confirmed settlement
+    never gets a new line from a file: then it would not be confirmed (0122). So for all the work to fall on this import, the
+    payouts were stored while the ledger did not have their payments yet; the import then classes all 10,000 lines anew, asks
+    for the evidence of each payment with a second line, and writes the alerts."""
+    payouts = [_payout(n, refunds, repeats) for n in range(100)]
+    _paid_out(payouts)
+    _book_stripe(10_000)
+    with fixture_db() as conn:
+        assert _confirmed(conn) == 100
+        assert conn.execute("SELECT class, count(*) FROM public.ledger_settlement_matches m JOIN public.ledger_settlement_lines l "
+                            "ON l.id = m.line_id WHERE l.line_ref LIKE 'txn_VOL%' GROUP BY 1").fetchall() == [("unmatched", 10_000)]
+    paid = 100 - refunds  # payment lines of a payout
+    return [row for rows in payouts for row in rows], {
+        "exact": 50 * paid, "fx_difference": 25 * paid, "needs_fx_evidence": 25 * paid, "not_compared": 100 * refunds}
 
 
 # ── the measurements ────────────────────────────────────────────────────────────
@@ -128,10 +156,13 @@ def _timed(record, name: str, who: tuple, provider: str, rows: list[dict], *, li
             args = _begin(conn, who, provider, rows, sha, g)
             before, started = scans(conn), time.monotonic()
             result = conn.execute(IMPORT, args).fetchone()[0]
-            record(f"{name}_seconds", round(time.monotonic() - started, 2))
+            took = round(time.monotonic() - started, 2)
+            record(f"{name}_seconds", took)
+            record(f"{name}_meets_7_5_seconds", took <= TARGET_SECONDS)
             record(f"{name}_scans", json.dumps(_more(before, scans(conn))))
     except psycopg.errors.QueryCanceled:
         record(f"{name}_stopped_after_seconds", round(time.monotonic() - started, 2))
+        record(f"{name}_meets_7_5_seconds", False)
         _vacuum()
         return _timed(record, f"{name}_unlimited", who, provider, rows, limit=False)[0], False
     _vacuum()
@@ -154,7 +185,6 @@ def _plans(record, name: str, who: tuple, provider: str, rows: list[dict]) -> tu
     with _admin() as conn, conn.transaction(force_rollback=True):
         last = {t: conn.execute(f"SELECT COALESCE(max(id), 0) FROM public.ledger_settlement_{t}").fetchone()[0]
                 for t in WRITTEN}
-        alerts = conn.execute("SELECT count(*) FROM public.system_alerts").fetchone()[0]
         conn.execute("LOAD 'auto_explain'")
         for setting in ("log_min_duration = 100", "log_nested_statements = on", "log_analyze = on", "log_buffers = on",
                         "log_timing = off", "log_level = notice", "log_parameter_max_length = 0"):
@@ -166,10 +196,16 @@ def _plans(record, name: str, who: tuple, provider: str, rows: list[dict]) -> tu
         assert conn.execute(IMPORT, args).fetchone()[0]["result"] == "imported"
         conn.remove_notice_handler(noted)
         conn.execute("RESET ROLE")
-        stored = {t: conn.execute(f"SELECT count(*), md5(string_agg(q.r, '' ORDER BY q.r)) FROM (SELECT (to_jsonb(x) - "
-                                  f"%s::text[])::text AS r FROM public.ledger_settlement_{t} x WHERE x.id > %s) q",
-                                  (OWN, last[t])).fetchone() for t in WRITTEN}
-        stored["alerts"] = conn.execute("SELECT count(*) FROM public.system_alerts").fetchone()[0] - alerts
+        own = "((to_jsonb(x) #- '{context,match_id}') - %s::text[])::text"
+        stored = {t: conn.execute(f"SELECT count(*), md5(string_agg(q.r, '' ORDER BY q.r)) FROM (SELECT {own} AS r "
+                                  f"FROM public.ledger_settlement_{t} x WHERE x.id > %s) q", (OWN, last[t])).fetchone()
+                  for t in WRITTEN}
+        # an alert of this transaction has its start as its time
+        stored["alerts"] = conn.execute(f"SELECT count(*), md5(string_agg(q.r, '' ORDER BY q.r)) FROM (SELECT {own} AS r "
+                                        "FROM public.system_alerts x WHERE x.created_at = now()) q", (OWN,)).fetchone()
+        stored["alert_messages"] = dict(conn.execute("SELECT x.message, count(*) FROM public.system_alerts x "
+                                                     "WHERE x.created_at = now() GROUP BY 1").fetchall())
+        stored["confirmed"] = _confirmed(conn)
         asked = conn.execute("SELECT COALESCE(sum(calls), 0)::int FROM pg_stat_xact_user_functions "
                              "WHERE funcname = 'ledger_fx_evidence_state'").fetchone()[0]
     for number, plan in enumerate(plans):
@@ -180,8 +216,9 @@ def _plans(record, name: str, who: tuple, provider: str, rows: list[dict]) -> tu
     return stored, asked
 
 
-def _before_and_after(record, migrate, who: tuple, provider: str, rows: list[dict]) -> tuple[dict, int]:
-    """After 0147, then at 0124 on the same rows: the same answer and the same stored rows. (the answer, evidence asked)."""
+def _before_and_after(record, migrate, who: tuple, provider: str, rows: list[dict]) -> tuple[dict, dict, int]:
+    """After 0147, then at 0124 on the same rows: the same answer and the same stored rows. (the answer, stored, evidence
+    asked)."""
     with fixture_db() as conn:
         record("ledger_rows", conn.execute("SELECT count(*) FROM public.ledger_entries").fetchone()[0])
     after, in_time = _timed(record, "after", who, provider, rows, limit=True)
@@ -194,36 +231,125 @@ def _before_and_after(record, migrate, who: tuple, provider: str, rows: list[dic
     assert after == before  # the same lines, classes and reconciliations
     assert (after_stored, asked) == (before_stored, before_asked)
     assert in_time, "stopped by the API's own limit: the figures are in junit.xml"
-    return after, asked
+    return after, after_stored, asked
 
+
+# ── every stored row, for a smaller file ────────────────────────────────────────
+
+def _plain(value, names: dict, began: str, key: str = ""):
+    """The value without what differs between two runs: a row's own number, a number that names another settlement row (that
+    row's own content instead), and the time of the import."""
+    if key in names and value is not None:
+        return names[key][value]
+    if isinstance(value, dict):
+        return {k: _plain(v, names, began, k) for k, v in value.items() if k != "id"}
+    if isinstance(value, str) and re.match(r"\d{4}-\d\d-\d\dT", value) and value >= began:
+        return "during the import"
+    return value
+
+
+def _changes(who: tuple, provider: str, rows: list[dict], sha: str, g: dict) -> tuple[dict, dict]:
+    """The import's answer, and what it changed in the whole database: table -> (rows gone, rows new). Rolled back."""
+    with _admin() as conn, conn.transaction(force_rollback=True):
+        began = conn.execute("SELECT to_jsonb(now()) #>> '{}'").fetchone()[0]
+        before = _rows_of(conn)
+        conn.execute("SET LOCAL ROLE hyperchat_app")
+        result = conn.execute(IMPORT, _begin(conn, who, provider, rows, sha, g)).fetchone()[0]
+        conn.execute("RESET ROLE")
+        after = _rows_of(conn)
+    found = {t: {row["id"]: row for row in map(json.loads, after[f"ledger_settlement{t}"])}
+             for t in ("s", "_batches", "_lines", "_matches")}
+    settlement = {i: row["provider_ref"] for i, row in found["s"].items()}
+    batch = {i: row["sha256"] for i, row in found["_batches"].items()}
+    line = {i: f"{settlement[row['settlement_id']]} {row['line_ref']}" for i, row in found["_lines"].items()}
+    names = {"settlement_id": settlement, "batch_id": batch, "first_batch_id": batch, "line_id": line,
+             "match_id": {i: f"{row['class']} {line[row['line_id']]}" for i, row in found["_matches"].items()}}
+    changed = {}
+    for table in after:
+        old, new = Counter(before[table]), Counter(after[table])
+        if old != new:
+            changed[table] = tuple(sorted(json.dumps(_plain(json.loads(row), names, began), sort_keys=True)
+                                          for row in part.elements()) for part in (old - new, new - old))
+    del result["batch_id"]
+    return result, changed
+
+
+def test_a_smaller_mixed_file_stores_the_same_rows_in_every_table(at_0147, record_property):
+    """Not only the answer: every row of every table, before and after 0147. One file per provider, each with every class that
+    it can get, partly stored already."""
+    migrate, who = at_0147
+    fill(2_000)
+    razorpay = _mixed("SMALL", 100)
+    assert _synced(razorpay[:20], receipt=False)["result"] == "applied"
+    # 12 payouts of 20 lines: 4 confirmed and booked late, 4 confirmed and compared already, 4 known from the file alone
+    payouts = [_payout(n, 2, 2, size=20) for n in range(12)]
+    for n in (1, 5):  # the second payment of the same donation has another amount
+        payouts[n][-1] |= {"gross_minor": 890840, "net_minor": 890540}
+    payouts[2][5]["provider_payment_id"] = "pi_NOTOURS"
+    _paid_out(payouts[:4])
+    _book_stripe(1_200)
+    _paid_out(payouts[4:8])
+    files = {"razorpay": razorpay, "stripe": [row for rows in payouts for row in rows]}
+    approved = {provider: _approval(who, provider, rows) for provider, rows in files.items()}  # unused: each run is undone
+    after = {provider: _changes(who, provider, rows, *approved[provider]) for provider, rows in files.items()}
+    down = migrate("0124", down=True)
+    assert down.returncode == 0, down.stderr[-1500:]
+    before = {provider: _changes(who, provider, rows, *approved[provider]) for provider, rows in files.items()}
+    for provider, (result, changed) in after.items():
+        record_property(f"small_{provider}_result", json.dumps(result, sort_keys=True))
+        record_property(f"small_{provider}_rows_gone_and_new", json.dumps({t: [len(x) for x in c] for t, c in changed.items()}))
+    assert after == before
+    result, changed = after["razorpay"]
+    assert (result["lines_new"], result["lines_existing"]) == (40, 20)
+    assert set(result["classes"]) == {"exact", "unexplained", "unmatched", "not_compared"}
+    assert len(changed["ledger_settlement_lines"][1]) == len(changed["ledger_settlement_matches"][1]) == 40
+    result, changed = after["stripe"]
+    assert (result["lines_new"], result["lines_existing"]) == (80, 160)
+    assert result["classes"] == {"exact": 70, "fx_difference": 37, "needs_fx_evidence": 36, "pending": 72, "unmatched": 1,
+                                 "not_compared": 24}
+    assert len(changed["ledger_settlement_lines"][1]) == 80
+    assert len(changed["ledger_settlement_matches"][1]) == 159  # 80 new lines and 80 booked late, one of them not ours
+    # one alert for each contradiction that the import found; those of the payouts compared before were written then
+    assert Counter(json.loads(row)["message"] for row in changed["system_alerts"][1]) == {
+        "refused_duplicate_evidence": 5, "refused_evidence_conflict": 1}
+
+
+# ── 10,000 lines ────────────────────────────────────────────────────────────────
 
 def test_10000_lines_on_top_of_200000_stored_matches(at_0147, record_property):
     migrate, who = at_0147
     fill(12_000)
     _history(record_property)
-    result, _ = _before_and_after(record_property, migrate, who, "razorpay", lines(1, 10_000))
+    result, stored, _ = _before_and_after(record_property, migrate, who, "razorpay", lines(1, 10_000))
     assert result == {"result": "imported", "lines_new": 10_000, "lines_existing": 0, "reconciliations_written": 100,
                       "classes": {"exact": 10_000}}
+    assert stored["matches"][0] == 10_000
 
 
-def test_10000_stripe_lines_with_foreign_payments_and_their_evidence(at_0147, record_property):
+def test_10000_confirmed_stripe_lines_with_their_evidence_and_alerts(at_0147, record_property):
     migrate, who = at_0147
     fill(2_000)
-    rows, classes = _stripe(refunds=5)
-    result, asked = _before_and_after(record_property, migrate, who, "stripe", rows)
-    assert result == {"result": "imported", "lines_new": 2_000, "lines_existing": 8_000, "reconciliations_written": 20,
+    rows, classes = _stripe(refunds=4, repeats=1)
+    result, stored, asked = _before_and_after(record_property, migrate, who, "stripe", rows)
+    assert result == {"result": "imported", "lines_new": 0, "lines_existing": 10_000, "reconciliations_written": 0,
                       "classes": classes}
-    assert asked == 500  # every payment that has a second line: the evidence rule did run
+    # the steps did run: every line classed anew, the evidence of the five payments of each payout that have a second line,
+    # and an alert for each one paid out twice in rupees (in dollars nothing is compared)
+    assert (stored["matches"][0], stored["confirmed"], asked) == (10_000, 100, 500)
+    assert stored["alert_messages"] == {"refused_duplicate_evidence": 75}
 
 
-@pytest.mark.parametrize(("history", "refunds"), [(False, 50), (True, 5)], ids=["every_payment_refunded", "long_history"])
-def test_only_recorded_10000_stripe_lines_in_harder_cases(at_0147, record_property, history, refunds):
+@pytest.mark.parametrize(("history", "refunds", "repeats"), [(False, 48, 2), (True, 4, 1)],
+                         ids=["every_payment_has_a_second_line", "long_history"])
+def test_only_recorded_10000_confirmed_stripe_lines_in_harder_cases(at_0147, record_property, history, refunds, repeats):
     """No limit and nothing asserted about the time: one case beyond a normal file, and both cases above together."""
     _, who = at_0147
     fill(12_000)
     if history:
         _history(record_property)
-    rows, classes = _stripe(refunds)
+    rows, classes = _stripe(refunds, repeats)
     result, _ = _timed(record_property, "after", who, "stripe", rows, limit=False)
-    _, asked = _plans(record_property, "after", who, "stripe", rows)
-    assert (result["lines_new"], result["classes"], asked) == (2_000, classes, 100 * refunds)
+    stored, asked = _plans(record_property, "after", who, "stripe", rows)
+    assert (result["lines_existing"], result["classes"], stored["confirmed"], asked) == (
+        10_000, classes, 100, 100 * (refunds + repeats))
+    assert stored["alert_messages"] == {"refused_duplicate_evidence": 75 * repeats}
