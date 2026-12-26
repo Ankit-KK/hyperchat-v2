@@ -16,7 +16,8 @@ router = APIRouter(prefix="/api/v1/agency", tags=["agency"])
 
 
 @router.get("/creators")
-async def list_creators(request: Request, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+async def list_creators(request: Request, limit: int = Query(50, ge=1, le=200),
+                        offset: int = Query(0, ge=0, le=100_000),
                         principal: AgencyPrincipal = Depends(require_agency)) -> JSONResponse:
     """This agency's creators, newest partnership first: display name, onboarding state and partnership state with the
     dates. Never a donation or any money figure, a KYC detail, a reason or another agency's creator; a partnership
