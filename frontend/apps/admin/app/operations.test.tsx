@@ -116,9 +116,9 @@ beforeEach(() => {
             net_inr: 150,
             message: "hello",
             message_visible: true,
-            voice_message_url: null,
-            hypersound_url: null,
-            media_url: "https://media.example/donation-media/private.png",
+            has_voice: false,
+            has_hypersound: false,
+            has_media: true,
             ai_kind: null,
             moderation_status: "approved",
             reversal_flag: null,
@@ -363,9 +363,9 @@ describe("operations review fixes", () => {
             net_inr: 50,
             message: "I &lt;3 this &#x27;show&#x27; &amp;lt;b&amp;gt;",
             message_visible: true,
-            voice_message_url: null,
-            hypersound_url: null,
-            media_url: null,
+            has_voice: false,
+            has_hypersound: false,
+            has_media: false,
             ai_kind: null,
             moderation_status: "approved",
             reversal_flag: null,
@@ -380,6 +380,38 @@ describe("operations review fixes", () => {
     expect(screen.getByText(/50 INR \(₹50 after refunds\)/)).toBeTruthy(); // not "net": it is not the creator's credit
     expect(screen.getByText(/"I <3 this 'show' &lt;b&gt;"/)).toBeTruthy(); // &amp; last: never turned into markup
     expect(document.querySelector("b")).toBeNull();
+  });
+
+  it("names the attachment from an API before has_* too, and says when it cannot tell", async () => {
+    const row = (donation_id: string, donor_name: string, over: object) => ({
+      donation_id,
+      streamer_slug: "tsukii",
+      donor_name,
+      amount: 50,
+      currency: "INR",
+      amount_inr: 50,
+      net_inr: 50,
+      message: null,
+      message_visible: true,
+      ai_kind: null,
+      moderation_status: "approved",
+      reversal_flag: null,
+      created_at: "2026-12-01T10:00:00Z",
+      ...over,
+    });
+    answers.donations = () =>
+      ok({
+        donations: [
+          row("d1", "Old", { voice_message_url: "https://b/v.webm", hypersound_url: null, media_url: null }),
+          row("d2", "Neither", {}),
+        ],
+        next_cursor: null,
+        has_more: false,
+      });
+    render(<Operations ctx={ctx} />);
+    await screen.findByText("Old");
+    expect(screen.getAllByText(/· voice message/)).toHaveLength(1);
+    expect(screen.getAllByText(/attachments unknown: reload the page/)).toHaveLength(1);
   });
 
   it("shows the refunds Razorpay reports that HyperChat has not recorded", async () => {

@@ -12,7 +12,8 @@ The bot token: under systemd LoadCredential= (CREDENTIALS_DIRECTORY set; the DEV
 deploy/systemd/hyperchat-alert-delivery.service.d/payment-alert-bot.conf) ONLY from the credential discord-bot-token,
 and HYPERCHAT_DISCORD_BOT_TOKEN must then be absent, so a leftover copy of the API bot's token can never post alerts.
 Otherwise HYPERCHAT_DISCORD_BOT_TOKEN, as before. With HYPERCHAT_ALERT_DISCORD_BOT_ID set, startup asks Discord
-(GET /users/@me) whose token it is and refuses any other bot. Every refusal exits 2 with a reason code, never the value.
+(GET /users/@me) whose token it is and refuses any other bot; while Discord cannot be reached the process stays up,
+sends nothing and asks again. Every refusal exits 2 with a reason code, never the value.
 """
 
 import asyncio
@@ -35,8 +36,8 @@ ROLE = "hyperchat_alertdelivery"
 CREDENTIAL = "discord-bot-token"  # the name in LoadCredential=discord-bot-token:<file>
 ENV_TOKEN = "HYPERCHAT_DISCORD_BOT_TOKEN"
 TOKEN_SHAPE = re.compile(r"[A-Za-z0-9._-]{20,200}")  # one word in Discord's token alphabet; never echoed
-BOT_CHECK_TRIES = 3
-BOT_CHECK_MAX_WAIT = 8.0  # per 429 wait: all of them stay under the unit's TimeoutStopSec=30
+BOT_CHECK_FIRST_WAIT, BOT_CHECK_MAX_WAIT = 1.0, 300.0  # seconds between two checks: doubled up to the second value
+BOT_CHECK_MAX_ASKED = 3600.0  # the longest wait a 429 may ask for (as 0107's channel wait)
 
 
 class Refused(Exception):
@@ -86,21 +87,35 @@ def bot_token(settings: Settings, environ=os.environ) -> str:
     return value
 
 
-async def check_bot(discord: DiscordClient, expected_id: str, sleep=asyncio.sleep) -> None:
-    """Refuse (wrong_bot) unless the token belongs to bot expected_id: one GET /users/@me, retried only on 429 and
-    other transient errors, a bounded number of times; anything else, or running out of tries, refuses too."""
-    for attempt in range(1, BOT_CHECK_TRIES + 1):
+async def _wait(stop: asyncio.Event, seconds: float) -> None:
+    try:
+        await asyncio.wait_for(stop.wait(), timeout=seconds)
+    except TimeoutError:
+        pass
+
+
+async def check_bot(discord: DiscordClient, expected_id: str, stop: asyncio.Event, wait=_wait) -> bool:
+    """Refuse (wrong_bot) unless the token belongs to bot expected_id: GET /users/@me, repeated with a growing pause
+    while Discord cannot be reached (429, 5xx, timeout, network); any other error refuses too. False: stopped before Discord
+    answered."""
+    pause = BOT_CHECK_FIRST_WAIT
+    while not stop.is_set():
         try:
             me = await discord.call("GET", "/users/@me")
-            break
         except Retryable as exc:
-            if attempt == BOT_CHECK_TRIES:
-                raise Refused("bot_check_unavailable") from None
-            await sleep(min(BOT_CHECK_MAX_WAIT, max(1.0, exc.retry_after or 1.0)))
+            # pause first: max() then ignores a NaN
+            seconds = max(pause, min(exc.retry_after or 0.0, BOT_CHECK_MAX_ASKED))
+            log.warning("alert delivery waits: Discord did not confirm the bot", extra={"reason": exc.reason,
+                                                                                       "wait_s": seconds})
+            await wait(stop, seconds)
+            pause = min(pause * 2, BOT_CHECK_MAX_WAIT)
         except Permanent:
             raise Refused("bot_check_rejected") from None
-    if not isinstance(me, dict) or str(me.get("id", "")) != expected_id:
-        raise Refused("wrong_bot")
+        else:
+            if not isinstance(me, dict) or str(me.get("id", "")) != expected_id:
+                raise Refused("wrong_bot")
+            return True
+    return False
 
 
 def build_delivery(settings: Settings, connection_factory, environ=os.environ) -> AlertNotifier | None:
@@ -136,9 +151,8 @@ async def run(settings: Settings, stop: asyncio.Event | None = None) -> int:
         if delivery is None:
             log.error("alert delivery not configured", extra={"reason": "no_channel_or_token"})
             return 1
-        if settings.alert_discord_bot_id:
-            await check_bot(delivery.discord, settings.alert_discord_bot_id)
-        await delivery.run(stop)
+        if not settings.alert_discord_bot_id or await check_bot(delivery.discord, settings.alert_discord_bot_id, stop):
+            await delivery.run(stop)
     except Refused as exc:
         log.error("alert delivery refused to start", extra={"reason": exc.reason})
         return 2
