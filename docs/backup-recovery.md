@@ -827,7 +827,7 @@ started again by the next request.
   one (`AssertPathExistsGlob`). Install them in **one** step, with `<cluster>` = `15-restoretest` (shared VPS) or
   `17-hyperchat_dev` (DEV's own host): `install -o root -g root -m 644 deploy/backup/hyperchat-dev-pgbackup.{service,timer} /etc/systemd/system/ && install -d -o root -g root -m 755 /etc/systemd/system/hyperchat-dev-pgbackup.service.d && install -o root -g root -m 644 deploy/backup/hyperchat-dev-pgbackup.service.d/cluster-<cluster>.conf /etc/systemd/system/hyperchat-dev-pgbackup.service.d/`.
   Never both drop-ins on one host. Then `systemctl daemon-reload`; `systemctl show -p Requires hyperchat-dev-pgbackup.service`
-  must name the host's cluster. The S0-6 backup monitor (installed on DEV's host, not in this repository) pins the unit's hash: re-pin it in the same window.
+  must name the host's cluster. The S0-6 backup monitor pins the unit's hash: re-pin it in the same window ("The DEV backup monitor" below).
 - **Sandbox (audit S7):** both backup units carry `NoNewPrivileges`, `ProtectSystem=strict` with `ReadWritePaths` for the environment's own backup directory only, `PrivateTmp` and `ProtectHome`.
   - **The backup script runs the PostgreSQL tools through `runuser -u postgres --`, never `sudo`.**
     - The host's sudo is sudo-rs, which refuses to run at all under `NoNewPrivileges`. The transient-unit probe of 2026-11-28 showed it on both clusters, with the message "the no new privileges flag is set, which prevents sudo from running as root".
@@ -835,6 +835,14 @@ started again by the next request.
     - The installed copies (`/usr/local/sbin/hyperchat-pgbackup` and DEV's `-dev` copy) must be this version before their units get the sandbox.
   - Then one manual run per unit must end `backup ok`.
   - **DEV:** the S0-6 backup monitor pins the DEV unit's hash, so the unit and a re-pinned monitor go in together, between two monitor runs.
+- **The DEV backup monitor:** `deploy/backup/hyperchat-dev-backup-monitor*`: the same program and settings as on DEV; some comments are shorter.
+  - Only comments differ, so the program's SHA-256 is another one until the next installation:
+    - on DEV: `2e212d685b96f0c83fb65661393d06eff559600be8d7776455a1fcfbd3c04881`
+    - here: `15d37742e5e3afdebef07d5189f9fc9c5205a6a71e7f95b777ba475bdf4f5ff2`
+  - The program is installed in `/usr/local/sbin`, the units in `/etc/systemd/system`. It runs as its own user, `hyperchat-devmon`.
+  - The three `.service.example` files become `.service` files on the host. **First replace the example address `203.0.113.10/32` with the host's own public address**: the units may not reach their own host, and with the example address that rule protects nothing.
+  - The program holds the hashes of the backup script, unit, timer and drop-ins. `backend/tests/backup/test_backup_units.py` fails when one of these files changes without its new hash.
+- **DEV's own drop-ins:** `hyperchat-dev-pgbackup.service.d/retention.conf` (local sets kept 3,650 days, not 14), `hyperchat-dev-offsite.service.d/alert.conf`, `hyperchat-dev-offsite.timer.d/schedule.conf` (05:30 UTC). They are not for production.
 - **Production:** keeps its existing timer. A manual run (`systemctl start hyperchat-pgbackup.service`) must end `backup ok`. Existing old-layout dumps stay until 3 new sets exist.
 - **DEV:** `systemctl enable --now hyperchat-dev-pgbackup.timer`.
 - **Then:** `restore_check --scratch` on the first set of each environment, and record the JSON result.

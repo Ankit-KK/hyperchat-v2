@@ -41,7 +41,8 @@ host gets its own install record.
 Two host facts the repository does not show:
 - `setup_cluster.sh` grants CONNECT on the new database to every application role, including `hyperchat_invoice_scan`.
   On DEV that grant is deliberately revoked until the invoice scanner is approved; activating the scanner grants it again.
-- The DEV backup monitor (S0-6) is installed on DEV's host but is not in this repository.
+- Some DEV drop-ins and the backup monitor (S0-6) keep DEV's own values in `deploy/backup/`:
+  see "The DEV backup monitor" in `docs/backup-recovery.md`.
 
 The PAY-15 6b gate kit (`deploy/pay15-6b/`) is bound to the VPS's DEV cluster and is
 not used on the new host.
