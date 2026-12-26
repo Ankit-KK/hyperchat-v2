@@ -227,7 +227,8 @@ def test_an_eligible_razorpay_donation_is_instructed_once_then_nothing_is_payabl
     assert set(row["rules"]) == {"razorpay", "stripe"}  # the rules in force are kept as evidence
     assert _build(sid) == ("earlier_payout_open", None)  # one payout at a time
     _exported(sid, iid)
-    assert _build(sid, row["as_of"])[0] == "not_after_latest"  # periods only move forward
+    for earlier in (timedelta(seconds=1), timedelta(0)):  # periods only move forward
+        assert _build(sid, row["as_of"] - earlier)[0] == "not_after_latest"
     outcome, iid2 = _build(sid)
     assert outcome == "nothing_payable" and _row(iid2)["instructed_before_inr_paise"] == 8900
 
