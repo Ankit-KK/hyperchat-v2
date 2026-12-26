@@ -22,7 +22,7 @@ r2). Provider-reported facts and the bank receipt are **separate records, never 
 | `ledger_settlement_receipts` | **bank receipt** | provider, stage, the settlement it claims to cover, bank reference, amount, value date, last four of the account, how it arrived (the owner's passkey; `owner_entry` before 0124), who and which grant. A correction supersedes a row; amount 0 withdraws one. |
 | `ledger_settlement_documents` | document of a receipt or a transfer | kind, SHA-256 and file name, never the content (0124) |
 | `ledger_settlement_transfers` and its parts | international transfer | closed, see below (0124) |
-| `ledger_settlement_reconciliations` | settlement and stage, or receipt | provider-reported net against the receipts of a stage (newest governs) |
+| `ledger_settlement_reconciliations` | settlement and stage, or receipt | the sum of the stored lines against the receipts of a stage (newest governs) |
 | `ledger_settlement_policy` | the one owner-set row | `receipt_grace_days` (default 3) |
 
 All are owner-owned; all but the policy row are append-only for every role, the owner too (0067's
@@ -154,8 +154,8 @@ Stages: Razorpay `bank_credit`; Stripe `partner_received` (settlement landing at
 no US-partner-to-HyperChat route is approved, and none is assumed. The later PR that adds the approved arrangements relaxes
 the guard and the CHECK. Statement import comes later.
 
-Each stage is reconciled on its own: the **provider-reported net** (today `basis = line_sum`, the sum of the stored lines:
-only as complete as what was imported; the API PRs add `reported_total`) against that stage's receipts: `matched`, `short`,
+Each stage is reconciled on its own: the **sum of the stored lines** (`basis = line_sum`: only as complete as what was
+imported; the API PRs add `reported_total`) against that stage's receipts: `matched`, `short`,
 `over`, `no_receipt`, `late` (no receipt after the grace), `unexpected_receipt` (a receipt naming a settlement that does not
 exist yet; `accounted` once it does; `withdrawn` if replaced), `unreconcilable` (more than one currency, or a receipt in
 another one). **It is a status for review only.** The `late` alert and any payout effect are not part of this PR (the
@@ -190,6 +190,7 @@ database does.
 - A settlement of more than 10,000 lines may come in several files, in any order, also overlapping: a line is stored once per
   settlement, and the result is the one of a single file. **Until all its files are stored its total is not complete, and
   HyperChat cannot tell that one is missing**: compare the number of lines with the provider's before you use the total.
+  A recorded bank receipt can show it (`over` or `short`), but `matched` is no proof: missing lines can cancel each other out.
 - The work grows with the lines the settlement already has, not only with those of the file.
 - For a rupee settlement that only files have reported, import an older export before a newer one: the last file imported gives
   a line its state.

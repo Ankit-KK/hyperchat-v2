@@ -386,7 +386,7 @@ async def record_transfer(body: TransferIn, request: Request, dry_run: bool = Qu
 @router.get("/reconciliations")
 async def settlement_reconciliations(request: Request, provider: Literal["razorpay", "stripe"] | None = Query(None),
                                      open_only: bool = Query(False), current: CurrentUser = Depends(require_admin)):
-    """Provider-reported net against the receipts. basis `line_sum` is only as complete as what was imported."""
+    """The sum of the stored lines against the receipts (basis `line_sum`): only as complete as what was imported."""
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute("SELECT o_provider AS provider, o_stage AS stage, o_settlement_ref AS settlement_ref, "
                           "o_receipt_id AS receipt_id, o_basis AS basis, o_currency AS currency, "

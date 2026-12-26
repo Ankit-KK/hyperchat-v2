@@ -155,6 +155,47 @@ describe("settlements", () => {
     expect(screen.queryByText(/null|NaN/)).toBeNull();
   });
 
+  it.each([
+    ["matched", "matched: The stored lines add up to the bank receipt."],
+    [
+      "over",
+      "over: The bank receipt is higher than the stored lines. Lines may be missing, or the bank amount differs.",
+    ],
+    [
+      "short",
+      "short: The bank receipt is lower than the stored lines. Lines may be missing, or the bank amount differs.",
+    ],
+    [
+      "no_receipt",
+      "no receipt: No bank receipt is recorded for this settlement yet. Not known whether all lines are stored.",
+    ],
+    [
+      "late",
+      "late: No bank receipt is recorded for this settlement, and it is overdue. Not known whether all lines are stored.",
+    ],
+    ["unreconcilable", "unreconcilable: The amounts are in different currencies, so they are not compared."],
+    ["unexpected_receipt", "unexpected receipt: No stored settlement belongs to this bank receipt."],
+    [
+      "accounted",
+      "accounted: The settlement of this bank receipt is stored. Its own row says whether the amounts agree.",
+    ],
+    ["withdrawn", "withdrawn: This bank receipt was withdrawn or replaced."],
+    ["a_new_status", "a new status"], // one this page does not know keeps its name alone
+  ])("says what the status %s means, and never that every line is stored", async (name, text) => {
+    routes[`GET ${BASE}/reconciliations`] = () => answer({ reconciliations: [row({ class: name })] });
+    await open();
+    const table = within(screen.getByRole("table", { name: "Reconciliation per settlement or receipt" }));
+    expect(table.getByText(text)).toBeTruthy(); // the whole cell
+    expect(table.queryByText(/complete/i)).toBeNull();
+  });
+
+  it("calls the sum of the stored lines what it is", async () => {
+    await open();
+    expect(screen.getByRole("columnheader", { name: "Sum of stored lines" })).toBeTruthy();
+    expect(screen.queryByText(/provider net/i)).toBeNull();
+  });
+
+  const MISSING = /other lines of the same settlement are missing/;
   const choose = () => {
     const file = new File(["a,b\n"], "report.csv", { type: "text/csv" });
     fireEvent.change(screen.getByLabelText("Report file (up to 10 MB and 10,000 lines)"), {
@@ -175,6 +216,25 @@ describe("settlements", () => {
       `${BASE}/import?provider=razorpay&amount_unit=minor&filename=report.csv&dry_run=true`,
     ]);
   });
+
+  it.each([
+    [
+      "imported",
+      "Stored: 3 rows. HyperChat cannot tell whether other lines of the same settlement are missing. Compare with the provider's total.",
+    ],
+    ["already_imported", "This file is already stored; nothing changed."],
+  ])(
+    "after storing a file (%s): says what it cannot tell only when lines were stored",
+    async (result, text) => {
+      routes[`POST ${BASE}/import`] = () => answer({ result, rows: 3, sha256: "a".repeat(64) });
+      await open();
+      choose();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Store the file…" }));
+      });
+      expect(await screen.findByText(text)).toBeTruthy(); // the whole message
+    },
+  );
 
   it("asks for the passkey before storing a file, even in draft, and stores nothing without it", async () => {
     const sha = await sha256Hex("a,b\n");
@@ -203,6 +263,7 @@ describe("settlements", () => {
     });
     expect(posts()).toHaveLength(1); // only the refused first try
     expect(screen.queryByText(/Stored:/)).toBeNull();
+    expect(screen.queryByText(MISSING)).toBeNull();
   });
 
   const noAnswer = (): Answer => {
@@ -242,6 +303,7 @@ describe("settlements", () => {
     });
     expect(await screen.findByText(text)).toBeTruthy(); // the whole message
     expect(screen.queryByText(/may have gone through|details below/)).toBeNull();
+    expect(screen.queryByText(MISSING)).toBeNull();
     expect(posts()).toHaveLength(1); // never sent again by itself
   });
 
@@ -296,6 +358,7 @@ describe("settlements", () => {
     });
     expect(await screen.findByText(HOW)).toBeTruthy(); // the whole message
     expect(screen.queryByText(/may have gone through|details below/)).toBeNull();
+    expect(screen.queryByText(MISSING)).toBeNull();
     expect(get).toHaveBeenCalledTimes(1);
     expect(imports()).toHaveLength(2); // the refused first try and the approved one
   });
