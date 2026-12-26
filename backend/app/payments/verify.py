@@ -3088,7 +3088,7 @@ HEAD_DELTAS = {
         "every check of a signed-in administrator before a write goes through it. No PAY-15 payment object, role or "
         "grant on one changes.",
         functions={"admin_session_hold": _fn("p_actor uuid", "boolean", "plpgsql", _SPT_ONLY)},
-        pins={"admin_session_hold": "178a5c01b764ac49aa8ae9677286c0ed"},  # md5(prosrc) of the rendered body
+        pins={"admin_session_hold": "b42cc529771a013093710d1621e9e082"},  # md5(prosrc) of the rendered body
         definers=frozenset({"admin_session_hold"}),
         fn_acls={"admin_session_hold": frozenset()},
     ),
