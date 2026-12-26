@@ -15,6 +15,10 @@ attempt; an attempt is a donations row. The database allows at most one open and
       until the signed event arrives the answer is 409 attempt_closing (try again shortly).
   any attempt paid                          409 already_paid
 
+The checks of PaymentService.recheck run before an open Razorpay order is handed back, before an open Stripe page is
+closed, and again before a new order. PaymentService.ready (account and launch switch) runs before that page is closed
+and again before the order. A provider that refuses or does not answer when the order is made cannot be known before.
+
 What is relied on, and its status: Stripe documents that an expired Checkout Session can no longer be completed
 (https://docs.stripe.com/api/checkout/sessions/expire) and that a canceled PaymentIntent cannot be confirmed. That an
 expired session's PaymentIntent is canceled, and the restricted-key scopes, are UNCONFIRMED until the sandbox (W3).
@@ -94,7 +98,7 @@ class AttemptStore:
         """Every attempt of the intent, newest first."""
         return await self._rows("""
             SELECT d.order_id, d.payment_provider, d.payment_status, d.provider_order_id, d.payment_account AS account,
-                   d.amount, d.currency::text AS currency, d.attempt_finality IS NOT NULL AS final
+                   d.amount, d.amount_inr, d.currency::text AS currency, d.attempt_finality IS NOT NULL AS final
             FROM public.donations d WHERE d.intent_id = %s ORDER BY d.created_at DESC, d.id DESC
         """, (intent_id,))
 
@@ -233,10 +237,13 @@ async def new_attempt(service, order_id: str, token: str | None, gateway: str, c
         account = service.accounts.for_payments(current["account"])
         if account is None:
             raise ApiError(503, "Payments for this creator are on hold", "payments_on_hold")
+        await service.recheck(src, current["amount_inr"])  # its own stored amount: this order keeps its rate
         return {"order_id": current["order_id"], "razorpay_order_id": current["provider_order_id"],
                 "razorpay_key_id": account.key_id, "amount": float(current["amount"]),
                 "amount_subunits": rules.subunits(current["amount"]), "currency": current["currency"],
                 "reused": True}  # OD-S01-1: the same order; the donor's status token is unchanged
     if current is not None:
+        creator, _ = await service.next_fields(src, gateway, client_ip)  # a refusal must leave the donor's page open
+        await service.ready(creator, gateway)
         await close_stripe_attempt(service, current)
     return await service.next_attempt(src, gateway, client_ip)

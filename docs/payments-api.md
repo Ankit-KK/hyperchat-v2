@@ -141,15 +141,34 @@ intent's advisory lock) and refuses a Stripe attempt for an India-routed or unkn
 | Current attempt | Asked | Answer |
 |---|---|---|
 | any attempt paid | any | 409 `This donation is already paid.` |
-| open Razorpay | razorpay | 200, the **same** order (`"reused": true`; OD-S01-1) |
+| open Razorpay | razorpay | after the checks below: 200, the **same** order (`"reused": true`; OD-S01-1) |
 | open Razorpay | stripe | 409 (blocked until V-RZP: a Razorpay order cannot be proven closed) |
-| open Stripe | any | expire the session (checkout key), read it back (read-only `rk_` key, OD-S2): it must be `expired` / `unpaid` and its PaymentIntent absent or `canceled`; `payment_attempt_mark_final` also requires the **signed** `checkout.session.expired` event of that session. Until it arrives: 409 (`being closed`, try again) |
-| closed (final) | any eligible | 201, a new attempt priced at today's rate; the donor's status token is unchanged (no `status_token` in the answer) |
+| open Stripe | any | after the checks below: expire the session (checkout key), read it back (read-only `rk_` key, OD-S2): it must be `expired` / `unpaid` and its PaymentIntent absent or `canceled`; `payment_attempt_mark_final` also requires the **signed** `checkout.session.expired` event of that session. Until it arrives: 409 (`being closed`, try again) |
+| closed (final) | any eligible | after the checks below: 201, a new attempt priced at today's rate; the donor's status token is unchanged (no `status_token` in the answer) |
 
   What is relied on: an expired Checkout Session cannot be completed and a canceled PaymentIntent cannot be confirmed
   (Stripe's documentation). That an expired session's PaymentIntent is canceled, and the restricted-key scopes, are
-  **UNCONFIRMED until the sandbox (W3)**. A new attempt re-checks the upload age, so a voice or media donation whose
-  upload is too old cannot switch (start a new donation).
+  **UNCONFIRMED until the sandbox (W3)**.
+
+  **Checks of a later attempt**, on the values stored with the donation, which are never exchanged:
+  - the creator still takes donations;
+  - the word filter on the donor name and the message or AI prompt;
+  - the creator's switch for the attachment; a sound still on sale; a file of this creator and of the right kind that
+    still exists (its age does not matter: a file that a donation names is not cleaned up); the voice length for the
+    amount in INR; the AI limits.
+
+  They run before an open Razorpay order is handed back (with that order's stored INR amount), before an open Stripe
+  page is closed, and again before a new order (with today's rate). Before a Stripe page is closed and before a new
+  order, the gateway, the rate, the amount, the creator's minimum, the creator's payment account (missing, refused or on
+  hold) and the launch readiness are checked as well. If a check fails, no order and no donation row is created; a
+  Stripe page that is still open stays open. When only a new donation helps, the text is
+  `This donation can't be continued as it is. If you haven't paid yet, please start a new donation.`; when trying
+  again later can help, it is the checkout's own.
+
+  Whether the payment provider refuses the new order, or does not answer, is known only when the order is made: the
+  earlier page is closed by then, and the donor can ask for another attempt. The checks do not act on a payment window
+  that is already open. An AI sound keeps the length stored at the first attempt. The list of sounds is cached for a
+  short time, as at checkout.
 - **Duplicate capture (OD-A3 a)**: a capture of an attempt whose sibling is already paid is recorded as
   `duplicate_intent_capture`, credits nothing and raises the critical `captured_without_donation` alert, so it is in
   `public.payment_refund_queue` (`queued` → `operator_confirmed` → `refunded` / `refund_partial` only from signed

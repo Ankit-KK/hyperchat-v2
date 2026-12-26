@@ -68,6 +68,8 @@ ON_HOLD = "Payments for this creator are on hold"
 UNAVAILABLE = "Payment provider unavailable. Please try again."
 NOT_FOUND = "Order not found"
 CONTENT_REFUSED = "This message can't be sent. Please change it and try again."  # never says which word or field
+# a later attempt takes no new file, sound or text, so the checkout's own words would ask for something it cannot do
+NOT_CONTINUED = "This donation can't be continued as it is. If you haven't paid yet, please start a new donation."
 INELIGIBLE = "HC001"  # SQLSTATE of the donations insert trigger (migration 0020): creator not eligible
 RATE_RULES = {  # per client IP: (bucket, limit, window seconds)
     "checkout": ("payment:checkout", 10, 60),
@@ -235,16 +237,9 @@ class PaymentService:
         """The provider order and the pending donation: a checkout's first attempt (routing: a new intent) or a later
         attempt of an intent (intent_id and the donor's existing token hash; migration 0076)."""
         amount, currency = fields["amount"], fields["currency"]
-        settings = await self.repo.payment_settings(creator["id"])
         stripe = gateway == "stripe"
-        account = None if stripe else await self._checkout_account(creator, settings)
-        if not settings["order_prefix"]:  # never expected since migration 0049; the payout system could not match it
-            security_event("payment_on_hold", reason="order_prefix_missing", streamer_slug=creator["streamer_slug"])
-            raise ApiError(503, ON_HOLD, "payments_on_hold")
-        if self.launch_gate is not None and not (await self.launch_gate(gateway))[0]:  # 0054 / SEC-06 / W8
-            security_event("payment_on_hold", reason="checkout_not_ready", streamer_slug=creator["streamer_slug"])
-            raise ApiError(503, ON_HOLD, "checkout_not_ready")
-        order_id = rules.new_order_id(settings["order_prefix"], self._now_ms())
+        order_prefix, account = await self.ready(creator, gateway)
+        order_id = rules.new_order_id(order_prefix, self._now_ms())
         row = {"streamer_id": creator["id"], "order_id": order_id, **fields, "routing": routing, "intent_id": intent_id}
         if stripe:
             return await self._stripe_checkout(creator, order_id, amount, currency, row, token_hash)
@@ -266,6 +261,20 @@ class PaymentService:
         return _with_token({"order_id": order_id, "razorpay_order_id": order.id, "razorpay_key_id": account.key_id,
                             "amount": float(amount), "amount_subunits": order.amount, "currency": currency}, token)
 
+    async def ready(self, creator: dict, gateway: str) -> tuple[str, RazorpayAccount | None]:
+        """The creator's order prefix and Razorpay account (None for Stripe), or the refusal: the account, the prefix
+        and the launch switch. new_attempt asks it before it closes an open Stripe page, _start_attempt before every
+        order."""
+        settings = await self.repo.payment_settings(creator["id"])
+        account = None if gateway == "stripe" else await self._checkout_account(creator, settings)
+        if not settings["order_prefix"]:  # never expected since migration 0049; the payout system could not match it
+            security_event("payment_on_hold", reason="order_prefix_missing", streamer_slug=creator["streamer_slug"])
+            raise ApiError(503, ON_HOLD, "payments_on_hold")
+        if self.launch_gate is not None and not (await self.launch_gate(gateway))[0]:  # 0054 / SEC-06 / W8
+            security_event("payment_on_hold", reason="checkout_not_ready", streamer_slug=creator["streamer_slug"])
+            raise ApiError(503, ON_HOLD, "checkout_not_ready")
+        return settings["order_prefix"], account
+
     @staticmethod
     def _attached(attachment: dict) -> dict:
         return {k: attachment.get(k) for k in ("voice_message_url", "hypersound_url", "media_url", "media_type",
@@ -278,9 +287,9 @@ class PaymentService:
         token = None
         if token_hash is None:
             token, token_hash = rules.new_status_token()
-        for kind, column in (("voice", "voice_message_url"), ("media", "media_url")):
-            if row.get(column):  # again, right before the insert: the provider call above may have been slow
-                rules.check_upload_age(row[column], self._now_ms(), kind)
+            for kind, column in (("voice", "voice_message_url"), ("media", "media_url")):
+                if row.get(column):  # again, right before the insert: the provider call above may have been slow
+                    rules.check_upload_age(row[column], self._now_ms(), kind)
         try:
             await self.repo.create_donation({**row, "status_token_hash": token_hash})
         except psycopg.Error as exc:
@@ -351,6 +360,13 @@ class PaymentService:
 
     async def next_attempt(self, src: dict, gateway: str, client_ip: str | None) -> dict:
         """A new attempt of src's intent with src's fields, priced at today's rate, the donor's token unchanged."""
+        creator, fields = await self.next_fields(src, gateway, client_ip)
+        return await self._start_attempt(creator, gateway, fields, intent_id=src["intent_id"],
+                                         token_hash=src["status_token_hash"])
+
+    async def next_fields(self, src: dict, gateway: str, client_ip: str | None) -> tuple[dict, dict]:
+        """The creator and the fields of a new attempt, or the refusal. It writes nothing and calls no payment
+        provider: new_attempt asks it before it closes an open Stripe page, and next_attempt asks it again."""
         creator = await self.public.donation_creator(src["streamer_slug"])
         currency, amount = src["currency"], src["amount"]
         if gateway == "stripe":
@@ -360,14 +376,30 @@ class PaymentService:
         rates = await self._rates(creator, currency)
         rate = rates.to_inr[currency]
         amount, amount_inr = rules.checked_amount(amount, rate)
-        kind = next((k for k, c in (("voice", "voice_message_url"), ("hypersound", "hypersound_url"),
+        rules.check_minimum(creator, self._stored_kind(src), amount, currency, rates.to_inr)
+        await self.recheck(src, amount_inr, creator)
+        return creator, {**{f: src[f] for f in ATTEMPT_FIELDS}, "amount": amount, "amount_inr": amount_inr,
+                         "exchange_rate_inr": rate, "exchange_rate_id": rates.id}
+
+    @staticmethod
+    def _stored_kind(src: dict) -> str:
+        return next((k for k, c in (("voice", "voice_message_url"), ("hypersound", "hypersound_url"),
                                     ("media", "media_url")) if src[c]), f"ai_{src['ai_kind']}" if src["ai_kind"]
                     else "text")
-        rules.check_minimum(creator, kind, amount, currency, rates.to_inr)
-        fields = {f: src[f] for f in ATTEMPT_FIELDS}
-        return await self._start_attempt(creator, gateway, {
-            **fields, "amount": amount, "amount_inr": amount_inr, "exchange_rate_inr": rate,
-            "exchange_rate_id": rates.id}, intent_id=src["intent_id"], token_hash=src["status_token_hash"])
+
+    async def recheck(self, src: dict, amount_inr: Decimal, creator: dict | None = None) -> None:
+        """The checkout's word filter and attachment checks on the stored values of an earlier attempt, before a
+        payment of it is started or handed back. The stored values themselves are never changed."""
+        creator = creator or await self.public.donation_creator(src["streamer_slug"])
+        try:
+            self._refuse_offensive(creator, src["donor_name"], src["message"] or src["ai_prompt"])
+            await self._attachment(creator, self._stored_kind(src),
+                                   CheckoutRequest.model_construct(**{f: src[f] for f in ATTEMPT_FIELDS}), amount_inr,
+                                   src["donor_name"], stored=True)
+        except ApiError as exc:
+            if exc.status not in (400, 403, 422):  # storage unreachable, an AI limit: trying again later works
+                raise
+            raise ApiError(exc.status, NOT_CONTINUED, exc.reason) from None
 
     @staticmethod
     def _refuse_offensive(creator: dict, name: str, text: str | None) -> None:
@@ -392,11 +424,12 @@ class PaymentService:
                 raise ApiError(422, CONTENT_REFUSED, "content_refused")
 
     async def _attachment(self, creator: dict, kind: str, body: CheckoutRequest, amount_inr: Decimal,
-                          donor: str) -> dict:
+                          donor: str, *, stored: bool = False) -> dict:
+        """stored: `body` holds what an earlier attempt's row holds (recheck), never anything the donor sent."""
         if kind == "text":
             return {}
         if kind.startswith("ai_"):
-            return await self._ai_request(creator, kind.removeprefix("ai_"), body.ai_prompt, donor)
+            return await self._ai_request(creator, kind.removeprefix("ai_"), body.ai_prompt, donor, stored)
         if kind == "hypersound":
             if not creator["hypersound_enabled"]:
                 raise ApiError(403, "HyperSounds are not enabled for this creator", "hypersound_disabled")
@@ -418,7 +451,8 @@ class PaymentService:
         url = self.store.public_url(key)  # what is stored is always the server's own value
         if kind == "media" and not creator["media_upload_enabled"]:
             raise ApiError(403, "Media uploads are not enabled for this creator", "media_disabled")
-        rules.check_upload_age(key, self._now_ms(), kind)
+        if not stored:  # the clean-up never deletes a file that a donation row names, however old it is
+            rules.check_upload_age(key, self._now_ms(), kind)
         try:
             head = await self.store.head_upload(key)
         except StorageError as exc:
@@ -438,13 +472,14 @@ class PaymentService:
                                     "voice_too_long")
         return {"voice_message_url": url}
 
-    async def _ai_request(self, creator: dict, ai: str, raw_prompt: str | None, donor: str) -> dict:
+    async def _ai_request(self, creator: dict, ai: str, raw_prompt: str | None, donor: str,
+                          stored: bool = False) -> dict:
         """Migration 0047: the AI sound effect / music request. The creator's switch, the prompt (sanitised like a
         message, 1-500 characters) and, before any order exists, the per-donor hourly limit and one in flight (the
         audio job checks them again, as the race backstop). The length is the creator's, snapshotted on the row."""
         if not creator[f"ai_{ai}_enabled"]:
             raise ApiError(403, rules.AI_DISABLED[ai], f"ai_{ai}_disabled")
-        prompt = rules.sanitize(raw_prompt, limit=5000)
+        prompt = raw_prompt if stored else rules.sanitize(raw_prompt, limit=5000)  # a stored one is sanitised already
         if prompt is None:
             raise rules.bad_request("An AI sound needs a prompt", "ai_prompt_required")
         if len(prompt) > rules.AI_PROMPT_MAX:
