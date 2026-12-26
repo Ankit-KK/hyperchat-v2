@@ -16,7 +16,7 @@ vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 });
 const { Settlements } = await import("./settlements");
-const { sha256Hex } = await import("../lib/canonical");
+const { b64url, canonicalJson, challengeOf, sha256Hex } = await import("../lib/canonical");
 
 const BASE = "/api/v1/admin/ledger/settlements";
 const ctx = { admin: "u1", enforcement: "draft", recheck: vi.fn() };
@@ -211,7 +211,7 @@ describe("settlements", () => {
   const UNFINISHED = "The check was not finished. A check never stores anything. Try again.";
   const UNKNOWN = "HyperChat does not know whether this file was stored. TEST-ONLY: what to do.";
   const HOW =
-    "HyperChat does not know whether this file was stored. Wait one minute, then choose the same file, unchanged, and press Check the file.";
+    "HyperChat does not know whether this file was stored. Wait one minute, then choose the same file, unchanged, and press Check the file. It says whether the file is already stored.";
   it.each([
     [
       "Check the file",
@@ -243,6 +243,61 @@ describe("settlements", () => {
     expect(await screen.findByText(text)).toBeTruthy(); // the whole message
     expect(screen.queryByText(/may have gone through|details below/)).toBeNull();
     expect(posts()).toHaveLength(1); // never sent again by itself
+  });
+
+  it("no answer to the approved request: says the same and sends nothing again", async () => {
+    const sha = await sha256Hex("a,b\n");
+    const step_up = {
+      action: "ledger.settlement.import",
+      target: `settlement-file:${sha}`,
+      params: { provider: "razorpay", rows: "3", sha256: sha, amount_unit: "minor" },
+    };
+    const params_hash = await sha256Hex(canonicalJson(step_up.params));
+    const now = Math.floor(Date.now() / 1000);
+    const canonical = canonicalJson({
+      v: 1,
+      purpose: "action",
+      rp_id: "localhost",
+      admin: ctx.admin,
+      session: "a".repeat(64),
+      ...step_up,
+      params_hash,
+      nonce: "n",
+      issued_at: now,
+      expires_at: now + 180,
+    });
+    const public_key = { rpId: "localhost", challenge: await challengeOf(canonical), allowCredentials: [] };
+    const MFA = "/api/v1/auth/mfa/assertion";
+    routes[`POST ${MFA}/options`] = () => answer({ challenge_id: "c1", canonical, public_key });
+    routes[`POST ${MFA}/verify`] = () =>
+      answer({ grant_id: "g1", action: step_up.action, target: step_up.target, params_hash });
+    const imports = () => posts().filter((r) => r.path.startsWith(`${BASE}/import`));
+    routes[`POST ${BASE}/import`] = () =>
+      imports().length > 1
+        ? noAnswer()
+        : answer({ error: "Approve this action", code: null, reason: "step_up_required", step_up }, 403);
+    const bytes = new Uint8Array([1]).buffer;
+    const get = vi.fn(async () => ({
+      id: b64url(new Uint8Array([7])),
+      rawId: bytes,
+      type: "public-key",
+      response: { clientDataJSON: bytes, authenticatorData: bytes, signature: bytes, userHandle: null },
+      getClientExtensionResults: () => ({}),
+    }));
+    render(<Settlements ctx={{ ...ctx, credentials: { get } as never }} />);
+    await screen.findByRole("button", { name: "Store the file…" });
+    choose();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Store the file…" }));
+    });
+    const approve = await screen.findByRole("button", { name: "Approve with passkey" });
+    await act(async () => {
+      fireEvent.click(approve);
+    });
+    expect(await screen.findByText(HOW)).toBeTruthy(); // the whole message
+    expect(screen.queryByText(/may have gone through|details below/)).toBeNull();
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(imports()).toHaveLength(2); // the refused first try and the approved one
   });
 
   it("says the data is unavailable when the sync read fails", async () => {
