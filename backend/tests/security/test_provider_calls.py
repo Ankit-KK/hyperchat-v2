@@ -3,14 +3,22 @@ use that is not in provider_calls_allowlist.py; test_provider_client_requests.py
 
 The rules:
   address  a provider's address stands in a file other than the clients
-  library  a file that is not listed can open a connection or start a program
+  route    our own route that starts a payment is named at a place that is not listed: whoever calls it makes an order
+  library  a file that is not listed can open a connection or start a program (in a script: curl, wget;
+           in the website: a provider's package)
   request  a client sends anything but a plain GET that is not exactly one of the listed requests
   content  a listed request, or a client's own request function, names a field or header that is not listed
   caller   a listed function, or one on the way to it, is used at a place that is not listed (up to the route)
   client   another file uses a client's own request function for anything but a plain GET, or extends a client
   key      a file that is not listed reads a provider's key or secret, or gets a client or an account that holds one
+  script   a file that is not Python names a client, or a function that sends a listed request
   lookup   a name is looked up while the program runs, so reading cannot tell what is called
   missing  something listed is no longer there
+
+It reads every file of the repository, also the tools under tests/e2e, .github/, docs/ and the website, except: Markdown,
+pictures and fonts, the automatic tests (backend/tests, database/tests, *.test.ts), installed packages, and folders whose
+name begins with a dot other than .github. A file that is not Python is read line by line, so only the rules address,
+route, library, script and key hold there.
 
 What reading cannot see:
   - an address, a function name or a program that is put together only while the program runs (settings, files, database
@@ -21,9 +29,11 @@ What reading cannot see:
   - a field that another function adds to a listed request only sometimes: the second test sends each request once;
   - a donor paying an order or a page that is already open: that happens between the donor's browser and the provider;
   - payout files: they are exported and paid outside this program, so there is no provider call to find;
-  - a key under a name that mentions neither provider, a key that a service unit or a shell script passes on;
-  - a script outside deploy/ (a Python file outside the folders read here is a failure);
-  - a name that a migration looks up while it runs; the website's own code (frontend/); tests.
+  - a key under a name that mentions neither provider;
+  - the automatic tests: they give the clients a made-up transport, but nothing here enforces that;
+  - in a file that is not Python: an address that comes from a variable, or a settings file that is loaded as a whole
+    with the keys in it; a file is listed once for curl, so a second curl in it is not noticed;
+  - a name that a migration looks up while it runs.
 It guards against mistakes, not against someone hiding a call. A change of the list needs an independent review, and no
 test can enforce that."""
 
@@ -40,12 +50,19 @@ import pytest
 from tests.security import provider_calls_allowlist as ALLOWED
 
 ROOT = Path(__file__).resolve().parents[3]
-PYTHON = ("backend/app", "backend/scripts", "database/etl", "database/migrations", "deploy")
-ADDRESS = re.compile(r"(razorpay|stripe)\.com", re.IGNORECASE)
-LIBRARIES = ("httpx", "requests", "aiohttp", "urllib.request", "urllib3", "http.client", "socket", "pycurl", "boto3",
+NO_CODE = {".md", ".webm", ".ttf", ".woff", ".woff2", ".png", ".jpg", ".ico", ".webp", ".mp3", ".wav", ".gif", ".pdf",
+           ".pyc", ".tsbuildinfo"}
+AUTOMATIC_TESTS = {"backend/tests", "database/tests"}
+INSTALLED = {"node_modules", "__pycache__", "venv", "dist", "build", "test-results", "playwright-report"}
+ADDRESS = re.compile(r"(?<![\w.-])[\w.-]*\b(?:razorpay|stripe)\.com", re.IGNORECASE)
+PAYS = re.compile(r"/(?:donations|attempts)(?![\w/-])")  # how our own routes end that start a payment
+CONNECTS_BY = re.compile(r"""(?<!\.)\b(?:curl|wget)\b(?!-)"""  # x.curl is a settings file's name
+                         r"""|(?:from|import|require)\b[\s(]*["'](?:@stripe/[\w-]+|stripe|razorpay)\b""")
+LIBRARIES = ("httpx", "httpcore", "httplib2", "websockets", "requests", "aiohttp", "urllib.request", "urllib3", "http.client", "socket", "pycurl", "boto3",
              "botocore", "stripe", "razorpay", "subprocess")
 STARTERS = {"create_subprocess_exec", "create_subprocess_shell", "open_connection", "create_connection", "popen",
-            "system", "posix_spawn", "posix_spawnp"}
+            "system", "posix_spawn", "posix_spawnp", "execv", "execve", "execvp", "execvpe", "execl", "execlp", "spawnv",
+            "spawnvp", "spawnl", "spawnlp"}
 LOOKUPS = {"__import__", "import_module", "eval", "exec", "globals", "locals", "vars", "__dict__", "modules", "runpy",
            "run_module", "run_path", "__getattribute__", "spec_from_file_location"}
 BY_NAME = {"getattr": 1, "setattr": 1, "attrgetter": 0, "methodcaller": 0}  # the position of the looked-up name
@@ -64,25 +81,20 @@ HOLDERS = {"PaymentAccounts": "accounts", "RazorpayAccount": "accounts", "for_pa
 A_CLIENT = re.compile(r"\w*(Razorpay|Stripe)\w*Client")
 
 
-def tree() -> dict[str, str]:
+def tree(root: Path = ROOT) -> dict[str, str]:
+    """Every file that can hold program text, wherever it lies: a new folder is read without a change here."""
     files = {}
-    for folder in PYTHON:
-        for path in (ROOT / folder).rglob("*"):
-            if path.is_file() and "__pycache__" not in path.parts and (path.suffix == ".py" or folder == "deploy"):
-                files[path.relative_to(ROOT).as_posix()] = path.read_text(encoding="utf-8")
-    return files
-
-
-def python_elsewhere(root: Path) -> set[str]:
-    """Python files that tree() does not read. Tests are left out, and folders that hold no code of ours."""
-    found = set()
     for folder, folders, names in os.walk(root):
-        here = Path(folder).relative_to(root).as_posix()
-        folders[:] = [f for f in folders if not f.startswith(".")
-                      and f not in ("node_modules", "__pycache__", "venv", "tests")
-                      and (f if here == "." else f"{here}/{f}") not in PYTHON]
-        found |= {n if here == "." else f"{here}/{n}" for n in names if n.endswith(".py")}
-    return found
+        here = Path(folder).relative_to(root)
+        folders[:] = [f for f in folders if (not f.startswith(".") or f == ".github") and f not in INSTALLED
+                      and (here / f).as_posix() not in AUTOMATIC_TESTS]
+        for name in names:
+            path = here / name
+            settings = name.startswith(".env") and not name.endswith(".example")  # a real one is never opened
+            if path.suffix.lower() in NO_CODE or settings or re.search(r"\.test\.tsx?$", name):
+                continue
+            files[path.as_posix()] = (root / path).read_text(encoding="utf-8", errors="replace")
+    return files
 
 
 def literal(node) -> str | None:
@@ -171,6 +183,11 @@ class Reader(ast.NodeVisitor):
     visit_Constant = visit_JoinedStr = visit_BinOp = _text
 
 
+# in a file that is not Python: a client, what hands one out, or a function that sends a listed request
+ASKS = re.compile(r"\b(%s)\b" % "|".join(sorted(
+    {m.rpartition(".")[2] for m in ALLOWED.MUTATIONS} | CLIENTS | HOLDERS.keys() - {"webhook_secret"})))
+
+
 @lru_cache(maxsize=None)
 def read(path: str, text: str) -> Reader:
     return Reader(path, text)
@@ -179,7 +196,7 @@ def read(path: str, text: str) -> Reader:
 def scan(files: dict[str, str], allowed=ALLOWED, off: tuple[str, ...] = ()) -> set[tuple[str, str]]:
     """Every finding as (rule, text). `off` leaves rules out: the made-up cases below show that each is needed."""
     found = set()
-    readers = {}
+    readers, others = {}, {}
     for path, text in files.items():
         if path.endswith(".py") or text.startswith("#!") and "python" in text.split("\n", 1)[0]:
             try:
@@ -187,19 +204,45 @@ def scan(files: dict[str, str], allowed=ALLOWED, off: tuple[str, ...] = ()) -> s
             except SyntaxError:
                 found.add(("lookup", f"{path}: cannot be read as Python"))
         else:
-            found |= {("address", f"{path}:{n}") for n, line in enumerate(text.splitlines(), 1)
-                      if ADDRESS.search(line) and not line.lstrip().startswith("#") and not path.endswith(".md")}
+            others[path] = program_lines(path, text)
     for path, r in readers.items():
         if path not in allowed.PROVIDER_FILES:
-            found |= {("address", f"{place} (line {line})") for place, line, text in r.texts if ADDRESS.search(text)}
             found |= _client(r)
-    found |= _key(readers, allowed) | _library(readers, allowed) | _lookup(readers, allowed) | _caller(readers, allowed)
+    found |= _text(readers, others, allowed)
+    found |= _key(readers, others, allowed) | _library(readers, others, allowed) | _lookup(readers, allowed) | _caller(readers, allowed)
     for path in allowed.PROVIDER_FILES:
         if path in readers:
             found |= _request(readers[path], allowed) | _content(readers[path], allowed)
         else:
             found.add(("missing", path))
     return {f for f in found if f[0] not in off}
+
+
+@lru_cache(maxsize=None)
+def program_lines(path: str, text: str) -> list[tuple[int, str]]:
+    """The lines of a file that is not Python that a rule can find, without those that are only a comment."""
+    comment = ("//", "/*", "* ") if path.endswith((".ts", ".tsx", ".js", ".mjs", ".css")) else ("#",)
+    return [(n, line) for n, line in enumerate(text.splitlines(), 1) if not line.lstrip().startswith(comment)
+            and any(p.search(line) for p in (ADDRESS, PAYS, CONNECTS_BY, SECRET, SECRET_TABLES, ASKS))]
+
+
+def _text(readers: dict, others: dict, allowed) -> set[tuple[str, str]]:
+    """What a file says: a provider's address, our own paying routes, and in a file that is not Python a client's name."""
+    texts = {path: [(line, text) for _, line, text in r.texts] for path, r in readers.items()} | others
+    found = set()
+    for rule, pattern, listed, where in (("address", ADDRESS, allowed.ADDRESSES, texts), ("route", PAYS, allowed.PAYS, texts),
+                                         ("script", ASKS, {}, others)):
+        seen, lines = Counter(), {}
+        for path, those in where.items():
+            if rule == "address" and path in allowed.PROVIDER_FILES:
+                continue
+            for line, text in those:
+                for hit in pattern.findall(text):
+                    key = (path, hit.lower() if rule == "address" else hit)
+                    seen[key] += 1
+                    lines[key] = line
+        found |= _compare(rule, seen, {key: count for key, (count, _) in listed.items()}, lines)
+    return found
 
 
 def _compare(rule: str, seen: Counter, listed: dict, lines: dict) -> set[tuple[str, str]]:
@@ -213,7 +256,7 @@ def _compare(rule: str, seen: Counter, listed: dict, lines: dict) -> set[tuple[s
     return found
 
 
-def _library(readers: dict, allowed) -> set[tuple[str, str]]:
+def _library(readers: dict, others: dict, allowed) -> set[tuple[str, str]]:
     seen, lines = Counter(), {}
     for path, r in readers.items():
         used = {}
@@ -230,10 +273,15 @@ def _library(readers: dict, allowed) -> set[tuple[str, str]]:
                 used.setdefault(name, line)
         for lib, line in used.items():
             seen[(path, lib)], lines[(path, lib)] = 1, line
+    for path, those in others.items():
+        for line, text in those:
+            for program in CONNECTS_BY.findall(text):
+                seen[(path, program)] = 1
+                lines.setdefault((path, program), line)
     return _compare("library", seen, dict.fromkeys(allowed.CONNECTS, 1), lines)
 
 
-def _key(readers: dict, allowed) -> set[tuple[str, str]]:
+def _key(readers: dict, others: dict, allowed) -> set[tuple[str, str]]:
     seen, lines = Counter(), {}
     for path, r in readers.items():
         names = [(line, full.rpartition(".")[2]) for _, line, full, _ in r.imports]
@@ -247,6 +295,11 @@ def _key(readers: dict, allowed) -> set[tuple[str, str]]:
             if kind and (kind != "client" or path not in allowed.PROVIDER_FILES):  # those define the clients
                 seen[(path, kind)] = 1
                 lines.setdefault((path, kind), line)
+    for path, those in others.items():
+        for line, text in those:
+            if SECRET.search(text) or SECRET_TABLES.search(text):
+                seen[(path, "secret")] = 1
+                lines.setdefault((path, "secret"), line)
     return _compare("key", seen, dict.fromkeys(allowed.KEYS, 1), lines)
 
 
@@ -294,7 +347,7 @@ def _is_get(method) -> bool:
 
 
 def _caller(readers: dict, allowed) -> set[tuple[str, str]]:
-    on_the_way = {**allowed.CALLERS, **dict.fromkeys(allowed.ENTRY_POINTS, {})}
+    on_the_way = {**dict.fromkeys(allowed.ENTRY_POINTS, {}), **allowed.CALLERS}
     listed = {key: count for key, (count, _) in allowed.SAME_NAME.items()}
     for function, places in on_the_way.items():
         for place, (count, _) in places.items():
@@ -416,19 +469,23 @@ def files() -> dict[str, str]:
 
 def test_every_provider_call_in_the_repository_is_listed(files):
     assert {"backend/app/worker.py", "backend/app/cli.py", "backend/scripts/legacy_asset_copy.py",
-            "database/etl/rehearsal.py", "deploy/tools/check_media_access.py",
-            "deploy/systemd/hyperchat-worker.service"} <= files.keys()
+            "database/etl/rehearsal.py", "deploy/tools/check_media_access.py", "deploy/systemd/hyperchat-worker.service",
+            TOOL, ".github/workflows/ci.yml", "docs/operations/prod-permission-repair/apply.sh",
+            "frontend/apps/web/lib/headers.ts"} <= files.keys()
     found = scan(files)
     assert not found, report(found)
 
 
-def test_no_python_file_lies_outside_the_folders_read_here(tmp_path):
-    assert python_elsewhere(ROOT) == set()
-    for path in ("backend/tools/made_up.py", "made_up.py", "database/made_up.py", "backend/app/x.py",
-                 "backend/tests/x.py"):
+def test_a_file_is_read_wherever_it_lies(tmp_path):
+    read_, left_out = {"backend/tools/a.py", "a.py", "database/a.py", "tests/e2e/a.py", "tests/a.sh", "new/tests/a.py",
+                       ".github/a.yml", "docs/a.sh", "frontend/a.ts", "backend/Makefile",
+                       "frontend/.env.example"}, {
+        "backend/tests/a.py", "database/tests/a.py", "docs/a.md", "frontend/a.test.ts", "frontend/node_modules/a.js",
+        ".claude/a.py", "backend/.env", "frontend/.env.local"}
+    for path in read_ | left_out:
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).touch()
-    assert python_elsewhere(tmp_path) == {"backend/tools/made_up.py", "made_up.py", "database/made_up.py"}
+    assert tree(tmp_path).keys() == read_
 
 
 def test_the_list_is_plain_complete_and_ends_at_the_routes():
@@ -437,7 +494,7 @@ def test_the_list_is_plain_complete_and_ends_at_the_routes():
     for node in source.body[1:]:
         assert isinstance(node, ast.Assign), ast.unparse(node)
         ast.literal_eval(node.value)
-    counted = [*ALLOWED.SAME_NAME.values(), *ALLOWED.LOOKUPS.values(),
+    counted = [*ALLOWED.SAME_NAME.values(), *ALLOWED.LOOKUPS.values(), *ALLOWED.ADDRESSES.values(), *ALLOWED.PAYS.values(),
                *(entry for places in ALLOWED.CALLERS.values() for entry in places.values())]
     assert all(count > 0 and why.strip() for count, why in counted)
     assert all(why.strip() for why in [*ALLOWED.CONNECTS.values(), *ALLOWED.KEYS.values(), *ALLOWED.PROVIDER_FILES.values(),
@@ -447,7 +504,10 @@ def test_the_list_is_plain_complete_and_ends_at_the_routes():
     assert all(entry.keys() == {"request", "sent", "fields", "headers", "does", "why"}
                for entry in ALLOWED.MUTATIONS.values())
     assert ALLOWED.MUTATIONS.keys() <= ALLOWED.CALLERS.keys()
-    for places in ALLOWED.CALLERS.values():
+    for function, places in ALLOWED.CALLERS.items():
+        if function in ALLOWED.ENTRY_POINTS:  # an operator's tool: its start inside the same file is no further way
+            assert all(place.partition("::")[0] == function.partition("::")[0] for place in places)
+            continue
         assert any(not p.endswith("::<module>") for p in places)
         for place in places:
             assert place.endswith("::<module>") or place in ALLOWED.CALLERS or place in ALLOWED.ENTRY_POINTS, place
@@ -458,6 +518,7 @@ RAZORPAY, STRIPE = "backend/app/payments/razorpay.py", "backend/app/payments/str
 SERVICE, ATTEMPTS = "backend/app/payments/service.py", "backend/app/payments/attempts.py"
 WORKER, CLI, ROUTES = "backend/app/worker.py", "backend/app/cli.py", "backend/app/routers/payments.py"
 NEW = "backend/app/payments/made_up.py"
+TOOL = "tests/e2e/smoke_integrations.py"
 END = "\n\n"  # append to the file
 
 METHOD = "    async def made_up(self, account):\n        "
@@ -515,10 +576,33 @@ CASES = {
     "an address in two pieces": ("address", WORKER, END, '\n\nMADE_UP = "https://api.razor" + "pay.com/v1"\n'),
     "an address in an f-string": ("address", WORKER, END, '\n\nMADE_UP = f"https://api.stripe.com/v1/{END}"\n'),
     "a shell script": ("address", "deploy/tools/made_up.sh", None,
-        "#!/bin/sh\ncurl -X POST https://api.stripe.com/v1/refunds\n"),
+        "#!/bin/sh\nfetch -X POST https://api.stripe.com/v1/refunds\n"),
     "a systemd unit": ("address", "deploy/systemd/made-up.service", None,
-        "[Service]\nExecStart=/usr/bin/curl -d x https://api.razorpay.com/v1/payouts\n"),
+        "[Service]\nExecStart=/usr/bin/fetch -d x https://api.razorpay.com/v1/payouts\n"),
+    "an address in a tool under tests": ("address", TOOL, END, '\n\nMADE_UP = "https://api.razorpay.com/v1/refunds"\n'),
+    "an address in a workflow": ("address", ".github/workflows/made-up.yml", None, "run: x https://api.stripe.com/v1/refunds\n"),
+    "an address in the website": ("address", "frontend/apps/web/lib/made-up.ts", None,
+        'await fetch("https://api.stripe.com/v1/refunds", { method: "POST" });\n'),
+    "a second address in a listed file": ("address", "frontend/apps/web/lib/headers.ts", END,
+        '\nconst MADE_UP = "https://api.razorpay.com/v1/payouts";\n'),
+    # an order through our own route
+    "a donation started by a tool": ("route", "tests/e2e/smoke_dev_backend.py", END,
+        '\n\ndef made_up(slug):\n    httpx.post(f"{API}/api/v1/public/streamers/{slug}/donations", json={})\n'),
+    "a new attempt by the worker": ("route", WORKER, END,
+        '\n\nasync def made_up(http, order):\n    await http.post("/api/v1/public/donations/" + order + "/attempts")\n'),
+    "a donation started by the website elsewhere": ("route", "frontend/apps/web/lib/made-up.ts", None,
+        'await api.post("/api/v1/public/streamers/{slug}/donations", body);\n'),
+    # another language that uses a client
+    "a refund in Python inside a shell script": ("script", "docs/operations/made-up.sh", None,
+        "python3 - <<'EOF'\nfrom app.payments.stripe import StripeClient\nEOF\n"),
+    "an order inside a workflow": ("script", ".github/workflows/made-up.yml", None,
+        'run: python -c "import x; x.client.create_order(1)"\n'),
     # a new file that can connect
+    "curl in a shell script": ("library", "docs/operations/made-up.sh", None, '#!/bin/sh\ncurl -X POST "$URL"\n'),
+    "a provider's package in the website": ("library", "frontend/apps/web/lib/made-up.ts", None,
+        'import Stripe from "stripe";\nawait new Stripe(process.env.K).refunds.create({});\n'),
+    "a library in a tool under tests": ("library", "tests/e2e/made_up.py", None, "import requests\n"),
+    "a library in a new folder": ("library", "tools/tests/made_up.py", None, "import httpx\n"),
     **{f"library: {line}": ("library", NEW, None, f"{line}\n") for line in (
         "import requests", "import httpx as h", "from httpx import post", "import stripe", "import razorpay",
         "from urllib import request", "from http import client", "import subprocess", "from os import system")},
@@ -536,6 +620,11 @@ CASES = {
         'def made_up(client):\n    return getattr(client, "expire_session")\n'),
     "a second order in a listed place": ("caller", SERVICE, "            order = await self.client.create_order(",
         "            await self.client.create_order(account)\n            order = await self.client.create_order("),
+    "a second order in a tool under tests": ("caller", TOOL, "        order = await client.create_order(",
+        "        await client.create_order(accounts)\n        order = await client.create_order("),
+    "an order from another tool under tests": ("caller", "tests/e2e/smoke_policy.py", END,
+        "\n\nasync def made_up(client, account):\n    await client.create_order(account, amount=100)\n"),
+    "the tool's order started twice": ("caller", TOOL, END, "\n\nMADE_UP = check_razorpay\n"),
     # a new use further up the way
     "a worker that starts a donation": ("caller", WORKER, END,
         "\n\nasync def made_up(service, body):\n    await service.checkout('slug', body)\n"),
@@ -576,7 +665,16 @@ CASES = {
         'StripeError\n\n\nasync def made_up(client):\n    await client._call("POST", "GET", method="POST")\n'),
     "a client's request function handed on elsewhere": ("client", NEW, None,
         "def made_up(client, run):\n    run(client._exchange)\n"),
+    "a refund in a tool under tests": ("client", TOOL, "        order = await client.create_order(",
+        '        await client._request(accounts, "POST", "/payments/pay_1/refund")\n'
+        "        order = await client.create_order("),
     # a new use of a key
+    "a key in a tool under tests": ("key", "tests/e2e/smoke_policy.py", END,
+        "\n\ndef made_up(settings):\n    return settings.stripe_secret_key\n"),
+    "a key in a service unit": ("key", "deploy/systemd/made-up.service", None,
+        "[Service]\nLoadCredential=stripe-secret-key:/etc/x\n"),
+    "a key in a workflow": ("key", ".github/workflows/made-up.yml", None,
+        "env:\n  KEY: ${{ secrets.RAZORPAY_KEY_SECRET }}\n"),
     **{f"key: {line}": ("key", WORKER, END, f"\n\ndef made_up(settings, accounts, account, os):\n    return {line}\n")
        for line in ("settings.stripe_secret_key", "settings.razorpay_primary_key_secret", "settings.stripe_readonly_key",
                     'settings.razorpay_credentials("primary")', 'getattr(settings, "stripe_secret_key")',

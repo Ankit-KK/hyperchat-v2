@@ -3,7 +3,7 @@ test_provider_client_requests.py.
 
 A CHANGE OF ANY OF THESE THREE FILES NEEDS AN INDEPENDENT REVIEW (a weaker rule does the same as a new entry): by
 someone other than its author, who reads the new call itself and not only this list. That also holds for a later change
-that only adds its new file to CONNECTS or KEYS. No test can enforce it; whoever merges has to check it. Never add an
+that only adds its new file to CONNECTS, KEYS, ADDRESSES or PAYS. No test can enforce it; whoever merges has to check it. Never add an
 entry only to make a test pass.
 
 Every entry says what the call does and why it is allowed. A place is "<file>::<class>.<function>"; line numbers are left
@@ -64,6 +64,10 @@ MUTATIONS = {
 CALLERS = {
     "backend/app/payments/razorpay.py::RazorpayClient.create_order": {
         "backend/app/payments/service.py::PaymentService._start_attempt": (1, "the order of a new attempt"),
+        "tests/e2e/smoke_integrations.py::check_razorpay": (1, "one test order of INR 1, by an operator's tool"),
+    },
+    "tests/e2e/smoke_integrations.py::check_razorpay": {
+        "tests/e2e/smoke_integrations.py::main": (1, "after the tool's own refusals"),
     },
     "backend/app/payments/stripe.py::StripeClient.create_session": {
         "backend/app/payments/service.py::PaymentService._stripe_checkout": (1, "the payment page of a new attempt"),
@@ -97,7 +101,8 @@ CALLERS = {
     },
 }
 
-# Where every path above ends. No worker, timer or command-line program is among them.
+# Where every path above ends: two routes, and one tool that a person starts by hand. No worker, no timer and no command
+# of the application is among them.
 ENTRY_POINTS = {
     "backend/app/routers/payments.py::checkout": {
         "route": "checkout_router.post /{slug}/donations",
@@ -108,6 +113,11 @@ ENTRY_POINTS = {
         "route": "donations_router.post /{order_id}/attempts",
         "does": "POST /api/v1/public/donations/{order_id}/attempts: the same donor pays another way",
         "why": "trusted origin, a limit per address and the donation's own status token",
+    },
+    "tests/e2e/smoke_integrations.py::check_razorpay": {
+        "does": "an operator's check on DEV: one read of the payments, and only if also asked for, one order of INR 1",
+        "why": "off without two switches; refuses anything but development settings and a test key, so no real money "
+               "(tests/e2e/integration_policy.py, shown by backend/tests/test_smoke_integrations.py)",
     },
 }
 
@@ -170,6 +180,29 @@ CONNECTS = {
     ("backend/app/agency/invoice_scan.py", "create_subprocess_exec"): "the file scanner",
     ("deploy/invoice-scan/pdf_check.py", "subprocess"): "qpdf",
     ("deploy/tools/check_media_access.py", "http.client"): "asks our own media address for a file",
+    ("tests/e2e/smoke_auth.py", "httpx"): "asks our own API on DEV",
+    ("tests/e2e/smoke_auth.py", "subprocess"): "journalctl",
+    ("tests/e2e/smoke_dev_backend.py", "httpx"): "asks our own API on DEV",
+    ("tests/e2e/smoke_dev_backend.py", "subprocess"): "psql, systemctl, journalctl and our own command's help",
+    ("tests/e2e/nginx_ratelimit_check.sh", "curl"): "asks a throwaway nginx on the same machine",
+    (".github/scripts/pgdg-install.sh", "curl"): "PostgreSQL's package key",
+    (".github/scripts/secret-scan.sh", "curl"): "the secret scanner's program file",
+    (".github/workflows/ci.yml", "curl"): "installs curl for the scripts it runs",
+    (".github/workflows/dev-website-build.yml", "curl"): "asks the website it has just built, on the same machine",
+    ("deploy/backup/hyperchat-offsite-notify", "curl"): "the backup's alarm and sign of life; addresses from a root file",
+    ("deploy/pgpolicy/hyperchat-pgcheck-notify", "curl"): "the package check's alarm; address from a root file",
+    ("deploy/pay15-6b/common.sh", "curl"): "our own health page",
+    ("deploy/tools/api-socket-install.sh", "curl"): "our own health page",
+    ("deploy/tools/api-socket-rollback.sh", "curl"): "our own health page",
+    ("docs/operations/dev-permission-repair/apply.sh", "curl"): "our own health page",
+    ("docs/operations/dev-permission-repair/mocktest.sh", "curl"): "writes a stand-in for curl",
+    ("docs/operations/dev-permission-repair/reconcile.sh", "curl"): "our own health page",
+    ("docs/operations/dev-permission-repair/rollback.sh", "curl"): "our own health page",
+    ("docs/operations/prod-permission-repair/apply.sh", "curl"): "our own health page",
+    ("docs/operations/prod-permission-repair/mocktest.sh", "curl"): "writes a stand-in for curl",
+    ("docs/operations/prod-permission-repair/reconcile.sh", "curl"): "our own health page",
+    ("docs/operations/prod-permission-repair/rollback.sh", "curl"): "our own health page",
+    ("frontend/openapi/openapi.json", "curl"): "a word in the description of the health page",
 }
 
 # Files that read a provider's key or secret, or get a client or an account that holds one: {(file, what): why}.
@@ -204,6 +237,13 @@ KEYS = {
     ("database/etl/rehearsal.py", "secret"): "names of old columns, no key",
     ("database/etl/razorpay_webhook_secret.py", "secret"): "an operator stores a webhook secret",
     ("database/etl/stripe_webhook_secret.py", "secret"): "an operator stores a webhook secret",
+    ("tests/e2e/smoke_integrations.py", "accounts"): "the account for the check above",
+    ("tests/e2e/smoke_integrations.py", "client"): "the client for the check above",
+    ("tests/e2e/smoke_integrations.py", "secret"): "its mode, and the values that may never be printed",
+    ("backend/app/backup/protected_objects.json", "secret"): "the names of a table and its function, no key",
+    ("deploy/settlement-sync.env.example", "secret"): "empty lines for the settlement readers' own keys",
+    ("deploy/systemd/hyperchat-paymonitor-stripe.service", "secret"): "hands the monitor its own key",
+    ("deploy/systemd/hyperchat-prod-paymonitor-stripe.service", "secret"): "hands the monitor its own key",
 }
 
 # Names looked up while the program runs, which reading cannot follow: {place: (how often, why it is no payment call)}.
@@ -221,4 +261,35 @@ LOOKUPS = {
     "backend/app/routers/creator_images.py::service_for": (1, "one of three services named in the same line"),
     "backend/app/soundboard/service.py::SoundboardService.apply": (1, "a field of the request"),
     "backend/app/stepup/service.py::MfaService._call": (1, "a function of the step-up client, no payment client"),
+    "tests/e2e/smoke_dev_backend.py::<module>": (
+        1, "every secret setting, the providers' too: only to show that none is in a public answer"),
+}
+
+# A provider's address outside the clients: {(file, address): (how often, why)}.
+ADDRESSES = {
+    ("frontend/apps/web/app/(public)/[slug]/checkout-support.ts", "checkout.razorpay.com"): (
+        1, "the donor's browser loads Razorpay's payment window; it gets only the public key id and the order"),
+    ("frontend/apps/web/lib/headers.ts", "api.razorpay.com"): (
+        2, "what a browser on the donation page may contact and show; the website itself sends nothing there"),
+    ("frontend/apps/web/lib/headers.ts", "checkout.razorpay.com"): (1, "the same rule for the browser"),
+    ("frontend/apps/web/lib/headers.ts", "lumberjack.razorpay.com"): (1, "the same rule for the browser"),
+}
+
+# Where a path ends like our two routes that start a payment: {(file, end): (how often, why)}. Whoever sends a POST to
+# them makes a provider order without touching a client.
+PAYS = {
+    ("backend/app/routers/payments.py", "/donations"): (2, "the route itself, and the start of its group's paths"),
+    ("backend/app/routers/payments.py", "/attempts"): (1, "the route itself"),
+    ("frontend/apps/web/app/(public)/[slug]/donor-api.ts", "/donations"): (1, "the donor starts a donation"),
+    ("frontend/apps/web/app/(public)/[slug]/donor-api.ts", "/attempts"): (1, "the donor pays another way"),
+    ("frontend/apps/web/app/(public)/[slug]/donate-panel.tsx", "/donations"): (1, "a comment behind a line of code"),
+    ("frontend/openapi/openapi.json", "/donations"): (3, "the description of the API: this route and two that read"),
+    ("frontend/openapi/openapi.json", "/attempts"): (1, "the description of the API"),
+    ("frontend/packages/api-client/src/schema.d.ts", "/donations"): (3, "the same description as types"),
+    ("frontend/packages/api-client/src/schema.d.ts", "/attempts"): (1, "the same description as types"),
+    ("backend/app/routers/admin_reads.py", "/donations"): (1, "another route: GET, the list for administrators"),
+    ("backend/app/routers/dashboard.py", "/donations"): (1, "another route: GET, a creator's list"),
+    ("frontend/apps/admin/lib/admin.ts", "/donations"): (1, "reads the list for administrators"),
+    ("frontend/apps/web/app/(dashboard)/dashboard/creator-api.ts", "/donations"): (1, "reads a creator's list"),
+    ("tests/e2e/smoke_dev_backend.py", "/donations"): (2, "reads a creator's list, twice; only with GET"),
 }
