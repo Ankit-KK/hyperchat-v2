@@ -2834,6 +2834,25 @@ def test_0125_locks_every_table_it_changes_before_it_asks_and_checks_create_last
     assert orders[1][:len(orders[0])] == orders[0]
 
 
+def test_0125_creates_the_history_function_again_as_its_owner_with_0114s_rights():
+    """Both directions: never replaced (PostgreSQL asks for EXECUTE then, which its owner does not hold), dropped without
+    CASCADE, and 0114's REVOKE and GRANT again before the role is left. No other right is lent than CREATE."""
+    (path,) = VERSIONS_DIR.glob("0114_*.py")
+    spec = importlib.util.spec_from_file_location("_history0114", path)
+    first = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(first)
+    first.op = _RecordingOp()
+    first._create_closed()
+    lent = first.op.statements.index("GRANT CREATE ON SCHEMA public TO hyperchat_history")
+    grant, role, _, *rest = first.op.statements[lent:]
+    for (module, statements), body in zip(_both_directions(RESERVES_HEAD), (None, first.CLOSED_SQL), strict=True):
+        at = statements.index(grant)
+        assert statements[at:at + 4 + len(rest)] == [
+            grant, role, f"DROP FUNCTION {first.CLOSED}", body or module.HISTORY_SQL, *rest]
+        assert statements.count(grant) == statements.count(role) == 1
+        assert not [s for s in statements if "CREATE OR REPLACE FUNCTION public.admin_closed_history" in s]
+
+
 def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_every_payout_table():
     """Head 0125: ten app definers, three reader functions, seventeen owner-only ones, five append-only tables, nine replaced
     bodies and one trigger on each of the ten tables that wait for the confirmation; every other signature, ACL and role is

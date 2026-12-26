@@ -1537,7 +1537,7 @@ HISTORY_SOURCES = (
      "true"),
 )
 HISTORY_COLUMNS = {s[0]: sorted(set(re.findall(r"\bt\.(\w+)", _HISTORY._closed(*s)))) for s in HISTORY_SOURCES}
-HISTORY_SQL = _once(_replace_fn(_HISTORY.CLOSED_SQL), "\n    $$\n",
+HISTORY_SQL = _once(_HISTORY.CLOSED_SQL, "\n    $$\n",
                     "".join(f" UNION ALL {_HISTORY._closed(*s)}" for s in HISTORY_SOURCES) + "\n    $$\n")
 
 SELF_CHECK_SQL = f"""
@@ -1565,7 +1565,7 @@ SELF_CHECK_SQL = f"""
     END $$
 """
 
-# The history reader holds CREATE for one statement only (_as_history_reader); asked at the end of both directions.
+# The history reader holds CREATE for a few statements only (_new_history); asked at the end of both directions.
 CREATE_GONE_SQL = f"""
     DO $$
     BEGIN
@@ -1588,11 +1588,15 @@ def _blocks_check(reasons) -> None:
                f"ADD CONSTRAINT {name} CHECK (block_reason IN ({_q(reasons)}))")
 
 
-def _as_history_reader(sql: str) -> None:
-    """admin_closed_history belongs to 0114's reader, so only it replaces the body; CREATE lasts for this statement."""
+def _new_history(sql: str) -> None:
+    """0114's own steps with another body. Dropped first: replacing a function asks for EXECUTE, which 0114 took from its
+    owner too. No CASCADE, so anything that depends on it stops this. CREATE lasts for these statements only."""
     op.execute(f"GRANT CREATE ON SCHEMA public TO {_HISTORY.READER}")
     op.execute(f"SET LOCAL ROLE {_HISTORY.READER}")
+    op.execute(f"DROP FUNCTION {_HISTORY.CLOSED}")
     op.execute(sql)
+    op.execute(f"REVOKE ALL ON FUNCTION {_HISTORY.CLOSED} FROM {_HISTORY.EVERYONE}")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {_HISTORY.CLOSED} TO {APP}")
     op.execute("SET LOCAL ROLE hyperchat_owner")  # what env.py set; never RESET (that is the migrator)
     op.execute(f"REVOKE CREATE ON SCHEMA public FROM {_HISTORY.READER}")
 
@@ -1668,7 +1672,7 @@ def upgrade() -> None:
     _excluded_check(EXCLUDED)
     for table, columns in HISTORY_COLUMNS.items():
         op.execute(f"GRANT SELECT ({', '.join(columns)}) ON public.{table} TO {_HISTORY.READER}")
-    _as_history_reader(HISTORY_SQL)
+    _new_history(HISTORY_SQL)
     op.execute(SELF_CHECK_SQL)
     op.execute(CREATE_GONE_SQL)
 
@@ -1690,7 +1694,7 @@ def downgrade() -> None:
             END IF;
         END $$
     """)
-    _as_history_reader(_replace_fn(_HISTORY.CLOSED_SQL))
+    _new_history(_HISTORY.CLOSED_SQL)
     for table, columns in HISTORY_COLUMNS.items():
         op.execute(f"REVOKE SELECT ({', '.join(columns)}) ON public.{table} FROM {_HISTORY.READER}")
     _excluded_check(_EXPORT.EXCLUDED)

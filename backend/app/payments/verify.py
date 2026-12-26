@@ -3245,7 +3245,7 @@ HEAD_DELTAS = {
                                                                   "ledger_adjustments")},  # the last: unchanged
         column_acls={rel: frozenset((c, "hyperchat_history", "SELECT") for c in cols)
                      for rel, cols in _HISTORY_OWNER_RECORDS.items()},
-        owners={"admin_closed_history": "hyperchat_history"},  # unchanged; its body is replaced as that role
+        owners={"admin_closed_history": "hyperchat_history"},  # unchanged; that role drops it and creates it again
         runtime_rights={t: frozenset() for t in (*_RESERVE_STEP_TABLES, *_DEBT_RECORD_TABLES)},
         holdings={"hyperchat_history": frozenset({
             ("function", f"public.admin_closed_history({_HISTORY_ARGS})", "", "OWNER"), ("schema", "public", "", "USAGE"),

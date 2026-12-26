@@ -9723,7 +9723,7 @@ def test_0125_lends_create_to_nobody_else_and_an_error_leaves_nothing(monkeypatc
 
             def execute(sql, *args, **kw):
                 if (sql == revoke and fails == "before the revoke") or (
-                        seen and "FUNCTION public.admin_closed_history" in str(sql) and fails == "in the function"):
+                        seen and "CREATE FUNCTION public.admin_closed_history" in str(sql) and fails == "in the function"):
                     real("SELECT 1 / 0")
                 real(sql, *args, **kw)
                 if sql == grant:
