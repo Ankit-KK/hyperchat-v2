@@ -130,7 +130,7 @@ def test_a_stripe_settlement_never_writes_a_receipt_or_india_funds_control():
     assert _rows("SELECT count(*) FROM public.ledger_settlement_matches WHERE settled_inr_paise IS NOT NULL") == [(0,)]
     with db(SETTLE) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
         conn.execute("SELECT public.ledger_settlement_receipt_record('stripe', 'hyperchat_control', 'po_TEST000000001', "
-                     "'REF1', 'USD', 2625, current_date, NULL, NULL, NULL)")
+                     "'REF1', 'USD', 2625, current_date, NULL, NULL, NULL, '[]')")
 
 
 def test_a_duplicate_fetch_is_a_no_op_and_the_next_run_waits_for_its_interval():

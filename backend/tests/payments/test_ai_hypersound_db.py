@@ -63,6 +63,7 @@ def test_the_dashboard_and_admin_show_the_prompt_and_hide_it_once_moderation_blo
             sid, statuses=None, limit=50, after=None)) if d["donation_id"] == did]
         [admin] = [d for d in asyncio.run(AdminRepository(factory()).list_donations(
             streamer_slug=slug, limit=50, after=None)) if d["donation_id"] == did]
+        assert mine["has_hypersound"] is False and admin["has_hypersound"] is False  # a stored file only: this is ai_kind
         return (mine["ai_kind"], mine["ai_prompt"], mine["ai_blocked"]), (admin["ai_prompt"], admin["ai_blocked"])
     assert shown() == (("sfx", SECRET, False), (SECRET, False))
     with fixture_db() as conn:  # what the audio job records when the prompt fails moderation
