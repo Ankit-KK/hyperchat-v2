@@ -10,7 +10,8 @@ no payout function reads these tables (a settlement, a receipt or a reconciliati
        either), no step-up. Otherwise: step-up ledger.settlement.import on settlement-file:{sha256}, required even in
        draft (0082's rule) and only from the recorded owner (0090's approver, Q-11); the passkey also names the amount
        unit. expected_sha256 is the re-apply guard: a file whose computed SHA-256 differs from the name the
-       operator gives it (its custody name) is refused.
+       operator gives it (its custody name) is refused. At most 10,000 lines. A failure says "nothing was stored"
+       (not_stored) only when that is certain, else that the outcome is not known (outcome_unknown).
   GET  /api/v1/admin/ledger/settlements/batches        the stored batches and their SHA-256s (the custody comparison)
   GET  /api/v1/admin/ledger/settlements/receipts       every bank receipt, current or superseded, with its documents
   POST /api/v1/admin/ledger/settlements/receipts       the recorded owner records a bank receipt, corrects one (supersedes)
@@ -30,26 +31,31 @@ The column mapping is PROVISIONAL (every file result says so) until frozen again
 
 import asyncio
 import hashlib
+import logging
 import re
 from datetime import date
 from typing import Annotated, Literal
 
+import psycopg
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
+from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from app.auth.dependencies import CurrentUser, client_ip, require_admin
 from app.auth.service import AuthError
-from app.ledger.settlement_import import MAPPING, MAX_BYTES, SettlementFileError, parse_report, sha256_hex
+from app.ledger.settlement_import import (MAPPING, MAX_BYTES, MAX_FILE_ROWS, SettlementFileError, parse_report,
+                                          sha256_hex)
 from app.routers.uploads import _read_body
 from app.security.audit import security_event
 from app.stepup.actions import StepUp, step_up
 from app.stepup.canonical import canonical_json
 from app.stepup.grants import StepUpRequired, consume
 
+log = logging.getLogger("hyperchat.ledger")
 router = APIRouter(prefix="/api/v1/admin/ledger/settlements", tags=["ledger"])
 NO_STORE = {"Cache-Control": "no-store"}
 ACTION = "ledger.settlement.import"
@@ -83,6 +89,16 @@ _REFUSALS = {
     "retention_rules_not_approved": (409, "Accounting rules for money the partner kept are not approved yet"),
     "step_up_required": (403, "Approve this action with your passkey"),
 }
+
+
+# A failed import, as (code, message). "Nothing was stored" is said only when that is certain (owner 2026-12-26).
+_BUSY = ("not_stored", "The database is busy. Nothing was stored. Try again.")  # no connection: nothing was sent
+_STOPPED = ("not_stored", "The database stopped this import before it was finished. Nothing was stored. Try again; if it "
+                          "happens again, use a file with a shorter period.")
+_FAILED = ("not_stored", "The import failed. Nothing was stored.")
+_UNKNOWN = ("outcome_unknown", "HyperChat does not know whether this file was stored. Wait one minute, then choose the same "
+                               "file, unchanged, and press Check the file. It says whether the file is already stored.")
+_CHECK_FAILED = ("not_stored", "The check was not finished. A check never stores anything. Try again.")
 
 
 class _Refused(Exception):
@@ -180,6 +196,14 @@ def _refuse(result: dict) -> AuthError:
     return _fail(status, message, str(result.get("result")), result.get("detail"))
 
 
+def _unfinished(outcome: tuple[str, str], exc: psycopg.Error) -> AuthError:
+    """503. The log names the SQLSTATE and the class only: a message may quote a row."""
+    code, message = outcome
+    log.warning("settlement file import not finished", extra={"code": code, "sqlstate": exc.sqlstate,
+                                                              "error": type(exc).__name__})
+    return _fail(503, message, code)
+
+
 @router.post("/import")
 async def import_settlement(request: Request, provider: Literal["razorpay", "stripe"] = Query(...),
                             amount_unit: Literal["minor", "major"] = Query(...),
@@ -200,15 +224,21 @@ async def import_settlement(request: Request, provider: Literal["razorpay", "str
     try:
         parsed = await asyncio.to_thread(parse_report, provider, body, amount_unit)  # a full file takes about a second
     except SettlementFileError as exc:
+        if exc.code == "too_many_rows":
+            raise _fail(422, f"The file has more than {MAX_FILE_ROWS:,} lines. Nothing was stored. Export a shorter "
+                             "period.", exc.code) from None
         raise _fail(422, "The file is not a valid settlement report; nothing was recorded", exc.code,
                     exc.detail or None) from None
     base = {"sha256": sha, "size_bytes": len(body), "format_version": parsed.format_version,
             "amount_unit": amount_unit, "mapping": MAPPING, "rows": len(parsed.rows)}
     if dry_run:
-        async with request.app.state.db.connection() as conn, conn.cursor() as cur:
-            await cur.execute("SELECT public.ledger_settlement_preview(%s, %s, %s, %s)",
-                              (current.user.id, provider, sha, Jsonb(parsed.rows)))
-            result = (await cur.fetchone())[0]
+        try:
+            async with request.app.state.db.connection() as conn, conn.cursor() as cur:
+                await cur.execute("SELECT public.ledger_settlement_preview(%s, %s, %s, %s)",
+                                  (current.user.id, provider, sha, Jsonb(parsed.rows)))
+                result = (await cur.fetchone())[0]
+        except psycopg.Error as exc:  # the preview is STABLE: it can write nothing
+            raise _unfinished(_CHECK_FAILED, exc) from None
         if result.get("result") not in ("preview", "already_imported"):
             raise _refuse(result)
         return JSONResponse({**base, **result, "writes": False}, headers=NO_STORE)
@@ -217,16 +247,26 @@ async def import_settlement(request: Request, provider: Literal["razorpay", "str
     grant = stepup.bind(target, params)
     if grant is None:  # a grant is required even while enforcement is draft (as 0082)
         raise StepUpRequired(ACTION, target, params)
+    outcome = _BUSY
     try:
-        async with request.app.state.db.connection() as conn, conn.transaction(), \
-                conn.cursor(row_factory=dict_row) as cur:
-            await consume(cur, grant)
-            await cur.execute("SELECT public.ledger_settlement_import(%s, %s, %s, %s, %s, %s, %s) AS r",
-                              (provider, filename, sha, len(body), parsed.format_version, amount_unit,
-                               Jsonb(parsed.rows)))
-            result = (await cur.fetchone())["r"]
-            if result.get("result") != "imported":
-                raise _Refused  # rolled back: the grant stays unspent (an already-stored file spends nothing)
+        async with request.app.state.db.connection() as conn:
+            outcome = _UNKNOWN  # from here on, until the database itself has reported the failure
+            async with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+                try:
+                    await consume(cur, grant)
+                    await cur.execute("SELECT public.ledger_settlement_import(%s, %s, %s, %s, %s, %s, %s) AS r",
+                                      (provider, filename, sha, len(body), parsed.format_version, amount_unit,
+                                       Jsonb(parsed.rows)))
+                    result = (await cur.fetchone())["r"]
+                except psycopg.Error as exc:
+                    # the server answered and holds a failed, open transaction; no COMMIT was sent: nothing can be stored
+                    if conn.info.transaction_status == TransactionStatus.INERROR:
+                        outcome = _STOPPED if isinstance(exc, psycopg.errors.QueryCanceled) else _FAILED
+                    raise
+                if result.get("result") != "imported":
+                    raise _Refused  # rolled back: the grant stays unspent (an already-stored file spends nothing)
+    except psycopg.Error as exc:
+        raise _unfinished(outcome, exc) from None
     except _Refused:
         if result.get("result") == "already_imported":
             return JSONResponse({**base, **result}, headers=NO_STORE)
@@ -346,7 +386,7 @@ async def record_transfer(body: TransferIn, request: Request, dry_run: bool = Qu
 @router.get("/reconciliations")
 async def settlement_reconciliations(request: Request, provider: Literal["razorpay", "stripe"] | None = Query(None),
                                      open_only: bool = Query(False), current: CurrentUser = Depends(require_admin)):
-    """Provider-reported net against the receipts. basis `line_sum` is only as complete as what was imported."""
+    """The sum of the stored lines against the receipts (basis `line_sum`): only as complete as what was imported."""
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute("SELECT o_provider AS provider, o_stage AS stage, o_settlement_ref AS settlement_ref, "
                           "o_receipt_id AS receipt_id, o_basis AS basis, o_currency AS currency, "

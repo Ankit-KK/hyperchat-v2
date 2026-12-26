@@ -153,20 +153,22 @@ export type Outcome =
   | { kind: "unsure"; text: string }
   | { kind: "refused"; text: string };
 
-export function outcomeOf(r: ApiResult<unknown>): Outcome {
+const UNSURE =
+  "HyperChat could not confirm this change. It may have gone through: the details below were read again. Check them before trying again.";
+
+/** `unsure`: what a screen says instead when there is no clear answer and its details would not tell. */
+export function outcomeOf(r: ApiResult<unknown>, unsure = UNSURE): Outcome {
   if (r.ok) return { kind: "done" };
   const e = r.error;
   if (e.kind === "unauthorized") return { kind: "signedOut" };
   if (e.kind === "http" && e.reason === "mfa_required") return { kind: "passkey" };
-  // payments_unavailable is a 503 sent before anything is written: a refusal, not an unclear answer (0106)
-  if (e.kind === "http" && (e.status < 500 || e.code === "payments_unavailable"))
+  // two 503s are refusals, not unclear answers: payments_unavailable is sent before anything is written (0106), and
+  // not_stored only when it is certain that nothing was (0147)
+  if (e.kind === "http" && (e.status < 500 || e.code === "payments_unavailable" || e.code === "not_stored"))
     return { kind: "refused", text: e.error };
-  return {
-    kind: "unsure",
-    text:
-      (e.kind === "http" ? `${e.error} ` : "") +
-      "HyperChat could not confirm this change. It may have gone through: the details below were read again. Check them before trying again.",
-  };
+  // the API says itself how to find out (0147)
+  if (e.kind === "http" && e.code === "outcome_unknown") return { kind: "unsure", text: e.error };
+  return { kind: "unsure", text: (e.kind === "http" ? `${e.error} ` : "") + unsure };
 }
 
 // ── Creators and onboarding (phase 5c): backend/app/admin/repository.py _CREATOR_COLS, admin_reads.py, onboarding ──

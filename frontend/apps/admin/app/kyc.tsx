@@ -125,13 +125,13 @@ type Guard = ReturnType<typeof useGuard>["guard"];
 export function useRun(ctx: Ctx, reread: () => void) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
-  async function run<T>(send: () => Promise<ApiResult<T>>, done: (data: T) => string) {
+  async function run<T>(send: () => Promise<ApiResult<T>>, done: (data: T) => string, unsure?: string) {
     if (busy) return false;
     setBusy(true);
     setNote(null);
     const r = await send();
     setBusy(false);
-    const o = outcomeOf(r);
+    const o = outcomeOf(r, unsure);
     if (o.kind === "signedOut" || o.kind === "passkey") {
       ctx.recheck();
       return false;

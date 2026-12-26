@@ -2,9 +2,19 @@
 PROVISIONAL, so these fixtures follow the documented fields and sample arithmetic; a real export or API response replaces
 them when the mapping is frozen."""
 
-import pytest
+import asyncio
+import uuid
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
+import psycopg
+import pytest
+from psycopg.pq import TransactionStatus
+from psycopg_pool import PoolTimeout
+
+from app.auth.service import AuthError
 from app.ledger import settlement_import as si
+from app.routers import ledger_settlements as route
 
 RZP_HEADER = "entity_id,type,debit,credit,amount,currency,fee,tax,settlement_id,settlement_utr,payment_id,settled_at\n"
 ST_HEADER = ("automatic_payout_id,balance_transaction_id,reporting_category,currency,gross,fee,net,payment_intent_id,"
@@ -134,8 +144,12 @@ def test_the_amount_unit_and_provider_are_required_choices():
 
 def test_limits_on_size_and_rows():
     assert refused("razorpay", b"a" * (si.MAX_BYTES + 1)).code == "too_large"
-    many = rzp(*[f"pay_{n},payment,0,100,100,INR,0,0,setl_1,,," for n in range(si.MAX_ROWS + 1)])
-    assert refused("razorpay", many).code == "too_many_rows"
+    many = [f"pay_{n},payment,0,100,100,INR,0,0,setl_1,,," for n in range(10_001)]
+    assert refused("razorpay", rzp(*many)).code == "too_many_rows"
+    assert len(si.parse_report("razorpay", rzp(*many[1:], ",,,,,,,,,,,"), "minor").rows) == 10_000  # and a blank line
+    items = [f"po_1,txn_{n},charge,usd,1.00,0,1.00,pi_1,,,," for n in range(10_001)]
+    assert refused("stripe", st(*items), "major").code == "too_many_rows"
+    assert len(si.parse_razorpay(rzp(*many), "minor").rows) == 10_001  # the settlement sync's reading keeps its own limit
     assert len(si.parse_report("razorpay", rzp(*[f"pay_{n},payment,0,100,100,INR,0,0,setl_1,,," for n in range(50)]),
                                "minor").rows) == 50
 
@@ -158,3 +172,96 @@ def test_blank_lines_are_skipped_and_a_blank_fee_is_zero():
     data = (RZP_HEADER + "\n" + "pay_1,payment,0,100,100,INR,,,setl_1,,,\n\n").encode()
     row = si.parse_report("razorpay", data, "minor").rows[0]
     assert (row["fee_minor"], row["tax_minor"], row["net_minor"], row["gross_minor"]) == (0, 0, 100, 100)
+
+
+# ── what a failed import says: "nothing was stored" only when that is certain ────
+
+class FakeDb:
+    """One connection that fails where the test says; `status` is what it answers about its transaction afterwards."""
+
+    def __init__(self, at: str, error: Exception, status: TransactionStatus = TransactionStatus.UNKNOWN):
+        self.at, self.error, self.sent = at, error, []
+        self.info = SimpleNamespace(transaction_status=status)
+
+    def _reach(self, step: str) -> None:
+        self.sent.append(step)
+        if step == self.at:
+            raise self.error
+
+    @asynccontextmanager
+    async def connection(self):
+        self._reach("connect")
+        yield self
+
+    @asynccontextmanager
+    async def transaction(self):
+        self._reach("begin")
+        yield
+        self._reach("commit")
+
+    @asynccontextmanager
+    async def cursor(self, row_factory=None):
+        yield self
+
+    async def execute(self, sql, _args):
+        self._reach("consume" if "stepup_consume" in sql else "preview" if "_preview(" in sql else "import")
+
+    async def fetchone(self):
+        return {"r": "ok"} if self.sent[-1] == "consume" else {"r": {"result": "imported", "batch_id": 1}}
+
+
+def _asked(database: FakeDb, *, dry_run: bool = False, rows: int = 1) -> AuthError:
+    body = rzp(*[f"pay_{n},payment,0,100,100,INR,0,0,setl_1,,," for n in range(rows)])
+
+    async def stream():
+        yield body
+    request = SimpleNamespace(headers={}, stream=stream, app=SimpleNamespace(state=SimpleNamespace(db=database)))
+    grant = SimpleNamespace(**dict.fromkeys(("grant_id", "user_id", "session_id", "action", "target", "params_hash"), "x"))
+    with pytest.raises(AuthError) as caught:
+        asyncio.run(route.import_settlement(
+            request, provider="razorpay", amount_unit="minor", filename="TEST-ONLY.csv", expected_sha256=None,
+            dry_run=dry_run, current=SimpleNamespace(user=SimpleNamespace(id=uuid.uuid4())),
+            stepup=SimpleNamespace(bind=lambda target, params: grant)))
+    return caught.value
+
+
+FAILED, LOST = TransactionStatus.INERROR, TransactionStatus.UNKNOWN
+CANCELLED, OTHER, GONE = psycopg.errors.QueryCanceled("x"), psycopg.errors.DiskFull("x"), psycopg.OperationalError("x")
+
+
+@pytest.mark.parametrize("at, error, status, expected", [
+    ("connect", PoolTimeout("x"), LOST, route._BUSY),
+    ("consume", CANCELLED, FAILED, route._STOPPED),
+    ("import", CANCELLED, FAILED, route._STOPPED),
+    ("import", OTHER, FAILED, route._FAILED),
+    # the same errors without the database's own word for it, and everything about the COMMIT
+    ("begin", GONE, LOST, route._UNKNOWN),
+    ("consume", GONE, LOST, route._UNKNOWN),
+    ("import", GONE, LOST, route._UNKNOWN),
+    ("import", CANCELLED, LOST, route._UNKNOWN),
+    ("import", OTHER, TransactionStatus.INTRANS, route._UNKNOWN),
+    ("import", OTHER, TransactionStatus.ACTIVE, route._UNKNOWN),
+    ("commit", GONE, LOST, route._UNKNOWN),
+    ("commit", CANCELLED, FAILED, route._UNKNOWN),
+    ("commit", OTHER, TransactionStatus.IDLE, route._UNKNOWN),
+])
+def test_a_failed_import_says_nothing_was_stored_only_with_the_databases_own_word(at, error, status, expected):
+    database = FakeDb(at, error, status)
+    answer = _asked(database)
+    assert (answer.status, answer.code, answer.error) == (503, *expected)
+    assert ("Nothing was stored" in answer.error) == (answer.code == "not_stored") == (expected != route._UNKNOWN)
+    assert database.sent[-1] == at
+
+
+@pytest.mark.parametrize("at", ["connect", "preview"])
+def test_a_failed_check_never_stored_anything(at):
+    answer = _asked(FakeDb(at, GONE), dry_run=True)
+    assert (answer.status, answer.code, answer.error) == (503, *route._CHECK_FAILED)
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_file_over_the_limit_is_refused_before_the_import_reaches_the_database(dry_run):
+    database = FakeDb("none", GONE)
+    answer = _asked(database, dry_run=dry_run, rows=10_001)
+    assert (answer.status, answer.code) == (422, "too_many_rows") and database.sent == []
+    assert answer.error == "The file has more than 10,000 lines. Nothing was stored. Export a shorter period."

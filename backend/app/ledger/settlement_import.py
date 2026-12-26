@@ -35,7 +35,8 @@ from app.payments.stripe import TWO_DECIMAL
 
 MAPPING = "provisional"
 MAX_BYTES = 10 * 1024 * 1024
-MAX_ROWS = 50_000
+MAX_ROWS = 50_000  # of one parse, the settlement sync's too, as the database's own limit
+MAX_FILE_ROWS = 10_000  # of an uploaded file: one import has the API's 15 seconds
 MAX_CELL = 200
 RAZORPAY_FORMAT, STRIPE_FORMAT = "razorpay-recon-1", "stripe-itemised-1"
 _REF = re.compile(r"^[A-Za-z0-9_]{1,80}\Z")
@@ -74,7 +75,7 @@ def _header(name: str) -> str:
     return re.sub(r"[\s\-]+", "_", (name or "").strip().lower())
 
 
-def _read(data: bytes) -> tuple[list[str], list[tuple[int, dict]]]:
+def _read(data: bytes, max_rows: int) -> tuple[list[str], list[tuple[int, dict]]]:
     if not data:
         raise SettlementFileError("empty")
     if len(data) > MAX_BYTES:
@@ -100,7 +101,7 @@ def _read(data: bytes) -> tuple[list[str], list[tuple[int, dict]]]:
                 continue  # a blank line
             if len(cells) != len(header) or any(len(c) > MAX_CELL * 5 for c in cells):
                 raise SettlementFileError("bad_row", f"row {number}")
-            if len(rows) >= MAX_ROWS:
+            if len(rows) >= max_rows:
                 raise SettlementFileError("too_many_rows")
             rows.append((number, {h: c.strip() for h, c in zip(header, cells)}))
     except csv.Error:
@@ -174,11 +175,11 @@ def _flag(cell: str, number: int, column: str) -> bool | None:
     raise SettlementFileError("bad_row", f"row {number}, column {column}")
 
 
-def parse_razorpay(data: bytes, unit: str) -> Parsed:
+def parse_razorpay(data: bytes, unit: str, max_rows: int = MAX_ROWS) -> Parsed:
     """Razorpay settlement reconciliation lines (per entity: pay_, rfnd_, adj_, trf_). Gross is `amount`; a credit row's
     `credit` must be amount - fee - tax and a debit row's `debit` amount + fee + tax (the documented sample), else the
     file is refused. `settled` is the column if present, else inferred from a non-empty `settled_at` (provisional)."""
-    header, rows = _read(data)
+    header, rows = _read(data, max_rows)
     _need(header, ("entity_id", "type", "settlement_id", "currency", "credit", "debit", "amount"))
     out = []
     for number, r in rows:
@@ -234,10 +235,10 @@ def parse_razorpay(data: bytes, unit: str) -> Parsed:
     return Parsed(RAZORPAY_FORMAT, unit, out)
 
 
-def parse_stripe(data: bytes, unit: str) -> Parsed:
+def parse_stripe(data: bytes, unit: str, max_rows: int = MAX_ROWS) -> Parsed:
     """The Stripe payout reconciliation (itemised) report: one balance transaction per row, in the payout's currency.
     The report's own `net` must equal gross - fee. A row without a payout id (a pending balance) refuses the file."""
-    header, rows = _read(data)
+    header, rows = _read(data, max_rows)
     _need(header, ("automatic_payout_id", "balance_transaction_id", "reporting_category", "currency", "gross", "fee",
                    "net"))
     out = []
@@ -275,10 +276,11 @@ def parse_stripe(data: bytes, unit: str) -> Parsed:
 
 
 def parse_report(provider: str, data: bytes, unit: str) -> Parsed:
+    """An uploaded file."""
     if unit not in ("minor", "major"):
         raise SettlementFileError("bad_request", "amount_unit")
     if provider == "razorpay":
-        return parse_razorpay(data, unit)
+        return parse_razorpay(data, unit, MAX_FILE_ROWS)
     if provider == "stripe":
-        return parse_stripe(data, unit)
+        return parse_stripe(data, unit, MAX_FILE_ROWS)
     raise SettlementFileError("bad_request", "provider")

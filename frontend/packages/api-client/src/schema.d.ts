@@ -1541,7 +1541,7 @@ export interface paths {
         };
         /**
          * Settlement Reconciliations
-         * @description Provider-reported net against the receipts. basis `line_sum` is only as complete as what was imported.
+         * @description The sum of the stored lines against the receipts (basis `line_sum`): only as complete as what was imported.
          */
         get: operations["settlement_reconciliations_api_v1_admin_ledger_settlements_reconciliations_get"];
         put?: never;

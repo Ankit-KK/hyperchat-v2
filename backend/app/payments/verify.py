@@ -3080,6 +3080,9 @@ HEAD_DELTAS = {
         table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _OWNER_RECORD_TABLES},
         runtime_rights={t: frozenset() for t in _OWNER_RECORD_TABLES},
     ),
+    "0147": no_payment_delta("two plain indexes on ledger_entries, for the settlement matching (by payment) and for what is "
+                             "asked per creator. The verifier compares no index; database/tests/test_migrations.py checks "
+                             "that both exist and are valid. No function, right or row changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

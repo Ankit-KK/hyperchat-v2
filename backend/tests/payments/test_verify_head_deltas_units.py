@@ -2783,3 +2783,23 @@ def test_the_owner_records_head_opens_only_the_receipt_and_the_closed_transfer_t
         *(f"{t}.{t}_owner_guard" for t in ("ledger_settlement_batches", "ledger_settlement_receipts", *tables))}
     assert all(snap["runtime_rights"][t] == [] for t in tables) and snap["roles"] == before["roles"]
     assert found(at(OWNER_RECORDS_HEAD), OWNER_RECORDS_HEAD) == []
+
+
+IMPORT_INDEXES_HEAD = "0147"  # two indexes on ledger_entries
+FIXTURE_IMPORT_INDEXES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{IMPORT_INDEXES_HEAD}.json"))
+                                    .read_text(encoding="utf-8"))
+
+
+def test_the_import_indexes_head_moves_no_payment_expectation():
+    """Head 0147 (ledger indexes): no PAY-15 payment object; its expectations are the preceding head's exactly; pinned by
+    its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(IMPORT_INDEXES_HEAD))
+    fixture = FIXTURE_IMPORT_INDEXES
+    assert list(fixture["heads"]) == [IMPORT_INDEXES_HEAD]
+    assert snapshot.digest(snap) == fixture["heads"][IMPORT_INDEXES_HEAD]
+    assert snap == fixture["snapshots"][fixture["heads"][IMPORT_INDEXES_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, IMPORT_INDEXES_HEAD) == fixture["behaviours"][
+        fixture["behaviour_heads"][IMPORT_INDEXES_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(IMPORT_INDEXES_HEAD) - 1]))
+    assert found(at(IMPORT_INDEXES_HEAD), IMPORT_INDEXES_HEAD) == []
