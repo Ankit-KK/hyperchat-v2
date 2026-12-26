@@ -37,7 +37,7 @@ const { SoundboardView } = await import("./soundboard");
 
 const creator = { id: "c1", slug: "tsukii", name: "Tsukii" };
 const terms = (over: object = {}) => ({
-  current_version: "soundboard-2026-10-13",
+  current_version: "soundboard-2026-12-20",
   eligible: true,
   accepted: true,
   accepted_at: "2026-12-01T10:00:00Z",

@@ -19,6 +19,7 @@ from tests.soundboard.test_soundboard_api import ROUTES, S, board, browser, call
 pytestmark = requires_db
 P = "/api/v1/public/streamers"
 OLD = "soundboard-2026-07-14"
+PREVIOUS = "soundboard-2026-10-13"  # superseded on 2026-12-20: it no longer counts
 TERMS_REQUIRED = (403, {"error": "Accept the current Custom Soundboard terms first"})
 DISABLED = (403, {"error": "Soundboard not enabled"})
 
@@ -57,7 +58,7 @@ def eligible(sid: str, on: bool = True) -> None:
 
 def test_status_for_every_state(sb):
     sid, _ = creator(sb, "authtest-sbt-st", enabled=False)
-    base = {"current_version": "soundboard-2026-10-13", "accepted_at": None}
+    base = {"current_version": "soundboard-2026-12-20", "accepted_at": None}
     assert status(sb, "authtest-sbt-st") == {**base, "eligible": False, "accepted": False, "revoked": False,
                                              "usable": False, "can_accept": True}
     eligible(sid)
@@ -141,7 +142,7 @@ def test_an_admin_who_owns_the_creator_accepts_as_owner(sb):
     assert [u for _, u, _, _ in acceptances(sid)] == [admin_id]
 
 
-@pytest.mark.parametrize("version", [OLD, "soundboard-2026-10-14", "", " soundboard-2026-10-13", "SOUNDBOARD-2026-10-13"])
+@pytest.mark.parametrize("version", [OLD, PREVIOUS, "soundboard-2026-12-21", "", " soundboard-2026-12-20", "SOUNDBOARD-2026-12-20"])
 def test_only_the_current_version_is_accepted(sb, version):
     sid, h = creator(sb, "authtest-sbt-ver", enabled=False)
     r = accept(sb, "authtest-sbt-ver", h, version)
@@ -216,6 +217,24 @@ def test_every_route_needs_the_current_unrevoked_acceptance(sb, setup):
     for method, path, body in ROUTES:
         r = call(sb, method, f"authtest-sbt-g{setup}", path, body, h)
         assert (r.status_code, r.json()) == TERMS_REQUIRED, (method, path)
+
+
+def test_an_acceptance_of_the_previous_version_no_longer_makes_it_usable(sb):
+    """Terms r3 (owner 2026-12-20): an eligible creator that had accepted soundboard-2026-10-13 must accept again;
+    the old row stays as history."""
+    platform(2)
+    sid, h = creator(sb, "authtest-sbt-prev", enabled=False)
+    eligible(sid)
+    accept_soundboard_terms(sid, version=PREVIOUS)
+    now = status(sb, "authtest-sbt-prev")
+    assert (now["accepted"], now["usable"], now["can_accept"]) == (False, False, True)
+    for method, path, body in ROUTES:
+        r = call(sb, method, "authtest-sbt-prev", path, body, h)
+        assert (r.status_code, r.json()) == TERMS_REQUIRED, (method, path)
+    assert sb.get(f"{P}/authtest-sbt-prev/soundboard").status_code == 404  # the public board stays off
+    assert accept(sb, "authtest-sbt-prev", h).status_code == 200
+    assert status(sb, "authtest-sbt-prev")["usable"] is True
+    assert [row[0] for row in acceptances(sid)] == [PREVIOUS, terms.VERSION]  # history is kept
 
 
 def test_routes_refuse_an_ineligible_creator_even_with_acceptance(sb):

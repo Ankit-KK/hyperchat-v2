@@ -9,7 +9,7 @@ All soundboard routes live under `/api/v1/dashboard/streamers/{streamer}/soundbo
   `/terms/accept`. Both are needed:
   - eligibility, granted by an admin (`streamers.soundboard_enabled`): otherwise
     `403 {"error": "Soundboard not enabled"}`;
-  - the owner's acceptance of the current terms version `soundboard-2026-10-13`, not revoked: otherwise
+  - the owner's acceptance of the current terms version `soundboard-2026-12-20`, not revoked: otherwise
     `403 {"error": "Accept the current Custom Soundboard terms first"}`. Older versions' acceptances never count.
 
 **Responses:**
@@ -19,7 +19,7 @@ All soundboard routes live under `/api/v1/dashboard/streamers/{streamer}/soundbo
 | Method | Path | Body | Success |
 |---|---|---|---|
 | GET | `/terms` | none | `{current_version, eligible, accepted, accepted_at, revoked, usable, can_accept}` (owner, linked account or admin) |
-| POST | `/terms/accept` | `{version: "soundboard-2026-10-13"}` | the same status object; owner only (`403 "Only the creator's owner can accept these terms"`); any other version `409 "Terms version is not current"`; a revoked acceptance `409 "This acceptance was revoked by HyperChat"`; repeating it changes nothing |
+| POST | `/terms/accept` | `{version: "soundboard-2026-12-20"}` | the same status object; owner only (`403 "Only the creator's owner can accept these terms"`); any other version `409 "Terms version is not current"`; a revoked acceptance `409 "This acceptance was revoked by HyperChat"`; repeating it changes nothing |
 | GET | `` | none | `{active[], hidden[], revision, budget}` |
 | PATCH | `` | `{hide[{id}], update[{id, display_name}], reorder[{id, order_index}], unhide[{id, order_index}]}` | `{visible_count}` |
 | POST | `/restore-defaults` | none | `{restored: true}` |
