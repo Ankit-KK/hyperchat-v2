@@ -343,12 +343,14 @@ def test_with_a_passkey_another_live_session_is_no_substitute(mode):  # noqa: F8
                      " VALUES (%s, %s, %s, now() + interval '2 hours', now() + interval '2 hours')",
                      (who, key_hash(), key_hash()))
         conn.execute("SET lock_timeout = '1s'")
+        conn.execute("UPDATE public.sessions SET idle_expires_at = clock_timestamp() + interval '4 seconds' WHERE id = %s",
+                     (session,))
         with db() as api, api.transaction(force_rollback=True):
             assert api.execute(CONSUME, spend).fetchone()[0] == "ok"
-            try:
+            with pytest.raises(psycopg.errors.LockNotAvailable):  # the spending holds the session: nobody ends it in between
                 conn.execute("UPDATE public.sessions SET revoked_at = now() WHERE id = %s", (session,))
-            except psycopg.errors.LockNotAvailable:
-                return  # the spending itself holds the session (0140): it cannot be ended in between at all
+            conn.execute("SELECT pg_sleep(greatest(0, extract(epoch FROM idle_expires_at - clock_timestamp())) + 0.1) "
+                         "FROM public.sessions WHERE id = %s", (session,))  # but it can expire
             with pytest.raises(REFUSED, match="who is signed in"), api.transaction():
                 api.execute(REOPEN, (who, app))
     assert grant_row(g["grant_id"]) == (False, None)
