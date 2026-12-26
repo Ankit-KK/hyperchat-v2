@@ -194,6 +194,7 @@ CONNECTS = {
     ("deploy/pay15-6b/common.sh", "curl"): "our own health page",
     ("deploy/tools/api-socket-install.sh", "curl"): "our own health page",
     ("deploy/tools/api-socket-rollback.sh", "curl"): "our own health page",
+    ("deploy/tools/restore-services.sh", "curl"): "our own health page",
     ("docs/operations/dev-permission-repair/apply.sh", "curl"): "our own health page",
     ("docs/operations/dev-permission-repair/mocktest.sh", "curl"): "writes a stand-in for curl",
     ("docs/operations/dev-permission-repair/reconcile.sh", "curl"): "our own health page",
