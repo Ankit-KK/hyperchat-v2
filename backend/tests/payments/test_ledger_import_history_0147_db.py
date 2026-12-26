@@ -20,10 +20,12 @@ from psycopg.types.json import Jsonb
 from tests.integration import db, fixture_db, requires_db
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_import_0147_db import WHEN, _admin, _mixed, _more, fill, lines, scans
+from tests.payments.test_ledger_db import _post
+from tests.payments.test_ledger_fx_settlement_db import _rzp_usd
 from tests.payments.test_ledger_settlement_db import ACTION, _line, _synced
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
 from tests.payments.test_payout_batches_db import record_approver
-from tests.payments.test_settlement_history_0124_db import _administrator, _rows_of, old_db  # noqa: F401 (old_db: the fixture)
+from tests.payments.test_settlement_history_0124_db import _administrator, _rows, _rows_of, old_db  # noqa: F401 (old_db: the fixture)
 from tests.stepup.test_stepup_db import grant, make_verifier
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env"), pytest.mark.timeout(1500)]  # the "before" figures take minutes
@@ -34,6 +36,12 @@ WRITTEN = ("settlements", "states", "lines", "line_states", "matches", "reconcil
 # what differs between two runs that store the same: the numbers and the times
 OWN = ["id", "line_id", "batch_id", "first_batch_id", "settlement_id", "created_at", "observed_at", "matched_at",
        "computed_at"]
+
+# what a new row belongs to, in place of the number that names it
+_LINE = ("(SELECT concat(s.provider_ref, ' ', l.line_ref) FROM public.ledger_settlement_lines l "
+         "JOIN public.ledger_settlements s ON s.id = l.settlement_id WHERE l.id = x.line_id)")
+_SETTLEMENT = "(SELECT s.provider_ref FROM public.ledger_settlements s WHERE s.id = x.settlement_id)"
+BELONGS_TO = {"states": _SETTLEMENT, "lines": _SETTLEMENT, "line_states": _LINE, "matches": _LINE}
 
 
 @pytest.fixture
@@ -196,13 +204,15 @@ def _plans(record, name: str, who: tuple, provider: str, rows: list[dict]) -> tu
         assert conn.execute(IMPORT, args).fetchone()[0]["result"] == "imported"
         conn.remove_notice_handler(noted)
         conn.execute("RESET ROLE")
-        own = "((to_jsonb(x) #- '{context,match_id}') - %s::text[])::text"
-        stored = {t: conn.execute(f"SELECT count(*), md5(string_agg(q.r, '' ORDER BY q.r)) FROM (SELECT {own} AS r "
-                                  f"FROM public.ledger_settlement_{t} x WHERE x.id > %s) q", (OWN, last[t])).fetchone()
+        def content(table: str, where: str, value: str, *args) -> tuple:
+            return conn.execute(f"SELECT count(*), md5(string_agg(q.r, '' ORDER BY q.r)) FROM (SELECT concat({value}) AS r "
+                                f"FROM public.{table} x WHERE {where}) q", args).fetchone()
+        new = "(to_jsonb(x) #- '{context,match_id}') - %s::text[]"
+        stored = {t: content(f"ledger_settlement_{t}", "x.id > %s", f"{new}, ' ', {BELONGS_TO.get(t, 'NULL')}", OWN, last[t])
                   for t in WRITTEN}
-        # an alert of this transaction has its start as its time
-        stored["alerts"] = conn.execute(f"SELECT count(*), md5(string_agg(q.r, '' ORDER BY q.r)) FROM (SELECT {own} AS r "
-                                        "FROM public.system_alerts x WHERE x.created_at = now()) q", (OWN,)).fetchone()
+        for t in WRITTEN:  # the rows that were there already, whole
+            stored[f"{t}_before"] = content(f"ledger_settlement_{t}", "x.id <= %s", "to_jsonb(x)", last[t])
+        stored["alerts"] = content("system_alerts", "x.created_at = now()", new, OWN)  # its transaction's start is its time
         stored["alert_messages"] = dict(conn.execute("SELECT x.message, count(*) FROM public.system_alerts x "
                                                      "WHERE x.created_at = now() GROUP BY 1").fetchall())
         stored["confirmed"] = _confirmed(conn)
@@ -275,12 +285,22 @@ def _changes(who: tuple, provider: str, rows: list[dict], sha: str, g: dict) -> 
 
 
 def test_a_smaller_mixed_file_stores_the_same_rows_in_every_table(at_0147, record_property):
-    """Not only the answer: every row of every table, before and after 0147. One file per provider, each with every class that
-    it can get, partly stored already."""
+    """Not only the answer: every row of every table, before and after 0147, and across the migration itself. One file per
+    provider, with rupee and foreign payments and every class that each can get, partly stored already."""
     migrate, who = at_0147
     fill(2_000)
     razorpay = _mixed("SMALL", 100)
     assert _synced(razorpay[:20], receipt=False)["result"] == "applied"
+    # dollar donations through Razorpay: paid out in rupees, at another rate, twice, in dollars, and known from the file alone
+    foreign = [_rzp_usd(_creator(), post=False) for _ in range(5)]
+    paid = [pid for _, pid in foreign]
+    late = [[_line("FX_1", paid[0], 890740, settlement="setl_FXINR"), _line("FX_2", paid[1], 889900, settlement="setl_FXINR"),
+             _line("FX_3", paid[2], 890740, settlement="setl_FXINR"), _line("FX_4", paid[2], 890740, settlement="setl_FXINR")],
+            [_line("FX_5", paid[3], 10000, settlement="setl_FXUSD", currency="USD")]]
+    for rows in late:
+        assert _synced(rows, receipt=False)["result"] == "applied"
+    assert [_post(did) for did, _ in foreign] == ["recognized"] * 5
+    razorpay += [*late[0], *late[1], _line("FX_6", paid[4], 890740, settlement="setl_FXFILE")]
     # 12 payouts of 20 lines: 4 confirmed and booked late, 4 confirmed and compared already, 4 known from the file alone
     payouts = [_payout(n, 2, 2, size=20) for n in range(12)]
     for n in (1, 5):  # the second payment of the same donation has another amount
@@ -291,18 +311,25 @@ def test_a_smaller_mixed_file_stores_the_same_rows_in_every_table(at_0147, recor
     _paid_out(payouts[4:8])
     files = {"razorpay": razorpay, "stripe": [row for rows in payouts for row in rows]}
     approved = {provider: _approval(who, provider, rows) for provider, rows in files.items()}  # unused: each run is undone
+    stored = _rows()
     after = {provider: _changes(who, provider, rows, *approved[provider]) for provider, rows in files.items()}
     down = migrate("0124", down=True)
     assert down.returncode == 0, down.stderr[-1500:]
+    assert _rows() == stored  # neither the migration nor an import that was undone changed a row
     before = {provider: _changes(who, provider, rows, *approved[provider]) for provider, rows in files.items()}
+    migrate("0147")
+    assert _rows() == stored
     for provider, (result, changed) in after.items():
         record_property(f"small_{provider}_result", json.dumps(result, sort_keys=True))
         record_property(f"small_{provider}_rows_gone_and_new", json.dumps({t: [len(x) for x in c] for t, c in changed.items()}))
     assert after == before
     result, changed = after["razorpay"]
-    assert (result["lines_new"], result["lines_existing"]) == (40, 20)
-    assert set(result["classes"]) == {"exact", "unexplained", "unmatched", "not_compared"}
-    assert len(changed["ledger_settlement_lines"][1]) == len(changed["ledger_settlement_matches"][1]) == 40
+    assert (result["lines_new"], result["lines_existing"]) == (41, 25)
+    assert result["classes"] == {"exact": 46, "fx_difference": 1, "needs_fx_evidence": 1, "pending": 1, "unexplained": 8,
+                                 "unmatched": 5, "not_compared": 4}
+    assert len(changed["ledger_settlement_lines"][1]) == 41
+    assert len(changed["ledger_settlement_matches"][1]) == 46  # 41 new lines and 5 booked late
+    assert [json.loads(row)["message"] for row in changed["system_alerts"][1]] == ["refused_duplicate_evidence"]
     result, changed = after["stripe"]
     assert (result["lines_new"], result["lines_existing"]) == (80, 160)
     assert result["classes"] == {"exact": 70, "fx_difference": 37, "needs_fx_evidence": 36, "pending": 72, "unmatched": 1,
