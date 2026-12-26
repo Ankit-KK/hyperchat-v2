@@ -247,12 +247,12 @@ def _before_and_after(record, migrate, who: tuple, provider: str, rows: list[dic
 # ── every stored row, for a smaller file ────────────────────────────────────────
 
 def _plain(value, names: dict, began: str, key: str = ""):
-    """The value without what differs between two runs: a row's own number, a number that names another settlement row (that
-    row's own content instead), and the time of the import."""
+    """The value without what differs between two runs: a row's own number, the transaction's number in the spent approval, a
+    number that names another settlement row (that row's own content instead), and the time of the import."""
     if key in names and value is not None:
         return names[key][value]
     if isinstance(value, dict):
-        return {k: _plain(v, names, began, k) for k, v in value.items() if k != "id"}
+        return {k: _plain(v, names, began, k) for k, v in value.items() if k not in ("id", "consumed_txid")}
     if isinstance(value, str) and re.match(r"\d{4}-\d\d-\d\dT", value) and value >= began:
         return "during the import"
     return value
@@ -272,8 +272,10 @@ def _changes(who: tuple, provider: str, rows: list[dict], sha: str, g: dict) -> 
     settlement = {i: row["provider_ref"] for i, row in found["s"].items()}
     batch = {i: row["sha256"] for i, row in found["_batches"].items()}
     line = {i: f"{settlement[row['settlement_id']]} {row['line_ref']}" for i, row in found["_lines"].items()}
+    # an alert names the newest match of its payment: which of two lines came last is the plan's order, not a result
+    payment = {i: f"{settlement[row['settlement_id']]} {row['provider_payment_id']}" for i, row in found["_lines"].items()}
     names = {"settlement_id": settlement, "batch_id": batch, "first_batch_id": batch, "line_id": line,
-             "match_id": {i: f"{row['class']} {line[row['line_id']]}" for i, row in found["_matches"].items()}}
+             "match_id": {i: payment[row["line_id"]] for i, row in found["_matches"].items()}}
     changed = {}
     for table in after:
         old, new = Counter(before[table]), Counter(after[table])
