@@ -13,6 +13,7 @@ import { Kyc } from "./kyc";
 import { AlertDeliveryBanner } from "./alert-delivery-banner";
 import { Operations } from "./operations";
 import { Invoices } from "./invoices";
+import { PayoutBatches } from "./payouts";
 import { Partners } from "./partners";
 import { Settlements } from "./settlements";
 import { Users } from "./users";
@@ -306,7 +307,8 @@ type Tab =
   | "ops"
   | "settlements"
   | "partners"
-  | "invoices";
+  | "invoices"
+  | "payouts";
 
 function AdminHome({
   admin,
@@ -344,6 +346,7 @@ function AdminHome({
               ["partners", "Partners"],
               ["invoices", "Agency invoices"],
               ["settlements", "Settlements"],
+              ["payouts", "Payout batches (shadow)"],
             ] as const
           ).map(([key, label]) => (
             <li key={key}>
@@ -369,6 +372,7 @@ function AdminHome({
       {tab === "partners" && <Partners ctx={ctx} />}
       {tab === "invoices" && <Invoices ctx={ctx} />}
       {tab === "settlements" && <Settlements ctx={ctx} />}
+      {tab === "payouts" && <PayoutBatches ctx={ctx} />}
     </section>
   );
 }

@@ -163,6 +163,12 @@ export function describe({ action, params }: StepUpAction, who = "this creator",
         : `Record that the identity and payment details of ${who} are verified (masked details only). It lets its invoices be approved and, once agency payments are switched on, paid. It pays nothing.`;
     case "agency.affiliation.activate":
       return `Activate the partnership ${who}: it becomes effective from now. No commission is earned for anything before now and no money moves. It is refused while the identity check against existing creators is unavailable or finds a match.`;
+    case "payout.batch.approve":
+      return `Approve the SHADOW payout batch ${who} as you reviewed it (digest ${s("digest").slice(0, 12)}…). Only the owner's recorded account may. This approves a record in shadow mode: nothing is paid, no money moves and no payout is sent to any bank.`;
+    case "payout.batch.reject":
+      return `Reject the SHADOW payout batch ${who} (reason: ${s("reason")}): every instruction in it is voided and a new batch has to be built. Only the owner's recorded account may. Nothing is paid either way.`;
+    case "payout.manifest.export":
+      return `Build the SHADOW manifest of the payout batch ${who}: a file listing what would be paid, marked as shadow on its first line. The owner's recorded account must have approved the batch. Building it pays nothing and sends nothing anywhere.`;
     case "payments.refund.confirm":
       return `Record that the refund of the duplicate payment ${who} was made (Razorpay) or asked of the partner (Stripe), reference ${s("reference")}: "${s("reason")}". The payment then reads "confirmed", not "refunded": a refund counts only with the provider's signed evidence. This only records it: it never refunds anything and moves no money.`;
     case "creator.soundboard":
