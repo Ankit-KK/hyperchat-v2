@@ -3,7 +3,8 @@ use that is not in provider_calls_allowlist.py; test_provider_client_requests.py
 
 The rules:
   address  a provider's address stands in a file other than the clients
-  route    our own route that starts a payment is named at a place that is not listed: whoever calls it makes an order
+  route    our own route that starts a payment, or the operator's tool that creates a test order, is named at a place that
+           is not listed, or with another method than listed: whoever calls it makes an order
   library  a file that is not listed can open a connection or start a program (in a script: curl, wget;
            in the website: a provider's package)
   request  a client sends anything but a plain GET that is not exactly one of the listed requests
@@ -33,7 +34,8 @@ What reading cannot see:
   - the automatic tests: they give the clients a made-up transport, but nothing here enforces that;
   - in a file that is not Python: an address that comes from a variable, or a settings file that is loaded as a whole
     with the keys in it; a file is listed once for curl, so a second curl in it is not noticed;
-  - a name that a migration looks up while it runs.
+  - a name that a migration looks up while it runs;
+  - the method of a listed route, when it does not stand on the same line as the path.
 It guards against mistakes, not against someone hiding a call. A change of the list needs an independent review, and no
 test can enforce that."""
 
@@ -55,7 +57,9 @@ NO_CODE = {".md", ".webm", ".ttf", ".woff", ".woff2", ".png", ".jpg", ".ico", ".
 AUTOMATIC_TESTS = {"backend/tests", "database/tests"}
 INSTALLED = {"node_modules", "__pycache__", "venv", "dist", "build", "test-results", "playwright-report"}
 ADDRESS = re.compile(r"(?<![\w.-])[\w.-]*\b(?:razorpay|stripe)\.com", re.IGNORECASE)
-PAYS = re.compile(r"/(?:donations|attempts)(?![\w/-])")  # how our own routes end that start a payment
+# how our own routes end that start a payment; the operator's tool and its switch; and the method on the same line
+PAYS = re.compile(r"/(?:donations|attempts)(?![\w/-])|\bsmoke_integrations\b|\bHYPERCHAT_SMOKE_RAZORPAY_ORDER\b")
+BY_METHOD = re.compile(r"""\.(get|post|put|patch|delete)\(|["'](GET|POST|PUT|PATCH|DELETE)["']""")
 CONNECTS_BY = re.compile(r"""(?<!\.)\b(?:curl|wget)\b(?!-)"""  # x.curl is a settings file's name
                          r"""|(?:from|import|require)\b[\s(]*["'](?:@stripe/[\w-]+|stripe|razorpay)\b""")
 LIBRARIES = ("httpx", "httpcore", "httplib2", "websockets", "requests", "aiohttp", "urllib.request", "urllib3", "http.client", "socket", "pycurl", "boto3",
@@ -208,7 +212,7 @@ def scan(files: dict[str, str], allowed=ALLOWED, off: tuple[str, ...] = ()) -> s
     for path, r in readers.items():
         if path not in allowed.PROVIDER_FILES:
             found |= _client(r)
-    found |= _text(readers, others, allowed)
+    found |= _text(files, readers, others, allowed)
     found |= _key(readers, others, allowed) | _library(readers, others, allowed) | _lookup(readers, allowed) | _caller(readers, allowed)
     for path in allowed.PROVIDER_FILES:
         if path in readers:
@@ -226,9 +230,10 @@ def program_lines(path: str, text: str) -> list[tuple[int, str]]:
             and any(p.search(line) for p in (ADDRESS, PAYS, CONNECTS_BY, SECRET, SECRET_TABLES, ASKS))]
 
 
-def _text(readers: dict, others: dict, allowed) -> set[tuple[str, str]]:
+def _text(files: dict, readers: dict, others: dict, allowed) -> set[tuple[str, str]]:
     """What a file says: a provider's address, our own paying routes, and in a file that is not Python a client's name."""
-    texts = {path: [(line, text) for _, line, text in r.texts] for path, r in readers.items()} | others
+    texts = {path: [(line, text) for _, line, text in r.texts] + [(line, full) for _, line, full, _ in r.imports]
+             for path, r in readers.items()} | others
     found = set()
     for rule, pattern, listed, where in (("address", ADDRESS, allowed.ADDRESSES, texts), ("route", PAYS, allowed.PAYS, texts),
                                          ("script", ASKS, {}, others)):
@@ -239,6 +244,9 @@ def _text(readers: dict, others: dict, allowed) -> set[tuple[str, str]]:
             for line, text in those:
                 for hit in pattern.findall(text):
                     key = (path, hit.lower() if rule == "address" else hit)
+                    if rule == "route" and hit.startswith("/"):
+                        method = BY_METHOD.search(files[path].splitlines()[line - 1])
+                        key += ((method[1] or method[2]).upper() if method else "",)
                     seen[key] += 1
                     lines[key] = line
         found |= _compare(rule, seen, {key: count for key, (count, _) in listed.items()}, lines)
@@ -588,6 +596,12 @@ CASES = {
     # an order through our own route
     "a donation started by a tool": ("route", "tests/e2e/smoke_dev_backend.py", END,
         '\n\ndef made_up(slug):\n    httpx.post(f"{API}/api/v1/public/streamers/{slug}/donations", json={})\n'),
+    "a workflow that starts the operator's tool": ("route", ".github/workflows/made-up.yml", None,
+        "run: python tests/e2e/smoke_integrations.py\n"),
+    "a service that sets the tool's switch": ("route", "deploy/systemd/made-up.service", None,
+        "[Service]\nEnvironment=HYPERCHAT_SMOKE_RAZORPAY_ORDER=1\n"),
+    "a program that uses the operator's tool": ("route", "tests/e2e/made_up.py", None,
+        "import smoke_integrations\n\nsmoke_integrations.main({}, [])\n"),
     "a new attempt by the worker": ("route", WORKER, END,
         '\n\nasync def made_up(http, order):\n    await http.post("/api/v1/public/donations/" + order + "/attempts")\n'),
     "a donation started by the website elsewhere": ("route", "frontend/apps/web/lib/made-up.ts", None,
@@ -728,6 +742,14 @@ def test_another_address_in_a_listed_function_is_new_and_the_listed_one_is_gone(
     case = changed(files, RAZORPAY, '"POST", "/orders"', '"POST", "/payouts"')
     assert {r for r, _ in scan(case)} == {"request", "missing"}
     assert scan(case, off=("request", "missing")) == set()
+
+
+@pytest.mark.parametrize("path, old, new", [
+    ("frontend/apps/admin/lib/admin.ts", 'adminApi.get("/api/v1/admin/donations"',
+     'adminApi.post("/api/v1/public/streamers/x/donations"'),
+    ("tests/e2e/smoke_dev_backend.py", 'owner_a.get(base + "/donations"', 'owner_a.write("POST", base + "/donations"')])
+def test_a_listed_read_turned_into_a_donation_is_new_and_the_read_is_gone(files, path, old, new):
+    assert {r for r, _ in scan(changed(files, path, old, new))} == {"route", "missing"}
 
 
 def test_a_missing_client_file_is_a_failure(files):

@@ -275,21 +275,24 @@ ADDRESSES = {
     ("frontend/apps/web/lib/headers.ts", "lumberjack.razorpay.com"): (1, "the same rule for the browser"),
 }
 
-# Where a path ends like our two routes that start a payment: {(file, end): (how often, why)}. Whoever sends a POST to
-# them makes a provider order without touching a client.
+# Where a path ends like our two routes that start a payment: {(file, end, method): (how often, why)}. Whoever sends a
+# POST to them makes a provider order without touching a client. The method is empty when it stands on another line. Also:
+# who names the operator's tool that can create a test order, or its switch.
 PAYS = {
-    ("backend/app/routers/payments.py", "/donations"): (2, "the route itself, and the start of its group's paths"),
-    ("backend/app/routers/payments.py", "/attempts"): (1, "the route itself"),
-    ("frontend/apps/web/app/(public)/[slug]/donor-api.ts", "/donations"): (1, "the donor starts a donation"),
-    ("frontend/apps/web/app/(public)/[slug]/donor-api.ts", "/attempts"): (1, "the donor pays another way"),
-    ("frontend/apps/web/app/(public)/[slug]/donate-panel.tsx", "/donations"): (1, "a comment behind a line of code"),
-    ("frontend/openapi/openapi.json", "/donations"): (3, "the description of the API: this route and two that read"),
-    ("frontend/openapi/openapi.json", "/attempts"): (1, "the description of the API"),
-    ("frontend/packages/api-client/src/schema.d.ts", "/donations"): (3, "the same description as types"),
-    ("frontend/packages/api-client/src/schema.d.ts", "/attempts"): (1, "the same description as types"),
-    ("backend/app/routers/admin_reads.py", "/donations"): (1, "another route: GET, the list for administrators"),
-    ("backend/app/routers/dashboard.py", "/donations"): (1, "another route: GET, a creator's list"),
-    ("frontend/apps/admin/lib/admin.ts", "/donations"): (1, "reads the list for administrators"),
-    ("frontend/apps/web/app/(dashboard)/dashboard/creator-api.ts", "/donations"): (1, "reads a creator's list"),
-    ("tests/e2e/smoke_dev_backend.py", "/donations"): (2, "reads a creator's list, twice; only with GET"),
+    ("backend/app/routers/payments.py", "/donations", "POST"): (1, "the route itself"),
+    ("backend/app/routers/payments.py", "/donations", ""): (1, "the start of its group's paths"),
+    ("backend/app/routers/payments.py", "/attempts", "POST"): (1, "the route itself"),
+    ("frontend/apps/web/app/(public)/[slug]/donor-api.ts", "/donations", "POST"): (1, "the donor starts a donation"),
+    ("frontend/apps/web/app/(public)/[slug]/donor-api.ts", "/attempts", ""): (1, "the donor pays another way"),
+    ("frontend/apps/web/app/(public)/[slug]/donate-panel.tsx", "/donations", ""): (1, "a comment behind a line of code"),
+    ("frontend/openapi/openapi.json", "/donations", ""): (3, "the description of the API: this route and two that read"),
+    ("frontend/openapi/openapi.json", "/attempts", ""): (1, "the description of the API"),
+    ("frontend/packages/api-client/src/schema.d.ts", "/donations", ""): (3, "the same description as types"),
+    ("frontend/packages/api-client/src/schema.d.ts", "/attempts", ""): (1, "the same description as types"),
+    ("backend/app/routers/admin_reads.py", "/donations", "GET"): (1, "another route: the list for administrators"),
+    ("backend/app/routers/dashboard.py", "/donations", "GET"): (1, "another route: a creator's list"),
+    ("frontend/apps/admin/lib/admin.ts", "/donations", "GET"): (1, "reads the list for administrators"),
+    ("frontend/apps/web/app/(dashboard)/dashboard/creator-api.ts", "/donations", "GET"): (1, "reads a creator's list"),
+    ("tests/e2e/smoke_dev_backend.py", "/donations", "GET"): (2, "reads a creator's list, twice"),
+    ("tests/e2e/integration_policy.py", "HYPERCHAT_SMOKE_RAZORPAY_ORDER"): (5, "decides whether the tool may order"),
 }
