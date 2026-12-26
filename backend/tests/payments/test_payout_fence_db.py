@@ -20,10 +20,10 @@ from tests.payments.test_accounting_db import _paid
 from tests.payments.test_ledger_db import LEDGER, as_role
 from tests.payments.test_ledger_payout_db import _admin, _build, _now
 from tests.payments.test_ledger_stripe_db import _stripe_paid
-from tests.payments.test_payout_batches_db import (  # noqa: F401 (policy, api: the fixtures)
+from tests.payments.test_payout_batches_db import (  # noqa: F401 (confirmed, policy, api: the fixtures)
     _admin_session, _age_event, _approve, _batch, _close, _creator, _digest, _earn, _events, _export, _post_with,
     _prepare, _voided, _written,
-    gate_open, policy)
+    confirmed, gate_open, policy)
 from tests.payments.test_reversals_b_db import _monitor_ran
 from tests.stepup.test_mfa_api import ceremony
 from tests.stepup.test_sec_a_f_db import GRANT, api  # noqa: F401 (api: the fixture)
@@ -343,11 +343,12 @@ def _fenced() -> list[str]:
 
 
 @pytest.mark.parametrize("table", ["donation_accounting_evaluations", "donation_reversals", "donations",
-                                   "ledger_adjustments", "ledger_entries", "ledger_fx_settlements",
+                                   "ledger_adjustments", "ledger_creator_reserve_events", "ledger_entries",
+                                   "ledger_fx_settlements", "payment_recovery_events",
                                    "ledger_fx_share_settlements", "ledger_payout_instruction_voids",
                                    "ledger_settlement_lines", "ledger_settlement_matches", "ledger_settlement_receipts",
                                    "ledger_payout_batch_events", "ledger_payout_batch_lines",
-                                   "ledger_payout_instruction_donations",
+                                   "ledger_payout_instruction_donations", "ledger_payout_instruction_shares",
                                    "ledger_payout_instructions", "ledger_payout_rules", "payment_accounting_state",
                                    "payment_evidence_mismatch_resolutions", "payment_integrity_events",
                                    "payment_monitor_runs", "payment_reversal_monitor_runs", "payment_webhook_events",

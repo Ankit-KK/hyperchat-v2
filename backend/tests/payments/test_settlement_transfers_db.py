@@ -19,7 +19,7 @@ from app.routers.ledger_settlements import ReceiptDocument, transfer_step_up
 from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_user, requires_db
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import LEDGER, as_role
-from tests.payments.test_ledger_payout_db import _build, _now
+from tests.payments.test_ledger_payout_db import _build, _now, confirmed
 from tests.payments.test_ledger_settlement_db import (  # noqa: F401 (_clean, importer: fixtures)
     REFUSED,
     TRANSFER_TABLES,

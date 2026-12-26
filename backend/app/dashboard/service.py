@@ -11,6 +11,7 @@ from app.dashboard import validation as v
 from app.dashboard.models import (
     AgencyPartnership,
     CreatorAgency,
+    CreatorReserves,
     DashboardSettings,
     DisplayNameResult,
     DonationItem,
@@ -91,6 +92,9 @@ class DashboardService:
     async def agency(self, access: StreamerAccess) -> CreatorAgency:
         row = await self.repo.agency_partnership(access.streamer.id)
         return CreatorAgency(partnership=AgencyPartnership(**row) if row else None)
+
+    async def reserves(self, access: StreamerAccess) -> CreatorReserves:
+        return CreatorReserves(reserves=await self.repo.reserves(access.streamer.id))
 
     async def donation_stats(self, access: StreamerAccess) -> DonationStats:
         """Revenue over every paid donation (any moderation status), bucketed by IST day and month."""

@@ -71,6 +71,7 @@ from app.routers import (
     health,
     ledger_fee_rates,
     ledger_settlement_sync,
+    ledger_creator_reserves,
     ledger_settlements,
     kyc,
     mfa,
@@ -348,6 +349,7 @@ def create_app() -> FastAPI:
     app.include_router(agency_invoices.admin_invoices_router)
     app.include_router(agency_invoices.admin_agency_invoicing_router)
     app.include_router(admin_payouts_router)  # 0090: shadow payout batches
+    app.include_router(ledger_creator_reserves.router)
     app.include_router(ledger_settlements.router)
     app.include_router(ledger_settlement_sync.router)
     app.include_router(ledger_fee_rates.router)

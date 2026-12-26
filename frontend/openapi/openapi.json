@@ -33,6 +33,123 @@
         "title": "AcceptIn",
         "type": "object"
       },
+      "AdjustmentIn": {
+        "additionalProperties": false,
+        "description": "A write-off that was too high (`written_off_too_much` in the list) is resolved with `resolves`: usually a deduction, so\nan amount below 0. Only then the kind may be left out. Leaving the money with the creator needs kind `write_off_left`\nand the exact amount.",
+        "properties": {
+          "amount_inr_paise": {
+            "maximum": 9999999999999.0,
+            "minimum": -9999999999999.0,
+            "title": "Amount Inr Paise",
+            "type": "integer"
+          },
+          "covers": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoversIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence_ref": {
+            "maxLength": 500,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
+            "title": "Evidence Ref",
+            "type": "string"
+          },
+          "evidence_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Evidence Sha256",
+            "type": "string"
+          },
+          "follows": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Follows"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "adjustment",
+                  "fee_waiver",
+                  "write_off",
+                  "write_off_left"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 10,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "recorded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded At"
+          },
+          "resolves": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolves"
+          },
+          "undoes": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undoes"
+          }
+        },
+        "required": [
+          "amount_inr_paise",
+          "reason",
+          "evidence_ref",
+          "evidence_sha256"
+        ],
+        "title": "AdjustmentIn",
+        "type": "object"
+      },
       "AdminDonationItem": {
         "additionalProperties": false,
         "properties": {
@@ -1554,6 +1671,78 @@
         "title": "ConfirmRequest",
         "type": "object"
       },
+      "ConfirmationIn": {
+        "additionalProperties": false,
+        "description": "What the owner compared: the values of the GET, and the evidence of the comparison.",
+        "properties": {
+          "adjustments": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Adjustments",
+            "type": "integer"
+          },
+          "database": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Database",
+            "type": "string"
+          },
+          "evidence_ref": {
+            "maxLength": 500,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
+            "title": "Evidence Ref",
+            "type": "string"
+          },
+          "evidence_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Evidence Sha256",
+            "type": "string"
+          },
+          "exported_voids": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Exported Voids",
+            "type": "integer"
+          },
+          "exports": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Exports",
+            "type": "integer"
+          },
+          "fingerprint_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Fingerprint Sha256",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 10,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "reserve_steps": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Reserve Steps",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "database",
+          "fingerprint_sha256",
+          "reserve_steps",
+          "adjustments",
+          "exports",
+          "exported_voids",
+          "reason",
+          "evidence_ref",
+          "evidence_sha256"
+        ],
+        "title": "ConfirmationIn",
+        "type": "object"
+      },
       "Contact": {
         "additionalProperties": false,
         "description": "The agency's one contact. Sent whole: it replaces the stored contact.",
@@ -1662,6 +1851,36 @@
         "title": "CorrectionIn",
         "type": "object"
       },
+      "CoversIn": {
+        "additionalProperties": false,
+        "description": "What a lost write-off covered, as the register holds it.",
+        "properties": {
+          "debts": {
+            "items": {
+              "$ref": "#/components/schemas/DebtIn"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Debts",
+            "type": "array"
+          },
+          "held_back": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "title": "Held Back",
+            "type": "array"
+          }
+        },
+        "required": [
+          "debts",
+          "held_back"
+        ],
+        "title": "CoversIn",
+        "type": "object"
+      },
       "CreatorAgency": {
         "additionalProperties": false,
         "properties": {
@@ -1731,6 +1950,107 @@
           "razorpay_account"
         ],
         "title": "CreatorCreate",
+        "type": "object"
+      },
+      "CreatorReserve": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_inr_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Inr Paise"
+          },
+          "applies_to": {
+            "enum": [
+              "earnings_before",
+              "donations_after"
+            ],
+            "title": "Applies To",
+            "type": "string"
+          },
+          "changed_at": {
+            "format": "date-time",
+            "title": "Changed At",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "amount",
+              "rate"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "rate_bp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Bp"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "release_condition": {
+            "title": "Release Condition",
+            "type": "string"
+          },
+          "review_on": {
+            "format": "date",
+            "title": "Review On",
+            "type": "string"
+          },
+          "review_overdue": {
+            "title": "Review Overdue",
+            "type": "boolean"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "amount_inr_paise",
+          "rate_bp",
+          "applies_to",
+          "since",
+          "changed_at",
+          "reason",
+          "release_condition",
+          "review_on",
+          "review_overdue"
+        ],
+        "title": "CreatorReserve",
+        "type": "object"
+      },
+      "CreatorReserves": {
+        "additionalProperties": false,
+        "properties": {
+          "reserves": {
+            "items": {
+              "$ref": "#/components/schemas/CreatorReserve"
+            },
+            "title": "Reserves",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reserves"
+        ],
+        "title": "CreatorReserves",
         "type": "object"
       },
       "CreatorStatusChange": {
@@ -2119,6 +2439,39 @@
           "preferred_gateway"
         ],
         "title": "DashboardSettings",
+        "type": "object"
+      },
+      "DebtIn": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "maximum": 9999999999999.0,
+            "minimum": 1.0,
+            "title": "Amount",
+            "type": "integer"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[0-9a-f-]+$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "donation",
+              "adjustment"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "amount"
+        ],
+        "title": "DebtIn",
         "type": "object"
       },
       "DisplayNameResult": {
@@ -4574,6 +4927,149 @@
           }
         },
         "title": "RequestIn",
+        "type": "object"
+      },
+      "ReserveIn": {
+        "additionalProperties": false,
+        "description": "One step of a reserve. `rate_bp` holds that part of every donation that arrives after the step;\n`amount_inr_paise` holds money that had already arrived, never later earnings.",
+        "properties": {
+          "amount_inr_paise": {
+            "anyOf": [
+              {
+                "maximum": 9999999999999.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Inr Paise"
+          },
+          "creator_text": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 10,
+                "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creator Text"
+          },
+          "evidence_ref": {
+            "maxLength": 500,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
+            "title": "Evidence Ref",
+            "type": "string"
+          },
+          "evidence_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Evidence Sha256",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "amount",
+              "rate"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous"
+          },
+          "rate_bp": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Bp"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 10,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "recorded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded At"
+          },
+          "release_condition": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 10,
+                "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Condition"
+          },
+          "review_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review On"
+          },
+          "step": {
+            "enum": [
+              "imposed",
+              "changed",
+              "released"
+            ],
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "step",
+          "previous",
+          "reason",
+          "evidence_ref",
+          "evidence_sha256"
+        ],
+        "title": "ReserveIn",
         "type": "object"
       },
       "ResetIn": {
@@ -10362,6 +10858,123 @@
         ]
       }
     },
+    "/api/v1/admin/ledger/creators/{streamer_id}/adjustments": {
+      "get": {
+        "description": "`written_off_too_much`: write-offs that were too high, the oldest first. The first open one carries the two `ways` to\ndecide on it; the deduction is the default, leaving the money is always the owner's own choice.",
+        "operationId": "creator_adjustments_api_v1_admin_ledger_creators__streamer_id__adjustments_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer_id",
+            "required": true,
+            "schema": {
+              "title": "Streamer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Creator Adjustments Api V1 Admin Ledger Creators  Streamer Id  Adjustments Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Adjustments",
+        "tags": [
+          "ledger"
+        ]
+      },
+      "post": {
+        "operationId": "record_adjustment_api_v1_admin_ledger_creators__streamer_id__adjustments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer_id",
+            "required": true,
+            "schema": {
+              "title": "Streamer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdjustmentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Adjustment",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
     "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates": {
       "get": {
         "description": "A creator's platform fee history (0102), newest start first, with the default fee and the one in force now, in\nbasis points. Each rate: the administrator's id, the reason, the fee before it, and whether a passkey approval is\nrecorded (rates set before 0102 may have none).",
@@ -10479,6 +11092,249 @@
           }
         },
         "summary": "Set Fee Rate",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/creators/{streamer_id}/reinstatements": {
+      "get": {
+        "description": "Notes on debts that stand again because the donation that covered them was rejected. A note moves no money, and\nthe notes are never added up: `owed_now_inr_paise` comes from the balance.",
+        "operationId": "creator_reinstatements_api_v1_admin_ledger_creators__streamer_id__reinstatements_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer_id",
+            "required": true,
+            "schema": {
+              "title": "Streamer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Creator Reinstatements Api V1 Admin Ledger Creators  Streamer Id  Reinstatements Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Reinstatements",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/creators/{streamer_id}/reserve-preview": {
+      "get": {
+        "description": "What a fixed amount would hold and leave payable, beside what it is now. Writes nothing.",
+        "operationId": "reserve_preview_api_v1_admin_ledger_creators__streamer_id__reserve_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer_id",
+            "required": true,
+            "schema": {
+              "title": "Streamer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "amount_inr_paise",
+            "required": true,
+            "schema": {
+              "maximum": 9999999999999,
+              "minimum": 1,
+              "title": "Amount Inr Paise",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reserve Preview Api V1 Admin Ledger Creators  Streamer Id  Reserve Preview Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reserve Preview",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/creators/{streamer_id}/reserves": {
+      "get": {
+        "description": "The creator's reserves in force and every step, newest first; what is held and payable now; and, for a fixed amount, each\nevent since it was set that can have made it smaller or larger.",
+        "operationId": "creator_reserves_api_v1_admin_ledger_creators__streamer_id__reserves_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer_id",
+            "required": true,
+            "schema": {
+              "title": "Streamer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Creator Reserves Api V1 Admin Ledger Creators  Streamer Id  Reserves Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Reserves",
+        "tags": [
+          "ledger"
+        ]
+      },
+      "post": {
+        "description": "The answer lists the batches with this creator that are already exported: they stay as they are.",
+        "operationId": "record_reserve_api_v1_admin_ledger_creators__streamer_id__reserves_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer_id",
+            "required": true,
+            "schema": {
+              "title": "Streamer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReserveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Reserve",
         "tags": [
           "ledger"
         ]
@@ -10726,6 +11582,66 @@
           }
         },
         "summary": "Fx Records",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/reserves": {
+      "get": {
+        "description": "Every reserve in force, the earliest review date first, with how many are past it (nothing ends by itself).\n`exported_batches`: batches with this creator that were already exported when the step was recorded; the step does not\nchange them, so the owner looks at them separately.",
+        "operationId": "reserves_api_v1_admin_ledger_reserves_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reserves Api V1 Admin Ledger Reserves Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reserves",
         "tags": [
           "ledger"
         ]
@@ -11839,7 +12755,7 @@
     },
     "/api/v1/admin/payouts/batches/{batch_id}/manifest": {
       "get": {
-        "description": "The stored bytes, unchanged, so the file's SHA-256 is the recorded one.",
+        "description": "The stored bytes, unchanged, so the file's SHA-256 is the recorded one. X-Batch-Stopped: a line of it was voided.",
         "operationId": "download_manifest_api_v1_admin_payouts_batches__batch_id__manifest_get",
         "parameters": [
           {
@@ -11973,6 +12889,66 @@
         "summary": "Reject Batch",
         "tags": [
           "payouts"
+        ]
+      }
+    },
+    "/api/v1/admin/payouts/restore-confirmation": {
+      "get": {
+        "operationId": "restore_state_api_v1_admin_payouts_restore_confirmation_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Restore State Api V1 Admin Payouts Restore Confirmation Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Restore State",
+        "tags": [
+          "ledger"
+        ]
+      },
+      "post": {
+        "operationId": "confirm_restore_api_v1_admin_payouts_restore_confirmation_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmationIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Restore",
+        "tags": [
+          "ledger"
         ]
       }
     },
@@ -15461,6 +16437,49 @@
         "summary": "Dashboard Realtime",
         "tags": [
           "realtime"
+        ]
+      }
+    },
+    "/api/v1/dashboard/streamers/{streamer}/reserves": {
+      "get": {
+        "description": "What HyperChat holds back of the creator's earnings: the amount or rate, what it applies to, the reason, when it\nends and the review date. Empty without one.",
+        "operationId": "creator_reserves_api_v1_dashboard_streamers__streamer__reserves_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorReserves"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Reserves",
+        "tags": [
+          "dashboard"
         ]
       }
     },

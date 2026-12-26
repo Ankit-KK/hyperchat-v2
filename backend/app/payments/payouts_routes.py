@@ -47,10 +47,17 @@ _REFUSALS = {
     "safeguards_missing": (409, "Payouts are closed: a required safeguard is not installed yet"),
     "balance_changed": (409, "A creator's balance fell, or a donation in the batch is no longer payable (refund, hold, "
                              "dispute or rejection): reject the batch and walk again"),
+    "reserve_changed": (409, "A creator's reserve changed since the batch was built: reject the batch and walk again"),
+    "reserve_smaller": (409, "Paying this batch would take a part of a creator's fixed reserve: reject the batch and walk "
+                             "again"),
+    "instruction_voided": (409, "A line of this batch was voided, so the whole batch is stopped"),
+    "restore_unconfirmed": (409, "Payouts wait until the owner has confirmed the payout records of this "
+                                 "database"),
 }
 
 
-_SAFEGUARDS_MISSING = "HC123"  # 0123: the database refuses the row while a payout safeguard is missing
+# the database refuses the row while a payout safeguard is missing (0123), or the confirmation of this database (0125)
+_CLOSED = {"HC123": "safeguards_missing", "HC125": "restore_unconfirmed"}
 
 
 class _Refused(Exception):
@@ -83,7 +90,7 @@ _BATCH = ("SELECT b.id, b.as_of, b.mode, b.line_count, b.total_inr_paise, b.excl
           "b.built_at, (SELECT count(*) FROM public.ledger_payout_batch_events e WHERE e.batch_id = b.id "
           "AND e.event = 'approved') AS approvals, (SELECT e.event FROM public.ledger_payout_batch_events e "
           "WHERE e.batch_id = b.id AND e.event <> 'approved' ORDER BY e.event = 'manifested' LIMIT 1) AS closed_as, "
-          "m.sha256 AS manifest_sha256 "
+          "m.sha256 AS manifest_sha256, public.ledger_payout_batch_stopped(b.id) AS stopped "
           "FROM public.ledger_payout_batches b LEFT JOIN public.ledger_payout_manifests m ON m.batch_id = b.id")
 
 
@@ -128,9 +135,10 @@ async def _run(request: Request, stepup: StepUp, target: str, params: dict, sql:
     except psycopg.errors.LockNotAvailable:  # the payout lock (L2 fence): nothing written, the grant not spent
         raise AuthError(*_REFUSALS["busy"], "busy", code="busy") from None
     except psycopg.Error as exc:
-        if exc.sqlstate != _SAFEGUARDS_MISSING:
+        code = _CLOSED.get(exc.sqlstate)
+        if code is None:
             raise
-        raise AuthError(*_REFUSALS["safeguards_missing"], "safeguards_missing", code="safeguards_missing") from None
+        raise AuthError(*_REFUSALS[code], code, code=code) from None
     except _Refused as refused:
         status, message = _REFUSALS[str(refused)]
         raise AuthError(status, message, str(refused), code=str(refused)) from None
@@ -205,13 +213,15 @@ async def export_batch(batch_id: str, request: Request, current: CurrentUser = D
 
 @admin_payouts_router.get("/{batch_id}/manifest")
 async def download_manifest(batch_id: str, request: Request, current: CurrentUser = Depends(require_admin)):
-    """The stored bytes, unchanged, so the file's SHA-256 is the recorded one."""
+    """The stored bytes, unchanged, so the file's SHA-256 is the recorded one. X-Batch-Stopped: a line of it was voided."""
     bid = _batch_id(batch_id)
     async with request.app.state.db.connection() as conn, conn.cursor() as cur:
-        await cur.execute("SELECT body, sha256 FROM public.ledger_payout_manifests WHERE batch_id = %s", (bid,))
+        await cur.execute("SELECT body, sha256, public.ledger_payout_batch_stopped(batch_id) "
+                          "FROM public.ledger_payout_manifests WHERE batch_id = %s", (bid,))
         row = await cur.fetchone()
     if row is None:
         raise AuthError(404, "No manifest for this batch", "not_found")
     return Response(row[0].encode("utf-8"), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="payout-shadow-{bid}.csv"',
-                             "X-Manifest-SHA256": row[1], "Cache-Control": "no-store"})
+                             "X-Manifest-SHA256": row[1], "X-Batch-Stopped": "true" if row[2] else "false",
+                             "Cache-Control": "no-store"})

@@ -4,7 +4,7 @@ Fixed field sets (extra fields are forbidden) and snake_case names, as in the pu
 models use strict types: booleans must be JSON booleans and integers JSON integers.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -176,6 +176,23 @@ class AgencyPartnership(_Model):
 
 class CreatorAgency(_Model):  # D-R9
     partnership: AgencyPartnership | None  # None: this creator did not join through an agency
+
+
+class CreatorReserve(_Model):  # D-R10 (migration 0125)
+    kind: Literal["amount", "rate"]
+    amount_inr_paise: int | None  # kind amount
+    rate_bp: int | None           # kind rate: basis points of every donation that arrives after `since`
+    applies_to: Literal["earnings_before", "donations_after"]
+    since: datetime
+    changed_at: datetime
+    reason: str                   # the text written for the creator, never the internal reason
+    release_condition: str
+    review_on: date
+    review_overdue: bool          # nothing ends by itself
+
+
+class CreatorReserves(_Model):
+    reserves: list[CreatorReserve]
 
 
 # ── G2 donations ────────────────────────────────────────────────────────────────

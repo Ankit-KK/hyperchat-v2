@@ -581,6 +581,11 @@ BLOCKING_KEYS = {
     ("onboarding_activations", "streamer_id"): None,
     # 0067: only an admin (step-up) records a creator rate (append-only, shipped empty); the suite never does
     ("ledger_creator_rates", "streamer_id"): None,
+    # 0125: only the recorded owner's passkey records a reserve step; the suite never does
+    ("ledger_creator_reserve_events", "streamer_id"): None,
+    # 0125: only the payout calculation and a write-off write these two; the suite does neither
+    ("ledger_reinstatement_marks", "streamer_id"): None,
+    ("ledger_reinstatement_notes", "streamer_id"): None,
     # 0075: only the owner records an adjustment and only the NOLOGIN ledger role evaluates payouts; the suite never does
     ("ledger_adjustments", "streamer_id"): None,
     ("ledger_payout_instructions", "streamer_id"): None,

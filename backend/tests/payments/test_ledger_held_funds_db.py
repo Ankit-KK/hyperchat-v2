@@ -17,13 +17,13 @@ from tests.payments.test_accounting_db import _apply, _paid
 from tests.payments.test_ledger_db import ROLES, _check, _post, _refund, as_role
 from tests.payments.test_ledger_fx_settlement_db import _clean_fx, _rzp_usd, _settled_line  # noqa: F401
 from tests.payments.test_ledger_fx_shares_db import _clean_shares, _final, _payable, _shares  # noqa: F401
-from tests.payments.test_ledger_payout_db import _admin, _build, _now
+from tests.payments.test_ledger_payout_db import _admin, _build, _export_event, _now
 from tests.payments.test_ledger_settlement_db import _clean, importer  # noqa: F401 (fixtures)
-from tests.payments.test_payout_batches_db import (  # noqa: F401 (gate_open, policy: the fixtures)
-    _close, _creator, _earn, _lines, _written, gate_open, policy)
+from tests.payments.test_payout_batches_db import (  # noqa: F401 (confirmed, gate_open, policy: the fixtures)
+    _close, _creator, _earn, _lines, _written, confirmed, gate_open, policy)
 from tests.payments.test_payout_fence_db import _Run, _staged, _waiting
 from tests.stepup.test_sec_a_f_db import api  # noqa: F401 (the fixture)
-from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
+from tests.stepup.test_stepup_db import guards_off, verifier  # noqa: F401 (verifier: importer's fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active",
                                                    "test_only_receipts_count_as_verified")]
@@ -281,16 +281,6 @@ def test_a_status_change_during_an_open_walk_is_withheld_and_moved_once_next_pas
 
 # ── already paid out ─────────────────────────────────────────────────────────────
 
-def _export_event(batch: int) -> None:
-    """TEST-ONLY: the export step's own record, without the passkey round trip (the API path is tested below)."""
-    with fixture_db() as conn, conn.transaction():
-        uid, grant = conn.execute("SELECT gen_random_uuid(), gen_random_uuid()").fetchone()
-        conn.execute("ALTER TABLE public.ledger_payout_batch_events DISABLE TRIGGER USER")
-        conn.execute("INSERT INTO public.ledger_payout_batch_events (batch_id, event, actor_user_id, grant_id) "
-                     "VALUES (%s, 'exported', %s, %s)", (batch, uid, grant))
-        conn.execute("ALTER TABLE public.ledger_payout_batch_events ENABLE TRIGGER USER")
-
-
 def _problem(batch: int) -> str | None:
     with fixture_db() as conn:
         return conn.execute("SELECT public.ledger_payout_batch_problem(%s, 'approve')", (batch,)).fetchone()[0]
@@ -333,25 +323,46 @@ def test_a_donation_rejected_later_that_no_payout_included_is_never_taken_for_pa
     assert _sync(did) == "moved_to_held"
 
 
-def test_an_instruction_without_a_record_counts_when_it_could_have_included_the_donation(started):
-    """Built before 0123: nothing says what it included, so any unvoided one from after the donation counts as paid."""
+@pytest.mark.parametrize("exported", [False, True])
+def test_every_payout_stores_what_it_settled_and_only_that_record_makes_a_donation_paid(started, policy, exported):  # noqa: F811
+    """0125 is not installed while an earlier payout without a record counts (database/tests/test_migrations.py). Each payout
+    calculated since then has one; the record is taken away here by hand, to show what the answer rests on."""
+    policy(_admin())
     sid, _ = _creator()
     did, _ = _one(sid)
-    _, iid = _build(sid, _now())
-    with fixture_db() as conn, conn.transaction():  # TEST-ONLY: as 0075 wrote it
-        for t, sql in (("ledger_payout_instruction_donations", "DELETE FROM public.ledger_payout_instruction_donations "
-                        "WHERE instruction_id = %s"),
-                       ("ledger_payout_instructions", "UPDATE public.ledger_payout_instructions SET "
-                        "donations_recorded = false WHERE id = %s")):
-            conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER USER")
-            conn.execute(sql, (iid,))
-            conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER USER")
-    _moderate(did, "rejected")
-    assert _sync(did) == "already_paid" and "paid_out_before_rejection" in _listed(did)
+    as_of = _now()
+    outcome, iid = _build(sid, as_of)
+    _, batch = _close(as_of)
+    assert outcome == "instructed" and _problem(batch) is None
     with fixture_db() as conn:
-        conn.execute("INSERT INTO public.ledger_payout_instruction_voids (instruction_id, reason) VALUES "
-                     "(%s, 'test only: voided')", (iid,))
-    assert _sync(did) == "moved_to_held"  # voided: it was never paid
+        assert conn.execute(
+            "SELECT p.donations_recorded, ARRAY(SELECT i.donation_id::text FROM public.ledger_payout_instruction_donations i WHERE "
+            "i.instruction_id = p.id), (SELECT jsonb_object_agg(s.item_id, s.settled_inr_paise) FROM "
+            "public.ledger_payout_instruction_shares s WHERE s.instruction_id = p.id) FROM public.ledger_payout_instructions p "
+            "WHERE p.id = %s", (iid,)).fetchone() == (True, [did], {did: 8900})
+    with guards_off("ledger_payout_instruction_donations") as conn:
+        conn.execute("DELETE FROM public.ledger_payout_instruction_donations WHERE instruction_id = %s", (iid,))
+    with guards_off("ledger_payout_instructions") as conn:
+        conn.execute("UPDATE public.ledger_payout_instructions SET donations_recorded = false WHERE id = %s", (iid,))
+    assert _problem(batch) == "balance_changed"  # without its list of donations no batch goes on
+    if exported:
+        _export_event(batch)
+    _moderate(did, "rejected")
+    if exported:
+        assert _sync(did) == "already_paid" and "paid_out_before_rejection" in _listed(did)  # its share still says so
+        with guards_off("ledger_payout_instruction_shares") as conn:
+            conn.execute("DELETE FROM public.ledger_payout_instruction_shares WHERE instruction_id = %s", (iid,))
+    assert _sync(did) == "moved_to_held"  # not exported, or nothing names the donation
+
+
+def test_only_the_calculation_writes_a_payout():
+    """So none exists without its record."""
+    with fixture_db() as conn:
+        assert conn.execute("SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND prosrc ~* "
+                            "'insert\\s+into\\s+public\\.ledger_payout_instructions\\M'").fetchall() == [
+                                ("ledger_payout_shadow_build",)]
+        assert not any(conn.execute("SELECT has_table_privilege(%s, 'public.ledger_payout_instructions', 'INSERT, UPDATE')",
+                                    (role,)).fetchone()[0] for role in ROLES)
 
 
 @pytest.mark.parametrize("stage", ["approve", "manifest", "export"])

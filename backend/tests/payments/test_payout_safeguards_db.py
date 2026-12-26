@@ -13,11 +13,12 @@ from tests.agency.test_agency_payments_db import _forget_switches, approved, pay
 from tests.agency.test_agency_payout_countries_db import _forget_countries  # noqa: F401 (autouse)
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
 from tests.integration import db, fixture_db, requires_db
-from tests.payments.safeguard_standin import AGENCY, MARK, PAYOUT, installed, pinned, safeguards_present, standin_sql
+from tests.payments.safeguard_standin import (
+    AGENCY, MARK, PAYOUT, installed, pinned, safeguards_present, standin_sql)
 from tests.payments.test_ledger_db import ROLES, _paid_in, as_role
 from tests.payments.test_ledger_payout_db import drop_alerts  # noqa: F401 (the fixture)
 from tests.payments.test_payout_batches_db import _admin_session, _approve, _batch, _creator, _digest, _events, \
-    _export, _post_with, api, forget_approvers, gate_open, record_approver  # noqa: F401 (api, gate_open: fixtures)
+    _export, _post_with, api, confirmed, forget_approvers, gate_open, record_approver  # noqa: F401 (the fixtures)
 from tests.payments.test_reversals_b_db import ISSUE, _ago, _issue, _now
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
@@ -218,7 +219,8 @@ READERS = {"ledger_payout_approval_policy": {
                "ledger_payout_config_guard", "ledger_payout_export_batch", "ledger_payout_manifest_build",
                "ledger_payout_walk_prepare",
                # 0124: the recorded approver is also the account that records settlement evidence
-               "ledger_settlement_owner_grant", "ledger_settlement_owner_guard", "ledger_settlement_transfer_check"},
+               "ledger_settlement_owner_grant", "ledger_settlement_owner_guard", "ledger_settlement_transfer_check",
+               "ledger_adjustments_guard"},  # 0125: and a creator's reserves and adjustments
            "ledger_payout_manifests": {"ledger_payout_export_batch"},
            "payment_payout_clearances": {"payment_payout_clearance_check"},
            "agency_finance_switches": {"agency_finance_switch_on", "agency_payment_safeguard_guard"},

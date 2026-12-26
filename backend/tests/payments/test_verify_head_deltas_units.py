@@ -2,6 +2,7 @@
 items 1-8). No head and no migration: the snapshot proves every existing head's expectations, derived baselines and
 I10 verdicts are unchanged, and fixture-only heads (9997-0061, never registered) exercise each new key."""
 
+import importlib.util
 import json
 import re
 from pathlib import Path
@@ -13,8 +14,8 @@ from app.payments.verify import OWNER, OWNER_ONLY, _delta, _fn, head_expectation
 from tests.payments import receipt_standin
 from tests.payments import verify_head_snapshot as snapshot
 from tests.payments.test_verify_rev7_units import (
-    ROLES_SQL, FakeConn, FakeCursor, _head_inputs, _privilege_targets, _statement_objects, acl_value_problems,
-    registry_problems, run, schema_usage_problems,
+    ROLES_SQL, VERSIONS_DIR, FakeConn, FakeCursor, _head_inputs, _privilege_targets, _RecordingOp, _statement_objects,
+    acl_value_problems, registry_problems, run, schema_usage_problems,
 )
 from tests.payments.verify_helpers import ADMIN_READS, SESSION_READS, WEAKER_ADMIN_CHECKS, WEAKER_SESSION_CHECKS, \
     weaken_admin_check, weaken_session_check
@@ -2442,11 +2443,20 @@ def test_a_role_may_hold_create_on_the_schema_only_between_its_own_grant_and_rev
                 [usage, f"DO $$ BEGIN {give}; END $$", take], [usage, *(s.replace(HISTORY, "hyperchat_app") for s in (give, take))]):
         assert schema_usage_problems(bad, delta), bad
     assert schema_usage_problems([give, take], verify.HEAD_DELTAS["0099"])  # a head that gives no role a function
-    # Q-89 approves it for this role and this schema only: no later head may name another function owner
-    assert {(h, r) for h, d in verify.HEAD_DELTAS.items() for r in d["owners"].values()} == {(ACCOUNT_HISTORY_HEAD, HISTORY)}
+    # Q-89 approves it for this role and this schema at 0114, the owner's approval of 2026-12-26 for this role and this
+    # function at 0125 (upgrade and downgrade): no other head may name a function owner
+    assert {(h, n, r) for h, d in verify.HEAD_DELTAS.items() for n, r in d["owners"].items()} == {
+        (ACCOUNT_HISTORY_HEAD, HISTORY_FN, HISTORY), (RESERVES_HEAD, HISTORY_FN, HISTORY)}
+    assert {p.name[:4] for p in VERSIONS_DIR.glob("*.py") if re.search(r"\bCREATE ON SCHEMA\b", p.read_text(encoding="utf-8"))
+            } == {ACCOUNT_HISTORY_HEAD, RESERVES_HEAD}
     assert schema_usage_problems([usage, give.replace("public", "zz"), take.replace("public", "zz")], delta)
     statements, _ = _head_inputs(ACCOUNT_HISTORY_HEAD)  # the migration itself
     assert [s for s in statements if "CREATE ON SCHEMA" in s] == [give, take]
+    for _, both in _both_directions(RESERVES_HEAD):  # between the two: that one function, as that role
+        assert [s for s in both if "CREATE ON SCHEMA" in s] == [give, take]
+        inside = both[both.index(give) + 1:both.index(take)]
+        assert (inside[0], inside[2:]) == (f"SET LOCAL ROLE {HISTORY}", ["SET LOCAL ROLE hyperchat_owner"])
+        assert re.findall(r"CREATE (?:OR REPLACE )?\w+ (\S+?)\(", inside[1]) == [f"public.{HISTORY_FN}"]
 
 
 AGENCY_SESSION_HEAD = "0115"  # a revoked agency session is final
@@ -2783,3 +2793,93 @@ def test_the_owner_records_head_opens_only_the_receipt_and_the_closed_transfer_t
         *(f"{t}.{t}_owner_guard" for t in ("ledger_settlement_batches", "ledger_settlement_receipts", *tables))}
     assert all(snap["runtime_rights"][t] == [] for t in tables) and snap["roles"] == before["roles"]
     assert found(at(OWNER_RECORDS_HEAD), OWNER_RECORDS_HEAD) == []
+
+
+RESERVES_HEAD = "0125"  # creator reserves, owner-approved adjustments, one confirmation after a restore
+FIXTURE_RESERVES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{RESERVES_HEAD}.json"))
+                              .read_text(encoding="utf-8"))
+
+
+def _both_directions(head):
+    (path,) = VERSIONS_DIR.glob(f"{head}_*.py")
+    for way in ("upgrade", "downgrade"):
+        spec = importlib.util.spec_from_file_location("_both" + head, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.op = op = _RecordingOp()
+        getattr(module, way)()
+        yield module, op.statements
+
+
+def test_0125_locks_every_table_it_changes_before_it_asks_and_checks_create_last():
+    """Both directions: one lock order, each table in the strongest mode at once, then the question. A table that is only
+    referenced or indexed by the upgrade is locked by that statement, in its strongest mode too."""
+    orders = []
+    for module, statements in _both_directions(RESERVES_HEAD):
+        locks = [s for s in statements if s.startswith("LOCK TABLE")]
+        assert statements[:len(locks)] == locks and "RAISE EXCEPTION" in statements[len(locks)]
+        assert statements[-1] == module.CREATE_GONE_SQL and "hyperchat_history" in statements[-1]
+        mode = {t: re.search(r"IN (.+) MODE$", s).group(1) for s in locks for t in re.findall(r"public\.\w+", s)}
+        order, upgrade = list(mode), len(locks) == 2
+        sql = ";\n".join(s for s in statements if "$$" not in s)
+        full = set(re.findall(r"(?:ALTER TABLE|DROP TRIGGER \w+ ON) (public\.\w+)", sql))
+        full |= {t for s in re.findall(r"DROP TABLE ([^;]+)", sql) for t in re.findall(r"public\.\w+", s)}
+        triggered = set(re.findall(r"CREATE TRIGGER \w+ [A-Z ]+ ON (public\.\w+)", sql))
+        new = set(module.NEW_TABLES) if upgrade else set()
+        assert full - new <= {t for t in mode if mode[t] == "ACCESS EXCLUSIVE"}
+        assert triggered - new <= {t for t in mode if mode[t] in ("SHARE ROW EXCLUSIVE", "EXCLUSIVE", "ACCESS EXCLUSIVE")}
+        asked = set(re.findall(r"(?:FROM|JOIN) (public\.\w+)", statements[len(locks)]))
+        assert asked and asked <= set(mode)
+        orders.append(order)
+    assert orders[1][:len(orders[0])] == orders[0]
+
+
+def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_every_payout_table():
+    """Head 0125: ten app definers, three reader functions, seventeen owner-only ones, five append-only tables, nine replaced
+    bodies and one trigger on each of the ten tables that wait for the confirmation; every other signature, ACL and role is
+    0124's, except the history reader's columns of the three owner records."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(RESERVES_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(RESERVES_HEAD))
+    fixture = FIXTURE_RESERVES
+    assert list(fixture["heads"]) == [RESERVES_HEAD]
+    assert snapshot.digest(snap) == fixture["heads"][RESERVES_HEAD]
+    assert snap == fixture["snapshots"][fixture["heads"][RESERVES_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, RESERVES_HEAD) == fixture["behaviours"][
+        fixture["behaviour_heads"][RESERVES_HEAD]]
+    app = {"ledger_shadow_adjustment_record", "ledger_creator_reserve_record", "ledger_payout_restore_confirm",
+           "ledger_creator_reserves_list", "ledger_creator_adjustments_list", "ledger_payout_restore_state",
+           "ledger_creator_reserve_own", "ledger_creator_reinstatements_list", "ledger_creator_reserve_preview",
+           "ledger_payout_batch_stopped"}
+    read = {"ledger_donation_arrived", "ledger_creator_reserve_steps", "ledger_payout_shares"}
+    closed = {"ledger_owner_records_state", "ledger_payout_restore_confirmed", "ledger_payout_restore_guard",
+              "ledger_creator_exported_batches", "ledger_creator_facts", "ledger_standing_rejections",
+              "ledger_not_counting", "ledger_creator_debts", "ledger_reinstatements_due", "ledger_reinstatements_missing",
+              "ledger_reinstatement_unmarked", "ledger_reinstatement_record", "ledger_debt_problem", "ledger_payout_open",
+              "ledger_payout_stop", "ledger_creator_money", "ledger_write_offs_open"}
+    owner = {"ledger_creator_reserve_events", "ledger_payout_restore_confirmations"}
+    calculated = {"ledger_payout_instruction_shares", "ledger_reinstatement_marks", "ledger_reinstatement_notes"}
+    tables = owner | calculated
+    held = {"ledger_payout_batches", "ledger_payout_instruction_voids", "ledger_payout_batch_events",
+            "ledger_payout_manifests", "ledger_payout_exports", "ledger_payout_export_deliveries",
+            "payment_payout_clearances", *calculated}
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == app | read | closed | {
+        "ledger_payout_walk_prepare", "ledger_payout_shadow_build", "ledger_payout_exported",
+        "ledger_payout_batch_payment_block", "ledger_payout_batch_reject",
+        "ledger_adjustments_guard", "ledger_payout_figures", "ledger_payout_batch_problem", "ledger_payout_batch_close",
+        "admin_closed_history"}
+    assert set(snap["definers"]) - set(before["definers"]) == app and set(before["definers"]) <= set(snap["definers"])
+    for names, roles in ((app, ["hyperchat_app"]), (read, ["hyperchat_readonly"]), (closed, [])):
+        assert all(snap["fn_acls"][n] == roles for n in names), names
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in app | read | closed} == {
+            n: v for n, v in before[k].items() if n not in app}, k
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        *(f"{t}.{t}_{suffix}" for t in tables for suffix in ("append_only", "append_only_truncate")),
+        *(f"{t}.{t}_owner_guard" for t in owner),
+        *(f"{t}.{t}_payout_fence" for t in ("ledger_creator_reserve_events", "ledger_payout_instruction_shares",
+                                            "payment_recovery_events")),
+        *(f"{t}.{t}_unconfirmed" for t in held)}
+    assert set(before["triggers"]) <= set(snap["triggers"])
+    assert all(snap["runtime_rights"][t] == [] for t in tables) and snap["roles"] == before["roles"]
+    assert found(at(RESERVES_HEAD), RESERVES_HEAD) == []

@@ -21,6 +21,7 @@ from app.payments.figures import REVERSAL_JOIN, REVERSED_INR
 from tests.integration import (DOMAIN, db, fixture_db, make_donation, make_user, moderate, requires_db,
                                set_accounting, target)
 from tests.onboarding.conftest import set_enforcement
+from tests.payments.safeguard_standin import restore_confirmed
 from tests.payments.test_accounting_db import _apply, _creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_activation_db import _revert, _run
 from tests.stepup.test_stepup_db import present
@@ -931,7 +932,8 @@ def test_the_shadow_comparison_reads_open_disputes_holds_adjustments_and_instruc
     assert (rows[pid]["class"], rows[pid]["withheld"]) == ("unclassified", ["chargeback_open"])
     assert rows[other_pid]["class"] == "exact_match"
 
-    assert _build(sid)[0] == "instructed"
+    with restore_confirmed():
+        assert _build(sid)[0] == "instructed"
     assert "V2 payout instruction" in _shadow(sid, pid, other_pid)[1]["reasons"][0]
     assert _adjust(sid, "adjustment", -100, _admin())[0] == "recorded"
     assert "L-ADJ-1" in _shadow(sid, pid, other_pid)[1]["reasons"][0]

@@ -26,7 +26,7 @@ from tests.payments.test_ledger_payout_db import _alerts as _payout_alerts, _bui
 from tests.payments.test_ledger_settlement_db import _clean, _line, _ref, _synced, importer  # noqa: F401 (fixtures)
 from tests.payments.test_ledger_shadow_db import _run, _v1
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
-from tests.payments.test_payout_batches_db import _close, _earn, _lines, gate_open  # noqa: F401 (autouse fixture)
+from tests.payments.test_payout_batches_db import _close, _earn, _export_event, _lines, confirmed, gate_open  # noqa: F401 (autouse)
 from tests.payments.test_payout_batches_db import _creator as _payout_creator
 from tests.payments.test_payout_batches_db import _voided, policy  # noqa: F401 (policy: the fixture)
 from tests.payments.test_payout_fence_db import _dispute, _staged
@@ -368,6 +368,7 @@ def test_only_the_unsettled_donation_is_withheld_and_a_later_difference_goes_to_
     assert _payout_alerts(sid) == []  # waiting for a settlement is routine: 0075's critical alert is for PAY-15 holds
     _settled_line(importer, pid, 889900)
     assert _final(did) == "final"
+    _export_event(batch)
     later = _now()
     _, instruction = _build(sid, later)
     with fixture_db() as conn:
@@ -411,6 +412,7 @@ def test_changed_evidence_holds_the_whole_account_at_once_with_no_walker_and_rel
                            "withdrawn": "evidence_withdrawn"}[change]
     assert _net(did) == _shares(891500)  # nothing is overwritten
     _earn(sid, 200)
+    _export_event(batch)
     after = _now()
     assert _build(sid, after)[0] == "instructed"
     _, held = _close(after)
