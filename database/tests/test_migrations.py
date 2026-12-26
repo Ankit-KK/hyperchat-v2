@@ -9769,10 +9769,19 @@ def test_9028_keeps_every_record_and_balance_and_stops_at_an_invoice_already_fre
                 "decision_reason, idempotency_key, request_hash) VALUES (%s, %s, 'INR', 3000, %s, current_date, 'x', "
                 "'x', gen_random_uuid(), %s, 1, %s, 'x', %s, %s) RETURNING id",
                 (agency, account, number, number[-1] * 64, state, number, "a" * 64)).fetchone()[0]
-            p = conn.execute(
-                "INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, "
-                "method, reference, recorded_by) VALUES (%s, %s, 'INR', 3000, current_date, 'wire', %s, %s) "
-                "RETURNING id", (i, agency, number, boss)).fetchone()[0]
+            pay = ("INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, "
+                   "method, reference, recorded_by) VALUES (%s, %s, 'INR', 3000, current_date, 'wire', %s, %s) "
+                   "RETURNING id", (i, agency, number, boss))
+            # 0123 refuses every agency payment. Only its trigger is off, and only for this made-up row.
+            table, block = "public.agency_invoice_payments", "agency_invoice_payments_safeguard"
+            with pytest.raises(psycopg.Error, match="agency payments are closed") as refused, conn.transaction():
+                conn.execute(*pay)
+            assert refused.value.sqlstate == "HC123"
+            conn.execute(f"ALTER TABLE {table} DISABLE TRIGGER {block}")
+            p = conn.execute(*pay).fetchone()[0]
+            conn.execute(f"ALTER TABLE {table} ENABLE TRIGGER {block}")
+            assert conn.execute("SELECT tgenabled = 'O' FROM pg_trigger WHERE tgrelid = %s::regclass AND tgname = %s",
+                                (table, block)).fetchone() == (True,)
             conn.execute("INSERT INTO public.agency_invoice_payment_voids (payment_id, reason, voided_by) "
                          "VALUES (%s, 'x', %s)", (p, boss))
 
