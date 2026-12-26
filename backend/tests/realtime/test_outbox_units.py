@@ -552,3 +552,15 @@ def test_dashboard_events_fan_out_to_each_session_with_access_and_none_without()
     assert asyncio.run(Renderer(repo).render(event)) == Skip("no_dashboard_session")
     goal = asyncio.run(Renderer(repo).render(make_event("goal-progress", subject_id=None)))
     assert goal.channels == ("ankit-goal",)  # public, unchanged
+
+
+def test_the_worker_gives_the_renderer_no_storage_address():
+    """SRP-RAW-URLS: the worker used to pass the stored address of the silent file, which then went out in events."""
+    from app.core.config import Settings
+    from app.worker import build_publisher
+
+    base = "https://media.example.test"
+    settings = Settings(_env_file=None, r2_public_base_url=base, admin_session_idle_hours=3)
+    renderer = build_publisher(settings, None).renderer
+    assert renderer.admin_session_hours == (3, settings.admin_session_absolute_hours)
+    assert settings.r2_public_base == base and base not in repr(vars(renderer))
