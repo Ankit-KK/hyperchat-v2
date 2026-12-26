@@ -1,0 +1,42 @@
+name: Migration order
+
+# .github/scripts/migration_order.py has the rules. For pull_request_target GitHub takes this file and the checkout
+# from main, not from the pull request. That event is safe only as long as nothing of the pull request is checked out or
+# run here: its commit is fetched into git's object store and read as text. Keep it so: no install, no secret, no other
+# permission, no checkout with a ref.
+#
+# It is a help against mistakes, not enforcement, and nothing may make it a required check before a real run of it was
+# seen on a pull request. GitHub's documented default does not run pull_request_target in public repositories. Before a
+# merge, confirm that this workflow itself ran on the pull request's present head and is green.
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]  # edited: also when its base becomes main
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  order:
+    name: Migration order against main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare the migrations with main
+        env:
+          # a push: the commit it replaced. An updated pull request has a `before` too, its own: never compare with that
+          MAIN: ${{ github.event_name == 'push' && github.event.before || 'refs/heads/main' }}
+          JUDGED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          fetch() {
+            bash .github/scripts/retry.sh git fetch -q --depth=1 --no-tags --no-recurse-submodules origin "$1"
+          }
+          fetch "$MAIN"
+          main="$(git rev-parse FETCH_HEAD)"
+          fetch "$JUDGED"
+          python3 -I .github/scripts/migration_order.py "$main" "$JUDGED"
