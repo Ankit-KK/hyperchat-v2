@@ -421,9 +421,12 @@ def test_an_account_and_its_creator_are_always_locked_in_that_order(verifier, on
     got = crossing(who[0], who[0], *(works if first == "creator" else works[::-1]))
     mine, other = got if first == "creator" else got[::-1]
     assert other == ("ok" if both == "transfer" else ["streamer_id"]), got
-    # the other one signs `who` out, so when it came first the action is refused
-    if isinstance(mine, Exception):
+    if one == "assign":  # the creator has an owner in either order
+        assert mine[0] == "claimed", got
+    elif first == "account":  # the other one signs `who` out, so when it came first the action is refused
         assert isinstance(mine, (StepUpRefused, psycopg.errors.InsufficientPrivilege)), got
+    else:
+        assert not isinstance(mine, Exception), got
     with fixture_db() as conn:
         owner, name, soundboard = conn.execute(
             "SELECT user_id::text, streamer_name, soundboard_enabled FROM public.streamers WHERE id = %s", (sid,)).fetchone()
