@@ -199,7 +199,9 @@ DNS changes, Resend account settings, installing keys on DEV or production, real
 
 ## 7. Stored delivery: activation and Partner application emails (migration 0112, owner decision Q-74)
 
-`app.email_delivery`, one loop of the worker. Only these emails are stored; they carry no secret. Invitations, address
+`app.email_delivery`, one loop of the worker. Only these emails are stored. The application
+emails carry a link that shows that application's status and nothing else, for at most 30 days and only until a newer
+email about it was sent (`docs/agency-program.md`); it is computed when sending, never stored. Invitations, address
 confirmations and password resets are sent as before.
 
 **The record.** `email_deliveries` holds the kind, the creator's or application's id, the status shown, the state, the
@@ -219,8 +221,10 @@ happened before it is ever emailed.
 **Never twice.** Every try of a delivery uses the same idempotency key and must be the same message (a keyed hash is
 stored, not the message). Resend keeps a key for 24 hours, so an unclear try (timeout, 5xx, a worker that stopped) is
 repeated only for 23 hours after the first one, then the delivery is `unknown`. If the address changed after a try,
-there is no further try. A creator may therefore get no email after a long outage at exactly the wrong moment; never a
-second one.
+there is no further try. A release that changes a text keeps the previous one for emails already tried with it: a
+repeat is always the same message. Before a return to an older release, and before a change of `HYPERCHAT_AUTH_SECRET`
+or of a link address, see "Stored emails before a switch" in `deploy/README.md`. A creator may
+therefore get no email after a long outage at exactly the wrong moment; never a second one.
 
 **Channel faults** (a wrong key, a refused sending domain, a used-up quota) pause all stored emails; one is tried after
 1, 5 and 30 minutes, 2 hours, then every 6 hours. Without an active `onboarding` category nothing is tried and nothing
@@ -230,5 +234,5 @@ is marked sent.
 (`GET /api/v1/admin/email-deliveries`). There is no "send again". On DEV the recipient allow-list makes most `failed`.
 
 **Restore and rollback.** After a whole-database restore, and before going forward again after a rollback to a release
-without 0112, the owner runs `SELECT public.email_delivery_restart();` before the worker starts: see
-`docs/backup-recovery.md`.
+without 0112, the owner runs `SELECT public.email_delivery_restart();` before the API or the worker starts: see
+`docs/backup-recovery.md`. The Partner application status links issued before it end with it.

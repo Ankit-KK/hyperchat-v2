@@ -14,7 +14,7 @@ Unset, the form answers 503.
 
 import re
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 from psycopg.rows import dict_row
@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_
 
 from app.auth.repository import User
 from app.auth.service import AuthError
-from app.auth.tokens import email_throttle_key, sha256_hex
+from app.auth.tokens import email_throttle_key, sha256_hex, sign_payload, verify_payload
 from app.public.signups import EMAIL
 from app.security.audit import security_event
 from app.stepup.grants import Grant, consume
@@ -40,6 +40,18 @@ NOTICES = {
     "rejected": "We reviewed your application to the HyperChat Partner Program and can't accept it. You may apply "
                 "again.",
 }
+STATUS_PURPOSE = "agency-application-status"  # signed into the link: no other signed value opens a status
+STATUS_LINK_SECONDS = 30 * 24 * 3600
+# A link carries its email's own time. It works until a newer email about the same application was accepted for
+# sending ('sent' is final, 0112), and only from the delivery's start on: email_delivery_restart(), the owner's step
+# after a restore, moves that start and so ends every link issued before (docs/backup-recovery.md).
+STATUS_SQL = """
+SELECT a.review_status AS status, a.created_at AS applied_at, a.reviewed_at AS decided_at
+FROM public.agency_applications a, public.email_delivery_state s
+WHERE a.id = %(id)s AND %(as_of)s::timestamptz >= s.start_at AND NOT EXISTS (
+    SELECT 1 FROM public.email_deliveries d
+    WHERE d.subject_id = a.id AND d.state = 'sent' AND d.as_of > %(as_of)s::timestamptz)
+"""
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _HTTPS = re.compile(r"^https://[^\s]+\Z")
 _COLS = """a.id::text, a.organization_name, a.organization_type, a.country_code, a.representative_name,
@@ -81,6 +93,13 @@ def text_lines(value: str) -> str:
     if _CONTROL.search(value.replace("\r\n", "\n").replace("\n", "")):
         raise ValueError("must not contain control characters")
     return value
+
+
+def status_token(secret: str, application_id: str, as_of: datetime) -> str:
+    """The emailed proof for one application's status page (11.17), valid at most 30 days from the email's own time
+    (STATUS_SQL): the same email renders the same link on every try. Signed, not stored, so nobody can end one link."""
+    return sign_payload(secret, {"p": STATUS_PURPOSE, "a": application_id, "t": as_of.astimezone(UTC).isoformat()},
+                        STATUS_LINK_SECONDS, now=as_of.timestamp())
 
 
 class AgencyApplicationRequest(BaseModel):
@@ -160,6 +179,11 @@ class AgencyApplicationRepository:
         async with self._conn() as conn, conn.cursor() as cur:
             await cur.execute("SELECT public.email_delivery_request_receipt(%s)", (email,))
 
+    async def status(self, application_id: str, as_of: str) -> dict | None:
+        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(STATUS_SQL, {"id": application_id, "as_of": as_of})
+            return await cur.fetchone()
+
     async def search(self, status: str | None, limit: int, offset: int) -> tuple[list[dict], int]:
         cond, params = ("a.review_status = %s", [status]) if status else ("true", [])
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -222,6 +246,15 @@ class AgencyApplicationService:
         if result != ok:
             status, message = _REFUSALS[result]
             raise AuthError(status, message, result)
+
+    async def status(self, secret: str, token: str) -> dict | None:
+        """What the holder of an emailed link may see: that application's status and its two dates. None for every link
+        that does not open one, whatever the reason."""
+        link = verify_payload(secret, token)
+        if not link or link.get("p") != STATUS_PURPOSE or not link.get("t"):
+            return None
+        row = await self.repo.status(link["a"], link["t"])
+        return {**row, "message": NOTICES[row["status"]]} if row else None
 
     async def search(self, *, status: str, limit: int, offset: int) -> dict:
         if status != "all" and status not in STATUSES:

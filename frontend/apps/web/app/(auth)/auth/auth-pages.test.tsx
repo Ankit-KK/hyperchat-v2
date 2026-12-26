@@ -38,7 +38,8 @@ vi.mock("../../../lib/browser-api", () => ({
 }));
 
 const { SignIn, googleErrorText } = await import("./sign-in");
-const { AcceptInvite, ConfirmApplication, ResetPassword, VerifyEmail } = await import("./link-forms");
+const { AcceptInvite, ConfirmApplication, PartnerApplicationStatus, ResetPassword, VerifyEmail } =
+  await import("./link-forms");
 
 const assign = vi.fn();
 beforeEach(() => {
@@ -156,6 +157,35 @@ describe("email links", () => {
     submit("Send a new link");
     await screen.findByText(/a new link has been sent/);
     expect(calls[1]).toMatchObject({ path: "/api/v1/public/signups/resend", opts: { credentials: "omit" } });
+  });
+
+  it("shows a partner application's status on a click, without credentials", async () => {
+    answer = () =>
+      ok({
+        status: "rejected",
+        message: "We can't accept it.",
+        applied_at: "2026-12-01T20:00:00Z",
+        decided_at: "2026-12-05T10:00:00Z",
+      });
+    render(<PartnerApplicationStatus token="tok" />);
+    expect(calls).toEqual([]);
+    submit("Show the status");
+    await screen.findByText("We can't accept it. Applied on 2 December 2026, decided on 5 December 2026.");
+    expect(calls).toEqual([
+      {
+        method: "POST",
+        path: "/api/v1/public/agency-applications/status",
+        body: { token: "tok" },
+        opts: { credentials: "omit" },
+      },
+    ]);
+    answer = () =>
+      ok({ status: "submitted", message: "Waiting.", applied_at: "2026-12-01T10:00:00Z", decided_at: null });
+    submit("Show the status");
+    await screen.findByText("Waiting. Applied on 1 December 2026.");
+    answer = () => httpError(400, "This link is invalid or no longer works.");
+    submit("Show the status");
+    expect((await screen.findByRole("alert")).textContent).toMatch(/invalid or no longer works/);
   });
 
   it("says the link is incomplete when the token is missing", () => {

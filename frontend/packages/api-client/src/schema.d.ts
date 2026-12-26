@@ -3795,6 +3795,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/agency-applications/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agency Application Status
+         * @description The current status of the one application an emailed link names: received, approved or rejected, and the dates.
+         *     Never the reason, the organisation or another application. A link works for at most 30 days and only until a newer
+         *     email about the application was sent. Every link that does not work gets the same answer.
+         */
+        post: operations["agency_application_status_api_v1_public_agency_applications_status_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/config": {
         parameters: {
             query?: never;
@@ -4592,6 +4614,28 @@ export interface components {
             terms_version: string;
             /** Website */
             website?: string | null;
+        };
+        /** AgencyApplicationStatus */
+        AgencyApplicationStatus: {
+            /**
+             * Applied At
+             * Format: date-time
+             */
+            applied_at: string;
+            /** Decided At */
+            decided_at: string | null;
+            /** Message */
+            message: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "submitted" | "approved" | "rejected";
+        };
+        /** AgencyApplicationStatusLink */
+        AgencyApplicationStatusLink: {
+            /** Token */
+            token: string;
         };
         /** AgencyClassifyIn */
         AgencyClassifyIn: {
@@ -13267,6 +13311,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agency_application_status_api_v1_public_agency_applications_status_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyApplicationStatusLink"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgencyApplicationStatus"];
                 };
             };
             /** @description Validation Error */
