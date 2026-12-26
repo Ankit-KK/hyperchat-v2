@@ -362,15 +362,15 @@ PLANTED = [
     ("ledger_creator_rates", dict(id=1, streamer_id=CREATOR, fee_bp=987, tds_bp=1, effective_from=NOW, previous_fee_bp=1,
                                   previous_tds_bp=1, actor_user_id=ACTOR, actor_email=MARK, reason=MARK, recorded_at=NOW),
      ("creator_fee_changed", ACTOR, "account", CREATOR)),
-    ("ledger_creator_reserve_events", dict(entry_no=1, streamer_id=CREATOR, kind="rate", step="imposed", rate_bp=987,
+    ("ledger_creator_reserve_events", dict(id=1, entry_no=1, streamer_id=CREATOR, kind="rate", step="imposed", rate_bp=987,
                                            reason=MARK, creator_text=MARK, release_condition=MARK, review_on="2026-12-31",
                                            evidence_ref=MARK, evidence_sha256="a" * 64, actor_user_id=ACTOR, grant_id=X,
                                            recorded_at=NOW), ("creator_reserve_recorded", ACTOR, "account", CREATOR)),
-    ("ledger_adjustments", dict(streamer_id=CREATOR, kind="adjustment", amount_inr_paise=987, reason=MARK,
+    ("ledger_adjustments", dict(id=1, streamer_id=CREATOR, kind="adjustment", amount_inr_paise=987, reason=MARK,
                                 evidence_ref=MARK, evidence_sha256="a" * 64, actor_user_id=ACTOR, actor_email=MARK,
                                 grant_id=X, entry_no=1, recorded_at=NOW),
      ("creator_adjustment_recorded", ACTOR, "account", CREATOR)),
-    ("ledger_payout_restore_confirmations", dict(database_identity=MARK, fingerprint_sha256="a" * 64, reserve_steps=987,
+    ("ledger_payout_restore_confirmations", dict(id=1, database_identity=MARK, fingerprint_sha256="a" * 64, reserve_steps=987,
                                                  adjustments=987, exports=987, exported_voids=987, reason=MARK, evidence_ref=MARK,
                                                  evidence_sha256="a" * 64,
                                                  actor_user_id=ACTOR, grant_id=X, confirmed_at=NOW),
@@ -405,7 +405,7 @@ def test_the_closed_tables_show_a_time_a_code_and_who_and_nothing_else(env):
         conn.execute("CREATE SCHEMA closed_fixture")
         for table in CLOSED:
             conn.execute(f"CREATE TABLE closed_fixture.{table} "
-                         f"(LIKE public.{table} INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING IDENTITY)")
+                         f"(LIKE public.{table} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)")
         for table, cols, _ in PLANTED:
             conn.execute(f"INSERT INTO closed_fixture.{table} ({', '.join(cols)}) VALUES "
                          f"({', '.join(['%s'] * len(cols))})", list(cols.values()))
