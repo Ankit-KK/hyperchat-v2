@@ -9615,8 +9615,7 @@ def test_0125_waits_for_a_payout_or_a_record_that_is_being_written_and_then_refu
         assert second.is_alive(), failed
     command.upgrade(cfg, "head")
     try:
-        if start == base:
-            command.downgrade(cfg, base)
+        command.downgrade(cfg, start)  # a later migration may have replaced the same functions
         with _owner() as conn:
             conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest-0125', 'New')")
         state = _reserves_0125()
@@ -9718,8 +9717,7 @@ def test_0125_lends_create_to_nobody_else_and_an_error_leaves_nothing(monkeypatc
     real, seen = op.execute, []
     command.upgrade(cfg, "head")
     try:
-        if start == base:
-            command.downgrade(cfg, base)
+        command.downgrade(cfg, start)  # a later migration may have replaced the same functions
         state, rights = _reserves_0125(), _history_rights_0125()
         with _owner() as other:
             usual = {r for r, in other.execute(holders)}
@@ -9764,6 +9762,7 @@ def test_0125_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its
     cfg = _cfg()
     base = ScriptDirectory.from_config(cfg).get_revision("0125").down_revision
     command.upgrade(cfg, "head")
+    newest = _reserves_0125()  # a later migration may have replaced the same functions
     old = "SELECT to_jsonb(j) FROM public.ledger_adjustments j WHERE reason = 'migtest 0125 before'"
     try:
         command.downgrade(cfg, base)
@@ -9832,7 +9831,7 @@ def test_0125_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its
         with _owner() as conn:
             conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest-0125'")
         command.upgrade(cfg, "head")
-    assert _version() == HEAD and _reserves_0125() == after
+    assert _version() == HEAD and _reserves_0125() == newest
 
 
 # ── the count before an upgrade to 0123 or later ──
