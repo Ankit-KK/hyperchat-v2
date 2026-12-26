@@ -5,21 +5,22 @@ The rules:
   address  a provider's address stands in a file other than the clients
   route    our own route that starts a payment, or the operator's tool that creates a test order, is named at a place that
            is not listed, or with another method than listed: whoever calls it makes an order
-  library  a file that is not listed can open a connection or start a program (in a script: curl, wget;
-           in the website: a provider's package)
+  library  a file that is not listed can open a connection or start a program (in a script: curl, wget and a provider's
+           own command-line program, also as an image or a workflow step; in the website: a provider's package)
   request  a client sends anything but a plain GET that is not exactly one of the listed requests
   content  a listed request, or a client's own request function, names a field or header that is not listed
   caller   a listed function, or one on the way to it, is used at a place that is not listed (up to the route)
   client   another file uses a client's own request function for anything but a plain GET, or extends a client
   key      a file that is not listed reads a provider's key or secret, or gets a client or an account that holds one
-  script   a file that is not Python names a client, or a function that sends a listed request
+  script   a file that is not Python names a client, a client's own request function, or a function on the way to a
+           listed request
   lookup   a name is looked up while the program runs, so reading cannot tell what is called
   missing  something listed is no longer there
 
 It reads every file of the repository, also the tools under tests/e2e, .github/, docs/ and the website, except: Markdown,
 pictures and fonts, the automatic tests (backend/tests, database/tests, *.test.ts), installed packages, and folders whose
-name begins with a dot other than .github. A file that is not Python is read line by line, so only the rules address,
-route, library, script and key hold there.
+name begins with a dot other than .github. Settings files with real values (.env*, *.env) are never opened. A file that is
+not Python is read line by line, so only the rules address, route, library, script and key hold there.
 
 What reading cannot see:
   - an address, a function name or a program that is put together only while the program runs (settings, files, database
@@ -34,6 +35,11 @@ What reading cannot see:
   - the automatic tests: they give the clients a made-up transport, but nothing here enforces that;
   - in a file that is not Python: an address that comes from a variable, or a settings file that is loaded as a whole
     with the keys in it; a file is listed once for curl, so a second curl in it is not noticed;
+  - in a file that is not Python: the service's own functions "checkout" and "attempt" (they can only start a donation;
+    both are common words), and a provider's program whose name is put together or comes from a variable;
+  - in a Python file that is listed for starting programs: which program it starts;
+  - a fixed value of a listed request that changes only under a condition: only the names of the fields are read here;
+  - which files belong to the repository: it reads the folder on the disk, so a file that git does not know counts too;
   - a name that a migration looks up while it runs;
   - the method of a listed route, when it does not stand on the same line as the path.
 It guards against mistakes, not against someone hiding a call. A change of the list needs an independent review, and no
@@ -58,15 +64,24 @@ AUTOMATIC_TESTS = {"backend/tests", "database/tests"}
 INSTALLED = {"node_modules", "__pycache__", "venv", "dist", "build", "test-results", "playwright-report"}
 ADDRESS = re.compile(r"(?<![\w.-])[\w.-]*\b(?:razorpay|stripe)\.com", re.IGNORECASE)
 # how our own routes end that start a payment; the operator's tool and its switch; and the method on the same line
-PAYS = re.compile(r"/(?:donations|attempts)(?![\w/-])|\bsmoke_integrations\b|\bHYPERCHAT_SMOKE_RAZORPAY_ORDER\b")
+# (a slash at the very end is led on to the same route)
+PAYS = re.compile(r"""/(?:donations|attempts)(?:/(?=["'`\s?#\\),;<]|$))?(?![\w/-])"""
+                  r"|\bsmoke_integrations\b|\bHYPERCHAT_SMOKE_RAZORPAY_ORDER\b")
 BY_METHOD = re.compile(r"""\.(get|post|put|patch|delete)\(|["'](GET|POST|PUT|PATCH|DELETE)["']""")
 CONNECTS_BY = re.compile(r"""(?<!\.)\b(?:curl|wget)\b(?!-)"""  # x.curl is a settings file's name
                          r"""|(?:from|import|require)\b[\s(]*["'](?:@stripe/[\w-]+|stripe|razorpay)\b""")
+# a provider's own program: as a command, as a list of words, as an image or a workflow step. No program: a value of our
+# option --provider, a list that names both providers
+PROGRAM = re.compile(r"""(?:(?<![\w./$@-])|(?<=bin/)|(?<=\./)|(?<=~/))(?<!--provider\ )(?<!razorpay\ )(?<!stripe\ )
+                             (?:stripe|razorpay)(?=(?:\.exe)?\s+(?!(?:razorpay|stripe)\b)["'$\\\w-])
+                         |(?<=["'])(?:stripe|razorpay)(?=["']\s*,\s*\[?\s*["'](?!razorpay|stripe))
+                         |(?<![\w.-])(?:stripe|razorpay)(?=/[\w.-])|\b(?:stripe|razorpay)(?=-cli\b)""", re.VERBOSE)
 LIBRARIES = ("httpx", "httpcore", "httplib2", "websockets", "requests", "aiohttp", "urllib.request", "urllib3", "http.client", "socket", "pycurl", "boto3",
-             "botocore", "stripe", "razorpay", "subprocess")
+             "botocore", "anyio", "stripe", "razorpay", "subprocess")
 STARTERS = {"create_subprocess_exec", "create_subprocess_shell", "open_connection", "create_connection", "popen",
             "system", "posix_spawn", "posix_spawnp", "execv", "execve", "execvp", "execvpe", "execl", "execlp", "spawnv",
-            "spawnvp", "spawnl", "spawnlp"}
+            "spawnvp", "spawnl", "spawnlp", "execle", "execlpe", "spawnle", "spawnlpe", "spawnve", "spawnvpe",
+            "run_process", "open_process"}
 LOOKUPS = {"__import__", "import_module", "eval", "exec", "globals", "locals", "vars", "__dict__", "modules", "runpy",
            "run_module", "run_path", "__getattribute__", "spec_from_file_location"}
 BY_NAME = {"getattr": 1, "setattr": 1, "attrgetter": 0, "methodcaller": 0}  # the position of the looked-up name
@@ -94,7 +109,8 @@ def tree(root: Path = ROOT) -> dict[str, str]:
                       and (here / f).as_posix() not in AUTOMATIC_TESTS]
         for name in names:
             path = here / name
-            settings = name.startswith(".env") and not name.endswith(".example")  # a real one is never opened
+            # a real one is never opened
+            settings = name.endswith(".env") or name.startswith(".env") and not name.endswith(".example")
             if path.suffix.lower() in NO_CODE or settings or re.search(r"\.test\.tsx?$", name):
                 continue
             files[path.as_posix()] = (root / path).read_text(encoding="utf-8", errors="replace")
@@ -181,15 +197,21 @@ class Reader(ast.NodeVisitor):
             self.generic_visit(node)
         else:
             self.texts.append((self.place, node.lineno, value))
-            if isinstance(node, ast.JoinedStr):
-                self.generic_visit(node)
+            if isinstance(node, ast.JoinedStr):  # its pieces too; {} shows that a value follows
+                for piece, after in zip(node.values, [*node.values[1:], None], strict=True):
+                    if isinstance(piece, ast.Constant):
+                        self.texts.append((self.place, piece.lineno, piece.value + ("{}" if after else "")))
+                    else:
+                        self.visit(piece)
 
     visit_Constant = visit_JoinedStr = visit_BinOp = _text
 
 
-# in a file that is not Python: a client, what hands one out, or a function that sends a listed request
-ASKS = re.compile(r"\b(%s)\b" % "|".join(sorted(
-    {m.rpartition(".")[2] for m in ALLOWED.MUTATIONS} | CLIENTS | HOLDERS.keys() - {"webhook_secret"})))
+# in a file that is not Python: a client, what hands one out, a client's own request function, or a function on the way to
+# a listed request ("checkout" and "attempt" are common words). After } it is the end of another word: ${side}_request
+ASKS = re.compile(r"(?<!\})\b(%s)\b" % "|".join(sorted(
+    {re.split(r"::|\.", f)[-1] for f in ALLOWED.CALLERS} - {"checkout", "attempt"} | HAND_ON.keys() | {"PaymentService"}
+    | CLIENTS | HOLDERS.keys() - {"webhook_secret"})))
 
 
 @lru_cache(maxsize=None)
@@ -227,7 +249,7 @@ def program_lines(path: str, text: str) -> list[tuple[int, str]]:
     """The lines of a file that is not Python that a rule can find, without those that are only a comment."""
     comment = ("//", "/*", "* ") if path.endswith((".ts", ".tsx", ".js", ".mjs", ".css")) else ("#",)
     return [(n, line) for n, line in enumerate(text.splitlines(), 1) if not line.lstrip().startswith(comment)
-            and any(p.search(line) for p in (ADDRESS, PAYS, CONNECTS_BY, SECRET, SECRET_TABLES, ASKS))]
+            and any(p.search(line) for p in (ADDRESS, PAYS, CONNECTS_BY, PROGRAM, SECRET, SECRET_TABLES, ASKS))]
 
 
 def _text(files: dict, readers: dict, others: dict, allowed) -> set[tuple[str, str]]:
@@ -283,7 +305,7 @@ def _library(readers: dict, others: dict, allowed) -> set[tuple[str, str]]:
             seen[(path, lib)], lines[(path, lib)] = 1, line
     for path, those in others.items():
         for line, text in those:
-            for program in CONNECTS_BY.findall(text):
+            for program in [*CONNECTS_BY.findall(text), *PROGRAM.findall(text)]:
                 seen[(path, program)] = 1
                 lines.setdefault((path, program), line)
     return _compare("library", seen, dict.fromkeys(allowed.CONNECTS, 1), lines)
@@ -487,9 +509,9 @@ def test_every_provider_call_in_the_repository_is_listed(files):
 def test_a_file_is_read_wherever_it_lies(tmp_path):
     read_, left_out = {"backend/tools/a.py", "a.py", "database/a.py", "tests/e2e/a.py", "tests/a.sh", "new/tests/a.py",
                        ".github/a.yml", "docs/a.sh", "frontend/a.ts", "backend/Makefile",
-                       "frontend/.env.example"}, {
+                       "frontend/.env.example", "deploy/api.env.example"}, {
         "backend/tests/a.py", "database/tests/a.py", "docs/a.md", "frontend/a.test.ts", "frontend/node_modules/a.js",
-        ".claude/a.py", "backend/.env", "frontend/.env.local"}
+        ".claude/a.py", "backend/.env", "frontend/.env.local", "deploy/api.env"}
     for path in read_ | left_out:
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).touch()
@@ -606,12 +628,35 @@ CASES = {
         '\n\nasync def made_up(http, order):\n    await http.post("/api/v1/public/donations/" + order + "/attempts")\n'),
     "a donation started by the website elsewhere": ("route", "frontend/apps/web/lib/made-up.ts", None,
         'await api.post("/api/v1/public/streamers/{slug}/donations", body);\n'),
+    "a donation with a slash at the end": ("route", "tests/e2e/smoke_dev_backend.py", END,
+        '\n\ndef made_up(slug):\n    httpx.post(f"{API}/api/v1/public/streamers/{slug}/donations/", json={})\n'),
+    "a new attempt with a slash at the end": ("route", "frontend/apps/web/lib/made-up.ts", None,
+        'await api.post(`/api/v1/public/donations/${id}/attempts/`, body);\n'),
     # another language that uses a client
     "a refund in Python inside a shell script": ("script", "docs/operations/made-up.sh", None,
         "python3 - <<'EOF'\nfrom app.payments.stripe import StripeClient\nEOF\n"),
     "an order inside a workflow": ("script", ".github/workflows/made-up.yml", None,
         'run: python -c "import x; x.client.create_order(1)"\n'),
+    "a refund through the running application in a shell script": ("script", "docs/operations/made-up.sh", None,
+        "python3 - <<'EOF'\nfrom app.main import app\n"
+        'await app.state.payments.stripe._call("POST", "/refunds", {"payment_intent": "pi_1"})\nEOF\n'),
+    **{f"in a shell script: {name}": ("script", "docs/operations/made-up.sh", None,
+        f'python3 -c "import x; x.run(x.service.{name}(1))"\n') for name in (
+        "_request", "_exchange", "_stripe_checkout", "_start_attempt", "next_attempt", "new_attempt",
+        "close_stripe_attempt", "check_razorpay", "PaymentService")},
     # a new file that can connect
+    **{f"a provider's program: {line}": ("library", path, None, f"{line}\n") for path, lines in {
+        "docs/operations/made-up.sh": (
+            "stripe post /v1/refunds -d charge=ch_1", "stripe refunds create --charge ch_1", 'stripe "$@"',
+            'sudo -u x timeout 9 stripe post /v1/refunds', 'R="$(stripe post /v1/refunds)"',
+            "/usr/local/bin/stripe post /v1/refunds", "./stripe post /v1/refunds", 'bash -c "stripe post /v1/refunds"',
+            "stripe \\", "razorpay refund pay_1", "docker run --rm stripe/stripe-cli post /v1/refunds",
+            "docker run docker.io/stripe/stripe-cli:latest post /v1/refunds"),
+        ".github/workflows/made-up.yml": (
+            "run: stripe post /v1/refunds", "uses: stripe/made-up-action@v1", 'command: ["stripe", "post", "/v1/refunds"]'),
+        "deploy/systemd/made-up.service": ("[Service]\nExecStart=/usr/bin/stripe post /v1/refunds",),
+        "frontend/apps/web/lib/made-up.ts": ('spawn("stripe", ["post", "/v1/refunds"]);',),
+    }.items() for line in lines},
     "curl in a shell script": ("library", "docs/operations/made-up.sh", None, '#!/bin/sh\ncurl -X POST "$URL"\n'),
     "a provider's package in the website": ("library", "frontend/apps/web/lib/made-up.ts", None,
         'import Stripe from "stripe";\nawait new Stripe(process.env.K).refunds.create({});\n'),
@@ -619,7 +664,10 @@ CASES = {
     "a library in a new folder": ("library", "tools/tests/made_up.py", None, "import httpx\n"),
     **{f"library: {line}": ("library", NEW, None, f"{line}\n") for line in (
         "import requests", "import httpx as h", "from httpx import post", "import stripe", "import razorpay",
-        "from urllib import request", "from http import client", "import subprocess", "from os import system")},
+        "from urllib import request", "from http import client", "import subprocess", "from os import system",
+        "import anyio", "from os import execle", "from os import execlpe", "from os import spawnle",
+        "from os import spawnlpe", "from os import spawnve", "from os import spawnvpe",
+        "from made_up import run_process", "from made_up import open_process")},
     "a library inside a function": ("library", NEW, None, "def made_up():\n    import httpx\n"),
     "a program started by asyncio": ("library", NEW, None,
         'import asyncio\n\n\nasync def made_up(url):\n    await asyncio.create_subprocess_exec("curl", url)\n'),
@@ -781,6 +829,16 @@ class ReadOnlyRazorpayClient(RazorpayClient):
         'class Other:\n    async def made_up(self):\n        await self._call("POST", "/anything")\n')
     case[NEW] = ('"""See https://docs.stripe.com/refunds."""\n# https://razorpay.com/docs\n\n\n'
                  'def made_up(session, name="create_session"):\n    """api.stripe.com"""\n    return getattr(session, "id")\n')
+    case["deploy/tools/made_up.sh"] = (
+        "python -m app.paymonitor --provider stripe --once\nNAMES='razorpay stripe didit'\n"
+        "for p in stripe razorpay; do :; done\n"
+        '# stripe post /v1/refunds\nget "$API/api/v1/public/donations/$ID/status"\n')
+    case["tests/e2e/made_up.py"] = (
+        'def made_up(api, id):\n    api.get(f"/api/v1/public/donations/{id}/status")\n'
+        '    api.get("/api/v1/public/donations/stats")\n')
+    case["frontend/apps/web/lib/made-up.ts"] = (
+        'const names = ["razorpay", "stripe"] as const;\nconst cause = `${side}_request`;\n'
+        'if (gateway === "stripe" && ready) show("Stripe payment");\nawait api.get(`/api/v1/public/donations/${id}/`);\n')
     assert scan(case) == set(), report(scan(case))
 
 
