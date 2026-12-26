@@ -268,8 +268,9 @@ def test_every_later_step_gets_the_same_answer_in_the_same_order():
     with _gate(stripe="monitor_stale"):
         assert _stage(batch) == "payout_gate_closed"  # before a block
     with fixture_db() as conn:
-        conn.execute("INSERT INTO public.ledger_payout_instruction_voids (instruction_id, reason) SELECT instruction_id, 'test' "
-                     "FROM public.ledger_payout_batch_lines WHERE batch_id = %s AND streamer_id = %s", (batch, clean))
+        conn.execute("INSERT INTO public.ledger_payout_instruction_voids (instruction_id, reason) SELECT instruction_id, "
+                     "'test only: one line voided' FROM public.ledger_payout_batch_lines WHERE batch_id = %s AND streamer_id = %s",
+                     (batch, clean))
     with _gate(stripe="monitor_stale"):
         assert _stage(batch) == "instruction_voided"  # before one provider's gate
     with _gate(razorpay="monitor_stale", stripe="monitor_stale"):
