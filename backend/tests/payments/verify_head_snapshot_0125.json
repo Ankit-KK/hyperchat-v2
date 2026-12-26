@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0125": "8ac5a9d3ce3d48c83aecdd5b288dbd76ba1c2ca7cd9cb767f5b14a500e36a7ea"
+  "0125": "e1e5b1dc6bd74611ea526c2a379c00b59d890b0d89fcae0ddb107faefc9e701a"
  },
  "behaviours": {
-  "8ac5a9d3ce3d48c83aecdd5b288dbd76ba1c2ca7cd9cb767f5b14a500e36a7ea": {
+  "e1e5b1dc6bd74611ea526c2a379c00b59d890b0d89fcae0ddb107faefc9e701a": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -8008,6 +8008,26 @@
       "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "exec:payout_blocks_of": [
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):PUBLIC:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_alertdelivery:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_app:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_auth:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_history:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_invoice_scan:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_ledger:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_ledger_poster:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_lifecycle:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_migrator:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_paymonitor:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_payrecovery:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_rates:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_readonly:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_settle:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_stepup:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "exec:payout_safeguard_guard": [
       "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():PUBLIC:EXECUTE",
       "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_alertdelivery:EXECUTE",
@@ -9668,6 +9688,10 @@
       "function|payout_blocks_in_force|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "proisstrict:payout_blocks_of": [
+      "function|payout_blocks_of|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "proisstrict:payout_safeguard_guard": [
       "function|payout_safeguard_guard|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
@@ -10494,6 +10518,10 @@
      ],
      "prosecdef:payout_blocks_in_force": [
       "function|payout_blocks_in_force|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "prosecdef:payout_blocks_of": [
+      "function|payout_blocks_of|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "prosecdef:payout_safeguard_guard": [
@@ -32139,6 +32167,25 @@
       "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_stepup:EXECUTE",
       "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_worker:EXECUTE"
      ],
+     "exec:payout_blocks_of": [
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):PUBLIC:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_alertdelivery:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_app:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_auth:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_history:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_invoice_scan:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_ledger:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_ledger_poster:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_lifecycle:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_migrator:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_paymonitor:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_payrecovery:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_rates:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_readonly:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_settle:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_stepup:EXECUTE",
+      "function|payout_blocks_of|function_acl:payout_blocks_of(p_streamers uuid[], p_as_of timestamp with time zone):hyperchat_worker:EXECUTE"
+     ],
      "exec:payout_safeguard_guard": [
       "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():PUBLIC:EXECUTE",
       "function|payout_safeguard_guard|function_acl:payout_safeguard_guard():hyperchat_alertdelivery:EXECUTE",
@@ -33465,6 +33512,9 @@
      "proisstrict:payout_blocks_in_force": [
       "function|payout_blocks_in_force|function_attr:proisstrict"
      ],
+     "proisstrict:payout_blocks_of": [
+      "function|payout_blocks_of|function_attr:proisstrict"
+     ],
      "proisstrict:payout_safeguard_guard": [
       "function|payout_safeguard_guard|function_attr:proisstrict"
      ],
@@ -34085,6 +34135,9 @@
      ],
      "prosecdef:payout_blocks_in_force": [
       "function|payout_blocks_in_force|security"
+     ],
+     "prosecdef:payout_blocks_of": [
+      "function|payout_blocks_of|security"
      ],
      "prosecdef:payout_safeguard_guard": [
       "function|payout_safeguard_guard|security"
@@ -47821,10 +47874,10 @@
   }
  },
  "heads": {
-  "0125": "f618cf1d3e1f24a36fc23fdffda2d6555948cddf10e170f89396842d62f9adbc"
+  "0125": "11612d17e8c8f2ccc9129ad4bdc0d28d125448f6154e6f86a50f9d407985f37c"
  },
  "snapshots": {
-  "f618cf1d3e1f24a36fc23fdffda2d6555948cddf10e170f89396842d62f9adbc": {
+  "11612d17e8c8f2ccc9129ad4bdc0d28d125448f6154e6f86a50f9d407985f37c": {
    "column_acl": [
     [
      "donations",
@@ -48678,6 +48731,7 @@
     ],
     "payment_webhook_secrets_audit": [],
     "payout_blocks_in_force": [],
+    "payout_blocks_of": [],
     "payout_safeguard_guard": [],
     "payout_safeguards_missing": [],
     "payout_source_fence": [],
@@ -50568,6 +50622,16 @@
      "returns": "record",
      "strict": false
     },
+    "payout_blocks_of": {
+     "args": "p_streamers uuid[], p_as_of timestamp with time zone",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "s",
+     "returns": "record",
+     "strict": false
+    },
     "payout_safeguard_guard": {
      "args": "",
      "lanname": "plpgsql",
@@ -51231,8 +51295,8 @@
     "ledger_owner_records_state": "10100d5c58990a02bc27c371065b208e",
     "ledger_payout_account_fingerprint": "852476f13dbcbc611656f98d1b0a6dae",
     "ledger_payout_batch_approve": "c6295e9d28597aec472531df94cee1ac",
-    "ledger_payout_batch_close": "c212ca61ae6b36a0987b065eb71e38f2",
-    "ledger_payout_batch_payment_block": "515dcb8c53d8d436a7366f835c438b53",
+    "ledger_payout_batch_close": "3cd76be6ddc934f1dade92d0c2bc8a04",
+    "ledger_payout_batch_payment_block": "cb8f5b553ea9a11417e309fae6150e21",
     "ledger_payout_batch_problem": "5c07fcf4d035f8f16c8ad69b5cc37cdd",
     "ledger_payout_batch_reject": "9656eeef9adffae9cc776aa1e41f46b6",
     "ledger_payout_batch_stopped": "1855ad1e6b00181dc8054d5fec4f168d",
@@ -51340,7 +51404,8 @@
     "payment_reversal_monitor_failed": "e529c363916b870356a36b5ff3b7fb1d",
     "payment_stripe_coverage": "57840401b6da46409aaa81b7f96f7da7",
     "payment_webhook_secrets_audit": "7fc398d569f81166a1ac4a5cf3152b63",
-    "payout_blocks_in_force": "bc2f19fef1a4bc62510320f33201ccc5",
+    "payout_blocks_in_force": "a611c56208bb7d6e555de089c21e8c80",
+    "payout_blocks_of": "bd860e166f2ecb21a6b4f7af6d5b9514",
     "payout_safeguard_guard": "1f8c2c924f7ea38e9107dda3b978cd7d",
     "payout_safeguards_missing": "3ec3696ae9f5fcdfe85d23337fd578de",
     "payout_source_fence": "911b4f82a13a5ed0b3b0fe1e614d8e38",

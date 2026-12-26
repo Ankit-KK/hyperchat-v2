@@ -3104,7 +3104,8 @@ HEAD_DELTAS = {
         "owner has confirmed the reserves, adjustments, exports and voided exported lines of this database; until then the "
         "walk's first step expires and voids nothing, no payout is calculated and its last one closes no batch. 0097's payout fence joins the reserve "
         "steps and "
-        "payment_recovery_events. admin_closed_history also reads who recorded the three kinds of row and when.",
+        "payment_recovery_events. A payout step reads the gate and the payment blocks once for all its creators (payout_blocks_of, "
+        "owner only). admin_closed_history also reads who recorded the three kinds of row and when.",
         functions={"ledger_shadow_adjustment_record": _fn(
                        "p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, "
                        "p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, "
@@ -3160,7 +3161,9 @@ HEAD_DELTAS = {
                                                          "plpgsql", _SPT_ONLY, "s"),
                    "ledger_creator_reinstatements_list": _fn(
                        "p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer", "record", "plpgsql", _SPT_ONLY,
-                       "s")},
+                       "s"),
+                   "payout_blocks_of": _fn("p_streamers uuid[], p_as_of timestamp with time zone", "record", "plpgsql",
+                                           _SPT_ONLY, "s")},
         pins={"ledger_shadow_adjustment_record": "ebdc24664a668b98cb800d4d9e6d80a5",  # md5(prosrc)
               "ledger_creator_reserve_record": "a277deced3411bb932ec79c485d89eff",
               "ledger_payout_restore_confirm": "6c9abd597afd50e0a448b94dcfdac2b3",
@@ -3191,14 +3194,16 @@ HEAD_DELTAS = {
               "ledger_creator_money": "ee61e058e1ff60bbc55d1fadb7a28137",
               "ledger_creator_reserve_preview": "ea9be82e793a3871015a743b7f6a2abf",
               "ledger_creator_reinstatements_list": "6be029c456d08a8e97eb64fcdddb2254",
+              "payout_blocks_of": "bd860e166f2ecb21a6b4f7af6d5b9514",
               "ledger_adjustments_guard": "b6f3367cdaecc3a788902fddffe1a539",  # from here on: replaced bodies
               "ledger_payout_figures": "a23d1a673df235ce2fac1000cc901195",
               "ledger_payout_batch_problem": "5c07fcf4d035f8f16c8ad69b5cc37cdd",
-              "ledger_payout_batch_close": "c212ca61ae6b36a0987b065eb71e38f2",
+              "ledger_payout_batch_close": "3cd76be6ddc934f1dade92d0c2bc8a04",
               "ledger_payout_walk_prepare": "bfe8b31731b4576c8a7b56994226b1f1",
               "ledger_payout_exported": "4efb8333ad8df4814576455e486ea506",
               "ledger_payout_shadow_build": "b04d333fd4839a45d8b966fbfe2b5504",
-              "ledger_payout_batch_payment_block": "515dcb8c53d8d436a7366f835c438b53",
+              "ledger_payout_batch_payment_block": "cb8f5b553ea9a11417e309fae6150e21",
+              "payout_blocks_in_force": "a611c56208bb7d6e555de089c21e8c80",
               "ledger_payout_batch_reject": "9656eeef9adffae9cc776aa1e41f46b6",
               "admin_closed_history": "bd27ba6890f9a0782ebed13353b61d87"},
         triggers={**{(t, f"{t}_{suffix}"): spec for t in _RESERVE_STEP_TABLES for suffix, spec in (
@@ -3239,7 +3244,7 @@ HEAD_DELTAS = {
                                              "ledger_reinstatements_missing", "ledger_reinstatement_unmarked",
                                              "ledger_reinstatement_record", "ledger_write_offs_open",
                                              "ledger_debt_problem", "ledger_payout_open",
-                                             "ledger_payout_stop", "ledger_creator_money")}},
+                                             "ledger_payout_stop", "ledger_creator_money", "payout_blocks_of")}},
         relations={t: {"data": False} for t in (*_RESERVE_STEP_TABLES, *_DEBT_RECORD_TABLES)},
         table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in (*_RESERVE_STEP_TABLES, *_DEBT_RECORD_TABLES,
                                                                   "ledger_adjustments")},  # the last: unchanged

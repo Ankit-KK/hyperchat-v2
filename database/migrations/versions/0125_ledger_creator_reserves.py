@@ -37,6 +37,9 @@ before it counts (not voided, or exported), because what that one settled per do
   whose creator has another newest step is refused (reserve_changed); an instruction like that is left out of a new
   batch, so its amount stays owed. A batch is also refused when paying it would make the amount held smaller
   (reserve_smaller), or when one of its lines was voided (instruction_voided). An exported batch stays as it is, and the reads list it.
+* A payout step reads 0084's gate and payment blocks once for all its creators (payout_blocks_of), not once per creator; the
+  answers are the same. payout_blocks_in_force is the same question for one creator. ledger_entries gets an index on the
+  creator, which every figure of a creator uses.
 * ledger_adjustments (0075): ledger_shadow_adjustment_record no longer takes an administrator's id. It is a hyperchat_app
   function that needs the recorded owner's passkey on every stored value. The same request again gives the first result
   and writes nothing; a further adjustment on the same evidence must name the newest one with it. 0075's limits stay.
@@ -97,6 +100,7 @@ def _replace_fn(sql: str) -> str:
 _ROLES = _load(_HERE.parent / "runtime_roles.py")
 _PAYOUT = _load(_HERE / "0075_ledger_payout_shadow.py")
 _BATCHES = _load(_HERE / "0090_ledger_payout_batches.py")
+_RECONCILER = _load(_HERE / "0088_stripe_monitor_recovery_reconciler.py")
 _EXPORT = _load(_HERE / "0097_ledger_payout_export.py")
 _HISTORY = _load(_HERE / "0114_admin_account_history.py")
 _SHARES = _load(_HERE / "0122_ledger_fx_final_shares.py")
@@ -154,18 +158,19 @@ PREVIEW = "public.ledger_creator_reserve_preview(uuid, uuid, bigint)"
 RESTORE_STATE = "public.ledger_payout_restore_state(uuid)"
 OWN = "public.ledger_creator_reserve_own(uuid)"
 STOPPED = "public.ledger_payout_batch_stopped(bigint)"
+BLOCKS_OF = "public.payout_blocks_of(uuid[], timestamptz)"
 OPEN = (RESERVE, ADJUST, CONFIRM, RESERVES_LIST, ADJUSTMENTS_LIST, REINSTATEMENTS_LIST, PREVIEW, RESTORE_STATE,
         OWN, STOPPED)  # hyperchat_app
 READ_FNS = (ARRIVED, STEPS, SHARES_FN)  # the figures run with their caller's rights (0123)
 CLOSED = (STATE, CONFIRMED, RESTORE_GUARD, EXPORTED_WITH, FACTS, REJECTED, NOT_COUNTING, DEBTS, DUE, MISSING, UNMARKED,
-          RECORD, WRITE_OFFS, DEBT_PROBLEM, OPEN_PAYOUT, STOP, SUMMARY)
+          RECORD, WRITE_OFFS, DEBT_PROBLEM, OPEN_PAYOUT, STOP, SUMMARY, BLOCKS_OF)
 FENCED = (RESERVES, SHARES, "public.payment_recovery_events")  # what the figures read from now on (0097's fence)
 NEEDS_CONFIRMATION = ("public.ledger_payout_batches", "public.ledger_payout_instruction_voids",
                       "public.ledger_payout_batch_events", "public.ledger_payout_manifests", "public.ledger_payout_exports",
                       "public.ledger_payout_export_deliveries", "public.payment_payout_clearances", SHARES, MARKS, NOTES)
 # Lock order: passkeys, payouts, adjustments, payout steps, recovery events; the downgrade goes on with streamers, webhook
-# events and the new tables. The upgrade only references or indexes those two: that statement takes its full lock
-# at once.
+# events, the new tables and the ledger entries. The upgrade only references or indexes the first two and the last: that
+# statement takes its full lock at once.
 ALTERED = ("public.stepup_challenges", "public.ledger_payout_instructions", "public.ledger_payout_batch_lines", ADJUSTMENTS)
 TRIGGERED = (*(t for t in NEEDS_CONFIRMATION if t not in NEW_TABLES), "public.payment_recovery_events")
 EXCLUDED = (*_EXPORT.EXCLUDED, "reserve_changed")
@@ -1000,15 +1005,93 @@ CLOSE_SQL = _once(CLOSE_SQL, _LOCKED, f"""{_LOCKED}
             RETURN QUERY SELECT 'restore_unconfirmed'::text, NULL::bigint; RETURN;
         END IF;""")
 
+# ── the payment blocks, read once per payout step ────────────────────────────────
+# The gate and payment_payout_block_rows() each read every paid donation, so a step asks each of them once, for all creators
+# of the batch. Both are called, never copied: a later migration that replaces one of them changes this answer too. The
+# blocks of one creator are the blocks of a list of one. Asked after ledger_payout_lock(), in a statement of its own, so no
+# source changes before the step ends.
+BLOCKS_OF_SQL = f"""
+    CREATE FUNCTION public.payout_blocks_of(p_streamers uuid[], p_as_of timestamptz)
+    RETURNS TABLE (o_streamer uuid, o_scope text, o_donation_id uuid, o_reason text, o_since timestamptz, o_detail text)
+    LANGUAGE plpgsql STABLE {SEC} AS $$
+    BEGIN
+        IF p_streamers IS NULL OR array_position(p_streamers, NULL) IS NOT NULL OR p_as_of IS NULL THEN
+            RAISE EXCEPTION 'payout_blocks_of: creators and an as-of time are required'
+                USING ERRCODE = 'invalid_parameter_value';
+        END IF;
+        RETURN QUERY
+        WITH g AS MATERIALIZED (SELECT y.* FROM public.payment_payout_gate() y),
+        s AS (SELECT DISTINCT u.id FROM unnest(p_streamers) AS u(id))
+        -- no provider's gate is open: one row without a creator
+        SELECT NULL::uuid, 'platform'::text, NULL::uuid, 'gate_closed'::text, now(), NULL::text
+        WHERE NOT EXISTS (SELECT 1 FROM g WHERE g.ok)
+        UNION ALL
+        -- from here on 0122's text, for every creator of the list
+        SELECT s.id, 'creator'::text, NULL::uuid, 'gate_closed'::text, g.as_of,
+               pg_catalog.left(g.provider || ': ' || pg_catalog.array_to_string(g.reasons, ','), 200)
+        FROM g CROSS JOIN s
+        WHERE NOT g.ok
+          AND EXISTS (SELECT 1 FROM public.donations d WHERE d.streamer_id = s.id
+                        AND d.payment_provider::text = g.provider AND d.created_at <= p_as_of AND {_RECONCILER._M84.V2_PAID})
+        UNION ALL
+        SELECT s.id, 'creator'::text, h.o_donation_id, 'fx_unreconciled'::text, h.o_since, h.o_detail
+        FROM s CROSS JOIN LATERAL public.ledger_fx_account_holds(s.id) h
+        UNION ALL
+        SELECT b.streamer_id, 'donation'::text, b.donation_id, b.reason, b.since,
+               pg_catalog.left(b.provider || ' ' || coalesce(b.provider_ref, '-') || ' at risk '
+                               || b.amount_at_risk_paise::text || ' ' || b.currency, 200)
+        FROM public.payment_payout_block_rows() b JOIN s ON s.id = b.streamer_id JOIN public.donations d ON d.id = b.donation_id
+        WHERE d.created_at <= p_as_of;
+    END $$
+"""
+IN_FORCE_SQL = f"""
+    CREATE OR REPLACE FUNCTION public.payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone)
+    RETURNS TABLE (scope text, donation_id uuid, reason text, since timestamp with time zone, detail text)
+    LANGUAGE plpgsql STABLE {SEC} AS $$
+    BEGIN
+        IF p_streamer IS NULL OR p_as_of IS NULL THEN
+            RAISE EXCEPTION 'payout_blocks_in_force: a streamer and an as-of time are required'
+                USING ERRCODE = 'invalid_parameter_value';
+        END IF;
+        RETURN QUERY SELECT f.o_scope, f.o_donation_id, f.o_reason, f.o_since, f.o_detail
+        FROM public.payout_blocks_of(ARRAY[p_streamer], p_as_of) f WHERE f.o_streamer IS NOT NULL;
+    END $$
+"""
+# the close: the same read answers for the gate and for every line
+CLOSE_SQL = _once(CLOSE_SQL, "        v_batch bigint;\n", "        v_batch bigint;\n        v_blocks jsonb;\n")
+CLOSE_SQL = _once(CLOSE_SQL, "        IF NOT EXISTS (SELECT 1 FROM public.payment_payout_gate() g WHERE g.ok) THEN\n", """\
+        SELECT jsonb_agg(jsonb_build_object('creator', f.o_streamer, 'scope', f.o_scope, 'reason', f.o_reason)) INTO v_blocks
+        FROM public.payout_blocks_of(ARRAY(SELECT p.streamer_id FROM public.ledger_payout_instructions p
+                                           WHERE p.as_of = p_as_of AND p.outcome = 'instructed'), now()) f;
+        IF v_blocks @> '[{"scope": "platform"}]' THEN
+""")
+CLOSE_SQL = _once(CLOSE_SQL, "            CROSS JOIN LATERAL (SELECT count(*) AS n,", "            LEFT JOIN (SELECT i.creator, count(*) AS n,")
+CLOSE_SQL = _once(CLOSE_SQL, "FROM public.payout_blocks_in_force(p.streamer_id, now()) i) k",
+                  "FROM jsonb_to_recordset(v_blocks) AS i(creator uuid, reason text)\n"
+                  "                       GROUP BY i.creator) k ON k.creator = p.streamer_id")
+
 # also asked before the same file is handed out again (0097)
-PAYMENT_BLOCK_SQL = _once(_replace_fn(_EXPORT.BLOCK_SQL), "        -- shortcut: one call per creator line", f"""\
+PAYMENT_BLOCK_SQL = _once(_replace_fn(_EXPORT.BLOCK_SQL), "DECLARE v text;", "DECLARE v_closed boolean; v_gate boolean; v_n bigint;")
+PAYMENT_BLOCK_SQL = _once(PAYMENT_BLOCK_SQL, "        IF NOT EXISTS (SELECT 1 FROM public.payment_payout_gate() g WHERE g.ok) THEN\n", """\
+        SELECT COALESCE(bool_or(f.o_scope = 'platform'), false),
+               COALESCE(bool_or(f.o_scope <> 'platform' AND f.o_reason = 'gate_closed'), false),
+               count(*) FILTER (WHERE f.o_scope <> 'platform')
+            INTO v_closed, v_gate, v_n
+            FROM public.payout_blocks_of(ARRAY(SELECT l.streamer_id FROM public.ledger_payout_batch_lines l
+                                               WHERE l.batch_id = p_batch AND l.excluded_reason IS NULL), now()) f;
+        IF v_closed THEN
+""")
+_PER_CREATOR = PAYMENT_BLOCK_SQL[PAYMENT_BLOCK_SQL.index("        -- shortcut: one call per creator line"):]
+PAYMENT_BLOCK_SQL = _once(PAYMENT_BLOCK_SQL, _PER_CREATOR, f"""\
         IF EXISTS (SELECT 1 FROM public.ledger_payout_batch_lines l
                    WHERE l.batch_id = p_batch AND l.excluded_reason IS NULL
                      AND EXISTS (SELECT 1 FROM public.ledger_payout_instruction_voids v
                                  WHERE v.instruction_id = l.instruction_id)) THEN
             RETURN 'instruction_voided';  -- one voided line stops the whole file
         END IF;
-        -- shortcut: one call per creator line""")
+        RETURN CASE WHEN v_gate THEN 'payout_gate_closed' WHEN v_n > 0 THEN 'payout_block' END;
+    END $$
+""")
 # for the batch reads and the manifest, which stay readable
 STOPPED_SQL = f"""
     CREATE FUNCTION {STOPPED.replace("(bigint)", "(p_batch bigint)")} RETURNS boolean LANGUAGE sql STABLE {SEC} AS $$
@@ -1655,7 +1738,8 @@ def upgrade() -> None:
     for sql in (STATE_SQL, ARRIVED_SQL, STEPS_SQL, PAID_SQL, SHARES_SQL, FIGURES_SQL, FACTS_SQL, REJECTED_SQL,
                 NOT_COUNTING_SQL, DEBTS_SQL, DUE_SQL, MISSING_SQL, UNMARKED_SQL, RECORD_SQL, WRITE_OFFS_SQL,
                 DEBT_PROBLEM_SQL,
-                OPEN_PAYOUT_SQL, STOP_SQL, STOPPED_SQL, CONFIRMED_SQL, BUILD_SQL, PAYMENT_BLOCK_SQL, PROBLEM_SQL, REJECT_SQL,
+                OPEN_PAYOUT_SQL, STOP_SQL, STOPPED_SQL, CONFIRMED_SQL, BLOCKS_OF_SQL,
+                IN_FORCE_SQL, BUILD_SQL, PAYMENT_BLOCK_SQL, PROBLEM_SQL, REJECT_SQL,
                 PREPARE_SQL, CLOSE_SQL, EXPORTED_WITH_SQL, RESERVE_SQL, ADJUST_SQL, GUARD_SQL, RESTORE_GUARD_SQL,
                 CONFIRM_SQL, SUMMARY_SQL, RESERVES_LIST_SQL, PREVIEW_SQL, REINSTATEMENTS_LIST_SQL, ADJUSTMENTS_LIST_SQL,
                 RESTORE_STATE_SQL, OWN_SQL):  # a replaced function keeps its owner and grants
@@ -1673,12 +1757,14 @@ def upgrade() -> None:
     for table, columns in HISTORY_COLUMNS.items():
         op.execute(f"GRANT SELECT ({', '.join(columns)}) ON public.{table} TO {_HISTORY.READER}")
     _new_history(HISTORY_SQL)
+    # last, so that the ledger's writers wait only for the build itself. No IF NOT EXISTS: this migration owns the index
+    op.execute("CREATE INDEX ledger_entries_streamer_idx ON public.ledger_entries (streamer_id)")
     op.execute(SELF_CHECK_SQL)
     op.execute(CREATE_GONE_SQL)
 
 
 def downgrade() -> None:
-    tables = (*ALTERED, *TRIGGERED, "public.streamers", "public.payment_webhook_events", *NEW_TABLES)
+    tables = (*ALTERED, *TRIGGERED, "public.streamers", "public.payment_webhook_events", *NEW_TABLES, "public.ledger_entries")
     op.execute(f"LOCK TABLE {', '.join(tables)} IN ACCESS EXCLUSIVE MODE")
     op.execute(f"""
         DO $$
@@ -1702,7 +1788,7 @@ def downgrade() -> None:
         op.execute(f"DROP TRIGGER {table.removeprefix('public.')}_unconfirmed ON {table}")
     for sql in (_HELD.FIGURES_SQL, _HELD.BUILD_SQL, _HELD.PROBLEM_SQL, _replace_fn(_HELD.PAID_SQL),
                 _replace_fn(_EXPORT.BLOCK_SQL), _replace_fn(_EXPORT.REJECT_SQL), _replace_fn(_SHARES.CLOSE_SQL),
-                _replace_fn(_EXPORT.PREPARE_SQL), _replace_fn(_PAYOUT.GUARD_SQL)):
+                _replace_fn(_EXPORT.PREPARE_SQL), _replace_fn(_PAYOUT.GUARD_SQL), _SHARES.BLOCKS_SQL):
         op.execute(sql)
     op.execute(f"DROP FUNCTION {', '.join((*OPEN, *READ_FNS, *CLOSED))}")
     op.execute(f"DROP TABLE {', '.join(NEW_TABLES)}")
@@ -1711,7 +1797,7 @@ def downgrade() -> None:
                "DROP COLUMN calculated_at, DROP COLUMN reserve_left_inr_paise")
     op.execute("DROP TRIGGER payment_recovery_events_payout_fence ON public.payment_recovery_events")
     op.execute("DROP INDEX public.payment_webhook_events_completed_idx, public.payment_recovery_events_recovered_idx, "
-               "public.ledger_adjustments_evidence_idx")
+               "public.ledger_adjustments_evidence_idx, public.ledger_entries_streamer_idx")
     op.execute(f"ALTER TABLE {ADJUSTMENTS} DROP CONSTRAINT ledger_adjustments_owner_check, "
                "DROP CONSTRAINT ledger_adjustments_undoes_check, DROP CONSTRAINT ledger_adjustments_resolves_check, "
                "DROP COLUMN left_inr_paise, DROP COLUMN resolves_id, DROP COLUMN entered_at, DROP COLUMN seen_mark, "

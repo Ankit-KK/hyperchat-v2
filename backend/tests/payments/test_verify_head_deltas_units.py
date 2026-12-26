@@ -2858,7 +2858,7 @@ def test_0125_creates_the_history_function_again_as_its_owner_with_0114s_rights(
 
 
 def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_every_payout_table():
-    """Head 0125: ten app definers, three reader functions, seventeen owner-only ones, five append-only tables, nine replaced
+    """Head 0125: ten app definers, three reader functions, eighteen owner-only ones, five append-only tables, eleven replaced
     bodies and one trigger on each of the ten tables that wait for the confirmation; every other signature, ACL and role is
     0124's, except the history reader's columns of the three owner records."""
     heads = list(verify.HEAD_DELTAS)
@@ -2879,7 +2879,7 @@ def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_eve
               "ledger_creator_exported_batches", "ledger_creator_facts", "ledger_standing_rejections",
               "ledger_not_counting", "ledger_creator_debts", "ledger_reinstatements_due", "ledger_reinstatements_missing",
               "ledger_reinstatement_unmarked", "ledger_reinstatement_record", "ledger_debt_problem", "ledger_payout_open",
-              "ledger_payout_stop", "ledger_creator_money", "ledger_write_offs_open"}
+              "ledger_payout_stop", "ledger_creator_money", "ledger_write_offs_open", "payout_blocks_of"}
     owner = {"ledger_creator_reserve_events", "ledger_payout_restore_confirmations"}
     calculated = {"ledger_payout_instruction_shares", "ledger_reinstatement_marks", "ledger_reinstatement_notes"}
     tables = owner | calculated
@@ -2890,7 +2890,7 @@ def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_eve
         "ledger_payout_walk_prepare", "ledger_payout_shadow_build", "ledger_payout_exported",
         "ledger_payout_batch_payment_block", "ledger_payout_batch_reject",
         "ledger_adjustments_guard", "ledger_payout_figures", "ledger_payout_batch_problem", "ledger_payout_batch_close",
-        "admin_closed_history"}
+        "payout_blocks_in_force", "admin_closed_history"}
     assert set(snap["definers"]) - set(before["definers"]) == app and set(before["definers"]) <= set(snap["definers"])
     for names, roles in ((app, ["hyperchat_app"]), (read, ["hyperchat_readonly"]), (closed, [])):
         assert all(snap["fn_acls"][n] == roles for n in names), names

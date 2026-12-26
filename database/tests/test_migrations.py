@@ -9473,7 +9473,7 @@ def _reserves_0125() -> tuple:
             "provolatile, pg_get_function_result(oid) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN "
             "('ledger_payout_figures', 'ledger_payout_batch_problem', 'ledger_payout_batch_close', 'ledger_adjustments_guard', "
             "'ledger_payout_walk_prepare', 'ledger_payout_shadow_build', 'ledger_payout_exported', "
-            "'ledger_payout_batch_payment_block', 'ledger_payout_batch_reject', "
+            "'ledger_payout_batch_payment_block', 'ledger_payout_batch_reject', 'payout_blocks_in_force', "
             "'ledger_shadow_adjustment_record', 'admin_closed_history')")}
         both = "IN ('public.ledger_adjustments'::regclass, 'public.ledger_payout_instructions'::regclass)"
         columns = [r[0] for r in conn.execute("SELECT attrelid::regclass || '.' || attname FROM pg_attribute WHERE attrelid " +
@@ -9504,9 +9504,10 @@ def _reserves_0125() -> tuple:
             "'ledger_creator_reserve_preview', 'ledger_payout_batch_stopped', 'ledger_payout_shares', 'ledger_creator_facts', "
             "'ledger_standing_rejections', 'ledger_not_counting', 'ledger_creator_debts', 'ledger_reinstatements_due', "
             "'ledger_reinstatements_missing', 'ledger_reinstatement_unmarked', 'ledger_reinstatement_record', "
-            "'ledger_debt_problem', 'ledger_write_offs_open', 'ledger_payout_open', 'ledger_payout_stop', 'ledger_creator_money')), (SELECT count(*) FROM pg_class WHERE relname IN "
+            "'ledger_debt_problem', 'ledger_write_offs_open', 'ledger_payout_open', 'ledger_payout_stop', 'ledger_creator_money', "
+            "'payout_blocks_of')), (SELECT count(*) FROM pg_class WHERE relname IN "
             "('payment_webhook_events_completed_idx', 'payment_recovery_events_recovered_idx', "
-            "'ledger_adjustments_evidence_idx', 'ledger_adjustments_undoes_idx', "
+            "'ledger_adjustments_evidence_idx', 'ledger_adjustments_undoes_idx', 'ledger_entries_streamer_idx', "
             "'ledger_adjustments_resolves_idx')), (SELECT pg_get_constraintdef(oid) LIKE '%ledger.creator.reserve%' FROM "
             "pg_constraint WHERE conname = 'stepup_challenges_action_check')").fetchone()
     return functions, columns, checks, triggers, reasons, history, create, new
@@ -9788,7 +9789,7 @@ def test_0125_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its
         command.upgrade(cfg, "0125")  # one that was voided does not count
         _raw_0125(*FORGET_0125)
         after = _reserves_0125()
-        assert after[3] == 13 and after[5] > 0 and after[6:] == (False, (5, 29, 5, True))
+        assert after[3] == 13 and after[5] > 0 and after[6:] == (False, (5, 30, 6, True))
         assert set(after[1]) - set(before[1]) == {*(f"ledger_adjustments.{c}" for c in (
             "currency", "follows_id", "grant_id", "entry_no", "previous_sha256", "undoes_id", "covers", "held_back", "seen_mark",
             "entered_at", "resolves_id", "left_inr_paise")),
