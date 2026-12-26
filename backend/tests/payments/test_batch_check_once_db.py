@@ -19,6 +19,7 @@ from tests.stepup.test_stepup_db import guards_off
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active", "drop_alerts")]
 FIXED = "COALESCE(p_amount, chosen.amount) AS amount"
+LOOK = "SELECT true FROM fixed WHERE p_without IS NOT NULL"
 CALLS = "public.test_calculations"
 
 
@@ -70,8 +71,8 @@ def test_an_earlier_refusal_calculates_nothing(policy):  # noqa: F811
 
 
 @pytest.mark.parametrize("reserve,second", [("none", False), ("percentage", False), ("released", False), ("amount", True)])
-def test_only_a_fixed_amount_needs_the_second_calculation(new, reserve, second):  # noqa: F811
-    """The calculation with this batch's own payout is an error here."""
+def test_only_a_fixed_amount_needs_the_second_look(new, reserve, second):  # noqa: F811
+    """The look with this batch's own payout is an error here."""
     c = new()
     c.don("a", 100)
     if reserve == "percentage":
@@ -82,8 +83,7 @@ def test_only_a_fixed_amount_needs_the_second_calculation(new, reserve, second):
         c.fix(0)
     batch = c.batch()
     assert _problem(batch) is None
-    own = "COALESCE(p_amount, chosen.amount) / CASE WHEN p_without IS NULL THEN 0 ELSE 1 END AS amount"
-    with _instead(SHARES, _without(FIXED, own)):
+    with _instead(SHARES, _without(LOOK, "SELECT 1 / (0 * fixed.amount) = 0 FROM fixed WHERE p_without IS NOT NULL")):
         if second:
             with pytest.raises(psycopg.errors.DivisionByZero):
                 _problem(batch)
@@ -91,7 +91,7 @@ def test_only_a_fixed_amount_needs_the_second_calculation(new, reserve, second):
             assert _problem(batch) is None
 
 
-def test_each_creator_is_calculated_once_and_one_with_a_fixed_amount_twice(new):  # noqa: F811
+def test_each_creator_is_calculated_once_with_or_without_a_fixed_amount(new):  # noqa: F811
     plain, fixed = new(), new()
     fixed.don("f", 100)
     fixed.fix(40)
@@ -106,7 +106,7 @@ def test_each_creator_is_calculated_once_and_one_with_a_fixed_amount_twice(new):
         with _instead(SHARES, _without(FIXED, f"COALESCE(p_amount, chosen.amount) + 0 * nextval('{CALLS}') AS amount")):
             assert _problem(batch) is None
         with fixture_db() as conn:
-            assert conn.execute(f"SELECT last_value, is_called FROM {CALLS}").fetchone() == (3, True)
+            assert conn.execute(f"SELECT last_value, is_called FROM {CALLS}").fetchone() == (2, True)
     finally:
         with fixture_db() as conn:
             conn.execute(f"DROP SEQUENCE IF EXISTS {CALLS}")
@@ -124,13 +124,14 @@ def test_without_the_included_donations_other_earnings_cover_one_that_is_dispute
         assert _problem(batch) is None
 
 
-@pytest.mark.parametrize("old,changed", [("CASE WHEN v_smaller THEN 'reserve_smaller' END", "NULL"),
-                                         ("LIMIT 1) > 0", "LIMIT 1) < 0")], ids=["the answer", "the second calculation"])
-def test_without_the_second_calculation_a_batch_shrinks_the_fixed_amount(new, old, changed):  # noqa: F811
+@pytest.mark.parametrize("function,old,changed", [
+    (PROBLEM, "CASE WHEN v_smaller THEN 'reserve_smaller' END", "NULL"),
+    (SHARES, "fixed.amount > 0)", "fixed.amount < 0)")], ids=["the answer", "the second look"])
+def test_without_the_second_look_a_batch_shrinks_the_fixed_amount(new, function, old, changed):  # noqa: F811
     c = _held_40(new)
     batch = c.batch()
     c.don("n", 50)
     c.share("a", 70)
     assert _problem(batch) == "reserve_smaller"
-    with _instead(PROBLEM, _without(old, changed)):
+    with _instead(function, _without(old, changed)):
         assert _problem(batch) is None

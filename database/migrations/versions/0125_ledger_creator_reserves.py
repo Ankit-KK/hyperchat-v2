@@ -417,30 +417,20 @@ PAID_SQL = f"""
 #              later donation that was lost after a payout and came back. Later earnings are no place
 #   left       the places minus every debt, plus write-offs, plus a shortfall that an earlier payout covered with later earnings
 # p_without: leave this instruction out (a batch compared with and without itself). p_amount: another fixed amount (preview).
+# o_by_amount_with: what the fixed amount holds when that instruction counts too. The donations are read once and the same
+# steps are taken for both looks at them; without p_without or without a fixed amount there is one look, and this is NULL.
 SHARES_SQL = f"""
     CREATE FUNCTION public.ledger_payout_shares(p_streamer uuid, p_as_of timestamptz, p_without bigint, p_amount bigint)
     RETURNS TABLE (o_item_kind text, o_item_id text, o_worth bigint, o_counted bigint, o_settled bigint, o_change bigint,
                    o_held bigint, o_creator_rate bigint, o_provider_rate bigint, o_not_back bigint, o_due boolean,
                    o_withheld boolean, o_retained bigint, o_fee_bp integer, o_free bigint, o_by_rates bigint,
-                   o_by_amount bigint, o_left bigint)
+                   o_by_amount bigint, o_left bigint, o_by_amount_with bigint)
     LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
         WITH p AS (
             SELECT i.id, i.reserve_left_inr_paise, i.calculated_at, {_EXPORTED.format("i")} AS exported
             FROM public.ledger_payout_instructions i
             WHERE i.streamer_id = p_streamer AND i.outcome = 'instructed' AND i.as_of < p_as_of
               AND {_COUNTS.format("i")}),
-        prev AS (SELECT p.* FROM p WHERE p.id IS DISTINCT FROM p_without ORDER BY p.id DESC LIMIT 1),
-        m AS (SELECT s.item_kind, s.item_id, s.change_inr_paise AS settled, s.not_back_inr_paise AS not_back, p.id
-              FROM {SHARES} s JOIN p ON p.id = s.instruction_id),
-        s AS (SELECT m.item_kind, m.item_id, sum(m.settled) AS settled
-              FROM m WHERE m.id IS DISTINCT FROM p_without GROUP BY m.item_kind, m.item_id),
-        lost AS (SELECT m.item_kind, m.item_id, m.not_back FROM m JOIN prev ON prev.id = m.id),
-        lows AS (  -- the settled share after the newest exported payout and after every later one
-            SELECT t.item_id, LEAST(min(t.total), CASE WHEN min(t.id) > min(e.id) THEN 0 END) AS lowest
-            FROM (SELECT m.item_id, m.id, sum(m.settled) OVER w AS total, lead(m.id) OVER w AS next_id
-                  FROM m WHERE m.item_kind = 'donation' WINDOW w AS (PARTITION BY m.item_id ORDER BY m.id)) t
-            JOIN (SELECT max(p.id) AS id FROM p WHERE p.exported) e ON t.next_id IS NULL OR t.next_id > e.id
-            WHERE e.id IS NOT NULL GROUP BY t.item_id),
         step AS (SELECT r.entry_no, r.recorded_at, COALESCE(r.amount_inr_paise, 0) AS amount,  -- released: 0
                         lag(COALESCE(r.amount_inr_paise, 0), 1, 0::bigint) OVER (ORDER BY r.entry_no) AS was
                  FROM {RESERVES} r WHERE r.streamer_id = p_streamer AND r.kind = 'amount'),
@@ -449,6 +439,21 @@ SHARES_SQL = f"""
         fixed AS (SELECT COALESCE(p_amount, chosen.amount) AS amount,
                          CASE WHEN p_amount > chosen.amount THEN 'infinity'::timestamptz ELSE chosen.cut END AS cut
                   FROM chosen),
+        look AS (SELECT false AS complete UNION ALL SELECT true FROM fixed WHERE p_without IS NOT NULL AND fixed.amount > 0),
+        prev AS (SELECT look.complete, q.* FROM look CROSS JOIN LATERAL (
+                     SELECT p.* FROM p WHERE look.complete OR p.id IS DISTINCT FROM p_without ORDER BY p.id DESC LIMIT 1) q),
+        m AS (SELECT s.item_kind, s.item_id, s.change_inr_paise AS settled, s.not_back_inr_paise AS not_back, p.id
+              FROM {SHARES} s JOIN p ON p.id = s.instruction_id),
+        s AS (SELECT look.complete, m.item_kind, m.item_id, sum(m.settled) AS settled
+              FROM look JOIN m ON look.complete OR m.id IS DISTINCT FROM p_without
+              GROUP BY look.complete, m.item_kind, m.item_id),
+        lost AS (SELECT prev.complete, m.item_kind, m.item_id, m.not_back FROM m JOIN prev ON prev.id = m.id),
+        lows AS (  -- the settled share after the newest exported payout and after every later one
+            SELECT t.item_id, LEAST(min(t.total), CASE WHEN min(t.id) > min(e.id) THEN 0 END) AS lowest
+            FROM (SELECT m.item_id, m.id, sum(m.settled) OVER w AS total, lead(m.id) OVER w AS next_id
+                  FROM m WHERE m.item_kind = 'donation' WINDOW w AS (PARTITION BY m.item_id ORDER BY m.id)) t
+            JOIN (SELECT max(p.id) AS id FROM p WHERE p.exported) e ON t.next_id IS NULL OR t.next_id > e.id
+            WHERE e.id IS NOT NULL GROUP BY t.item_id),
         rate AS (SELECT r.entry_no, r.recorded_at, COALESCE(r.rate_bp, 0) AS rate_bp  -- released: 0
                  FROM {RESERVES} r WHERE r.streamer_id = p_streamer AND r.kind = 'rate'),
         d AS (SELECT b.*, x.moderation_status IN {_HELD.APPROVED} AS approved,
@@ -456,7 +461,7 @@ SHARES_SQL = f"""
                           THEN public.ledger_donation_arrived(b.o_donation_id) END AS arrived
               FROM public.ledger_payout_donations(p_streamer, p_as_of) b
               JOIN public.donations x ON x.id = b.o_donation_id),
-        i AS (
+        i AS MATERIALIZED (  -- read once, whatever plan joins it with the looks
             SELECT 'donation'::text AS item_kind, d.o_donation_id::text AS item_id, d.o_creator AS worth,
                    CASE WHEN NOT d.o_due OR d.o_held THEN 0 WHEN d.approved THEN d.o_creator
                         ELSE LEAST(d.o_creator, COALESCE(lows.lowest, 0)) END::bigint AS counted,
@@ -475,10 +480,11 @@ SHARES_SQL = f"""
             SELECT 'adjustment', j.id::text, j.amount_inr_paise, j.amount_inr_paise, 0, 0, true, false, 0, NULL,
                    j.recorded_at, j.undoes_id IS NOT NULL, j.kind = 'write_off'
             FROM {ADJUSTMENTS} j WHERE j.streamer_id = p_streamer AND j.recorded_at <= p_as_of),
-        u AS (SELECT i.*, COALESCE(s.settled, 0)::bigint AS settled,
+        u AS (SELECT i.*, look.complete, COALESCE(s.settled, 0)::bigint AS settled,
                      (i.counted - COALESCE(s.settled, 0))::bigint AS unsettled, COALESCE(lost.not_back, 0) AS not_back
-              FROM i LEFT JOIN s ON s.item_kind = i.item_kind AND s.item_id = i.item_id
-              LEFT JOIN lost ON lost.item_kind = i.item_kind AND lost.item_id = i.item_id),
+              FROM i CROSS JOIN look
+              LEFT JOIN s ON s.complete = look.complete AND s.item_kind = i.item_kind AND s.item_id = i.item_id
+              LEFT JOIN lost ON lost.complete = look.complete AND lost.item_kind = i.item_kind AND lost.item_id = i.item_id),
         r AS (SELECT u.*, LEAST(u.by_provider, GREATEST(u.unsettled, 0)) AS provider_part FROM u),
         v AS (SELECT r.*, LEAST(r.by_creator, GREATEST(r.unsettled, 0) - r.provider_part) AS creator_part FROM r),
         y AS (SELECT v.*, v.unsettled - v.provider_part - v.creator_part AS rest, fixed.amount,
@@ -486,25 +492,30 @@ SHARES_SQL = f"""
               FROM v CROSS JOIN fixed),
         a AS (SELECT y.*, CASE WHEN y.whole THEN GREATEST(y.rest, 0)
                                ELSE LEAST(GREATEST(y.rest, 0), y.not_back) END AS place FROM y),
-        t AS (SELECT a.*, sum(a.unsettled) OVER () AS free, sum(a.provider_part + a.creator_part) OVER () AS rates,
+        t AS (SELECT a.*, sum(a.unsettled) OVER (PARTITION BY a.complete) AS free,
+                     sum(a.provider_part + a.creator_part) OVER (PARTITION BY a.complete) AS rates,
                      sum(a.place + LEAST(a.rest, 0)
-                         + CASE WHEN a.write_off THEN GREATEST(a.rest, 0) - a.place ELSE 0 END) OVER ()
+                         + CASE WHEN a.write_off THEN GREATEST(a.rest, 0) - a.place ELSE 0 END) OVER (PARTITION BY a.complete)
                          + COALESCE((SELECT LEAST(prev.reserve_left_inr_paise, 0) FROM prev CROSS JOIN fixed
-                                     WHERE COALESCE(prev.calculated_at > fixed.cut, true)), 0) AS left_now,
+                                     WHERE prev.complete = a.complete
+                                       AND COALESCE(prev.calculated_at > fixed.cut, true)), 0) AS left_now,
                      -- newest first; at one moment adjustments before donations, then the id
-                     COALESCE(sum(a.place) OVER (ORDER BY a.arrived DESC NULLS LAST, a.item_kind, a.item_id COLLATE "C"
+                     COALESCE(sum(a.place) OVER (PARTITION BY a.complete
+                                                 ORDER BY a.arrived DESC NULLS LAST, a.item_kind, a.item_id COLLATE "C"
                                                  ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS newer_places
               FROM a),
         h AS (SELECT t.*, GREATEST(LEAST(t.amount, t.left_now), 0) AS by_amount FROM t),
-        o AS (SELECT h.*, LEAST(h.place, GREATEST(h.by_amount - h.newer_places, 0)) AS held FROM h)
+        o AS (SELECT h.*, LEAST(h.place, GREATEST(h.by_amount - h.newer_places, 0)) AS held,
+                     max(h.by_amount) FILTER (WHERE h.complete) OVER () AS by_amount_with FROM h)
         SELECT o.item_kind, o.item_id, o.worth, o.counted, o.settled, (o.rest - o.held)::bigint, o.held::bigint,
                o.creator_part::bigint, o.provider_part::bigint,
                -- lost after a payout and not back yet; what the fixed amount holds of it stays in it
                CASE WHEN o.item_kind = 'donation' THEN GREATEST(o.not_back + GREATEST(-o.rest, 0) - CASE WHEN o.whole THEN 0
                          ELSE LEAST(o.not_back, GREATEST(o.rest, 0)) - o.held END, 0) ELSE 0 END::bigint,
                o.due, o.withheld, o.retained, o.fee_bp, o.free::bigint,
-               LEAST(o.rates, GREATEST(o.free, 0))::bigint, o.by_amount::bigint, o.left_now::bigint
-        FROM o
+               LEAST(o.rates, GREATEST(o.free, 0))::bigint, o.by_amount::bigint, o.left_now::bigint,
+               o.by_amount_with::bigint
+        FROM o WHERE NOT o.complete
     $$
 """
 
@@ -931,8 +942,8 @@ _CHANGED = "p.rules -> 'creator_reserve' IS DISTINCT FROM public.ledger_creator_
 # returned at its own place in the order.
 #   v_short    less than was instructed is payable
 #   v_gone     a donation that the payout included does not count any more, or it is not known what it included (before 0123)
-#   v_smaller  paying it would take a part of the fixed amount: only this needs a second calculation, with the instruction,
-#              and only for a creator with a fixed amount above 0. Without one nothing is held by it on either side
+#   v_smaller  paying it would take a part of the fixed amount: less is held by it when the instruction counts too. NULL for a
+#              creator without a fixed amount above 0: nothing is held by it on either side
 _ACCOUNTS = ("        ELSIF EXISTS (\n                SELECT 1 FROM public.ledger_payout_batch_lines l\n"
              "                LEFT JOIN LATERAL public.ledger_payout_account_fingerprint")
 _AGAIN = "        ELSIF EXISTS (\n                -- re-evaluated now, "
@@ -949,16 +960,12 @@ PROBLEM_SQL = _once(_FIRST, "    DECLARE b public.ledger_payout_batches;\n", """
                      NOT p.donations_recorded OR EXISTS (
                          SELECT i.donation_id::text FROM {_HELD.INCLUDED} i WHERE i.instruction_id = p.id
                          EXCEPT SELECT unnest(w.counting)) AS gone,
-                     CASE WHEN (SELECT r.amount_inr_paise FROM {RESERVES} r
-                                WHERE r.streamer_id = l.streamer_id AND r.kind = 'amount' ORDER BY r.entry_no DESC LIMIT 1) > 0
-                          THEN (SELECT COALESCE(max(s.o_by_amount), 0)
-                                FROM public.ledger_payout_shares(l.streamer_id, now(), NULL, NULL) s) < w.by_amount
-                     END AS smaller
+                     w.by_amount_with < w.by_amount AS smaller
               FROM public.ledger_payout_batch_lines l
               LEFT JOIN public.ledger_payout_instructions p ON p.id = l.instruction_id
               CROSS JOIN LATERAL (
                   SELECT COALESCE(max(s.o_free - s.o_by_rates - s.o_by_amount), 0) AS payable,
-                         COALESCE(max(s.o_by_amount), 0) AS by_amount,
+                         max(s.o_by_amount) AS by_amount, max(s.o_by_amount_with) AS by_amount_with,
                          array_agg(s.o_item_id) FILTER (WHERE s.o_item_kind = 'donation' AND NOT s.o_withheld) AS counting
                   FROM public.ledger_payout_shares(l.streamer_id, now(), l.instruction_id, NULL) s) w
               WHERE l.batch_id = p_batch AND l.excluded_reason IS NULL) k;
