@@ -26,6 +26,7 @@ import {
   type SoundFiles,
   type SoundKind,
 } from "./creator-api";
+import { SoundboardTermsPanel } from "./soundboard-terms";
 import { when } from "./interactions";
 
 const ORDER_MAX = 45; // backend/app/soundboard/rules.py ORDER_MAX and VISIBLE_MAX
@@ -56,7 +57,7 @@ export function soundFileProblem(kind: SoundKind, file: File | null): string | n
 
 const GATE_CODES = new Set(["soundboard_disabled", "soundboard_terms_required"]); // service._enabled
 
-/** Why the board cannot be used, as plain text. There is no accept control here (owner decision, 3d-2b). */
+/** Why the board cannot be used, as plain text. The terms and the owner's acceptance are below it. */
 function gateText(terms: SoundboardTerms | null): string {
   if (terms?.revoked) return "The Custom Soundboard has been switched off for this creator by HyperChat.";
   return "The Custom Soundboard is not available yet.";
@@ -69,7 +70,7 @@ const codeOf = (r: ApiResult<unknown>) => (!r.ok && r.error.kind === "http" ? r.
  * and hide, show, rename, move and restore. Every change is one request, then the board is read again. Pictures and
  * sounds are private objects: the board answers signed picture URLs, and a sound is played through POST /play on
  * each click; neither is stored. When the API closes the gate (not enabled, terms not accepted or revoked), the whole
- * section says so, with nothing to accept.
+ * section says so, with the terms and, for the owner, their acceptance (soundboard-terms.tsx).
  * Custom sounds (3d-2c): a new sound, a swap into a swappable place, a new sound file or picture, and deletion. Files
  * go straight to storage with the API's one-use PUT URL and are then confirmed by the API, which checks the bytes.
  * Replacing, swapping and deleting say what they do before the button that does it. The swap budget and cooldowns
@@ -142,6 +143,9 @@ export function SoundboardView({ creator }: { creator: CreatorRef }) {
           Custom Soundboard
         </h2>
         <p>{gateText(terms)}</p>
+        {terms && !terms.revoked && (
+          <SoundboardTermsPanel creator={creator} terms={terms} onRead={() => setAsked((n) => n + 1)} />
+        )}
         <p className="text-sm text-muted-foreground">
           HyperSounds that viewers send with a message are not affected.
         </p>
