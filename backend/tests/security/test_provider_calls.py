@@ -6,7 +6,8 @@ The rules:
   route    our own route that starts a payment, or the operator's tool that creates a test order, is named at a place that
            is not listed, or with another method than listed: whoever calls it makes an order
   library  a file that is not listed can open a connection or start a program (in a script: curl, wget and a provider's
-           own command-line program, also as an image or a workflow step; in the website: a provider's package)
+           own command-line program, also as an image or a workflow step, and its Python package; in the website: a
+           provider's package)
   request  a client sends anything but a plain GET that is not exactly one of the listed requests
   content  a listed request, or a client's own request function, names a field or header that is not listed
   caller   a listed function, or one on the way to it, is used at a place that is not listed (up to the route)
@@ -36,8 +37,9 @@ What reading cannot see:
   - in a file that is not Python: an address that comes from a variable, or a settings file that is loaded as a whole
     with the keys in it; a file is listed once for curl, so a second curl in it is not noticed;
   - in a file that is not Python: the service's own functions "checkout" and "attempt" (they can only start a donation;
-    both are common words), and a provider's program whose name is put together, comes from a variable or
-    stands alone in quotes ("stripe" post);
+    both are common words), and a provider's program whose name is put together, comes from a variable,
+    stands alone in quotes ("stripe" post) or alone at the end of a line ("- stripe" in a settings file, "entrypoint:
+    stripe", "xargs stripe"), and a provider's package that is loaded by its name in quotes (import_module("stripe"));
   - in a Python file that is listed for starting programs: which program it starts;
   - a fixed value of a listed request that changes only under a condition: only the names of the fields are read here;
   - which files belong to the repository: it reads the folder on the disk, so a file that git does not know counts too;
@@ -70,7 +72,10 @@ PAYS = re.compile(r"""/(?:donations|attempts)(?:/(?=["'`\s?#\\),;<]|$))?(?![\w/-
                   r"|\bsmoke_integrations\b|\bHYPERCHAT_SMOKE_RAZORPAY_ORDER\b")
 BY_METHOD = re.compile(r"""\.(get|post|put|patch|delete)\(|["'](GET|POST|PUT|PATCH|DELETE)["']""")
 CONNECTS_BY = re.compile(r"""(?<!\.)\b(?:curl|wget)\b(?!-)"""  # x.curl is a settings file's name
-                         r"""|(?:from|import|require)\b[\s(]*["'](?:@stripe/[\w-]+|stripe|razorpay)\b""")
+                         r"""|(?:from|import|require)\b[\s(]*["'](?:@stripe/[\w-]+|stripe|razorpay)\b"""
+                         # a provider's Python package, in a script that hands a program to python
+                         r"""|\bimport\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*(?:stripe|razorpay)\b"""
+                         r"""|\bfrom\s+(?:stripe|razorpay)(?:\.\w+)*\s+import\b""")
 # a provider's own program: as a command, as a list of words, as an image or a workflow step. No program: a value of our
 # option --provider, a list that names both providers, the end of our webhook addresses
 PROGRAM = re.compile(r"""(?<![\w.$@-])(?<!webhooks/)(?<!--provider\ )(?<!razorpay\ )(?<!stripe\ )
@@ -659,6 +664,11 @@ CASES = {
         "deploy/systemd/made-up.service": ("[Service]\nExecStart=/usr/bin/stripe post /v1/refunds",),
         "frontend/apps/web/lib/made-up.ts": ('spawn("stripe", ["post", "/v1/refunds"]);',),
     }.items() for line in lines},
+    **{f"a provider's package: {line}": ("library", path, None, f"{line}\n") for path, line in (
+        ("docs/operations/made-up.sh", """python3 -c "import stripe; stripe.Refund.create(charge='ch_1')\""""),
+        ("docs/operations/made-up.sh", """python3 -c "import os, stripe; stripe.Refund.create(charge='ch_1')\""""),
+        ("docs/operations/made-up.sh", 'python3 -c "from stripe.made_up import Refund; Refund.create()"'),
+        (".github/workflows/made-up.yml", """run: python -c "import razorpay; razorpay.Client(auth=a).refund('pay_1')\""""))},
     "curl in a shell script": ("library", "docs/operations/made-up.sh", None, '#!/bin/sh\ncurl -X POST "$URL"\n'),
     "a provider's package in the website": ("library", "frontend/apps/web/lib/made-up.ts", None,
         'import Stripe from "stripe";\nawait new Stripe(process.env.K).refunds.create({});\n'),
