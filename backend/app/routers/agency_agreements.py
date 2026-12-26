@@ -15,7 +15,8 @@ router = APIRouter(prefix="/api/v1/agency", tags=["agency"])
 
 
 @router.get("/agreements")
-async def list_agreements(request: Request, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+async def list_agreements(request: Request, limit: int = Query(50, ge=1, le=200),
+                          offset: int = Query(0, ge=0, le=100_000),
                           principal: AgencyPrincipal = Depends(require_agency)) -> JSONResponse:
     """The agency's own agreements, newest first: what each creator accepted (version, SHA-256 of the text, when) and the
     approved commission rate per creator (the one in force and the schedule). Never a margin, cost, ceiling, reason or

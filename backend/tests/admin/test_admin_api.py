@@ -1,6 +1,7 @@
 """Admin user / invite management through the real app (scratch database, see tests/integration.py)."""
 
 import asyncio
+import uuid
 
 import pytest
 
@@ -65,6 +66,23 @@ def test_list_users_filters_and_never_exposes_hashes(app):
     assert app.get(U, params={"q": "%"}).json()["total"] == 0  # LIKE wildcards are escaped
     assert app.get(U, params={"role": "superuser"}).status_code == 400
     assert app.get(U, params={"limit": 500}).status_code == 422
+
+
+def test_one_account_is_read_by_id_by_administrators_only(app):
+    target = make_user("one-account" + DOMAIN, role="user")
+    path = f"{U}/{target}"
+    assert new_browser(app).get(path).status_code == 401
+    for role in ("streamer", "user"):
+        other = new_browser(app)
+        signed_in(other, f"one-{role}" + DOMAIN, role=role)
+        assert other.get(path).status_code == 403, role
+    headers = _admin(app)
+    want = {"id": target, "email": "one-account" + DOMAIN, "role": "user", "is_active": True}
+    assert app.get(path).json() == {"user": want}
+    assert app.patch(path, json={"is_active": False}, headers=headers).status_code == 200
+    assert app.get(path).json() == {"user": {**want, "is_active": False}}
+    unknown, invalid = app.get(f"{U}/{uuid.uuid4()}"), app.get(f"{U}/not-an-id")
+    assert unknown.status_code == invalid.status_code == 404 and unknown.json() == invalid.json()
 
 
 def test_role_change_revokes_target_sessions(app):
