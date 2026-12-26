@@ -391,7 +391,7 @@ def _kept(provider: str, first: int) -> tuple[list, list, list, list]:
     refs = [f"{PAYOUT[provider]}{first + n}" for n in range(8)]
     with fixture_db() as conn:
         found = conn.execute("""
-            SELECT array_position(%(refs)s::text[], s.provider_ref), split_part(l.line_ref, 'x', 2)::int AS number, l.kind,
+            SELECT array_position(%(refs)s::text[], s.provider_ref), substring(l.line_ref FROM '[0-9]+$')::int AS number, l.kind,
                    l.currency::text, l.gross_minor, l.fee_minor, l.tax_minor, l.net_minor, l.occurred_at, p.n - %(first)s * 100,
                    (SELECT array_agg((t.settled, t.on_hold, t.provider_status, t.settled_at)::text ORDER BY t.id)
                     FROM public.ledger_settlement_line_states t WHERE t.line_id = l.id),
