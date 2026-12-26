@@ -240,7 +240,7 @@ describe("Custom Soundboard board", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Play Sound c" }));
     });
-    expect(calls.find((c) => c.name === "playSound")!.args).toEqual(["c1", "https://bucket/sounds/c.mp3"]);
+    expect(calls.find((c) => c.name === "playSound")!.args).toEqual(["c1", "c"]);
     expect(played).toEqual(["https://bucket/signed-sound"]);
   });
 });

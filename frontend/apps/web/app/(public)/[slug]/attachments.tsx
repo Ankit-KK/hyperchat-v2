@@ -8,28 +8,17 @@ import { donorApi } from "./donor-api";
 
 export { KIND_LABELS, kindsFor, minimumFor, type Kind } from "./kinds";
 
-export type Sound = { audio_url: string; display_name: string; thumb_url: string | null };
-
-/** `hypersounds/…`, the library object a URL names (the API compares the same key), or null for anything else. */
-function libraryKey(url: string): string | null {
-  try {
-    const path = decodeURIComponent(new URL(url).pathname);
-    const at = path.indexOf("/hypersounds/");
-    return at < 0 ? null : path.slice(at + 1);
-  } catch {
-    return null;
-  }
-}
+type Listed = { sound_id: string | null; display_name: string; thumb_url: string | null };
+export type Sound = Listed & { sound_id: string };
 
 /**
- * The sounds a donor can buy, as the API decides them (backend/app/public/soundboard.py `sellable`): the library; with
- * the creator's board on, only the library sounds the board shows, in its order and names. A creator's own board audio
- * is never offered: only library objects are sold.
+ * The sounds to offer: with the creator's board on, what the API marks `buyable`, in the board's order and names (a
+ * creator's own sounds are not sold); else the library. Without a `sound_id` a sound cannot be named at checkout, so it
+ * is not offered. The list can be about two minutes old: checkout decides again (donate-panel.tsx handles its refusal).
  */
-export function buyableSounds(library: Sound[], board: Sound[] | null): Sound[] {
-  if (!board) return library;
-  const keys = new Set(library.map((s) => libraryKey(s.audio_url)).filter(Boolean));
-  return board.filter((s) => keys.has(libraryKey(s.audio_url)));
+export function buyableSounds(library: Listed[], board: (Listed & { buyable: boolean })[] | null): Sound[] {
+  const listed = board ? board.filter((s) => s.buyable) : library;
+  return listed.filter((s): s is Sound => !!s.sound_id);
 }
 
 /** The HyperSound list: loaded when the donor picks HyperSound, previews on request only (they are rate limited). */
@@ -37,10 +26,13 @@ export function SoundPicker({
   creator,
   value,
   onChange,
+  fresh,
 }: {
   creator: Creator;
   value: string;
-  onChange: (url: string) => void;
+  onChange: (soundId: string) => void;
+  /** Skip the browser's cache (the API keeps its own a little longer): it refused a sound of the list shown before. */
+  fresh: boolean;
 }) {
   const [sounds, setSounds] = useState<Sound[] | null>(null);
   const [problem, setProblem] = useState<Outcome>(null);
@@ -52,33 +44,35 @@ export function SoundPicker({
   useEffect(() => {
     let live = true;
     const previews = turn;
-    void Promise.all([
-      donorApi.hypersounds(),
-      creator.soundboard_enabled ? donorApi.soundboard(creator.slug) : Promise.resolve(null),
-    ]).then(([library, board]) => {
+    void (async () => {
+      if (creator.soundboard_enabled) {
+        const board = await donorApi.soundboard(creator.slug, fresh);
+        if (!live) return;
+        if (board.ok) return setSounds(buyableSounds([], board.data.sounds));
+        // Only a 404 means no usable board (the API then sells the whole library). Any other failure: the API still
+        // sells only the board's sounds, so the list is not guessed.
+        if (!(board.error.kind === "http" && board.error.status === 404)) return setProblem(failure(board));
+      }
+      const library = await donorApi.hypersounds(fresh);
       if (!live) return;
       if (!library.ok) return setProblem(failure(library));
-      // Only a 404 means no usable board (the API then sells the whole library). Any other failure: the API still
-      // sells only the board's sounds, so the list is not guessed.
-      const noBoard = !board || (!board.ok && board.error.kind === "http" && board.error.status === 404);
-      if (board && !board.ok && !noBoard) return setProblem(failure(board));
-      setSounds(buyableSounds(library.data.sounds, board?.ok ? board.data.sounds : null));
-    });
+      setSounds(buyableSounds(library.data.sounds, null));
+    })();
     return () => {
       live = false;
       previews.current++; // the counter itself, not a value read at mount: older previews must stop
       audio.current?.pause();
     };
-  }, [creator.slug, creator.soundboard_enabled]);
+  }, [creator.slug, creator.soundboard_enabled, fresh]);
 
   async function preview(sound: Sound) {
     const mine = ++turn.current;
     const current = () => turn.current === mine;
     audio.current?.pause();
-    if (playing === sound.audio_url) return setPlaying(null); // Stop
+    if (playing === sound.sound_id) return setPlaying(null); // Stop
     setProblem(null);
-    setPlaying(sound.audio_url); // Stop is offered while the signed URL is asked for
-    const result = await donorApi.preview(creator.slug, sound.audio_url);
+    setPlaying(sound.sound_id); // Stop is offered while the signed URL is asked for
+    const result = await donorApi.preview(creator.slug, sound.sound_id);
     if (!current()) return;
     if (!result.ok) {
       setPlaying(null);
@@ -104,15 +98,15 @@ export function SoundPicker({
       <legend className="text-sm font-medium">Choose a sound</legend>
       <ul className="max-h-64 space-y-1 overflow-y-auto rounded-md border border-border p-2">
         {sounds.map((sound) => (
-          <li key={sound.audio_url} className="flex items-center justify-between gap-3">
+          <li key={sound.sound_id} className="flex items-center justify-between gap-3">
             <label className="flex min-w-0 items-center gap-2 text-sm">
               <input
                 type="radio"
                 name="hypersound"
-                value={sound.audio_url}
+                value={sound.sound_id}
                 required
-                checked={value === sound.audio_url}
-                onChange={() => onChange(sound.audio_url)}
+                checked={value === sound.sound_id}
+                onChange={() => onChange(sound.sound_id)}
               />
               {imageSrc(sound.thumb_url) && (
                 // eslint-disable-next-line @next/next/no-img-element -- signed, short-lived URL: next/image would cache it
@@ -130,10 +124,10 @@ export function SoundPicker({
               type="button"
               variant="secondary"
               size="sm"
-              aria-label={`${playing === sound.audio_url ? "Stop" : "Play"} ${sound.display_name}`}
+              aria-label={`${playing === sound.sound_id ? "Stop" : "Play"} ${sound.display_name}`}
               onClick={() => void preview(sound)}
             >
-              {playing === sound.audio_url ? "Stop" : "Play"}
+              {playing === sound.sound_id ? "Stop" : "Play"}
             </Button>
           </li>
         ))}

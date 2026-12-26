@@ -30,7 +30,7 @@ export function imageProblem(file: File, limit: number): string | null {
 const formatMb = (bytes: number) => `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB`;
 
 /**
- * Uploads one file: a fresh single-use grant, then the file as the raw body. Returns the URL the checkout sends. One
+ * Uploads one file: a fresh single-use grant, then the file as the raw body. Returns the identifier the checkout sends. One
  * attempt each, never retried; a refused upload does not use the grant up, but a new try asks for a new one anyway.
  */
 export async function uploadAttachment(
@@ -38,18 +38,18 @@ export async function uploadAttachment(
   kind: UploadKind,
   file: Blob,
   type: string,
-): Promise<{ ok: true; url: string } | { ok: false; outcome: Outcome }> {
+): Promise<{ ok: true; id: string } | { ok: false; outcome: Outcome }> {
   const grant = await donorApi.uploadGrant(slug, kind);
   if (!grant.ok) return { ok: false, outcome: failure(grant) };
   const done = await donorApi.upload(slug, kind, grant.data.grant, file, type);
   if (!done.ok) return { ok: false, outcome: failure(done) };
-  const url = kind === "voice" ? done.data.voice_message_url : done.data.media_url;
-  if (!url)
+  const id = done.data.upload_id;
+  if (!id)
     return {
       ok: false,
       outcome: { tone: "error", text: "The upload could not be completed. Please try again." },
     };
-  return { ok: true, url };
+  return { ok: true, id };
 }
 
 const NO_MICROPHONE = "The microphone is not available. Allow it in the browser and try again.";

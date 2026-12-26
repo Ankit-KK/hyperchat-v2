@@ -11,6 +11,8 @@ import { API_BASE_URL } from "../../../lib/api";
  */
 const api = createApiClient({ baseUrl: API_BASE_URL });
 const DONOR = { credentials: "omit" as const };
+/** The public lists may be cached for a minute; `fresh` skips the browser's, after a refusal showed they are outdated. */
+const cached = (fresh: boolean) => (fresh ? { ...DONOR, init: { cache: "no-store" as const } } : DONOR);
 const withToken = (token: string) => ({ ...DONOR, init: { headers: { "x-status-token": token } } });
 
 export type Gateway = "razorpay" | "stripe";
@@ -53,7 +55,7 @@ export const isStripe = (order: Order): order is StripeOrder => "checkout_url" i
 const cast = <T>(result: ApiResult<unknown>) => result as ApiResult<T>;
 
 export type UploadKind = "voice" | "media";
-export type Uploaded = { voice_message_url?: string; media_url?: string; media_type?: "image" | "gif" };
+export type Uploaded = { upload_id?: string };
 const UPLOAD_TIMEOUT_MS = 60_000; // up to 10 MB on a slow connection; one attempt, never retried
 
 export const donorApi = {
@@ -119,18 +121,17 @@ export const donorApi = {
    * The Viewer Interaction Terms in effect and whether the API requires them (L-C). The answer is cached 60 s;
    * `fresh` skips every cache, after a checkout refused for the terms (docs/legal-acceptance.md).
    */
-  viewerTerms: (fresh = false) =>
-    api.get("/api/v1/public/legal/viewer-terms", fresh ? { ...DONOR, init: { cache: "no-store" } } : DONOR),
+  viewerTerms: (fresh = false) => api.get("/api/v1/public/legal/viewer-terms", cached(fresh)),
   /** The platform's HyperSound library: the only sounds a donor can buy (a creator's own board audio is not sold). */
-  hypersounds: () => api.get("/api/v1/public/hypersounds", DONOR),
-  /** The creator's board, when it is on: it decides which library sounds this creator sells. */
-  soundboard: (slug: string) =>
-    api.get("/api/v1/public/streamers/{slug}/soundboard", { ...DONOR, params: { slug } }),
+  hypersounds: (fresh = false) => api.get("/api/v1/public/hypersounds", cached(fresh)),
+  /** The creator's board, when it is on: `buyable` says which of its sounds were offered when the list was made. */
+  soundboard: (slug: string, fresh = false) =>
+    api.get("/api/v1/public/streamers/{slug}/soundboard", { ...cached(fresh), params: { slug } }),
   /** A short-lived signed URL to hear a sound before buying it (the API allows only what checkout would sell). */
-  preview: (slug: string, soundUrl: string) =>
+  preview: (slug: string, soundId: string) =>
     api.post(
       "/api/v1/public/streamers/{slug}/sounds/play",
-      { sound_url: soundUrl },
+      { sound_id: soundId },
       { ...DONOR, params: { slug } },
     ),
   /** Another attempt of the same donation (no new token): an open Razorpay order comes back as it is (`reused`). */

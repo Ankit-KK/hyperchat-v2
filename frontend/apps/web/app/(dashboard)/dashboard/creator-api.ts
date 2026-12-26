@@ -354,10 +354,10 @@ export const creatorApi = watched({
       params: { streamer, slot_id: slotId },
     }),
   /** A two-minute signed URL for one of the board's own sounds: asked on each click, never stored. */
-  playSound: (streamer: string, soundUrl: string) =>
+  playSound: (streamer: string, slotId: string) =>
     browserApi.post(
       "/api/v1/dashboard/streamers/{streamer}/soundboard/play",
-      { sound_url: soundUrl },
+      { slot_id: slotId },
       { params: { streamer } },
     ),
   bans: (streamer: string) =>
