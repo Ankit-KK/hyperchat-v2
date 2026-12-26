@@ -589,7 +589,7 @@ function Held({ agency: a, ctx }: { agency: Agency; ctx: Ctx }) {
   const { data, reread, retry } = useList(ctx, () => partners.held(a.id), [a.id]);
   const { busy, note, run } = useRun(ctx, reread);
   // a release always needs a passkey, also while enforcement is draft
-  const { guard, panel } = useGuard({ ...ctx, enforcement: "active" });
+  const { guard, panel } = useGuard(ctx);
   const id = useId();
   const [reason, setReason] = useState("");
   const groups = new Map<string, HeldCommission[]>();
@@ -611,7 +611,7 @@ function Held({ agency: a, ctx }: { agency: Agency; ctx: Ctx }) {
           { action: "agency.commission.release", target: `agency:${a.id}` },
           {},
           (g) => partners.release(a.id, body, g),
-          { who: `the agency "${a.name}"` },
+          { who: `the agency "${a.name}"`, always: true },
         );
       },
       (d) => `Released ${major(d.net_minor, d.currency)}. Nothing was paid.`,

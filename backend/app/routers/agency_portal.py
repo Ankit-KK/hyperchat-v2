@@ -211,7 +211,8 @@ async def _agencies(request: Request, where: str, params: tuple, limit: int = 20
 
 
 @admin_agencies_router.get("")
-async def list_agencies(request: Request, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+async def list_agencies(request: Request, limit: int = Query(50, ge=1, le=200),
+                        offset: int = Query(0, ge=0, le=100_000),
                         current: CurrentUser = Depends(require_admin)) -> dict:
     """Agencies, newest first, with their owner account and latest owner invitation state."""
     return {"agencies": await _agencies(request, "true", (), limit, offset)}

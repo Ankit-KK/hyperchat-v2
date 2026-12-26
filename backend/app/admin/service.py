@@ -244,6 +244,12 @@ class AdminService:
                                                  limit=limit, offset=offset)
         return {"total": total, "limit": limit, "offset": offset, "users": [public_admin_user(r) for r in rows]}
 
+    async def account(self, user_id: str) -> dict:
+        row = await self.repo.account(_uuid_or_404(user_id, "User"))
+        if row is None:
+            raise AuthError(404, "User not found", "user_not_found")
+        return {"user": row}
+
     async def update_user(self, by: CurrentUser, user_id: str, changes: dict, grant: Grant | None = None) -> dict:
         user_id = _uuid_or_404(user_id, "User")
         if "role" in changes and changes["role"] not in ROLES:
