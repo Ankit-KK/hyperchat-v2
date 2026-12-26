@@ -8543,6 +8543,7 @@ def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_r
                 "current_database()))").fetchone()
     uid = sid = None
     grants = 1 + sum(map(len, script.module.CLOSED_COLUMNS.values()))  # USAGE on the schema, and each column
+    grants += sum(map(len, ScriptDirectory.from_config(cfg).get_revision("0125").module.HISTORY_COLUMNS.values()))  # at the head
     try:
         assert len(kept) == 9 and state() == (True, 3, 0) and reader() == (1, grants, False)
         command.downgrade(cfg, base)

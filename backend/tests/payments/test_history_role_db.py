@@ -129,7 +129,7 @@ GRANT_EDGE = f"GRANT {HISTORY} TO {OWNER} WITH "
     (f"GRANT EXECUTE ON FUNCTION {FN} TO PUBLIC", "public_execute"),
     (f"GRANT EXECUTE ON FUNCTION {FN} TO hyperchat_worker", "function_acl:admin_closed_history("),
     (f"REVOKE EXECUTE ON FUNCTION {FN} FROM hyperchat_app", "function_acl_missing:admin_closed_history("),
-    (RESERVES.HISTORY_SQL.replace("'refund_confirmed'", "'x'"),
+    (RESERVES.HISTORY_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION").replace("'refund_confirmed'", "'x'"),
      "body_drift"),
     # an application role with a direct right on a settlement table
     ("GRANT SELECT ON public.ledger_settlement_sync_requests TO hyperchat_app",
@@ -173,7 +173,7 @@ def test_the_role_reads_exactly_its_columns_and_writes_nothing(sup):
 
 def test_even_a_changed_body_cannot_read_an_amount(sup):
     """The limit is the owner's rights, not the text: the body replaced by one that returns a settlement's size."""
-    body = RESERVES.HISTORY_SQL
+    body = RESERVES.HISTORY_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
     changed = re.sub(r"\$\$.*\$\$", "$$ SELECT b.imported_at, b.row_count::text, b.imported_by, b.label, NULL::uuid "
                      "FROM public.ledger_settlement_batches b $$", body, flags=re.S)
     assert changed != body
