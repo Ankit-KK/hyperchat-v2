@@ -80,7 +80,9 @@ def test_9027_starts_from_the_newest_texts_and_changes_only_who_may_ask():
 
 
 def test_9028_adds_to_the_newest_texts_and_keeps_who_may_ask():
-    """0138 takes two of 9027's functions, a guard and a list: each is the newest text plus one block, none removed."""
+    """0138 takes two of 9027's functions, a guard and a list of invoices: each is the newest text plus one block, none
+    removed. The list of missing safeguards is the newest text with one entry moved behind its check, which has the
+    fingerprints of exactly these four."""
     cfg = Config(str(DATABASE / "alembic.ini"))
     cfg.set_main_option("script_location", str(DATABASE / "migrations"))
     script = ScriptDirectory.from_config(cfg)
@@ -89,7 +91,13 @@ def test_9028_adds_to_the_newest_texts_and_keeps_who_may_ask():
     for revision in list(script.iterate_revisions(script.get_revision("9028").down_revision, "base"))[::-1]:
         newest |= functions(rendered(revision, "upgrade"))
     up, down = (functions(rendered(script.get_revision("9028"), way)) for way in ("upgrade", "downgrade"))
-    assert set(up) == set(down) == names
+    assert set(up) == set(down) == names | {LIST} and down[LIST] == newest[LIST]
+    (head, body), entry = up.pop(LIST), "'voided_payment_kept'"
+    at = body.index("\n        || CASE WHEN (SELECT count(*)")
+    assert (head, body[:at].replace("ARRAY['payment_evidence'", f"ARRAY[{entry}, 'payment_evidence'") + "\n    ") == newest[LIST]
+    assert body.endswith(f"= 7\n        THEN ARRAY[]::text[] ELSE ARRAY[{entry}] END\n    ")
+    assert re.findall(r"'public\.(\w+)\([^']*\)', '(\w{32})'", body[at:]) == [
+        (name, hashlib.md5(up[name][1].replace("%%", "%").encode()).hexdigest()) for name in sorted(names)]
     for name, (head, body) in up.items():
         assert down[name] == newest[name], f"{name}: an earlier migration has a newer text"
         old, new = newest[name][1].splitlines(), body.splitlines()

@@ -637,12 +637,14 @@ path here sends money. Paying any agency still needs the owner's separate approv
 **Closed until its safeguards are installed (0123).** `agency_payment_safeguards_missing()` names what is still required:
 `payee_verification_bound`, `voided_payment_kept` (0138), `payment_evidence`, `check_before_transfer` and
 `refund_dispute_reconciliation` (0146). While the list is not empty the database refuses (SQLSTATE `HC123`) to turn the
-`payments` switch on and to record a payment or a correction. Turning the switch off, voiding, and the `eligibility` switch
-stay possible. The payment and correction routes then answer 409 `safeguards_missing`; nothing is written and the step-up
+`payments` switch on and to record a payment or a correction. Turning the switch off and the `eligibility` switch stay
+possible. A void needs the `payments` switch (0138), so while the list has an entry and the switch is off, no record can be
+voided either. The payment and correction routes then answer 409 `safeguards_missing`; nothing is written and the step-up
 grant stays unspent. Only the migration that brings a safeguard takes out its entry. An empty list does not authorize a payment.
 The upgrade to 0123 stops while the switch is on.
 `payee_verification_bound` is absent only while 9024 is installed and every verification that counts today was approved with a
 passkey for exactly its row. If it is in the list, verify the agency concerned again or revoke its verification.
+`voided_payment_kept` is absent only while 0138's four functions have exactly its texts and the triggers behind them are on.
 
 - `POST /api/v1/admin/agency-invoices/{id}/payment` `{paid_on, method, reference, note?, payout_line_ref?}` (201;
   step-up `agency.invoice.pay` on `agency-invoice:{id}` with `{method, reference}`) moves `approved` to `paid` for the

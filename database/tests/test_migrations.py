@@ -9716,7 +9716,7 @@ def test_9027_changes_exactly_25_function_texts_one_trigger_and_no_right(monkeyp
 
 
 # ── 9028: an agency invoice that had a payment keeps its amount ──
-def test_9028_changes_exactly_four_function_texts_and_its_downgrade_restores_them(monkeypatch):
+def test_9028_changes_exactly_five_function_texts_and_its_downgrade_restores_them(monkeypatch):
     """(What they refuse: backend/tests/agency/test_agency_payment_safeguards_db.py.)"""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
@@ -9732,7 +9732,8 @@ def test_9028_changes_exactly_four_function_texts_and_its_downgrade_restores_the
         assert {(f[0], *f[2:]) for f in lost} == {(f[0], *f[2:]) for f in new}  # same signatures, owners and grants
         assert {f[0] for f in new} == {
             "agency_invoice_decide(uuid,uuid,text,text)", "agency_invoice_payment_void(uuid,uuid,text)",
-            "agency_invoices_guard()", "agency_invoices_payable(timestamp with time zone)"}
+            "agency_invoices_guard()", "agency_invoices_payable(timestamp with time zone)",
+            "agency_payment_safeguards_missing()"}
         command.downgrade(cfg, base)
         assert _whole_schema() == before
         command.upgrade(cfg, "9028")

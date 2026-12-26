@@ -14,17 +14,22 @@ be invalidated, which freed its amount to be invoiced and paid a second time.
   void the only next payment record is a correction, as before (0106).
 * agency_invoice_payment_void refuses while the 'payments' switch record is off ('payments_disabled'), as the payment
   and the correction already do. Nothing here turns the switch on.
+* agency_payment_safeguards_missing: 0137's list without `voided_payment_kept` while this safeguard is complete: the four
+  texts above, the trigger that runs the guard and the two that keep payment records. Anything missing, changed, switched
+  off or unknown keeps the entry. The other entries stay, so agency payments stay closed. A later migration that
+  replaces one of the four texts renews this list too, or the entry comes back.
 
 The amount stays reserved, so the agency's available balance does not grow. Not solved here: money that really came
 back. That needs stored evidence, its own approval and a reconciliation (tracker SR-A2-1b); until then such an invoice
 stays approved.
 
-The two functions are 0137's texts with one addition each: who may ask, the passkey calls, the locks and the audit
+The decision and the void are 0137's texts with one addition each: who may ask, the passkey calls, the locks and the audit
 events are theirs. No table, column, right, role or stored row changes. The upgrade stops if an invoice with a payment
 record is already invalidated: its amount is free again and somebody has to look at it first. The downgrade restores
 the texts and so reopens both defects.
 """
 
+import hashlib
 import importlib.util
 import pathlib
 
@@ -55,6 +60,7 @@ OLD_SQL = {
     "agency_invoice_payment_void": SESSIONS.NEW_SQL["agency_invoice_payment_void"],
     "agency_invoices_guard": PAYMENTS.GUARD_SQL,
     "agency_invoices_payable": PAYMENTS.PAYABLE_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1),
+    "agency_payment_safeguards_missing": SESSIONS.LIST_SQL,
 }
 NEW_SQL = {
     "agency_invoice_decide": _before(
@@ -84,6 +90,31 @@ NEW_SQL = {
         """          AND NOT EXISTS (SELECT 1 FROM public.agency_invoice_payments p WHERE p.invoice_id = i.id)
 """),
 }
+
+
+def _md5(name: str) -> str:
+    sql = NEW_SQL[name]
+    return hashlib.md5(sql[sql.index("$$") + 2:sql.rindex("$$")].encode()).hexdigest()
+
+
+# What is there is counted: a missing or unknown part is not, so the entry stays.
+_COMPLETE = f"""(SELECT count(*) FROM (VALUES
+                ('public.agency_invoice_decide(uuid, uuid, text, text)', '{_md5("agency_invoice_decide")}'),
+                ('public.agency_invoice_payment_void(uuid, uuid, text)', '{_md5("agency_invoice_payment_void")}'),
+                ('public.agency_invoices_guard()', '{_md5("agency_invoices_guard")}'),
+                ('public.agency_invoices_payable(timestamptz)', '{_md5("agency_invoices_payable")}')) AS f(name, body)
+             JOIN pg_proc p ON p.oid = to_regprocedure(f.name) WHERE md5(p.prosrc) = f.body)
+            + (SELECT count(*) FROM (VALUES
+                ('public.agency_invoices', 'agency_invoices_guard'),
+                ('public.agency_invoice_payments', 'agency_invoice_payments_append_only'),
+                ('public.agency_invoice_payments', 'agency_invoice_payments_append_only_truncate')) AS t(rel, name)
+               JOIN pg_trigger g ON g.tgrelid = to_regclass(t.rel) AND g.tgname = t.name WHERE g.tgenabled IN ('O', 'A'))
+            = 7"""
+_REST = OLD_SQL["agency_payment_safeguards_missing"]
+assert _REST.count("'voided_payment_kept', ") == 1
+NEW_SQL["agency_payment_safeguards_missing"] = _before(_REST.replace("'voided_payment_kept', ", ""), "\n    $$\n", f"""
+        || CASE WHEN {_COMPLETE}
+        THEN ARRAY[]::text[] ELSE ARRAY['voided_payment_kept'] END""")
 
 
 def upgrade() -> None:

@@ -4,6 +4,8 @@ neither invoiced nor paid again. A void needs the payments switch, as the paymen
 
 Country rows, switch records, verifications and accruals are written TEST-ONLY, as the owner."""
 
+import importlib.util
+import pathlib
 import threading
 
 import psycopg
@@ -24,6 +26,7 @@ from tests.agency.test_agency_payments_db import (  # noqa: F401 (_forget_switch
 )
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture `enabled` needs)
 from tests.agency.test_agency_session_revocation_db import waiting_for_a_lock
+from tests.agency.test_payee_list_entry_db import OTHERS, installed, listed
 from tests.integration import acting_admin, db, fixture_db, requires_db
 from tests.onboarding.conftest import set_enforcement
 from tests.payments.test_ledger_db import LEDGER, as_role
@@ -36,6 +39,12 @@ DECIDE = "SELECT o_result FROM public.agency_invoice_decide(%s, %s, 'invalidate'
 VOID = "SELECT o_result FROM public.agency_invoice_payment_void(%s, %s, 'entered twice')"
 HAD_PAYMENT = "This invoice had a payment, so it cannot be invalidated, even after a void"
 DIRECT = "UPDATE public.agency_invoices SET state = 'invalidated', decision_reason = 'x' WHERE id = %s RETURNING state"
+LIST, ENTRY = "public.agency_payment_safeguards_missing()", "voided_payment_kept"
+_VERSIONS = pathlib.Path(__file__).parents[3] / "database/migrations/versions"
+_PATH = next(_VERSIONS.glob("*_agency_payment_safeguards.py"))
+_SPEC = importlib.util.spec_from_file_location("_kept_migration", _PATH)
+M = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(M)
 
 
 def invalidate(a, h, invoice: str):
@@ -299,3 +308,43 @@ def test_a_passkey_is_still_needed_and_overrides_nothing(verifier, enabled, stor
     finally:
         set_enforcement("draft")
     assert (books(invoice)["invoice"][0]["state"], books(plain)["invoice"][0]["state"]) == ("approved", "invalidated")
+
+
+# ── when `voided_payment_kept` leaves the list of missing safeguards, and when it comes back ──
+
+FOUR = {"agency_invoice_decide": "uuid, uuid, text, text", "agency_invoice_payment_void": "uuid, uuid, text",
+        "agency_invoices_guard": "", "agency_invoices_payable": "timestamptz"}
+TRIGGERS = {"agency_invoices_guard": "agency_invoices",
+            "agency_invoice_payments_append_only": "agency_invoice_payments",
+            "agency_invoice_payments_append_only_truncate": "agency_invoice_payments"}
+BACK = [*OTHERS, ENTRY]
+
+
+def test_only_this_entry_is_gone_and_it_would_close_agency_payments_alone():
+    assert listed([]) == OTHERS and ENTRY not in OTHERS  # the others still close them; each alone does (0123's tests)
+
+
+@pytest.mark.parametrize("name", FOUR)
+def test_the_entry_comes_back_with_an_older_text_of_one_function_and_without_it(name):
+    assert listed([], (M.OLD_SQL[name],)) == BACK
+    assert listed([], (M.OLD_SQL[name],), (M.NEW_SQL[name],)) == OTHERS
+    assert listed([], (f"DROP FUNCTION public.{name}({FOUR[name]}) CASCADE",)) == BACK
+
+
+@pytest.mark.parametrize("name", TRIGGERS)
+def test_the_entry_comes_back_without_one_trigger(name):
+    table = f"ALTER TABLE public.{TRIGGERS[name]}"
+    assert listed([], (f"{table} DISABLE TRIGGER {name}",)) == BACK
+    assert listed([], (f"{table} ENABLE REPLICA TRIGGER {name}",)) == BACK  # it no longer runs for an ordinary session
+    assert listed([], (f"{table} ENABLE ALWAYS TRIGGER {name}",)) == OTHERS
+    assert listed([], (f"DROP TRIGGER {name} ON public.{TRIGGERS[name]}",)) == BACK
+
+
+def test_an_unknown_answer_keeps_the_entry_and_the_forbidden_form_would_lose_it():
+    text = installed(LIST)
+    start, end = text.index("|| CASE WHEN (SELECT count(*)") + 12, text.index("THEN ARRAY[]::text[] ELSE")
+    whole = text[:start] + " NULL::boolean " + text[end:]  # the check as a whole
+    assert listed([], text=whole) == BACK
+    assert listed([], text=whole.replace("THEN ARRAY[]::text[] ELSE", "THEN")) == OTHERS
+    one = text.replace("md5(p.prosrc) = f.body", "NULL::boolean")  # the proof of each function
+    assert one != text and listed([], text=one) == BACK

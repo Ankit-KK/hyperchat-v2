@@ -2854,14 +2854,18 @@ FIXTURE_AGENCY_PAYMENTS = json.loads((Path(__file__).with_name(f"verify_head_sna
                                      .read_text(encoding="utf-8"))
 
 
-def test_the_agency_payment_safeguards_head_moves_no_payment_expectation():
-    """Head 9028: agency invoices and their hand-made records, none a PAY-15 payment object; its expectations are the
-    preceding head's exactly; pinned by its fixture."""
+def test_the_agency_payment_safeguards_head_repins_only_the_list_of_agency_payment_safeguards():
+    """Head 9028: agency invoices and their hand-made records, none a PAY-15 payment object. One pin moves, the
+    migration's own text of 0123's list; every other expectation is the preceding head's; pinned by its fixture."""
     head, fixture = AGENCY_PAYMENTS_HEAD, FIXTURE_AGENCY_PAYMENTS
     heads = list(verify.HEAD_DELTAS)
     snap = snapshot.canonical(after_fields(head))
     assert list(fixture["heads"]) == [head]
     assert snapshot.digest(snap) == fixture["heads"][head] and snap == fixture["snapshots"][fixture["heads"][head]]
     assert snapshot.behaviour(i10_problems, snap, head) == fixture["behaviours"][fixture["behaviour_heads"][head]]
-    assert snap == snapshot.canonical(after_fields(heads[heads.index(head) - 1]))
+    before, name = snapshot.canonical(after_fields(heads[heads.index(head) - 1])), AGENCY_PAYMENT_LIST
+    statements, _ = _head_inputs(head)
+    (sql,) = [s for s in statements if f"FUNCTION public.{name}(" in s]
+    assert before["pins"][name] != _statement_objects([sql])[0][name]
+    assert snap == {**before, "pins": {**before["pins"], name: _statement_objects([sql])[0][name]}}
     assert found(at(head), head) == []
