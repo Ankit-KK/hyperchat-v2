@@ -15,9 +15,10 @@ be invalidated, which freed its amount to be invoiced and paid a second time.
 * agency_invoice_payment_void refuses while the 'payments' switch record is off ('payments_disabled'), as the payment
   and the correction already do. Nothing here turns the switch on.
 * agency_payment_safeguards_missing: 0137's list without `voided_payment_kept` while this safeguard is complete: the four
-  texts above, the trigger that runs the guard and the two that keep payment records. Anything missing, changed, switched
-  off or unknown keeps the entry. The other entries stay, so agency payments stay closed. A later migration that
-  replaces one of the four texts renews this list too, or the entry comes back.
+  texts above, the trigger that runs the guard and the two that keep payment records. A missing or changed text, a
+  missing or switched-off trigger (its name, table and state are looked at, nothing else) and an unknown answer keep the
+  entry. The other entries stay, so agency payments stay closed. A later migration that replaces one of the four texts
+  renews this list too, or the entry comes back.
 
 The amount stays reserved, so the agency's available balance does not grow. Not solved here: money that really came
 back. That needs stored evidence, its own approval and a reconciliation (tracker SR-A2-1b); until then such an invoice
