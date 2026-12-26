@@ -25,7 +25,11 @@ export type NewOwner = { id: string; email: string; role: string };
  * names the creator or account the caller is acting on, for the words only (the values stay the API's); `owner` is
  * named only when the approved values hold exactly its id.
  */
-export function describe({ action, target, params }: StepUpAction, who = "this creator", owner?: NewOwner): string {
+export function describe(
+  { action, target, params }: StepUpAction,
+  who = "this creator",
+  owner?: NewOwner,
+): string {
   const p = params as Record<string, unknown>;
   const s = (key: string) => String(p[key] ?? "");
   const named =
