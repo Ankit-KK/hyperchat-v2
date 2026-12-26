@@ -5,6 +5,7 @@ The rules:
   address  a provider's address stands in a file other than the clients
   library  a file that is not listed can open a connection or start a program
   request  a client sends anything but a plain GET that is not exactly one of the listed requests
+  content  a listed request, or a client's own request function, names a field or header that is not listed
   caller   a listed function, or one on the way to it, is used at a place that is not listed (up to the route)
   client   another file uses a client's own request function for anything but a plain GET, or extends a client
   key      a file that is not listed reads a provider's key or secret, or gets a client or an account that holds one
@@ -14,15 +15,20 @@ The rules:
 What reading cannot see:
   - an address, a function name or a program that is put together only while the program runs (settings, files, database
     rows), what a library does inside, SQL functions, and anything done by hand on a server or in a provider's dashboard;
-  - whether a listed call is allowed at that moment: it knows the place, not the situation;
+  - whether a listed call is allowed at that moment: it knows the place, not the situation. A listed call inside a new
+    loop is still one use;
+  - whether a route still checks the origin and the limit that its entry names: other tests have to show that;
+  - a field that another function adds to a listed request only sometimes: the second test sends each request once;
   - a donor paying an order or a page that is already open: that happens between the donor's browser and the provider;
   - payout files: they are exported and paid outside this program, so there is no provider call to find;
   - a key under a name that mentions neither provider, a key that a service unit or a shell script passes on;
+  - a script outside deploy/ (a Python file outside the folders read here is a failure);
   - a name that a migration looks up while it runs; the website's own code (frontend/); tests.
 It guards against mistakes, not against someone hiding a call. A change of the list needs an independent review, and no
 test can enforce that."""
 
 import ast
+import os
 import re
 from collections import Counter
 from functools import lru_cache
@@ -65,6 +71,18 @@ def tree() -> dict[str, str]:
             if path.is_file() and "__pycache__" not in path.parts and (path.suffix == ".py" or folder == "deploy"):
                 files[path.relative_to(ROOT).as_posix()] = path.read_text(encoding="utf-8")
     return files
+
+
+def python_elsewhere(root: Path) -> set[str]:
+    """Python files that tree() does not read. Tests are left out, and folders that hold no code of ours."""
+    found = set()
+    for folder, folders, names in os.walk(root):
+        here = Path(folder).relative_to(root).as_posix()
+        folders[:] = [f for f in folders if not f.startswith(".")
+                      and f not in ("node_modules", "__pycache__", "venv", "tests")
+                      and (f if here == "." else f"{here}/{f}") not in PYTHON]
+        found |= {n if here == "." else f"{here}/{n}" for n in names if n.endswith(".py")}
+    return found
 
 
 def literal(node) -> str | None:
@@ -178,7 +196,7 @@ def scan(files: dict[str, str], allowed=ALLOWED, off: tuple[str, ...] = ()) -> s
     found |= _key(readers, allowed) | _library(readers, allowed) | _lookup(readers, allowed) | _caller(readers, allowed)
     for path in allowed.PROVIDER_FILES:
         if path in readers:
-            found |= _request(readers[path], allowed)
+            found |= _request(readers[path], allowed) | _content(readers[path], allowed)
         else:
             found.add(("missing", path))
     return {f for f in found if f[0] not in off}
@@ -252,9 +270,15 @@ def _client(r: Reader) -> set[tuple[str, str]]:
     near = any(full.rpartition(".")[0] in PAYMENT_CLIENTS or full in PAYMENT_CLIENTS for _, _, full, _ in r.imports)
     found = {("client", f"{place} (line {line}): extends a client") for place, line, base in r.bases
              if getattr(base, "attr", getattr(base, "id", None)) in local}
-    return found | {("client", f"{place} (line {line}): {name}") for place, line, name, _, call in r.uses
-                    if (name in ("_request", "_exchange") or name == "_call" and near) and not _is_get(
+    return found | {("client", f"{place} (line {line}): {name}") for place, line, name, node, call in r.uses
+                    if (name in ("_request", "_exchange") or name == "_call" and (near or not _on_self(node)))
+                    and not _is_get(
                         (_given(name, call) or {}).get("method"))}
+
+
+def _on_self(node) -> bool:
+    """Other classes have a function _call too; they use their own. A client's is reached through something else."""
+    return isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self"
 
 
 def _given(name: str, call) -> dict | None:
@@ -346,6 +370,29 @@ def _request(r: Reader, allowed) -> set[tuple[str, str]]:
     return found | _compare("request", seen, listed, lines)
 
 
+def _content(r: Reader, allowed) -> set[tuple[str, str]]:
+    """In a client: a listed request and the request functions name only listed fields and headers, also under an `if`."""
+    checked = {name: {"Authorization"} for name in r.functions if name.rpartition(".")[2] in HAND_ON}
+    checked |= {place.partition("::")[2]: {*m["fields"], *m["headers"]} for place, m in allowed.MUTATIONS.items()
+                if place.startswith(r.path + "::")}
+    found = set()
+    for qualname in checked.keys() & r.functions.keys():
+        for node in (n for part in r.functions[qualname].body for n in ast.walk(part)):
+            names = []
+            if isinstance(node, ast.Dict):  # None: another dict is unpacked into it; the request functions hand it on
+                names = [k for k in node.keys if k is not None or qualname.rpartition(".")[2] not in HAND_ON]
+            elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
+                names = [node.slice]
+            elif (isinstance(node, (ast.BinOp, ast.AugAssign)) and isinstance(node.op, ast.BitOr)
+                  or isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(node.func, "id", None))
+                  in ("dict", "update", "setdefault", "__setitem__")):
+                names = [None]
+            found |= {("content", f"{r.path}::{qualname} (line {node.lineno}): "
+                       f"{text or 'cannot be judged by reading'}") for text in map(literal, names)
+                      if text not in checked[qualname]}
+    return found
+
+
 def _handed_on(r: Reader, place: str, method, path) -> bool:
     function = r.functions.get(place.partition("::")[2])
     if function is None or function.name not in HAND_ON:
@@ -375,6 +422,15 @@ def test_every_provider_call_in_the_repository_is_listed(files):
     assert not found, report(found)
 
 
+def test_no_python_file_lies_outside_the_folders_read_here(tmp_path):
+    assert python_elsewhere(ROOT) == set()
+    for path in ("backend/tools/made_up.py", "made_up.py", "database/made_up.py", "backend/app/x.py",
+                 "backend/tests/x.py"):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).touch()
+    assert python_elsewhere(tmp_path) == {"backend/tools/made_up.py", "made_up.py", "database/made_up.py"}
+
+
 def test_the_list_is_plain_complete_and_ends_at_the_routes():
     source = ast.parse(Path(ALLOWED.__file__).read_text(encoding="utf-8"))
     assert isinstance(source.body[0], ast.Expr)
@@ -387,7 +443,9 @@ def test_the_list_is_plain_complete_and_ends_at_the_routes():
     assert all(why.strip() for why in [*ALLOWED.CONNECTS.values(), *ALLOWED.KEYS.values(), *ALLOWED.PROVIDER_FILES.values(),
                                        *(why for _, why in ALLOWED.READS.values())])
     assert all(value.strip() for entry in [*ALLOWED.MUTATIONS.values(), *ALLOWED.ENTRY_POINTS.values()]
-               for value in entry.values())
+               for value in entry.values() if isinstance(value, str))
+    assert all(entry.keys() == {"request", "sent", "fields", "headers", "does", "why"}
+               for entry in ALLOWED.MUTATIONS.values())
     assert ALLOWED.MUTATIONS.keys() <= ALLOWED.CALLERS.keys()
     for places in ALLOWED.CALLERS.values():
         assert any(not p.endswith("::<module>") for p in places)
@@ -436,6 +494,21 @@ CASES = {
         + "return self._call\n\n    async def session_state("),
     "post taken out of the library in a client": ("request", STRIPE, "import httpx\n",
         "import httpx\nfrom httpx import post as fetch\n"),
+    # more inside a listed request
+    "a transfer in the payment page": ("content", STRIPE, '            "mode": "payment", ',
+        '            "mode": "payment", "payment_intent_data[transfer_data][destination]": "acct_1", '),
+    "a transfer only for large amounts": ("content", STRIPE, '        data = await self._call("POST", "/checkout/sessions"',
+        '        if amount > 100000:\n            form["payment_intent_data[transfer_data][destination]"] = "acct_1"\n'
+        '        data = await self._call("POST", "/checkout/sessions"'),
+    **{f"fields added by {how}": ("content", STRIPE, '        data = await self._call("POST", "/checkout/sessions"',
+        f'        {how}\n        data = await self._call("POST", "/checkout/sessions"')
+       for how in ("form.update(self.extra)", "form |= self.extra", "form = form | self.extra",
+                   "form = {**form, **self.extra}", "form = dict(form, on_behalf_of='acct_1')")},
+    "another account in a header": ("content", STRIPE, '{"Idempotency-Key": f"hyperchat-{order_id}"}',
+        '{"Idempotency-Key": f"hyperchat-{order_id}", "Stripe-Account": "acct_1"}'),
+    "another account in every header": ("content", STRIPE, '"Authorization": f"Bearer {self._key}", ',
+        '"Authorization": f"Bearer {self._key}", "Stripe-Account": "acct_1", '),
+    "a transfer in the order": ("content", RAZORPAY, '"receipt": receipt', '"receipt": receipt, "transfers": []'),
     # a provider's address elsewhere
     "a provider's address in the worker": ("address", WORKER, END,
         '\n\ndef made_up():\n    httpx.post("https://api.razorpay.com/v1/payouts")\n'),
@@ -493,6 +566,12 @@ CASES = {
         'async def made_up(client, account):\n    await client._request(account, "POST", "/refunds")\n'),
     "a Stripe client's request function used elsewhere": ("client", NEW, None, "from app.payments.stripe import "
         'StripeError\n\n\nasync def made_up(client):\n    await client._call("POST", "/refunds")\n'),
+    "a Stripe refund through the service, without an import": ("client", ROUTES, END, "\n\nasync def made_up(service):\n"
+        '    await service.stripe._call("POST", "/refunds", {"payment_intent": "pi_1"})\n'),
+    "a Stripe refund from inside another class": ("client", NEW, None,
+        'class MadeUp:\n    async def made_up(self):\n        await self.stripe._call("POST", "/refunds")\n'),
+    "a Stripe client's request function handed on, without an import": ("client", NEW, None,
+        "def made_up(service, run):\n    run(service.stripe._call)\n"),
     "GET beside another method elsewhere": ("client", NEW, None, "from app.payments.stripe import "
         'StripeError\n\n\nasync def made_up(client):\n    await client._call("POST", "GET", method="POST")\n'),
     "a client's request function handed on elsewhere": ("client", NEW, None,
@@ -578,6 +657,8 @@ class ReadOnlyRazorpayClient(RazorpayClient):
     case["backend/app/payments/made_up_reads.py"] = (
         'from app.payments.stripe import StripeError\n\n\nasync def made_up(client, account):\n'
         '    await client._exchange(account, "GET", "/refunds")\n    await client._call("GET", "/refunds", raw=True)\n')
+    case["backend/app/payments/made_up_other.py"] = (
+        'class Other:\n    async def made_up(self):\n        await self._call("POST", "/anything")\n')
     case[NEW] = ('"""See https://docs.stripe.com/refunds."""\n# https://razorpay.com/docs\n\n\n'
                  'def made_up(session, name="create_session"):\n    """api.stripe.com"""\n    return getattr(session, "id")\n')
     assert scan(case) == set(), report(scan(case))

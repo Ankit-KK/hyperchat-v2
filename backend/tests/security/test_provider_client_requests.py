@@ -1,6 +1,7 @@
 """What the payment clients really send. Every public function of the Razorpay client, the Stripe client and the settlement
 readers is called with made-up values against a transport that records the request: a reading function may send only GET,
-and each function in provider_calls_allowlist.MUTATIONS exactly its one listed request. A public function that is in
+and each function in provider_calls_allowlist.MUTATIONS exactly its one listed request, with exactly the listed fields,
+fixed values and headers. A public function that is in
 neither list fails.
 
 No network and no real key: the transport answers in-process and refuses every request it does not expect. It covers
@@ -9,8 +10,10 @@ the clients only; who may call them is checked by test_provider_calls.py."""
 import asyncio
 import importlib
 import inspect
+import json
 import re
 from datetime import UTC, datetime
+from urllib.parse import parse_qsl
 
 import httpx
 import pytest
@@ -26,6 +29,9 @@ ACCOUNT = RazorpayAccount("primary", "rzp_test_TESTONLYkey", SecretStr("TEST-ONL
 ORDER, PAYMENT, SESSION, INTENT = "order_TESTONLY1", "pay_TESTONLY1", "cs_TESTONLY1", "pi_TESTONLY1"
 SINCE, UNTIL = datetime(2026, 11, 25, tzinfo=UTC), datetime(2026, 12, 3, tzinfo=UTC)
 AT = int(SINCE.timestamp())
+# what every request carries: the sign-in and what the library adds by itself
+USUAL_HEADERS = {"host", "accept", "accept-encoding", "connection", "user-agent", "authorization", "content-length",
+                 "content-type"}
 _ID = re.compile(r"[a-z]+_TESTONLY[0-9]")
 
 PAID = {"id": PAYMENT, "order_id": ORDER, "status": "captured", "amount": 4000, "currency": "INR"}
@@ -54,13 +60,15 @@ ANSWERS = {
 
 class Recorder(httpx.AsyncBaseTransport):
     def __init__(self, also: tuple[str, ...] = ()) -> None:
-        self.sent, self.bodies, self.also = [], [], also
+        self.sent, self.bodies, self.headers, self.queries, self.also = [], [], [], [], also
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         body = await request.aread()
         line = f"{request.method} {_ID.sub('{}', request.url.path)}"
         self.sent.append(line)
         self.bodies.append(body)
+        self.headers.append({name.lower() for name in request.headers} - USUAL_HEADERS)
+        self.queries.append(request.url.query)
         answers = ANSWERS.get(request.url.host, {})
         assert request.url.scheme == "https" and (line in answers or line in self.also), f"not expected: {line}"
         return httpx.Response(200, json=answers.get(line, {}))
@@ -138,6 +146,23 @@ def _waits(function) -> bool:
     return inspect.iscoroutinefunction(function) or inspect.isasyncgenfunction(function)
 
 
+def fields(body: bytes) -> list[tuple[str, object]]:
+    """Every field of a request with its value; a field sent twice is there twice."""
+    if body.startswith(b"{"):
+        return json.loads(body, object_pairs_hook=list)
+    return parse_qsl(body.decode(), keep_blank_values=True, strict_parsing=True) if body else []
+
+
+def content_problems(name: str, transport: Recorder) -> set[str]:
+    """What is wrong with the content of the one request that a listed mutation sent."""
+    listed, sent = MUTATIONS[name], fields(transport.bodies[0])
+    wrong = {f"field {key}" for key in {key for key, _ in sent} ^ listed["fields"].keys()}
+    wrong |= {f"field {key} twice" for key, _ in sent if [k for k, _ in sent].count(key) > 1}
+    wrong |= {f"value of {key}" for key, value in sent if listed["fields"].get(key) not in (None, value)}
+    wrong |= {f"header {h}" for h in transport.headers[0] ^ {h.lower() for h in listed["headers"]}}
+    return wrong | ({"something behind the address"} if transport.queries[0] else set())
+
+
 def problems(name: str, transport: Recorder | None = None) -> set[str]:
     """What is wrong with the requests of one public function."""
     if name not in MUTATIONS and name not in READS:
@@ -149,9 +174,13 @@ def problems(name: str, transport: Recorder | None = None) -> set[str]:
     except AssertionError:
         failed = {"refused by the transport"}
     if name in MUTATIONS:
-        return failed | ({"not exactly its request"} if transport.sent != [MUTATIONS[name]["sent"]] else set())
+        if transport.sent != [MUTATIONS[name]["sent"]]:
+            return failed | {"not exactly its request"}
+        return failed | content_problems(name, transport)
     return (failed | ({"a reading function sent something else than GET"}
                       if any(not line.startswith("GET ") for line in transport.sent) else set())
+            | ({"a reading function sent a content or another header"} if any(transport.bodies) or any(transport.headers)
+               else set())
             | ({"reads something else than listed"} if set(transport.sent) != set(READS[name][0]) else set()))
 
 
@@ -188,6 +217,45 @@ def test_a_changed_request_is_noticed(monkeypatch, name, method, path, expected)
     sent = f"{method} /v1{_ID.sub('{}', path)}"
     assert problems(R + name, Recorder(also=(sent,))) >= {expected}
     assert "refused by the transport" not in problems(R + name, Recorder(also=(sent,)))
+
+
+@pytest.mark.parametrize("client, name, change, expected", [
+    ("stripe", "create_session", {"form": {"payment_intent_data[transfer_data][destination]": "acct_1"}},
+     {"field payment_intent_data[transfer_data][destination]"}),
+    ("stripe", "create_session", {"form": {"mode": "subscription"}}, {"value of mode"}),
+    ("stripe", "create_session", {"form": {"payment_method_types[0]": "us_bank_account"}},
+     {"value of payment_method_types[0]"}),
+    ("stripe", "create_session", {"without": "adaptive_pricing[enabled]"}, {"field adaptive_pricing[enabled]"}),
+    ("stripe", "create_session", {"headers": {"Stripe-Account": "acct_1"}}, {"header stripe-account"}),
+    ("stripe", "create_session", {"path": "?application_fee_amount=1"}, {"something behind the address"}),
+    ("stripe", "expire_session", {"form": {"expand[]": "x"}}, {"field expand[]"}),
+    ("stripe", "session_state", {"headers": {"Stripe-Account": "acct_1"}},
+     {"a reading function sent a content or another header"}),
+    ("razorpay", "create_order", {"form": {"transfers": []}}, {"field transfers"}),
+])
+def test_a_changed_content_is_noticed(monkeypatch, client, name, change, expected):
+    """The method and the address stay as listed; only the content, a header or the part behind the address changes."""
+    cls, inner = (StripeClient, "_call") if client == "stripe" else (RazorpayClient, "_exchange")
+    once = getattr(cls, inner)
+
+    def changed(content: dict | None) -> dict | None:
+        out = {k: v for k, v in ((content or {}) | change.get("form", {})).items() if k != change.get("without")}
+        return out or None
+
+    async def stripe_call(self, method, path, form=None, headers=None, *, raw=False):
+        return await once(self, method, path + change.get("path", ""), changed(form),
+                          (headers or {}) | change.get("headers", {}), raw=raw)
+
+    async def razorpay_exchange(self, account, method, path, *, json=None, params=None):
+        return await once(self, account, method, path, json=changed(json), params=params)
+    monkeypatch.setattr(cls, inner, stripe_call if client == "stripe" else razorpay_exchange)
+    assert problems((S + "StripeClient." if client == "stripe" else R) + name) == expected
+
+
+def test_a_field_sent_twice_is_noticed():
+    transport = Recorder()
+    transport.bodies, transport.headers, transport.queries = [b"amount=1&amount=2&currency=INR&receipt=r"], [set()], [b""]
+    assert content_problems(R + "create_order", transport) == {"field amount twice"}
 
 
 def test_a_request_sent_twice_is_noticed(monkeypatch):

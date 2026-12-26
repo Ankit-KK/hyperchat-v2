@@ -1,9 +1,10 @@
 """The allowed calls to the payment providers (Razorpay, Stripe). Read by test_provider_calls.py and
 test_provider_client_requests.py.
 
-A CHANGE OF THIS FILE NEEDS AN INDEPENDENT REVIEW: by someone other than its author, who reads the new call itself and not
-only this list. That also holds for a later change that only adds its new file to CONNECTS or KEYS. No test can enforce
-it; whoever merges has to check it. Never add an entry only to make a test pass.
+A CHANGE OF ANY OF THESE THREE FILES NEEDS AN INDEPENDENT REVIEW (a weaker rule does the same as a new entry): by
+someone other than its author, who reads the new call itself and not only this list. That also holds for a later change
+that only adds its new file to CONNECTS or KEYS. No test can enforce it; whoever merges has to check it. Never add an
+entry only to make a test pass.
 
 Every entry says what the call does and why it is allowed. A place is "<file>::<class>.<function>"; line numbers are left
 out on purpose. Plain values only (no import, no computed value), so the file can be compared without running it.
@@ -17,23 +18,43 @@ PROVIDER_FILES = {
 }
 
 # Requests that create, change or end something at a provider. Each is sent once, from this one function: "request" as
-# the code writes it, "sent" with the version that the client puts in front.
+# the code writes it, "sent" with the version that the client puts in front. "fields" are all fields it may contain, with
+# the value where it is always the same (None: it differs per donation); "headers" are all headers besides the usual ones.
 MUTATIONS = {
     "backend/app/payments/razorpay.py::RazorpayClient.create_order": {
         "request": "POST /orders",
         "sent": "POST /v1/orders",
+        "fields": {"amount": None, "currency": None, "receipt": None},
+        "headers": [],
         "does": "asks Razorpay for an order that a donor can pay",
         "why": "a donation at Razorpay starts with an order; it moves no money by itself",
     },
     "backend/app/payments/stripe.py::StripeClient.create_session": {
         "request": "POST /checkout/sessions",
         "sent": "POST /v1/checkout/sessions",
+        "fields": {
+            "mode": "payment",
+            "client_reference_id": None,
+            "payment_method_types[0]": "card",
+            "adaptive_pricing[enabled]": "false",
+            "wallet_options[link][display]": "never",
+            "line_items[0][quantity]": "1",
+            "line_items[0][price_data][currency]": None,
+            "line_items[0][price_data][unit_amount]": None,
+            "line_items[0][price_data][product_data][name]": None,
+            "metadata[order_id]": None,
+            "success_url": None,
+            "cancel_url": None,
+        },
+        "headers": ["Idempotency-Key"],
         "does": "opens a Stripe payment page for one donation",
         "why": "a donation at Stripe starts with a session; it moves no money by itself",
     },
     "backend/app/payments/stripe.py::StripeClient.expire_session": {
         "request": "POST /checkout/sessions/{}/expire",
         "sent": "POST /v1/checkout/sessions/{}/expire",
+        "fields": {},
+        "headers": [],
         "does": "closes a Stripe payment page that is still open",
         "why": "one donation must not be payable twice, and a page without a stored donation must not stay payable",
     },
