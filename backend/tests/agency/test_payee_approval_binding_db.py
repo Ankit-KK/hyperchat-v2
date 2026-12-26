@@ -515,7 +515,7 @@ def test_the_route_refuses_what_cannot_be_approved_before_asking(portal):  # noq
         r = a.post(url, headers=h, json={"action": "verify", "fields": FIELDS, "evidence": EVIDENCE, **change})
         assert (r.status_code, r.json()["code"]) == (400, "bad_request") and long not in r.text, r.text
     with fixture_db() as conn:  # nobody was asked, so nothing was stored for an approval either
-        assert conn.execute("SELECT count(*) FROM public.stepup_challenges WHERE canonical LIKE '%' || %s || '%'",
+        assert conn.execute("SELECT count(*) FROM public.stepup_challenges WHERE canonical LIKE '%%' || %s || '%%'",
                             (long,)).fetchone()[0] == 0
     r = a.post("/api/v1/admin/agencies/00000000-0000-4000-8000-000000000000/verification", headers=h,
                json={"action": "revoke", "evidence": {"note": "x"}, "reason": "x"})
