@@ -2,7 +2,7 @@
 Draft: merge and deployment need their own go.
 
 Revision ID: 0134
-Revises: 0123 (local draft; the number is reserved, the parent is set when the migrations before it are merged)
+Revises: 0124 (temporary, no release order is chosen; the final parent is set at the merge)
 
 No money moves in either action, before or after. Both record what an administrator did at the provider.
 
@@ -39,7 +39,7 @@ import re
 from alembic import op
 
 revision = "0134"
-down_revision = "0123"
+down_revision = "0124"
 branch_labels = None
 depends_on = None
 HERE = pathlib.Path(__file__).resolve()
