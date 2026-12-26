@@ -36,7 +36,8 @@ What reading cannot see:
   - in a file that is not Python: an address that comes from a variable, or a settings file that is loaded as a whole
     with the keys in it; a file is listed once for curl, so a second curl in it is not noticed;
   - in a file that is not Python: the service's own functions "checkout" and "attempt" (they can only start a donation;
-    both are common words), and a provider's program whose name is put together or comes from a variable;
+    both are common words), and a provider's program whose name is put together, comes from a variable or
+    stands alone in quotes ("stripe" post);
   - in a Python file that is listed for starting programs: which program it starts;
   - a fixed value of a listed request that changes only under a condition: only the names of the fields are read here;
   - which files belong to the repository: it reads the folder on the disk, so a file that git does not know counts too;
@@ -71,8 +72,8 @@ BY_METHOD = re.compile(r"""\.(get|post|put|patch|delete)\(|["'](GET|POST|PUT|PAT
 CONNECTS_BY = re.compile(r"""(?<!\.)\b(?:curl|wget)\b(?!-)"""  # x.curl is a settings file's name
                          r"""|(?:from|import|require)\b[\s(]*["'](?:@stripe/[\w-]+|stripe|razorpay)\b""")
 # a provider's own program: as a command, as a list of words, as an image or a workflow step. No program: a value of our
-# option --provider, a list that names both providers
-PROGRAM = re.compile(r"""(?:(?<![\w./$@-])|(?<=bin/)|(?<=\./)|(?<=~/))(?<!--provider\ )(?<!razorpay\ )(?<!stripe\ )
+# option --provider, a list that names both providers, the end of our webhook addresses
+PROGRAM = re.compile(r"""(?<![\w.$@-])(?<!webhooks/)(?<!--provider\ )(?<!razorpay\ )(?<!stripe\ )
                              (?:stripe|razorpay)(?=(?:\.exe)?\s+(?!(?:razorpay|stripe)\b)["'$\\\w-])
                          |(?<=["'])(?:stripe|razorpay)(?=["']\s*,\s*\[?\s*["'](?!razorpay|stripe))
                          |(?<![\w.-])(?:stripe|razorpay)(?=/[\w.-])|\b(?:stripe|razorpay)(?=-cli\b)""", re.VERBOSE)
@@ -649,7 +650,8 @@ CASES = {
         "docs/operations/made-up.sh": (
             "stripe post /v1/refunds -d charge=ch_1", "stripe refunds create --charge ch_1", 'stripe "$@"',
             'sudo -u x timeout 9 stripe post /v1/refunds', 'R="$(stripe post /v1/refunds)"',
-            "/usr/local/bin/stripe post /v1/refunds", "./stripe post /v1/refunds", 'bash -c "stripe post /v1/refunds"',
+            "/usr/local/bin/stripe post /v1/refunds", "/opt/tools/stripe post /v1/refunds", '"$T"/stripe post /v1/refunds',
+            "./stripe post /v1/refunds", 'bash -c "stripe post /v1/refunds"',
             "stripe \\", "razorpay refund pay_1", "docker run --rm stripe/stripe-cli post /v1/refunds",
             "docker run docker.io/stripe/stripe-cli:latest post /v1/refunds"),
         ".github/workflows/made-up.yml": (
@@ -832,7 +834,7 @@ class ReadOnlyRazorpayClient(RazorpayClient):
     case["deploy/tools/made_up.sh"] = (
         "python -m app.paymonitor --provider stripe --once\nNAMES='razorpay stripe didit'\n"
         "for p in stripe razorpay; do :; done\n"
-        '# stripe post /v1/refunds\nget "$API/api/v1/public/donations/$ID/status"\n')
+        'send "$HOST"/api/v1/webhooks/stripe -d x\n# stripe post /v1/refunds\nget "$API/api/v1/public/donations/$ID/status"\n')
     case["tests/e2e/made_up.py"] = (
         'def made_up(api, id):\n    api.get(f"/api/v1/public/donations/{id}/status")\n'
         '    api.get("/api/v1/public/donations/stats")\n')
