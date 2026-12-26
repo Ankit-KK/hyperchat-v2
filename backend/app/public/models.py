@@ -78,7 +78,11 @@ class Pricing(_Model):  # E2
 
 
 class Sound(_Model):
-    id: str  # soundboard slot id (opaque; needed later to pick a sound when donating)
+    id: str  # soundboard slot id
+    sound_id: str | None  # names the sound itself; what checkout and a preview take (app.security.media_ids)
+    # this creator offered it when the list was made (up to about two minutes ago: the library list and this answer are
+    # each kept 60 s). Checkout decides again, and also whether the creator can take donations.
+    buyable: bool
     display_name: str
     audio_url: str
     thumb_url: str | None

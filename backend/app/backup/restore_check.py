@@ -87,8 +87,8 @@ SIGN_IN_COLUMNS = {
     ("hyperchat_stepup", "SELECT", "users"): "id email role is_active",
     ("hyperchat_stepup", "SELECT", "sessions"): "id user_id revoked_at idle_expires_at absolute_expires_at",
 }
-# Migration 9025: who may write which columns of the audit records and of an account. A restored grant on created_at
-# would let the API backdate an event, one on users.id would let it take a deleted administrator's id.
+# Migration 9025: who may write which columns of the audit records and of an account. A restore must
+# give back exactly these.
 RECORD_FROM = "9025"
 RECORD_TABLES = ("application_events", "creator_status_events", "streamer_name_changes")
 RECORD_COLUMNS = {

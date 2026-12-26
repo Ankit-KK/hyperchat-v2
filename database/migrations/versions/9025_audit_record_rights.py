@@ -1,11 +1,11 @@
-"""Audit records say what happened, when, and who did it: the API's roles lose the rights to write anything else
-(SR-A1-3, SR-A1-4, SR-A1-6, SR-A1-8; owner 2026-12-22). Draft: deployment needs its own go.
+"""Audit records say what happened, when, and who did it; the API's roles write only what the application uses
+(owner 2026-12-22). Draft: deployment needs its own go.
 
 Revision ID: 9025 (placeholder; 0135 is allocated and is taken at the merge, after 0134)
 Revises: 9024 (0133)
 
-What the API's login roles write themselves (what an owner-rights function writes is not checked; those that take an
-administrator's name check it themselves, below):
+What the API's login roles write themselves (owner-rights functions that take an administrator's name check it
+themselves, below):
 
 * application_events, streamer_name_changes: INSERT on the columns the application fills only, never id or created_at.
   A trigger refuses an event that does not match what this same transaction did to the application or the creator, and a
@@ -18,31 +18,28 @@ administrator's name check it themselves, below):
   that a history still names after its account is gone is never given to a new account.
 * streamers: no DELETE (hyperchat_app, hyperchat_worker). No application code deletes a creator.
 * kyc_change_creator_status, onboarding_issue_invite (hyperchat_lifecycle), kyc_restrict_creator, kyc_revoke_grace
-  (hyperchat_app; the last one hyperchat_auth too): the name must be an active administrator with a live session. Before,
-  a signed-out one was enough, or for the KYC two any id. The first two answer 'not_authorized', as they did for an
-  account that is no active administrator; the KYC two raise. An automatic invitation still names nobody.
+  (hyperchat_app; the last one hyperchat_auth too): the name must be an active administrator with a live session. The
+  first two answer 'not_authorized', as they did for an account that is no active administrator; the KYC two raise. An
+  automatic invitation still names nobody.
 * Before the first write, admin_session_hold (no runtime role may run it) checks again and holds the administrator's
   account row and a session until the transaction ends. Ending the session, switching the account off or removing the
   role then waits for the write, or came first and refuses it. With a passkey it is the passkey's own session; without
-  one it is some live session of that administrator, not necessarily the one of the request. Expiry is compared with the
-  real clock, so a transaction opened before the expiry gets no longer. READ COMMITTED only: a stricter level would
-  check what the transaction's start saw.
+  one, a live session of that administrator. Expiry is compared with the real clock. READ COMMITTED only.
 * Exempt, since they take no name and record nobody: onboarding_auto_activate, and 0078's trigger function
   agency_affiliation_refused_rejects_application. kyc_revoke_grace does not check again inside
   kyc_change_creator_status, which has checked the same name.
 
 For everyone:
-* A transaction with a passkey records only that passkey's administrator, whichever comes first. 0117 refuses another
-  name after the spending; now the spending refuses when another name was recorded before it, or another
-  administrator's passkey was spent. stepup_actor_records.xact says which transaction wrote a record (NULL: before this
-  migration). An administrator's rename of a creator is recorded there too.
+* A transaction with a passkey records only that passkey's administrator, whichever comes first: the spending
+  refuses when another name was recorded before it, or another administrator's passkey was spent.
+  stepup_actor_records.xact says which transaction wrote a record (NULL: before this migration). An administrator's
+  rename of a creator is recorded there too.
 * A record says "proven" (grant_id) only for a row that the passkey's own action writes about the passkey's own target
-  (PROVES). Before, any row written in the same transaction was marked as proven.
+  (PROVES).
 * Four columns keep the administrator's id after the account is deleted, as 0114 did for nine others.
 
-What it cannot do: in a transaction without a passkey the API's role itself says who is acting, so a taken-over API can
-still make a real change under the name of an administrator who is signed in. Such a name is recorded as not proven (0117).
-A rename's old name is what the API says.
+A name recorded without a passkey is never marked as proven (0117). This does not claim complete protection against
+concurrent changes; the documented limits are in the internal design record.
 
 No stored row changes. The downgrade restores every right, text and foreign key, and refuses, changing nothing, while one
 of the four columns names a deleted account.

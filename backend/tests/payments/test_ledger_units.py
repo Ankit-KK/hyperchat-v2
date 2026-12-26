@@ -98,7 +98,8 @@ def row(**over) -> dict:
             "payment_provider": "razorpay", "payment_account": "primary", "d_payment": "pay_A", "d_currency": "INR",
             "imported": False, "d_gross": 10000, "d_gross_inr": 10000, "want_rg_inr": 2500, "pay15_applied": 2500,
             "pay15_hold": None, "pay15_event": 7, "fg_inr": 0, "fp_inr": 0, "fc_inr": 0, "ft_inr": 0, "fk_inr": 0,
-            "final_inr": None, "final_unfounded": False}
+            "final_inr": None, "final_unfounded": False, "moderation_status": "approved", "move_is_last": None,
+            **{f"m{k}{u}": 0 for k in "cptkh" for u in ("", "_inr")}}
     return {**base, **over}
 
 
@@ -134,6 +135,9 @@ def test_a_consistent_ledger_passes_and_the_digest_is_stable():
     ({"payments": 2}, "L4"),
     ({"d_gross_inr": 9999}, "L4"),
     ({"imported": True}, "L6"),
+    ({"mh": 100, "mc": -99}, "L9"),                   # a move that is not balanced
+    ({"mh_inr": -100, "mc_inr": 100}, "L9"),          # less than nothing is held
+    ({"moderation_status": "rejected", "move_is_last": True, "mh": 6675, "mc": -6675}, "L9"),  # the platform kept its share
 ])
 def test_each_invariant_is_flagged(over, invariant):
     assert invariant in failing([row(**over)])
@@ -220,4 +224,4 @@ def test_l8_a_settlement_match_naming_no_real_recognition_is_a_violation():
     assert check.evaluate([row()], 0)["invariants"]["L8"] == {"ok": True, "count": 0, "donations": []}
     broken = check.evaluate([row()], 0, (), ("77", "5"))
     assert broken["invariants"]["L8"] == {"ok": False, "count": 2, "donations": ["5", "77"]} and not broken["ok"]
-    assert check.CHECKER_VERSION == "L1.5"
+    assert check.CHECKER_VERSION == "L1.6"

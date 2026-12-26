@@ -1,6 +1,7 @@
 """Migration 9027 (0137) changes the newest text of each function, and only its question who is asking. No database.
 (What the functions refuse: backend/tests/stepup/test_admin_session_functions_db.py.)"""
 
+import hashlib
 import io
 import re
 from pathlib import Path
@@ -12,6 +13,7 @@ from alembic.script import ScriptDirectory
 
 DATABASE = Path(__file__).resolve().parents[1]
 REVISION = "9027"
+LIST = "agency_payment_safeguards_missing"
 FROM_0122 = ("ledger_admin_entries", "ledger_admin_summary", "ledger_settlement_preview")
 FUNCTION = re.compile(r"CREATE (?:OR REPLACE )?FUNCTION public\.(\w+)\((.*?)\$\$(.*?)\$\$", re.S)
 
@@ -51,6 +53,12 @@ def test_9027_starts_from_the_newest_texts_and_changes_only_who_may_ask():
     assert not set(FROM_0122) & set(module.OLD_SQL)
     up, down = functions(rendered(chain[-1], "upgrade")), functions(rendered(chain[-1], "downgrade"))
     assert up.pop(module.INVITE_GUARD)[1].count("NOT public.admin_session_hold(NEW.invited_by)") == 1
+    # the list of missing agency payment safeguards knows the new text of one of them, and nothing else in it changes
+    (head, listed), old_list = up.pop(LIST), down.pop(LIST)
+    # (the offline script doubles every %; the database gets one)
+    old_text, new_text = (hashlib.md5(x["agency_verification_record"][1].replace("%%", "%").encode()).hexdigest() for x in (newest, up))
+    assert old_list == newest[LIST] and head == old_list[0] and old_text != new_text
+    assert old_list[1].count(old_text) == 1 and listed == old_list[1].replace(old_text, new_text)
     assert set(up) == set(down) == set(module.OLD_SQL) and len(up) == 24
     for name, (head, body) in up.items():
         assert down[name] == newest[name], f"{name}: an earlier migration has a newer text"

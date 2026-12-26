@@ -4,23 +4,30 @@ away again (SEC1's A3-1 to A3-5, and a settlement total that is not the sum of i
 
 The settlements are written by the settlement sync's own function; the bank receipts are the owner's."""
 
+import json
+import re
 import secrets
+from datetime import datetime, timedelta
 
 import pytest
 
+from app.core.timezones import IST
 from tests.integration import db, fixture_db, requires_db
+from tests.payments.receipt_standin import test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import _post, _refund
 from tests.payments.test_ledger_fx_settlement_db import _alerts, _clean_fx, _limit, _record, _rzp_usd  # noqa: F401
 from tests.payments.test_ledger_fx_shares_db import (GATED, SWITCH, _blocks, _clean_shares, _final, _marker, _net,  # noqa: F401
                                                      _payable, _refund_rows, _refunded, _shares)
-from tests.payments.test_ledger_settlement_db import (_clean, _line, _matches, _preview, _receipt_call, _ref,  # noqa: F401
-                                                      _synced, importer)
+from tests.payments.test_ledger_settlement_db import (_clean, _inr_donation, _line, _matches, _preview,  # noqa: F401
+                                                      _receipt_call, _ref, _synced, importer)
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
 from tests.payments.test_payout_batches_db import gate_open  # noqa: F401 (autouse fixture)
+from tests.stepup.test_mfa_api import admin_browser, api  # noqa: F401 (api: the fixture)
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
-pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
+# the receipts of these tests count as verified (TEST-ONLY); without that: test_ledger_fx_receipt_verified_db
+pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active", "test_only_receipts_count_as_verified")]
 WHEN = "2026-12-20T10:00:00+00:00"  # fixed: a line read twice has the same facts
 INR = 891500
 
@@ -118,7 +125,7 @@ def test_a_file_line_the_provider_never_reported_stops_its_settlement_from_count
     assert _preview(importer.uid, rows)["classes"] == {"unmatched": 1, "pending": 1}
     assert importer(rows)[0]["classes"] == {"unmatched": 1, "pending": 1}
     _withdrawn(sid, did)
-    # known limit, closed: the provider now reports that line too, but a read that changes nothing is not stored
+    # the provider now reports that line too; a read that changes nothing is not stored, so it stays unconfirmed
     assert _synced(rows, receipt=False)["result"] == "already_applied"
     assert _blocks(sid)[0][3] == "settlement evidence withdrawn"
 
@@ -138,7 +145,7 @@ def test_a_settlement_whose_total_is_not_the_sum_of_its_lines_does_not_count():
 
 
 def test_a_total_that_stops_agreeing_after_the_final_rate_withdraws_the_evidence():
-    """The lines did not change, so nothing is rematched: the rule reads the report itself. Once reported it stays: the
+    """The lines did not change; the rule reads the report itself. Once reported it stays: the
     provider's agreement is stored nowhere, so the same total never clears it (closed, never open)."""
     sid, did, pid, ref = _settled()
     out = _synced([_row(ref, pid)], reported=500000, receipt=False)
@@ -152,6 +159,44 @@ def test_a_line_the_provider_now_reports_differently_withdraws_its_settlement():
     sid, did, pid, ref = _settled()
     assert _synced([_row(ref, pid, INR + 100)], receipt=False)["result"] == "conflict"
     _withdrawn(sid, did)
+
+
+@pytest.mark.parametrize("change, kw, result", [({"gross": INR + 100}, {}, "conflict"), ({}, {"reported": 1}, "already_applied"),
+                                                ({"available_on": WHEN}, {"reported": 1}, "applied")],
+                         ids=["conflict", "already_applied", "applied"])
+def test_every_sync_that_contradicts_the_evidence_alerts_the_donation_at_once(change, kw, result):
+    """The final-shares switch is off and no walker has run."""
+    sid, did, pid, ref = _settled()
+    assert _alerts(did) == []
+    assert _synced([_row(ref, pid, **change)], receipt=False, **kw)["result"] == result
+    assert _alerts(did) == ["evidence_withdrawn"]
+    _withdrawn(sid, did)
+
+
+def test_a_donation_posted_after_its_two_settlements_is_alerted_when_they_are_read_again():
+    sid = _creator()
+    did, pid = _rzp_usd(sid, post=False)
+    twice = [[_row(_ref("setl_TEST"), pid)] for _ in range(2)]
+    for rows in twice:
+        _synced(rows, receipt=False)
+    assert _post(did) == "recognized" and _alerts(did) == []
+    assert [_synced(rows, receipt=False)["result"] for rows in twice] == ["already_applied"] * 2
+    assert _alerts(did) == ["refused_duplicate_evidence"]
+    assert _blocks(sid) == [("creator", did, "fx_unreconciled", "settlement evidence duplicate")]
+
+
+def test_a_report_refused_for_its_form_changes_no_evidence():
+    """So it needs no alert of the donation: none of its codes is one that stops a settlement from counting."""
+    sid, did, _, ref = _settled()
+    with fixture_db() as conn:
+        run, = conn.execute("INSERT INTO public.ledger_settlement_sync_runs (run_id, provider, event, trigger, "
+                            "interval_hours, fetch_from) VALUES (gen_random_uuid(), 'razorpay', 'started', 'schedule', 1, "
+                            "now()) RETURNING run_id").fetchone()
+        for code in ("no_lines", "unknown_type", "bad_row", "missing_column", "empty", "too_many_rows",
+                     "duplicate_column", "bad_encoding", "too_large", "payout_not_automatic"):
+            assert conn.execute("SELECT public.ledger_settlement_sync_report(%s, %s, %s)", (run, ref, code)
+                                ).fetchone()[0] == {"result": "refused", "code": code}
+    assert _blocks(sid) == [] and _final(did) == "already_final" and _alerts(did) == []
 
 
 # ── the limit ───────────────────────────────────────────────────────────────────
@@ -173,8 +218,15 @@ def test_a_hundredfold_amount_is_refused_reported_and_never_recorded():
     for _ in range(2):
         _unsettled(sid, did, before, "refused_rate_limit")
     assert _alerts(did) == ["refused_rate_limit"]
-    _synced([_row(ref, pid, INR * 100)], status="failed", receipt=False)  # it never arrived; the real one does
-    _synced([_row(_ref("setl_TEST"), pid)])
+    _synced([_row(ref, pid, INR * 100)], status="failed", receipt=False)  # failed, and the bank credited it
+    _synced([_row(_ref("setl_TEST"), pid)])  # another one, with its own receipt: the first receipt is unexplained
+    assert _blocks(sid) == [("creator", did, "fx_unreconciled", "settlement evidence unresolved")]
+    assert _alerts(did) == ["refused_rate_limit", *["refused_unresolved_evidence"] * 2]  # the settlement, then its receipt
+    _unsettled(sid, did, before, "refused_unresolved_evidence")
+    with fixture_db() as conn:
+        own, = conn.execute("SELECT id FROM public.ledger_settlement_receipts WHERE settlement_ref = %s", (ref,)).fetchone()
+    _receipt_call(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=INR * 100 - 2360, supersedes=own)
+    assert _blocks(sid) == []
     assert _final(did) == "final" and _payable(sid)[0] == _shares(INR)["creator"]
 
 
@@ -283,3 +335,74 @@ def test_a_stripe_line_counts_only_in_a_paid_payout(status, hold):
                             "JOIN public.ledger_settlement_lines l ON l.id = t.line_id WHERE l.line_ref = %s",
                             (line,)).fetchall() == [(hold, "available")]
     assert _matches(line)[-1][0] == ("exact" if status == "paid" else "pending")
+    assert _final(did) == "awaiting_settlement_record" and _marker(did) is None  # rule 8 (P-14): even a paid payout
+
+
+# ── a rupee donation through Razorpay is not affected, and the donor's amount never moves ───────────────────────────
+# Owner 2026-12-23: "Preserve the original donation amount shown to creators and all existing Razorpay INR behaviour."
+
+@pytest.mark.parametrize("gross, classed", [(10000, "exact"), (9000, "unexplained")])
+@pytest.mark.parametrize("evidence", ["file", "file_unknown_hold", "failed", "no_status", "total_mismatch", "no_receipt"])
+def test_a_rupee_donation_through_razorpay_is_classed_and_paid_as_before_0122(importer, evidence, gross, classed):  # noqa: F811
+    """The evidence that leaves a foreign donation unsettled, with no limit recorded either: 0094's classes, the same
+    booked shares, payable from the start, no hold, and nothing for the final-rate functions to do."""
+    _limit(None)
+    sid = _creator()
+    did, pid = _inr_donation(sid)
+    before = _net(did)
+    assert before == _shares(10000) and _payable(sid) == (before["creator"], 0)
+    ref = _ref("setl_TEST")
+    rows = [_line(pid, pid, gross, settlement=ref, when=WHEN, on_hold=None if evidence == "file_unknown_hold" else False)]
+    if evidence.startswith("file"):
+        assert _preview(importer.uid, rows)["classes"] == {classed: 1}
+        assert importer(rows)[0]["classes"] == {classed: 1}
+    else:
+        _synced(rows, status={"failed": "failed", "no_status": None}.get(evidence, "processed"),
+                reported=gross + 1 if evidence == "total_mismatch" else None, receipt=False)
+    assert [m[0] for m in _matches(pid)] == [classed]
+    assert _final(did) == "out_of_scope" and _record(did) is None and _marker(did) is None
+    assert _net(did) == before and _payable(sid) == (before["creator"], 0) and _blocks(sid) == []
+    refs: list = []
+    _refund(did, pid, 4000, refs)
+    assert _post(did) == "reversed" and _net(did) == _shares(6000)
+    assert _payable(sid) == (_shares(6000)["creator"], 0) and _blocks(sid) == []
+
+
+def test_a_rupee_line_the_provider_holds_or_has_not_settled_is_still_pending(importer):  # noqa: F811
+    _, pid = _inr_donation(_creator())
+    for state in ({"on_hold": True}, {"settled": False}, {"settled": None}):
+        ref = _ref("pay_")
+        rows = [_line(ref, pid, 10000, settlement=_ref("setl_TEST"), utr=_ref("UTRTEST"), **state)]
+        assert _preview(importer.uid, rows)["classes"] == importer(rows)[0]["classes"] == {"pending": 1}
+
+
+def test_one_file_with_a_rupee_and_a_foreign_donation_classes_each_by_its_own_rule(importer):  # noqa: F811
+    sid, did, usd, ref = _donation()
+    _, inr = _inr_donation(sid)
+    rows = [_row(ref, usd), _line(inr, inr, 10000, settlement=ref, when=WHEN)]
+    assert _preview(importer.uid, rows)["classes"] == importer(rows)[0]["classes"] == {"pending": 1, "exact": 1}
+    assert _final(did) == "awaiting_evidence"
+
+
+def test_the_creator_sees_the_same_original_amount_before_and_after_the_final_rate(api):  # noqa: F811
+    """The donation list, the totals and the CSV file through the real API: the same text, except the time the totals were
+    read (`as_of`)."""
+    sid, did, pid, ref = _donation()
+    b, _ = admin_browser(api, "fx-original-amount")
+    base, today = f"/api/v1/dashboard/streamers/{sid}/donations", datetime.now(IST).date()
+
+    def seen() -> list[str]:
+        out = [b.get(base), b.get(f"{base}/stats"),
+               b.get(f"{base}/export.csv", params={"from": today - timedelta(days=1), "to": today})]
+        assert [r.status_code for r in out] == [200] * 3, [r.text for r in out]
+        text = [r.text for r in out]
+        text[1], stamps = re.subn(r'"as_of":"[^"]+"', '"as_of":""', text[1])
+        assert stamps == 1
+        return text
+
+    before, shares = seen(), _net(did)
+    (item,) = json.loads(before[0])["donations"]
+    assert (item["amount"], item["currency"], item["amount_inr"]) == (100, "USD", 8907.4)
+    _synced([_row(ref, pid)])
+    assert _final(did) == "final" and _net(did) == _shares(INR) != shares  # the booked shares did move
+    assert seen() == before

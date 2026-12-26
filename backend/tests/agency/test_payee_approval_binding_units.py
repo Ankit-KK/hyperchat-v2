@@ -1,9 +1,13 @@
-"""SR-C1-1: what the passkey for a payee verification covers, as the route works it out (no database)."""
+"""What the passkey for a payee verification covers, as the route works it out (no database)."""
 
 import hashlib
+import importlib.util
+import pathlib
 
 import pytest
 
+from app.alerts import DB_ONLY_KINDS, KINDS, RECORDED_KINDS
+from app.routers import agency_portal
 from app.routers.agency_portal import PAYEE_FIELDS, VerificationIn, verification_params
 from app.stepup.canonical import CanonicalError, canonical_json
 
@@ -62,6 +66,46 @@ def test_a_revocation_covers_its_reason_and_evidence():
 def test_what_cannot_be_approved_is_refused_before_anybody_is_asked(bad):
     with pytest.raises(CanonicalError):
         params(**bad)
+
+
+LONG = ["123456789", "1234 5678 9012", "123-456-789", "acct123456789012x", "A/C 5010 0123 4567 89"]
+SHORT = ["12345678", "560001 2026", "2026-12-05 2026-12-06", "98765 43210", "BEN-1", "0" + "a1" * 31 + "9"]
+
+
+@pytest.mark.parametrize("long", LONG)
+def test_a_long_number_is_refused_before_anybody_is_asked_and_never_repeated(long):
+    changes = [dict(fields={**FULL, k: long}) for k in
+               ("legal_name", "organization_type", "registered_address", "beneficiary_ref")]
+    changes += [dict(reason=long), dict(evidence={"note": long}), dict(evidence={"a": [{"b": f"see {long}"}]})]
+    changes += [dict(fields={}, action="revoke", **c) for c in changes[4:]]
+    for change in changes:
+        with pytest.raises(CanonicalError) as refused:
+            params(**change)
+        assert long not in str(refused.value), change
+    with pytest.raises(CanonicalError):
+        params(evidence={"n": 2**53 - 1})  # a number, not only a text
+
+
+@pytest.mark.parametrize("short", SHORT)
+def test_dates_short_numbers_and_the_hash_of_a_document_pass(short):
+    assert params({**FULL, "registered_address": short}, evidence={"note": short}, reason=short)
+    assert params(evidence={"documents": ["123456789" + "0" * 55, "ab" * 32]})  # SHA-256
+
+
+def test_tax_and_registration_numbers_may_be_long():
+    out = params({**FULL, "tax_id": "123456789012", "registration_id": "1234 5678 9012"})
+    assert out["tax_id"] == "123456789012" and out["registration_id"] == "1234 5678 9012"
+
+
+def test_the_api_and_the_migration_have_the_same_rule_and_the_alert_is_the_databases():
+    path = next((pathlib.Path(__file__).parents[3] / "database/migrations/versions").glob(
+        "*_agency_verification_binding.py"))
+    spec = importlib.util.spec_from_file_location("_binding_rule", path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert (m.LONG_NUMBER, m.SHA256, m.FREE_TEXT) == (
+        agency_portal.LONG_NUMBER.pattern, agency_portal.SHA256.pattern, agency_portal._FREE_TEXT)
+    assert m.ALERT_KIND in KINDS and m.ALERT_KIND in DB_ONLY_KINDS and m.ALERT_KIND not in RECORDED_KINDS
 
 
 def test_the_signed_text_still_takes_no_string_over_512():
