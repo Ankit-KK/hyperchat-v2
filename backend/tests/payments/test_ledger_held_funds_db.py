@@ -337,7 +337,7 @@ def test_every_payout_stores_what_it_settled_and_only_that_record_makes_a_donati
     with fixture_db() as conn:
         assert conn.execute(
             "SELECT p.donations_recorded, ARRAY(SELECT i.donation_id::text FROM public.ledger_payout_instruction_donations i WHERE "
-            "i.instruction_id = p.id), (SELECT jsonb_object_agg(s.item_id, s.settled_inr_paise) FROM "
+            "i.instruction_id = p.id), (SELECT jsonb_object_agg(s.item_id, s.change_inr_paise) FROM "
             "public.ledger_payout_instruction_shares s WHERE s.instruction_id = p.id) FROM public.ledger_payout_instructions p "
             "WHERE p.id = %s", (iid,)).fetchone() == (True, [did], {did: 8900})
     with guards_off("ledger_payout_instruction_donations") as conn:

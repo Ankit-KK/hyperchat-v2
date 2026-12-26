@@ -230,7 +230,7 @@ TABLES_SQL = f"""
         item_kind text NOT NULL CHECK (item_kind IN ('donation', 'adjustment')),
         item_id text NOT NULL,
         counted_inr_paise bigint NOT NULL,
-        settled_inr_paise bigint NOT NULL,  -- the change this payout made
+        change_inr_paise bigint NOT NULL,  -- the change this payout made
         held_amount_inr_paise bigint NOT NULL CHECK (held_amount_inr_paise >= 0),
         held_creator_rate_inr_paise bigint NOT NULL CHECK (held_creator_rate_inr_paise >= 0),
         held_provider_rate_inr_paise bigint NOT NULL CHECK (held_provider_rate_inr_paise >= 0),
@@ -399,7 +399,7 @@ PAID_SQL = f"""
             WHERE x.id = p_donation AND {_EXPORTED.format("p")}
               AND (EXISTS (SELECT 1 FROM {_HELD.INCLUDED} i WHERE i.donation_id = x.id AND i.instruction_id = p.id)
                    OR EXISTS (SELECT 1 FROM {SHARES} s WHERE s.instruction_id = p.id AND s.item_kind = 'donation'
-                                                         AND s.item_id = x.id::text AND s.settled_inr_paise <> 0)))
+                                                         AND s.item_id = x.id::text AND s.change_inr_paise <> 0)))
     $$
 """
 
@@ -425,7 +425,7 @@ SHARES_SQL = f"""
             WHERE i.streamer_id = p_streamer AND i.outcome = 'instructed' AND i.as_of < p_as_of
               AND {_COUNTS.format("i")}),
         prev AS (SELECT p.* FROM p WHERE p.id IS DISTINCT FROM p_without ORDER BY p.id DESC LIMIT 1),
-        m AS (SELECT s.item_kind, s.item_id, s.settled_inr_paise AS settled, s.not_back_inr_paise AS not_back, p.id
+        m AS (SELECT s.item_kind, s.item_id, s.change_inr_paise AS settled, s.not_back_inr_paise AS not_back, p.id
               FROM {SHARES} s JOIN p ON p.id = s.instruction_id),
         s AS (SELECT m.item_kind, m.item_id, sum(m.settled) AS settled
               FROM m WHERE m.id IS DISTINCT FROM p_without GROUP BY m.item_kind, m.item_id),
@@ -614,7 +614,7 @@ DEBTS_SQL = f"""
         x AS (SELECT p.id, p.calculated_at FROM public.ledger_payout_instructions p
               WHERE p.streamer_id = p_streamer AND p.outcome = 'instructed' AND p.calculated_at <= p_at
                 AND {_EXPORTED.format("p")}),
-        s AS (SELECT h.item_kind AS kind, h.item_id AS id, sum(h.settled_inr_paise) AS settled
+        s AS (SELECT h.item_kind AS kind, h.item_id AS id, sum(h.change_inr_paise) AS settled
               FROM {SHARES} h JOIN x ON x.id = h.instruction_id GROUP BY h.item_kind, h.item_id),
         cut AS (SELECT k.resolves_id::text AS id, sum(-v.amount_inr_paise) AS amount
                 FROM {ADJUSTMENTS} k JOIN {ADJUSTMENTS} v ON v.id = k.id OR v.undoes_id = k.id
@@ -903,7 +903,7 @@ t.threshold_inr_paise, f.o_rules, true,
                                 clock_timestamp())  -- after everything it has read, whatever period it is for""")
 _INCLUDED_LINE = "                    IF v_outcome = 'instructed' THEN  -- what this one adds to the unvoided ones before it\n"
 BUILD_SQL = _once(BUILD_SQL, _INCLUDED_LINE, f"""{_INCLUDED_LINE}\
-                        INSERT INTO {SHARES} (instruction_id, item_kind, item_id, counted_inr_paise, settled_inr_paise,
+                        INSERT INTO {SHARES} (instruction_id, item_kind, item_id, counted_inr_paise, change_inr_paise,
                                               held_amount_inr_paise, held_creator_rate_inr_paise,
                                               held_provider_rate_inr_paise, not_back_inr_paise)
                             SELECT v_id, s.o_item_kind, s.o_item_id, s.o_counted, s.o_change, s.o_held, s.o_creator_rate,
@@ -911,7 +911,7 @@ BUILD_SQL = _once(BUILD_SQL, _INCLUDED_LINE, f"""{_INCLUDED_LINE}\
                             FROM jsonb_to_recordset(f.shares -> 'rows') AS s(o_item_kind text, o_item_id text,
                                 o_counted bigint, o_change bigint, o_held bigint, o_creator_rate bigint,
                                 o_provider_rate bigint, o_not_back bigint);
-                        IF (SELECT sum(s.settled_inr_paise) IS DISTINCT FROM f.o_balance
+                        IF (SELECT sum(s.change_inr_paise) IS DISTINCT FROM f.o_balance
                                    OR sum(s.held_amount_inr_paise + s.held_creator_rate_inr_paise
                                           + s.held_provider_rate_inr_paise) IS DISTINCT FROM f.o_reserved
                             FROM {SHARES} s WHERE s.instruction_id = v_id) THEN
@@ -968,7 +968,7 @@ CASE WHEN v_gone THEN 'balance_changed' END,
                               JOIN {SHARES} h ON h.instruction_id = l.instruction_id AND h.item_kind = 'donation'
                               JOIN public.donations x
                                   ON x.id = CASE WHEN h.item_kind = 'donation' THEN h.item_id::uuid END
-                              WHERE l.batch_id = p_batch AND l.excluded_reason IS NULL AND h.settled_inr_paise > 0
+                              WHERE l.batch_id = p_batch AND l.excluded_reason IS NULL AND h.change_inr_paise > 0
                                 AND x.moderation_status NOT IN {_HELD.APPROVED}) THEN 'balance_changed' END,
             CASE WHEN v_smaller THEN 'reserve_smaller' END,
             -- last, so every earlier answer stays what it was; the old value put back is another step too (Q-109)

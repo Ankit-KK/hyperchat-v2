@@ -67,6 +67,16 @@ def _rows(c) -> list:
                                          (c.sid,))]
 
 
+def _used(uid: str) -> tuple:
+    """(approvals used, their further effects, their audit rows) of this account."""
+    with fixture_db() as conn:
+        return conn.execute(
+            "SELECT (SELECT count(*) FROM public.stepup_grants WHERE user_id = %(u)s AND consumed_at IS NOT NULL), "
+            "(SELECT count(*) FROM public.stepup_grant_effects e JOIN public.stepup_grants g ON g.id = e.grant_id "
+            "WHERE g.user_id = %(u)s), "
+            "(SELECT count(*) FROM public.stepup_events WHERE user_id = %(u)s AND event = 'grant_consumed')", {"u": uid}).fetchone()
+
+
 # ── the worked examples ──
 
 @WAYS
@@ -356,9 +366,18 @@ def test_a_decision_has_one_of_two_forms(new, owner, kind, amount, more):
 @pytest.mark.parametrize("signed", [{"resolves": None}, {"kind": "adjustment"}, {"amount_inr_paise": 4000},
                                     {"reason": "test: another reason"}])
 def test_the_passkey_names_every_value(new, owner, signed):
+    """The database refuses it as an error of the approval, not as an answer, and everything is undone."""
     c = _late(new)
-    assert adjust(owner, c.sid, "write_off_left", 5000, resolves=c.adjustment["w"], signed=signed)["result"] != "recorded"
-    assert c.too_much()["w"][3] == 50
+    before = _rows(c), _used(owner)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege,
+                       match=f"presented a step-up grant: ledger.creator.adjustment on creator-adjustment:{c.sid} needs its own"):
+        adjust(owner, c.sid, "write_off_left", 5000, resolves=c.adjustment["w"], signed=signed)
+    assert (_rows(c), _used(owner)) == before and c.too_much()["w"] == (50, 0, 0, 50)
+    # the same request with an approval of exactly its values
+    assert adjust(owner, c.sid, "write_off_left", 5000, resolves=c.adjustment["w"])["result"] == "recorded"
+    assert len(_rows(c)) == len(before[0]) + 1 and c.too_much()["w"] == (50, 0, 50, 0)
+    used, effects, audited = before[1]
+    assert _used(owner) == (used + 1, effects, audited + 1)
 
 
 # ── again, and two at once ──
@@ -382,7 +401,7 @@ def test_two_decisions_at_once_are_together_never_above_the_open_amount(new, own
     def decide(left, **kw):
         return adjust(owner, c.sid, "write_off_left" if left else "adjustment", 3000 if left else -3000,
                       resolves=c.adjustment["w"], **kw)
-    one, two = _together(lambda after: decide(ways[0], after=after), lambda: decide(ways[1]))
+    one, two = _together(lambda after: decide(ways[0], after=after), lambda ok: decide(ways[1], approved=ok))
     assert one["result"] == "recorded" and two == {"result": "above_unresolved", "unresolved_inr_paise": 2000}
     with fixture_db() as conn:
         assert conn.execute("SELECT o_open FROM public.ledger_write_offs_open(%s)", (c.sid,)).fetchone()[0] == 2000
@@ -392,7 +411,7 @@ def test_the_same_request_twice_at_once_is_one_decision(new, owner):
     c = _late(new)
     same = {"resolves": c.adjustment["w"], "evidence_ref": "Letter 9", "evidence_sha256": "9" * 64}
     one, two = _together(lambda after: adjust(owner, c.sid, "write_off_left", 2000, after=after, **same),
-                         lambda: adjust(owner, c.sid, "write_off_left", 2000, **same))
+                         lambda ok: adjust(owner, c.sid, "write_off_left", 2000, approved=ok, **same))
     assert (one["result"], two) == ("recorded", {"result": "already_recorded", "id": one["id"]})
 
 

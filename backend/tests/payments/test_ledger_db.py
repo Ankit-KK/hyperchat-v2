@@ -105,9 +105,10 @@ def _sums(did: str) -> dict:
     return out
 
 
-def _paid_in(sid: str, amount: str, amount_inr: str, currency: str, at=None) -> tuple[str, str]:
+def _paid_in(sid: str, amount: str, amount_inr: str, currency: str, at=None, name: str = "Donor") -> tuple[str, str]:
     """A paid V2 Razorpay donation in any supported currency (as _paid, which is INR only), checkout time `at`."""
-    did = make_donation(sid, Decimal(amount_inr), payment="pending", currency=currency, amount=Decimal(amount), at=at)
+    did = make_donation(sid, Decimal(amount_inr), payment="pending", currency=currency, amount=Decimal(amount), at=at,
+                        name=name)
     pid = "pay_TESTledg" + secrets.token_hex(5)
     with fixture_db() as conn:
         conn.execute("UPDATE public.donations SET payment_account = 'primary', provider_order_id = %s WHERE id = %s",

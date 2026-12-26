@@ -2455,8 +2455,12 @@ def test_a_role_may_hold_create_on_the_schema_only_between_its_own_grant_and_rev
     for _, both in _both_directions(RESERVES_HEAD):  # between the two: that one function, as that role
         assert [s for s in both if "CREATE ON SCHEMA" in s] == [give, take]
         inside = both[both.index(give) + 1:both.index(take)]
-        assert (inside[0], inside[2:]) == (f"SET LOCAL ROLE {HISTORY}", ["SET LOCAL ROLE hyperchat_owner"])
-        assert re.findall(r"CREATE (?:OR REPLACE )?\w+ (\S+?)\(", inside[1]) == [f"public.{HISTORY_FN}"]
+        rights = [s for s in statements if s.startswith(("REVOKE ALL ON FUNCTION", "GRANT EXECUTE ON FUNCTION")) and HISTORY_FN in s]
+        assert len(rights) == 2  # 0114's own two
+        assert [*inside[:2], *inside[3:]] == [
+            f"SET LOCAL ROLE {HISTORY}", f"DROP FUNCTION public.{HISTORY_FN}(timestamptz, timestamptz)", *rights,
+            "SET LOCAL ROLE hyperchat_owner"]
+        assert re.findall(r"CREATE (?:OR REPLACE )?\w+ (\S+?)\(", inside[2]) == [f"public.{HISTORY_FN}"]
 
 
 AGENCY_SESSION_HEAD = "0115"  # a revoked agency session is final

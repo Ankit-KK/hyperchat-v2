@@ -16,12 +16,13 @@ from tests.payments.owner_records import NOTES, adjust, confirm, forget_records,
 from tests.payments.safeguard_standin import restore_confirmed
 from tests.payments.test_accounting_db import _apply, _evidence, _ref
 from tests.payments.test_creator_reserves_db import (
-    RECORD as ADJUST, _blocked, _count, _identity, _instead, _listed, _old_batch, _stages, _together, _without)
+    RECORD as ADJUST, _blocked, _count, _identity, _instead, _listed, _old_batch, _stages, _steps, _together,
+    _without)
 from tests.payments.test_ledger_db import LEDGER, _paid_in, _post, _set_rate, as_role
 from tests.payments.test_ledger_held_funds_db import _export_event, _problem
 from tests.payments.test_ledger_payout_db import BUILD, _admin, _build, drop_alerts, rule  # noqa: F401 (the fixtures)
 from tests.payments.test_payout_batches_db import (  # noqa: F401 (api, policy: the fixtures)
-    PREPARE, _close, _creator, _lines, _monitor_ran, _resolve_mismatches, _voided, api, policy)
+    PREPARE, _admin_session, _close, _creator, _lines, _monitor_ran, _resolve_mismatches, _voided, _written, api, policy)
 from tests.payments.test_payout_fence_db import _Run
 from tests.stepup.test_stepup_db import approver, guards_off
 
@@ -72,10 +73,11 @@ class Creator:
     now = staticmethod(_clock)
     early = staticmethod(_Early)
 
-    def don(self, k, v, *, status="approved", due=True, old=False, late=None) -> None:
-        """`old`: it arrived first of all and is booked only now. `late`: its booking had started earlier."""
+    def don(self, k, v, *, status="approved", due=True, old=False, late=None, donor="Donor") -> None:
+        """`old`: it arrived first of all and is booked only now. `late`: its booking had started earlier. Two decisions at
+        the same time need two donors: each one writes its donor's total."""
         at = late.at if late else self.start if old else _clock()
-        self.did[k], self.pid[k] = _paid_in(self.sid, f"{v}.00", f"{v}.00", "INR", at=at)
+        self.did[k], self.pid[k] = _paid_in(self.sid, f"{v}.00", f"{v}.00", "INR", at=at, name=donor)
         self.first[k], self.status[k], self.lost[k] = v, status, []
         if status != "approved":
             self.silent(k, status)
@@ -120,6 +122,7 @@ class Creator:
             assert conn.execute(sql, args).rowcount == 1
             return
         with fixture_db() as own:
+            own.execute("SET lock_timeout = '10s'")  # a wait for the test's own open transaction would never end
             assert own.execute(sql, args).rowcount == 1
 
     def silent(self, k, status) -> None:
@@ -217,7 +220,7 @@ class Creator:
     def parts(self) -> tuple[dict, dict]:
         """({item: settled}, {item: held by the fixed amount}) of the newest payout."""
         with fixture_db() as conn:
-            rows = conn.execute("SELECT item_kind, item_id, settled_inr_paise, held_amount_inr_paise FROM "
+            rows = conn.execute("SELECT item_kind, item_id, change_inr_paise, held_amount_inr_paise FROM "
                                 "public.ledger_payout_instruction_shares WHERE instruction_id = %s", (self.paid[-1],)).fetchall()
         return ({self._name(k, i): _rupees(x) for k, i, x, _ in rows if x},
                 {self._name(k, i): _rupees(x) for k, i, _, x in rows if x})
@@ -588,7 +591,7 @@ def _two(new) -> Creator:
     c.don("F", 100)
     assert c.pay() == 100
     c.don("D1", 40)
-    c.don("D2", 40)
+    c.don("D2", 40, donor="Another donor")
     c.adj("X", -50)
     return c
 
@@ -825,19 +828,103 @@ def test_a_disputed_amount_cannot_be_written_off(new):
     c.write_off("w", 40, want="above_outstanding")
 
 
-def test_a_payout_for_a_past_period_uses_everything_known_now(new):
-    """Calculated on Tuesday for Sunday: Monday's refund and rejection are in the notes and in the checks."""
+def _forty(new) -> Creator:
+    """F 100 is paid out, then D 40 comes in: 40 are payable."""
     c = new()
     c.don("F", 100)
     assert c.pay() == 100
     c.don("D", 40)
+    return c
+
+
+def test_a_payout_for_a_past_period_uses_everything_known_now(new):
+    """Calculated on Tuesday for Sunday: Monday's refund and rejection are in the notes and in the checks."""
+    c = _forty(new)
     sunday = c.now()
     c.share("F", 60)
     c.mod("D", False)
-    assert c.build(sunday) == "carried_forward"
+    # The rule: only the amount of the payout uses the chosen time, the notes and the checks use everything known now. On
+    # Sunday F was still worth its 100, all of them paid, and D counts for nothing because it is rejected: nothing is owed
+    # for Sunday in either direction. The 40 that F lost on Monday are owed today, and today's payout carries them forward.
+    assert c.build(sunday) == "nothing_payable"
+    with fixture_db() as conn:
+        assert conn.execute(
+            "SELECT eligible_net_inr_paise, adjustments_inr_paise, instructed_before_inr_paise, balance_inr_paise, "
+            "amount_inr_paise, carried_forward_inr_paise FROM public.ledger_payout_instructions WHERE id = %s",
+            (c.iid,)).fetchone() == (10000, 0, 10000, 0, 0, 0)
     lines = c.lines()
     assert lines == 1 and c.stands() == (-40, {("D", "F"): 40}, None) and c.lines() == lines
     assert c.build() == "carried_forward" and c.lines() == lines
+    c.don("N", 100)
+    assert c.pay() == 60 and c.money() == (0, 0, 0) and c.lines() == lines  # the debt is taken off once
+    c.don("O", 10)
+    assert c.pay() == 10
+    c.mod("D", True)
+    assert c.stands()[0] == 40 and c.pay() == 40 and c.money() == (0, 0, 0)
+
+
+def test_a_refund_before_the_past_period_is_owed_in_it(new):
+    """The same facts, but only the rejection came after Sunday."""
+    c = _forty(new)
+    c.share("F", 60)
+    sunday = c.now()
+    c.mod("D", False)
+    assert c.build(sunday) == "carried_forward" and c.stands() == (-40, {("D", "F"): 40}, None)
+
+
+# what happens, and what is payable afterwards (below 0: owed)
+LOSSES = {"nothing": (lambda c: None, 40), "refund of all 40": (lambda c: c.share("F", 60), 0),
+          "refund of a part": (lambda c: c.share("F", 80), 20), "refund of more": (lambda c: c.share("F", 10), -50),
+          "refund of the new one": (lambda c: c.share("D", 10), 10), "deduction": (lambda c: c.adj("X", -30), 10),
+          "refund and deduction": (lambda c: (c.share("F", 80), c.adj("X", -10)), 10)}
+
+
+@pytest.mark.parametrize("closed_first", [True, False], ids=["after the batch", "before the calculation"])
+@pytest.mark.parametrize("loss", LOSSES)
+def test_a_payout_for_a_past_period_is_not_approved_for_more_than_is_payable_today(new, loss, closed_first):
+    happens, today = LOSSES[loss]
+    c = _forty(new)
+    sunday = c.now()
+    if not closed_first:
+        happens(c)
+        assert c.money()[2] == today
+    assert c.build(sunday) == "instructed"
+    result, batch = _close(sunday)
+    assert result == "closed" and _lines(batch)[c.sid][0] == 4000
+    if closed_first:
+        happens(c)
+    assert c.money()[2] == today - 40  # the 40 in the batch count as paid until it is rejected
+    with fixture_db() as conn:
+        answers = [conn.execute("SELECT public.ledger_payout_batch_problem(%s, %s)", (batch, step)).fetchone()[0]
+                   for step in ("approve", "manifest")]
+    assert answers == [None if today >= 40 else "balance_changed"] * 2
+
+
+@pytest.mark.parametrize("change,more", [
+    (lambda c: c.adj("Y", 5), 5), (lambda c: c.share("D", 10), None), (lambda c: c.share("F", 80), None),
+    (lambda c: c.adj("X", -30), None), (lambda c: c.mod("D", False), None)],
+    ids=["a credit", "refund of the new one", "refund of a paid one", "deduction", "rejection"])
+@pytest.mark.parametrize("stage", ["approve", "manifest", "export"])
+def test_a_loss_after_a_step_refuses_the_next_one(api, policy, rule, stage, change, more):  # noqa: F811
+    """Each step looks again by itself, the export also at what happened after the payment list was made."""
+    *session, uid = _admin_session(api, "loss")
+    policy(uid)
+    c = _forty(lambda: Creator(uid, rule))
+    batch = c.batch()
+    steps = _steps(session, batch)
+    for name, act in steps.items():
+        if name == stage:
+            break
+        assert act().status_code == 200, name
+    written = _written(batch)
+    change(c)
+    r = steps[stage]()
+    if more:  # more is payable now: the batch still pays its 40, and the rest comes next
+        assert r.status_code == 200, r.text
+        assert _lines(batch)[c.sid][0] == 4000 and c.money()[2] == more
+        return
+    assert (r.status_code, r.json()["code"]) == (409, "balance_changed") and "NOT EXECUTED" not in r.text, r.text
+    assert _written(batch) == written
 
 
 def test_a_payout_is_dated_after_everything_it_has_read(new):
@@ -1384,7 +1471,7 @@ def test_two_credits_at_once_never_undo_more_than_the_deduction(new, owner):
     c.adj("x", -80)
     credit = {"undoes": c.adjustment["x"]}
     one, two = _together(lambda after: adjust(owner, c.sid, "adjustment", 6000, after=after, **credit),
-                         lambda: adjust(owner, c.sid, "adjustment", 6000, **credit))
+                         lambda ok: adjust(owner, c.sid, "adjustment", 6000, approved=ok, **credit))
     assert one["result"] == "recorded" and two == {"result": "above_deduction", "left_inr_paise": 2000}
     assert c.money() == (0, 0, 80)
 

@@ -39,7 +39,9 @@ COMPARED = {
     "test_creator_debt_courses_db": ("test_a_payout_has_the_time_after_everything_it_has_read",),
     "test_creator_debt_records_db": (
         "test_a_batch_whose_payment_would_shrink_the_fixed_amount_is_refused",
-        "test_a_batch_with_a_voided_line_is_not_handed_out_again_and_says_that_it_is_stopped"),
+        "test_a_batch_with_a_voided_line_is_not_handed_out_again_and_says_that_it_is_stopped",
+        "test_a_loss_after_a_step_refuses_the_next_one",
+        "test_a_payout_for_a_past_period_is_not_approved_for_more_than_is_payable_today"),
     "test_creator_reserves_db": (
         "test_a_payout_action_waits_for_a_step_and_then_refuses",
         "test_a_step_after_the_batch_refuses_every_later_action_even_with_the_old_value_back",

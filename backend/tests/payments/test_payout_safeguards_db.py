@@ -221,6 +221,8 @@ READERS = {"ledger_payout_approval_policy": {
                # 0124: the recorded approver is also the account that records settlement evidence
                "ledger_settlement_owner_grant", "ledger_settlement_owner_guard", "ledger_settlement_transfer_check",
                "ledger_adjustments_guard"},  # 0125: and a creator's reserves and adjustments
+           # 0125: counts the exports and takes their checksums for the comparison after a restore; only the owner may run it
+           "ledger_payout_exports": {"ledger_owner_records_state"},
            "ledger_payout_manifests": {"ledger_payout_export_batch"},
            "payment_payout_clearances": {"payment_payout_clearance_check"},
            "agency_finance_switches": {"agency_finance_switch_on", "agency_payment_safeguard_guard"},

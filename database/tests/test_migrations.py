@@ -9476,11 +9476,13 @@ def _reserves_0125() -> tuple:
             "'ledger_payout_batch_payment_block', 'ledger_payout_batch_reject', "
             "'ledger_shadow_adjustment_record', 'admin_closed_history')")}
         both = "IN ('public.ledger_adjustments'::regclass, 'public.ledger_payout_instructions'::regclass)"
-        columns = [r[0] for r in conn.execute("SELECT attname FROM pg_attribute WHERE attrelid " + both + " AND attnum > 0 "
+        columns = [r[0] for r in conn.execute("SELECT attrelid::regclass || '.' || attname FROM pg_attribute WHERE attrelid " +
+                                              both + " AND attnum > 0 "
                                               "AND NOT attisdropped ORDER BY attrelid::regclass::text, attnum")]
         checks = dict(conn.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid " + both +
                                    " AND contype <> 'n'").fetchall())
-        triggers = conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%\\_unconfirmed' OR tgname IN "
+        triggers = conn.execute("SELECT count(*) FROM pg_trigger WHERE (tgname LIKE '%\\_unconfirmed' AND "
+                                "tgrelid <> 'public.user_signups'::regclass) OR tgname IN "  # that one is 0051's
                                 "('payment_recovery_events_payout_fence', 'ledger_creator_reserve_events_payout_fence', "
                                 "'ledger_payout_instruction_shares_payout_fence')"
                                 ).fetchone()[0]
@@ -9787,9 +9789,10 @@ def test_0125_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its
         _raw_0125(*FORGET_0125)
         after = _reserves_0125()
         assert after[3] == 13 and after[5] > 0 and after[6:] == (False, (5, 29, 5, True))
-        assert set(after[1]) - set(before[1]) == {
+        assert set(after[1]) - set(before[1]) == {*(f"ledger_adjustments.{c}" for c in (
             "currency", "follows_id", "grant_id", "entry_no", "previous_sha256", "undoes_id", "covers", "held_back", "seen_mark",
-            "entered_at", "resolves_id", "left_inr_paise", "reserve_left_inr_paise", "calculated_at"}
+            "entered_at", "resolves_id", "left_inr_paise")),
+            *(f"ledger_payout_instructions.{c}" for c in ("reserve_left_inr_paise", "calculated_at"))}
         stops = "ledger_payout_instructions_block_reason_check"  # longer by the new reasons
         kinds = {"ledger_adjustments_kind_check", "ledger_adjustments_sign"}  # and by the kind that moves no money
         assert {k: v for k, v in before[2].items() if k not in {stops, *kinds}}.items() <= after[2].items()

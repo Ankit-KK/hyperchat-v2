@@ -2,10 +2,10 @@
 amount is a fixed number worked out by hand; the last part takes single rules out and shows that the answer changes."""
 
 import secrets
+import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from functools import partial
 from io import StringIO
 
 import psycopg
@@ -84,7 +84,7 @@ RESERVE_CHANGES = {"kind": "amount", "step": "changed", "previous": 1, "amount_i
                    "evidence_sha256": SHA_A, "recorded_at": "2026-01-01T00:00:00.000000Z"}
 ADJUST_CHANGES = {"kind": "fee_waiver", "amount_inr_paise": 501, "currency": "USD", "reason": "test: another reason",
                   "evidence_ref": "another", "evidence_sha256": SHA_A, "follows": 1, "undoes": 1,
-                  "recorded_at": "2026-01-01T00:00:00.000000Z", "covers_sha256": SHA_A}
+                  "recorded_at": "2026-01-01T00:00:00.000000Z", "covers_sha256": SHA_A, "resolves": 1}
 CONFIRM_CHANGES = {"fingerprint_sha256": SHA_A, "reserve_steps": 1, "adjustments": 1, "exports": 10**6, "exported_voids": 10**6,
                    "reason": "test: another reason", "evidence_ref": "another", "evidence_sha256": SHA_A}
 
@@ -335,7 +335,12 @@ def _stages(api, policy, tag: str) -> tuple:  # noqa: F811
     batch = _batch(sid)
     a, ha, auth, uid = _admin_session(api, tag)
     policy(uid)
-    return sid, batch, uid, {
+    return sid, batch, uid, _steps((a, ha, auth), batch)
+
+
+def _steps(session, batch: int) -> dict:
+    a, ha, auth = session
+    return {
         "approve": lambda: _approve(a, ha, auth, batch, _digest(batch)),
         "manifest": lambda: _post_with(a, ha, auth, "payout.manifest.export", batch, {}, "manifest", None),
         "export": lambda: _export(a, ha, auth, batch), "redeliver": lambda: _export(a, ha, auth, batch)}
@@ -670,19 +675,26 @@ def _blocked(kind: str = "advisory", timeout: float = 10.0) -> bool:
     return False
 
 
-def _together(first, second) -> tuple:
-    """`second` starts while `first` has done its work and has not committed yet."""
-    waiting = []
+def _together(first, second, kind: str = "advisory") -> tuple:
+    """`second` has its approval before `first` begins (asking for one takes the same passkey's row), and then starts while
+    `first` has done its work and has not committed yet."""
+    approved, go = threading.Event(), threading.Event()
+
+    def wait() -> None:
+        approved.set()
+        assert go.wait(30)
+    run = _Run(lambda: second(wait))
+    assert approved.wait(30) or run.value()
 
     def meanwhile(_) -> None:
-        waiting.append(_Run(second))
-        assert _blocked(), "the second one did not wait"
-    return first(meanwhile), waiting[0].value()
+        go.set()
+        assert _blocked(kind), "the second one did not wait"
+    return first(meanwhile), run.value()
 
 
 def test_two_steps_at_once_leave_one(owner):
     sid, _ = _creator()
-    one, two = _together(lambda after: reserve(owner, sid, after=after), lambda: reserve(owner, sid))
+    one, two = _together(lambda after: reserve(owner, sid, after=after), lambda ok: reserve(owner, sid, approved=ok))
     assert (one["result"], two) == ("recorded", {"result": "previous_mismatch", "newest_id": one["id"]})
     assert _count("ledger_creator_reserve_events") == 1
 
@@ -692,7 +704,7 @@ def test_two_steps_at_once_leave_one(owner):
 def test_two_adjustments_with_one_evidence_at_once_leave_one(owner, another, answer):
     (sid, _), v = _creator(), {"evidence_ref": "Bank letter 7", "evidence_sha256": SHA_A}
     one, two = _together(lambda after: adjust(owner, sid, "adjustment", -1000, after=after, **v),
-                         lambda: adjust(owner, sid, "adjustment", -1000, **v, **another))
+                         lambda ok: adjust(owner, sid, "adjustment", -1000, approved=ok, **v, **another))
     assert (one["result"], two["result"]) == ("recorded", answer) and _count("ledger_adjustments") == 1
 
 
@@ -700,7 +712,7 @@ def test_two_further_adjustments_at_once_cannot_both_follow_the_same_one(owner):
     (sid, _), v = _creator(), {"evidence_ref": "Bank letter 7", "evidence_sha256": SHA_A}
     first = adjust(owner, sid, "adjustment", -1000, **v)["id"]
     one, two = _together(lambda after: adjust(owner, sid, "adjustment", -1, after=after, follows=first, **v),
-                         lambda: adjust(owner, sid, "adjustment", -2, follows=first, **v))
+                         lambda ok: adjust(owner, sid, "adjustment", -2, approved=ok, follows=first, **v))
     assert (one["result"], two["result"]) == ("recorded", "earlier_mismatch") and _count("ledger_adjustments") == 2
 
 
@@ -709,7 +721,7 @@ def test_two_write_offs_at_once_never_exceed_the_debt(owner):
     adjust(owner, sid, "adjustment", -1000)
     with restore_confirmed():
         one, two = _together(lambda after: adjust(owner, sid, "write_off", 600, after=after),
-                             lambda: adjust(owner, sid, "write_off", 600))
+                             lambda ok: adjust(owner, sid, "write_off", 600, approved=ok))
     assert (one["result"], two["result"]) == ("recorded", "above_outstanding") and _money(sid)[2] == -400
 
 
@@ -719,7 +731,7 @@ def test_two_write_offs_at_once_never_exceed_the_debt(owner):
 def test_a_confirmation_waits_for_a_record_and_then_refuses_what_the_owner_saw_before(owner, record):
     sid, _ = _creator()
     seen = shown()
-    one, two = _together(lambda after: record(owner, sid, after=after), lambda: confirm(owner, **seen))
+    one, two = _together(lambda after: record(owner, sid, after=after), lambda ok: confirm(owner, approved=ok, **seen))
     assert (one["result"], two["result"]) == ("recorded", "records_changed") and _count(TABLES[2]) == 0
 
 
@@ -731,7 +743,7 @@ def test_a_payout_action_waits_for_a_step_and_then_refuses(api, policy, stage): 
             break
         assert act().status_code == 200, name
     written = _written(batch)
-    one, r = _together(lambda after: reserve(uid, sid, after=after), steps[stage])
+    one, r = _together(lambda after: reserve(uid, sid, after=after), lambda ok: (ok(), steps[stage]())[1])
     assert one["result"] == "recorded" and (r.status_code, r.json()["code"]) == (409, "reserve_changed"), r.text
     assert _written(batch) == written
 
@@ -775,6 +787,7 @@ READS = {"reserves": "ledger_creator_reserves_list(%s, NULL, 50, 0)",
 @pytest.mark.parametrize("case", CASES.values(), ids=CASES)
 @pytest.mark.parametrize("sql", READS.values(), ids=READS)
 def test_each_read_needs_a_live_administrator_session(sql, case):
+    _creator()  # the preview is about one
     case(lambda conn, administrator: conn.execute(f"SELECT o_result FROM public.{sql}", (administrator,)).fetchone()[0])
 
 
@@ -890,11 +903,6 @@ def test_without_the_shared_lock_two_adjustments_use_one_evidence(owner):
     with fixture_db() as conn:
         lock, = conn.execute("SELECT substring(prosrc FROM 'PERFORM (pg_advisory_xact_lock\\(\\d+, 0\\))') FROM pg_proc "
                              "WHERE oid = %s::regprocedure", (RECORD,)).fetchone()
-    runs = []
-    with _instead(RECORD, _without(f"PERFORM {lock};", "")):
-        def meanwhile(_) -> None:
-            runs.append(_Run(partial(adjust, owner, other, "adjustment", -1, **v)))
-            assert _blocked("transactionid")  # on the other one's number
-        assert adjust(owner, sid, "adjustment", -1, after=meanwhile, **v)["result"] == "recorded"
-        with pytest.raises(psycopg.errors.UniqueViolation):
-            runs[0].value()
+    with _instead(RECORD, _without(f"PERFORM {lock};", "")), pytest.raises(psycopg.errors.UniqueViolation):
+        _together(lambda after: adjust(owner, sid, "adjustment", -1, after=after, **v),
+                  lambda ok: adjust(owner, other, "adjustment", -1, approved=ok, **v), "transactionid")  # the other's number

@@ -34,7 +34,7 @@ def test_a_batch_that_pays_the_rest_of_a_donation_is_refused_once_the_donation_i
     assert _problem(batch) is None
     c.mod("a", False)
     assert _problem(batch) == "balance_changed"
-    with _instead(BATCH_PROBLEM, _without("AND h.settled_inr_paise > 0", "AND false")):
+    with _instead(BATCH_PROBLEM, _without("AND h.change_inr_paise > 0", "AND false")):
         assert _problem(batch) is None
 
 
@@ -197,7 +197,7 @@ def test_what_the_calculation_stores_is_never_changed_or_removed(new):
     c.don("D", 40)
     c.mod("D", False)
     assert c.notes() == {("D", "X"): 40}
-    for table, column in (("ledger_payout_instruction_shares", "settled_inr_paise"), (NOTES[0], "mark_no"),
+    for table, column in (("ledger_payout_instruction_shares", "change_inr_paise"), (NOTES[0], "mark_no"),
                           (NOTES[1], "amount_inr_paise")):
         rows, update = _count(table), f"UPDATE public.{table} SET {column} = {column}"
         assert rows > 0

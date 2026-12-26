@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import psycopg
 
 from tests.integration import db, fixture_db
-from tests.stepup.test_stepup_db import guards_off, present
+from tests.stepup.test_stepup_db import approver, grant, guards_off, spend
 
 RESERVE_ACTION, ADJUST_ACTION, CONFIRM_ACTION = ("ledger.creator.reserve", "ledger.creator.adjustment",
                                                  "ledger.payout.restore_confirm")
@@ -54,15 +54,23 @@ def call(function: str, args: tuple, conn=None) -> dict:
         return own.execute(sql, args).fetchone()[0]
 
 
+def _approver(uid: str) -> tuple:
+    verifier, session, authenticator = approver(uid)
+    return verifier, uid, session, authenticator
+
+
 def _record(uid: str, action: str, target: str, params: dict, function: str, args: tuple, *, signed=None,
-            before=None, after=None) -> dict:
-    """`signed`: values the passkey approved instead of the ones sent. `before` / `after`: called with the open transaction,
-    ahead of the definer and ahead of the commit."""
+            approved=None, before=None, after=None) -> dict:
+    """`signed`: values the passkey approved instead of the ones sent. `approved`: called when the approval exists and nothing
+    is open yet. `before` / `after`: called with the open transaction, ahead of the definer and ahead of the commit."""
     with fixture_db() as conn:  # one test records more than the ten approvals an administrator has in ten minutes
         conn.execute("DELETE FROM public.stepup_rate_limits WHERE key = 'user:' || %s", (uid,))
+    given = grant(*_approver(uid), {"action": action, "target": target, "params": {**params, **(signed or {})}})
+    if approved:
+        approved()
     with db() as conn:
         with conn.transaction() as tx:
-            present(conn, uid, action, target, {**params, **(signed or {})})
+            assert spend(conn, uid, given) == "ok"
             if before:
                 before(conn)
             result = call(function, args, conn)
@@ -87,10 +95,10 @@ def reserve_args(sid: str, v: dict) -> tuple:
                                   "release_condition", "review_on", "evidence_ref", "evidence_sha256", "recorded_at")))
 
 
-def reserve(uid: str, sid: str, *, target=None, signed=None, before=None, after=None, **kw) -> dict:
+def reserve(uid: str, sid: str, *, target=None, signed=None, approved=None, before=None, after=None, **kw) -> dict:
     v = reserve_values(**kw)
     return _record(uid, RESERVE_ACTION, target or f"creator-reserve:{sid}", v, "ledger_creator_reserve_record",
-                   reserve_args(sid, v), signed=signed, before=before, after=after)
+                   reserve_args(sid, v), signed=signed, approved=approved, before=before, after=after)
 
 
 def adjust_values(kind: str, amount: int, **kw) -> dict:
@@ -103,12 +111,12 @@ def adjust_args(sid: str, v: dict) -> tuple:
                                   "recorded_at", "covers", "resolves")))
 
 
-def adjust(uid: str, sid: str, kind: str, amount: int, *, target=None, signed=None, before=None, after=None, **kw) -> dict:
+def adjust(uid: str, sid: str, kind: str, amount: int, *, target=None, signed=None, approved=None, before=None, after=None, **kw) -> dict:
     v = adjust_values(kind, amount, **kw)
     params = {k: x for k, x in v.items() if k != "covers"} | {
         "currency": "INR", "covers_sha256": v["covers"] and hashlib.sha256(v["covers"].encode()).hexdigest()}
     return _record(uid, ADJUST_ACTION, target or f"creator-adjustment:{sid}", params,
-                   "ledger_shadow_adjustment_record", adjust_args(sid, v), signed=signed, before=before, after=after)
+                   "ledger_shadow_adjustment_record", adjust_args(sid, v), signed=signed, approved=approved, before=before, after=after)
 
 
 def shown() -> dict:
@@ -120,10 +128,10 @@ def shown() -> dict:
     return dict(zip(("database", "fingerprint_sha256", "reserve_steps", "adjustments", "exports", "exported_voids"), row))
 
 
-def confirm(uid: str, *, signed=None, before=None, after=None, **kw) -> dict:
+def confirm(uid: str, *, signed=None, approved=None, before=None, after=None, **kw) -> dict:
     v = {**shown(), "reason": "test: compared with the register", **evidence(), **kw}
     params = {k: x for k, x in v.items() if k != "database"}
     return _record(uid, CONFIRM_ACTION, f"payout-restore:{v['database']}", params, "ledger_payout_restore_confirm",
                    (v["database"], *(params[k] for k in ("fingerprint_sha256", "reserve_steps", "adjustments", "exports",
                                                          "exported_voids", "reason", "evidence_ref", "evidence_sha256"))),
-                   signed=signed, before=before, after=after)
+                   signed=signed, approved=approved, before=before, after=after)
