@@ -1,39 +1,57 @@
-"""Ledger item 5 (migration 0094) on PostgreSQL: settlement records as SHADOW EVIDENCE. A file is accepted whole or not at
+"""Ledger item 5 (migrations 0094 and 0124) on PostgreSQL: settlement records as SHADOW EVIDENCE. A file is accepted whole or not at
 all, with a step-up grant even in draft; lines are matched to the ledger and to 0083's FX rows only once the provider says
 they are settled; matches are append-only and the newest governs; the BANK RECEIPT is a separate record reconciled against
 the provider's net; a dry run writes nothing; nothing in the ledger, the payout rules or the figures changes, and no payout
-function reads these tables.
+function reads these tables. Since 0124 (Q-11) only the recorded owner account, with its own passkey, records any of it.
 
 Every batch, line, receipt and match here is a TEST-ONLY fixture (provider ids pay_TESTledg... / pi_TEST...), removed after
 each test; the donations are owner fixtures posted by the real ledger posters."""
 
+import hashlib
 import secrets
+import threading
+import time
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from tests.integration import db, fixture_db, requires_db
+from app.routers.ledger_settlements import ReceiptDocument, documents_sha256
+from tests.integration import acting_admin, db, fixture_db, requires_db
+from tests.payments.safeguard_standin import PAYOUT, safeguards_present
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import LEDGER, ROLES, _check, _paid_in, _post, as_role
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
+from tests.payments.test_payout_batches_db import forget_approvers, record_approver
 from tests.stepup.test_stepup_db import enrolled, grant, verifier  # noqa: F401 (verifier: the fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 ACTION = "ledger.settlement.import"
+RECEIPT_ACTION = "ledger.settlement.receipt"
+RECORD = "SELECT public.ledger_settlement_receipt_record(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 CORE = ("ledger_settlement_matches", "ledger_settlement_lines", "ledger_settlements", "ledger_settlement_batches")
-DELETE_ORDER = ("ledger_settlement_reconciliations", "ledger_settlement_receipts", "ledger_settlement_matches",
+DELETE_ORDER = ("ledger_settlement_reconciliations", "ledger_settlement_documents", "ledger_settlement_receipts",
+                "ledger_settlement_matches",
                 "ledger_settlement_line_states", "ledger_settlement_lines", "ledger_settlement_states",
                 "ledger_settlements", "ledger_settlement_batches")
+TRANSFER_TABLES = ("ledger_settlement_transfers", "ledger_settlement_transfer_payouts",  # 0124, closed (gate P-14)
+                   "ledger_settlement_transfer_deductions", "ledger_settlement_transfer_retentions",
+                   "ledger_settlement_retention_classes", "ledger_settlement_documents")
 SYNCED = ("ledger_settlement_discrepancies", "ledger_settlement_sync_runs")
-TABLES = DELETE_ORDER + ("ledger_settlement_policy",)
+TABLES = tuple(dict.fromkeys((*DELETE_ORDER, *TRANSFER_TABLES, "ledger_settlement_policy")))
 APP_FUNCTIONS = {"public.ledger_settlement_import(text, text, text, bigint, text, text, jsonb)",
                  "public.ledger_settlement_preview(uuid, text, text, jsonb)",
                  "public.ledger_settlement_batches_list()",
+                 "public.ledger_settlement_receipt_record(text, text, text, text, text, bigint, date, text, text, bigint, "
+                 "jsonb)",  # 0124: with the owner's passkey, through the API
                  "public.ledger_settlement_receipts_list()",
+                 "public.ledger_settlement_transfer_preview(uuid, jsonb)",  # 0124: test_settlement_transfers_db
+                 "public.ledger_settlement_transfer_record(jsonb)", "public.ledger_settlement_transfers_list()",
                  "public.ledger_settlement_reconciliations_list(text, boolean)"}
-OWNER_FUNCTIONS = {"public.ledger_settlement_receipt_record(text, text, text, text, text, bigint, date, text, text, bigint)",
+OWNER_FUNCTIONS = {"public.ledger_settlement_owner_grant(text, text, jsonb, text)",
+                   "public.ledger_settlement_owner_guard()", "public.ledger_settlement_transfer_check(jsonb)",
                    "public.ledger_settlement_row_ok(jsonb)", "public.ledger_settlement_validate(text, jsonb)",
                    "public.ledger_settlement_diff(text, jsonb)",
                    "public.ledger_settlement_ready(text, boolean, boolean, text)",
@@ -46,6 +64,13 @@ OWNER_FUNCTIONS = {"public.ledger_settlement_receipt_record(text, text, text, te
 REFUSED = psycopg.errors.InsufficientPrivilege
 
 
+def record_owner(uid: str) -> None:
+    """The recorded owner account (0090's approver) from now on. 0123 accepts that row only once the payout safeguards are
+    installed, so they count as installed for this one insert and as missing again afterwards. End with forget_approvers()."""
+    with safeguards_present(PAYOUT):
+        record_approver(uid)
+
+
 @pytest.fixture(autouse=True)
 def _clean():
     yield
@@ -56,6 +81,7 @@ def _clean():
             conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER {t}_append_only")
         conn.execute("UPDATE public.ledger_settlement_policy SET receipt_grace_days = 3")
         conn.execute("DELETE FROM public.system_alerts WHERE source = 'settlement_sync'")  # _synced's discrepancies
+    forget_approvers()
 
 
 def _ref(prefix: str) -> str:
@@ -92,8 +118,28 @@ def _synced(rows: list[dict], *, provider="razorpay", status: str | None = "proc
                            (run, ref, status, rows[0]["utr"], rows[0]["currency"], net if reported is None else reported,
                             Jsonb(rows))).fetchone()[0]
     if receipt and provider == "razorpay" and net > 0:
-        assert _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=net)["result"] == "recorded"
+        _bank_receipt(settlement_ref=ref, amount=net)
     return out
+
+
+def _bank_receipt(*, settlement_ref: str, amount: int, supersedes: int | None = None) -> int:
+    """A Razorpay bank receipt as it is stored, without its passkey (the owner guard is off for this one row; what the
+    passkey needs is tested with `importer.receipt`), then the reconciliations and the rematch, as the real call does."""
+    with fixture_db() as conn, conn.transaction():
+        conn.execute("ALTER TABLE public.ledger_settlement_receipts DISABLE TRIGGER ledger_settlement_receipts_owner_guard")
+        rid = conn.execute(
+            "INSERT INTO public.ledger_settlement_receipts (provider, stage, settlement_ref, reference, currency, "
+            "amount_minor, received_on, source, supersedes_id, actor_user_id, grant_id) VALUES ('razorpay', 'bank_credit', "
+            "%s, %s, 'INR', %s, current_date, 'owner_passkey', %s, gen_random_uuid(), gen_random_uuid()) RETURNING id",
+            (settlement_ref, _ref("BANK"), amount, supersedes)).fetchone()[0]
+        conn.execute("ALTER TABLE public.ledger_settlement_receipts ENABLE TRIGGER ledger_settlement_receipts_owner_guard")
+        conn.execute("SELECT public.ledger_settlement_reconcile('razorpay', q.ref) FROM (SELECT %s::text AS ref UNION "
+                     "SELECT settlement_ref FROM public.ledger_settlement_receipts WHERE id = %s) q",
+                     (settlement_ref, supersedes))
+        conn.execute("SELECT public.ledger_settlement_rematch(NULL, ARRAY(SELECT s.id FROM public.ledger_settlements s "
+                     "JOIN public.ledger_settlement_receipts c ON upper(c.settlement_ref) = upper(s.provider_ref) "
+                     "WHERE s.provider = 'razorpay' AND c.id IN (%s, %s)))", (rid, supersedes))
+    return rid
 
 
 def _pay_id(did: str) -> str:
@@ -136,11 +182,12 @@ def _receipt_rows(ref: str) -> list[tuple]:
 
 @pytest.fixture
 def importer(verifier):  # noqa: F811
-    """An enrolled admin; `importer(rows)` imports through the real step-up grant as the app does, and
-    `importer.receipt(...)` records a bank receipt as the owner does (psql)."""
+    """The recorded owner, enrolled: `importer(rows)` imports and `importer.receipt(...)` records a bank receipt, both
+    through the real step-up grant as the app does. `who`: another administrator's; `signed`: what the grant names."""
     uid, sid, auth = enrolled(verifier, "stl-" + secrets.token_hex(4))
+    record_owner(uid)
 
-    def present(action, target, params, call, between=None, who=None):
+    def present(action, target, params, call, between=None, who=None, during=None):
         u, s, a = who or (uid, sid, auth)
         g = grant(verifier, u, s, a, {"action": action, "target": target, "params": params})
         if between is not None:
@@ -148,22 +195,32 @@ def importer(verifier):  # noqa: F811
         with db() as conn, conn.transaction(force_rollback=False):
             conn.execute("SELECT public.stepup_consume(%s, %s, %s, %s, %s, %s)",
                          (g["grant_id"], u, s, g["action"], g["target"], g["params_hash"]))
-            return call(conn)
+            # the grant is spent, the record is not written yet; `during` may return what to do before the commit
+            then = during(conn) if during is not None else None
+            result = call(conn)
+            if then is not None:
+                then()
+            return result
 
     def go(rows, *, provider="razorpay", sha=None, name="TEST-ONLY-settlement.csv", unit="minor",
-           fmt="razorpay-recon-1", params_rows=None, who=None, between=None):
+           fmt="razorpay-recon-1", params_rows=None, who=None, between=None, signed_unit=None, during=None):
         sha = sha or secrets.token_hex(32)
-        params = {"provider": provider, "rows": str(len(rows) if params_rows is None else params_rows), "sha256": sha}
+        params = {"provider": provider, "rows": str(len(rows) if params_rows is None else params_rows), "sha256": sha,
+                  "amount_unit": signed_unit or unit}
         result = present(ACTION, f"settlement-file:{sha}", params, lambda conn: conn.execute(
             "SELECT public.ledger_settlement_import(%s, %s, %s, %s, %s, %s, %s)",
-            (provider, name, sha, 1000, fmt, unit, Jsonb(rows))).fetchone()[0], between, who)
+            (provider, name, sha, 1000, fmt, unit, Jsonb(rows))).fetchone()[0], between, who, during)
         return result, sha
 
-    def receipt(**kw):  # the OWNER records a receipt (psql); no app route, no grant
-        return _receipt_call(**kw)
+    def receipt(*, who=None, signed=None, target=None, during=None, between=None, **kw):
+        a = _receipt_values(**kw)
+        own, params = _receipt_step_up(a)
+        return present(RECEIPT_ACTION, target or own, {**params, **(signed or {})},
+                       lambda conn: conn.execute(RECORD, _receipt_args(a)).fetchone()[0], between, who, during)
 
-    go.uid, go.sid, go.auth, go.receipt = uid, sid, auth, receipt
-    return go
+    go.uid, go.sid, go.auth, go.receipt, go.present = uid, sid, auth, receipt, present
+    yield go
+    forget_approvers()
 
 
 def _preview(uid: str, rows, provider="razorpay", sha=None):
@@ -200,14 +257,13 @@ def test_other_roles_cannot_import_preview_or_record_a_receipt(role):
     with as_role(role) as conn, pytest.raises(REFUSED):
         conn.execute("SELECT public.ledger_settlement_preview(gen_random_uuid(), 'razorpay', %s, '[]')", ("a" * 64,))
     with as_role(role) as conn, pytest.raises(REFUSED):
-        conn.execute("SELECT public.ledger_settlement_receipt_record('razorpay', 'bank_credit', NULL, NULL, 'INR', 1, "
-                     "current_date, NULL, NULL, NULL)")
+        conn.execute(RECORD, _receipt_args(_receipt_values(reference="UTRROLE")))
 
 
 def test_no_role_in_the_cluster_but_the_intended_ones_holds_a_right_the_ledger_poster_included():
     """0094's role list is 0088's RUNTIME and PUBLIC; this sweep is over the catalog, not a list, so a role the list
-    missed (or one added later) is caught too: EXECUTE on the five app definers is hyperchat_app's alone, nobody
-    executes the nine owner-only functions, and readonly's SELECT is the only table right."""
+    missed (or one added later) is caught too: EXECUTE on the nine app definers is hyperchat_app's alone, nobody
+    executes the owner-only functions, and readonly's SELECT is the only table right."""
     with fixture_db() as conn:
         roles = [r[0] for r in conn.execute(
             "SELECT rolname::text FROM pg_catalog.pg_roles WHERE rolname LIKE 'hyperchat%%' AND NOT rolsuper "
@@ -225,7 +281,7 @@ def test_no_role_in_the_cluster_but_the_intended_ones_holds_a_right_the_ledger_p
                 assert holders == ({"hyperchat_readonly"} if priv == "SELECT" else set()), (t, priv, holders)
 
 
-def test_every_settlement_function_has_the_standard_search_path_and_only_the_five_are_definers():
+def test_every_settlement_function_has_the_standard_search_path_and_only_the_nine_are_definers():
     with fixture_db() as conn:
         rows = {r[0]: (r[1], r[2]) for r in conn.execute(
             "SELECT p.oid::regprocedure::text, p.prosecdef, p.proconfig FROM pg_catalog.pg_proc p "
@@ -467,8 +523,7 @@ def test_a_grant_is_required_even_in_draft_and_must_match_the_file(importer):
 @pytest.mark.parametrize("change", ["is_active = false", "role = 'streamer'"])
 def test_an_inactive_or_demoted_admin_cannot_import_even_with_a_grant(importer, change):
     """The grant is minted for an active admin, then the account changes before it is presented: nothing is written.
-    An inactive user's grant is refused by stepup_consume itself (the definer then sees no grant); a user who stays
-    active but is no longer an admin is refused by the definer's own check (defence in depth)."""
+    The recorded owner must be an active administrator at that moment, and nobody takes their place."""
     sid = _creator()
     _, pid = _inr_donation(sid)
 
@@ -480,7 +535,291 @@ def test_an_inactive_or_demoted_admin_cannot_import_even_with_a_grant(importer, 
     finally:
         with fixture_db() as conn:
             conn.execute("UPDATE public.users SET is_active = true, role = 'admin' WHERE id = %s", (importer.uid,))
-    assert result["result"] in {"step_up_required", "not_authorized"} and _counts() == (0, 0, 0, 0)
+    assert result == {"result": "owner_inactive"} and _counts() == (0, 0, 0, 0)
+
+
+def test_only_the_recorded_owner_imports_or_records_a_receipt_whoever_else_has_a_passkey(importer, verifier):  # noqa: F811
+    sid = _creator()
+    _, pid = _inr_donation(sid)
+    other = enrolled(verifier, "stl-other-" + secrets.token_hex(4))
+    rows = [_line(_ref("pay_"), pid, 10000)]
+    assert importer(rows, who=other)[0] == {"result": "not_owner"}
+    assert importer.receipt(reference="UTRNOT", amount=5, who=other) == {"result": "not_owner"}
+    forget_approvers()  # as V2 ships: no owner is recorded, and no administrator stands in
+    assert importer(rows)[0] == {"result": "owner_unset"}
+    assert importer.receipt(reference="UTRNOT", amount=5) == {"result": "owner_unset"}
+    assert _counts() == (0, 0, 0, 0) and _count("ledger_settlement_receipts") == 0
+
+
+# ── the owner's session, between the passkey and the record (common session check) ───────────────────────────────────
+
+REVOKE = "UPDATE public.sessions SET revoked_at = now() WHERE id = %s"
+
+
+def _file(importer, during=None, between=None) -> str:
+    _, pid = _inr_donation(_creator())
+    return importer([_line(_ref("pay_"), pid, 10000)], during=during, between=between)[0]["result"]
+
+
+def _bank(importer, during=None, between=None) -> str:
+    return importer.receipt(reference="UTRSESS", amount=5, during=during, between=between)["result"]
+
+
+@pytest.fixture(params=[(_file, "imported"), (_bank, "recorded")], ids=["import", "receipt"])
+def evidence(request, importer):
+    """(record it, the answer when it worked). The owner has a second live session throughout: it is no substitute."""
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, "
+                     "absolute_expires_at) VALUES (%s, %s, %s, now() + interval '1 hour', now() + interval '1 hour')",
+                     (importer.uid, secrets.token_hex(32), secrets.token_hex(32)))
+    return (lambda during=None, between=None: request.param[0](importer, during, between)), request.param[1]
+
+
+def _nothing_recorded() -> bool:
+    return _counts() == (0, 0, 0, 0) and _count("ledger_settlement_receipts") == 0
+
+
+def _wait_until_blocked(pid: int) -> None:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        with fixture_db() as conn:
+            if conn.execute("SELECT cardinality(pg_blocking_pids(%s)) > 0", (pid,)).fetchone()[0]:
+                return
+        time.sleep(0.02)
+    raise AssertionError("it did not wait for the first transaction")
+
+
+@pytest.mark.parametrize("column", ["idle_expires_at", "absolute_expires_at"])
+def test_a_session_that_expires_during_the_transaction_records_nothing(importer, evidence, column):
+    record, _ = evidence
+
+    def soon():  # after the passkey was given, before it is spent
+        with fixture_db() as conn:
+            conn.execute(f"UPDATE public.sessions SET {column} = clock_timestamp() + interval '2 seconds' WHERE id = %s",
+                         (importer.sid,))
+
+    def expires(conn):
+        opened = conn.execute("SELECT now()").fetchone()[0]
+        time.sleep(2.2)
+        with fixture_db() as other:  # over by the clock, still ahead of this transaction's now()
+            assert other.execute(f"SELECT {column} < clock_timestamp() AND {column} > %s FROM public.sessions WHERE id = %s",
+                                 (opened, importer.sid)).fetchone()[0]
+    assert record(expires, soon) == "not_authorized" and _nothing_recorded()
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["committed", "rolled back"])
+def test_a_sign_out_that_came_first_decides(importer, evidence, kept):
+    record, worked = evidence
+    held, threads = [], []
+
+    def sign_out(conn):
+        first = fixture_db()
+        first.execute("SET lock_timeout = '1s'")
+        first.execute("BEGIN")
+        try:
+            first.execute(REVOKE, (importer.sid,))
+        except psycopg.errors.LockNotAvailable:  # the spent passkey holds the session (0139): nothing comes between
+            held.append(True)
+            first.close()
+            return
+
+        def finish(pid=conn.info.backend_pid):
+            try:
+                _wait_until_blocked(pid)
+            finally:
+                first.execute("COMMIT" if kept else "ROLLBACK")
+                first.close()
+        threads.append(threading.Thread(target=finish, daemon=True))
+        threads[0].start()
+    result = record(sign_out)
+    for t in threads:
+        t.join(20)
+    if held or not kept:
+        assert result == worked
+    else:
+        assert result == "not_authorized" and _nothing_recorded()
+
+
+def test_a_sign_out_that_comes_second_waits_for_the_record(importer, evidence):
+    record, worked = evidence
+    waited = []
+
+    def sign_out_later(_):
+        def try_it():
+            with fixture_db() as other:
+                other.execute("SET lock_timeout = '300ms'")
+                with pytest.raises(psycopg.errors.LockNotAvailable):
+                    other.execute(REVOKE, (importer.sid,))
+                waited.append(True)
+        return try_it
+    assert record(sign_out_later) == worked and waited == [True]
+    with fixture_db() as other:
+        assert other.execute(REVOKE, (importer.sid,)).rowcount == 1
+
+
+@pytest.mark.parametrize("change", ["is_active = false", "role = 'streamer'"])
+def test_the_account_cannot_change_between_the_spent_passkey_and_the_record(importer, evidence, change):
+    record, worked = evidence
+
+    def demote(_):
+        with fixture_db() as other:
+            other.execute("SET lock_timeout = '300ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                other.execute(f"UPDATE public.users SET {change} WHERE id = %s", (importer.uid,))
+    assert record(demote) == worked
+
+
+@pytest.mark.parametrize("level", [psycopg.IsolationLevel.REPEATABLE_READ, psycopg.IsolationLevel.SERIALIZABLE])
+def test_the_owners_check_refuses_a_stricter_isolation_level(importer, level):
+    rows = [_line(_ref("pay_"), _inr_donation(_creator())[1], 10000)]
+    with db() as conn:
+        conn.isolation_level = level
+        for sql, args in ((RECORD, _receipt_args(_receipt_values(reference="UTRISO", amount=5))),
+                          ("SELECT public.ledger_settlement_import('razorpay', 'x.csv', %s, 10, 'razorpay-recon-1', 'minor', "
+                           "%s)", (secrets.token_hex(32), Jsonb(rows))),
+                          ("SELECT public.ledger_settlement_transfer_preview(%s, '{}')", (importer.uid,))):
+            with pytest.raises(psycopg.errors.InvalidTransactionState, match="READ COMMITTED"), conn.transaction():
+                conn.execute(sql, args)
+    assert _nothing_recorded()
+
+
+def test_the_passkey_names_the_amount_unit_of_the_file(importer):
+    """The same bytes read as rupees or as paise differ a hundredfold, and the SHA-256 is the same."""
+    sid = _creator()
+    _, pid = _inr_donation(sid)
+    with pytest.raises(REFUSED):
+        importer([_line(_ref("pay_"), pid, 10000)], unit="major", signed_unit="minor")
+    assert _counts() == (0, 0, 0, 0)
+
+
+def _sync(row: dict, *more: dict) -> str:
+    """The provider's API reports these lines of one settlement now (0099's functions, as the sync's own role)."""
+    rows = [row, *more]
+    with db("hyperchat_settle") as conn:
+        with fixture_db() as owner, owner.transaction():  # the next pass is due at once
+            owner.execute("ALTER TABLE public.ledger_settlement_sync_runs DISABLE TRIGGER USER")
+            owner.execute("DELETE FROM public.ledger_settlement_sync_runs")
+            owner.execute("ALTER TABLE public.ledger_settlement_sync_runs ENABLE TRIGGER USER")
+        run = conn.execute("SELECT public.ledger_settlement_sync_start('razorpay', 1, 7, 3)").fetchone()[0]["run_id"]
+        return conn.execute("SELECT public.ledger_settlement_sync_apply(%s, %s, 'processed', %s, 'INR', %s, %s)",
+                            (run, row["settlement_ref"], row["utr"], sum(r["net_minor"] for r in rows), Jsonb(rows))
+                            ).fetchone()[0]["result"]
+
+
+def _state(line: str) -> tuple | None:
+    """The line's newest state: (settled, on hold, the source that reported it)."""
+    with fixture_db() as conn:
+        return conn.execute("SELECT t.settled, t.on_hold, b.source FROM public.ledger_settlement_line_states t "
+                            "JOIN public.ledger_settlement_lines l ON l.id = t.line_id "
+                            "JOIN public.ledger_settlement_batches b ON b.id = t.batch_id "
+                            "WHERE l.line_ref = %s ORDER BY t.id DESC LIMIT 1", (line,)).fetchone()
+
+
+API_READ = "('api:' || s.provider_ref) IN (SELECT b.label FROM public.ledger_settlement_batches b"
+API_READ_END = "WHERE b.source = p_provider || '_api')"
+
+
+@contextmanager
+def _asking_instead(condition: str | None):
+    """A control: the import and the preview with another question than "has the API read this settlement?"."""
+    shipped = []
+    with fixture_db() as conn:
+        for signature in ("public.ledger_settlement_import(text, text, text, bigint, text, text, jsonb)",
+                          "public.ledger_settlement_preview(uuid, text, text, jsonb)"):
+            text = conn.execute("SELECT pg_get_functiondef(%s::regprocedure)", (signature,)).fetchone()[0]
+            assert text.count(API_READ) == 1
+            start = text.index(API_READ)
+            end = text.index(API_READ_END, start) + len(API_READ_END)
+            shipped.append(text)
+            if condition is not None:
+                conn.execute(text[:start] + condition + text[end:])
+    try:
+        yield
+    finally:
+        with fixture_db() as conn:
+            for text in shipped:
+                conn.execute(text)
+
+
+A_STATE_OF_THE_API = ("EXISTS (SELECT 1 FROM public.ledger_settlement_line_states a JOIN public.ledger_settlement_batches b "
+                      "ON b.id = a.batch_id WHERE a.line_id = l.id AND b.source <> 'file')")
+
+
+@pytest.mark.parametrize("condition", [None, A_STATE_OF_THE_API], ids=["shipped", "control"])
+@pytest.mark.parametrize("read", ["same", "same, nothing new", "no values", "no values, after a file"])
+def test_what_the_api_has_read_no_file_changes_whatever_the_read_stored(importer, read, condition):
+    """The sync stores a line's state only when it is new. The control asks for a stored state of the API."""
+    _, pid = _inr_donation(_creator())
+    ref = _ref("pay_")
+    held = _line(ref, pid, 10000, on_hold=True)
+    others = [_line(_ref("adj_"), None, 100, kind="adjustment")] if read == "same, nothing new" else []
+    if others:
+        assert _sync(*others) == "applied"  # the settlement is known; the file adds the line
+    if read != "no values":
+        assert importer([held])[0]["result"] == "imported"
+    said = {**held, "settled": None, "on_hold": None, "settled_at": None} if read.startswith("no values") else held
+    assert _sync(said, *others) == ("already_applied" if others else "applied")
+    state = _state(ref)
+    assert state == (None if read == "no values" else (True, True, "file"))  # the read itself stored no state
+    rows = _count("ledger_settlement_line_states"), _count("ledger_settlement_batches")
+    assert _sync(said, *others) == "already_applied"
+    assert (_count("ledger_settlement_line_states"), _count("ledger_settlement_batches")) == rows
+    released = {**held, "on_hold": False}
+    with _asking_instead(condition):
+        previewed = _preview(importer.uid, [released])["classes"]
+        assert previewed == importer([released])[0]["classes"] == {"exact" if condition else "pending": 1}
+    if condition:
+        assert _state(ref) == (True, False, "file")
+        return
+    assert _state(ref) == state
+    assert _sync(released, *others) == "applied"  # the provider still corrects everything
+    assert _state(ref) == (True, False, "razorpay_api") and _matches(ref)[-1][0] == "exact"
+
+
+@pytest.mark.parametrize("protected", [False, True])
+def test_a_file_never_lifts_a_hold_the_providers_api_reported(importer, protected):
+    """`protected=False` is the control: the same import without 0124's condition."""
+    _, pid = _inr_donation(_creator())
+    ref = _ref("pay_")
+    held = _line(ref, pid, 10000, on_hold=True)
+    assert _sync(held) == "applied" and _state(ref) == (True, True, "razorpay_api")
+    with _asking_instead(None if protected else "false"):
+        assert importer([{**held, "on_hold": False}])[0]["result"] == "imported"  # exported before the hold was set
+    if not protected:
+        assert _state(ref) == (True, False, "file")
+        return
+    assert _state(ref) == (True, True, "razorpay_api") and _matches(ref)[-1][0] == "pending"
+    assert _sync({**held, "on_hold": False}) == "applied"  # only the provider lifts it
+    assert _state(ref) == (True, False, "razorpay_api")
+
+
+@pytest.mark.parametrize("held, expected", [(True, "pending"), (False, "exact"), (None, "exact")])  # None: 0122
+def test_the_preview_classes_a_line_the_api_reported_as_the_import_will(importer, held, expected):
+    """The file says the opposite of the provider's API; both answers follow the API."""
+    _, pid = _inr_donation(_creator())
+    line = _line(_ref("pay_"), pid, 10000, on_hold=held)
+    assert _sync(line) == "applied"
+    row = {**line, "on_hold": not held}
+    preview = _preview(importer.uid, [row])["classes"]
+    assert preview == importer([row])[0]["classes"] == {expected: 1}
+
+
+def test_the_preview_still_needs_a_signed_in_administrator(importer):
+    """0122's check is still in the text 0124 writes; the recorded owner is signed in throughout."""
+    rows = [_line(_ref("pay_"), None, 100, kind="adjustment")]
+    who = acting_admin()
+    assert _preview(who.user.id, rows)["result"] == "preview"
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.sessions SET revoked_at = now() WHERE id = %s", (who.session.id,))
+    assert _preview(who.user.id, rows) == {"result": "not_authorized"}
+
+
+def test_a_file_still_updates_a_line_only_files_have_reported(importer):
+    _, pid = _inr_donation(_creator())
+    ref = _ref("pay_")
+    held = _line(ref, pid, 10000, on_hold=True)
+    assert importer([held])[0]["result"] == importer([{**held, "on_hold": False}])[0]["result"] == "imported"
+    assert _state(ref) == (True, False, "file")
 
 
 # ── dry run, batch list ────────────────────────────────────────────────────────────────────────────────────────────
@@ -551,15 +890,35 @@ def test_a_receipt_is_a_separate_record_reconciled_against_the_provider_net(impo
                             ).fetchone()[0] == 2
 
 
+def _document(**kw) -> dict:
+    return {"kind": "bank_receipt", "sha256": secrets.token_hex(32), "name": "TEST-ONLY-receipt.pdf", **kw}
+
+
+def _receipt_values(**kw) -> dict:
+    return {"provider": "razorpay", "stage": "bank_credit", "settlement_ref": "setl_TEST1", "reference": None,
+            "currency": "INR", "amount": 1, "received_on": date.today(), "last4": None, "note": None,
+            "supersedes": None, "documents": [] if kw.get("amount") == 0 else [_document()], **kw}
+
+
+def _receipt_args(a: dict) -> tuple:
+    return (*(a[k] for k in ("provider", "stage", "settlement_ref", "reference", "currency", "amount", "received_on",
+                             "last4", "note", "supersedes")), Jsonb(a["documents"]))
+
+
+def _receipt_step_up(a: dict) -> tuple[str, dict]:
+    """(target, params) the owner's passkey names for these values."""
+    docs = documents_sha256([ReceiptDocument(**d) for d in a["documents"]])
+    return (f"settlement-receipt-withdraw:{a['supersedes']}" if a["amount"] == 0 else f"settlement-receipt:{docs}",
+            {"provider": a["provider"], "stage": a["stage"], "settlement_ref": a["settlement_ref"],
+             "reference": a["reference"], "currency": a["currency"], "amount_minor": a["amount"],
+             "received_on": a["received_on"].isoformat(), "bank_last4": a["last4"], "note": a["note"],
+             "supersedes": a["supersedes"], "documents_sha256": docs})
+
+
 def _receipt_call(**kw) -> dict:
-    """The owner's psql call of ledger_settlement_receipt_record (owner-only; no hyperchat_app EXECUTE, no grant)."""
-    a = {"provider": "razorpay", "stage": "bank_credit", "settlement_ref": "setl_TEST1", "reference": None,
-         "currency": "INR", "amount": 1, "received_on": date.today(), "last4": None, "note": None,
-         "supersedes": None, **kw}
-    with fixture_db() as conn, conn.transaction():
-        return conn.execute("SELECT public.ledger_settlement_receipt_record(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                            (a["provider"], a["stage"], a["settlement_ref"], a["reference"], a["currency"],
-                             a["amount"], a["received_on"], a["last4"], a["note"], a["supersedes"])).fetchone()[0]
+    """The app's call without any grant: every refusal but the last comes before the passkey."""
+    with db() as conn, conn.transaction():
+        return conn.execute(RECORD, _receipt_args(_receipt_values(**kw))).fetchone()[0]
 
 
 def _receipt_refusal(**kw) -> str:
@@ -577,6 +936,16 @@ def test_a_receipt_is_refused_when_it_is_malformed_duplicated_or_for_another_pro
                       ({"amount": 0}, "bad_request"), ({"received_on": date.today() + timedelta(days=5)}, "bad_request"),
                       ({"received_on": date(2019, 12, 31)}, "bad_request"), ({"reference": "bad ref"}, "bad_request"),
                       ({"last4": "12"}, "bad_request"), ({"note": "x" * 501}, "bad_request"),
+                      ({"reference": None}, "bad_request"),  # a missing value is refused, never assumed
+                      ({"note": "two\nlines"}, "bad_request"), ({"documents": []}, "bad_request"),
+                      ({"documents": [_document(kind="invoice")]}, "bad_request"),
+                      ({"documents": [_document(sha256="A" * 64)]}, "bad_request"),
+                      ({"documents": [_document(name="a/b.pdf")]}, "bad_request"),
+                      ({"documents": [_document(name="a\nb.pdf")]}, "bad_request"),
+                      ({"documents": [_document(sha256="a" * 64), _document(sha256="a" * 64)]}, "bad_request"),
+                      ({"documents": [_document(url="x")]}, "bad_request"), ({"documents": ["x"]}, "bad_request"),
+                      ({"documents": [{"kind": "fira", "sha256": "a" * 64}]}, "bad_request"),
+                      ({"documents": {}}, "bad_request"), ({"documents": [_document() for _ in range(21)]}, "bad_request"),
                       ({"settlement_ref": "has space"}, "bad_request"), ({"supersedes": 99999999}, "not_found")):
         assert _receipt_refusal(**{**base, "reference": "UTRX" + secrets.token_hex(3), **bad}) == want, bad
     first = importer.receipt(settlement_ref=None, reference="UTRFIRST", amount=5, provider="stripe",
@@ -590,19 +959,133 @@ def test_a_receipt_is_refused_when_it_is_malformed_duplicated_or_for_another_pro
                             currency="USD", amount=7, supersedes=first["receipt_id"]) == "already_superseded"
 
 
-def test_a_receipt_is_owner_only_the_app_cannot_execute_it_and_no_hyperchat_control_receipt_for_stripe_exists():
-    sig = "public.ledger_settlement_receipt_record(text, text, text, text, text, bigint, date, text, text, bigint)"
+@pytest.mark.parametrize("changed", [{"amount_minor": 99}, {"currency": "USD"}, {"reference": "UTROTHER"},
+                                     {"settlement_ref": "setl_OTHER"}, {"received_on": "2026-01-01"}, {"note": "other"},
+                                     {"bank_last4": "0000"}, {"supersedes": 5}, {"documents_sha256": "b" * 64}])
+def test_a_receipt_needs_a_grant_even_in_draft_for_exactly_the_values_it_stores(importer, changed):
+    base = {"settlement_ref": "setl_TEST1", "reference": "UTRBOUND", "amount": 100, "last4": "4321", "note": "as signed"}
+    assert _receipt_call(**base) == {"result": "step_up_required"}
+    with pytest.raises(REFUSED):
+        importer.receipt(**base, signed=changed)
+    with pytest.raises(REFUSED):  # another receipt's documents
+        importer.receipt(**base, target="settlement-receipt:" + "b" * 64)
+    assert _count("ledger_settlement_receipts") == 0 and _count("ledger_settlement_documents") == 0
+
+
+def test_the_documents_are_stored_by_hash_and_name_and_the_passkey_names_them_in_any_order(importer):
+    docs = [_document(kind="fira", name="Überweisung | März.pdf"), _document(name="z.pdf"), _document(name="a.pdf")]
+    lines = sorted(f"{d['kind']}|{d['sha256']}|{d['name']}" for d in docs)
+    assert documents_sha256([ReceiptDocument(**d) for d in docs[::-1]]) == hashlib.sha256(
+        "\n".join(["documents-1", *lines]).encode()).hexdigest()
+    got = importer.receipt(reference="UTRDOCS", amount=5, documents=docs)
+    assert got["result"] == "recorded"
+    with db() as conn:
+        listed = conn.execute("SELECT o_source, o_documents FROM public.ledger_settlement_receipts_list()").fetchall()
+    assert listed == [("owner_passkey", docs)]
     with fixture_db() as conn:
-        assert conn.execute("SELECT has_function_privilege('hyperchat_app', %s, 'EXECUTE')", (sig,)).fetchone()[0] is False
-    with db() as conn, pytest.raises(REFUSED):  # the app role, which serves the admin routes, cannot record a receipt
-        conn.execute("SELECT public.ledger_settlement_receipt_record('razorpay', 'bank_credit', NULL, 'UTRAPP', 'INR', 5, "
-                     "current_date, NULL, NULL, NULL)")
-    # no approved arrangement: a Stripe hyperchat_control receipt is refused (the arrangements PR relaxes this)
+        assert conn.execute("SELECT r.actor_user_id::text, g.user_id::text, g.claimed_at IS NOT NULL "
+                            "FROM public.ledger_settlement_receipts r JOIN public.stepup_grants g ON g.id = r.grant_id"
+                            ).fetchall() == [(importer.uid, importer.uid, True)]
+        for sql in ("UPDATE public.ledger_settlement_documents SET name = 'x'",
+                    "DELETE FROM public.ledger_settlement_documents", "TRUNCATE public.ledger_settlement_documents CASCADE"):
+            with pytest.raises(psycopg.Error, match="append-only"):
+                conn.execute(sql)
+
+
+def test_a_bank_reference_is_unique_whatever_its_case_until_its_receipt_is_withdrawn(importer):
+    first = importer.receipt(reference="UtrCase1", amount=5)
+    assert _receipt_refusal(reference="UTRCASE1", settlement_ref=None) == "duplicate_reference"
+    usd = {"provider": "stripe", "stage": "partner_received", "currency": "USD", "settlement_ref": None}
+    assert importer.receipt(**usd, reference="UTRCASE1", amount=5)["result"] == "recorded"  # another bank's own list
+    assert _receipt_refusal(**usd, reference="utrcase1") == "duplicate_reference"
+    assert importer.receipt(amount=0, supersedes=first["receipt_id"])["result"] == "recorded"
+    assert importer.receipt(reference="UTRCASE1", amount=5)["result"] == "recorded"
+    assert _count("ledger_settlement_receipts") == 4  # nothing was changed or deleted
+
+
+@pytest.mark.parametrize("grants", [1, 2])
+def test_two_receipts_in_one_transaction_need_a_grant_each(importer, verifier, grants):  # noqa: F811
+    first, second = (_receipt_values(reference=_ref("UTRTWO"), amount=n) for n in (5, 6))
+    target, params = _receipt_step_up(second)
+    own = grant(verifier, importer.uid, importer.sid, importer.auth,
+                {"action": RECEIPT_ACTION, "target": target, "params": params}) if grants == 2 else None
+
+    def both(conn):
+        if own:
+            conn.execute("SELECT public.stepup_consume(%s, %s, %s, %s, %s, %s)", (
+                own["grant_id"], importer.uid, importer.sid, own["action"], own["target"], own["params_hash"]))
+        return [conn.execute(RECORD, _receipt_args(a)).fetchone()[0]["result"] for a in (first, second)]
+
+    def go():
+        return importer.present(RECEIPT_ACTION, *_receipt_step_up(first), both)
+    if grants == 1:
+        with pytest.raises(REFUSED, match="needs its own|step-up required"):
+            go()
+        assert _nothing_recorded()
+        return
+    assert go() == ["recorded", "recorded"]
+    with fixture_db() as conn:  # each names the grant of its own values
+        assert conn.execute("SELECT r.reference, g.target FROM public.ledger_settlement_receipts r "
+                            "JOIN public.stepup_grants g ON g.id = r.grant_id ORDER BY r.id").fetchall() == [
+            (a["reference"], _receipt_step_up(a)[0]) for a in (first, second)]
+
+
+def test_two_receipts_of_one_bank_reference_at_the_same_moment_wait_for_each_other(importer):
+    second: list[str] = []
+    other = threading.Thread(target=lambda: second.append(_receipt_refusal(reference="utrSAME1")), daemon=True)
+
+    def meanwhile(conn):
+        def before_the_commit():
+            other.start()
+            other.join(1)
+            assert other.is_alive()  # it waits for this transaction; without the lock it would ask for a passkey
+        return before_the_commit
+    assert importer.receipt(reference="UTRSAME1", amount=5, during=meanwhile)["result"] == "recorded"
+    other.join(30)
+    assert second == ["duplicate_reference"] and _count("ledger_settlement_receipts") == 1
+
+
+def test_a_correction_to_another_settlement_takes_the_receipt_from_the_old_one(importer):
+    sid = _creator()
+    _, pid = _inr_donation(sid)
+    wrong, right = _ref("setl_"), _ref("setl_")
+    for settlement in (wrong, right):
+        importer([_line(_ref("pay_"), pid, 10000, settlement=settlement)])
+    first = importer.receipt(settlement_ref=wrong, reference="UTRMOVE", amount=10000)
+    assert _recon("razorpay", wrong)[0][1] == "matched"
+    importer.receipt(settlement_ref=right, reference="UTRMOVE", amount=10000, supersedes=first["receipt_id"])
+    assert _recon("razorpay", wrong)[0][1] == "no_receipt" and _recon("razorpay", right)[0][1] == "matched"
+
+
+def test_the_database_refuses_evidence_without_the_owners_passkey_the_schema_owner_too(importer):
+    got = importer.receipt(reference="UTRGUARD", amount=5)
+    batch = ("INSERT INTO public.ledger_settlement_batches (provider, label, sha256, size_bytes, format_version, "
+             "amount_unit, row_count, imported_by, grant_id) SELECT 'razorpay', 'x.csv', repeat('c', 64), 1, "
+             "'razorpay-recon-1', 'minor', 1, r.actor_user_id, r.grant_id FROM public.ledger_settlement_receipts r")
+    receipt = ("INSERT INTO public.ledger_settlement_receipts (provider, stage, reference, currency, amount_minor, "
+               "received_on, source, actor_user_id, grant_id) SELECT 'razorpay', 'bank_credit', 'UTRRAW', 'INR', 5, "
+               "current_date, {}, {}, {} FROM public.ledger_settlement_receipts r")
+    document = ("INSERT INTO public.ledger_settlement_documents (receipt_id, kind, sha256, name) "
+                f"VALUES ({int(got['receipt_id'])}, 'fira', repeat('c', 64), 'late.pdf')")
+    with fixture_db() as conn:
+        for sql in (batch, document, receipt.format("'owner_entry'", "NULL", "NULL"),
+                    receipt.format("'owner_passkey'", "r.actor_user_id", "r.grant_id"),  # a grant of an earlier change
+                    receipt.format("'owner_passkey'", "r.actor_user_id", "gen_random_uuid()")):
+            with pytest.raises(REFUSED, match="passkey of the recorded owner"):
+                conn.execute(sql)
+    assert _count("ledger_settlement_receipts") == 1 and _count("ledger_settlement_documents") == 1
+
+
+def test_no_hyperchat_control_receipt_for_stripe_exists():
+    # no approved arrangement (Q-113): a Stripe hyperchat_control receipt is refused
     assert _receipt_call(provider="stripe", stage="hyperchat_control", settlement_ref=None, reference="UTRCTRL",
                          currency="USD", amount=5)["result"] == "arrangement_not_approved"
     with fixture_db() as conn, pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
-        conn.execute("INSERT INTO public.ledger_settlement_receipts (provider, stage, currency, amount_minor, received_on, "
-                     "source) VALUES ('stripe', 'hyperchat_control', 'USD', 5, current_date, 'owner_entry')")
+        # the table's own CHECK, the guard aside
+        conn.execute("ALTER TABLE public.ledger_settlement_receipts DISABLE TRIGGER ledger_settlement_receipts_owner_guard")
+        conn.execute("INSERT INTO public.ledger_settlement_receipts (provider, stage, reference, currency, amount_minor, "
+                     "received_on, source, actor_user_id, grant_id) VALUES ('stripe', 'hyperchat_control', 'UTRCTRL', "
+                     "'USD', 5, current_date, 'owner_passkey', gen_random_uuid(), gen_random_uuid())")
     assert _count("ledger_settlement_receipts") == 0
 
 
@@ -715,7 +1198,8 @@ def test_no_function_outside_the_settlement_family_reads_the_settlement_tables()
                                "WHERE p.pronamespace = 'public'::regnamespace "
                                "AND p.proname NOT LIKE 'ledger\\_settlement\\_%%' "
                                "AND p.prosrc ~* 'ledger_settlement_(batches|states|lines|line_states|matches|receipts|"
-                               "reconciliations|policy|sync_requests)\\M'").fetchall()
+                               "reconciliations|policy|sync_requests|documents|transfers|transfer_payouts|"
+                               "transfer_deductions|transfer_retentions|retention_classes)\\M'").fetchall()
         history = conn.execute("SELECT pg_get_function_result(%s::regprocedure), provolatile::text, (SELECT count(*) "
                                "FROM pg_proc WHERE prosrc ~* 'admin_closed_history') FROM pg_proc WHERE oid = "
                                "%s::regprocedure", (f"public.{HISTORY_READER}",) * 2).fetchone()

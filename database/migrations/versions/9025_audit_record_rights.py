@@ -103,12 +103,14 @@ HOLD_SQL = f"""
         BEGIN
 {isolation_guard("admin_session_hold")}\
             IF EXISTS (SELECT 1 FROM public.stepup_grants spent
-                       WHERE spent.consumed_txid = pg_current_xact_id_if_assigned() AND spent.user_id <> p_actor) THEN
+                       WHERE spent.consumed_txid = pg_current_xact_id_if_assigned() AND spent.consumed_at = now()
+                         AND spent.user_id <> p_actor) THEN
                 RAISE EXCEPTION 'the recorded administrator is not the one who gave the passkey' {REFUSE};
             END IF;
             PERFORM 1 FROM public.users person WHERE person.id = p_actor FOR SHARE;
             SELECT array_agg(DISTINCT spent.session_id) INTO v_held FROM public.stepup_grants spent
-            WHERE spent.consumed_txid = pg_current_xact_id_if_assigned() AND spent.user_id = p_actor;
+            WHERE spent.consumed_txid = pg_current_xact_id_if_assigned() AND spent.consumed_at = now()
+              AND spent.user_id = p_actor;
             IF v_held IS NOT NULL THEN  -- the passkey's own session: another live one is no substitute
                 PERFORM 1 FROM public.sessions live WHERE live.id = ANY (v_held) ORDER BY live.id FOR SHARE;
             ELSE  -- no passkey, so nothing names a session: hold one that is live
