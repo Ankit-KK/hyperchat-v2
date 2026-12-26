@@ -3,7 +3,13 @@
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState } from "react";
 import { partners, type Ctx, type VerificationEvent } from "../lib/admin";
-import { VERIFICATION_FIELDS, payoutText, verificationApproval, verificationBody } from "../lib/funds";
+import {
+  VERIFICATION_FIELDS,
+  longNumberHint,
+  payoutText,
+  verificationApproval,
+  verificationBody,
+} from "../lib/funds";
 import { when } from "./applications";
 import type { useGuard } from "./approval";
 import { useRun } from "./kyc";
@@ -31,6 +37,7 @@ export function AgencyVerification({ agency, ctx, guard }: { agency: Agency; ctx
   const read = data.data;
 
   const newest = read?.events[0];
+  const hint = longNumberHint(fields);
 
   function submit(action: "verify" | "revoke") {
     const built = verificationBody({ action, fields, evidence, reason });
@@ -87,7 +94,8 @@ export function AgencyVerification({ agency, ctx, guard }: { agency: Agency; ctx
           onSubmit={(e) => e.preventDefault()}
         >
           <p className="text-xs text-muted-foreground">
-            Masked details only: never a full account number. Fill in what the agency&apos;s country requires.
+            Masked details only: never a full account number. Long numbers are refused, except as tax or
+            registration numbers. Fill in what the agency&apos;s country requires.
           </p>
           <div className="flex flex-wrap gap-2">
             {VERIFICATION_FIELDS.map(([key, label]) => (
@@ -102,6 +110,9 @@ export function AgencyVerification({ agency, ctx, guard }: { agency: Agency; ctx
               </div>
             ))}
           </div>
+          <p role="status" className="text-sm">
+            {hint}
+          </p>
           <div className="flex flex-wrap items-end gap-2">
             <div className="flex flex-col gap-1">
               <Label htmlFor={ids.evidence}>Evidence (documents or notes; kept, never shown again)</Label>

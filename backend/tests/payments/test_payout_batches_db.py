@@ -16,6 +16,7 @@ import pytest
 from app.core.logging import JsonFormatter
 from app.payments.payouts import walk
 from tests.integration import DOMAIN, fixture_db, make_streamer, make_user, requires_db, db
+from tests.payments.safeguard_standin import PAYOUT, safeguards_present
 from tests.payments.test_accounting_db import _paid
 from tests.payments.test_ledger_db import LEDGER, ROLES, _paid_in, _post, _refund, as_role
 from tests.payments.test_ledger_payout_db import _adjust, _admin, _build, _now, drop_alerts  # noqa: F401
@@ -91,22 +92,29 @@ def _digest(batch: int) -> str:
         return conn.execute("SELECT line_digest FROM public.ledger_payout_batches WHERE id = %s", (batch,)).fetchone()[0]
 
 
-@pytest.fixture
-def policy():
-    """Record the owner-only approver in force from now, as the schema owner does after deploy (each test inserts its
-    own fixture owner: nothing is seeded); removed afterwards."""
-    def insert(owner: str, expiry: str = "3 days"):
-        with fixture_db() as conn:
-            conn.execute("INSERT INTO public.ledger_payout_approval_policy (approver_user_id, batch_expiry, "
-                         "effective_from, reason) VALUES (%s, %s::interval, clock_timestamp(), "
-                         "'test: a payout approval policy')", (owner, expiry))
-    yield insert
+def record_approver(owner: str, expiry: str = "3 days") -> None:
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.ledger_payout_approval_policy (approver_user_id, batch_expiry, "
+                     "effective_from, reason) VALUES (%s, %s::interval, clock_timestamp(), "
+                     "'test: a payout approval policy')", (owner, expiry))
+
+
+def forget_approvers() -> None:
     with fixture_db() as conn, conn.transaction():
         conn.execute("ALTER TABLE public.ledger_payout_approval_policy DISABLE TRIGGER "
                      "ledger_payout_approval_policy_append_only")
         conn.execute("DELETE FROM public.ledger_payout_approval_policy WHERE reason = 'test: a payout approval policy'")
         conn.execute("ALTER TABLE public.ledger_payout_approval_policy ENABLE TRIGGER "
                      "ledger_payout_approval_policy_append_only")
+
+
+@pytest.fixture
+def policy():
+    """Record the owner-only approver in force from now, as the schema owner does after deploy (each test inserts its
+    own fixture owner: nothing is seeded); removed afterwards. The payout safeguards count as installed meanwhile."""
+    with safeguards_present(PAYOUT):
+        yield record_approver
+    forget_approvers()
 
 
 # ── grants and configuration ────────────────────────────────────────────────────

@@ -12,7 +12,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from app.routers.agency_portal import PAYEE_FIELDS, VerificationIn, verification_params
-from app.stepup.canonical import CanonicalError
+from app.stepup.canonical import CanonicalError, canonical_json, sha256_hex
 from tests.agency.test_agency_commission_rates_db import admin
 from tests.agency.test_agency_invoicing_db import partner
 from tests.agency.test_agency_payout_countries_db import _forget_countries, country, relocate  # noqa: F401
@@ -281,22 +281,29 @@ UNUSUAL = [
     {"list": [None, True, False, [1, [2]]]}]
 
 
+def params_sha(evidence: dict) -> str:
+    """The evidence's hash as verification_params works it out, also for evidence it refuses for its length."""
+    return sha256_hex(canonical_json(evidence, max_string=4096))
+
+
 @pytest.mark.parametrize("evidence", UNUSUAL)
 def test_unusual_evidence_has_the_same_hash_in_the_api_and_the_database(verifier, agencies, evidence):  # noqa: F811
     set_enforcement("draft")
-    params = approval(FIELDS, "XP", evidence)
     with fixture_db() as conn:
         assert conn.execute("SELECT public.stepup_params_hash(%s)", (Jsonb(evidence),)).fetchone()[0] == \
-            params["evidence_sha256"]
+            params_sha(evidence)
+    if evidence.get("n") == 2**53 - 1:  # hashed alike, but as long as an account number: only a shorter one is recorded
+        evidence = {**evidence, "n": 2**26 - 1}
+    params = approval(FIELDS, "XP", evidence)
     _, spend = approved(verifier, "payee-odd", ACTION, f"agency:{agencies[0]}", params)
     assert call(spend, agencies[0], spend[1], evidence=evidence) == "verified"
 
 
 def test_evidence_the_two_would_hash_differently_is_refused(verifier, agencies):  # noqa: F811
-    """1e22 is 1e+22 to Python and 10000000000000000000000 to PostgreSQL. The API refuses such a number itself; if it
+    """1e-7 is 1e-07 to Python and 0.0000001 to PostgreSQL. The API refuses such a number itself; if it
     did not, the database would refuse the approval and record nothing."""
     set_enforcement("draft")
-    evidence = {"n": 1e22}
+    evidence = {"n": 1e-7}
     with pytest.raises(CanonicalError):
         approval(FIELDS, "XP", evidence)
     wrong = hashlib.sha256(json.dumps(evidence, separators=(",", ":")).encode()).hexdigest()
@@ -305,6 +312,112 @@ def test_evidence_the_two_would_hash_differently_is_refused(verifier, agencies):
     with pytest.raises(REFUSED, match="step-up"):
         call(spend, agencies[0], spend[1], evidence=evidence)
     assert rows(agencies[0]) == [] and not spent(g)
+
+
+LONG = ["123456789", "1234 5678 9012", "123-456-789", "acct123456789012x"]
+
+
+@pytest.mark.parametrize("long", LONG)
+def test_the_database_refuses_a_long_number_itself(verifier, agencies, long):  # noqa: F811
+    """Whatever the API lets through: refused before the passkey is taken, for a verification and for a revocation."""
+    set_enforcement("draft")
+    agency = agencies[0]
+    free = ("legal_name", "organization_type", "registered_address", "beneficiary_ref")
+    changes = [dict(fields={**FIELDS, k: long}) for k in free]
+    changes += [dict(reason=long), dict(evidence={"note": long}), dict(evidence={"a": [{"b": long}]}),
+                dict(evidence={"n": 2**53 - 1})]
+    g, spend = approved(verifier, "payee-long", ACTION, f"agency:{agency}", approval(FIELDS, "XP"))
+    for change in changes:
+        assert call(None, agency, spend[1], **change) == "bad_request", change
+    assert rows(agency) == [] and not spent(g)
+    assert call(spend, agency, spend[1]) == "verified"
+    for change in changes[4:]:
+        assert call(None, agency, spend[1], action="revoke", fields={}, **change) == "bad_request", change
+    assert rows(agency) == [("verified", spend[1])]
+
+
+@pytest.mark.parametrize("short", ["12345678", "560001 2026", "2026-12-05 2026-12-06", "98765 43210"])
+def test_dates_short_numbers_hashes_and_long_tax_numbers_are_recorded(verifier, agencies, short):  # noqa: F811
+    set_enforcement("draft")
+    fields = {**FIELDS, "registered_address": short, "tax_id": "123456789012", "registration_id": "1234 5678 9012"}
+    evidence = {"note": short, "documents": ["123456789" + "0" * 55]}
+    _, spend = approved(verifier, "payee-short", ACTION, f"agency:{agencies[0]}",
+                        approval(fields, "XP", evidence, short))
+    assert call(spend, agencies[0], spend[1], fields=fields, evidence=evidence, reason=short) == "verified"
+
+
+KIND = "agency_payee_changed"
+
+
+def notices(agency: str) -> list[dict]:
+    with fixture_db() as conn:
+        found = conn.execute("SELECT source, severity, message, context FROM public.system_alerts WHERE "
+                             "context ->> 'kind' = %s AND context ->> 'agency_id' = %s ORDER BY created_at, id",
+                             (KIND, agency)).fetchall()
+    assert all(r[:3] == ("admin", "error", KIND) for r in found)
+    return [r[3] for r in found]
+
+
+def events(agency: str) -> list[str]:
+    with fixture_db() as conn:
+        return [r[0] for r in conn.execute("SELECT id::text FROM public.agency_payee_verifications WHERE agency_id = %s "
+                                           "ORDER BY verified_at, id", (agency,)).fetchall()]
+
+
+def test_every_later_verification_writes_one_alert_with_ids_and_field_names_only(mode, agencies):  # noqa: F811
+    agency, other = agencies
+    _verified(mode, agency, "payee-first")
+    _verified(mode, other, "payee-first-other")
+    assert notices(agency) == notices(other) == []  # the first one changes nothing
+    changed = {**FIELDS, "account_last4": "9876", "beneficiary_ref": "BEN-77"}
+    _, spend = approved(mode, "payee-second", ACTION, f"agency:{agency}", approval(changed, "XP"))
+    assert call(spend, agency, spend[1], fields=changed) == "verified"
+    first, second = events(agency)
+    want = {"kind": KIND, "agency_id": agency, "verification_id": second, "previous_verification_id": first,
+            "changed": "account_last4,beneficiary_ref"}
+    assert notices(agency) == [want] and notices(other) == []
+    # revoked first, then other details: the same alert, against the last details that were verified
+    _, spend = approved(mode, "payee-third-r", ACTION, f"agency:{agency}", revocation(agency))
+    assert call(spend, agency, spend[1], action="revoke", fields={}) == "revoked"
+    assert notices(agency) == [want]  # a revocation is no new verification
+    less = {k: v for k, v in changed.items() if k != "beneficiary_ref"}
+    _, spend = approved(mode, "payee-third", ACTION, f"agency:{agency}", approval(less, "XP"))
+    assert call(spend, agency, spend[1], fields=less) == "verified"
+    third = {**want, "verification_id": events(agency)[-1], "previous_verification_id": second,
+             "changed": "beneficiary_ref"}
+    assert notices(agency) == [want, third]
+    _, spend = approved(mode, "payee-same", ACTION, f"agency:{agency}", approval(less, "XP"))
+    assert call(spend, agency, spend[1], fields=less) == "verified"
+    assert notices(agency)[2]["changed"] == "none" and len(notices(agency)) == 3
+
+
+def test_a_refused_verification_writes_no_alert_and_no_alert_means_no_verification(verifier, agencies):  # noqa: F811
+    set_enforcement("draft")
+    agency = agencies[0]
+    _verified(verifier, agency, "payee-pair")
+    g, spend = approved(verifier, "payee-pair-2", ACTION, f"agency:{agency}", approval(OTHER, "XP"))
+    assert call(None, agency, spend[1], fields=OTHER) == "step_up_required"
+    with pytest.raises(REFUSED, match="step-up"):
+        call(spend, agency, spend[1], fields=FIELDS)
+    assert notices(agency) == [] and len(rows(agency)) == 1
+    with fixture_db() as conn:
+        conn.execute(f"ALTER TABLE public.system_alerts ADD CONSTRAINT test_only CHECK (context ->> 'kind' <> '{KIND}') "
+                     "NOT VALID")
+    try:
+        with pytest.raises(psycopg.errors.CheckViolation):
+            call(spend, agency, spend[1], fields=OTHER)
+        assert len(rows(agency)) == 1 and not spent(g)
+    finally:
+        with fixture_db() as conn:
+            conn.execute("ALTER TABLE public.system_alerts DROP CONSTRAINT test_only")
+    assert call(spend, agency, spend[1], fields=OTHER) == "verified"
+    assert len(notices(agency)) == 1 and notices(agency)[0]["changed"].split(",") == sorted(OTHER)
+
+
+def test_only_a_verification_writes_its_alert():
+    for role in ("hyperchat_app", "hyperchat_worker"):
+        with db(role) as conn, pytest.raises(psycopg.Error):
+            conn.execute("SELECT public.system_alert_record(%s, 'admin', %s, '{}')", (KIND, KIND))
 
 
 def test_without_a_passkey_draft_records_nothing_even_when_the_caller_commits(verifier, agencies):  # noqa: F811
@@ -396,6 +509,14 @@ def test_the_route_refuses_what_cannot_be_approved_before_asking(portal):  # noq
                    {"fields": {**FIELDS, "legal_name": "a\nb"}}):
         r = a.post(url, headers=h, json={"action": "verify", "fields": FIELDS, "evidence": EVIDENCE, **change})
         assert (r.status_code, r.json()["code"]) == (400, "bad_request"), r.text
+    long = "501001234567"
+    for change in ({"fields": {**FIELDS, "beneficiary_ref": long}}, {"reason": long}, {"evidence": {"note": long}},
+                   {"action": "revoke", "fields": {}, "reason": long}):
+        r = a.post(url, headers=h, json={"action": "verify", "fields": FIELDS, "evidence": EVIDENCE, **change})
+        assert (r.status_code, r.json()["code"]) == (400, "bad_request") and long not in r.text, r.text
+    with fixture_db() as conn:  # nobody was asked, so nothing was stored for an approval either
+        assert conn.execute("SELECT count(*) FROM public.stepup_challenges WHERE canonical LIKE '%%' || %s || '%%'",
+                            (long,)).fetchone()[0] == 0
     r = a.post("/api/v1/admin/agencies/00000000-0000-4000-8000-000000000000/verification", headers=h,
                json={"action": "revoke", "evidence": {"note": "x"}, "reason": "x"})
     assert r.status_code == 404

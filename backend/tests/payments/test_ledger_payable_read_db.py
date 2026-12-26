@@ -95,7 +95,8 @@ def test_the_reader_can_create_no_payout_instruction():
             "SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' "
             "AND c.relname LIKE 'ledger%'").fetchall()]
         before = conn.execute("SELECT count(*) FROM public.ledger_payout_instructions").fetchone()
-    assert held == {"ledger_payout_figures", "ledger_rule_tds"}
+    assert held == {"ledger_payout_figures", "ledger_rule_tds",
+                    "ledger_payout_donations", "ledger_payout_exported"}  # 0123: what the figures call, STABLE reads
     assert {"ledger_payout_instructions", "ledger_payout_batches"} <= set(tables)
     with db(READER) as conn:
         conn.execute("SET default_transaction_read_only = off")  # the missing right refuses, not the role's default

@@ -4,6 +4,7 @@ Isolation rules are in app.agency.auth. Nothing here accepts an x-api-key, a mai
 agency principal; agency routes answer only for an agency session presented from the agency tier.
 """
 
+import re
 import uuid
 from typing import Literal
 
@@ -212,7 +213,8 @@ async def _agencies(request: Request, where: str, params: tuple, limit: int = 20
 
 
 @admin_agencies_router.get("")
-async def list_agencies(request: Request, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+async def list_agencies(request: Request, limit: int = Query(50, ge=1, le=200),
+                        offset: int = Query(0, ge=0, le=100_000),
                         current: CurrentUser = Depends(require_admin)) -> dict:
     """Agencies, newest first, with their owner account and latest owner invitation state."""
     return {"agencies": await _agencies(request, "true", (), limit, offset)}
@@ -492,6 +494,11 @@ class VerificationIn(BaseModel):
 # 0104's payee fields; the database trims spaces from those not in _EXACT_FIELDS
 PAYEE_FIELDS = ("legal_name", "organization_type", "registration_id", "tax_id_type", "tax_id", "registered_address",
                 "payout_method", "account_last4", "bank_code", "beneficiary_ref")
+# Free text in which a long number is refused, as a full account number typed by mistake (9024's own rule and texts). Not
+# the tax and registration numbers, which may be long: the page warns about those.
+_FREE_TEXT = ("legal_name", "organization_type", "registered_address", "beneficiary_ref")
+LONG_NUMBER = re.compile("[0-9]{9}|[0-9]{3,6}([ -][0-9]{3,6}){2}")
+SHA256 = re.compile("[0-9A-Fa-f]{64}")
 _EXACT_FIELDS = {"tax_id_type", "payout_method", "account_last4", "bank_code"}
 
 
@@ -499,6 +506,10 @@ def verification_params(body: VerificationIn, country_code: str | None, current_
     """What the passkey approves, as agency_verification_record reads it back from the row it stores (9024): every
     payee field, the country, the reason and the evidence's SHA-256. A revocation stores only the last two
     and also names the verification it ends (`current_id`: the agency's newest event)."""
+    text = "\n".join([*(body.fields.get(k, "") for k in _FREE_TEXT), body.reason or "",
+                      canonical_json(body.evidence, max_string=4096)])
+    if LONG_NUMBER.search(SHA256.sub("", text)):
+        raise CanonicalError("a long number")  # never the number itself
     stored = {"action": body.action, "reason": (body.reason or "").strip(" ") or None,
               "evidence_sha256": sha256_hex(canonical_json(body.evidence, max_string=4096))}
     if body.action == "revoke":
@@ -515,7 +526,8 @@ def verification_params(body: VerificationIn, country_code: str | None, current_
 
 _VERIFICATION_REFUSALS = {
     "not_authorized": (403, "Only an active administrator can record a verification"),
-    "bad_request": (400, "Check the fields (known names only, masked details) and the evidence"),
+    "bad_request": (400, "Check the fields (known names only, masked details) and the evidence. A long number, such as "
+                         "a full account number, is refused"),
     "not_found": (404, "Agency not found"),
     "reason_required": (400, "A reason is required to revoke a verification"),
     "not_verified": (409, "The agency has no current verification to revoke"),
