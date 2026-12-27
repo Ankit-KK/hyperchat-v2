@@ -460,7 +460,8 @@ SHARES_SQL = f"""
                      CASE WHEN p_amount IS NOT NULL OR EXISTS (SELECT 1 FROM {RESERVES} r WHERE r.streamer_id = p_streamer)
                           THEN public.ledger_donation_arrived(b.o_donation_id) END AS arrived
               FROM public.ledger_payout_donations(p_streamer, p_as_of) b
-              JOIN public.donations x ON x.id = b.o_donation_id),
+              -- each donation by its key; as a plain join the planner reads the donations of every creator (OFFSET 0 keeps it)
+              CROSS JOIN LATERAL (SELECT z.moderation_status FROM public.donations z WHERE z.id = b.o_donation_id OFFSET 0) x),
         i AS MATERIALIZED (  -- read once, whatever plan joins it with the looks
             SELECT 'donation'::text AS item_kind, d.o_donation_id::text AS item_id, d.o_creator AS worth,
                    CASE WHEN NOT d.o_due OR d.o_held THEN 0 WHEN d.approved THEN d.o_creator

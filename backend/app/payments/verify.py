@@ -3177,7 +3177,7 @@ HEAD_DELTAS = {
               "ledger_payout_restore_confirmed": "120677e96b259cc90d7fc5ae3a3e4638",
               "ledger_payout_restore_guard": "79465085cf3ced6f7ab98c149551d7a4",
               "ledger_creator_exported_batches": "18bce798e591509dc5cc5c42aa39bddb",
-              "ledger_payout_shares": "23c0206aa3e01b086a41ab7e72793afc",
+              "ledger_payout_shares": "980fe1128ceff3962a4d1ed2074c270f",
               "ledger_creator_facts": "4bd936e02249b40d6e45e15a9171f7cb",
               "ledger_standing_rejections": "92bc7f62800e399f34082c2e59191319",
               "ledger_not_counting": "3cfd4838d64e29a140b90005aaed9cef",
