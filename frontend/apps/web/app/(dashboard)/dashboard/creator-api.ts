@@ -303,7 +303,6 @@ export const creatorApi = watched({
         },
       ),
     ),
-  /** Read only: the Custom Soundboard terms are accepted elsewhere (owner decision), so no accept call exists here. */
   /** The owner accepts exactly the version the server named. */
   acceptSoundboardTerms: (streamer: string, version: string) =>
     browserApi.post(

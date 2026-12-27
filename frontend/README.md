@@ -295,11 +295,16 @@ link. The links are secrets (anyone with one plays the creator's alerts):
 
 ### Creator dashboard: Custom Soundboard (phase 3d-2b)
 
-The Soundboard section reads `GET .../soundboard/terms` first and shows that state as text only: not available yet
-(not enabled, or the terms not accepted) or switched off by HyperChat (revoked). There is no accept control and no
-accept call in the client (owner decision: acceptance is not built here). Only when the terms say `usable` is the board
-read; a `403 soundboard_disabled` or `soundboard_terms_required` from any soundboard call switches the whole section to
-that text.
+The Soundboard section reads `GET .../soundboard/terms` first and shows that state: not available yet (not enabled, or
+the terms not accepted) or switched off by HyperChat (revoked). Only when the terms say `usable` is the board read; a
+`403 soundboard_disabled` or `soundboard_terms_required` from any soundboard call switches the whole section to that
+text.
+
+- Below it, unless revoked, are the full terms and, for the creator's current owner, an unticked box and "Accept the
+  terms", which sends exactly the version the server named to `POST .../soundboard/terms/accept`. Linked accounts read
+  only. It says accepted only when the server's next answer does; acceptance alone does not open the board.
+- The API answers only the version's id, so the text is held here per version (`TERMS_TEXT` in `soundboard-terms.tsx`).
+  For a version without a held text the section says the terms are being updated and offers nothing to accept.
 
 - The board (`GET .../soundboard`): visible sounds in order, then hidden ones, each with its picture (a signed URL the
   board answers), length and source. Play sends the sound's `slot_id` to `POST .../soundboard/play` for a
@@ -544,7 +549,7 @@ The screen in front of the creator dashboard for the legal-acceptance API (migra
   shows "Try again" rather than reopening into the same refusal.
 - Sign-out, the password change and identity verification stay reachable; the text says that, if the page is already live, donations, overlays and
   earnings are not affected. Each account records its own. The setup checklist shows the new `legal_accepted` row.
-- The Custom Soundboard's own terms are not part of this: still read only, with no accept button.
+- The Custom Soundboard's own terms are not part of this: they are shown and accepted in the Soundboard section.
 
 ## Sharing the apex with the marketing website
 
