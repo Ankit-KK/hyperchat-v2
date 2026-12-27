@@ -302,8 +302,8 @@ read; a `403 soundboard_disabled` or `soundboard_terms_required` from any soundb
 that text.
 
 - The board (`GET .../soundboard`): visible sounds in order, then hidden ones, each with its picture (a signed URL the
-  board answers), length and source. Play asks `POST .../soundboard/play` for a two-minute URL on each click; the
-  stored `audio_url` is only an identifier. Neither URL is stored.
+  board answers), length and source. Play sends the sound's `slot_id` to `POST .../soundboard/play` for a
+  two-minute URL on each click. Neither URL is stored.
 - Changes are one `PATCH .../soundboard` each (hide, show at the first free place, rename, move), then the board is
   read again. A move exchanges places with the nearest movable sound in one `reorder`; locked sounds keep their place
   and have only Play. Restore defaults asks first (`POST .../restore-defaults`).
@@ -354,8 +354,8 @@ screens yet beyond the signed-in shell; applications and invitations are the nex
 - **Step-up:** each call names the action it expects, and the target when it knows it (`withStepUp`'s `expect`). If
   the API names another, nothing is approved or sent. The approval step says in plain words what will happen and to
   whom (`approval.tsx` `describe`), beside the exact values the passkey signs.
-- **While enforcement is not `active`** the API never asks for a passkey, so approving or reopening an application and
-  inviting an administrator or a creator-linked account show the same plain-words confirmation, with the values about
+- **While enforcement is not `active`** the API never asks for a passkey for these actions: approving or reopening an application and
+  inviting an administrator or a creator-linked account. They show the same plain-words confirmation, with the values about
   to be sent and "no passkey is used yet", and only a confirmation sends them. Once it is `active`, the passkey
   approval shows those values before the first request, and asks again only when the API's values differ. The account
   invitation never needs one (Q3) and names its email.
