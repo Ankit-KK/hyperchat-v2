@@ -20,6 +20,7 @@ from app.soundboard.library import HypersoundLibrary, buyable_sounds, named_soun
 from app.soundboard.playback import PlaybackService
 from app.soundboard.service import SoundboardService
 from app.storage.memory import InMemoryObjectStore
+from tests.soundboard.test_soundboard_units import client  # noqa: F401 (fixture)
 
 BASE = "https://media.example.test"
 SECRET = SecretStr("TEST-ONLY-media-ids")
@@ -34,8 +35,8 @@ def store():
     return store
 
 
-def without_pictures(answer) -> str:
-    """The answer as text, without its picture links (signed, and so naming their own file)."""
+def as_text(answer) -> str:
+    """The whole answer as text."""
     return json.dumps(answer, default=lambda x: x.model_dump(mode="json"))
 
 
@@ -50,7 +51,7 @@ def test_the_old_field_can_hold_only_the_word_or_null(model):
 
 
 @pytest.mark.parametrize("secret", [SECRET, None])
-def test_the_library_answer_names_no_file_and_the_library_still_knows_every_key(client, store, secret):
+def test_the_library_answer_names_no_file_and_the_library_still_knows_every_key(client, store, secret):  # noqa: F811
     client.app.state.hypersounds = lib = HypersoundLibrary(store, secret)
     for _ in range(2):  # the second answer comes from the cache
         sounds = client.get("/api/v1/public/hypersounds").json()["sounds"]
@@ -95,7 +96,7 @@ def test_the_public_board_names_no_file_and_keeps_what_can_be_bought(store):
     assert complete and [(s.id, s.audio_url, s.buyable) for s in board.sounds] == [
         ("s1", "stored", True), ("s2", "stored", False)]
     assert [s.sound_id for s in board.sounds] == [lib.ids.sound_id("hypersounds/drum.mp3"), lib.ids.sound_id(OWN)]
-    text = without_pictures(board)
+    text = as_text(board)
     assert not [t for t in ("://", "hypersounds", "drum.mp3", "soundboards", "1111") if t in text], text
 
 
@@ -105,7 +106,7 @@ def test_the_creators_board_names_no_file_and_a_slot_still_plays(store):
                              current=SimpleNamespace(user=SimpleNamespace(id="u")))
     board = asyncio.run(board_service.board(access))
     assert [s.audio_url for s in (*board.active, *board.hidden)] == ["stored", None]
-    text = without_pictures(board)
+    text = as_text(board)
     assert not [t for t in ("://", "soundboards", "1111") if t in text], text
 
     class Limiter:

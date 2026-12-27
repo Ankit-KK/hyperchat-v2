@@ -55,7 +55,7 @@ const slot = (id: string, order: number | null, over: object = {}) => ({
   swappable_index: null,
   last_swapped_at: null,
   display_name: `Sound ${id}`,
-  audio_url: `https://bucket/sounds/${id}.mp3`,
+  audio_url: "stored",
   audio_duration_s: 3.2,
   image_url: `https://bucket/signed/${id}.png?sig=x`,
   image_type: "png",

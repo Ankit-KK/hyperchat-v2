@@ -48,7 +48,7 @@ Upload result:
 ```
 
 `url` is the first variant, the one written to the pointer column. Every variant (with its key, size and bytes) is
-kept in the upload's `creator_image_uploads` row, and the `GET` lists them while that record is current.
+kept in the upload's `creator_image_uploads` row, and the `GET` lists them (without the key) while that record is current.
 
 ### Background crop
 

@@ -33,6 +33,7 @@ All soundboard routes live under `/api/v1/dashboard/streamers/{streamer}/soundbo
 `id, source (platform|custom), is_visible, order_index, is_locked, swappable_index, last_swapped_at, display_name, audio_url, audio_duration_s, image_url, image_type, default_order_index`.
 
 - A creator's row is merged with its platform sound.
+- `audio_url` is the word `"stored"`, or `null` when the slot has no sound; never an address.
 - `budget` is `{swaps_used, swaps_limit: 15, window_days: 7, next_budget_slot_frees_at, slot_cooldowns{position: ends_at}}`.
 - Object keys are never returned in the board.
 
@@ -94,18 +95,18 @@ Platform hypersounds, donor uploads and legacy objects are never deleted; the st
 
 ## Hypersound library
 `GET /api/v1/public/hypersounds` (public, `Cache-Control: public, max-age=60`).
-- **Response:** `{sounds: [{id, sound_id, display_name, audio_url, thumb_url}]}`; `sound_id`: `media-access.md`.
+- **Response:** `{sounds: [{id, sound_id, display_name, audio_url, thumb_url}]}`; `sound_id`: `media-access.md`. `id` is the same
+  value as `sound_id`, and `audio_url` is always the word `"stored"`.
 - **Sounds:** listed from this environment's bucket, `hypersounds/*.mp3`.
 - **Thumbnails:** paired from `hypersound-thumbs/<same stem>`, preferring gif > jpg > jpeg > png, case-insensitive.
-- **URLs:** built from `HYPERCHAT_R2_PUBLIC_BASE_URL`.
 - **Caching:** the listing is cached for 60 s in-process; failures are not cached (502).
 
 ## Playing a sound
 
-Audio URLs in these responses are identifiers, not playable links (docs/media-access.md). Ask for one sound at a time:
+These responses carry no audio address (docs/media-access.md). Ask for one sound at a time:
 anonymous `POST /api/v1/public/streamers/{slug}/sounds/play` (only what checkout would sell), signed-in
 `POST /api/v1/dashboard/streamers/{streamer}/soundboard/play`; body `{"sound_id": "…"}` (public) or
-`{"slot_id": "…"}` (dashboard, the board's `id`); until every page sends those, `{"sound_url": "<listed URL>"}` works
+`{"slot_id": "…"}` (dashboard, the board's `id`); until release 3b a `{"sound_url": "…"}` from an older page works
 too. Exactly one of them. Answer
 `{"url": "<signed, 120 s>", "expires_in": 120}`.
 

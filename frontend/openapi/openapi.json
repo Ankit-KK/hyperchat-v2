@@ -1131,7 +1131,7 @@
       },
       "BoardPlayRequest": {
         "additionalProperties": false,
-        "description": "Creator preview: one slot of their own board, by its id or (as above) by its audio_url.",
+        "description": "Creator preview: one slot of their own board, by its id or (as above) by its URL.",
         "properties": {
           "slot_id": {
             "anyOf": [
@@ -2739,6 +2739,7 @@
         "additionalProperties": false,
         "properties": {
           "audio_url": {
+            "const": "stored",
             "title": "Audio Url",
             "type": "string"
           },
@@ -2747,8 +2748,15 @@
             "type": "string"
           },
           "id": {
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
           },
           "sound_id": {
             "anyOf": [
@@ -3576,7 +3584,7 @@
       },
       "PlayRequest": {
         "additionalProperties": false,
-        "description": "Anonymous preview: one sound, by its sound_id or (until every page sends that) by the URL a list returned.",
+        "description": "Anonymous preview: one sound, by its sound_id or (until every page sends that) by the URL lists used to return.",
         "properties": {
           "sound_id": {
             "anyOf": [
@@ -5232,8 +5240,16 @@
             "type": "number"
           },
           "audio_url": {
-            "title": "Audio Url",
-            "type": "string"
+            "anyOf": [
+              {
+                "const": "stored",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Url"
           },
           "default_order_index": {
             "anyOf": [
@@ -5425,6 +5441,7 @@
         "additionalProperties": false,
         "properties": {
           "audio_url": {
+            "const": "stored",
             "title": "Audio Url",
             "type": "string"
           },

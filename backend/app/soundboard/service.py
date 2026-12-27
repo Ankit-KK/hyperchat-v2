@@ -160,8 +160,9 @@ class SoundboardService:
         await self._enabled(access)
         rows, budget = await self.repo.board(access.streamer.id, access.streamer.slug)
         slots = [_resolve(r) for r in rows]
-        for s in slots:  # pictures are private objects too; audio_url stays the identifier (POST /play)
+        for s in slots:
             s["image_url"] = image_url(self.store, s["image_url"]) or ""
+            s["audio_url"] = "stored" if s["audio_url"] else None  # to play it: POST /play with the slot's id
         active = sorted((s for s in slots if s["is_visible"]), key=lambda s: (s["order_index"], s["id"]))
         hidden = sorted((s for s in slots if not s["is_visible"]),
                         key=lambda s: (s["default_order_index"] if s["default_order_index"] is not None else 999, s["id"]))
@@ -171,6 +172,12 @@ class SoundboardService:
                      budget=Budget(swaps_used=budget["used"], swaps_limit=rules.SWAP_BUDGET,
                                    window_days=rules.SWAP_WINDOW.days, next_budget_slot_frees_at=budget["frees_at"],
                                    slot_cooldowns={str(i): t for i, t in budget["cooldowns"].items() if t > now}))
+
+    async def sound_urls(self, access: StreamerAccess) -> dict[str, str]:
+        """{slot id: stored URL} of this board, for the server's own use (a preview). Same gate as board()."""
+        await self._enabled(access)
+        rows, _ = await self.repo.board(access.streamer.id, access.streamer.slug)
+        return {r["id"]: url for r in rows if (url := _resolve(r)["audio_url"])}
 
     async def apply(self, access: StreamerAccess, changes: SoundboardChanges) -> ChangesApplied:
         await self._enabled(access)

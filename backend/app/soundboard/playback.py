@@ -110,9 +110,9 @@ class PlaybackService:
     async def creator_preview(self, access, sound: BoardPlayRequest) -> dict:
         self._store()
         await self._limit(f"user:{access.current.user.id}", USER, user_id=str(access.current.user.id))
-        board = await self.soundboard.board(access)  # the same Custom Soundboard gate as reading the board
-        url = next((s.audio_url for s in (*board.active, *board.hidden)
-                    if (s.id == sound.slot_id if sound.slot_id else s.audio_url == sound.sound_url)), None)
+        urls = await self.soundboard.sound_urls(access)  # the same Custom Soundboard gate as reading the board
+        url = (urls.get(sound.slot_id) if sound.slot_id
+               else sound.sound_url if sound.sound_url in urls.values() else None)
         if not url:
             raise _not_found()
         return {"url": self._sign_sound(url, access.streamer.slug), "expires_in": PLAY_SECONDS}

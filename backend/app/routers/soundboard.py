@@ -17,6 +17,7 @@ from app.soundboard.models import (
     Board,
     BoardPlayRequest,
     ChangesApplied,
+    Hypersound,
     Hypersounds,
     ImageReplace,
     PlayUrl,
@@ -129,8 +130,8 @@ async def hypersounds(request: Request, response: Response) -> Hypersounds:
     library = getattr(request.app.state, "hypersounds", None)
     if library is None:
         raise ApiError(503, "Sound library unavailable", "library_not_configured")
-    result = await library.sounds()
+    sounds = await library.sounds()
     response.headers["Cache-Control"] = "public, max-age=60"
-    # the cached library keeps identifiers (checkout compares them); only this answer's thumbnails are signed
-    return result.model_copy(update={"sounds": [
-        s.model_copy(update={"thumb_url": image_url(library.store, s.thumb_url)}) for s in result.sounds]})
+    return Hypersounds(sounds=[
+        Hypersound(id=s.sound_id, sound_id=s.sound_id, display_name=s.display_name, audio_url="stored",
+                   thumb_url=image_url(library.store, s.thumb_url)) for s in sounds])

@@ -3,6 +3,8 @@
 Anonymous donor-page data only. OBS overlay settings and the leaderboard need an OBS token (app.obs); full creator
 settings need a dashboard session (app.dashboard)."""
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict
 
 
@@ -84,7 +86,7 @@ class Sound(_Model):
     # each kept 60 s). Checkout decides again, and also whether the creator can take donations.
     buyable: bool
     display_name: str
-    audio_url: str
+    audio_url: Literal["stored"]  # for pages opened before sound_id existed: never an address
     thumb_url: str | None
 
 
