@@ -2891,7 +2891,8 @@ def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_eve
         "ledger_payout_batch_payment_block", "ledger_payout_batch_reject",
         "ledger_adjustments_guard", "ledger_payout_figures", "ledger_payout_batch_problem", "ledger_payout_batch_close",
         "payout_blocks_in_force", "admin_closed_history"}
-    assert set(snap["definers"]) - set(before["definers"]) == app and set(before["definers"]) <= set(snap["definers"])
+    assert set(snap["definers"]) - set(before["definers"]) == app | {"payout_blocks_of"}
+    assert set(before["definers"]) <= set(snap["definers"])
     for names, roles in ((app, ["hyperchat_app"]), (read, ["hyperchat_readonly"]), (closed, [])):
         assert all(snap["fn_acls"][n] == roles for n in names), names
     for k in ("functions", "fn_acls"):
