@@ -231,6 +231,10 @@ jobs:
             bash .github/scripts/apt-install.sh curl ca-certificates gnupg sudo python3  # python3: the backup set check
             bash .github/scripts/pgdg-install.sh 15 && bash .github/scripts/pgdg-install.sh 17
             HYPERCHAT_THROWAWAY_CONTAINER=1 bash tests/e2e/postgres_cluster_check.sh'
+      - name: Restore start service on real systemd (throw-away units on this runner)
+        # The model tests cannot show what systemd does: that it runs the start in a service of its own, cleans up after it
+        # however it ends, and holds the lock. The runner is a virtual machine that is thrown away after the job.
+        run: sudo env HYPERCHAT_THROWAWAY_HOST=1 bash tests/e2e/restore_start_service.sh
 
   integration:
     # Three parts, each with its own PostgreSQL server and freshly migrated database. As one job the suites took 44 to

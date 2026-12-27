@@ -55,6 +55,7 @@ def test_check_names_are_stable_and_every_suite_still_runs():
     assert len(dev_only) == 1 and "ubuntu:24.04" in dev_only[0]["run"]
     # Strix run 13: setup_cluster.sh on throwaway 15 + 17 clusters, PGDG through the pinned-key installer
     pg = str(WORKFLOW["jobs"]["deploy-config"]["steps"])
+    assert "sudo env HYPERCHAT_THROWAWAY_HOST=1 bash tests/e2e/restore_start_service.sh" in pg
     assert "tests/e2e/postgres_cluster_check.sh" in pg and "HYPERCHAT_THROWAWAY_CONTAINER=1" in pg
     assert "pgdg-install.sh 15" in pg and "pgdg-install.sh 17" in pg
     audit = str(WORKFLOW["jobs"]["dependency-audit"]["steps"])  # security audit 2026-11-26
