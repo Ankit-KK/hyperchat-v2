@@ -23,8 +23,9 @@ for an empty one. The record holds numbers (a rename never changes one), Postgre
 the tables, and it is on the host, not in a database. It is for restores of a backup set (pg_dump) only, not for a copy
 of a whole server. It compares tables; triggers, functions and rights have a check of their own. Each list of tables is
 kept with the number of the migration at that time, also over the next stops: after a downgrade the newest list from that
-number or before counts. The documented limits are in the internal design record. Exit 0: yes, or written; 1: no, with
-the reason.
+number or before counts. After a restore the stored emails must have been started anew (email_delivery_restart(), migration
+0112): until then their start time is the one that came out of the backup. The documented limits are in the internal design
+record. Exit 0: yes, or written; 1: no, with the reason.
 """
 
 import json
@@ -51,7 +52,8 @@ SQL = ("SELECT json_build_object('server', (SELECT system_identifier::text FROM 
 CONTENT = ("users", "streamers", "donations", "payment_webhook_events")  # one row in one of them: the database is in use
 KEY = ("alembic_version", "sessions", *CONTENT)
 # Asked inside a database: its tables, the number of `sessions` (a new one when it is made anew), what alembic_version says,
-# and which of CONTENT have a row. query_to_xml, because a plain FROM on a missing table would be an error.
+# when the stored emails were started, and which of CONTENT have a row. query_to_xml, because a plain FROM on a missing table
+# would be an error.
 INSIDE = ("SELECT json_build_object('oid', (SELECT oid::bigint FROM pg_database WHERE datname = current_database()), "
           "'tables', (SELECT coalesce(json_agg(n.nspname || '.' || c.relname), '[]') FROM pg_class c "
           "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'f', 'm') "
@@ -59,6 +61,9 @@ INSIDE = ("SELECT json_build_object('oid', (SELECT oid::bigint FROM pg_database 
           "'sessions', to_regclass('public.sessions')::oid::bigint, "
           "'version', CASE WHEN to_regclass('public.alembic_version') IS NOT NULL THEN "
           "query_to_xml('SELECT * FROM public.alembic_version LIMIT 2', false, false, '')::text END, "
+          "'emails', CASE WHEN EXISTS (SELECT FROM pg_attribute WHERE attrelid = to_regclass('public.email_delivery_state') "
+          "AND attname = 'start_at' AND atttypid = 'timestamptz'::regtype) THEN query_to_xml("  # a number: no time zone in it
+          "'SELECT extract(epoch FROM start_at) AS start_at FROM public.email_delivery_state LIMIT 2', false, false, '')::text END, "
           f"'rows', (SELECT coalesce(json_agg(t), '[]') FROM unnest(ARRAY{list(CONTENT)}) t "
           "WHERE CASE WHEN to_regclass('public.' || t) IS NULL THEN false ELSE "
           "query_to_xml(format('SELECT 1 FROM public.%I LIMIT 1', t), false, false, '')::text LIKE '%<row%' END))")
@@ -113,13 +118,26 @@ def in_use(d: dict) -> bool:
     return not d["closed"] or bool(d["connected"])
 
 
+def only_row(table: str | None, column: str, form: str) -> str | None:
+    """What the one row of a query_to_xml answer says; None for no row, two, or another form."""
+    row = rf"<table[^>]*>\s*<row>\s*<{column}>({form})</{column}>\s*</row>\s*</table>\s*"
+    found = re.fullmatch(row, table or "")
+    return found[1] if found else None
+
+
 def version(inside: dict) -> int | None:
     """The number of the last migration; None unless alembic_version has one row, and it is a number."""
-    row = r"<table[^>]*>\s*<row>\s*<version_num>([0-9]+)</version_num>\s*</row>\s*</table>\s*"
-    found = re.fullmatch(row, inside.get("version") or "")
-    return int(found[1]) if found else None
+    number = only_row(inside.get("version"), "version_num", "[0-9]+")
+    return None if number is None else int(number)
 
 
+def emails(inside: dict) -> str | None:
+    """When the stored emails were started. Compared only for "still the same": it is no question of clocks."""
+    return only_row(inside.get("emails"), "start_at", "[0-9]+[.][0-9]+")
+
+
+EMAILS_SINCE = 112  # the migration that made email_delivery_state
+RESTART = 'sudo -u postgres psql -X -p <cluster port> -d "{}" -v ON_ERROR_STOP=1 -c "SELECT public.email_delivery_restart()"'
 FACTS = ("server", "oid", "sessions", "version", "tables")
 
 
@@ -127,11 +145,28 @@ def facts(seen: dict, oid: int) -> dict:
     """What `right` compares later."""
     inside = seen["inside"][oid]
     return {"server": seen["server"], "oid": oid, "sessions": inside["sessions"], "version": version(inside),
-            "tables": sorted(inside["tables"])}
+            "tables": sorted(inside["tables"]), "emails": emails(inside)}
 
 
 def one_database(a: dict, b: dict) -> bool:
     return all(a[k] == b[k] for k in ("server", "oid", "sessions"))
+
+
+def emails_started_anew(want: dict, inside: dict, db: dict, chosen: bool) -> None:
+    """No, while the stored emails are as the backup had them: they could be sent a second time. `want` holds the time as it
+    was right after pg_restore, or when a person chose the database. A set from before 0112 has none: its table is new."""
+    now, then, at, was = emails(inside), want.get("emails"), version(inside), want.get("version")
+    if at is not None and at < EMAILS_SINCE:
+        return
+    if now is None:
+        raise No(f"{label(db)}: the start time of the stored emails (email_delivery_state) is missing or cannot be read. Tell the owner")
+    if then is None and (was is None or was >= EMAILS_SINCE):
+        raise No(f"the record does not say how the stored emails of {label(db)} were after the restore, so nobody can tell whether "
+                 "they were started anew. Only `restore` leads on from here")
+    if now == then:
+        raise No(f"the stored emails of {label(db)} were not started anew since " +
+                 ("this database was chosen (if it was done before that, do it once more)" if chosen else "the restore") +
+                 f". Run: {RESTART.format(db['name'])}")
 
 
 def lists(record: dict) -> list[dict]:
@@ -260,6 +295,8 @@ def right(record: dict, seen: dict, env: str, typed: int, names: list[str]) -> s
     gone = sorted(set(wanted) - set(seen["inside"][want["oid"]]["tables"]))
     if gone:
         raise No(f"{label(db)} has lost tables since this was written down: {', '.join(gone)}. Only `restore` leads on from here")
+    if restore or record["chosen"]:
+        emails_started_anew(want, seen["inside"][want["oid"]], db, not restore)
     return (f"restored from {restore['set']}" if restore else "chosen by a person" if record["chosen"] else "original, no restore") + note
 
 

@@ -398,7 +398,7 @@ right_database() {  # right_database <record> <list of units>: WHICH and why it 
   services_open "$(sed 's/^enabled //' "$2")" || return 1
   seen || { fail "$WHY"; return 1; }
   if WHICH="$(databases right "$1" "$ENV_" "$OID" "${NAMES[@]}" <<<"$ANSWER")"; then ok "$DB_NAME ($OID) is the right database, and it is open: $WHICH"
-  else fail "$WHICH"; return 1; fi
+  else fail "${WHICH//<cluster port>/$DB_PORT}"; return 1; fi
 }
 look() {  # changes nothing: what `stop` would find now
   local i list="" said
