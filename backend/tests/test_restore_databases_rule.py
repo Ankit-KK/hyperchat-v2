@@ -961,15 +961,19 @@ def test_postgresql_answers_the_question_and_a_rename_changes_nothing(server):
     record = rule.begin(record, answer(), b)
     server.do(f'CREATE DATABASE "{b}"')
     record = rule.made(record, answer(), b)
-    server.do(MAKE + "; CREATE TABLE public.more (id int)", b)
+    server.do(MAKE + "; CREATE TABLE public.more (id int); CREATE TABLE public.email_delivery_state (start_at timestamptz); "
+              "INSERT INTO public.email_delivery_state VALUES ('2026-12-26 00:00:00+00')", b)
     record = rule.finish(record, answer(), b, "set", "ab")
     new = record["restore"]["oid"]
     with pytest.raises(rule.No, match="settings name"):
         rule.right(record, answer(), "dev", new, [a])
     server.do(f'ALTER DATABASE "{a}" RENAME TO "{a}_old"')
     server.do(f'ALTER DATABASE "{b}" RENAME TO "{a}"')
+    with pytest.raises(rule.No, match="not started anew since the restore"):
+        rule.right(record, answer(), "dev", new, [a])
+    server.do("UPDATE public.email_delivery_state SET start_at = start_at + interval '1 microsecond'", a)
     assert rule.right(record, answer(), "dev", new, [a]).startswith("restored")
-    for table in ("donations", "more"):  # one that the rule always wants, and one that only the record knows
+    for table in ("donations", "more", "email_delivery_state"):  # one that the rule always wants, and two that the record knows
         server.do(f"ALTER TABLE public.{table} RENAME TO away", a)
         with pytest.raises(rule.No, match=table):
             rule.right(record, answer(), "dev", new, [a])
