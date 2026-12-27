@@ -328,7 +328,7 @@ class AlertNotifier:
         self.alerts, self.discord, self.channel_id, self.app_env = alerts, discord, channel_id, app_env
         self.interval, self.batch, self.pace = interval, batch, pace  # pace: seconds between two messages
         self.scan = scan  # the worker scans holds (and delivers nothing); app.alert_delivery delivers only
-        self.held: dict[str, str] | None = None  # creator -> hold status at the last scan (None: not scanned yet)
+        self.held: dict[str, str | None] | None = None  # creator on hold -> its alerted status (None: not scanned yet)
         self.stopping: asyncio.Event | None = None
 
     @property
@@ -337,18 +337,19 @@ class AlertNotifier:
 
     async def scan_holds(self) -> int:
         """Alert each creator that went on hold, or whose hold reason changed, since the last scan. On the first scan
-        after a start, a hold whose
-        latest alert already carries the same code is not alerted again."""
+        after a start, a hold whose latest alert already carries the same code is not alerted again. A hold counts as
+        alerted only once its row is written: one over the hourly rate, or after a failed write, is tried again."""
         rows = await self.alerts.holds()
+        held = {r["streamer_id"]: r["alerted"] for r in rows} if self.held is None else self.held
+        self.held = {r["streamer_id"]: held.get(r["streamer_id"]) for r in rows}  # a cleared hold is forgotten
         new = 0
         for row in rows:
-            last = self.held.get(row["streamer_id"]) if self.held is not None else row["alerted"]
-            seen = last == row["status"]  # the same hold with the same reason: already alerted
-            if not seen:
-                await self.alerts.record(kind="payment_on_hold", source="payments", code=row["status"],
-                                         streamer_id=row["streamer_id"])
+            if self.held[row["streamer_id"]] == row["status"]:  # the same hold with the same reason: already alerted
+                continue
+            if await self.alerts.record(kind="payment_on_hold", source="payments", code=row["status"],
+                                        streamer_id=row["streamer_id"]) is not None:
+                self.held[row["streamer_id"]] = row["status"]
                 new += 1
-        self.held = {r["streamer_id"]: r["status"] for r in rows}
         return new
 
     async def _send(self, payload: dict) -> None:

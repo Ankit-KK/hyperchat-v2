@@ -187,7 +187,8 @@ async def _admin_row(request: Request, request_id: str) -> dict:
 
 @admin_termination_router.get("")
 async def admin_list_termination_requests(request: Request, state: str = "open",
-                                          limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                                          limit: int = Query(50, ge=1, le=200),
+                                          offset: int = Query(0, ge=0, le=100_000),
                                           current: CurrentUser = Depends(require_admin)) -> dict:
     """Termination requests, newest first; state: open (default), withdrawn, approved, refused, closed or all."""
     if state != "all" and state not in STATES:

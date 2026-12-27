@@ -70,7 +70,7 @@ which raises one `alerts_rate_limited`.)
 - **Severity:** `error`, except `captured_without_donation`, `payment_capture_unfinalized`, `ledger_payout_blocked` and `fx_settlement_conflict` (`critical`), the reversal kinds of 0084 (as their rows say), a resolution (`info`) and `exchange_rates_owner_override` (`warning`).
 - **What an alert holds:** only the kind, the source, a short code, database ids and timestamps. It never holds a donor name, a message, a token or a key.
 - **Recording never fails the work:** if a job's alert cannot be written, the failure is logged and the job stays `failed` as before.
-- **Payment holds:** the loop reads the hold from the health row that checkout writes. The payments code is not changed while the PAY-15 soak runs. `network_error` is transient (checkout answers 502), so it is never alerted. The loop remembers which creators were on hold at its last scan. After a worker restart, a hold that already has an alert with the same code is not alerted again.
+- **Payment holds:** the loop reads the hold from the health row that checkout writes. The payments code is not changed while the PAY-15 soak runs. `network_error` is transient (checkout answers 502), so it is never alerted. The loop remembers which holds it has alerted, each only after its alert was written: a hold over the hourly limit, or after a failed write, is tried again at the next scan. After a worker restart, a hold that already has an alert with the same code is not alerted again.
 - **Backups:** no backend code path reports a backup failure, so backups have no alert here. Backup and off-site failures stay with the host's systemd `OnFailure` units from the S0-6 monitoring work. Those units are installed on the server and are not in this repository.
 
 ## Delivery
@@ -81,7 +81,7 @@ HYPERCHAT_DISCORD_BOT_TOKEN=               # the bots' token posts the message (
 HYPERCHAT_ALERT_POLL_SECONDS=30            # loop interval and retry backoff base (5..3600)
 ```
 
-- **The bot token on DEV:** a systemd credential (`LoadCredential=discord-bot-token:...`, deploy/README.md "Alert bot token as a systemd credential (DEV)"), never `HYPERCHAT_DISCORD_BOT_TOKEN`. With the credential, an environment token beside it refuses the start. `HYPERCHAT_ALERT_DISCORD_BOT_ID` (optional) makes startup check with Discord (`GET /users/@me`) that the token is that bot's, and refuse otherwise (`wrong_bot`, exit 2). Production keeps the environment token until its own switch.
+- **The bot token on DEV:** a systemd credential (`LoadCredential=discord-bot-token:...`, deploy/README.md "Alert bot token as a systemd credential (DEV)"), never `HYPERCHAT_DISCORD_BOT_TOKEN`. With the credential, an environment token beside it refuses the start. `HYPERCHAT_ALERT_DISCORD_BOT_ID` (optional) makes startup check with Discord (`GET /users/@me`) that the token is that bot's, and refuse otherwise (`wrong_bot`, or `bot_check_rejected` for a refused token; exit 2). While Discord cannot be reached, the process stays up, sends nothing, logs a warning and asks again after 1 second, then twice as long each time, up to 5 minutes (or as long as a 429 asks for, at most an hour). The unit is active meanwhile; `check-alert-delivery.sh post` says whether the running process has passed the check. Production keeps the environment token until its own switch.
 - **When it sends:** only when both the channel and the bot token are set. Delivery does not need `HYPERCHAT_BOTS_ENABLED`.
 - **Where it runs:** `python -m app.alert_delivery` (`deploy/systemd/hyperchat-alert-delivery.service`, `hyperchat-prod-alert-delivery.service`), with `HYPERCHAT_DB_USER=hyperchat_alertdelivery` (it refuses any other role) and only the settings in `deploy/alert-delivery.env.example`. It runs as `hyperchat[-prod]-alerts` from its own root-owned copy of the release, `/opt/hyperchat[-prod]-alerts` (RG-1), which `deploy/tools/release-trees.sh` switches together with the API's; it never gets the API's group, `api.env` or the step-up socket (deploy/README.md "Process release trees"). Installing it on DEV or production is a separate owner go; until then alerts are recorded and listed, not sent.
 - **Outside production:** the channel must also be on `HYPERCHAT_BOT_RECIPIENT_ALLOWLIST` (bots D13). Otherwise the process logs `not_allowlisted` and exits: nothing is sent.
@@ -94,7 +94,7 @@ A failed send is the channel's fault, never the alert's. Before 0107 each alert 
 
 | Discord's answer | What happens |
 |---|---|
-| accepted | `notified_at` set |
+| accepted (any 2xx, even with an answer that cannot be read) | `notified_at` set |
 | 401, 403, 404, 429, 5xx, timeout, network error | recorded on the alert (`delivery_attempts`, `delivery_attempted_at`, `delivery_error`) and on the channel. Everything waits `interval × 2^n`, at most 15 minutes, and as long as a 429 asks for (`not_before`, at most an hour; it holds for every delivery process and after a restart). Then one alert is tried: critical first, then the least tried |
 | another 4xx (the text is refused) | sent once more as a fixed short text with the alert id (`delivery_note: shortened`). Refused too: the channel's fault, as above |
 

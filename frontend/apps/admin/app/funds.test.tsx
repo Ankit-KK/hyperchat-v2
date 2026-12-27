@@ -379,17 +379,19 @@ describe("recording an agency payment", () => {
       expect(await screen.findByRole("button", { name: "Approve with passkey" })).toBeTruthy(); // the right action
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
       expect(await screen.findByText("The action was not approved.")).toBeTruthy();
-      expect(posts()).toHaveLength(1); // the first request only: nothing was sent with a grant
+      expect(posts()).toHaveLength(0); // asked before the first request
       want = { action: "agency.invoice.decide", target, params: {} };
       await act(async () =>
         fireEvent.click(
           screen.getByRole("button", { name: which === "pay" ? "Record the payment…" : "Void the payment…" }),
         ),
       );
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" })));
       expect(
         await screen.findByText(/asked to approve a different action, so nothing was approved or sent/),
       ).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
+      expect(posts()).toHaveLength(1); // nothing was sent with a grant
     },
   );
 });

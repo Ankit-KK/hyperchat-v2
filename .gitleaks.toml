@@ -26,6 +26,8 @@ regexes = [
     '''^wrong-pass-123$''',
     '''^wrong-secret-0123456789$''',
     '''^whsec_test_0123456789$''',
+    '''^sk_test_TESTONLYkey$''',
+    '''^rk_test_TESTONLYkey$''',
     '''^sentinel-secret-d5-0f3a9c$''',
     '''^123456789012345678$''',
 ]
