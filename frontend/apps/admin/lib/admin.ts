@@ -358,6 +358,8 @@ export type AdminUser = {
   last_login_at: string | null;
   created_at: string;
 };
+/** One account read by its id: only what identifies it. */
+export type Account = Pick<AdminUser, "id" | "email" | "role" | "is_active">;
 export type Role = "streamer" | "admin" | "user";
 export type UserPatch = { role?: Role; is_active?: boolean; streamer_id?: string | null };
 
@@ -371,6 +373,8 @@ export const users = {
         page(offset, { ...(q ? { q } : {}), ...(role ? { role } : {}), ...(active ? { active } : {}) }),
       ),
     ),
+  one: async (id: string) =>
+    cast<{ user: Account }>(await adminApi.get("/api/v1/admin/users/{user_id}", user(id))),
   change: async (id: string, patch: UserPatch, grant: string | null) =>
     cast<{ user: AdminUser; changed: string[]; sessions_revoked: number }>(
       await adminApi.patch("/api/v1/admin/users/{user_id}", patch, {
@@ -565,9 +569,13 @@ export type AdminDonation = {
   net_inr: number;
   message: string | null;
   message_visible: boolean;
-  voice_message_url: string | null;
-  hypersound_url: string | null;
-  media_url: string | null;
+  has_voice: boolean;
+  has_hypersound: boolean;
+  has_media: boolean;
+  /** Only "stored" or null; an API from before has_* sends them without it. */
+  voice_message_url?: string | null;
+  hypersound_url?: string | null;
+  media_url?: string | null;
   ai_kind: string | null;
   moderation_status: string;
   reversal_flag: string | null;

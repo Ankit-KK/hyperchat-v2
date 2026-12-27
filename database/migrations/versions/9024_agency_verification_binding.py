@@ -2,7 +2,7 @@
 deployment needs its own go.
 
 Revision ID: 9024 (placeholder; 0133 is allocated and is taken at the merge, after 0132)
-Revises: 0123 (temporary)
+Revises: 0124 (temporary)
 
 * agency_verification_record: 0104's text with five changes (same signature, result columns, owner and ACL).
   1. 'verify' is approved for exactly the row it stores. The parameters are read back from the stored row: the action,
@@ -38,7 +38,7 @@ import pathlib
 from alembic import op
 
 revision = "9024"
-down_revision = "0123"
+down_revision = "0124"
 branch_labels = None
 depends_on = None
 
