@@ -106,9 +106,17 @@ all_are() {  # all_are <answer> <question> <units>
   for a in "${ANSWERS[@]}"; do [ "$a" = "$want" ] || return 1; done
 }
 
+unfinished() { fail "a start ended before it was complete: run '$SELF $ENV_ stop' first"; }
 read_unit() {  # `cat` fails when a loaded lock file is gone from the disk: `stop` reloads, and locks again right after
-  ask_quietly systemctl cat "$1" ||
-    { [ "$MODE" = stop ] && run systemctl daemon-reload && ask_quietly systemctl cat "$1"; } || refuse "cannot read $1"
+  if ask_quietly systemctl cat "$1"; then return; fi
+  if [ "$MODE" = stop ]; then
+    if run systemctl daemon-reload && ask_quietly systemctl cat "$1"; then return; fi
+  elif [ -e "$MARK" ]; then  # a start that was killed between its lock files and the reload: `stop` puts that right
+    unfinished
+    echo "$1 cannot be read; nothing was changed"
+    exit 1
+  fi
+  refuse "cannot read $1"
 }
 find_units() {  # UNITS: the installed ones; LOCKED: those a lock fits (all but masked ones); API: by its listener
   local i text socket service
@@ -206,7 +214,7 @@ starts_since() {  # the API's starts since <epoch>, in STARTS
 
 check() {  # changes nothing; adds to BAD
   local i since oldest
-  [ ! -e "$MARK" ] || fail "a start ended before it was complete: run '$SELF $ENV_ stop' first"
+  [ ! -e "$MARK" ] || unfinished
   lock_is on "${LOCKED[@]}"
   if per_unit is-active -- "${UNITS[@]}"; then
     for i in "${!UNITS[@]}"; do

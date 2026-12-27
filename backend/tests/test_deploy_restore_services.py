@@ -1333,6 +1333,33 @@ def test_a_start_killed_before_any_of_its_commands_ends_started_or_locked(tmp_pa
     assert ends == {True, False}
 
 
+def left_half_way(h, down, out):
+    """A start that ended with its mark: nothing starts, `check` and `start` change nothing and name `stop`, which locks again."""
+    loaded = {u for u, x in h.model["units"].items() if x["loaded"]}
+    h.crash()
+    assert not set(h.running()) & loaded, out
+    units = h.model["units"]
+    for mode in ("check", "start"):
+        code, said = h.do(mode)
+        assert code == 1 and "a start ended before it was complete" in said and h.model["units"] == units and h.mark.exists(), said
+    code, said = h.do("stop")
+    assert code == 0 and "NOTE  a start ended before it was complete" in said and h.at_rest() == down and not h.mark.exists(), said
+
+
+@needs_bash
+@pytest.mark.parametrize("unit", ["stepup", "api", "worker"])
+def test_a_start_killed_between_its_lock_files_and_the_reload_still_names_stop(tmp_path, unit):
+    """systemd has the lock and the file is gone, so it cannot show the unit. One case for each time `start` unlocks."""
+    h = small(tmp_path)
+    assert h.do("stop")[0] == 0
+    down = h.model["units"]
+    (tmp_path / "power_cut").touch()
+    h._tool("rm", f'"{shutil.which("rm")}" "$@"\ncase "$*" in *hyperchat-{unit}.service.d*) kill -s KILL 0 ;; esac')
+    out = h.do("start")[1]
+    assert h.mark.exists() and h.model["units"][f"hyperchat-{unit}.service"]["loaded"] and not h.lock_file(f"{unit}.service").exists(), out
+    left_half_way(h, down, out)
+
+
 @needs_bash
 def test_a_start_that_nobody_could_clean_up_after_is_noticed(tmp_path):
     """And what it had not unlocked yet stays down when every service is killed."""
@@ -1343,17 +1370,14 @@ def test_a_start_that_nobody_could_clean_up_after_is_noticed(tmp_path):
     for n in itertools.count(1) if EVERY else itertools.count(20, 15):
         h.back(begin)
         out = h.do("start", kill_at=n)[1]
+        if h.mark.exists():
+            left += 1
+            left_half_way(h, down, f"at {n}: {out}")
+            continue
         loaded = {u for u, x in h.model["units"].items() if x["loaded"]}
         h.crash()
         assert not set(h.running()) & loaded, f"at {n}: {out}"
-        if h.mark.exists():
-            left += 1
-            for mode in ("check", "start"):
-                code, out = h.do(mode)
-                assert code == 1 and "a start ended before it was complete" in out, out
-            code, out = h.do("stop")
-            assert code == 0 and "NOTE  a start ended before it was complete" in out and h.at_rest() == down and not h.mark.exists(), out
-        elif not h.stopped.exists():
+        if not h.stopped.exists():
             break
     assert left >= 2
 
