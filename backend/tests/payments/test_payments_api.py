@@ -713,6 +713,15 @@ def test_a_media_upload_id_needs_the_creator_switch(client, world):
     assert r.status_code == 403 and world.razorpay.calls == []
 
 
+@pytest.mark.parametrize("amount, field, error", [(30, "hypersound_url", "Invalid HyperSound"),
+                                                  (150, "voice_message_url", "Invalid voice message"),
+                                                  (100, "media_url", "Invalid media")])
+def test_the_word_stored_is_refused_before_any_order_exists(client, world, amount, field, error):
+    """What an older page would send back: its answer holds the word where the address was."""
+    world.store.seed_library("hypersounds/Air Horn.mp3")
+    refused(world, checkout(client, amount=amount, **{field: "stored"}), error)
+
+
 def test_an_identifier_never_travels_with_another_attachment(client, world):
     """Not even with the URL of the same file: the server never chooses between two files."""
     voice, voice_key = seed_upload(world, "voice")

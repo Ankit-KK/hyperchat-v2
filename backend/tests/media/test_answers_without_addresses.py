@@ -51,7 +51,7 @@ def test_the_old_field_can_hold_only_the_word_or_null(model):
 
 
 @pytest.mark.parametrize("secret", [SECRET, None])
-def test_the_library_answer_names_no_file_and_the_library_still_knows_every_key(client, store, secret):  # noqa: F811
+def test_the_library_answer_carries_no_address_and_the_library_still_knows_every_key(client, store, secret):  # noqa: F811
     client.app.state.hypersounds = lib = HypersoundLibrary(store, secret)
     for _ in range(2):  # the second answer comes from the cache
         sounds = client.get("/api/v1/public/hypersounds").json()["sounds"]
@@ -90,7 +90,7 @@ class Repo:
         return rows, {"used": 0, "frees_at": None, "cooldowns": {}}
 
 
-def test_the_public_board_names_no_file_and_keeps_what_can_be_bought(store):
+def test_the_public_board_carries_no_address_and_keeps_what_can_be_bought(store):
     lib = HypersoundLibrary(store, SECRET)
     board, complete = asyncio.run(PublicService(Repo(), store=store).soundboard("creator-a", lib))
     assert complete and [(s.id, s.audio_url, s.buyable) for s in board.sounds] == [
@@ -100,7 +100,7 @@ def test_the_public_board_names_no_file_and_keeps_what_can_be_bought(store):
     assert not [t for t in ("://", "hypersounds", "drum.mp3", "soundboards", "1111") if t in text], text
 
 
-def test_the_creators_board_names_no_file_and_a_slot_still_plays(store):
+def test_the_creators_board_carries_no_address_and_a_slot_still_plays(store):
     board_service = SoundboardService(Repo(), store, None)
     access = SimpleNamespace(streamer=SimpleNamespace(id="1", slug="creator-a"),
                              current=SimpleNamespace(user=SimpleNamespace(id="u")))
