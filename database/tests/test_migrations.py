@@ -9791,6 +9791,10 @@ def test_0125_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its
         _raw_0125(*FORGET_0125)
         after = _reserves_0125()
         assert after[3] == 13 and after[5] > 0 and after[6:] == (False, (5, 30, 6, True))
+        with _owner() as conn:  # the one function that switches just-in-time compilation off, for itself and what it calls
+            assert conn.execute("SELECT oid::regprocedure::text, proconfig, prosecdef FROM pg_proc WHERE EXISTS (SELECT 1 FROM "
+                                "unnest(proconfig) c WHERE c LIKE 'jit%')").fetchall() == [
+                ("payout_blocks_of(uuid[],timestamp with time zone)", ["search_path=pg_catalog, pg_temp", "jit=off"], True)]
         assert set(after[1]) - set(before[1]) == {*(f"ledger_adjustments.{c}" for c in (
             "currency", "follows_id", "grant_id", "entry_no", "previous_sha256", "undoes_id", "covers", "held_back", "seen_mark",
             "entered_at", "resolves_id", "left_inr_paise")),

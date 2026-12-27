@@ -1017,10 +1017,12 @@ CLOSE_SQL = _once(CLOSE_SQL, _LOCKED, f"""{_LOCKED}
 # of the batch. Both are called, never copied: a later migration that replaces one of them changes this answer too. The
 # blocks of one creator are the blocks of a list of one. Asked after ledger_payout_lock(), in a statement of its own, so no
 # source changes before the step ends.
+# jit = off: the estimate of these reads is far above the server's limit for just-in-time compilation, and compiling them
+# takes longer than running them. The setting ends with the call and is for the functions called inside too.
 BLOCKS_OF_SQL = f"""
     CREATE FUNCTION public.payout_blocks_of(p_streamers uuid[], p_as_of timestamptz)
     RETURNS TABLE (o_streamer uuid, o_scope text, o_donation_id uuid, o_reason text, o_since timestamptz, o_detail text)
-    LANGUAGE plpgsql STABLE {SEC} AS $$
+    LANGUAGE plpgsql STABLE {SEC} SET jit = off AS $$
     BEGIN
         IF p_streamers IS NULL OR array_position(p_streamers, NULL) IS NOT NULL OR p_as_of IS NULL THEN
             RAISE EXCEPTION 'payout_blocks_of: creators and an as-of time are required'

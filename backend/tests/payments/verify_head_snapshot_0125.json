@@ -47874,10 +47874,10 @@
   }
  },
  "heads": {
-  "0125": "ba7adf1b8e2c08cbef3a1fb090000b2e5fb012de8d66255fd5838b0bc7bacf96"
+  "0125": "1f3047d0f5f198246873094758ca7db2736402693919bd82064c6d0ab3ef3618"
  },
  "snapshots": {
-  "ba7adf1b8e2c08cbef3a1fb090000b2e5fb012de8d66255fd5838b0bc7bacf96": {
+  "1f3047d0f5f198246873094758ca7db2736402693919bd82064c6d0ab3ef3618": {
    "column_acl": [
     [
      "donations",
@@ -50627,7 +50627,8 @@
      "args": "p_streamers uuid[], p_as_of timestamp with time zone",
      "lanname": "plpgsql",
      "proconfig": [
-      "search_path=pg_catalog, pg_temp"
+      "search_path=pg_catalog, pg_temp",
+      "jit=off"
      ],
      "provolatile": "s",
      "returns": "record",

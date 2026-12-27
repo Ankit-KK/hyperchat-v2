@@ -172,7 +172,11 @@ def test_only_the_owner_may_ask_for_a_list_of_creators():
             "WHERE oid = 'public.payout_blocks_in_force(uuid, timestamptz)'::regprocedure)), "
             "NOT EXISTS (SELECT 1 FROM aclexplode(COALESCE(proacl, acldefault('f', proowner))) a WHERE a.grantee <> proowner) "
             "FROM pg_proc WHERE oid = %s::regprocedure", (OF,)).fetchone() == (
-                "s", True, ["search_path=pg_catalog, pg_temp"], True, True)
+                "s", True, ["search_path=pg_catalog, pg_temp", "jit=off"], True, True)
+        # this one function only: no other, no role and no database
+        assert conn.execute("SELECT oid::regprocedure::text FROM pg_proc WHERE proconfig::text LIKE '%jit%'").fetchall() == [
+            ("payout_blocks_of(uuid[],timestamp with time zone)",)]
+        assert conn.execute("SELECT count(*) FROM pg_db_role_setting WHERE setconfig::text LIKE '%jit%'").fetchone() == (0,)
 
 
 @pytest.mark.parametrize("reason", REASONS)

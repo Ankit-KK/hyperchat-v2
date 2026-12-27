@@ -3163,7 +3163,7 @@ HEAD_DELTAS = {
                        "p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer", "record", "plpgsql", _SPT_ONLY,
                        "s"),
                    "payout_blocks_of": _fn("p_streamers uuid[], p_as_of timestamp with time zone", "record", "plpgsql",
-                                           _SPT_ONLY, "s")},
+                                           (*_SPT_ONLY, "jit=off"), "s")},
         pins={"ledger_shadow_adjustment_record": "ebdc24664a668b98cb800d4d9e6d80a5",  # md5(prosrc)
               "ledger_creator_reserve_record": "a277deced3411bb932ec79c485d89eff",
               "ledger_payout_restore_confirm": "6c9abd597afd50e0a448b94dcfdac2b3",
