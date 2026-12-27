@@ -50,12 +50,13 @@ and then runs every check it runs for a URL. The donation always stores the serv
 | `upload_id` | `<ms>.<32 hex random>.<ext>`; the key's random part is an HMAC of it with the creator and the folder | checkout, for that creator and that kind of file |
 | slot `id` | the database id | the creator's own preview, on their own board |
 
-- **Secret:** `HYPERCHAT_UPLOAD_GRANT_SECRET`. Without it `sound_id` is null and identifiers are refused; URLs still work.
+- **Secret:** `HYPERCHAT_UPLOAD_GRANT_SECRET`. Without it `sound_id` is null and identifiers are refused, and
+  since release 3a no answer carries a URL to use instead: set it before 3a is deployed.
   Changing it ends the identifiers in open pages (reload), never a donation already made.
 - **Encoding:** every hashed field is written with its byte length, so two different inputs never give the same message.
 - **Releases:** 1, both forms sent and accepted; 2, the pages send identifiers; 3a (this one), the lists and upload
-  answers carry the word `stored` where the URL was, and URLs are still accepted; 3b, URLs are refused as input. 3b needs
-  the owner's approval. Going back: the pages first, then the API (an older API refuses the new fields).
+  answers carry the word `stored` where the URL was, and URLs are still accepted; 3b, URLs are refused as input. 3a and
+  3b each need the owner's approval. Going back: the pages first, then the API (an older API refuses the new fields).
 - **A page left open since before release 2** can still buy a sound from a list it had already read. A file it uploads
   under 3a comes back without a URL, so its checkout is refused before an order exists; reloading the page helps.
 - **Limits that stay:** an `upload_id` is valid for 23 hours, for one creator and one kind of file, and is not tied to a
