@@ -189,16 +189,18 @@ def test_library_pairs_sounds_with_preferred_thumbnails():
                 "hypersound-thumbs/boom_boom.jpeg", "hypersound-thumbs/boom_boom.jpg", "hypersound-thumbs/x.webp",
                 "hypersounds/sp ace.mp3"):
         store.seed_library(key)
-    sounds = asyncio.run(HypersoundLibrary(store).sounds()).model_dump()["sounds"]
+    sounds = [s._asdict() for s in asyncio.run(HypersoundLibrary(store).sounds())]
     assert [s.pop("sound_id") for s in sounds] == [None] * 4  # no secret: no identifier
     base = "https://media.example.test/"
     assert sounds == [
-        {"id": "Boom_Boom", "display_name": "Boom Boom", "audio_url": base + "hypersounds/Boom_Boom.MP3",
+        {"key": "hypersounds/Boom_Boom.MP3", "display_name": "Boom Boom", "url": base + "hypersounds/Boom_Boom.MP3",
          "thumb_url": base + "hypersound-thumbs/boom_boom.jpg"},                       # jpg beats jpeg
-        {"id": "air-horn", "display_name": "Air Horn", "audio_url": base + "hypersounds/air-horn.mp3",
+        {"key": "hypersounds/air-horn.mp3", "display_name": "Air Horn", "url": base + "hypersounds/air-horn.mp3",
          "thumb_url": base + "hypersound-thumbs/AIR-HORN.gif"},                        # gif beats png
-        {"id": "no_thumb", "display_name": "No Thumb", "audio_url": base + "hypersounds/no_thumb.mp3", "thumb_url": None},
-        {"id": "sp ace", "display_name": "Sp Ace", "audio_url": base + "hypersounds/sp%20ace.mp3", "thumb_url": None},
+        {"key": "hypersounds/no_thumb.mp3", "display_name": "No Thumb", "url": base + "hypersounds/no_thumb.mp3",
+         "thumb_url": None},
+        {"key": "hypersounds/sp ace.mp3", "display_name": "Sp Ace", "url": base + "hypersounds/sp%20ace.mp3",
+         "thumb_url": None},
     ]
 
 
@@ -211,11 +213,11 @@ def test_library_caches_and_never_caches_failures():
     assert (exc.value.status, exc.value.error) == (502, "Sound library unavailable")
     store.fail_with = None
     store.seed_library("hypersounds/a.mp3")
-    assert len(asyncio.run(lib.sounds()).sounds) == 1
+    assert len(asyncio.run(lib.sounds())) == 1
     store.seed_library("hypersounds/b.mp3")
-    assert len(asyncio.run(lib.sounds()).sounds) == 1          # cached for 60 s
+    assert len(asyncio.run(lib.sounds())) == 1          # cached for 60 s
     now[0] += library.CACHE_SECONDS + 1
-    assert len(asyncio.run(lib.sounds()).sounds) == 2
+    assert len(asyncio.run(lib.sounds())) == 2
     with pytest.raises(ApiError) as exc:
         asyncio.run(HypersoundLibrary(None).sounds())
     assert exc.value.status == 503
@@ -290,7 +292,7 @@ def test_the_app_gives_the_library_the_upload_secret(monkeypatch, secret):
     finally:
         get_settings.cache_clear()
     expected = MediaIds(SecretStr(secret)).sound_id("hypersounds/drum.mp3") if secret else None
-    assert sound["sound_id"] == expected and sound["audio_url"].endswith("/hypersounds/drum.mp3")
+    assert (sound["sound_id"], sound["display_name"]) == (expected, "Drum")
 
 
 def test_public_hypersound_route(client):
@@ -302,9 +304,10 @@ def test_public_hypersound_route(client):
     r = client.get("/api/v1/public/hypersounds")
     assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=60"
     [sound] = r.json()["sounds"]
-    assert sound.pop("sound_id") == lib.ids.sound_id("hypersounds/drum.mp3") is not None
-    thumb = sound.pop("thumb_url")  # signed: the bucket is private; the audio URL stays the identifier
-    assert sound == {"id": "drum", "display_name": "Drum", "audio_url": "https://pub-dev.r2.dev/hypersounds/drum.mp3"}
+    sound_id = lib.ids.sound_id("hypersounds/drum.mp3")
+    thumb = sound.pop("thumb_url")  # signed: the bucket is private
+    assert sound == {"id": sound_id, "sound_id": sound_id, "display_name": "Drum", "audio_url": "stored"}
+    assert sound_id is not None
     assert "/hypersound-thumbs/drum.gif?" in thumb and "X-Amz-Signature=" in thumb
     assert "set-cookie" not in r.headers
     assert client.post("/api/v1/public/hypersounds").status_code == 405

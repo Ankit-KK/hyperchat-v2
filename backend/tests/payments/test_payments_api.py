@@ -745,10 +745,10 @@ def test_the_public_board_says_what_checkout_sells(world):
         return (await service.soundboard("creator-a", lib))[0].sounds, await buyable_sounds(creator, lib, world.public_repo)
 
     sounds, sold = asyncio.run(read())
-    [unplaced] = [s for s in sounds if s.audio_url.endswith("/Unplaced.mp3")]
+    [unplaced] = [s for s in sounds if s.display_name == "Unplaced"]
     assert unplaced.sound_id is None and not unplaced.buyable
     assert {s.sound_id for s in sounds if s.buyable} == {IDS.sound_id(k) for k in sold.values()} != set()
-    own = [s for s in sounds if "/soundboards/" in s.audio_url]
+    own = [s for s in sounds if s.id in ("s2", "s3")]  # an override and a custom sound
     assert len(own) == 2 and all(s.sound_id and not s.buyable for s in own)  # the creator's own sounds: not sold yet
 
     creator["hypersound_enabled"] = False
@@ -793,19 +793,20 @@ def send_upload(client, kind: str) -> dict:
 
 def test_what_the_api_answers_can_be_bought_in_the_same_app(client, world):
     """Upload a voice message and a picture, read the board, and buy with exactly the identifiers of those answers."""
-    board_world(world)
+    url = board_world(world)
     donor_app(client, world)
     for kind, (_, amount, field, column, _) in UPLOADS.items():
         sent = send_upload(client, kind)
         r = checkout(client, amount=amount, **{field: sent["upload_id"]})
         assert r.status_code == 201, r.text
-        assert world.repo.donations[-1][column] == sent[column]
+        key = IDS.upload_key(sent["upload_id"], "creator-a", kind)
+        assert world.repo.donations[-1][column] == f"{BASE}/{key}" and sent[column] == "stored"
     board = client.get(f"{P}/creator-a/soundboard").json()["sounds"]
     buyable = [s for s in board if s["buyable"]]
     assert buyable
     for sound in buyable:
         assert checkout(client, amount=30, sound_id=sound["sound_id"]).status_code == 201
-        assert world.repo.donations[-1]["hypersound_url"] == sound["audio_url"]
+        assert world.repo.donations[-1]["hypersound_url"] == url[sound["display_name"]]
 
 
 def test_no_identifier_or_address_reaches_the_logs(client, world, caplog):
@@ -838,12 +839,14 @@ def test_no_identifier_or_address_reaches_the_logs(client, world, caplog):
     for kind, (_, amount, field, column, _) in UPLOADS.items():
         sent = send_upload(client, kind)
         buy(201, amount, **{field: sent["upload_id"]})
-        buy(201, amount, **{column: sent[column]})
+        address = f"{BASE}/{IDS.upload_key(sent['upload_id'], 'creator-a', kind)}"
+        buy(201, amount, **{column: address})  # still accepted
+        assert checkout(client, amount=amount, **{column: sent[column]}).status_code == 400  # "stored" names nothing
         for made in (dict(slug="no-media"), dict(at=world.clock[0] - 24 * 3600 * 1000)):  # another creator's; expired
             upload_id, key = seed_upload(world, kind, **made)
             buy(400, amount, **{field: upload_id})
             buy(400, amount, **{column: f"{BASE}/{key}"})
-        buy(400, amount, **{field: sent["upload_id"], column: sent[column]})  # both at once
+        buy(400, amount, **{field: sent["upload_id"], column: address})  # both at once
         buy(422, amount, **{field: sent["upload_id"] * 2})  # too long: the framework's refusal
 
     logged = client.logs.text() + "\n".join(client.logs.formatted)

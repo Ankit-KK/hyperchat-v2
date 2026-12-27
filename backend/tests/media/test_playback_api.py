@@ -220,9 +220,10 @@ def test_a_sound_id_previews_exactly_the_sounds_marked_buyable(media):
     library(media, "authtest-idshown", "authtest-idhidden", "authtest-idoff")
     on_board(slug, "authtest-idshown", order=0)
     on_board(slug, "authtest-idhidden", order=1, hidden=True)
-    custom(media, slug, order=5)
+    own = custom(media, slug, order=5).removeprefix(f"{BASE}/")
     sounds = media.get(f"/api/v1/public/streamers/{slug}/soundboard").json()["sounds"]
-    mine = [s for s in sounds if "authtest-id" in s["audio_url"] or f"/soundboards/{slug}/" in s["audio_url"]]
+    ids = [IDS.sound_id(k) for k in ("hypersounds/authtest-idshown.mp3", "hypersounds/authtest-idhidden.mp3", own)]
+    mine = [s for s in sounds if s["sound_id"] in ids]
     assert [s["buyable"] for s in mine] == [True, False]
     assert [play_id(media, slug, s["sound_id"]).status_code for s in mine] == [200, 404]
     shown = play_id(media, slug, IDS.sound_id("hypersounds/authtest-idshown.mp3"))
@@ -414,21 +415,20 @@ def test_public_pictures_are_signed_without_registration_and_stay_the_same_url_f
     no_signature_in_logs(media)
 
 
-def test_sound_thumbnails_are_signed_in_every_list_and_audio_never_is(media):
+def test_sound_thumbnails_are_signed_in_every_list_and_no_list_carries_a_sound_address(media):
     slug = "authtest-media-thumbs"
     sid, h = creator(media, slug)
     media.app_state.public.store = media.store
     key = f"soundboards/{slug}/22222222-2222-2222-2222-222222222222"
     audio, image = media.store.public_url(f"{key}.mp3"), media.store.public_url(f"{key}.png")
-    custom_row(slug, audio_key=f"{key}.mp3", audio_url=audio, image_key=f"{key}.png", image_url=image, visible=True,
-               order=0)
-    [sound] = [s for s in media.get(f"/api/v1/public/streamers/{slug}/soundboard").json()["sounds"]
-               if s["audio_url"] == audio]
-    assert SIGNATURE in sound["thumb_url"] and SIGNATURE not in sound["audio_url"]
+    row = custom_row(slug, audio_key=f"{key}.mp3", audio_url=audio, image_key=f"{key}.png", image_url=image,
+                     visible=True, order=0)
+    [sound] = [s for s in media.get(f"/api/v1/public/streamers/{slug}/soundboard").json()["sounds"] if s["id"] == row]
+    assert SIGNATURE in sound["thumb_url"] and sound["audio_url"] == "stored"
     [slot] = media.get(f"{S}/{slug}/soundboard").json()["active"]
-    assert SIGNATURE in slot["image_url"] and slot["audio_url"] == audio
+    assert SIGNATURE in slot["image_url"] and slot["audio_url"] == "stored"
     media.store.seed_library("hypersounds/Horn.mp3")
     media.store.seed_library("hypersound-thumbs/Horn.gif")
     media.app_state.hypersounds._cached = None
     [item] = media.get("/api/v1/public/hypersounds").json()["sounds"]
-    assert SIGNATURE in item["thumb_url"] and SIGNATURE not in item["audio_url"]
+    assert SIGNATURE in item["thumb_url"] and item["audio_url"] == "stored"

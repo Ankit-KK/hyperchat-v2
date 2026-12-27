@@ -64,6 +64,7 @@ def test_an_upload_records_every_variant_and_a_replacement_supersedes_it(imgs):
     view = imgs.get(f"/api/v1/streamers/{sid}/images", headers=h).json()
     assert view["profile"]["validated"] is True and view["profile"]["url"] == second["url"]
     assert [v["url"] for v in view["profile"]["variants"]] == [v["url"] for v in second["variants"]]
+    assert all(set(v) == {"url", "width", "height", "bytes"} for v in view["profile"]["variants"])
     assert (view["background"]["validated"], view["background"]["variants"]) == (False, [])  # nothing uploaded
 
 
