@@ -3227,7 +3227,7 @@ HEAD_DELTAS = {
                             "ledger_payout_restore_confirm", "ledger_creator_reserves_list",
                             "ledger_creator_adjustments_list", "ledger_payout_restore_state",
                             "ledger_creator_reserve_own", "ledger_creator_reserve_preview",
-                            "ledger_creator_reinstatements_list", "ledger_payout_batch_stopped"}),
+                            "ledger_creator_reinstatements_list", "ledger_payout_batch_stopped", "payout_blocks_of"}),
         fn_acls={**{n: frozenset({"hyperchat_app"}) for n in (
                      "ledger_shadow_adjustment_record", "ledger_creator_reserve_record", "ledger_payout_restore_confirm",
                      "ledger_creator_reserves_list", "ledger_creator_adjustments_list", "ledger_payout_restore_state",

@@ -1069,7 +1069,8 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_creator_reserve_steps(uuid)",
                 "ledger_creator_reserve_record(uuid,text,text,bigint,bigint,integer,text,text,text,date,text,text,"
                 "timestamp with time zone)",
-                "ledger_shadow_adjustment_record(uuid,text,bigint,text,text,text,bigint,bigint,timestamp with time zone,text)",
+                "ledger_shadow_adjustment_record(uuid,text,bigint,text,text,text,bigint,bigint,timestamp with time zone,text,"
+                "bigint)",
                 "ledger_payout_restore_confirm(text,text,bigint,bigint,bigint,bigint,text,text,text)",
                 "ledger_creator_reserves_list(uuid,uuid,integer,integer)",
                 "ledger_creator_adjustments_list(uuid,uuid,integer,integer)", "ledger_payout_restore_state(uuid)",
