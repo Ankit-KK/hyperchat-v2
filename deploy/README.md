@@ -888,6 +888,8 @@ Operator steps (not run; each needs the go above it):
    `check_isolation.sh` fails while `pg_hba` lacks it.
 2. Create the user `hyperchat-settle`, the release tree `/opt/hyperchat-settle` (root:hyperchat-settle 0750) and
    `/etc/hyperchat-settle/settlement-sync.env` (0640 root:hyperchat-settle) from `deploy/settlement-sync.env.example`.
+   Then `release-trees.sh copy` and `switch` for the running release: the tool ignores this tree until it exists; from
+   then on it copies, switches and verifies it with the others.
 3. Confirm the provider IP allow-lists are in force (gate 3); only then write the keys into the env file.
 4. Install the two units, run one pass by hand (`systemctl start hyperchat-settlement-sync.service`) and read its
    journal and the admin status view (`GET /api/v1/admin/ledger/settlements/sync`); then enable the timer.

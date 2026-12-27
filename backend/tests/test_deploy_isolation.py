@@ -245,9 +245,16 @@ def test_the_release_tool_and_the_audit_name_the_same_trees_as_the_units():
     assert 'TREES="hyperchat-alerts hyperchat-paymonitor hyperchat-rates hyperchat-invscan"' in tool
     assert 'TREES="hyperchat-prod-alerts hyperchat-prod-paymonitor hyperchat-prod-rates hyperchat-prod-invscan"' in tool
     assert 'PU="$SVC-$SUFFIX"; PAPP="/opt/$PU"' in audit
-    # the Stripe monitor's (0088, W8) and the ledger poster's trees are optional until they exist, then held to every rule
-    assert ('dev) OPTIONAL="hyperchat-stripemon hyperchat-ledger" ;; '
-            'prod) OPTIONAL="hyperchat-prod-stripemon hyperchat-prod-ledger"') in tool
+    # the Stripe monitor's (0088, W8), the ledger poster's and the settlement sync's (0099) trees are optional until they
+    # exist, then held to every rule
+    assert ('dev) OPTIONAL="hyperchat-stripemon hyperchat-ledger hyperchat-settle" ;; '
+            'prod) OPTIONAL="hyperchat-prod-stripemon hyperchat-prod-ledger hyperchat-prod-settle"') in tool
+    # a new process with a tree of its own must be in one of the lists; only the verifier is switched by itself
+    named = {t for part in re.findall(r'(?:TREES|OPTIONAL)="(hyperchat[^"$]*)"', tool) for t in part.split()}
+    run = {m[1] for unit in (DEPLOY / "systemd").glob("*.service")
+           for m in re.finditer(r"^ExecStart=/opt/([\w-]+)/current/venv/", unit.read_text(encoding="utf-8"), re.M)}
+    apart = {"hyperchat", "hyperchat-prod", "hyperchat-stepup", "hyperchat-prod-stepup"}  # the API's own two, the verifier's
+    assert apart < run and run - apart == named
     assert '"stripemon paymonitor-stripe stripemon.env paymonitor paymonitor.env paymonitor --provider stripe"' in audit
 
 

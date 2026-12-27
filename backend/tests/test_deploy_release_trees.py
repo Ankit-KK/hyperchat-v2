@@ -212,11 +212,12 @@ def test_usage(tmp_path, args):
 OPTIONAL = {"dev": "opt/hyperchat-", "prod": "opt/hyperchat-prod-"}
 
 
-@pytest.mark.parametrize("name", ["stripemon", "ledger"])
+@pytest.mark.parametrize("name", ["stripemon", "ledger", "settle"])
 @pytest.mark.parametrize("env", TREES)
 def test_an_optional_tree_is_ignored_until_created_then_deployed_with_the_others(tmp_path, env, name):
-    """The Stripe monitor (0088, W8) and the ledger poster: not installed, the deploy is unchanged (every case above has
-    no such tree); once created, copy, switch and verify hold it to the same rules, and a broken one stops the switch."""
+    """The Stripe monitor (0088, W8), the ledger poster and the settlement sync (0099): not installed, the deploy is
+    unchanged (every case above has no such tree); once created, copy, switch and verify hold it to the
+    same rules, and a broken one stops the switch."""
     deployed(tmp_path, env, OLD)
     tree = tmp_path / (OPTIONAL[env] + name)
     assert not tree.exists()

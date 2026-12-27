@@ -8,6 +8,8 @@
 #     copied, switched and verified with the others only once /opt/<tree> exists (its install is a separate owner go)
 #   /opt/hyperchat[-prod]-ledger/{releases/<id>,current}      root:hyperchat[-prod]-ledger 0750 (ledger poster): OPTIONAL
 #     in the same way
+#   /opt/hyperchat[-prod]-settle/{releases/<id>,current}      root:hyperchat[-prod]-settle 0750 (settlement sync, 0099):
+#     OPTIONAL in the same way
 # Each release there is a copy of the API's releases/<id>, backend/ and venv/ only (no database/). The units run
 # venv/bin/python -m app.<module>, never a console script: a copied script's shebang still names the API's tree.
 # Run as root; it touches only these trees and the three `current` links.
@@ -40,7 +42,7 @@ case "$CMD" in
   *) usage ;;
 esac
 P="${HYPERCHAT_CHECK_PREFIX:-}"
-case "$ENV_" in dev) OPTIONAL="hyperchat-stripemon hyperchat-ledger" ;; prod) OPTIONAL="hyperchat-prod-stripemon hyperchat-prod-ledger" ;; esac
+case "$ENV_" in dev) OPTIONAL="hyperchat-stripemon hyperchat-ledger hyperchat-settle" ;; prod) OPTIONAL="hyperchat-prod-stripemon hyperchat-prod-ledger hyperchat-prod-settle" ;; esac
 for T in $OPTIONAL; do  # a tree not installed yet is no tree to deploy; once created it is held to every rule
   if [ -e "$P/opt/$T" ] || [ -L "$P/opt/$T" ]; then TREES="$TREES $T"; fi
 done
