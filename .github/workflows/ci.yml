@@ -21,7 +21,7 @@ jobs:
   unit:
     name: Unit tests (no database)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,8 +36,17 @@ jobs:
           "$RUNNER_TEMP/lock-venv/bin/pip" install --quiet --isolated --require-hashes --no-deps --only-binary :all: -r backend/requirements.lock
           "$RUNNER_TEMP/lock-venv/bin/pip" check
       - name: Backend
+        # The tests of the restore script take about as long as all the others: two runs side by side, each test in
+        # exactly one of them. Both always finish, and either one failing fails the step.
         working-directory: backend
-        run: python -m pytest -q
+        run: |
+          python -m pytest -q -ra --durations=10 --timeout=300 --timeout-method=signal tests/test_deploy_restore_services.py > "$RUNNER_TEMP/restore.txt" 2>&1 &
+          restore=$!
+          failed=0
+          python -m pytest -q --timeout=300 --timeout-method=signal --ignore=tests/test_deploy_restore_services.py || failed=1
+          wait "$restore" || failed=1
+          cat "$RUNNER_TEMP/restore.txt"
+          exit "$failed"
       - name: OpenAPI snapshot is current (frontend/openapi/openapi.json, G17)
         working-directory: backend
         run: python -m pytest -q tests/test_openapi_snapshot.py
@@ -237,9 +246,10 @@ jobs:
         run: sudo env HYPERCHAT_THROWAWAY_HOST=1 bash tests/e2e/restore_start_service.sh
 
   integration:
-    # Three parts, each with its own PostgreSQL server and freshly migrated database. As one job the suites took 44 to
+    # Four parts, each with its own PostgreSQL server and freshly migrated database. As one job the suites took 44 to
     # 58 minutes depending on the runner, and a slow runner was cancelled at 60 with 96% of the backend tests done. The
-    # two backend parts are tests/payments and everything else, so a new test always lands in exactly one of them.
+    # backend parts are tests/payments, the slow tests of the restore script, and everything else, so a new test always
+    # lands in exactly one of them.
     # integration-result below is the check that decides: it needs every part and reads every report.
     name: "PostgreSQL 17 part: ${{ matrix.part }}"
     runs-on: ubuntu-24.04
@@ -255,7 +265,10 @@ jobs:
             tests: tests/payments
           - part: backend-rest
             dir: backend
-            tests: --ignore=tests/payments
+            tests: --ignore=tests/payments --ignore=tests/test_deploy_restore_services.py
+          - part: backend-restore
+            dir: backend
+            tests: tests/test_deploy_restore_services.py
     services:
       postgres:
         image: mirror.gcr.io/library/postgres:17  # Docker Hub's official image via its public mirror (see deploy-config)
@@ -338,4 +351,4 @@ jobs:
           path: reports
       - name: Skip guard (a test skipped for a missing database fails the job, never passes green)
         if: ${{ !cancelled() }}
-        run: python3 backend/tests/ci_guard.py reports/junit-database/junit.xml reports/junit-backend-payments/junit.xml reports/junit-backend-rest/junit.xml
+        run: python3 backend/tests/ci_guard.py reports/junit-database/junit.xml reports/junit-backend-payments/junit.xml reports/junit-backend-rest/junit.xml reports/junit-backend-restore/junit.xml
