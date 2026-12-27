@@ -29,6 +29,10 @@ class NotPaid(Exception):
     """Only paid donations (payment_status = 'success') can be moderated."""
 
 
+class TextShown(Exception):
+    """An approval meant for a hidden text (the bots' approve_hidden button), but the text is visible now."""
+
+
 @dataclass(frozen=True)
 class Step:
     """What one action does to one donation. "unchanged" means nothing is written at all."""

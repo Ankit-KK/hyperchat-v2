@@ -81,6 +81,13 @@ final rate may be from the recorded one: required to switch on, the newest one g
 nothing settles. `ledger_set_fx_shares(false, <limit>, ...)` records a limit without switching anything on. The poster program does not call it yet: that is a separate
 change. Until then the owner runs the two steps by hand (`docs/ledger-settlements.md`).
 
+## Held funds of rejected donations: a switch, and no caller yet (migration 0123)
+
+The poster's role may run `ledger_held_pending_gated(max)`. It answers `{"disabled": 0}` until the owner runs
+`ledger_set_held_funds(true, operator, approval_reference, reason)`; the newest row of the append-only
+`ledger_held_funds_switch` is the state and no row means off. Only donations booked after the first switch-on are moved.
+Payouts withhold pending and rejected donations whatever the switch says (`docs/payments-api.md`).
+
 ## How it feeds W6 and G5
 
 1. The poster keeps `ledger_entries` current with PAY-15, at most one timer interval behind.

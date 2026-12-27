@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from app.routers.obs import obs_router
 from app.security.crypto import sha256_hex
 from tests.integration import db, make_streamer, requires_db
 from tests.obs.test_obs_db import BASE, STORE, obs, obs_token, queued  # noqa: F401 (obs is a fixture)
@@ -117,3 +118,27 @@ def test_no_url_or_token_in_the_logs(obs):
     text = "\n".join(obs.app_state.log_capture.records)
     for secret in (token, sha256_hex(token), url, signed, "donation-media"):
         assert secret not in text, secret[:20]
+
+
+def test_no_obs_answer_says_where_a_file_is_stored(obs):
+    """SRP-RAW-URLS, every OBS-token answer: the only addresses are the claim's audio_url and the picture route's
+    media_url, both signed. A new OBS route fails here until it is added."""
+    assert {(m, r.path) for r in obs_router.routes for m in r.methods} == {
+        ("GET", "/api/v1/obs/session"), ("GET", "/api/v1/obs/overlay-config"), ("GET", "/api/v1/obs/leaderboard"),
+        ("GET", "/api/v1/obs/alerts/current"), ("POST", "/api/v1/obs/audio/claim"), ("GET", "/api/v1/obs/audio/next"),
+        ("POST", "/api/v1/obs/donations/{donation_id}/picture")}
+    slug = "authtest-pic-raw"
+    sid = make_streamer(slug)
+    token = obs_token(sid)
+    did = queued(sid, message=None, media_url=picture(slug), media_type="image")
+    claimed = obs.post("/api/v1/obs/audio/claim", headers={"x-obs-token": token}).json()
+    assert claimed["donation_id"] == did and "X-Amz-Signature=" in claimed.pop("audio_url")
+    assert claimed["display"]["has_media"] is True and claimed["display"]["media_url"] == "stored"
+    signed = ask(obs, token, did).json()
+    assert "X-Amz-Signature=" in signed.pop("media_url")
+    reads = [obs.get(f"/api/v1/obs/{path}", headers={"x-obs-token": token})
+             for path in ("session", "overlay-config", "leaderboard", "alerts/current")]
+    assert [r.status_code for r in reads] == [200] * 4 and reads[-1].json()["alert"]["data"]["donation"]["id"] == did
+    assert reads[-1].json()["alert"]["data"]["donation"]["media_url"] == "stored"  # a marker, not an address
+    for text in (str(claimed), str(signed), *(r.text for r in reads)):
+        assert not [x for x in ("http", BASE.split("//")[1], "tts-audio", "donation-media", "X-Amz") if x in text], text

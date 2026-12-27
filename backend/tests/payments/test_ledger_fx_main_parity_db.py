@@ -34,6 +34,14 @@ VOLATILE = {"id", "as_of", "recorded_at", "posted_at", "computed_at", "txid", "i
 
 def _before_0122(conn) -> None:
     """This transaction only: undo every migration from the newest down to 0122, with their own downgrades."""
+    # 0124's downgrade refuses while a receipt has the owner's passkey: here they become entries of before it
+    checks = conn.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conname IN "
+                          "('ledger_settlement_receipts_actor_check', 'ledger_settlement_receipts_owner_check')").fetchall()
+    receipts = "ALTER TABLE public.ledger_settlement_receipts "
+    conn.execute(receipts + "DISABLE TRIGGER USER, " + ", ".join(f"DROP CONSTRAINT {name}" for name, _ in checks))
+    conn.execute("UPDATE public.ledger_settlement_receipts SET source = 'owner_entry', actor_user_id = NULL, grant_id = NULL")
+    conn.execute(receipts + "ENABLE TRIGGER USER, " + ", ".join(
+        f"ADD CONSTRAINT {name} {text.removesuffix(' NOT VALID')} NOT VALID" for name, text in checks))
     for path in sorted((p for p in VERSIONS.glob("[0-9]*.py") if p.name >= "0122"), reverse=True):
         spec = importlib.util.spec_from_file_location("parity_" + path.stem, path)
         module = importlib.util.module_from_spec(spec)
@@ -181,6 +189,9 @@ def test_rupee_donations_through_razorpay_have_the_figures_of_before_0122_and_th
         finally:
             conn.rollback()
 
+    for name in creators:
+        for row in now["instruction", name]:  # 0123's own column: no earlier revision has it to compare with
+            assert row.pop("donations_recorded") is True, name
     refs = {paid[name][1] for name in same}
     compared = {k for k in now if k[0] != "preview" and k[1] in same | {"rupee", "clean", "partnered"} or k[1] in refs
                 or k in ("reconciliation", "margins", "closed")}

@@ -7,9 +7,10 @@ reactivate a revoked link). Run it as the schema owner or postgres BEFORE the AP
 From migration 0121 on the API also refuses, by itself, every link made in another database. A set from before it, a
 restore into the same database and a copy of the server's disk do not have that mark, so this step is always required.
 When no link is usable it records this database as verified (obs_link_restore_checks, from 0121): until then the API
-shows no link. --check-only changes nothing. Output: one JSON object with counts only. Exit 0: no link is usable; 1:
-some still are
-(the restore is not finished); 2: refused (another database name, or no connection).
+shows no link. --check-only changes nothing. Output: one JSON object with counts, "database" (name, oid and newest
+migration of the database it worked on) and "other_databases", as app.backup.sessions prints them. Exit 0: no link is
+usable; 1: some still are (the restore is not finished); 2: refused, nothing changed (another database name, no
+connection, no public.obs_tokens, or not the only open database of the environment: app.backup.databases).
 """
 
 import argparse
@@ -17,6 +18,8 @@ import json
 import sys
 
 import psycopg
+
+from app.backup.databases import WrongDatabase, identity, require_only_open
 
 USABLE = "is_active IS TRUE AND (revoked_at IS NULL OR revoked_at > now())"
 
@@ -51,7 +54,13 @@ def main(argv: list[str] | None = None) -> int:
             if conn.info.dbname != args.confirm_database:
                 print("refused: --confirm-database is not the connected database", file=sys.stderr)
                 return 2
-            result = run(conn, check_only=args.check_only)
+            others = require_only_open(conn)
+            if not conn.execute("SELECT to_regclass('public.obs_tokens')").fetchone()[0]:
+                raise WrongDatabase("this database has no table public.obs_tokens (empty, or the restore failed)")
+            result = {"database": identity(conn), "other_databases": others, **run(conn, check_only=args.check_only)}
+    except WrongDatabase as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
     except psycopg.OperationalError as exc:
         print(f"refused: {type(exc).__name__}", file=sys.stderr)
         return 2
