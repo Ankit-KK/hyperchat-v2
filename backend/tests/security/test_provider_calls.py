@@ -11,7 +11,7 @@ The rules:
   request  a client sends anything but a plain GET that is not exactly one of the listed requests
   content  a listed request, or a client's own request function, names a field or header that is not listed
   caller   a listed function, or one on the way to it, is used at a place that is not listed (up to the route)
-  client   another file uses a client's own request function for anything but a plain GET, or extends a client
+  client   another file uses a client's own request function, also for a plain GET, or extends a client
   key      a file that is not listed reads a provider's key or secret, or gets a client or an account that holds one
   script   a file that is not Python names a client, a client's own request function, or a function on the way to a
            listed request
@@ -33,6 +33,7 @@ What reading cannot see:
   - a donor paying an order or a page that is already open: that happens between the donor's browser and the provider;
   - payout files: they are exported and paid outside this program, so there is no provider call to find;
   - a key under a name that mentions neither provider;
+  - who calls the clients' functions evidence and retrieve_raw, and with which path: they take any path, only with GET;
   - the automatic tests: they give the clients a made-up transport, but nothing here enforces that;
   - in a file that is not Python: an address that comes from a variable, or a settings file that is loaded as a whole
     with the keys in it; a file is listed once for curl, so a second curl in it is not noticed;
@@ -96,7 +97,8 @@ HAND_ON = {"_request": ["account", "method", "path"], "_exchange": ["account", "
            "_call": ["method", "path"]}
 SENDERS = HAND_ON | dict.fromkeys(("request", "stream", "build_request"), ["method", "path"])
 VERBS = {"post", "put", "patch", "delete", "send"}
-CLIENTS = {"RazorpayClient", "StripeClient", "RazorpaySettlementClient", "StripeSettlementClient", "_ReadOnlyClient"}
+CLIENTS = {"RazorpayClient", "StripeClient", "RazorpaySettlementClient", "StripeSettlementClient", "_ReadOnlyClient",
+           "ReadOnlyRazorpayClient", "ReadOnlyStripeClient"}
 PAYMENT_CLIENTS = {"app.payments.razorpay", "app.payments.stripe"}
 
 SECRET = re.compile(r"\S*(razorpay|stripe)\S*(key|secret|credential)(?!_?id\b)\S*", re.IGNORECASE)
@@ -359,10 +361,8 @@ def _client(r: Reader) -> set[tuple[str, str]]:
     near = any(full.rpartition(".")[0] in PAYMENT_CLIENTS or full in PAYMENT_CLIENTS for _, _, full, _ in r.imports)
     found = {("client", f"{place} (line {line}): extends a client") for place, line, base in r.bases
              if getattr(base, "attr", getattr(base, "id", None)) in local}
-    return found | {("client", f"{place} (line {line}): {name}") for place, line, name, node, call in r.uses
-                    if (name in ("_request", "_exchange") or name == "_call" and (near or not _on_self(node)))
-                    and not _is_get(
-                        (_given(name, call) or {}).get("method"))}
+    return found | {("client", f"{place} (line {line}): {name}") for place, line, name, node, _ in r.uses
+                    if name in ("_request", "_exchange") or name == "_call" and (near or not _on_self(node))}
 
 
 def _on_self(node) -> bool:
@@ -641,6 +641,9 @@ CASES = {
     # another language that uses a client
     "a refund in Python inside a shell script": ("script", "docs/operations/made-up.sh", None,
         "python3 - <<'EOF'\nfrom app.payments.stripe import StripeClient\nEOF\n"),
+    **{f"in a shell script: {name}": ("script", "docs/operations/made-up.sh", None,
+        f"python3 - <<'EOF'\nfrom app.payments import {name}\nEOF\n")
+       for name in ("ReadOnlyRazorpayClient", "ReadOnlyStripeClient")},
     "an order inside a workflow": ("script", ".github/workflows/made-up.yml", None,
         'run: python -c "import x; x.client.create_order(1)"\n'),
     "a refund through the running application in a shell script": ("script", "docs/operations/made-up.sh", None,
@@ -737,6 +740,14 @@ CASES = {
         "def made_up(service, run):\n    run(service.stripe._call)\n"),
     "GET beside another method elsewhere": ("client", NEW, None, "from app.payments.stripe import "
         'StripeError\n\n\nasync def made_up(client):\n    await client._call("POST", "GET", method="POST")\n'),
+    **{f"a read through a client's request function elsewhere: {call}": ("client", NEW, None, "from app.payments.stripe "
+        f"import StripeError\n\n\nasync def made_up(client, account):\n    await client.{call}\n") for call in (
+        '_request(account, "GET", "/refunds")', '_exchange(account, "GET", "/refunds")',
+        '_call("GET", "/refunds", raw=True)')},
+    "a read through the service, without an import": ("client", ROUTES, END, "\n\nasync def made_up(service):\n"
+        '    await service.stripe._call("GET", "/refunds")\n'),
+    "a read-only client extended elsewhere": ("client", SERVICE, END,
+        "\n\nfrom app.payments.stripe import ReadOnlyStripeClient as Base\n\n\nclass MadeUp(Base):\n    pass\n"),
     "a client's request function handed on elsewhere": ("client", NEW, None,
         "def made_up(client, run):\n    run(client._exchange)\n"),
     "a refund in a tool under tests": ("client", TOOL, "        order = await client.create_order(",
@@ -821,7 +832,8 @@ def test_a_file_that_cannot_be_read_is_a_failure(files):
 
 
 def test_harmless_code_passes(files):
-    """A client that refuses everything but GET, new reads, an address in a comment or docstring, a sign-in session."""
+    """A client that refuses everything but GET, new reads in a client or through its public function, an address in a
+    comment or docstring, a sign-in session."""
     case = changed(files, RAZORPAY, END, '''
 
 class ReadOnlyRazorpayClient(RazorpayClient):
@@ -835,8 +847,8 @@ class ReadOnlyRazorpayClient(RazorpayClient):
 
     async def session_state(''')
     case["backend/app/payments/made_up_reads.py"] = (
-        'from app.payments.stripe import StripeError\n\n\nasync def made_up(client, account):\n'
-        '    await client._exchange(account, "GET", "/refunds")\n    await client._call("GET", "/refunds", raw=True)\n')
+        'from app.payments.stripe import StripeError\n\n\nasync def made_up(client):\n'
+        '    await client.retrieve_raw("/refunds/re_1")\n')
     case["backend/app/payments/made_up_other.py"] = (
         'class Other:\n    async def made_up(self):\n        await self._call("POST", "/anything")\n')
     case[NEW] = ('"""See https://docs.stripe.com/refunds."""\n# https://razorpay.com/docs\n\n\n'
