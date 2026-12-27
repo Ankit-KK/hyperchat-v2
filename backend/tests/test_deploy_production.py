@@ -18,7 +18,8 @@ PROD_FILES = ["systemd/hyperchat-prod-api.service", "systemd/hyperchat-prod-work
               "systemd/hyperchat-prod-cleanup.timer", "nginx/api.hyperchat.space.conf",
               "nginx/api.hyperchat.space.acme.conf", "nginx/snippets/hyperchat-prod-public-limit-zone.conf",
               "nginx/snippets/hyperchat-prod-public-limit.conf", "postgres/pg_ident.production.conf",
-              "api.env.production.example"]
+              "api.env.production.example", "systemd/hyperchat-prod-settlement-sync.service",
+              "systemd/hyperchat-prod-settlement-sync.timer"]
 DEV_FILES = ["systemd/hyperchat-api.service", "systemd/hyperchat-worker.service", "systemd/hyperchat-cleanup.service",
              "systemd/hyperchat-cleanup.timer",
              "nginx/api.quicktestspace.site.conf", "nginx/snippets/hyperchat-public-limit-zone.conf",
@@ -123,6 +124,27 @@ def test_reset_email_work_is_bounded_for_the_deployed_topology():
         workers = int(re.search(r"--workers (\d+)", u["ExecStart"]).group(1))
         assert workers * service.RESET_EMAIL_SLOTS <= 8, rel  # at most 8 reset emails in flight per environment
         assert service.RESET_EMAIL_DEADLINE_SECONDS < int(u["TimeoutStopSec"]), rel
+
+
+def _same_but_for_the_environment(name: str) -> tuple[str, str]:
+    """The production file with production's names turned into DEV's, and the DEV file; both without comments."""
+    prod, dev = _directives(f"systemd/hyperchat-prod-{name}"), _directives(f"systemd/hyperchat-{name}")
+    prod, dev = (re.sub(r"(?m)^Description=.*$", "", x) for x in (prod, dev))
+    return prod.replace("hyperchat-prod", "hyperchat"), dev
+
+
+@pytest.mark.parametrize("name", ["settlement-sync.service", "settlement-sync.timer", "frontend.slice"])
+def test_the_production_settlement_sync_and_website_slice_equal_devs(name):
+    prod, dev = _same_but_for_the_environment(name)
+    assert prod == dev
+    assert "hyperchat-prod" not in _directives(f"systemd/hyperchat-{name}")
+
+
+@pytest.mark.parametrize("app,port", [("web", 3000), ("admin", 3001), ("agency", 3003)])
+def test_the_production_website_units_differ_from_dev_only_in_names_port_and_hidden_paths(app, port):
+    prod, dev = _same_but_for_the_environment(f"{app}.service")
+    cut = lambda x: re.sub(r"InaccessiblePaths=(.*\\\n)*.*\n", "", x)  # noqa: E731  (tested in test_deploy_isolation.py)
+    assert cut(prod).replace(f"PORT={port + 100} ", f"PORT={port} ") == cut(dev) != dev
 
 
 def test_cleanup_timer_is_separate():

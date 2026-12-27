@@ -1,0 +1,19 @@
+[Unit]
+Description=HyperChat v2 website (web, admin, agency) - PRODUCTION: one shared budget, never above the backend
+Documentation=file:deploy/README.md
+Before=slices.target
+
+# Hard limits for the three Next.js servers together, the same as hyperchat-frontend.slice (DEV): at most one CPU,
+# 1.5 GB, and it yields to every backend unit. Starting values: set them again from the load tests once the
+# production host's size is known.
+[Slice]
+MemoryAccounting=yes
+MemoryHigh=1280M
+MemoryMax=1536M
+MemorySwapMax=256M
+CPUAccounting=yes
+CPUQuota=100%
+CPUWeight=20
+IOWeight=20
+TasksAccounting=yes
+TasksMax=512

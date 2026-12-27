@@ -23,7 +23,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "deploy/tools/restore-services.sh"
 UNITS_DIR = ROOT / "deploy/systemd"
-NO_DATABASE = {"hyperchat-web", "hyperchat-admin", "hyperchat-agency"}  # Node processes that only call the API
+NO_DATABASE = {f"{u}-{app}" for u in ("hyperchat", "hyperchat-prod") for app in ("web", "admin", "agency")}  # Node: API calls only
 needs_bash = pytest.mark.skipif(shutil.which("bash") is None or os.name == "nt", reason="needs a POSIX bash")
 
 STAND_IN = r'''

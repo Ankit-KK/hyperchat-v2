@@ -246,6 +246,9 @@ secrets. The agency app is built once `apps/agency` is on main.
 systemd/hyperchat-api.service   API unit (runs as user hyperchat, hardened, never root)
 systemd/hyperchat-{web,admin,agency}.service, hyperchat-frontend.slice  DEV website apps and their
                                 shared budget ("DEV website on Oracle"; not installed)
+systemd/hyperchat-prod-{web,admin,agency}.service, hyperchat-prod-frontend.slice  the same for PRODUCTION
+                                ("Production website"; not installed)
+systemd/hyperchat[-prod]-settlement-sync.{service,timer}  read-only settlement sync ("Settlement sync"; disabled)
 systemd/hyperchat[-prod]-api.socket  the API's only listener: /run/hyperchat[-prod]-api.sock, root:www-data 0660
                                 (security audit run-5, NV5-2: only nginx and root can connect; no TCP port)
 systemd/hyperchat-cleanup.{service,timer}  daily cleanup of expired auth/security rows (03:15 UTC)
@@ -647,8 +650,8 @@ are never edited: record their fingerprints first (`sha256sum /etc/hyperchat/api
    → `0009`. Verify `moderation_actions.actor_user_id` (uuid, nullable, no default, FK `users` ON DELETE
    SET NULL, validated) and that every table count is unchanged.
 10. **systemd** — `install -o root -g root -m 644 deploy/systemd/hyperchat-prod-*.{service,socket,timer} /etc/systemd/system/`
-    (the glob covers the API service and its socket, the cleanup service and its timer, and also copies the worker
-    and verifier unit files, which this step does not enable: they have their own approved steps);
+    (the glob covers the API service and its socket, the cleanup service and its timer, and also copies the other
+    production unit files, which this step does not enable: they have their own approved steps);
     `ln -sfn /opt/hyperchat-prod/releases/<commit> /opt/hyperchat-prod/current` (once the 0054 processes are installed:
     `release-trees.sh copy prod <commit>` after step 8 and `release-trees.sh switch prod <commit>` here instead,
     "Process release trees");
@@ -794,6 +797,21 @@ to, so after a restart both run the same code; never restart one without the oth
 - **Realtime:** at least once. A publish whose `published` write was lost is sent again with the same `event_id`,
   which the overlays deduplicate.
 
+## Production website (not installed; every step needs approval)
+
+`hyperchat-prod-web`, `hyperchat-prod-admin` and `hyperchat-prod-agency` in `hyperchat-prod-frontend.slice` are the DEV
+website's units ("DEV website on Oracle") with production's names: users, trees (`/opt/hyperchat-prod-<app>`), env files
+(`/etc/hyperchat-prod-<app>/<app>.env`) and caches. They listen on `127.0.0.1:3100` (web), `:3101` (admin) and `:3103`
+(agency), so they never meet the DEV ports. Install, switch, rollback and verify as for DEV, with these names and ports;
+the slice is a file of its own (`hyperchat-prod-frontend.slice`), which the `hyperchat-prod-*.{service,socket,timer}`
+copy does not take along. **Without the slice file the three apps have no shared limit**: install it first;
+`check_isolation.sh prod` fails while it is missing.
+
+- `HYPERCHAT_FRONTEND_REVALIDATE_URL` of the production worker is `http://localhost:3100/api/revalidate`.
+- The slice's limits are DEV's; set them again from the load tests once the production host's size is known.
+- Not here yet: production's site files for nginx, its certificate and a build with the production API address
+  (`dev-website-build.yml` builds for DEV only).
+
 ## Isolation audit and the pg_hba fix (S0)
 `pg_hba.conf` in this repository listed only migrator / app / worker / readonly until S0, and `setup_cluster.sh`
 inserted the HyperChat line only once, so a cluster set up earlier keeps the old line: `hyperchat_lifecycle`
@@ -873,6 +891,9 @@ Operator steps (not run; each needs the go above it):
 3. Confirm the provider IP allow-lists are in force (gate 3); only then write the keys into the env file.
 4. Install the two units, run one pass by hand (`systemctl start hyperchat-settlement-sync.service`) and read its
    journal and the admin status view (`GET /api/v1/admin/ledger/settlements/sync`); then enable the timer.
+
+Production: `hyperchat-prod-settlement-sync.service` and `.timer`, the same steps with the user `hyperchat-prod-settle`,
+its tree and env file, and `pg_ident.production.conf`.
 
 Rollback: disable the timer and stop the service; remove the keys from the env file and revoke them at the provider.
 The synced records are append-only evidence and stay.
