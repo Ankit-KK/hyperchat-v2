@@ -7,7 +7,7 @@ import io
 import json
 
 from app.cli import main
-from tests.integration import DOMAIN, db, login, make_user, new_browser, requires_db
+from tests.integration import DOMAIN, db, fixture_db, login, make_user, new_browser, requires_db
 
 pytestmark = requires_db
 PASSWORD = "Bootstrap-Pass-42"
@@ -46,7 +46,7 @@ def test_bootstrap_refuses_an_existing_password_less_account(strict_scratch_db, 
     for email in ("IMPORTED-ADMIN" + DOMAIN, "bootstrap-reset" + DOMAIN):
         code, out = _run(monkeypatch, capsys, email)
         assert code == 1 and "already exists" in out.err
-    with db() as conn:
+    with fixture_db() as conn:
         assert conn.execute("SELECT role, is_active, password_hash FROM public.users WHERE id = %s",
                             (uid,)).fetchone() == ("streamer", False, None)
         assert conn.execute("SELECT count(*) FROM public.users WHERE role = 'admin' AND email::text IN (%s, %s)",

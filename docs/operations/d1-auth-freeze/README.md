@@ -179,7 +179,8 @@ On the V2 target:
   - `still_imported_hash`;
   - `cleared`;
   - `changed_since_import`, and the user ids behind it.
-- `rollback_import.sql -v run_id=<id>` clears only hashes that are still exactly what that run wrote.
+- `rollback_import.sql -v run_id=<id>` clears only hashes that are still exactly what that run wrote, and never an
+  administrator's: an account promoted since the import stays in `still_imported_hash`. Stop and ask the owner.
 
 **Throughout:** legacy stays frozen and V2 sign-in stays off until the outcome is established, and, if needed, the run
 is rolled back.

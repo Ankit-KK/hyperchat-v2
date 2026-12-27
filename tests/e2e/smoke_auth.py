@@ -94,7 +94,7 @@ if why:
     print(f"REFUSED: {why}", file=sys.stderr)
     sys.exit(2)
 JOURNAL = smoke_policy.journal_start(JOURNALS, "smoke_auth", TAG, STARTED, API, DB_NAME)  # before any write
-with psycopg.connect(DSN, autocommit=True) as db:
+with owner_db() as db:  # since 0118 the general runtime role writes no account at all
     db.execute("INSERT INTO public.users (email, password_hash, role) VALUES (%s, %s, 'streamer')",
                (EMAIL, hash_password(PASSWORD)))
 
@@ -126,7 +126,7 @@ try:
         token = c.cookies.get("__Host-hc_session")
         seen_tokens += [token, csrf]
 
-        with psycopg.connect(DSN) as db:
+        with owner_db() as db:
             row = db.execute("SELECT s.token_hash, host(s.ip_address) FROM public.sessions s JOIN public.users u "
                              "ON u.id = s.user_id WHERE u.email = %s", (EMAIL,)).fetchone()
         check("DB stores only SHA-256 of the session token", row[0] == sha256_hex(token) and row[0] != token)

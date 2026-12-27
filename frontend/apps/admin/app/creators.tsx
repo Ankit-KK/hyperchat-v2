@@ -2,8 +2,20 @@
 
 import type { ApiResult } from "@hyperchat/api-client";
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
-import { useId, useState, type FormEvent, type ReactNode } from "react";
-import { creators, outcomeOf, type Creator, type Ctx, type DonationBlock } from "../lib/admin";
+import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  creators,
+  outcomeOf,
+  users,
+  type Account,
+  type Classification,
+  type Creator,
+  type Ctx,
+  type DonationBlock,
+  type ListedCreator,
+} from "../lib/admin";
+import { sha256Hex } from "../lib/canonical";
+import { feeBody, percentOf, type FeeBody } from "../lib/fee";
 import { when } from "./applications";
 import { Pager, useList } from "./paging";
 import { useGuard } from "./approval";
@@ -20,6 +32,9 @@ const STATUS: Record<string, string> = {
   suspended: "Suspended",
   rejected: "Rejected",
 };
+/** The mark for the public figures (migration 0110). */
+const CLASSIFIED = { real: "Real", test: "Test", unclassified: "Not classified" };
+const MOST = 100; // creators in one classification: the API's limit
 /** creator_donation_block codes (migration 0023), in words. */
 const BLOCK: Record<string, string> = {
   not_found: "it cannot be found",
@@ -35,29 +50,57 @@ export function Creators({ ctx }: { ctx: Ctx }) {
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
+  const [classification, setClassification] = useState("");
+  const [chosen, setChosen] = useState<ListedCreator[]>([]); // to classify; kept across pages and searches
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState(false);
   const { guard, panel, cancel, active } = useGuard(ctx);
   /** Another creator (or none): an approval still open for the previous one is declined, never sent to this one. */
+  const picks = useRef(0);
   const pick = (id: string | null) => {
+    picks.current++;
     cancel();
     setSelected(id);
   };
-  const ids = { q: useId(), status: useId() };
+  const ids = { q: useId(), status: useId(), classification: useId() };
+  /** The list changed: an approval still open for the earlier one is declined. */
+  const choose = (next: ListedCreator[]) => {
+    cancel();
+    setChosen(next);
+  };
 
   const {
     data: list,
     shownOffset,
     reread,
     retry,
-  } = useList<{ total: number; creators: Creator[] }>(
+  } = useList<{ total: number; creators: ListedCreator[] }>(
     ctx,
-    () => creators.list(search, status, offset),
-    [search, status],
+    () => creators.list(search, status, offset, classification),
+    [search, status, classification],
     offset,
   );
+
+  /** The new owner by its id, before anything is asked: a refusal unless exactly that account can be named and used. */
+  async function newOwner(id: string): Promise<ApiResult<Account>> {
+    const picked = picks.current;
+    const stop = (error: string): ApiResult<Account> => ({
+      ok: false,
+      error: { kind: "http", status: 409, error, code: null },
+    });
+    const r = await users.one(id);
+    if (!r.ok && ["signedOut", "passkey"].includes(outcomeOf(r).kind)) return r;
+    if (picks.current !== picked) return stop("The change was not confirmed.");
+    if (!r.ok || r.data.user.id !== id)
+      return stop("The account with exactly this id could not be read, so nothing was asked or sent.");
+    if (!r.data.user.is_active)
+      return stop(
+        `The account ${r.data.user.email} is deactivated, so it cannot own a creator. Nothing was sent.`,
+      );
+    return { ...r, data: r.data.user };
+  }
 
   /** One change at a time; the list is read again whatever the answer. */
   async function run<T>(send: () => Promise<ApiResult<T>>, done: (data: T) => string) {
@@ -139,10 +182,51 @@ export function Creators({ ctx }: { ctx: Ctx }) {
             ))}
           </select>
         </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={ids.classification}>Public statistics</Label>
+          <select
+            id={ids.classification}
+            value={classification}
+            onChange={(e) => {
+              setClassification(e.target.value);
+              setOffset(0);
+            }}
+            className="h-10 rounded-md border border-border bg-background px-3"
+          >
+            <option value="">Any</option>
+            {Object.entries(CLASSIFIED).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
         <Button type="submit" variant="secondary">
           Search
         </Button>
       </form>
+      {chosen.length > 0 && (
+        <Classify
+          chosen={chosen}
+          busy={busy}
+          onRemove={(id) => choose(id === null ? [] : chosen.filter((c) => c.id !== id))}
+          onSend={async (value, reason) => {
+            const list = chosen.map((c) => c.id).sort();
+            const target = `creators:${await sha256Hex(list.join(","))}`; // the API must ask for exactly this list
+            const sent = await run(
+              () =>
+                guard(
+                  { action: "creator.classify", target },
+                  { classification: value, creators: list.length },
+                  (g) => creators.classify({ creator_ids: list, classification: value, reason }, g),
+                  { who: chosen.map((c) => `"${c.name}" (/${c.slug})`).join(", "), always: true },
+                ),
+              (d) => `Marked ${d.creator_ids.length} creator(s) as ${d.classification}.`,
+            );
+            if (sent) setChosen([]);
+          }}
+        />
+      )}
       {retry}
       {selected && current && (
         <CreatorPanel
@@ -150,8 +234,15 @@ export function Creators({ ctx }: { ctx: Ctx }) {
           creator={current}
           busy={busy}
           onClose={() => pick(null)}
-          act={(expect, preview, send, done, options) =>
-            run(() => guard({ ...expect, target: `creator:${current.id}` }, preview, send, options), done)
+          act={(expect, preview, send, done, { ownerId, ...options }) =>
+            run(async () => {
+              const owner = ownerId === undefined ? undefined : await newOwner(ownerId);
+              if (owner && !owner.ok) return owner;
+              return guard({ ...expect, target: `creator:${current.id}` }, preview, send, {
+                ...options,
+                owner: owner?.data,
+              });
+            }, done)
           }
         />
       )}
@@ -168,10 +259,22 @@ export function Creators({ ctx }: { ctx: Ctx }) {
         <ul className="divide-y divide-border rounded-md border border-border">
           {list.creators.map((c) => (
             <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
-              <span>
-                <span className="font-medium">{c.name}</span>{" "}
-                <span className="text-muted-foreground">
-                  /{c.slug} · {STATUS[c.status] ?? c.status} · {c.claimed ? "has an owner" : "no owner"}
+              <span className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  aria-label={`Choose ${c.name} to classify`}
+                  checked={chosen.some((x) => x.id === c.id)}
+                  disabled={busy || (chosen.length >= MOST && !chosen.some((x) => x.id === c.id))}
+                  onChange={(e) =>
+                    choose(e.target.checked ? [...chosen, c] : chosen.filter((x) => x.id !== c.id))
+                  }
+                />
+                <span>
+                  <span className="font-medium">{c.name}</span>{" "}
+                  <span className="text-muted-foreground">
+                    /{c.slug} · {STATUS[c.status] ?? c.status} · {c.claimed ? "has an owner" : "no owner"} ·{" "}
+                    {CLASSIFIED[c.classification ?? "unclassified"]}
+                  </span>
                 </span>
               </span>
               <Button
@@ -193,12 +296,83 @@ export function Creators({ ctx }: { ctx: Ctx }) {
   );
 }
 
+/** The chosen creators, every one shown by name, and the one value and reason they all get. */
+function Classify({
+  chosen,
+  busy,
+  onRemove,
+  onSend,
+}: {
+  chosen: ListedCreator[];
+  busy: boolean;
+  onRemove: (id: string | null) => void;
+  onSend: (value: Classification, reason: string) => Promise<void>;
+}) {
+  const id = useId();
+  const [reason, setReason] = useState("");
+  return (
+    <section
+      aria-labelledby={`${id}-heading`}
+      className="space-y-3 rounded-md border border-border p-4 text-sm"
+    >
+      <h3 id={`${id}-heading`} className="font-semibold">
+        Classify {chosen.length} creator(s) (at most {MOST})
+      </h3>
+      <p className="text-muted-foreground">
+        Only for the public statistics. Your passkey approves exactly this list and value; all are marked, or
+        none.
+      </p>
+      <ul className="divide-y divide-border">
+        {chosen.map((c) => (
+          <li key={c.id} className="flex items-center justify-between gap-2 py-1">
+            <span>
+              {c.name}{" "}
+              <span className="text-muted-foreground">
+                /{c.slug} · {CLASSIFIED[c.classification ?? "unclassified"]}
+              </span>
+            </span>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              aria-label={`Remove ${c.name} from the list`}
+              onClick={() => onRemove(c.id)}
+            >
+              Remove
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <div className="flex flex-col gap-1">
+        <Label htmlFor={id}>Why they are real or a test (required)</Label>
+        <Input id={id} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {(["real", "test"] as const).map((value) => (
+          <Button
+            key={value}
+            size="sm"
+            disabled={busy || !reason.trim()}
+            onClick={() => void onSend(value, reason.trim())}
+          >
+            Mark as {value}…
+          </Button>
+        ))}
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => onRemove(null)}>
+          Clear the list
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 type Act = <T>(
   expect: { action: string },
   preview: Record<string, unknown>,
   send: (grant: string | null) => Promise<ApiResult<T>>,
   done: (data: T) => string,
-  options: { passkey?: boolean; who: string },
+  /** `ownerId`: the new owner's account id, read first and named in the approval. */
+  options: { passkey?: boolean; who: string; always?: boolean; ownerId?: string },
 ) => Promise<boolean>;
 
 function CreatorPanel({
@@ -278,9 +452,9 @@ function CreatorPanel({
               (g) => creators.transferOwner(c.id, body, g),
               (d) =>
                 d.changed
-                  ? `Moved to the new owner. ${d.sessions_revoked} session(s) of the old owner were ended.${d.active_obs_tokens ? ` ${d.active_obs_tokens} OBS link(s) still work: make new ones if the wrong person had them.` : ""}${blockText(d.donation_block)}`
+                  ? `Moved to the new owner. ${d.sessions_revoked} session(s) of the old owner were ended. Its OBS links stopped working: the new owner makes new ones.${blockText(d.donation_block)}`
                   : "That account already owns this creator: nothing changed.",
-              { who },
+              { who, ownerId: body.user_id },
             )
           }
         />
@@ -295,11 +469,34 @@ function CreatorPanel({
               { user_id },
               (g) => creators.assignOwner(c.id, user_id, g),
               (d) => `The owner is set.${blockText(d.donation_block)}`,
-              { who },
+              { who, ownerId: user_id },
             )
           }
         />
       )}
+      <FeeRate
+        busy={busy}
+        onSend={(body) =>
+          act(
+            { action: "creator.fee_rate.set" },
+            body,
+            async (g) => {
+              const r = await creators.setFeeRate(c.id, body, g);
+              // These two refuse before any change, so they are refusals, not an unsure outcome.
+              if (
+                !r.ok &&
+                r.error.kind === "http" &&
+                (r.error.code === "fee_protections_unverified" || r.error.code === "unknown_answer")
+              )
+                return { ...r, error: { ...r.error, status: 409 } };
+              return r;
+            },
+            (d) =>
+              `${c.name}'s platform fee is set to ${percentOf(d.fee_bp)}% from ${d.effective_from ? when(d.effective_from) : "now"}.`,
+            { who, always: true },
+          )
+        }
+      />
       <div className="space-y-1">
         <p className="text-sm font-medium">Custom Soundboard</p>
         <div className="flex flex-wrap gap-2">
@@ -328,6 +525,65 @@ function CreatorPanel({
         </div>
       </div>
     </section>
+  );
+}
+
+/**
+ * The creator's platform fee. This screen does not show the fee in force yet (it waits for 0129), and says so
+ * rather than showing a figure. Success is said only for the API's own answer.
+ */
+function FeeRate({ busy, onSend }: { busy: boolean; onSend: (body: FeeBody) => Promise<boolean> }) {
+  const ids = { percent: useId(), from: useId(), reason: useId() };
+  const [percent, setPercent] = useState("");
+  const [from, setFrom] = useState("");
+  const [reason, setReason] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <form
+      method="post"
+      aria-label="Platform fee"
+      className="space-y-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const built = feeBody({ percent, from, reason });
+        setProblem(built.ok ? null : built.text);
+        if (built.ok)
+          void onSend(built.body).then((ok) => ok && (setPercent(""), setFrom(""), setReason("")));
+      }}
+    >
+      <p className="text-sm font-medium">Platform fee</p>
+      <p className="text-sm text-muted-foreground">
+        The current fee is not shown here yet. A new fee applies only to donations created after it takes
+        effect.
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={ids.percent}>New fee (%)</Label>
+          <Input
+            id={ids.percent}
+            inputMode="decimal"
+            value={percent}
+            onChange={(e) => setPercent(e.target.value)}
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={ids.from}>From (empty: now)</Label>
+          <Input id={ids.from} type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={ids.reason}>Reason for the new fee (required)</Label>
+          <Input id={ids.reason} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+        </div>
+        <Button type="submit" size="sm" variant="secondary" disabled={busy}>
+          Set the fee…
+        </Button>
+      </div>
+      {problem && (
+        <p role="alert" className="text-sm text-destructive">
+          {problem}
+        </p>
+      )}
+    </form>
   );
 }
 

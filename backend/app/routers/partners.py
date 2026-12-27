@@ -138,7 +138,7 @@ async def create_partner_key(body: KeyCreate, request: Request, current: Current
                        "bad_partner_slug")
     grant = stepup.bind("partner_key", {"partner_slug": slug})  # as stored (S3: the database reads it back)
     api_key = f"hc_{slug}_{secrets.token_hex(32)}"
-    row = await _repo(request).create_key(slug, sha256_hex(api_key), api_key[:12], grant)
+    row = await _repo(request).create_key(current, slug, sha256_hex(api_key), api_key[:12], grant)
     security_event("partner_key_created", level=logging.INFO, user_id=current.user.id, partner_slug=slug)
     return _reply({"api_key": api_key, "key": _key(row)}, 201)  # no-store: the only time the key is ever shown
 
@@ -149,7 +149,7 @@ async def revoke_partner_key(key_id: str, request: Request, current: CurrentUser
         key_id = str(uuid.UUID(key_id))
     except ValueError:
         raise ApiError(404, "Key not found", "partner_key_not_found") from None
-    result, row = await _repo(request).revoke_key(key_id)
+    result, row = await _repo(request).revoke_key(current, key_id)
     if result == "not_found":
         raise ApiError(404, "Key not found", "partner_key_not_found")
     if result == "revoked":

@@ -219,8 +219,9 @@ def source_params() -> dict:
             "sslmode": "verify-full", "sslrootcert": str(ca)}
 
 
-def target_params(role: str = "hyperchat_readonly", dbname: str | None = "hyperchat_dev") -> dict:
-    """HyperChat V2 on the same VPS: Unix socket or loopback only, so no credentials cross the network."""
+def target_params(role: str = "hyperchat_auth", dbname: str | None = "hyperchat_dev") -> dict:
+    """HyperChat V2 on the same VPS: Unix socket or loopback only, so no credentials cross the network.
+    hyperchat_auth: since migration 0118 no other runtime role sees whether an account has a password."""
     host = _ask("Target host or socket directory", "/var/run/postgresql")
     if not (host.startswith("/") or host in ("127.0.0.1", "localhost", "::1")):
         raise Refused("the target must be a local socket directory or loopback address")

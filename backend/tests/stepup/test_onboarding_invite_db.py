@@ -157,17 +157,17 @@ def test_no_other_writer_gets_the_exception_with_enforcement_active(active):
             conn.execute(ANNOUNCE, (token,))
             conn.execute(INSERT, ("S3-Inv-Closed" + DOMAIN, cid, token, sid))
     token = key_hash()
-    with refused_tx("hyperchat_app") as conn:  # another case of the same address: not the frozen one either
+    with refused_tx("hyperchat_auth") as conn:  # another case of the same address: not the frozen one either
         conn.execute(ANNOUNCE, (token,))
         conn.execute(INSERT, ("s3-inv-closed" + DOMAIN, cid, token, sid))
-    with refused_tx("hyperchat_app") as conn:  # another address
+    with refused_tx("hyperchat_auth") as conn:  # another address
         conn.execute(ANNOUNCE, (token,))
         conn.execute(INSERT, ("s3-inv-attacker" + DOMAIN, cid, token, sid))
     unapproved, _ = application("s3-inv-closed-unapproved", approve=False)
-    with refused_tx("hyperchat_app") as conn:  # an unapproved application
+    with refused_tx("hyperchat_auth") as conn:  # an unapproved application
         conn.execute(ANNOUNCE, (token,))
         conn.execute(INSERT, ("s3-inv-closed-unapproved" + DOMAIN, cid, token, unapproved))
-    with refused_tx("hyperchat_app") as conn:  # a non-application creator invitation: admin.invite, as before
+    with refused_tx("hyperchat_auth") as conn:  # a non-application creator invitation: admin.invite, as before
         conn.execute(ANNOUNCE, (token,))
         conn.execute("INSERT INTO public.user_invites (email, role, streamer_id, token_hash, expires_at) VALUES "
                      "(%s, 'streamer', %s, %s, now() + interval '1 day')", ("s3-inv-plain" + DOMAIN, cid, token))

@@ -63,14 +63,30 @@ Deploying the release posts nothing Stripe. Both gates must be open:
 
 Activation order: the owner's go, then a switch row with its approval reference, then the setting and a poster
 restart. Deactivation: either gate off (the switch is the one that holds whatever the environment says). Posted rows
-stay: the ledger is append-only and shadow. Until settlement FX (A1/A2) lands, a creator with Stripe postings is held by
-0090's unsettled-FX exclusion, which is a further reason to keep the switch off until then.
+stay: the ledger is append-only and shadow. Since 0122 each Stripe foreign
+donation is withheld from payouts until its shares are final, which needs settlement evidence Stripe does not have yet.
 
 ```sql
 -- the owner, after the go (example values)
 SELECT public.ledger_set_stripe_posting(true, '<operator>', '<approval reference>', '<why, 10-500 characters>');
 SELECT enabled, changed_at, operator, approval_reference FROM public.ledger_stripe_posting_switch ORDER BY id DESC LIMIT 1;
 ```
+
+## Final exchange-rate shares: a switch, and no caller yet (migration 0122)
+
+The poster's role may run `ledger_fx_shares_pending_gated(max)`. It answers `{"disabled": 0}` until the owner runs
+`ledger_set_fx_shares(true, max_rate_change_bp, operator, approval_reference, reason)`; the newest row of the append-only
+`ledger_fx_shares_switch` is the state and no row means off. `max_rate_change_bp` (1 to 10000 basis points) is how far a
+final rate may be from the recorded one: required to switch on, the newest one given stays in force, and without one
+nothing settles. `ledger_set_fx_shares(false, <limit>, ...)` records a limit without switching anything on. The poster program does not call it yet: that is a separate
+change. Until then the owner runs the two steps by hand (`docs/ledger-settlements.md`).
+
+## Held funds of rejected donations: a switch, and no caller yet (migration 0123)
+
+The poster's role may run `ledger_held_pending_gated(max)`. It answers `{"disabled": 0}` until the owner runs
+`ledger_set_held_funds(true, operator, approval_reference, reason)`; the newest row of the append-only
+`ledger_held_funds_switch` is the state and no row means off. Only donations booked after the first switch-on are moved.
+Payouts withhold pending and rejected donations whatever the switch says (`docs/payments-api.md`).
 
 ## How it feeds W6 and G5
 

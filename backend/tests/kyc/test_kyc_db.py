@@ -628,7 +628,7 @@ def test_verification_belongs_to_the_user_and_never_moves_with_a_creator(kyc):
     sid = start(kyc, headers)["session_id"]
     hook(kyc, session_id=sid, vendor=a, status="Approved", created_at=int(time.time()), decision=approved_decision(sid))
     b = make_user("kyc-b" + DOMAIN)
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.streamers SET user_id = %s WHERE streamer_slug = 'authtest-kyc-xfer'", (b,))
         block = conn.execute("SELECT public.creator_donation_block(id) FROM public.streamers "
                              "WHERE streamer_slug = 'authtest-kyc-xfer'").fetchone()[0]
@@ -791,8 +791,15 @@ def test_the_runtime_role_cannot_forge_an_approval_or_erase_history(kyc):
         with pytest.raises(psycopg.errors.FeatureNotSupported), conn.transaction():
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             conn.execute("SELECT public.kyc_create_session(%s, gen_random_uuid(), %s, 1, 'sandbox')", (uid, WF))
-        with pytest.raises((psycopg.errors.ForeignKeyViolation,  # KYC history keeps its user (and a creator
-                            psycopg.errors.InsufficientPrivilege)):  # its owner: migration 0027)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied for table users"):  # 0118
+            conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
+    with fixture_db() as conn:  # KYC history keeps its user, for the owner role too (its legal records do as well, so
+        # the refusal alone does not say which table refused)
+        assert {r[0] for r in conn.execute(
+            "SELECT t.relname FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid WHERE c.contype = 'f' AND "
+            "c.confrelid = 'public.users'::regclass AND c.confdeltype = 'r' AND c.conrelid IN "
+            "('public.kyc_sessions'::regclass, 'public.kyc_events'::regclass)")} == {"kyc_sessions", "kyc_events"}
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
             conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
     assert not approved(uid) and session_row(sid)[0] == "Not Started"
     # The genuine path still works, and a captured delivery replayed through the function is a duplicate.

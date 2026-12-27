@@ -31,7 +31,7 @@ from app.dashboard.repository import DashboardRepository
 from app.jobs.queue import JobQueue
 from app.maintenance import cleanup
 from app.payments.repository import PaymentRepository
-from tests.integration import webhook_complete
+from tests.integration import fixture_db, webhook_complete
 from app.obs.tokens import TokenRepository
 from app.realtime import outbox
 from app.realtime.channels import dashboard_channel_name, token_tag
@@ -381,10 +381,30 @@ def test_publisher_end_to_end(only):
                                             (own("private-authtest-p9-e2e-leaderboard", token), "leaderboard-updated")]
     dashboard, goal, board = (d for _, _, d in sent)
     assert dashboard["donation"]["id"] == did and dashboard["donation"]["message"] == MESSAGE
+    assert dashboard["donation"]["has_media"] is False and dashboard["donation"]["has_voice"] is False
     assert dashboard["action"] == "approve" and goal["progress_inr"] == 100.0 and goal["target_amount_inr"] == 1000.0
     assert board["top_donor"] == {"name": "Ravi", "total_amount": 100.0}
     assert MESSAGE not in json.dumps(goal) and MESSAGE not in json.dumps(board) and sid not in json.dumps(sent)
     assert [r[4] for r in outbox_rows(sid)] == ["published"] * 3
+
+
+def test_a_published_picture_donation_carries_no_storage_address(only):
+    """SRP-RAW-URLS: the dashboard learns that there is a picture, never where it is stored."""
+    owner = make_user("e2e-picture" + DOMAIN)
+    sid = make_streamer("authtest-p9-picture", user_id=owner)
+    session_row(owner)
+    did = make_donation(sid, 100, payment="success", moderation="pending", name="Ravi")  # no message (0046)
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.donations SET media_url = 'https://media.example.test/donation-media/x.png' "
+                     "WHERE id = %s", (did,))
+    run(DashboardRepository(factory()).moderate(sid, did, "approve", actor_user_id=None, actor_label="D", notes=None))
+    sent = []
+    p = publisher(lambda request: sent.append(request.content) or httpx.Response(200, json={}))
+    for _ in range(5):
+        run(p.run_once())
+    updated = [json.loads(b["data"]) for b in map(json.loads, sent) if b["name"] == "donation-updated"]
+    assert [(d["donation"]["id"], d["donation"]["has_media"]) for d in updated] == [(did, True)]
+    assert not any(b"media.example.test" in body or b"donation-media" in body for body in sent)
 
 
 def test_publisher_transient_failure_then_success(only):
@@ -445,7 +465,7 @@ def test_a_revoked_token_gets_no_further_overlay_events_and_a_new_token_does(onl
     emit_rows(sid, "settings-updated")
     run(p.run_once())
     assert sent == [sorted([own(base, old), own(base, keep)])]  # one Pusher request, one channel per active token
-    assert run(TokenRepository(factory()).revoke(sid, token_id(old)))["state"] == "revoked"  # the dashboard's revoke
+    assert run(TokenRepository(factory(), factory("hyperchat_auth")).revoke(sid, token_id(old)))["state"] == "revoked"  # the dashboard's revoke
     emit_rows(sid, "settings-updated")
     run(p.run_once())
     assert sent[-1] == [own(base, keep)]  # the revoked token's channel is no longer published to
@@ -454,7 +474,7 @@ def test_a_revoked_token_gets_no_further_overlay_events_and_a_new_token_does(onl
     run(p.run_once())
     assert sent[-1] == sorted([own(base, keep), own(base, new)])  # a new token is served at once
     for t in (keep, new):
-        run(TokenRepository(factory()).revoke(sid, token_id(t)))
+        run(TokenRepository(factory(), factory("hyperchat_auth")).revoke(sid, token_id(t)))
     emit_rows(sid, "settings-updated")
     run(p.run_once())
     assert len(sent) == 3 and [r[4] for r in outbox_rows(sid)][-1] == "skipped"  # no active token: nothing sent
@@ -680,7 +700,7 @@ def test_session_needs_csrf_and_origin_and_only_gets_the_dashboard(rt):
 def test_inactive_user_is_refused(rt):
     _, h = session(rt, "authtest-p9-inact", "inact" + DOMAIN)
     channel = dash(rt.cookies, "authtest-p9-inact")
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.users SET is_active = false WHERE email = %s", ("inact" + DOMAIN,))
     assert auth(rt, channel, h).status_code in (401, 403)
 
@@ -747,9 +767,12 @@ def test_rate_limits(rt):
     assert statuses[:30] == [200] * 30 and statuses[30:] == [429, 429]  # 30/min per credential
     with db() as conn:
         conn.execute("DELETE FROM public.rate_limits WHERE endpoint = 'realtime:auth:credential'")
-    statuses = [auth(rt, own("private-authtest-p9-rate-alerts", t), {"x-obs-token": t}).status_code
-                for t in (obs_token(sid) for _ in range(30))]
-    assert 429 in statuses  # 60/min per IP across tokens
+    # SR-C1-2: usable tokens no longer count per address (many overlays behind one reconnect together) ...
+    many = [obs_token(sid) for _ in range(70)]
+    assert {auth(rt, own("private-authtest-p9-rate-alerts", t), {"x-obs-token": t}).status_code for t in many} == {200}
+    # ... and everybody without a token still does: 60 a minute
+    statuses = [auth(rt, "private-authtest-p9-rate-dashboard", {}).status_code for _ in range(62)]
+    assert statuses == [401] * 60 + [429] * 2
 
 
 def test_config_endpoint(rt):
@@ -794,7 +817,7 @@ def test_session_hands_out_the_tokens_own_channels_and_revoke_ends_them(rt):
     for channel in channels.values():
         assert auth(rt, channel, {"x-obs-token": token}).status_code == 200
         assert auth(rt, channel, {"x-obs-token": other}).status_code == 403  # the other token's names differ
-    assert run(TokenRepository(factory()).revoke(sid, token_id(token)))["state"] == "revoked"
+    assert run(TokenRepository(factory(), factory("hyperchat_auth")).revoke(sid, token_id(token)))["state"] == "revoked"
     assert auth(rt, channels["alerts"], {"x-obs-token": token}).status_code == 401
     assert rt.get("/api/v1/obs/session", headers={"x-obs-token": token}).status_code == 401
     assert auth(rt, own("private-authtest-p9-sess-alerts", other), {"x-obs-token": other}).status_code == 200
@@ -850,3 +873,29 @@ def test_dashboard_delivery_needs_the_accounts_legal_records(only):
     accept_legal(owner)
     assert dashboard_publish(p, sid, sent) == sorted([dashboard_channel_name(slug, o1),
                                                     dashboard_channel_name(slug, ln)])
+
+
+def test_no_realtime_route_returns_media(rt):
+    """SRP-RAW-URLS: the exact answer of every realtime route, for a creator whose donation has every kind of stored
+    file. A new route fails here until it is added."""
+    from app.routers import realtime
+
+    assert {(m, r.path) for router in (realtime.router, realtime.dashboard_router) for r in router.routes
+            for m in r.methods} == {("POST", AUTH), ("GET", "/api/v1/realtime/config"),
+                                    ("GET", "/api/v1/dashboard/streamers/{streamer}/realtime")}
+    slug = "authtest-p9-nomedia"
+    sid, h = session(rt, slug, "nomedia" + DOMAIN)
+    did = make_donation(sid, 100, payment="success", moderation="approved")
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.donations SET voice_message_url = %(u)s, tts_audio_url = %(u)s, hypersound_url = "
+                     "%(u)s, media_url = %(u)s WHERE id = %(id)s", {"u": "https://media.example.test/x/y", "id": did})
+    channel = dash(rt.cookies, slug)
+    base = {"key": APP.key, "cluster": "ap2", "auth_endpoint": AUTH}
+    assert rt.get("/api/v1/realtime/config", params={"streamer": slug}).json() == base
+    assert rt.get(f"/api/v1/dashboard/streamers/{slug}/realtime").json() == {**base, "channel": channel}
+    assert auth(rt, channel, h).json() == {"auth": expected("1234.5678", channel)}
+    token = obs_token(sid)
+    rt.cookies.clear()  # one credential at a time
+    for suffix in ("alerts", "audio", "settings", "leaderboard"):
+        channel = own(f"private-{slug}-{suffix}", token)
+        assert auth(rt, channel, {"x-obs-token": token}).json() == {"auth": expected("1234.5678", channel)}

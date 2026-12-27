@@ -61,7 +61,9 @@ def problems(module, source: str) -> list[str]:
     complete = set(R.runtime_at(revision))
     allowed = complete - INCOMPLETE.get(revision, (set(), ""))[0]
     if hasattr(module, "EVERYONE"):
-        if names(module.EVERYONE) != allowed:
+        # the register's everyone() also names the roles added after this revision: revoking from them too is harmless
+        later = revision > LAST_BEFORE_REGISTER and names(module.EVERYONE) == set(R.ALL_RUNTIME)
+        if names(module.EVERYONE) != allowed and not later:
             found.append(f"EVERYONE differs by {sorted(names(module.EVERYONE) ^ allowed)}")
         if "PUBLIC" not in module.EVERYONE:
             found.append("EVERYONE lacks PUBLIC")
@@ -73,6 +75,8 @@ def problems(module, source: str) -> list[str]:
             if got != set(R.DEFAULT_DML):
                 found.append("RUNTIME is not the DEFAULT_DML pair")
         # a migration that introduces a role may list the roles before it and add its own separately
+        elif revision > LAST_BEFORE_REGISTER and got == set(R.ALL_RUNTIME):
+            pass
         elif got not in (allowed, {r for r in complete if R.INTRODUCED[r] < revision}):
             found.append(f"{attr} differs by {sorted(got ^ allowed)}")
     if hasattr(module, "DEFAULT_DML") and names(module.DEFAULT_DML) != set(R.DEFAULT_DML):
@@ -156,7 +160,8 @@ def test_definer_functions_grants_owner_and_search_path_at_head():
     assert rows
     assert {sig: roles for sig, _, _, roles in rows if roles} == expected["execute"]
     assert not [sig for sig, _, _, roles in rows if "public" in roles]  # whatever the file says
-    assert {owner for _, owner, _, _ in rows} == {R.OWNER}
+    other = {sig: owner for sig, owner, _, _ in rows if owner != R.OWNER}
+    assert other == {"admin_closed_history(timestamp with time zone,timestamp with time zone)": "hyperchat_history"}  # Q-87
     # The older path is safe only while nobody but the owner can create objects in `public`.
     assert creators == []
     assert sorted(sig for sig, _, config, _ in rows if WITH_PUBLIC in config) == expected["search_path_with_public"]

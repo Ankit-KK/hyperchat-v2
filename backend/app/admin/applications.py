@@ -69,8 +69,9 @@ ISSUE_WITHOUT_GRANT = "SELECT * FROM public.onboarding_issue_invite(%s, %s, %s, 
 
 
 class ApplicationRepository:
-    def __init__(self, connection_factory, lifecycle_factory=None) -> None:
+    def __init__(self, connection_factory, lifecycle_factory=None, auth_factory=None) -> None:
         self._conn = connection_factory
+        self._auth = auth_factory or connection_factory  # hyperchat_auth: issues invitations (migration 0118)
         self._lifecycle = lifecycle_factory  # hyperchat_lifecycle (migration 0038); None: no grant-free invitation
 
     async def search(self, status: str | None, limit: int, offset: int) -> tuple[list[dict], int]:
@@ -117,11 +118,12 @@ class ApplicationRepository:
                           "streamer_id, invite_id) VALUES (%s, %s, %s, %s, %s, %s)",
                           (signup_id, action, actor_id, note, streamer_id, invite_id))
 
-    async def _run(self, work, grant: Grant | None = None) -> tuple[str, dict | None]:
+    async def _run(self, work, grant: Grant | None = None, connect=None) -> tuple[str, dict | None]:
         """One transaction; the application row is locked first, so concurrent decisions on it are serialized. A
         step-up grant (S2) is consumed first in the same transaction; a refusal (_Stop) rolls it back unspent."""
         try:
-            async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+            async with (connect or self._conn)() as conn, conn.transaction(), \
+                    conn.cursor(row_factory=dict_row) as cur:
                 await consume(cur, grant)
                 return "ok", await work(cur)
         except _Stop as stop:
@@ -177,7 +179,7 @@ class ApplicationRepository:
         """Revoke this application's open invitations and issue a new one (a retry never leaves two usable links).
         Lock order: application -> its invites -> its creator, matching accept_invite (invite -> creator -> users),
         so a retry racing an acceptance waits instead of deadlocking (and then sees the creator claimed)."""
-        return await self._run(lambda cur: self._issue(cur, signup_id, actor_id, token_hash, ttl_days), grant)
+        return await self._run(lambda cur: self._issue(cur, signup_id, actor_id, token_hash, ttl_days), grant, self._auth)
 
     async def issue_without_grant(self, signup_id: str, actor_id: str | None, token_hash: str, ttl_days: int,
                                   automatic: bool = False) -> tuple[str, dict | None]:

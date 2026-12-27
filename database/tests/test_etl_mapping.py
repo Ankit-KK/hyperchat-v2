@@ -320,3 +320,13 @@ def test_creators_without_an_order_prefix_get_v2s_after_the_load():
         loader.assign_order_prefixes()
     src = inspect.getsource(rehearsal.run)
     assert src.index("load_users_and_streamers()") < src.index("assign_order_prefixes()") < src.index("finish_target()")
+
+
+@pytest.mark.parametrize("source", ["hyperchat_dev", "hyperchat", "hyperchat_ci", "hyperchat_cutover_rehearsal"])
+def test_the_cutover_never_reads_a_v2_database(source):
+    """docs/operations/dev-smoke-fixture.md: DEV rows (the permanent smoke fixture included) can never reach production
+    through the cutover, whose only source is the read-only legacy restore."""
+    from etl.rehearsal import check_databases
+
+    with pytest.raises(SystemExit, match="refusing to run"):
+        check_databases(source, "on", "hyperchat", True)

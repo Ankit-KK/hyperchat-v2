@@ -21,6 +21,7 @@ from app.storage.r2 import (
     ListedObject,
     ObjectHead,
     StorageError,
+    check_agency_logo_key,
     check_creator_asset_deletable,
     check_creator_asset_key,
     check_listable_prefix,
@@ -180,6 +181,16 @@ class InMemoryObjectStore:
         self._maybe_fail("delete")
         self.deleted.append(key)
         self.objects.pop(key, None)
+
+    async def delete_agency_logo(self, key: str) -> None:
+        check_agency_logo_key(key)
+        self._maybe_fail("delete")
+        self.deleted.append(key)
+        self.objects.pop(key, None)
+
+    async def get_agency_logo(self, key: str, *, max_bytes: int) -> bytes:
+        check_agency_logo_key(key)
+        return await self._get(key, max_bytes)
 
     async def get_voice(self, key: str, *, max_bytes: int) -> bytes:
         check_voice_key(key)

@@ -16,6 +16,7 @@ import logging
 import random
 import secrets
 import time
+import uuid
 
 import httpx
 import psycopg
@@ -30,7 +31,7 @@ from app.bots.repository import BotRepository
 from app.bots.telegram import TelegramBot
 from app.core.config import get_settings
 from app.dashboard.repository import BotActor, DashboardRepository
-from app.jobs.queue import JobQueue
+from app.jobs.queue import Job, JobQueue
 from app.jobs.runner import Worker
 from app.payments.repository import PaymentRepository
 from tests.integration import webhook_complete
@@ -181,6 +182,21 @@ def test_historical_backlog_is_never_sent(clean):
     assert platforms.sent == [] and deliveries(old) == [] and notified(old) is True  # too old: nothing sent
 
 
+def test_the_bots_read_what_a_held_donation_carries(clean):
+    sid = creator("authtest-p11-held")
+    sound = "https://media.example.test/hypersounds/horn.mp3"
+    held = [make_donation(sid, 100), make_donation(sid, 100)]
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.donations SET hypersound_url = %s WHERE id = %s", (sound, held[0]))
+        conn.execute("UPDATE public.donations SET ai_kind = 'sfx', ai_prompt = 'a loud horn', ai_seconds = 5 "
+                     "WHERE id = %s", (held[1],))
+    repo = BotRepository(factory())
+    expected = [(sound, None, None), (None, "sfx", "a loud horn")]
+    pending = {d["id"]: d for d in run(repo.pending_donations(sid))}
+    for rows in ([run(repo.notify_context(d)) for d in held], [pending[d] for d in held]):
+        assert [(d["hypersound_url"], d["ai_kind"], d["ai_prompt"]) for d in rows] == expected
+
+
 def test_job_end_to_end_retry_only_resends_what_failed(clean):
     sid = creator("authtest-p11-e2e", text_approval_required=True, discord_moderation_enabled=True,
                   discord_moderation_channel_id=DC_CHANNEL)
@@ -236,7 +252,8 @@ PRIVATE, PUBLIC = keypair()
 # Outside production the bots only act for these creators (HYPERCHAT_BOT_CREATOR_ALLOWLIST).
 MANY = [f"authtest-p11-many-{i:02d}" for i in range(1, 13)]  # 11 active assignments + 1 inactive (12)
 ALLOWED_CREATORS = ("authtest-p11-tg", "authtest-p11-view", "authtest-p11-dc", "authtest-p11-log",
-                    "authtest-p11-repeat", "authtest-p11-repeat-dc", "authtest-p11-not-mine", *MANY)
+                    "authtest-p11-repeat", "authtest-p11-repeat-dc", "authtest-p11-not-mine",
+                    *(f"authtest-p11-hidden-{n}-{s}" for n in (1, 2, 3) for s in ("telegram", "discord")), *MANY)
 
 
 @pytest.fixture
@@ -438,6 +455,95 @@ def test_discord_repeated_decision_after_reversal_is_audited_and_duplicates_are_
     again = click(reject, str(base + 3))  # a new click of the same action: unchanged, ephemeral
     assert again["type"] == 4 and "No change" in again["data"]["content"]
     assert len(audit(did)) == 3 and state_and_total(did, mod) == ("rejected", 3)
+
+
+def hidden_text_creator(case, service, *, visible):
+    sid = creator(f"authtest-p11-hidden-{case}-{service}", text_approval_required=True, discord_moderation_enabled=True,
+                  discord_moderation_channel_id=DC_CHANNEL)
+    mod = add_moderator(sid, telegram=TG_MOD, discord=DC_MOD)
+    did = make_donation(sid, 100, message=MESSAGE, visible=visible, name="Asha" + secrets.token_hex(6))
+    return sid, mod, did
+
+
+def card(client, service, did):
+    """What a moderator gets now: /pending on Telegram, the job's channel post on Discord. (its text, its buttons)"""
+    with db() as conn:
+        name = conn.execute("SELECT donor_name FROM public.donations WHERE id = %s", (did,)).fetchone()[0]
+    if service == "telegram":
+        client.platforms.sent.clear()
+        tg_post(client, command_update("/pending", 1000 + secrets.randbelow(10**5)))
+        body, = [b for _, path, b, _ in client.platforms.sent if path.endswith("/sendMessage") and name in b["text"]]
+        return body["text"], {b["text"]: b["callback_data"] for r in body["reply_markup"]["inline_keyboard"] for b in r
+                              if "callback_data" in b}
+    with fixture_db() as conn:  # a second post: the job never repeats a delivery that was sent
+        conn.execute("DELETE FROM public.moderator_notifications WHERE donation_id = %s", (did,))
+    platforms = Platforms()
+    job = Job(str(uuid.uuid4()), "moderator_notify", did, {"donation_id": did}, 1, 5, "w1", False)
+    run(platforms.handler().run(job))
+    body, = [b for p, path, b, _ in platforms.sent if p == "discord" and path.endswith("/messages")]
+    return json.dumps(body["embeds"], ensure_ascii=False), {
+        b["label"]: b["custom_id"] for r in body["components"] for b in r["components"] if "custom_id" in b}
+
+
+def press_button(client, service, data):
+    if service == "telegram":
+        return tg_post(client, press(500000000 + secrets.randbelow(10**8), TG_MOD, data)).json()["text"]
+    answer = discord_post(client, {"type": 3, "id": str(secrets.randbelow(10**15)), "channel_id": DC_CHANNEL,
+                                   "member": {"user": {"id": DC_MOD}}, "data": {"custom_id": data}})
+    return answer.json()["data"]["content"]
+
+
+def approval(did):
+    """(status, text visible, approval time set, audio jobs)"""
+    with db() as conn:
+        return (*conn.execute("SELECT moderation_status, message_visible, approved_at IS NOT NULL "
+                              "FROM public.donations WHERE id = %s", (did,)).fetchone(),
+                conn.execute("SELECT count(*) FROM public.jobs WHERE dedupe_key = %s AND kind = 'donation_audio'",
+                             (did,)).fetchone()[0])
+
+
+SERVICES = pytest.mark.parametrize("service", ["telegram", "discord"])
+
+
+@SERVICES
+def test_a_button_sent_while_the_text_was_hidden_cannot_approve_it_once_visible(bots_app, service):
+    sid, mod, did = hidden_text_creator(1, service, visible=False)
+    text, old = card(bots_app, service, did)
+    assert "Hidden" in text and MESSAGE not in text
+    run(DashboardRepository(factory()).moderate(sid, did, "unhide_message", actor_user_id=None, actor_label="Dashboard",
+                                                notes=None))
+    unhidden = [("unhide_message", "dashboard", "pending", "pending")]
+    for _ in range(2):  # a second press stays refused
+        assert "message has changed" in press_button(bots_app, service, old["✅ Approve"])
+        assert approval(did) == ("pending", True, False, 0)
+        assert audit(did) == unhidden and state_and_total(did, mod) == ("pending", 0)
+    text, new = card(bots_app, service, did)  # a button made after the unhide shows the text and works
+    assert MESSAGE in text and "Hidden" not in text
+    assert "Approved by" in press_button(bots_app, service, new["✅ Approve"])
+    assert approval(did) == ("approved", True, True, 1)
+    assert audit(did) == [*unhidden, ("approve", service, "pending", "approved")]
+
+
+@SERVICES
+def test_a_hidden_text_can_be_approved_and_stays_hidden(bots_app, service):
+    _, mod, did = hidden_text_creator(2, service, visible=False)
+    _, buttons = card(bots_app, service, did)
+    assert "Approved by" in press_button(bots_app, service, buttons["✅ Approve"])
+    assert approval(did) == ("approved", False, True, 1)
+    assert audit(did) == [("approve", service, "pending", "approved")] and state_and_total(did, mod) == ("approved", 1)
+
+
+@SERVICES
+def test_a_moderator_can_hide_a_text_and_then_approve(bots_app, service):
+    _, mod, did = hidden_text_creator(3, service, visible=True)
+    text, buttons = card(bots_app, service, did)
+    assert MESSAGE in text
+    assert "Message hidden by" in press_button(bots_app, service, buttons["🙈 Hide Msg"])
+    text, buttons = card(bots_app, service, did)
+    assert "Hidden" in text and MESSAGE not in text
+    assert "Approved by" in press_button(bots_app, service, buttons["✅ Approve"])
+    assert approval(did) == ("approved", False, True, 1)
+    assert audit(did) == [("hide_message", service, "pending", "pending"), ("approve", service, "pending", "approved")]
 
 
 def test_telegram_viewer_and_disabled(bots_app):

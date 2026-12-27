@@ -104,7 +104,7 @@ def test_the_agreement_must_be_the_configured_one_and_accepted(app):
 def test_an_existing_account_is_rejected_told_privately_and_the_agency_sees_closed(app):
     b, headers, _ = owner(app, "ags-exact")
     make_user("ags-known" + DOMAIN)  # the address already has a HyperChat account
-    with db() as conn:
+    with fixture_db() as conn:
         user_before = conn.execute("SELECT * FROM public.users WHERE email = %s", ("ags-known" + DOMAIN,)).fetchone()
     iid, token = invite(b, headers, "ags-known" + DOMAIN)
     submit(app, form("ags-known", token))
@@ -113,7 +113,7 @@ def test_an_existing_account_is_rejected_told_privately_and_the_agency_sees_clos
     sid, status, reason, reviewer = signup("ags-known" + DOMAIN)
     assert (status, reviewer) == ("rejected", None) and reason.startswith(REASON_PREFIX)  # OD-P2, by nobody
     assert affiliation(sid)[:2] == ("refused", "exact")
-    with db() as conn:
+    with fixture_db() as conn:
         assert conn.execute("SELECT action, actor_user_id FROM public.application_events WHERE signup_id = %s",
                             (sid,)).fetchall() == [("reject", None)]
         assert conn.execute("SELECT * FROM public.users WHERE email = %s",

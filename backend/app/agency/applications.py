@@ -14,13 +14,12 @@ Unset, the form answers 503.
 
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Literal
 
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
 
-from app.auth.email import render
 from app.auth.repository import User
 from app.auth.service import AuthError
 from app.auth.tokens import email_throttle_key, sha256_hex
@@ -55,6 +54,35 @@ _REFUSALS = {
 }
 
 
+def no_control(value: str) -> str:
+    """A single-line text: no control characters."""
+    if _CONTROL.search(value):
+        raise ValueError("must not contain control characters")
+    return value
+
+
+def https_link(value: str | None) -> str | None:
+    """One website: https only, or None. The application and the agency profile (11.14) share this rule."""
+    if value and not _HTTPS.match(value):
+        raise ValueError("must be an https:// link")
+    return value or None
+
+
+def https_links(value: list[str]) -> list[str]:
+    """Social links: blanks dropped, each an https link of at most 300 characters (the count is the field's limit)."""
+    links = [v.strip() for v in value if v.strip()]
+    if any(len(v) > 300 or not _HTTPS.match(v) for v in links):
+        raise ValueError("each link must be an https:// link of at most 300 characters")
+    return links
+
+
+def text_lines(value: str) -> str:
+    """A description: line breaks allowed, no other control characters."""
+    if _CONTROL.search(value.replace("\r\n", "\n").replace("\n", "")):
+        raise ValueError("must not contain control characters")
+    return value
+
+
 class AgencyApplicationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     organization_name: StrictStr = Field(min_length=1, max_length=200)
@@ -72,16 +100,12 @@ class AgencyApplicationRequest(BaseModel):
     @field_validator("organization_name", "representative_name", "terms_version", "terms_sha256")
     @classmethod
     def _no_control_characters(cls, value: str) -> str:
-        if _CONTROL.search(value):
-            raise ValueError("must not contain control characters")
-        return value
+        return no_control(value)
 
     @field_validator("description")
     @classmethod
     def _text_lines(cls, value: str) -> str:
-        if _CONTROL.search(value.replace("\r\n", "\n").replace("\n", "")):  # line breaks only
-            raise ValueError("must not contain control characters")
-        return value
+        return text_lines(value)
 
     @field_validator("contact_email")
     @classmethod
@@ -96,17 +120,12 @@ class AgencyApplicationRequest(BaseModel):
     @field_validator("website")
     @classmethod
     def _https(cls, value: str | None) -> str | None:
-        if value and not _HTTPS.match(value):
-            raise ValueError("must be an https:// link")
-        return value or None
+        return https_link(value)
 
     @field_validator("social_links")
     @classmethod
     def _links(cls, value: list[str]) -> list[str]:
-        links = [v.strip() for v in value if v.strip()]
-        if any(len(v) > 300 or not _HTTPS.match(v) for v in links):
-            raise ValueError("each link must be an https:// link of at most 300 characters")
-        return links
+        return https_links(value)
 
 
 class _Refused(Exception):
@@ -137,12 +156,9 @@ class AgencyApplicationRepository:
             row = await cur.fetchone()
             return row[0] if row else None
 
-    async def latest_status(self, email: str) -> str | None:
+    async def request_receipt(self, email: str) -> None:
         async with self._conn() as conn, conn.cursor() as cur:
-            await cur.execute("SELECT review_status FROM public.agency_applications WHERE contact_email = %s "
-                              "ORDER BY created_at DESC, id LIMIT 1", (email,))
-            row = await cur.fetchone()
-            return row[0] if row else None
+            await cur.execute("SELECT public.email_delivery_request_receipt(%s)", (email,))
 
     async def search(self, status: str | None, limit: int, offset: int) -> tuple[list[dict], int]:
         cond, params = ("a.review_status = %s", [status]) if status else ("true", [])
@@ -243,28 +259,14 @@ class AgencyApplicationService:
         return await self.get(application_id)
 
     # ── emails to the applicant ──────────────────────────────────────────────────────────────────────────────
-    # All run after the response and never raise: an email can neither change an answer nor undo a decision. Nothing
-    # records a delivery, so a failed one is not retried; applying again with the address sends the current status.
-    async def send_status(self, email: str, ip: str | None, auth) -> None:
-        """After every accepted form: the address's newest application as it stands, so a repeat gets its status and
-        the caller of the form learns nothing."""
+    async def request_receipt(self, email: str, ip: str | None, auth) -> None:
+        """After every accepted form, and after the response: ask for an email with the status of the address's newest
+        application, so a repeat gets its status and the caller of the form learns nothing. app.email_delivery sends
+        it, and a decision's email by itself. Never raises: an email cannot change an answer."""
         try:
             if not await auth.repo.hit_rate_limit(f"email:{sha256_hex(email_throttle_key(email))}", *NOTICE_RATE):
                 security_event("agency_application_notice_not_sent", reason="address_rate_limited", client_ip=ip)
                 return
-            status = await self.repo.latest_status(email)
+            await self.repo.request_receipt(email)
         except Exception as exc:  # noqa: BLE001 - background work: log and stop
             security_event("agency_application_notice_failed", level=40, reason=type(exc).__name__, client_ip=ip)
-            return
-        if status:
-            await self.send_notice(email, status, auth)
-
-    async def send_notice(self, email: str, status: str, auth) -> None:
-        try:
-            # the time also keeps two emails apart: the provider drops a repeat of the same text (Idempotency-Key)
-            as_of = datetime.now(UTC).strftime("%d %B %Y, %H:%M:%S UTC")
-            await auth.sender.send(render("agency-application-status", email, auth.settings.public_link_url,
-                                          Status=NOTICES[status], AsOf=as_of))
-            security_event("agency_application_notice_sent", level=20, reason=status)
-        except Exception as exc:  # noqa: BLE001 - background work: log and stop
-            security_event("agency_application_notice_failed", level=40, reason=type(exc).__name__)

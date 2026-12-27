@@ -22,6 +22,8 @@ import {
   voiceMaxSeconds,
   VoiceRecorder,
 } from "./uploads";
+import { isTermsRefusal, useViewerTerms } from "./viewer-terms";
+import { ViewerTermsBox } from "./viewer-terms-box";
 import "./razorpay-checkout.css";
 
 /** The currencies the API takes (backend/app/public/pricing.py); anything else is a 400 there. */
@@ -88,6 +90,17 @@ export function DonatePanel({ creator, pricing, accent }: Props) {
 
 const noSubscribe = () => () => {};
 
+/**
+ * The API's refusals of the uploaded file itself. It sends no reason code, only these texts (ATTACHMENT_ERRORS and
+ * check_upload_age in backend/app/payments/rules.py, _attachment in service.py).
+ */
+const FILE_REFUSED = [
+  "Invalid voice message",
+  "Invalid media",
+  "This upload has expired. Please upload the file again.",
+  "Attachment not found",
+];
+
 const REPORTED_NOT_CONFIRMED: Outcome = {
   tone: "error",
   text: "Your payment was reported, but this page could not confirm it yet. Please don't pay again; it keeps checking.",
@@ -128,10 +141,11 @@ function DonateForm({
   const kinds = kindsFor(creator);
   const [kind, setKind] = useState<Kind>("text");
   const [sound, setSound] = useState("");
+  const [refusedSounds, setRefusedSounds] = useState(0); // each refusal loads the list again
   const [recording, setRecording] = useState<Blob | null>(null);
   const [picture, setPicture] = useState<File | null>(null);
-  // The last file uploaded and its URL (valid 23 h): a refused checkout tried again does not upload it again.
-  const uploaded = useRef<{ file: Blob; url: string } | null>(null);
+  // The last file uploaded and its identifier (valid 23 h): a refused checkout tried again does not upload it again.
+  const uploaded = useRef<{ file: Blob; id: string } | null>(null);
   const [stage, setStage] = useState<"upload" | "pay">("pay");
   const [currency, setCurrency] = useState<string>("INR");
   const [fetched, setFetched] = useState<{ currency: string; data: Pricing | null } | null>(null);
@@ -142,6 +156,7 @@ function DonateForm({
   const [pending, setPending] = useState(false);
   const inFlight = useRef(false); // state lags a render; two submits in one tick must still send once
   const [outcome, setOutcome] = useState<Outcome>(null);
+  const terms = useViewerTerms();
   const both = !!options && options.gateways.includes("razorpay") && options.gateways.includes("stripe");
   const onlyStripe = !!options && options.gateways.length === 1 && options.gateways[0] === "stripe";
   const chosen: Gateway = onlyStripe ? "stripe" : both ? gateway : "razorpay";
@@ -174,13 +189,16 @@ function DonateForm({
       const name = text(form, "name").trim();
       const message = text(form, "message").trim();
       if (kind === "hypersound" && !sound) return setOutcome({ tone: "error", text: "Choose a sound." });
+      if (terms.doc && !terms.confirmation) {
+        return setOutcome({ tone: "error", text: "Please confirm the Viewer Interaction Terms." });
+      }
       const file = kind === "voice" ? recording : kind === "media" ? picture : null;
       if (kind === "voice" && !file)
         return setOutcome({ tone: "error", text: "Record a voice message first." });
       if (kind === "media" && !file) return setOutcome({ tone: "error", text: "Choose a picture first." });
-      let fileUrl: string | null = null;
+      let uploadId: string | null = null;
       if (file) {
-        if (uploaded.current?.file === file) fileUrl = uploaded.current.url;
+        if (uploaded.current?.file === file) uploadId = uploaded.current.id;
         else {
           setStage("upload");
           const up = await uploadAttachment(
@@ -191,24 +209,39 @@ function DonateForm({
           );
           setStage("pay");
           if (!up.ok) return setOutcome(up.outcome);
-          uploaded.current = { file, url: up.url };
-          fileUrl = up.url;
+          uploaded.current = { file, id: up.id };
+          uploadId = up.id;
         }
       }
-      // One attachment per donation, and a message only with a text one: the API refuses anything else.
+      // One attachment per donation, and a message only with a text one: the API refuses anything else. Only the
+      // identifier in use is sent: an API without these fields then still takes the other kinds.
       const result = await donorApi.checkout(creator.slug, {
         name,
         amount: text(form, "amount").trim(), // a decimal string: the API takes at most 2 decimals, exactly
         currency,
         message: kind === "text" ? message || null : null,
-        voice_message_url: kind === "voice" ? fileUrl : null,
-        media_url: kind === "media" ? fileUrl : null,
-        hypersound_url: kind === "hypersound" ? sound : null,
+        ...(kind === "voice" && { voice_upload_id: uploadId }),
+        ...(kind === "media" && { media_upload_id: uploadId }),
+        ...(kind === "hypersound" && { sound_id: sound }),
         ai_kind: kind === "ai_sfx" ? "sfx" : kind === "ai_music" ? "music" : null,
         ai_prompt: kind === "ai_sfx" || kind === "ai_music" ? text(form, "prompt").trim() : null,
         gateway: chosen,
+        ...(terms.confirmation && { viewer_terms: terms.confirmation }),
       });
-      if (!result.ok) return setOutcome(failure(result));
+      if (isTermsRefusal(result)) return setOutcome({ tone: "error", text: await terms.reload() });
+      if (!result.ok) {
+        const refused =
+          result.error.kind === "http" && result.error.status === 400 ? result.error.error : null;
+        // Forgotten, so the next try uploads the same file again without the donor picking it again.
+        if (refused && FILE_REFUSED.includes(refused)) uploaded.current = null;
+        if (refused !== "Invalid HyperSound") return setOutcome(failure(result));
+        setSound("");
+        setRefusedSounds((n) => n + 1);
+        return setOutcome({
+          tone: "error",
+          text: "This sound was changed or is no longer available. Please choose a sound again.",
+        });
+      }
       const order = result.data;
       if (!order.status_token) {
         return setOutcome({ tone: "error", text: "The payment could not be started. Please try again." });
@@ -309,7 +342,15 @@ function DonateForm({
       {kind === "media" && (
         <ImagePicker limitBytes={mediaLimitBytes(creator)} value={picture} onChange={setPicture} />
       )}
-      {kind === "hypersound" && <SoundPicker creator={creator} value={sound} onChange={setSound} />}
+      {kind === "hypersound" && (
+        <SoundPicker
+          key={refusedSounds}
+          creator={creator}
+          value={sound}
+          onChange={setSound}
+          fresh={refusedSounds > 0}
+        />
+      )}
       {(kind === "ai_sfx" || kind === "ai_music") && (
         <div className="space-y-1">
           <Label htmlFor={ids.prompt}>Describe the {kind === "ai_sfx" ? "sound" : "music"}</Label>
@@ -349,6 +390,7 @@ function DonateForm({
           Stripe minimum: {formatMoney(Number(stripeMinimum), currency)}.
         </p>
       )}
+      {terms.doc && <ViewerTermsBox doc={terms.doc} checked={terms.ticked} onChange={terms.setTicked} />}
       {outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
       <Button
         type="submit"

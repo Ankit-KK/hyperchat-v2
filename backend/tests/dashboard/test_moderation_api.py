@@ -26,7 +26,8 @@ from tests.integration import (
 pytestmark = requires_db
 S = "/api/v1/dashboard/streamers"
 QUEUE_FIELDS = {"donation_id", "donor_name", "amount", "currency", "amount_inr", "message", "message_visible",
-                "voice_message_url", "tts_audio_url", "hypersound_url", "media_url", "media_type",
+                "has_voice", "has_tts", "has_hypersound", "has_media", "media_type",
+                "voice_message_url", "tts_audio_url", "hypersound_url", "media_url",  # 'stored' or null
                 "moderation_status", "created_at", "approved_at", "approved_by_label", "is_donor_banned",
                 "reversed_inr", "net_inr", "reversal_flag",  # PAY-15 stage 5 (additive)
                 "ai_kind", "ai_prompt", "ai_blocked"}  # migration 0047 (additive)
@@ -144,7 +145,7 @@ def test_state_machine_through_the_api(app, status, action):
 def test_approve_stamps_the_session_user_and_clears_a_bot_approver(app):
     sid, headers = owned_creator(app, "authtest-approve")
     owner = _user_id("owner" + DOMAIN)
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.users SET username = 'CreatorOne' WHERE id = %s", (owner,))
         mod = conn.execute("INSERT INTO public.streamers_moderators (streamer_id, mod_name, telegram_user_id) "
                            "VALUES (%s, 'Bot mod', '111') RETURNING id", (sid,)).fetchone()[0]
@@ -172,7 +173,7 @@ def test_admin_actor_is_recorded_and_survives_user_deletion(app):
     assert _actions(sid)[0]["actor_user_id"] == admin and _donation(did)["label"] == "Dashboard"
     with fixture_db() as conn:  # an admin row is not deletable by the runtime role (migration 0024)
         conn.execute("DELETE FROM public.users WHERE id = %s", (admin,))
-    assert _actions(sid)[0]["actor_user_id"] is None and len(_actions(sid)) == 1  # ON DELETE SET NULL
+    assert _actions(sid)[0]["actor_user_id"] == admin and len(_actions(sid)) == 1  # 0114: no foreign key
 
 
 def test_repeated_actions_are_unchanged_and_write_nothing(app):

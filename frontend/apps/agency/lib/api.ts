@@ -2,6 +2,7 @@
 
 import { createApiClient, DEV_API_BASE_URL, type ApiResult, type components } from "@hyperchat/api-client";
 import { isRestrictedRefusal } from "./access";
+import type { Payment, Payouts } from "./payouts";
 
 /** Inlined at build time; every non-production build uses the DEV API (frontend/README.md). */
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || DEV_API_BASE_URL;
@@ -24,7 +25,13 @@ export type Principal = {
   session_expires_at: string;
 };
 type Counts = Record<string, number>;
-export type Dashboard = { agency: Principal["agency"]; invitations: Counts; affiliations: Counts };
+export type Dashboard = {
+  agency: Principal["agency"];
+  invitations: Counts;
+  affiliations: Counts;
+  /** 0103: payout availability for the agency's country; absent from an API before it. */
+  payouts?: Payouts;
+};
 export type Invitation = {
   id: string;
   email: string;
@@ -39,6 +46,7 @@ export type Balance = {
   reserved_minor: number;
   available_minor: number;
   threshold_minor: number | null;
+  paid_minor?: number;
 };
 export type Invoice = {
   id: string;
@@ -51,6 +59,8 @@ export type Invoice = {
   decision_reason: string | null;
   decided_at: string | null;
   created_at: string;
+  /** 0106: the live payment of a paid invoice, else null. */
+  payment?: Payment | null;
 };
 export type Upload = { document_id: string; upload_url: string; content_type: string; size: number };
 /** The API types this request body (InvoiceIn); its responses are untyped in the schema, hence the types above. */
@@ -75,7 +85,70 @@ async function keepCsrf<T extends { csrf_token?: string }>(call: Promise<ApiResu
   return result;
 }
 
+export type RosterCreator = {
+  invitation_id: string;
+  display_name: string | null; // null while in review or refused: never anyone else's identity
+  onboarding: string | null; // applied, declined, onboarding, active, inactive
+  partnership: string; // pending, active, closed, terminated
+  joined_at: string;
+  ended_at: string | null;
+};
+/** 0120: the agency's own requests to end a partnership; never the creator's, and never HyperChat's note. */
+export type TerminationRequest = {
+  id: string;
+  invitation_id: string;
+  state: string; // open, withdrawn, approved, refused, closed
+  reason: string | null;
+  created_at: string;
+  closed_at: string | null;
+};
+export type Agreement = {
+  invitation_id: string;
+  display_name: string | null;
+  partnership: string;
+  agreement: { version: string; sha256: string; accepted_at: string };
+  rate: { current_bp: number | null; schedule: { rate_bp: number; effective_from: string }[] };
+  ended_at: string | null;
+};
+/** 0119: the organisation is read only here; `logo` says whether there is one (the picture itself: agency.logo). */
+export type Profile = {
+  organization: { name: string; country_code: string; status: string };
+  website: string | null;
+  social_links: string[];
+  description: string;
+  contact: { name: string; email: string; phone: string | null };
+  logo: { url: string; width: number; height: number; expires_in: number } | null;
+  updated_at: string;
+};
+export type ProfilePatch = components["schemas"]["ProfilePatch"];
+type ProfileAnswer = { profile: Profile; changed: string[] };
+const pageQuery = (limit: number, offset: number) => ({
+  query: { limit: String(limit), offset: String(offset) },
+});
+
 export const agency = {
+  creators: (limit: number, offset: number) =>
+    as<{ creators: RosterCreator[]; total: number }>(
+      client.get("/api/v1/agency/creators", pageQuery(limit, offset)),
+    ),
+  agreements: (limit: number, offset: number) =>
+    as<{ agreements: Agreement[]; total: number }>(
+      client.get("/api/v1/agency/agreements", pageQuery(limit, offset)),
+    ),
+  profile: () => as<{ profile: Profile }>(client.get("/api/v1/agency/profile")),
+  /** The own logo as a data: URL. */
+  logo: () => as<string>(client.get("/api/v1/agency/profile/logo", { picture: true })),
+  /** Only the fields sent change; `changed` names those that did. */
+  saveProfile: (body: ProfilePatch) =>
+    as<ProfileAnswer>(client.patch("/api/v1/agency/profile", body, withCsrf())),
+  uploadLogo: (file: File) =>
+    as<ProfileAnswer>(
+      client.put("/api/v1/agency/profile/logo", undefined, {
+        ...withCsrf(),
+        raw: { body: file, type: file.type },
+        timeoutMs: 60_000,
+      }),
+    ),
   /** Who is signed in, and a fresh CSRF token. 401 means signed out. */
   session: () => keepCsrf(as<Principal & { csrf_token: string }>(client.get("/api/v1/agency/auth/session"))),
   login: (email: string, password: string) =>
@@ -108,6 +181,23 @@ export const agency = {
       client.post("/api/v1/agency/invitations/{invitation_id}/revoke", undefined, {
         ...withCsrf(),
         params: { invitation_id: id },
+      }),
+    ),
+  terminationRequests: () =>
+    as<{ requests: TerminationRequest[] }>(client.get("/api/v1/agency/termination-requests")),
+  requestTermination: (invitationId: string, reason: string | null) =>
+    as<{ request: TerminationRequest }>(
+      client.post(
+        "/api/v1/agency/invitations/{invitation_id}/termination-request",
+        { reason },
+        { ...withCsrf(), params: { invitation_id: invitationId } },
+      ),
+    ),
+  withdrawTermination: (id: string) =>
+    as<{ id: string; state: string }>(
+      client.post("/api/v1/agency/termination-requests/{request_id}/withdraw", undefined, {
+        ...withCsrf(),
+        params: { request_id: id },
       }),
     ),
   invoices: () => as<{ balance: Balance[]; invoices: Invoice[] }>(client.get("/api/v1/agency/invoices")),

@@ -11,6 +11,7 @@ Failures raise the job errors with a fixed reason code (never a provider body):
 Generated audio must be a non-empty MP3 of at most 5 MB and 60 s (Phase 6 MP3 parser).
 """
 
+import math
 import re
 from typing import Protocol
 
@@ -64,19 +65,19 @@ def validate_audio(data: bytes) -> float:
     return seconds
 
 
-def _retry_after(response: httpx.Response) -> float | None:
+def _retry_after(response: httpx.Response, cap: float) -> float | None:
     value = (response.headers.get("retry-after") or "").strip()
     if value.isdigit():
-        return min(float(value), RETRY_AFTER_CAP)
-    return None
+        return min(float(value), cap)
+    return cap if value and cap == math.inf else None  # a date, uncapped: an unknown wait, the caller gives up
 
 
-def raise_for_status(response: httpx.Response) -> None:
+def raise_for_status(response: httpx.Response, retry_after_cap: float = RETRY_AFTER_CAP) -> None:
     status = response.status_code
     if 200 <= status < 300:
         return
     if status == 429:
-        raise Retryable("provider_rate_limited", _retry_after(response))
+        raise Retryable("provider_rate_limited", _retry_after(response, retry_after_cap))
     if status >= 500:
         raise Retryable("provider_unavailable")
     if status in (401, 403):
@@ -87,6 +88,8 @@ def raise_for_status(response: httpx.Response) -> None:
 
 
 class _Http:
+    retry_after_cap = RETRY_AFTER_CAP
+
     def __init__(self, api_key: str, base_url: str, timeout: float, transport: httpx.AsyncBaseTransport | None):
         if not api_key:
             raise ValueError("provider key missing")
@@ -104,7 +107,7 @@ class _Http:
             raise Retryable("provider_timeout") from None
         except httpx.HTTPError:
             raise Retryable("provider_network") from None
-        raise_for_status(response)
+        raise_for_status(response, self.retry_after_cap)
         return response
 
 
@@ -211,6 +214,7 @@ class ElevenLabsProvider(_Http):
 class SarvamProvider(_Http):
     name = "sarvam"
     model = "saaras:v3"
+    retry_after_cap = math.inf  # the handler must see a wait longer than its own backoff
 
     def __init__(self, api_key: str, *, transport=None, base_url: str = "https://api.sarvam.ai",
                  timeout: float = 60.0) -> None:

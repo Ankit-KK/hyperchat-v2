@@ -131,7 +131,7 @@ EXPECTED_FIELDS = {
     models.Pricing: {"currency", "min_text", "min_tts", "min_voice", "min_hypersound", "min_media", "tts_enabled",
                      "min_ai_sfx", "min_ai_music", "ai_sfx_seconds", "ai_music_seconds",
                      "message_char_tiers", "voice_duration_tiers"},
-    models.Sound: {"id", "display_name", "audio_url", "thumb_url"},
+    models.Sound: {"id", "sound_id", "buyable", "display_name", "audio_url", "thumb_url"},
     models.Soundboard: {"sounds"},
     models.Goal: {"active", "name", "target_amount_inr", "progress_inr", "brand_color", "goal_overlay_id"},
     models.PlatformMetrics: {"total_interactions", "total_alerts", "active_streams"},
@@ -204,8 +204,10 @@ def test_nginx_public_rate_limit_configuration():
     # counted; the source is $realip_remote_addr, never a header or $remote_addr; every other client keeps its key.
     rules = [line for line in zone.splitlines() if line and not line.startswith("#")]
     assert rules == [
+        'map $binary_remote_addr $hyperchat_client { default $binary_remote_addr; '
+        '"~(?s)^(?<hyperchat_block>.{8}).{8}\\z" $hyperchat_block; }',
         "geo $realip_remote_addr $hyperchat_public_local { default 0; 127.0.0.1/32 1; }",
-        'map $hyperchat_public_local $hyperchat_public_key { 1 ""; default $binary_remote_addr; }',
+        'map $hyperchat_public_local $hyperchat_public_key { 1 ""; default $hyperchat_client; }',
         "limit_req_zone $hyperchat_public_key zone=hyperchat_public:10m rate=10r/s;"]
     assert "limit_req zone=hyperchat_public burst=20 nodelay;" in limit and "limit_req_status 429;" in limit
     assert "include /etc/nginx/snippets/hyperchat-public-limit-zone.conf;" in site
@@ -213,5 +215,4 @@ def test_nginx_public_rate_limit_configuration():
     assert "include /etc/nginx/snippets/hyperchat-public-limit.conf;" in block
     assert "proxy_pass http://unix:/run/hyperchat-api.sock:;" in block and "X-Forwarded-For" in block
     assert "return 429 '{\"error\":\"Too many requests\"}';" in site
-    other = site.split("location / {")[-1]
-    assert "limit_req" not in other  # login, admin, health etc. are not rate limited by this zone
+    assert "public-limit" not in site.split("location / {")[-1]  # sign-in, admin etc. have their own limits (P-12)

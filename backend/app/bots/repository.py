@@ -59,7 +59,8 @@ class BotRepository:
         return await self._one(f"""
             SELECT d.id::text AS id, d.streamer_id::text AS streamer_id, d.donor_name, d.amount,
                    d.currency::text AS currency, d.message, d.message_visible, d.payment_status, d.moderation_status,
-                   d.voice_message_url, d.media_url, d.media_type, d.created_at, d.mod_notified,
+                   d.voice_message_url, d.media_url, d.media_type, d.hypersound_url, d.ai_kind, d.ai_prompt,
+                   d.created_at, d.mod_notified,
                    d.created_at < now() - make_interval(hours => %s) AS too_old, {_STREAMER_COLS}
             FROM public.donations d JOIN public.streamers s ON s.id = d.streamer_id WHERE d.id = %s
         """, (NOTIFY_WINDOW_HOURS, donation_id))
@@ -152,7 +153,7 @@ class BotRepository:
         return await self._all(f"""
             SELECT d.id::text AS id, d.streamer_id::text AS streamer_id, d.donor_name, d.amount,
                    d.currency::text AS currency, d.message, d.message_visible, d.moderation_status, d.voice_message_url,
-                   d.media_url, d.media_type, d.created_at, {_STREAMER_COLS}
+                   d.media_url, d.media_type, d.hypersound_url, d.ai_kind, d.ai_prompt, d.created_at, {_STREAMER_COLS}
             FROM public.donations d JOIN public.streamers s ON s.id = d.streamer_id
             WHERE d.streamer_id = %s AND d.payment_status = 'success' AND d.moderation_status = 'pending'
             ORDER BY d.created_at, d.id LIMIT %s

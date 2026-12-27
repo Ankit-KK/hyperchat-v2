@@ -9,11 +9,13 @@ const calls: { name: string; args: unknown[] }[] = [];
 let answers: Record<string, (...args: unknown[]) => Result>;
 const NAMES = [
   "list",
+  "classify",
   "create",
   "status",
   "assignOwner",
   "transferOwner",
   "soundboard",
+  "setFeeRate",
   "onboarding",
   "autoActivation",
 ];
@@ -28,6 +30,12 @@ vi.mock("../lib/admin", async (original) => ({
       },
     ]),
   ),
+  users: {
+    one: async (id: string) => {
+      calls.push({ name: "account", args: [id] });
+      return answers.account!(id);
+    },
+  },
 }));
 const stepUps: { expect: unknown }[] = [];
 vi.mock("../lib/stepup", () => ({
@@ -61,12 +69,17 @@ const creator = (over: object = {}) => ({
   media_approval_required: true,
   claimed: true,
   created_at: "2026-12-01T10:00:00Z",
+  classification: null,
   ...over,
 });
 const names = () => calls.map((c) => c.name);
 const recheck = vi.fn();
 const draft = { admin: "u1", enforcement: "draft", recheck };
 const active = { admin: "u1", enforcement: "active", recheck };
+const refused = (status: number, error: string): Result => ({
+  ok: false,
+  error: { kind: "http", status, error, code: null },
+});
 const noAnswer: Result = { ok: false, error: { kind: "network", error: "The API could not be reached" } };
 
 beforeEach(() => {
@@ -74,7 +87,9 @@ beforeEach(() => {
   stepUps.length = 0;
   recheck.mockClear();
   answers = {
+    account: (id) => ok({ user: { id, email: "new@example.invalid", role: "streamer", is_active: true } }),
     list: () => ok({ total: 1, creators: [creator()] }),
+    classify: () => ok({ classification: "test", creator_ids: ["c1", "c2"] }),
     status: () => ok({ creator: creator({ status: "active" }), donation_block: "kyc_required" }),
     create: () => ok({ creator: creator({ id: "c2", slug: "new-one", name: "New One" }) }),
     transferOwner: () =>
@@ -84,7 +99,7 @@ beforeEach(() => {
         previous_owner_id: "u-old",
         sessions_revoked: 2,
         old_owner_unlinked: true,
-        active_obs_tokens: 1,
+        active_obs_tokens: 0,
         donation_block: null,
       }),
     soundboard: () => ok({ creator_id: "c1", soundboard_enabled: true, changed: true }),
@@ -131,6 +146,61 @@ const confirmPanel = () =>
   within(screen.getByRole("region", { name: /Confirm this change|Approve with your passkey/ }));
 
 describe("creators", () => {
+  it("classifies only creators chosen one by one, shown by name, with one reason and one passkey, also in draft", async () => {
+    const other = creator({ id: "c2", slug: "mira", name: "Mira", classification: "real" });
+    answers.list = () => ok({ total: 2, creators: [other, creator()] });
+    render(<Creators ctx={draft} />);
+    expect(await screen.findByText(/tsukii .* Not classified/)).toBeTruthy();
+    expect(screen.queryByText(/select all/i)).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Choose Mira to classify" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Choose Tsukii to classify" }));
+    const panel = within(screen.getByRole("region", { name: /Classify 2 creator/ }));
+    expect(panel.getByText("Mira") && panel.getByText("Tsukii")).toBeTruthy();
+    const mark = panel.getByRole("button", { name: "Mark as test…" }) as HTMLButtonElement;
+    expect(mark.disabled).toBe(true); // a reason first
+    fireEvent.change(panel.getByLabelText(/Why they are real or a test/), { target: { value: " demo " } });
+    const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+    expect(violations).toEqual([]);
+    await act(async () => {
+      fireEvent.click(mark);
+    });
+    const words = within(await screen.findByRole("region", { name: "Approve with your passkey" }));
+    expect(words.getByText(/"Mira" \(\/mira\), "Tsukii" \(\/tsukii\)/)).toBeTruthy();
+    expect(stepUps).toEqual([
+      // printf 'c1,c2' | sha256sum
+      {
+        expect: {
+          action: "creator.classify",
+          target: "creators:442183c741eed348c8c62dd64b20e0b42d740cc7f92f0a189c973983c106c64d",
+        },
+      },
+    ]);
+    expect(names()).not.toContain("classify");
+    await act(async () => {
+      fireEvent.click(words.getByRole("button", { name: "Approve with passkey" }));
+    });
+    expect(calls.find((c) => c.name === "classify")!.args).toEqual([
+      { creator_ids: ["c1", "c2"], classification: "test", reason: "demo" },
+      "grant-1",
+    ]);
+    expect(screen.queryByRole("region", { name: /Classify/ })).toBeNull();
+  });
+
+  it("declines an open approval when the chosen list changes", async () => {
+    render(<Creators ctx={draft} />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Choose Tsukii to classify" }));
+    fireEvent.change(screen.getByLabelText(/Why they are real or a test/), { target: { value: "demo" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Mark as real…" }));
+    });
+    expect(await screen.findByRole("region", { name: "Approve with your passkey" })).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("checkbox", { name: "Choose Tsukii to classify" }));
+    });
+    expect(screen.queryByRole("region", { name: "Approve with your passkey" })).toBeNull();
+    expect(names()).not.toContain("classify");
+  });
+
   it("activates only after saying in plain words what goes live, sends once, reads the list again", async () => {
     const panel = await manage();
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
@@ -201,8 +271,82 @@ describe("creators", () => {
       "grant-1",
     ]);
     expect(
-      screen.getByText(/2 session\(s\) of the old owner were ended. 1 OBS link\(s\) still work/),
+      screen.getByText(/2 session\(s\) of the old owner were ended. Its OBS links stopped working/),
     ).toBeTruthy();
+  });
+
+  const typeOwner = async (panel: Awaited<ReturnType<typeof manage>>, claimed: boolean, id = "u-new") => {
+    if (claimed)
+      fireEvent.change(panel.getByLabelText("Current owner's account id"), { target: { value: "u-old" } });
+    fireEvent.change(panel.getByLabelText(claimed ? "New owner's account id" : "Owner's account id"), {
+      target: { value: id },
+    });
+    await act(async () => {
+      fireEvent.submit(
+        panel.getByRole("button", { name: claimed ? "Move owner…" : "Make owner…" }).closest("form")!,
+      );
+    });
+  };
+  const manageOwner = async (claimed: boolean, ctx = draft) => {
+    answers.list = () => ok({ total: 1, creators: [creator({ claimed })] });
+    render(<Creators ctx={ctx} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Tsukii" }));
+    return within(screen.getByRole("region", { name: /Tsukii/ }));
+  };
+
+  it.each([true, false])(
+    "shows the new owner's email and kind before it is approved (claimed: %s)",
+    async (claimed) => {
+      await typeOwner(await manageOwner(claimed), claimed);
+      expect(
+        confirmPanel().getByText(/The new owner is new@example\.invalid \(creator account\)\./),
+      ).toBeTruthy();
+      expect(names()).toContain("account");
+      expect(names()).not.toContain(claimed ? "transferOwner" : "assignOwner");
+    },
+  );
+
+  it.each([
+    ["the read fails", () => noAnswer, /could not be read, so nothing was asked or sent/],
+    [
+      "there is no such account",
+      () => refused(404, "User not found"),
+      /could not be read, so nothing was asked or sent/,
+    ],
+    [
+      "the account is deactivated",
+      (id: unknown) => ok({ user: { id, email: "new@example.invalid", role: "streamer", is_active: false } }),
+      /is deactivated, so it cannot own a creator/,
+    ],
+    [
+      "the answer is another account",
+      () => ok({ user: { id: "u-x", email: "x@example.invalid", role: "streamer", is_active: true } }),
+      /could not be read, so nothing was asked or sent/,
+    ],
+  ])("offers no approval when %s", async (_, account, text) => {
+    for (const ctx of [draft, active])
+      for (const claimed of [true, false]) {
+        answers.account = account;
+        await typeOwner(await manageOwner(claimed, ctx), claimed);
+        expect(screen.getByText(text)).toBeTruthy();
+        expect(screen.queryByRole("region", { name: /Confirm this change|Approve with/ })).toBeNull();
+        expect(stepUps).toEqual([]);
+        expect(names()).not.toContain("transferOwner");
+        expect(names()).not.toContain("assignOwner");
+        cleanup();
+      }
+  });
+
+  it("asks nothing when another creator is picked while the new owner is being read", async () => {
+    let answer!: (r: Result) => void;
+    answers.account = () => new Promise<Result>((resolve) => (answer = resolve)) as unknown as Result;
+    await typeOwner(await manageOwner(true), true);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await act(async () => {
+      answer(ok({ user: { id: "u-new", email: "new@example.invalid", role: "user", is_active: true } }));
+    });
+    expect(screen.queryByRole("region", { name: "Confirm this change" })).toBeNull();
+    expect(names()).not.toContain("transferOwner");
   });
 
   it("creates a creator through creator.create on creator:new", async () => {
@@ -308,5 +452,84 @@ describe("switching creators", () => {
     expect((b.getByLabelText("Reason for suspending (required)") as HTMLInputElement).value).toBe("");
     expect(names()).not.toContain("status"); // nothing of A was sent, to A or to B
     expect(screen.getByText("The change was not confirmed.")).toBeTruthy();
+  });
+});
+
+describe("creator platform fee", () => {
+  const fill = async (percent = "12.5", reason = "agreed with the creator") => {
+    answers.list = () => ok({ total: 1, creators: [creator({ status: "active" })] });
+    render(<Creators ctx={draft} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Tsukii" }));
+    fireEvent.change(screen.getByLabelText("New fee (%)"), { target: { value: percent } });
+    fireEvent.change(screen.getByLabelText("Reason for the new fee (required)"), {
+      target: { value: reason },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Set the fee…" }));
+    });
+  };
+  const sent = () => calls.filter((c) => c.name === "setFeeRate");
+
+  it("always uses the passkey step, even in draft, and says it is set only after the API answers", async () => {
+    answers.setFeeRate = () => ok({ rate_id: 1, streamer_id: "c1", fee_bp: 1250, effective_from: null });
+    await fill();
+    expect(stepUps.map((s) => s.expect)).toEqual([{ action: "creator.fee_rate.set", target: "creator:c1" }]);
+    expect(screen.queryByText(/platform fee is set/)).toBeNull(); // nothing before the approval and the answer
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+    });
+    expect(sent()[0]!.args).toEqual([
+      "c1",
+      { fee_bp: 1250, effective_from: null, reason: "agreed with the creator" },
+      "grant-1",
+    ]);
+    expect(screen.getByText("Tsukii's platform fee is set to 12.5% from now.")).toBeTruthy();
+    expect(screen.getByText(/The current fee is not shown here/)).toBeTruthy();
+  });
+
+  it("sends nothing without an approval, and shows no success", async () => {
+    await fill();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    });
+    expect(sent()).toEqual([]);
+    expect(screen.queryByText(/platform fee is set/)).toBeNull();
+  });
+
+  it.each([
+    [409, "not_after_latest", "effective_from must be after the creator's newest rate"],
+    [
+      503,
+      "fee_protections_unverified",
+      "Platform fees cannot be changed: the database's protections are not confirmed",
+    ],
+  ])("shows the API's refusal (%i %s) as a refusal", async (status, code, text) => {
+    answers.setFeeRate = () => ({ ok: false, error: { kind: "http", status, error: text, code } });
+    await fill();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+    });
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByText(/platform fee is set|may have gone through/)).toBeNull();
+  });
+
+  it("says a change with no answer may have gone through, never that it did", async () => {
+    answers.setFeeRate = () => noAnswer;
+    await fill();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+    });
+    expect(screen.getByText(/may have gone through/)).toBeTruthy();
+    expect(screen.queryByText(/platform fee is set/)).toBeNull();
+  });
+
+  it.each([
+    ["101", "agreed with the creator", /percentage from 0 to 100/],
+    ["1.234", "agreed with the creator", /percentage from 0 to 100/],
+    ["10", "short", /10 to 500 characters/],
+  ])("refuses %s / %s before any approval", async (percent, reason, text) => {
+    await fill(percent, reason);
+    expect(screen.getByRole("alert").textContent).toMatch(text);
+    expect(stepUps).toEqual([]);
   });
 });

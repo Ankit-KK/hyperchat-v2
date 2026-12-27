@@ -1,6 +1,7 @@
 """Admin user / invite management through the real app (scratch database, see tests/integration.py)."""
 
 import asyncio
+import uuid
 
 import pytest
 
@@ -8,6 +9,7 @@ from app.admin.repository import AdminRepository, LastAdminError
 from app.cli import connection_factory
 from app.core.config import Settings
 from tests.integration import (
+    acting_admin,
     DOMAIN,
     ORIGIN,
     db,
@@ -64,6 +66,23 @@ def test_list_users_filters_and_never_exposes_hashes(app):
     assert app.get(U, params={"q": "%"}).json()["total"] == 0  # LIKE wildcards are escaped
     assert app.get(U, params={"role": "superuser"}).status_code == 400
     assert app.get(U, params={"limit": 500}).status_code == 422
+
+
+def test_one_account_is_read_by_id_by_administrators_only(app):
+    target = make_user("one-account" + DOMAIN, role="user")
+    path = f"{U}/{target}"
+    assert new_browser(app).get(path).status_code == 401
+    for role in ("streamer", "user"):
+        other = new_browser(app)
+        signed_in(other, f"one-{role}" + DOMAIN, role=role)
+        assert other.get(path).status_code == 403, role
+    headers = _admin(app)
+    want = {"id": target, "email": "one-account" + DOMAIN, "role": "user", "is_active": True}
+    assert app.get(path).json() == {"user": want}
+    assert app.patch(path, json={"is_active": False}, headers=headers).status_code == 200
+    assert app.get(path).json() == {"user": {**want, "is_active": False}}
+    unknown, invalid = app.get(f"{U}/{uuid.uuid4()}"), app.get(f"{U}/not-an-id")
+    assert unknown.status_code == invalid.status_code == 404 and unknown.json() == invalid.json()
 
 
 def test_role_change_revokes_target_sessions(app):
@@ -184,14 +203,14 @@ def test_last_sign_in_admin_cannot_be_removed_even_concurrently(strict_scratch_d
     make_user("nopassadmin" + DOMAIN, role="admin", password=None)  # cannot sign in: does not count
     repo = AdminRepository(connection_factory(Settings()), auth_factory=connection_factory(Settings(), "auth"))
     with pytest.raises(LastAdminError):
-        asyncio.run(repo.update_user(only_admin, {"role": "user"}))
+        asyncio.run(repo.update_user(acting_admin(), only_admin, {"role": "user"}))
     with pytest.raises(LastAdminError):
-        asyncio.run(repo.update_user(only_admin, {"is_active": False}))
+        asyncio.run(repo.update_user(acting_admin(), only_admin, {"is_active": False}))
     second = make_user("secondadmin" + DOMAIN, role="admin")
-    user, changed, _ = asyncio.run(repo.update_user(only_admin, {"role": "user"}))
+    user, changed, _ = asyncio.run(repo.update_user(acting_admin(), only_admin, {"role": "user"}))
     assert changed == ["role"] and user["role"] == "user"
     with pytest.raises(LastAdminError):
-        asyncio.run(repo.update_user(second, {"is_active": False}))
+        asyncio.run(repo.update_user(acting_admin(), second, {"is_active": False}))
 
 
 # ── creator onboarding (CRE-2) ──────────────────────────────────────────────────
@@ -331,7 +350,7 @@ def test_concurrent_onboarding_of_one_slug_creates_one_creator(env):
 
     async def create():
         try:
-            return await repo.create_creator({"streamer_slug": "authtest-race-new", "streamer_name": "R",
+            return await repo.create_creator(acting_admin(), {"streamer_slug": "authtest-race-new", "streamer_name": "R",
                                               "razorpay_account": "primary", "custom_page_path": "/x"}, ())
         except CreatorConflict as exc:
             return exc.field
@@ -376,6 +395,6 @@ def test_concurrent_owner_assignments_have_one_winner(env):
     repo = AdminRepository(connection_factory(Settings()), auth_factory=connection_factory(Settings(), "auth"))
 
     async def race():
-        return await asyncio.gather(*(repo.assign_owner(sid, u) for u in users))
+        return await asyncio.gather(*(repo.assign_owner(acting_admin(), sid, u) for u in users))
     results = [r for r, _ in asyncio.run(race())]
     assert sorted(results) == ["claimed", "claimed", "claimed", "ok"]

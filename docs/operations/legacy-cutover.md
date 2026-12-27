@@ -108,7 +108,8 @@ migrated creators take donations (deactivated owners' creators included), so not
    - Production must be a database migrated to head (0039 or later) with nothing else in it. The load refuses
      anything else and changes nothing.
    - Production today is an idle stack at 0009 whose API is running, so its tables may already hold rows (rate
-     limits, visits, sessions, a bootstrap admin). First stop the production API, worker and timers. Then either:
+     limits, visits, sessions, a bootstrap admin). First stop the production API, worker, alert delivery and timers (one
+     cycle of alert delivery writes its state row, and the load then refuses). Then either:
      - migrate it to head and run the load: if the load refuses as "not fresh", the database is not empty; or
      - drop and re-create `hyperchat` (owner `hyperchat_owner`, the `setup_cluster.sh` grants), then migrate it to
        head.
@@ -144,9 +145,9 @@ migrated creators take donations (deactivated owners' creators included), so not
    KYC follows.
 4. **Import the password hashes.** Follow `database/README.md` (D1): the read-only report, the dry run against the final
    Supabase state, owner review of every count, then `--apply` with the reviewed fingerprint. Administrator accounts
-   are excluded (`target_admin_account`): migration 0024 refuses the apply role (`hyperchat_app`) every write to an
-   admin row, so one admin in the plan would roll the whole run back. Admins set their password by the admin path
-   (owner decision below).
+   are excluded (`target_admin_account`). Since migration 0118 the report, the dry run and `--apply` connect as
+   `hyperchat_auth`, which could write an admin row, so the importer refuses one itself: an account promoted after the
+   plan rolls the whole run back. Admins set their password by the admin path (owner decision below).
    - **Deactivate the Supabase-deleted and -banned accounts (NV3-3).** Those flags live only in Supabase `auth.users`
      (`deleted_at`, `banned_until`), not in the public dump, so the load keeps those V2 accounts active. The same
      importer, against the same frozen source, plans them in every dry run (`deactivate_banned_or_deleted`,

@@ -23,7 +23,8 @@ BEGIN
       ('hyperchat_invoice_scan', true),
       ('hyperchat_ledger', false),
       ('hyperchat_ledger_poster', true),
-      ('hyperchat_settle', true)) AS t(name, can_login)
+      ('hyperchat_settle', true),
+      ('hyperchat_history', false)) AS t(name, can_login)
   LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.name) THEN
       EXECUTE format('CREATE ROLE %I %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',
@@ -81,6 +82,11 @@ ALTER ROLE hyperchat_settle NOINHERIT CONNECTION LIMIT 1;
 ALTER ROLE hyperchat_settle SET statement_timeout = '60s';
 ALTER ROLE hyperchat_settle SET lock_timeout = '10s';
 ALTER ROLE hyperchat_settle SET idle_in_transaction_session_timeout = '60s';
+-- The administrators' history reader (migration 0114, owner decision Q-87): owns one function and may SELECT only the
+-- columns that function reads. Nothing logs in as it. Its one member is hyperchat_owner (INHERIT FALSE, SET TRUE, no
+-- ADMIN), so that a migration can create the function as it; the grant is in the re-assert block below. The payment
+-- verifier refuses this membership below 0114: deploy/README.md has the order of this file, the migration and the check.
+ALTER ROLE hyperchat_history NOINHERIT NOLOGIN;
 
 COMMENT ON ROLE hyperchat_owner    IS 'Owns all HyperChat schema objects. NOLOGIN.';
 COMMENT ON ROLE hyperchat_migrator IS 'Runs Alembic migrations (SET ROLE hyperchat_owner).';
@@ -96,13 +102,14 @@ COMMENT ON ROLE hyperchat_ledger IS 'Shared earnings ledger poster (shadow, Razo
 COMMENT ON ROLE hyperchat_stepup IS 'Step-up (passkey) verifier only: records verified WebAuthn ceremonies, challenges, grants and session assurance (migration 0025). Mapped only to its own OS user.';
 COMMENT ON ROLE hyperchat_rates IS 'Exchange-rate writer (F-1, migration 0065): EXECUTE on exchange_rates_record, exchange_rates_report_failure and exchange_rates_check_stale, SELECT on exchange_rates; no table write and no alert writer. Mapped only to its own OS user.';
 COMMENT ON ROLE hyperchat_settle IS 'Automated settlement sync (A5, migration 0099): EXECUTE on ledger_settlement_sync_start, _apply, _report, _finish and _check_stale only; no table access, no receipt writer. Never initiates a payment, refund, settlement or transfer. Mapped only to its own OS user.';
+COMMENT ON ROLE hyperchat_history IS 'Reader of the administrators'' history (migration 0114, Q-87): owns admin_closed_history, SELECT on the columns it reads, no write. NOLOGIN; only hyperchat_owner may SET ROLE to it.';
 COMMENT ON ROLE hyperchat_invoice_scan IS 'Agency invoice PDF scanner (owner decision D2, migration 0077): EXECUTE on agency_invoice_scan_next and agency_invoice_scan_result only; no table access. Mapped only to its own OS user.';
 COMMENT ON ROLE hyperchat_ledger_poster IS 'Shadow ledger poster (migration 0087): EXECUTE on ledger_post_pending and agency_commission_post_pending only, no table access, no memberships. Mapped only to its own OS user.';
 
 -- Re-assert (Strix run 13): every run puts each role's attributes back as designed and revokes any membership that
--- touches a HyperChat role in either direction, except hyperchat_owner -> hyperchat_migrator (NOINHERIT, SET only,
--- no ADMIN). One row per role of the list above (tests/test_deploy_isolation.py keeps them equal). Each revoke is a
--- NOTICE; a membership still present afterwards is an error. deploy/postgres/roles_audit.sh runs this file in a
+-- touches a HyperChat role in either direction, except the two designed ones: hyperchat_owner -> hyperchat_migrator and
+-- (16+) hyperchat_history -> hyperchat_owner, both INHERIT FALSE, SET TRUE, no ADMIN. One row per role of the list
+-- above (tests/test_deploy_isolation.py keeps them equal). Each revoke is a NOTICE; a membership still present afterwards is an error. deploy/postgres/roles_audit.sh runs this file in a
 -- rolled-back transaction and reports what it would change.
 DO $$
 DECLARE
@@ -110,6 +117,10 @@ DECLARE
   m record;
   pg16 constant boolean := current_setting('server_version_num')::int >= 160000;
   hc text[];
+  -- 'role>member'. Before 16 a membership has no INHERIT FALSE of its own, so the second one is not granted there.
+  designed constant text[] := ARRAY['hyperchat_owner>hyperchat_migrator']
+      || CASE WHEN pg16 THEN ARRAY['hyperchat_history>hyperchat_owner'] ELSE '{}' END;
+  d text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('hyperchat_owner',         'NOLOGIN', 'INHERIT'),
@@ -127,7 +138,8 @@ BEGIN
       ('hyperchat_invoice_scan',  'LOGIN',   'NOINHERIT'),
       ('hyperchat_ledger',        'NOLOGIN', 'NOINHERIT'),
       ('hyperchat_ledger_poster', 'LOGIN',   'NOINHERIT'),
-      ('hyperchat_settle',        'LOGIN',   'NOINHERIT')) AS t(name, login, inherit)
+      ('hyperchat_settle',        'LOGIN',   'NOINHERIT'),
+      ('hyperchat_history',       'NOLOGIN', 'NOINHERIT')) AS t(name, login, inherit)
   LOOP
     EXECUTE format('ALTER ROLE %I %s %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',
                    r.name, r.login, r.inherit);
@@ -135,7 +147,7 @@ BEGIN
   END LOOP;
 
   -- Stray memberships: either side a HyperChat role. On 16+ each grantor's grant is its own row (and the
-  -- owner -> migrator grant must carry INHERIT FALSE, SET TRUE, no ADMIN); before 16 a membership is one row.
+  -- designed grants must carry INHERIT FALSE, SET TRUE, no ADMIN); before 16 a membership is one row.
   FOR m IN SELECT a.rolname AS grp, b.rolname AS member, g.rolname AS grantor, am.admin_option,
                   CASE WHEN pg16 THEN (to_jsonb(am) ->> 'inherit_option')::boolean END AS inh,
                   CASE WHEN pg16 THEN (to_jsonb(am) ->> 'set_option')::boolean END AS sets
@@ -144,7 +156,7 @@ BEGIN
            LEFT JOIN pg_roles g ON g.oid = am.grantor
            WHERE a.rolname = ANY (hc) OR b.rolname = ANY (hc)
   LOOP
-    IF m.grp = 'hyperchat_owner' AND m.member = 'hyperchat_migrator'
+    IF m.grp || '>' || m.member = ANY (designed)
        AND NOT m.admin_option AND (NOT pg16 OR (NOT m.inh AND m.sets)) THEN
       CONTINUE;
     END IF;
@@ -155,19 +167,20 @@ BEGIN
       EXECUTE format('REVOKE %I FROM %I CASCADE', m.grp, m.member);
     END IF;
   END LOOP;
-  -- The one designed membership, with its designed options (re-granted when a revoke above removed it).
-  IF NOT pg_has_role('hyperchat_migrator', 'hyperchat_owner', 'MEMBER') THEN
-    IF pg16 THEN
-      EXECUTE 'GRANT hyperchat_owner TO hyperchat_migrator WITH INHERIT FALSE, SET TRUE';
-    ELSE
-      GRANT hyperchat_owner TO hyperchat_migrator;
+  -- The designed memberships, with their designed options (granted when absent or revoked above).
+  FOREACH d IN ARRAY designed LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_auth_members am
+                   JOIN pg_roles a ON a.oid = am.roleid JOIN pg_roles b ON b.oid = am.member
+                   WHERE a.rolname || '>' || b.rolname = d) THEN
+      EXECUTE format('GRANT %I TO %I', split_part(d, '>', 1), split_part(d, '>', 2))
+              || CASE WHEN pg16 THEN ' WITH ADMIN FALSE, INHERIT FALSE, SET TRUE' ELSE '' END;
     END IF;
-  END IF;
+  END LOOP;
 
   IF EXISTS (SELECT 1 FROM pg_auth_members am
              JOIN pg_roles a ON a.oid = am.roleid JOIN pg_roles b ON b.oid = am.member
              WHERE (a.rolname = ANY (hc) OR b.rolname = ANY (hc))
-               AND NOT (a.rolname = 'hyperchat_owner' AND b.rolname = 'hyperchat_migrator' AND NOT am.admin_option
+               AND NOT (a.rolname || '>' || b.rolname = ANY (designed) AND NOT am.admin_option
                         AND (NOT pg16 OR (NOT (to_jsonb(am) ->> 'inherit_option')::boolean
                                           AND (to_jsonb(am) ->> 'set_option')::boolean)))) THEN
     RAISE EXCEPTION 'roles.sql: a membership of a HyperChat role remains after the revokes';

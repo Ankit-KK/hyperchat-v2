@@ -4,7 +4,7 @@ A recognized non-INR donation is unsettled (ledger_fx_unsettled, both gateways) 
 exists; the record marks it settled, a zero difference included, and an fx_settlement_adjustment entry is written only
 for a non-zero difference. Razorpay evidence is #345's settled INR payment line (its GROSS: fees and tax never count as
 FX); Stripe waits for M-A4's record. One record per donation: the same values again are a no-op, different values are
-refused and alerted, never overwritten. Nothing moves a creator or platform figure (D1 is not decided).
+refused and alerted, never overwritten. The record alone moves no creator or platform figure: 0122's own step does.
 
 Settlement lines are TEST-ONLY fixtures imported through #345's real step-up path (its `importer` fixture); its own
 cleanup removes them after each test, and this module's removes the FX records first (they reference the lines)."""
@@ -16,13 +16,16 @@ import psycopg
 import pytest
 
 from tests.integration import db, fixture_db, make_donation, requires_db
+from tests.payments.receipt_standin import test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import ROLES, _post
-from tests.payments.test_ledger_settlement_db import _clean, _line, _ref, importer  # noqa: F401 (fixtures)
+from tests.payments.test_ledger_settlement_db import (_clean, _line, _matches, _ref, _synced,  # noqa: F401 (fixtures)
+                                                     importer)
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
-pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
+# the receipts of these tests count as verified (TEST-ONLY); without that: test_ledger_fx_receipt_verified_db
+pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active", "test_only_receipts_count_as_verified")]
 SETTLE = "SELECT public.ledger_fx_settle(%s)"
 UNSETTLED = "SELECT o_donation_id::text FROM public.ledger_fx_unsettled(%s, now() + interval '1 minute')"
 FUNCTIONS = ("public.ledger_fx_settle(uuid)", "public.ledger_fx_settle_pending(integer)",
@@ -32,15 +35,29 @@ PROVISIONAL = 890740  # 100.00 USD at 89.074
 
 @pytest.fixture(autouse=True)
 def _clean_fx(_clean):  # noqa: F811 (set up after #345's cleanup, so torn down before it)
+    _limit(500)
     yield
+    _limit(None)
     with fixture_db() as conn, conn.transaction():
         conn.execute("ALTER TABLE public.ledger_fx_settlements DISABLE TRIGGER ledger_fx_settlements_append_only")
         conn.execute("DELETE FROM public.ledger_fx_settlements")
         conn.execute("ALTER TABLE public.ledger_fx_settlements ENABLE TRIGGER ledger_fx_settlements_append_only")
 
 
-def _rzp_usd(sid: str, amount: str = "100", rate: str = "89.074") -> tuple[str, str]:
-    """A paid V2 Razorpay donation in USD with its checkout rate (0056's binding), posted by the real ledger poster."""
+def _limit(bp: int | None) -> None:
+    """The owner's recorded limit (basis points around the recorded rate), the switch staying off; None: none recorded."""
+    with fixture_db() as conn, conn.transaction():
+        conn.execute("ALTER TABLE public.ledger_fx_shares_switch DISABLE TRIGGER ledger_fx_shares_switch_append_only")
+        conn.execute("DELETE FROM public.ledger_fx_shares_switch")
+        conn.execute("ALTER TABLE public.ledger_fx_shares_switch ENABLE TRIGGER ledger_fx_shares_switch_append_only")
+        if bp is not None:
+            conn.execute("SELECT public.ledger_set_fx_shares(false, %s, 'authtest-operator', 'authtest-reference', "
+                         "'test only: limit')", (bp,))
+
+
+def _rzp_usd(sid: str, amount: str = "100", rate: str = "89.074", post: bool = True) -> tuple[str, str]:
+    """A paid V2 Razorpay donation in USD with its checkout rate (0056's binding), posted by the real ledger poster
+    unless post=False."""
     from decimal import ROUND_HALF_UP, Decimal
     import secrets
     inr = (Decimal(amount) * Decimal(rate)).quantize(Decimal("0.01"), ROUND_HALF_UP)
@@ -51,7 +68,7 @@ def _rzp_usd(sid: str, amount: str = "100", rate: str = "89.074") -> tuple[str, 
                      "exchange_rate_inr = %s WHERE id = %s", ("order_TESTledg" + secrets.token_hex(5), rate, did))
         conn.execute("UPDATE public.donations SET payment_status = 'success', provider_payment_id = %s, "
                      "moderation_status = 'approved' WHERE id = %s", (pid, did))
-    assert _post(did) == "recognized"
+    assert not post or _post(did) == "recognized"
     return did, pid
 
 
@@ -83,7 +100,15 @@ def _alerts(did: str) -> list[str]:
     with fixture_db() as conn:
         return [r[0] for r in conn.execute("SELECT message FROM public.system_alerts WHERE context ->> 'kind' = "
                                            "'fx_settlement_conflict' AND context ->> 'donation_id' = %s "
-                                           "ORDER BY id", (did,))]
+                                           "ORDER BY created_at, id", (did,))]  # the id is random
+
+
+def _a_day_later(did: str) -> None:
+    """As if a day had passed since this donation's alert: 0122 writes it when the evidence is stored, so the walker, which
+    skips a donation alerted in the last day, has nothing left to say on the same day."""
+    with fixture_db() as conn:
+        conn.execute("DELETE FROM public.system_alerts WHERE context ->> 'kind' = 'fx_settlement_conflict' "
+                     "AND context ->> 'donation_id' = %s", (did,))
 
 
 def _figures(sid: str) -> tuple:
@@ -93,10 +118,10 @@ def _figures(sid: str) -> tuple:
 
 
 def _settled_line(importer, pid: str, gross: int, *, fee: int = 2000, tax: int = 360, settled=True):  # noqa: F811
-    setl = _ref("setl_TEST")
-    result, _ = importer([_line(_ref("pay_"), pid, gross, fee=fee, tax=tax, settlement=setl, settled=settled)])
-    assert result["result"] == "imported", result
-    return setl, result["classes"]
+    setl, line = _ref("setl_TEST"), _ref("pay_")
+    result = _synced([_line(line, pid, gross, fee=fee, tax=tax, settlement=setl, settled=settled, on_hold=False)])
+    assert result["result"] == "applied", result
+    return setl, {_matches(line)[-1][0]: 1}
 
 
 # ── least privilege ─────────────────────────────────────────────────────────────
@@ -127,9 +152,12 @@ def test_the_record_is_append_only_for_the_owner_too(importer):  # noqa: F811
     _settled_line(importer, pid, 891500)
     assert _settle(did) == "settled"
     for sql in ("UPDATE public.ledger_fx_settlements SET settled_inr_paise = 1", "DELETE FROM public.ledger_fx_settlements",
-                "TRUNCATE public.ledger_fx_settlements"):
+                "TRUNCATE public.ledger_fx_settlements CASCADE"):
         with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
             conn.execute(sql)
+    # 0122's records reference this one, so a plain TRUNCATE is refused even before the trigger
+    with fixture_db() as conn, pytest.raises(psycopg.errors.FeatureNotSupported, match="foreign key"):
+        conn.execute("TRUNCATE public.ledger_fx_settlements")
 
 
 # ── a Razorpay non-INR donation: unsettled, then settled; positive, negative, zero ──
@@ -181,11 +209,26 @@ def test_a_line_the_provider_has_not_settled_is_not_evidence(importer):  # noqa:
 
 def test_a_re_record_with_the_same_values_is_a_no_op(importer):  # noqa: F811
     did, pid = _rzp_usd(_creator())
-    _settled_line(importer, pid, 891500)
-    assert _settle(did) == "settled"
-    _settled_line(importer, pid, 891500)  # the same payment in a second settlement file, the same gross
+    rows = [_line(_ref("pay_"), pid, 891500, fee=2000, tax=360, settlement=_ref("setl_TEST"), on_hold=False)]
+    assert _synced(rows)["result"] == "applied" and _settle(did) == "settled"
+    assert _synced(rows, receipt=False)["result"] == "already_applied"  # the same settlement, read again
     assert _settle(did) == "already_settled" and _settle(did) == "already_settled"
     assert len(_fx_entries(did)) == 1 and _alerts(did) == []
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_the_same_amount_in_a_second_settlement_is_refused_and_alerted(importer, recorded):  # noqa: F811
+    """Owner 2026-12-23: stop and alert "even if their amounts match". 0098 counted the two lines as one."""
+    sid = _creator()
+    did, pid = _rzp_usd(sid)
+    _settled_line(importer, pid, 891500)
+    if recorded:
+        assert _settle(did) == "settled"
+    before = _record(did), _fx_entries(did)
+    _settled_line(importer, pid, 891500)
+    assert _settle(did) == _settle(did) == "refused_duplicate_evidence"
+    assert (_record(did), _fx_entries(did)) == before and (_record(did) is not None) == recorded
+    assert _alerts(did) == ["refused_duplicate_evidence"]
 
 
 def test_different_values_after_settlement_are_refused_alerted_and_never_overwritten(importer):  # noqa: F811
@@ -265,7 +308,7 @@ def test_inr_and_unrecognized_donations_are_not_settled():
             conn.execute(SETTLE, (None,))
 
 
-# ── gross-only creator surfaces are unchanged (D1 not decided) ──────────────────
+# ── the record alone changes no creator surface or share (0122 moves the shares, test_ledger_fx_shares_db) ──────────────────
 
 def test_settlement_moves_no_creator_or_platform_figure_and_no_donation_amount(importer):  # noqa: F811
     sid = _creator()
@@ -290,22 +333,30 @@ def test_settlement_moves_no_creator_or_platform_figure_and_no_donation_amount(i
 # test_ledger_settlement_db's guard lets these two read settlement evidence because they write FX settlement records
 # only. Pinned on the live bodies, so a later edit that reaches a payout fails here.
 _FX_WRITERS = ("ledger_fx_settle(uuid)", "ledger_fx_settle_pending(integer)")
+_FX_RULES = ("ledger_fx_line_usable(bigint)", "ledger_fx_settlement_usable(bigint)",  # 0122: they answer, never write
+             "ledger_fx_rate_state(bigint,bigint)", "ledger_settlement_confirmed(bigint)",
+             "ledger_settlement_receipt_verified(bigint)", "ledger_fx_evidence_state(uuid)",
+             "ledger_settlement_ready(text,boolean,boolean,text)")
 _FX_WRITES = {"ledger_fx_settlements", "ledger_entries", "system_alerts"}  # the record, its fx entry, its alert
 
 
 def test_the_fx_settlement_writers_touch_no_payout_table_rule_or_function():
     with fixture_db() as conn:
         bodies = {f: conn.execute("SELECT prosrc FROM pg_proc WHERE oid = %s::regprocedure",
-                                  (f"public.{f}",)).fetchone()[0] for f in _FX_WRITERS}
+                                  (f"public.{f}",)).fetchone()[0] for f in _FX_WRITERS + _FX_RULES}
     for name, body in bodies.items():
-        assert not re.search(r"payout|holdback|carry_forward|ledger_adjust|share", body, re.I), name
+        switch = "public.ledger_fx_shares_switch"  # the one table named "share" they may read: the owner's limit
+        assert body.count(switch) == (1 if name == "ledger_fx_rate_state(bigint,bigint)" else 0), name
+        assert not re.search(r"payout|holdback|carry_forward|ledger_adjust|share", body.replace(switch, ""), re.I), name
         assert not re.search(r"\b(UPDATE|DELETE|TRUNCATE|MERGE|COPY)\b", body, re.I), name
         assert not re.search(r"\bEXECUTE\b", body, re.I), name  # no dynamic SQL that could hide a call
         inserts = re.findall(r"INSERT\s+INTO\s+(\S+)", body, re.I)
         assert {t.removeprefix("public.") for t in inserts} <= _FX_WRITES, (name, inserts)
         assert all(t.startswith("public.") for t in inserts), (name, inserts)
         calls = set(re.findall(r"public\.(\w+)\s*\(", re.sub(r"INSERT\s+INTO\s+public\.\w+", "", body, flags=re.I)))
-        assert calls <= {"ledger_fx_settle"}, (name, calls)  # pg_catalog only, plus the walker's call of settle
+        # pg_catalog only, plus the walker's call of settle and the rules above, held to the same guard
+        assert calls <= {"ledger_fx_settle", *(r.split("(")[0] for r in _FX_RULES)}, (name, calls)
+        assert name in _FX_WRITERS or not inserts, (name, inserts)
     entry = re.search(r"INSERT\s+INTO\s+public\.ledger_entries.*?;", bodies["ledger_fx_settle(uuid)"], re.S | re.I)
     assert "'fx_settlement_adjustment'" in entry.group(0) and "'fx'" in entry.group(0)  # its one ledger row: the fx kind
 
@@ -352,16 +403,25 @@ def test_the_walker_is_not_starved_by_donations_that_cannot_settle(importer):  #
     settles the next donation, and the conflicting one is alerted once and then skipped for the day."""
     sid = _creator()
     (stuck, ps), (pending, pp), (ok, po) = _rzp_usd(sid), _rzp_usd(sid), _rzp_usd(sid)
+    twice, pt = _rzp_usd(sid)
     _settled_line(importer, ps, 891500)
     _settled_line(importer, ps, 891000)
     _settled_line(importer, pp, 891500)
     _rematch(pending, "pending")
     _settled_line(importer, po, 891500)
+    assert _alerts(stuck) == ["refused_evidence_conflict"]  # already, by the import itself
+    _a_day_later(stuck)
     assert _walk(1) == {"settled": 1, "refused_evidence_conflict": 1}
     assert _record(ok) is not None and _record(stuck) is None and _record(pending) is None
     assert _alerts(stuck) == ["refused_evidence_conflict"] and _alerts(pending) == []
     assert _walk(1) == {}  # nothing left to settle; the alerted conflict waits for its next day
-    assert sorted(_unsettled(sid)) == sorted([stuck, pending])
+    for _ in range(2):
+        _settled_line(importer, pt, 891500)
+    assert _alerts(twice) == ["refused_duplicate_evidence"]
+    _a_day_later(twice)
+    assert _walk(1) == {"refused_duplicate_evidence": 1} and _walk(1) == {}  # reported once a day as well
+    assert _alerts(twice) == ["refused_duplicate_evidence"]
+    assert sorted(_unsettled(sid)) == sorted([stuck, pending, twice])
 
 
 def test_the_record_cites_the_current_match_it_settled_on_never_an_older_or_another_one(importer):  # noqa: F811
@@ -388,6 +448,8 @@ def test_drift_after_settlement_is_alerted_by_the_walker_and_never_overwrites(im
     assert _walk(1000).get("settled", 0) >= 1
     before, entries = _record(did), _fx_entries(did)
     _settled_line(importer, pid, 891000)  # a later settlement file settles the same payment at a different gross
+    assert _alerts(did) == ["refused_conflict"]  # already, by the import itself
+    _a_day_later(did)
     assert _walk(1000).get("refused_conflict") == 1
     assert _alerts(did) == ["refused_conflict"] and _record(did) == before and _fx_entries(did) == entries
     assert "refused_conflict" not in _walk(1000) and _alerts(did) == ["refused_conflict"]  # once per day

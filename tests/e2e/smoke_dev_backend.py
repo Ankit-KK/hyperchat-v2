@@ -31,6 +31,12 @@ own rate-limit counters are cleared by exact key. The host's own ip:<addr> count
 on the host, so they are never deleted: between sign-in blocks the two ip sign-in buckets get back only this run's own
 counted hits (smoke_policy.OwnIpHits), the rest expire, and the run refuses (exit 2) right after its probe when the
 address lacks the room the run needs (smoke_policy.ip_headroom). Nothing secret is printed.
+Money: a run never credits money. Credited donations can never be deleted (0031) and their credit history outlives a
+deleted creator, so the credited donations the suite reads, hides and unhides are the permanent DEV fixture's
+(smoke_fixture.py, created once with an owner go; docs/operations/dev-smoke-fixture.md). The run refuses (exit 2) before
+its first write unless the fixture is exactly in its starting state, restores what it changes through the API, and checks
+the fixture again at the end. Its own donations stay uncredited; the cleanup never touches a database guard and refuses,
+loudly, a credited donation or any credit history of the run's creators.
 Feature sections (payments-account D6, payment-health D7, admin-email D11, owner-transfer D13, upload-cleanup D9,
 public-config D5, ...) report BLOCKED while the deployed release predates them. upload-cleanup also writes and deletes a few synthetic
 objects in the DEV R2 bucket, so it runs only with HYPERCHAT_SMOKE_R2=1 (an explicit approval) and otherwise reports
@@ -69,10 +75,12 @@ from app.auth.passwords import hash_password  # noqa: E402
 from app.auth.service import ADMIN_SITE_ONLY  # noqa: E402
 from app.auth.service import GENERIC_LOGIN_ERROR as GENERIC  # noqa: E402
 from app.auth.tokens import sha256_hex  # noqa: E402
+from app.payments.figures import GOAL_PROGRESS  # noqa: E402
+import smoke_fixture  # noqa: E402
 import smoke_policy  # noqa: E402
 from smoke_policy import (ADMIN_INSERT, FEATURE_HEADS, USER_INSERT, Results, SmokeError, ceremony_refused_safely,  # noqa: E402
                           cleanup, enforcement_draft, head_at_least, head_check, mfa_status_ok, parse_expect_head,
-                          owner_creates_user, rate_limit_keys, refusal, suite_ip)
+                          rate_limit_keys, refusal, suite_ip)
 
 API = os.environ.get("HYPERCHAT_SMOKE_API", "https://api.quicktestspace.site").rstrip("/")
 LOCAL = os.environ.get("HYPERCHAT_SMOKE_LOCAL", "/run/hyperchat-api.sock")
@@ -139,12 +147,9 @@ def password() -> str:
 
 def make_user(name: str, pw: str | None, role: str = "streamer", streamer_id: str | None = None,
               active: bool = True) -> str:
-    if role == "admin":  # since 0024 only the owner may create an administrator (the runtime roles are refused)
-        with fixture_db() as c:
+    with fixture_db() as c:  # since 0118 the general runtime role writes no account at all
+        if role == "admin":
             return c.execute(ADMIN_INSERT, (email(name), hash_password(pw) if pw else None)).fetchone()[0]
-    # since 0027 a creator-linked account comes only from an accepted invitation for the runtime roles: the owner
-    # writes the synthetic one (smoke_policy.owner_creates_user)
-    with (fixture_db() if owner_creates_user(role, streamer_id) else db()) as c:
         return c.execute(USER_INSERT, (email(name), hash_password(pw) if pw else None, role, streamer_id,
                                        active)).fetchone()[0]
 
@@ -165,6 +170,10 @@ def make_creator(suffix: str, owner: str | None) -> str:
 
 def make_donation(streamer_id: str, donor: str, amount: int, moderation: str = "pending",
                   message: str | None = "Synthetic smoke message") -> str:
+    """A paid, UNCREDITED donation of this run (pending or rejected): a run never credits money; the credited donations
+    are the permanent fixture's (smoke_fixture.py). The cleanup refuses a credited one and never lifts the guard."""
+    if moderation not in ("pending", "rejected"):
+        raise SmokeError(f"a run never writes a credited donation (moderation {moderation!r}); use the fixture")
     with fixture_db() as c:
         return c.execute(
             "INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, amount_inr, "
@@ -261,6 +270,16 @@ if RECOVER:
 why = smoke_policy.start_refusal(JOURNALS, "smoke_dev_backend")
 if why:
     refuse(why)
+# The permanent fixture (smoke_fixture.py) must be exactly as created, or the run refuses before its first write.
+with fixture_db() as c:
+    why = smoke_fixture.problems(c)
+    FIXTURE_DONATIONS = smoke_fixture.donation_ids(c)
+    FIXTURE_DAY = (c.execute("SELECT min(created_at) FROM public.donations WHERE id = ANY(%s::uuid[])",
+                             (list(FIXTURE_DONATIONS.values()) or [None],)).fetchone()[0] or STARTED)
+FIXTURE_DAY = (FIXTURE_DAY + timedelta(hours=5, minutes=30)).date().isoformat()  # export days are IST
+if why:
+    refuse("the smoke fixture is not in its starting state: " + "; ".join(why))
+FIXTURE_TOUCHED: list[str] = []  # fixture donations this run changed and has not yet verified restored
 JOURNAL = smoke_policy.journal_start(JOURNALS, "smoke_dev_backend", TAG, STARTED, API, DB_NAME)  # before any write
 
 print(f"DEV backend smoke suite: run {TAG}, API {API}, release {LOCAL_HEALTH.get('release')}"
@@ -287,13 +306,14 @@ try:
     check(S, label, ok, head)
     check(S, "bots disabled (HYPERCHAT_BOTS_ENABLED)", bool(bots_flag) and bots_flag.group(1).strip() == "false",
           bots_flag.group(1) if bots_flag else "missing")
+    importer = "hyperchat_auth" if head_at_least(head, "0118") else "hyperchat_app"
     with db() as c:
         privs = c.execute("SELECT has_table_privilege(r, 'public.d1_hash_import_ledger', p) FROM (VALUES "
-                          "('hyperchat_app','SELECT'),('hyperchat_app','INSERT'),('hyperchat_app','UPDATE'),"
-                          "('hyperchat_app','DELETE'),('hyperchat_app','TRUNCATE'),('hyperchat_worker','SELECT'),"
+                          f"('{importer}','SELECT'),('{importer}','INSERT'),('{importer}','UPDATE'),"
+                          f"('{importer}','DELETE'),('{importer}','TRUNCATE'),('hyperchat_worker','SELECT'),"
                           "('hyperchat_worker','INSERT'),('hyperchat_readonly','SELECT'),"
                           "('hyperchat_readonly','INSERT')) v(r, p)").fetchall()
-    check(S, "0017 ledger privileges: app SELECT+INSERT only, worker none, readonly SELECT only",
+    check(S, "0017 ledger privileges: the importer SELECT+INSERT only, worker none, readonly SELECT only",
           [p[0] for p in privs] == [True, True, False, False, False, False, False, True, False], str(privs))
     with db() as c:
         cols = {r[0] for r in c.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = "
@@ -369,7 +389,7 @@ try:
     # password change: wrong current, success, other sessions revoked, current kept, old password dead (F3/F10)
     ch1, ch2 = Session("change", pw["change"]), Session("change", pw["change"])
     sessions += [ch1, ch2]
-    with db() as c:  # a reset link issued before the change must die with it (F10)
+    with fixture_db() as c:  # a reset link issued before the change must die with it (F10)
         burned = secrets.token_urlsafe(32)
         secrets_seen.append(burned)
         c.execute("INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at) VALUES "
@@ -406,7 +426,7 @@ try:
     sessions.append(rs)
     link, expired = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     secrets_seen += [link, expired]
-    with db() as c:
+    with fixture_db() as c:
         c.execute("INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at) VALUES "
                   "(%s, %s, now() + interval '30 minutes'), (%s, %s, now() - interval '1 minute')",
                   (ids["reset"], sha256_hex(link), ids["reset"], sha256_hex(expired)))
@@ -462,7 +482,7 @@ try:
               r.status_code == 200 and [i.get("status") for i in sent] == ["revoked"], r.text[:300])
         REFUSED_INVITE = sent[0].get("id") if len(sent) == 1 else None
         # the admin list and revoke paths, on a pending invitation issued here as the mailer would (no email involved)
-        with db() as c:
+        with fixture_db() as c:
             c.execute("INSERT INTO public.user_invites (email, role, token_hash, invited_by, expires_at) VALUES "
                       "(%s, 'streamer', %s, %s, now() + interval '1 day')",
                       (email("pending"), sha256_hex(secrets.token_urlsafe(32)), ids["admin"]))
@@ -476,7 +496,7 @@ try:
     # accept flow, the link issued here as the mailer would
     inv, inv_expired = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     secrets_seen += [inv, inv_expired]
-    with db() as c:
+    with fixture_db() as c:
         c.execute("INSERT INTO public.user_invites (email, role, token_hash, invited_by, expires_at) VALUES "
                   "(%s, 'streamer', %s, %s, now() + interval '1 day'), "
                   "(%s, 'streamer', %s, %s, now() - interval '1 minute')",
@@ -588,25 +608,45 @@ try:
           str(r.status_code))
     r = owner_a.write("PATCH", settings_a, json={"brand_color": "red"})
     check(S, "invalid settings value refused", r.status_code in (400, 422), r.text)
-    d_ok = make_donation(ids["a"], "Smoke Supporter", 500)
+    # A run never credits money: approving (or auto-approving) a paid donation credits it, and a credited donation can
+    # neither be deleted nor leave its creator without orphaning credit history. The credited donations are the
+    # permanent fixture's (smoke_fixture.py, self-checked before the run): read, hidden and unhidden through the API by
+    # this run's administrator (the fixture has no owner), never re-approved or rejected. This run's own donations
+    # stay uncredited (pending, rejected or banned) and are deleted by the cleanup.
+    d_ok, d_hide = FIXTURE_DONATIONS[smoke_fixture.SUPPORTER], FIXTURE_DONATIONS[smoke_fixture.HIDDEN]
+    fixture_base = f"/api/v1/dashboard/streamers/{smoke_fixture.SLUG}"
+    d_pend = make_donation(ids["a"], "Smoke Pending", 60, message="hide me too")
     d_rej = make_donation(ids["a"], "Smoke Rejected", 50)
     d_ban = make_donation(ids["a"], "Smoke Spammer", 20)
-    d_hide = make_donation(ids["a"], "Smoke Hidden", 30, moderation="auto_approved", message="hide me")
     d_b = make_donation(ids["b"], "Other Creator Donor", 40)
     base = f"/api/v1/dashboard/streamers/{slug_a}"
     q = owner_a.get(base + "/moderation/queue").json()
-    check(S, "moderation queue lists the pending donations", all(d in str(q) for d in (d_ok, d_rej, d_ban)),
+    check(S, "moderation queue lists the pending donations", all(d in str(q) for d in (d_pend, d_rej, d_ban)),
           str(q)[:200])
-    r = owner_a.write("POST", f"{base}/donations/{d_ok}/moderation", json={"action": "approve"})
-    check(S, "approve", r.is_success, r.text)
+    r = admin.write("POST", f"{fixture_base}/donations/{d_ok}/moderation", json={"action": "approve"})
+    check(S, "approve an approved donation -> unchanged (fixture; a run never credits money)",
+          r.is_success and r.json().get("result") == "unchanged", r.text)
     r = owner_a.write("POST", f"{base}/donations/{d_rej}/moderation", json={"action": "reject"})
     check(S, "reject", r.is_success, r.text)
-    r = linked.write("POST", f"{base}/donations/{d_hide}/moderation", json={"action": "hide_message"})
+    r = linked.write("POST", f"{base}/donations/{d_pend}/moderation", json={"action": "hide_message"})
     check(S, "hide message (linked account)", r.is_success, r.text)
-    r = linked.write("POST", f"{base}/donations/{d_hide}/moderation", json={"action": "unhide_message"})
-    check(S, "unhide message", r.is_success, r.text)
-    r = owner_b.write("POST", f"{base}/donations/{d_ok}/moderation", json={"action": "reject"})
+    r = linked.write("POST", f"{base}/donations/{d_pend}/moderation", json={"action": "unhide_message"})
+    check(S, "unhide message (linked account)", r.is_success, r.text)
+    FIXTURE_TOUCHED.append(d_hide)  # from here until the unhide is verified, the fixture may be hidden
+    r = admin.write("POST", f"{fixture_base}/donations/{d_hide}/moderation", json={"action": "hide_message"})
+    check(S, "hide a credited message (fixture)", r.is_success and r.json().get("result") == "applied", r.text)
+    r = admin.write("POST", f"{fixture_base}/donations/{d_hide}/moderation", json={"action": "unhide_message"})
+    check(S, "unhide it again (fixture restored through the API)",
+          r.is_success and r.json().get("result") == "applied", r.text)
+    with fixture_db() as c:
+        left = smoke_fixture.problems(c)
+    check(S, "the fixture is back in its exact starting state", not left, "; ".join(left))
+    if not left:
+        FIXTURE_TOUCHED.remove(d_hide)
+    r = owner_b.write("POST", f"{base}/donations/{d_pend}/moderation", json={"action": "reject"})
     check(S, "other creator's owner cannot moderate", r.status_code in (403, 404), r.text)
+    r = owner_a.write("POST", f"{base}/donations/{d_ok}/moderation", json={"action": "reject"})
+    check(S, "the fixture's donation is not found under another creator", r.status_code == 404, r.text)
     r = owner_a.write("POST", f"/api/v1/dashboard/streamers/{slug_a}/donations/{d_b}/moderation",
                       json={"action": "approve"})
     check(S, "a donation of another creator is not found here", r.status_code == 404, r.text)
@@ -628,7 +668,10 @@ try:
                           f"/api/v1/dashboard/streamers/{slug_b}/moderation/banned-donors/{ban['ban_id']}/unban")
         check(S, "another creator cannot unban it", r.status_code == 404, r.text)
     r = owner_a.get(base + "/donations", params={"limit": 20})
-    check(S, "donation history", r.status_code == 200 and d_ok in r.text, r.text[:200])
+    check(S, "donation history of a creator with nothing approved lists nothing of the run",
+          r.status_code == 200 and not any(d in r.text for d in (d_pend, d_rej, d_ban)), r.text[:200])
+    r = admin.get(fixture_base + "/donations", params={"limit": 20})
+    check(S, "donation history (fixture)", r.status_code == 200 and d_ok in r.text and d_hide in r.text, r.text[:200])
     r = owner_a.get(base + "/donations/stats")
     check(S, "donation stats",
           r.status_code == 200 and r.headers.get("content-type", "").startswith("application/json"), r.text[:200])
@@ -636,8 +679,12 @@ try:
     r = owner_a.get(base + "/donations/export.csv")
     check(S, "CSV export without a date range -> 400", r.status_code == 400, f"{r.status_code}")
     r = owner_a.get(base + "/donations/export.csv", params={"from": today, "to": today})
-    check(S, "CSV export", r.status_code == 200 and "text/csv" in r.headers.get("content-type", "")
-          and "Smoke Supporter" in r.text, r.headers.get("content-type", ""))
+    check(S, "CSV export", r.status_code == 200 and "text/csv" in r.headers.get("content-type", ""),
+          r.headers.get("content-type", ""))
+    r = admin.get(fixture_base + "/donations/export.csv", params={"from": FIXTURE_DAY, "to": FIXTURE_DAY})
+    check(S, "CSV export (fixture, its creation day)", r.status_code == 200
+          and "text/csv" in r.headers.get("content-type", "") and smoke_fixture.SUPPORTER in r.text,
+          r.headers.get("content-type", ""))
     r = owner_a.write("POST", f"{base}/moderators", json={"mod_name": "Smoke Mod", "telegram_user_id": "7000000001"})
     added = r.json() if r.is_success else {}
     mod_id = added.get("moderator_id") or added.get("moderator", {}).get("id") or added.get("id", "")
@@ -711,17 +758,20 @@ try:
         r = admin.write("PUT", sb_admin, json={"enabled": True})  # re-granted for the public checks below
         check(S, "D3 re-granted eligibility restores access with the kept acceptance",
               r.status_code == 200 and owner_a.get(base + "/soundboard").status_code == 200, r.text)
-    r = owner_a.get(f"{base}/donations/{d_ok}/transcription")
+    r = admin.get(f"{fixture_base}/donations/{d_ok}/transcription")
     check(S, f"transcription status on a text donation answers {r.status_code} without a provider call",
           r.status_code in (200, 404, 409, 503), f"{r.status_code} {r.text[:150]}")
 
-    # ── jobs / worker: the approval is processed (providers disabled -> silence fallback) ──
+    # ── jobs / worker: the fixture's approval was processed (providers disabled -> silence fallback) ──
+    # A fresh approval would credit money (see the dashboard section): the worker's processing of an approval is checked
+    # on the fixture's own approval, enqueued once when it was created (smoke_fixture.create)
     S = "worker"
     def _audio_url(did: str):
         with db() as c:
             return c.execute("SELECT tts_audio_url FROM public.donations WHERE id = %s", (did,)).fetchone()[0]
     audio = wait_for(lambda: _audio_url(d_ok), 90)
-    check(S, "worker processed the approval: audio URL set (providers off -> silence)", bool(audio), str(audio))
+    check(S, "worker processed the fixture's approval: audio URL set (providers off -> silence)", bool(audio),
+          str(audio))
     with db() as c:
         job = c.execute("SELECT status, result->>'outcome', result->>'reason' FROM public.jobs WHERE kind = "
                         "'donation_audio' AND dedupe_key = %s ORDER BY created_at DESC LIMIT 1", (d_ok,)).fetchone()
@@ -802,29 +852,19 @@ try:
         r = httpx.get(API + "/api/v1/obs/leaderboard", headers=hdr, timeout=15)
         check(S, "leaderboard: {enabled, top_donor} of the token's creator", r.status_code == 200
               and set(r.json()) == {"enabled", "top_donor"} and "latest" not in r.text, r.text[:150])
+    # Creator A has no approved donation (a run never credits money), so its audio queue is empty. Playing an alert
+    # needs an approved one: that is the fixture's, whose token would outlive the run (obs_tokens of a creator that is
+    # not the run's are never deleted), so audio playback is not exercised here (docs/operations/dev-smoke-fixture.md).
     r = httpx.post(API + "/api/v1/obs/audio/claim", headers=hdr, timeout=15)
-    claim = r.json() if r.status_code == 200 else {}
-    check(S, "claim returns the approved donation's audio", r.status_code == 200 and claim.get("donation_id") == d_ok,
+    check(S, "claim with nothing approved -> 204", r.status_code == 204, f"{r.status_code} {r.text[:150]}")
+    r = owner_a.write("POST", f"{base}/donations/{d_rej}/replay")
+    check(S, "replay of a donation that is not approved changes nothing", not r.is_success
+          or httpx.post(API + "/api/v1/obs/audio/claim", headers=hdr, timeout=15).status_code == 204,
           f"{r.status_code} {r.text[:150]}")
-    r = httpx.post(API + "/api/v1/obs/audio/claim", headers=hdr, timeout=15)
-    check(S, "queue empty afterwards -> 204", r.status_code == 204, str(r.status_code))
-    r = owner_a.write("POST", f"{base}/donations/{d_ok}/replay")
-    check(S, "replay", r.is_success, r.text)
-    r = httpx.get(API + "/api/v1/obs/audio/next", params={"token": obs_token}, timeout=15, follow_redirects=False)
-    location = r.headers.get("location", "")  # never printed: a signed URL (docs/media-access.md)
-    # every media object is private; a silent alert is the API's own static file
-    if str(audio).endswith("/system/silence.mp3"):
-        played_ok = location == "/obs/silence.mp3" and httpx.get(API + location, timeout=15).status_code == 200
-    else:
-        played_ok = (urlsplit(location).path.endswith(urlsplit(str(audio)).path)
-                     and "X-Amz-Signature=" in location and httpx.get(location, timeout=15).status_code == 200)
-    if "X-Amz-Signature=" in location:  # joins the log-leak check
-        secrets_seen.append(location.split("X-Amz-Signature=")[1].split("&")[0])
     if os.environ.get("HYPERCHAT_SMOKE_MEDIA_PROTECTED") == "1":  # after the bucket is closed
         check(S, "the stored media URL itself is refused",
-              httpx.get(str(audio), timeout=15).status_code in (401, 403, 404))
-    check(S, "Media Source next -> 302 to a playable signed URL after a replay", r.status_code == 302 and played_ok,
-          f"{r.status_code}")
+              str(audio).endswith("/system/silence.mp3")
+              or httpx.get(str(audio), timeout=15).status_code in (401, 403, 404))
     r = httpx.get(API + "/api/v1/obs/audio/next", params={"token": obs_token}, timeout=15, follow_redirects=False)
     check(S, "next with an empty queue -> 204", r.status_code == 204, str(r.status_code))
     bad = httpx.get(API + "/api/v1/obs/session", headers={"x-obs-token": "obs_" + "0" * 64}, timeout=15)
@@ -899,8 +939,18 @@ try:
               len({(r.status_code, r.text) for r in cfg.values()}) == 1
               and next(iter(cfg.values())).status_code == 404, str([r.status_code for r in cfg.values()]))
     goal = httpx.get(f"{API}/api/v1/public/streamers/{slug_a}/goal", timeout=15).json()
-    check(S, "goal counts the approved donation", goal.get("active") is True and goal.get("progress_inr", 0) >= 500,
-          str(goal)[:200])
+    check(S, "goal of a creator with nothing approved: active, no progress",
+          goal.get("active") is True and goal.get("progress_inr") == 0, str(goal)[:200])
+    with db() as c:  # the fixture is never public: its goal progress through the same figure (app.payments.figures)
+        sid, since = c.execute("SELECT id, goal_activated_at FROM public.streamers WHERE streamer_slug = %s",
+                               (smoke_fixture.SLUG,)).fetchone()
+        progress = c.execute(GOAL_PROGRESS, (sid, since)).fetchone()[0]
+    check(S, "goal progress counts the fixture's approved donations (500 + 30)", float(progress) == 530, str(progress))
+    r = httpx.get(f"{API}/api/v1/public/streamers/{smoke_fixture.SLUG}", timeout=15)
+    listed = httpx.get(f"{API}/api/v1/public/streamers", params={"q": smoke_fixture.SLUG}, timeout=15)
+    check(S, "the fixture is never public: its page 404 and it is not listed",
+          r.status_code == 404 and listed.status_code == 200 and smoke_fixture.SLUG not in listed.text,
+          f"{r.status_code} {listed.status_code}")
     r = httpx.get(f"{API}/api/v1/public/streamers/{slug_b}/soundboard", timeout=15)
     check(S, "public soundboard of a creator without it -> 404", r.status_code == 404, str(r.status_code))
     check(S, "unknown creator -> 404",
@@ -1045,7 +1095,7 @@ try:
     # ── payments without external calls ─────────────────────────────────────
     S = "payments"
     with db() as c:
-        order = c.execute("SELECT order_id FROM public.donations WHERE id = %s", (d_ok,)).fetchone()[0]
+        order = c.execute("SELECT order_id FROM public.donations WHERE id = %s", (d_rej,)).fetchone()[0]
     a = httpx.get(f"{API}/api/v1/public/donations/{order}/status", headers={"x-status-token": "0" * 43}, timeout=15)
     b = httpx.get(f"{API}/api/v1/public/donations/{TAG}-nonexistent/status", headers={"x-status-token": "0" * 43},
                   timeout=15)
@@ -1173,7 +1223,7 @@ try:
         make_user("d11taken", None)
         old_reset = secrets.token_urlsafe(32)
         secrets_seen.append(old_reset)
-        with db() as c:  # verified email, an open reset link, a linked Google identity, a pending invite elsewhere
+        with fixture_db() as c:  # verified email, an open reset link, a linked Google identity, a pending invite elsewhere
             c.execute("UPDATE public.users SET email_verified_at = now() WHERE id = %s", (ids["d11"],))
             c.execute("INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at) VALUES "
                       "(%s, %s, now() + interval '30 minutes')", (ids["d11"], sha256_hex(old_reset)))
@@ -1202,7 +1252,7 @@ try:
               body.get("changed") is True and body.get("user", {}).get("email") == email("d11new")
               and (body.get("sessions_revoked"), body.get("reset_tokens_burned"), body.get("identities_removed"))
               == (1, 1, 1), r.text[:300])
-        with db() as c:
+        with fixture_db() as c:
             row = c.execute("SELECT email::text, email_verified_at IS NULL, (SELECT count(*) FROM "
                             "public.user_identities WHERE user_id = %s) FROM public.users WHERE id = %s",
                             (ids["d11"], ids["d11"])).fetchone()
@@ -1240,7 +1290,7 @@ try:
         ids["d13off"] = make_user("d13off", None, active=False)
         ids["d13"] = make_creator("d13", ids["d13old"])
         slug_d13 = TAG + "d13"
-        with db() as c:  # migrated shape: owner linked both ways; eligible and accepted; history and an OBS token
+        with fixture_db() as c:  # migrated shape: owner linked both ways; eligible and accepted; history and an OBS token
             c.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (ids["d13"], ids["d13old"]))
             c.execute("UPDATE public.streamers SET soundboard_enabled = true, razorpay_account = 'primary' "
                       "WHERE id = %s", (ids["d13"],))
@@ -1257,8 +1307,6 @@ try:
                     SELECT (SELECT to_jsonb(s) - 'user_id' - 'updated_at' FROM public.streamers s WHERE s.id = %(s)s),
                            (SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id) FROM public.donations d
                             WHERE d.streamer_id = %(s)s),
-                           (SELECT jsonb_agg(to_jsonb(o) ORDER BY o.id) FROM public.obs_tokens o
-                            WHERE o.streamer_id = %(s)s),
                            (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM public.soundboard_tnc_acceptances t
                             WHERE t.streamer_id = %(s)s)""", {"s": ids["d13"]}).fetchone())
 
@@ -1286,10 +1334,10 @@ try:
         before, new_before = d13_snapshot(), d13_account("d13new")
         r = admin.write("POST", url, json={"user_id": ids["d13new"], "expected_owner_id": ids["d13old"]})
         body = r.json() if r.status_code == 200 else {}
-        check(S, "D13 transfer -> 200 (previous owner, 1 session revoked, unlinked, 1 active OBS token)",
+        check(S, "D13 transfer -> 200 (previous owner, 1 session revoked, unlinked, no active OBS token)",
               body.get("changed") is True and body.get("previous_owner_id") == ids["d13old"]
               and body.get("sessions_revoked") == 1 and body.get("old_owner_unlinked") is True
-              and body.get("active_obs_tokens") == 1 and "@" not in r.text, r.text[:300])
+              and body.get("active_obs_tokens") == 0 and "@" not in r.text, r.text[:300])
         check(S, "D13 the old owner's session is revoked", d13_old.get("/api/v1/auth/session").status_code == 401)
         check(S, "D13 the old owner's link to this creator is cleared", d13_account("d13old")[3] is None)
         reset_login_counters()
@@ -1299,7 +1347,11 @@ try:
               d13_old2.status == 200 and d13_old2.get(access).status_code == 403)
         check(S, "D13 the new owner has access on the existing session", d13_new.get(access).status_code == 200)
         check(S, "D13 the new owner's account is untouched", d13_account("d13new") == new_before)
-        check(S, "D13 creator, donations, OBS tokens and acceptances unchanged", d13_snapshot() == before)
+        check(S, "D13 creator, donations and acceptances unchanged", d13_snapshot() == before)
+        with db() as c:  # 0121 (Q-126 R2): the transfer ended the link; its row stays
+            links = c.execute("SELECT count(*), count(*) FILTER (WHERE is_active OR revoked_at IS NULL) "
+                              "FROM public.obs_tokens WHERE streamer_id = %s", (ids["d13"],)).fetchone()
+        check(S, "D13 the creator's OBS link ended with the transfer", tuple(links) == (1, 0), str(links))
         st = d13_new.get(f"/api/v1/dashboard/streamers/{slug_d13}/soundboard/terms").json()
         check(S, "D13 soundboard unusable until the new owner accepts",
               st.get("eligible") is True and st.get("usable") is False and st.get("can_accept") is True
@@ -1459,6 +1511,11 @@ finally:
     except Exception as exc:  # noqa: BLE001 - a failed cleanup is a FAIL with what is left, never silent
         left, problems = getattr(exc, "left", None), getattr(exc, "problems", []) or [f"{type(exc).__name__}: {exc}"]
         check("cleanup", "no synthetic row left", False, f"{type(exc).__name__}: {exc}")
+    with fixture_db() as owner:  # the fixture is never cleaned up: it must be exactly as the run found it
+        fixture_left = smoke_fixture.problems(owner)
+    check("cleanup", "the permanent fixture is exactly as the run found it", not fixture_left and not FIXTURE_TOUCHED,
+          "; ".join(fixture_left) + (f" (this run hid {FIXTURE_TOUCHED}: unhide through the dashboard API)"
+                                     if FIXTURE_TOUCHED else ""))
     state = smoke_policy.journal_finish(JOURNAL, left, problems)
     print(f"run journal {JOURNAL}: {state}" + ("" if state == "clean" else "; run again with --recover"), flush=True)
 
