@@ -655,7 +655,8 @@ the script's record: the databases are closed, opened and renamed by hand, as in
 
 - **After `give-up`** open the old database under its own name, then `start` with its oid. The restored one stays closed until it is deleted.
 - **After `original`** a person has decided, not the record. So the three steps (sessions, OBS links, emailed links) are run on that database as after a
-  restore, and `start` demands them: everybody signs in again and creators make new OBS links.
+  restore, and the stored emails are started anew, after this choice (`start` shows the command). `start` demands all of it: everybody
+  signs in again and creators make new OBS links.
 - **If the restored database was already open,** going back loses what came in since then. The command says since when. Before the approval, give the owner:
   - what is only in the restored database since that time, counted there by hand: donations, refunds, sign-ups, payouts and ledger entries;
   - the payments, refunds and disputes since the time of the set from Razorpay's and Stripe's own records, compared with both databases. The owner decides each one that is missing.

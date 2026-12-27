@@ -485,7 +485,7 @@ other_way() {  # give-up, or original <oid>
   [ -z "$said" ] || echo "NOTE  $said"
   ask cat "$DATABASES"
   if [ "$MODE" = give-up ]; then echo "GIVEN UP: \`start\` accepts the database that was in use at the stop again, and no other one"
-  else echo "CHOSEN: \`start\` accepts $OID, once the three steps have exited 0 on it"; fi
+  else echo "CHOSEN: \`start\` accepts $OID, once the three steps have exited 0 on it and its stored emails were started anew after this choice"; fi
   exit 0
 }
 connected_to_it() {  # 0: the API is connected to $OID and no service to another one; 1: not (yet) connected; 2: another one

@@ -1215,7 +1215,7 @@ def test_the_way_back_is_closed_once_the_restored_database_was_opened(host):
     code, out = host.do("give-up")
     assert code == 1 and "have opened new (16600) since 20" in out, out
     code, out = host.do("original", OID)
-    assert code == 0 and "new (16600) was open since 20" in out and "CHOSEN" in out and host.down(), out
+    assert code == 0 and "new (16600) was open since 20" in out and "stored emails were started anew after this choice" in out and host.down(), out
     host.database(host.name, OID)
     code, out = host.do("start")
     assert code == 1 and "were not started anew since this database was chosen" in out and host.down(), out
