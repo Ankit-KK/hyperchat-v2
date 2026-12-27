@@ -135,3 +135,39 @@ async def test_resend_sender_posts_and_fails_closed():
     assert seen[0].headers["authorization"] == "Bearer TEST-ONLY-resend-key"
     with pytest.raises(RuntimeError):
         await sender.send(render("invite", "a@example.invalid", "https://x.invalid/invite?token=t"))
+
+
+# ── Q-126: the claims request and auth_time (additive: without them, nothing above changes) ──
+
+def test_authorization_url_without_the_new_arguments_has_no_claims_and_the_sign_in_callback():
+    q = parse_qs(urlparse(_google().authorization_url("st", "nn", "v")).query)
+    assert "claims" not in q and q["redirect_uri"] == ["https://api.example.invalid/cb"]
+    assert q["prompt"] == ["select_account"]
+
+
+def test_authorization_url_asks_for_auth_time_on_another_callback():
+    url = _google().authorization_url("st", "nn", "v", redirect_uri="https://api.example.invalid/other",
+                                      claims={"id_token": {"auth_time": {"essential": True}}})
+    q = parse_qs(urlparse(url).query)
+    assert q["redirect_uri"] == ["https://api.example.invalid/other"]
+    assert q["claims"] == ['{"id_token":{"auth_time":{"essential":true}}}']
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("auth_time,expected", [
+    (1_700_000_000, 1_700_000_000), (None, None), ("1700000000", None), (True, None), (1.7e9, None)])
+async def test_exchange_reads_auth_time_only_as_an_integer(auth_time, expected):
+    token = _id_token(auth_time=auth_time)
+    calls = []
+    google = _google(token_response=httpx.Response(200, json={"id_token": token}), calls=calls)
+    identity = await google.exchange("c", "v", NONCE, redirect_uri="https://api.example.invalid/other")
+    assert identity.auth_time == expected
+    form = parse_qs(next(c for c in calls if c.url.host == "oauth2.googleapis.com").content.decode())
+    assert form["redirect_uri"] == ["https://api.example.invalid/other"]
+
+
+@pytest.mark.anyio
+async def test_a_bad_token_is_refused_whatever_its_auth_time():
+    token = _id_token(OTHER_PRIVATE, auth_time=int(time.time()))
+    with pytest.raises(GoogleAuthError):
+        await _google(token_response=httpx.Response(200, json={"id_token": token})).exchange("c", "v", NONCE)

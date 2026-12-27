@@ -29,6 +29,7 @@ vi.mock("./donor-api", () => ({
       "preview",
       "uploadGrant",
       "upload",
+      "viewerTerms",
     ].map((n) => [n, call(n)]),
   ),
   isStripe: (order: object) => "checkout_url" in order,
@@ -155,9 +156,6 @@ describe("the form", () => {
         amount: "100.50",
         currency: "INR",
         message: "hi",
-        voice_message_url: null,
-        media_url: null,
-        hypersound_url: null,
         ai_kind: null,
         ai_prompt: null,
         gateway: "razorpay",
@@ -482,10 +480,18 @@ describe("the token store", () => {
   });
 });
 
+/** An identifier together with an address is refused by the API, so no address field may be there at all. */
+function expectNoAddress(body: Record<string, unknown>) {
+  for (const field of ["voice_message_url", "media_url", "hypersound_url"]) {
+    expect(body).not.toHaveProperty(field);
+  }
+}
+
 describe("sounds", () => {
   const BASE = "https://acct.r2.cloudflarestorage.com/media";
   const lib = (name: string) => ({
     id: name,
+    sound_id: `id-${name}`,
     display_name: name,
     audio_url: `${BASE}/hypersounds/${name}.mp3`,
     thumb_url: null,
@@ -521,13 +527,16 @@ describe("sounds", () => {
   });
 
   it("sells only library sounds, never the creator's own board audio, and sends no message with one", async () => {
-    answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("airhorn")] });
+    answers.hypersounds = () => fail(503, "Service unavailable"); // not needed: the board says what is sold
     answers.soundboard = () =>
       ok({
         sounds: [
-          { ...lib("airhorn"), display_name: "Horn!" },
+          { ...lib("airhorn"), display_name: "Horn!", buyable: true },
+          { ...lib("gone"), buyable: false },
           {
             id: "own",
+            sound_id: "id-own",
+            buyable: false,
             display_name: "My laugh",
             audio_url: `${BASE}/soundboards/tsukii/own.mp3`,
             thumb_url: null,
@@ -538,7 +547,7 @@ describe("sounds", () => {
     fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
     expect(await screen.findByRole("radio", { name: "Horn!" })).toBeTruthy();
     expect(screen.queryByText("My laugh")).toBeNull();
-    expect(screen.queryByText("boom")).toBeNull(); // not on this creator's board
+    expect(screen.queryByText("gone")).toBeNull();
     expect(screen.queryByLabelText("Message (optional)")).toBeNull();
     expect(screen.getByText(/Minimum ₹75/)).toBeTruthy();
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
@@ -547,11 +556,12 @@ describe("sounds", () => {
     send();
     await vi.waitFor(() => expect(names()).toContain("checkout"));
     expect(body()).toMatchObject({
-      hypersound_url: `${BASE}/hypersounds/airhorn.mp3`,
+      sound_id: "id-airhorn",
       message: null,
       ai_kind: null,
       ai_prompt: null,
     });
+    expectNoAddress(body());
   });
 
   it("shows the board's error instead of guessing the list when the board is on but cannot be read", async () => {
@@ -656,8 +666,8 @@ describe("sounds", () => {
     it("of two quick clicks, only the later sound plays, whatever order the answers come in", async () => {
       const first = deferred();
       answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("horn")] });
-      answers.preview = (_slug, url) =>
-        (String(url).includes("boom")
+      answers.preview = (_slug, id) =>
+        (id === "id-boom"
           ? first.promise
           : ok({ url: "https://signed.example/horn", expires_in: 60 })) as unknown as Result;
       await open();
@@ -673,6 +683,34 @@ describe("sounds", () => {
     });
   });
 
+  it("marks only the chosen row and only the playing one when two rows are the same sound", async () => {
+    const twice = { ...lib("boom"), id: "boom-2", display_name: "boom again", buyable: true };
+    answers.soundboard = () => ok({ sounds: [{ ...lib("boom"), buyable: true }, twice] });
+    answers.preview = () => new Promise(() => {}) as unknown as Result; // still being asked for
+    await open({ ...soundCreator, soundboard_enabled: true } as Creator);
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    const row = (name: string) => screen.getByRole("radio", { name }) as HTMLInputElement;
+    await screen.findByRole("radio", { name: "boom" });
+    for (const [chosen, other] of [
+      ["boom again", "boom"],
+      ["boom", "boom again"],
+    ] as const) {
+      fireEvent.click(row(chosen));
+      expect([row(chosen).checked, row(other).checked]).toEqual([true, false]);
+      fireEvent.click(screen.getByRole("button", { name: `Play ${chosen}` }));
+      expect(screen.getByRole("button", { name: `Stop ${chosen}` })).toBeTruthy();
+      expect(screen.getByRole("button", { name: `Play ${other}` })).toBeTruthy();
+    }
+    // Back from another kind the list is new: the choice still shows, on one row.
+    fireEvent.click(screen.getByRole("radio", { name: "Message" }));
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    await screen.findByRole("radio", { name: "boom" });
+    expect([row("boom"), row("boom again")].filter((r) => r.checked)).toHaveLength(1);
+    send();
+    await vi.waitFor(() => expect(names()).toContain("checkout"));
+    expect(body()).toMatchObject({ sound_id: "id-boom" });
+  });
+
   it("asks for a sound before any checkout", async () => {
     answers.hypersounds = () => ok({ sounds: [lib("boom")] });
     await open();
@@ -681,6 +719,24 @@ describe("sounds", () => {
     send();
     expect(await screen.findByText("Choose a sound.")).toBeTruthy();
     expect(names()).not.toContain("checkout");
+  });
+
+  it("drops a sound the API no longer sells, reads the list again and never picks another", async () => {
+    answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("horn")] });
+    answers.checkout = () => fail(400, "Invalid HyperSound");
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "boom" }));
+    answers.hypersounds = () => ok({ sounds: [lib("horn")] });
+    send();
+    expect(await screen.findByText(/no longer available\. Please choose a sound again/)).toBeTruthy();
+    const horn = (await screen.findByRole("radio", { name: "horn" })) as HTMLInputElement;
+    expect(horn.checked).toBe(false);
+    expect(screen.queryByRole("radio", { name: "boom" })).toBeNull();
+    expect(calls.filter((c) => c.name === "hypersounds").map((c) => c.args)).toEqual([[false], [true]]);
+    send();
+    expect(await screen.findByText("Choose a sound.")).toBeTruthy();
+    expect(names().filter((n) => n === "checkout")).toHaveLength(1);
   });
 
   it("plays a preview from the URL the API signs, asked only on click", async () => {
@@ -706,7 +762,7 @@ describe("sounds", () => {
     await act(async () => {
       fireEvent.click(play);
     });
-    expect(calls.find((c) => c.name === "preview")!.args).toEqual(["tsukii", `${BASE}/hypersounds/boom.mp3`]);
+    expect(calls.find((c) => c.name === "preview")!.args).toEqual(["tsukii", "id-boom"]);
     expect(played).toEqual(["https://signed.example/boom?sig=1"]);
     expect(screen.getByRole("button", { name: "Stop boom" })).toBeTruthy();
   });
@@ -724,8 +780,9 @@ describe("sounds", () => {
       ai_kind: "sfx",
       ai_prompt: "thunder over a stadium",
       message: null,
-      hypersound_url: null,
     });
+    expectNoAddress(body());
+    expect(body()).not.toHaveProperty("sound_id"); // an older API refuses a field it does not know, even null
   });
 });
 
@@ -790,8 +847,8 @@ describe("uploads", () => {
   const png = (bytes = 10) => new File([new Uint8Array(bytes)], "a.png", { type: "image/png" });
   const body = () => calls.find((c) => c.name === "checkout")!.args[1] as Record<string, unknown>;
 
-  it("uploads the picture with a fresh grant, then sends its URL and no message", async () => {
-    answers.upload = () => ok({ media_url: MEDIA_URL, media_type: "image" }, 201);
+  it("uploads the picture with a fresh grant, then sends its identifier and no message", async () => {
+    answers.upload = () => ok({ upload_id: "up-media", media_url: MEDIA_URL, media_type: "image" }, 201);
     await open();
     fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
     expect(screen.getByText(/up to 1 MB/)).toBeTruthy();
@@ -811,7 +868,9 @@ describe("uploads", () => {
       file,
       "image/png",
     ]);
-    expect(body()).toMatchObject({ media_url: MEDIA_URL, voice_message_url: null, message: null });
+    expect(body()).toMatchObject({ media_upload_id: "up-media", message: null });
+    expect(body()).not.toHaveProperty("voice_upload_id");
+    expectNoAddress(body());
   });
 
   it("refuses a picture of the wrong type or over the creator's limit before any upload", async () => {
@@ -840,7 +899,7 @@ describe("uploads", () => {
 
   it("does not upload the same picture again when a refused checkout is sent again", async () => {
     let n = 0;
-    answers.upload = () => ok({ media_url: MEDIA_URL, media_type: "image" }, 201);
+    answers.upload = () => ok({ upload_id: "up-media", media_url: MEDIA_URL, media_type: "image" }, 201);
     answers.checkout = () => (++n === 1 ? fail(400, "Media requires minimum INR 100") : ok(rzpOrder, 201));
     answers.status = () => status("pending");
     await open();
@@ -854,8 +913,61 @@ describe("uploads", () => {
     expect(names().filter((x) => x === "uploadGrant")).toHaveLength(1);
   });
 
+  // Every refusal of the file itself: a voice message gets the last two in the same words (backend/app/payments).
+  const REFUSED = ["This upload has expired. Please upload the file again.", "Attachment not found"];
+
+  it.each(["Invalid media", ...REFUSED])("uploads the same picture again after %s", async (refusal) => {
+    let n = 0;
+    answers.upload = () => ok({ upload_id: `up-${++n}`, media_type: "image" }, 201);
+    answers.checkout = () => (n === 1 ? fail(400, refusal) : ok(rzpOrder, 201));
+    answers.status = () => status("pending");
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.change(fileInput(), { target: { files: [png()] } });
+    send();
+    expect(await screen.findByText(new RegExp(refusal))).toBeTruthy();
+    send(); // the very same file: the browser reports no change when it is picked again
+    await vi.waitFor(() => expect(names().filter((x) => x === "checkout")).toHaveLength(2));
+    const sent = calls.filter((c) => c.name === "checkout").map((c) => c.args[1]);
+    expect(sent).toMatchObject([{ media_upload_id: "up-1" }, { media_upload_id: "up-2" }]);
+  });
+
+  it.each(["Invalid voice message", ...REFUSED])(
+    "uploads the same recording again after %s",
+    async (refusal) => {
+      let n = 0;
+      answers.upload = () => ok({ upload_id: `up-${++n}` }, 201);
+      answers.checkout = () => (n === 1 ? fail(400, refusal) : ok(rzpOrder, 201));
+      answers.status = () => status("pending");
+      await open();
+      fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+      });
+      send();
+      expect(await screen.findByText(new RegExp(refusal))).toBeTruthy();
+      send();
+      await vi.waitFor(() => expect(names().filter((x) => x === "checkout")).toHaveLength(2));
+      const sent = calls.filter((c) => c.name === "checkout").map((c) => c.args[1]);
+      expect(sent).toMatchObject([{ voice_upload_id: "up-1" }, { voice_upload_id: "up-2" }]);
+    },
+  );
+
+  it("starts no payment when the upload's answer has no identifier, whatever address it has", async () => {
+    answers.upload = () => ok({ media_url: MEDIA_URL, media_type: "image" }, 201);
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.change(fileInput(), { target: { files: [png()] } });
+    send();
+    expect(await screen.findByText("The upload could not be completed. Please try again.")).toBeTruthy();
+    expect(names()).not.toContain("checkout");
+  });
+
   it("records WebM/Opus within the amount's limit, plays it back, then uploads it as audio/webm", async () => {
-    answers.upload = () => ok({ voice_message_url: VOICE_URL }, 201);
+    answers.upload = () => ok({ upload_id: "up-voice", voice_message_url: VOICE_URL }, 201);
     await open();
     fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
     expect(screen.getByText("Up to 30 seconds for this amount.")).toBeTruthy();
@@ -875,7 +987,9 @@ describe("uploads", () => {
     const [, kind, grant, blob, type] = calls.find((c) => c.name === "upload")!.args;
     expect([kind, grant, type]).toEqual(["voice", "grant-voice", "audio/webm;codecs=opus"]);
     expect((blob as Blob).type).toBe("audio/webm");
-    expect(body()).toMatchObject({ voice_message_url: VOICE_URL, media_url: null, message: null });
+    expect(body()).toMatchObject({ voice_upload_id: "up-voice", message: null });
+    expect(body()).not.toHaveProperty("media_upload_id");
+    expectNoAddress(body());
   });
 
   it("stops the recording by itself at the amount's limit", async () => {
@@ -1016,5 +1130,159 @@ describe("uploads", () => {
     await open();
     fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
     expect(screen.getByText(/cannot record voice messages/)).toBeTruthy();
+  });
+});
+
+describe("Viewer Interaction Terms (L-C)", () => {
+  const HASH = "c0d0299f".padEnd(64, "e");
+  const terms = (required: boolean, version = "2026-10-24", sha256 = HASH, path = "/viewer-terms") =>
+    ok({
+      required,
+      viewer_terms: { version, sha256, public_path: path, effective_at: "2026-11-06T18:30:00Z" },
+      privacy_policy: { version: "2026-10-24", public_path: "/privacy-policy" },
+    });
+  const refused = (code: string): Result => ({
+    ok: false,
+    error: { kind: "http", status: 409, error: "refused", code },
+  });
+  const box = () =>
+    screen.queryByRole("checkbox", { name: /Viewer Interaction Terms/ }) as HTMLInputElement | null;
+  const checkouts = () => calls.filter((c) => c.name === "checkout");
+  const termsReads = () => calls.filter((c) => c.name === "viewerTerms").map((c) => c.args[0] ?? false);
+
+  it("shows no box and sends no field while the API does not require the terms", async () => {
+    answers.viewerTerms = () => terms(false);
+    answers.checkout = () => ok(rzpOrder, 201);
+    await fill();
+    expect(box()).toBeNull();
+    send();
+    await vi.waitFor(() => expect(checkouts()).toHaveLength(1));
+    expect(checkouts()[0]!.args[1]).not.toHaveProperty("viewer_terms");
+  });
+
+  it("shows no box and still sends when the terms cannot be read (an API without L-C)", async () => {
+    answers.viewerTerms = () => fail(404, "Not Found");
+    answers.checkout = () => ok(rzpOrder, 201);
+    await fill();
+    expect(box()).toBeNull();
+    send();
+    await vi.waitFor(() => expect(checkouts()).toHaveLength(1));
+  });
+
+  it("when required: an unticked box of its own, the terms' page in a new tab, and no checkout until it is ticked", async () => {
+    answers.viewerTerms = () => terms(true);
+    answers.checkout = () => ok(rzpOrder, 201);
+    await fill();
+    await vi.waitFor(() => expect(box()).not.toBeNull());
+    expect(box()!.checked).toBe(false);
+    expect(box()!.required).toBe(true);
+    const label = box()!.closest("div")!;
+    expect(label.textContent).toBe("I agree to the Viewer Interaction Terms (version 2026-10-24).");
+    expect(label.textContent).not.toMatch(/Privacy/); // the Privacy Policy is a notice, never part of this
+    const link = within(label).getByRole("link", { name: "Viewer Interaction Terms" });
+    expect([link.getAttribute("href"), link.getAttribute("target")]).toEqual(["/viewer-terms", "_blank"]);
+    const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+    expect(violations).toEqual([]);
+
+    send();
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Please confirm the Viewer Interaction Terms.",
+    );
+    expect(checkouts()).toHaveLength(0);
+
+    fireEvent.click(box()!);
+    send();
+    await vi.waitFor(() => expect(checkouts()).toHaveLength(1));
+    expect(checkouts()[0]!.args[1]).toMatchObject({ viewer_terms: { version: "2026-10-24", sha256: HASH } });
+  });
+
+  it.each(["viewer_terms_version_mismatch", "viewer_terms_required"])(
+    "after a 409 %s: reads the terms again past the cache, unticked, and sends nothing by itself",
+    async (code) => {
+      // mismatch: the box was shown and ticked, then a new version took effect; required: the switch went on.
+      let current = terms(code === "viewer_terms_version_mismatch");
+      answers.viewerTerms = () => current;
+      answers.checkout = () => refused(code);
+      await fill();
+      if (code === "viewer_terms_version_mismatch") {
+        await vi.waitFor(() => expect(box()).not.toBeNull());
+        fireEvent.click(box()!);
+      } else expect(box()).toBeNull();
+      current = terms(true, "2026-12-01", "d".repeat(64));
+      send();
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        "The Viewer Interaction Terms have been updated. Please read them and confirm again.",
+      );
+      expect(termsReads()).toEqual([false, true]); // the second read skips every cache
+      expect(box()!.checked).toBe(false);
+      expect(box()!.closest("div")!.textContent).toMatch(/version 2026-12-01/);
+      expect(checkouts()).toHaveLength(1);
+
+      answers.checkout = () => ok(rzpOrder, 201);
+      fireEvent.click(box()!);
+      send();
+      await vi.waitFor(() => expect(checkouts()).toHaveLength(2));
+      expect(checkouts()[1]!.args[1]).toMatchObject({
+        viewer_terms: { version: "2026-12-01", sha256: "d".repeat(64) },
+      });
+    },
+  );
+
+  it("links the registered page whatever its depth, and the known page for a path 0091 would refuse", async () => {
+    for (const [path, href] of [
+      ["/legal/viewer-terms", "/legal/viewer-terms"],
+      ["/Viewer-Terms", "/viewer-terms"],
+      ["/a/../b", "/viewer-terms"],
+      ["//evil.invalid", "/viewer-terms"],
+    ] as const) {
+      answers.viewerTerms = () => terms(true, "2026-10-24", HASH, path);
+      await fill();
+      await vi.waitFor(() => expect(box()).not.toBeNull());
+      const link = within(box()!.closest("div")!).getByRole("link", { name: "Viewer Interaction Terms" });
+      expect(link.getAttribute("href")).toBe(href);
+      cleanup();
+    }
+  });
+
+  it("does not say the terms were updated when they were never read, after a failed first read", async () => {
+    let current: Result = fail(503, "unavailable");
+    answers.viewerTerms = () => current;
+    answers.checkout = () => refused("viewer_terms_required");
+    await fill();
+    expect(box()).toBeNull();
+    current = terms(true);
+    send();
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Please read the Viewer Interaction Terms and confirm them before you send.",
+    );
+    expect(box()!.checked).toBe(false);
+  });
+
+  it("asks for a new tick after a 409 even when the read gives the same version back", async () => {
+    answers.viewerTerms = () => terms(true);
+    answers.checkout = () => refused("viewer_terms_version_mismatch");
+    await fill();
+    await vi.waitFor(() => expect(box()).not.toBeNull());
+    fireEvent.click(box()!);
+    send();
+    await screen.findByRole("alert");
+    expect(termsReads()).toEqual([false, true]);
+    expect(box()!.checked).toBe(false);
+  });
+
+  it("says to try later, without looping, when the read after a 409 has nothing to confirm", async () => {
+    answers.viewerTerms = () => terms(true);
+    answers.checkout = () => refused("viewer_terms_version_mismatch");
+    await fill();
+    await vi.waitFor(() => expect(box()).not.toBeNull());
+    fireEvent.click(box()!);
+    answers.viewerTerms = () => fail(503, "unavailable");
+    send();
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Your message could not be sent right now. Please try again in a moment.",
+    );
+    expect(box()).toBeNull();
+    expect(checkouts()).toHaveLength(1);
+    expect(termsReads()).toEqual([false, true]);
   });
 });

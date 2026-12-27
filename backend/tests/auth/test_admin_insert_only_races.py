@@ -9,7 +9,7 @@ import pytest
 
 from app.auth.tokens import new_hex_token, sha256_hex
 from tests.auth.test_invite_races import IP, auth, consumed, finish, held, user_state, waiting_on_lock  # noqa: F401
-from tests.integration import DOMAIN, db, requires_db
+from tests.integration import DOMAIN, fixture_db, requires_db
 
 pytestmark = requires_db
 PREPARED = "INSERT INTO public.users (email, role) VALUES (%s, 'user')"  # password-less, as hyperchat_app may
@@ -22,7 +22,7 @@ async def admin_invite(auth, email: str) -> str:
 
 
 def account(email: str) -> tuple | None:
-    with db() as conn:
+    with fixture_db() as conn:
         return conn.execute("SELECT role, password_hash FROM public.users WHERE email = %s", (email,)).fetchone()
 
 

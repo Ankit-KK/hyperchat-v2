@@ -50,6 +50,9 @@ def canonical(fields: dict) -> dict:
     }
     if fields.get("column_acl"):  # N12 (0054 on): absent while a head has none, so no earlier snapshot's bytes move
         out["column_acl"] = sorted(map(list, fields["column_acl"]))
+    if fields.get("memberships"):  # Q-87 (0114 on), absent before for the same reason
+        out |= {"memberships": sorted(map(list, fields["memberships"])), "owners": dict(sorted(fields["owners"].items())),
+                "holdings": {r: sorted(map(list, h)) for r, h in sorted(fields["holdings"].items())}}
     return out
 
 
@@ -68,7 +71,8 @@ def before_fields(mod, head: str) -> dict:
                 "rights_relations": x.rights_relations, "trigger_relations": x.trigger_relations,
                 "no_data_relations": x.no_data, "runtime_rights": x.runtime_rights, "roles": x.roles,
                 **({"schema_usage": x.schema_usage} if hasattr(x, "schema_usage") else {}),
-                "column_acl": getattr(x, "column_acl", frozenset())}
+                "column_acl": getattr(x, "column_acl", frozenset()),
+                **{k: getattr(x, k, None) for k in ("memberships", "holdings", "owners")}}
     fns, pins, triggers = x
     roles = {n: {"login": n != mod.OWNER, "inherit": False if n == mod.MIGRATOR else None} for n in mod.APP_ROLES}
     return {
@@ -110,6 +114,9 @@ def pristine(snap: dict, version: int) -> dict:
     members = [{"member": oids[MIGRATOR], "role": oids[OWNER], "admin_option": False, **opt(False)},
                {"member": PREDEFINED["pg_monitor"], "role": PREDEFINED["pg_read_all_settings"], "admin_option": False,
                 **opt(True)}]
+    members += [{"member": oids[m], "role": oids[r], "admin_option": False, **opt(False)}
+                for m, r in snap.get("memberships", [])]  # Q-87
+    owners = snap.get("owners", {})
     # the writers' donations rights are their ACL entries (0007: INSERT / UPDATE / DELETE; 0059 drops DELETE)
     granted = {(g, p) for t, g, p in snap["table_acl"][str(version // 10000)] if t == "donations"}
     rights = [{"role": w, "rel": "donations", "priv": p} for w in ("hyperchat_app", "hyperchat_worker")
@@ -120,9 +127,10 @@ def pristine(snap: dict, version: int) -> dict:
     everyone = ["public", "postgres", *snap["roles"], *PREDEFINED]
     fn_rights = [{"role": g, "name": n, "args": fns[n]["args"]} for n, gs in snap["fn_acls"].items() for g in
                  (everyone if "PUBLIC" in gs else gs)]
-    fn_rights += [{"role": OWNER, "name": n, "args": e["args"]} for n, e in fns.items()]
+    mine = {n: e for n, e in fns.items() if n not in owners}  # 0114 takes the other owner's own EXECUTE away
+    fn_rights += [{"role": OWNER, "name": n, "args": e["args"]} for n, e in mine.items()]
     acl = [{"name": n, "args": e["args"], "grantee": OWNER, "privilege": "EXECUTE", "grantable": False}
-           for n, e in fns.items()]
+           for n, e in mine.items()]
     acl += [{"name": n, "args": fns[n]["args"], "grantee": g, "privilege": "EXECUTE", "grantable": False}
             for n, gs in snap["fn_acls"].items() for g in gs]
     runtime = snap.get("schema_usage", RUNTIME_ROLES)  # schema USAGE: 0007 RUNTIME and later runtime roles; 0053 adds
@@ -154,8 +162,10 @@ def pristine(snap: dict, version: int) -> dict:
         "functions": [{"schema": "public", "name": n, "args": e["args"], "returns": e["returns"],
                        "lanname": e["lanname"], "prokind": "f", "provolatile": e["provolatile"], "proparallel": "u",
                        "proisstrict": e["strict"], "proleakproof": False, "prosecdef": n in snap["definers"],
-                       "proconfig": e["proconfig"], "owner": OWNER, "src": snap["pins"].get(n, "unpinned"),
+                       "proconfig": e["proconfig"], "owner": owners.get(n, OWNER), "src": snap["pins"].get(n, "unpinned"),
                        "no_bin": True} for n, e in fns.items()],
+        "holdings": [{"role": r, "kind": k, "object": o, "col": c, "privilege": p, "grantable": False}
+                     for r, rows in snap.get("holdings", {}).items() for k, o, c, p in rows],
     }
 
 

@@ -6,7 +6,7 @@ import json
 from app.cli import connection_factory, main
 from app.core.config import Settings
 from app.maintenance import cleanup
-from tests.integration import DOMAIN, db, fixture_db, make_streamer, make_user, requires_db
+from tests.integration import DOMAIN, fixture_db, make_streamer, make_user, requires_db
 
 pytestmark = requires_db
 
@@ -125,7 +125,7 @@ def _seed() -> dict[str, list[str]]:
 
 
 def _left() -> dict[str, set[str]]:
-    with db() as conn:
+    with fixture_db() as conn:
         q = lambda sql: {r[0] for r in conn.execute(sql)}  # noqa: E731
         return {
             "sessions": q("SELECT token_hash FROM public.sessions WHERE token_hash LIKE 'authtest-%'"),

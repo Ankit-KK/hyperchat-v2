@@ -94,7 +94,7 @@ Platform hypersounds, donor uploads and legacy objects are never deleted; the st
 
 ## Hypersound library
 `GET /api/v1/public/hypersounds` (public, `Cache-Control: public, max-age=60`).
-- **Response:** `{sounds: [{id, display_name, audio_url, thumb_url}]}`.
+- **Response:** `{sounds: [{id, sound_id, display_name, audio_url, thumb_url}]}`; `sound_id`: `media-access.md`.
 - **Sounds:** listed from this environment's bucket, `hypersounds/*.mp3`.
 - **Thumbnails:** paired from `hypersound-thumbs/<same stem>`, preferring gif > jpg > jpeg > png, case-insensitive.
 - **URLs:** built from `HYPERCHAT_R2_PUBLIC_BASE_URL`.
@@ -104,7 +104,9 @@ Platform hypersounds, donor uploads and legacy objects are never deleted; the st
 
 Audio URLs in these responses are identifiers, not playable links (docs/media-access.md). Ask for one sound at a time:
 anonymous `POST /api/v1/public/streamers/{slug}/sounds/play` (only what checkout would sell), signed-in
-`POST /api/v1/dashboard/streamers/{streamer}/soundboard/play`; body `{"sound_url": "<identifier>"}`, answer
+`POST /api/v1/dashboard/streamers/{streamer}/soundboard/play`; body `{"sound_id": "…"}` (public) or
+`{"slot_id": "…"}` (dashboard, the board's `id`); until every page sends those, `{"sound_url": "<listed URL>"}` works
+too. Exactly one of them. Answer
 `{"url": "<signed, 120 s>", "expires_in": 120}`.
 
 ## Unreferenced soundboard objects (owner 2026-12-05)

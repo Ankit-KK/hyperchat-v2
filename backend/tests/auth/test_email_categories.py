@@ -208,12 +208,35 @@ async def test_provider_errors_are_classified(status, reason):
     assert exc.value.reason == reason
 
 
+@pytest.mark.parametrize(("status", "body", "outcome"), [
+    (401, {"name": "restricted_api_key"}, "channel"), (403, {"name": "validation_error"}, "channel"),
+    (429, {"name": "daily_quota_exceeded"}, "channel"), (404, None, "channel"),
+    (422, {"name": "invalid_from_address"}, "channel"),
+    (422, {"name": "validation_error"}, "refused"), (400, None, "refused"), (413, None, "refused"),
+    (409, {"name": "concurrent_idempotent_requests"}, "unclear"),
+    (409, {"name": "invalid_idempotent_request"}, "conflict"), (409, ["odd"], "conflict"),
+    (408, None, "unclear"), (500, None, "unclear"), (503, None, "unclear"), (302, None, "unclear"),
+])
+async def test_a_stored_delivery_learns_what_the_answer_says_about_its_message(status, body, outcome):
+    sender = sender_from_settings(settings("onboarding", **ONBOARDING), Resend(status, body).client())
+    with pytest.raises(EmailDeliveryError) as exc:
+        await sender.send(render("invite", TO, LINK))
+    assert (exc.value.outcome, exc.value.code) == (outcome, f"http_{status}")
+
+
+async def test_a_stored_delivery_uses_its_own_key_and_gets_the_message_id():
+    resend = Resend()
+    sender = sender_from_settings(settings("onboarding", **ONBOARDING), resend.client())
+    assert await sender.send(render("invite", TO, LINK, idempotency_key="email-delivery-1")) == "msg_test_1"
+    assert [r.headers["idempotency-key"] for r in resend.seen] == ["email-delivery-1"]
+
+
 async def test_network_errors_are_transient():
     resend = Resend(error=httpx.ConnectTimeout("timed out"))
     sender = sender_from_settings(settings("onboarding", **ONBOARDING), resend.client())
     with pytest.raises(EmailDeliveryError) as exc:
         await sender.send(render("invite", TO, LINK))
-    assert exc.value.reason == "transient"
+    assert exc.value.reason == "transient" and exc.value.outcome == "unclear"
 
 
 async def test_the_same_message_keeps_its_idempotency_key_and_another_link_gets_a_new_one():

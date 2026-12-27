@@ -25,7 +25,7 @@ from typing import Protocol
 
 import psycopg
 
-from app.jobs.queue import Job, JobQueue
+from app.jobs.queue import Job, JobQueue, LeaseLost
 from app.jobs.retry import Backoff, Done, Effects, Permanent, Retryable, Waiting, reason_code
 
 log = logging.getLogger("hyperchat.worker")
@@ -49,7 +49,8 @@ class Worker:
                  poll_seconds: float = 1.0, shutdown_grace: float = 50.0, ident: str | None = None,
                  rng: random.Random | None = None, on_failure=None) -> None:
         # on_failure(job, reason): called after a job's 'failed' write committed (app.alerts); its own errors are logged
-        self.queue, self.handlers, self.on_failure = queue, handlers, on_failure
+        self.queue, self.on_failure = queue, on_failure
+        self.handlers = {h.kind: h for h in handlers.values()}  # the handler names its kind; the caller's key is only a label
         self.concurrency, self.poll_seconds, self.shutdown_grace = concurrency, poll_seconds, shutdown_grace
         self.ident = ident or worker_id()
         self.rng = rng or random.Random()
@@ -88,6 +89,9 @@ class Worker:
             return
         except Permanent as exc:
             await self._fail(job, handler, exc.reason, started)
+            return
+        except LeaseLost:  # the handler found out: another claim owns the job now, so nothing is written
+            self._log("job lease lost", job, started, level=logging.WARNING)
             return
         except psycopg.Error as exc:  # the lease expires and another claim retries the job
             self._log("job interrupted", job, started, reason="database_unavailable", error=type(exc).__name__,

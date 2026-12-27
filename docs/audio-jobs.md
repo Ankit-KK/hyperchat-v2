@@ -29,7 +29,7 @@ worker (python -m app.worker, hyperchat-worker.service, N slots)
 | kind | max attempts | backoff |
 |---|---|---|
 | `donation_audio` | 4 | 5 s × 2ⁿ⁻¹, ±20 % jitter, ≤ 60 s; `Retry-After` honoured (≤ 60 s) |
-| `voice_transcription` | 3 | 30 s × 2ⁿ⁻¹, ±20 % jitter, ≤ 300 s |
+| `transcription` | 3 | 30 s × 2ⁿ⁻¹, ±20 % jitter, ≤ 300 s (after the paid call only a 429 is retried, see below) |
 
 **Retryable:** timeout, network, HTTP 429, 5xx, malformed provider response (incl. non-MP3 audio), R2 failure, database failure (the lease expires and the job is claimed again), unexpected errors.
 **Permanent:** HTTP 401/403 (credentials), 402 (quota), other 4xx (rejected, `bad_prompt`), a moderation block, invalid voice id, audio over 5 MB or 60 s, an invalid or missing voice object.
@@ -89,19 +89,57 @@ The donation is re-read when the job runs. If it is gone, unpaid, no longer appr
 - **Audit:** a block writes a `tts_moderation_audit` row with HMAC-SHA256 of `<creator id>:<normalised donor name>`, never the name or the text.
 - **Probe limit:** 3 blocks for a supporter within an hour block everything they send until the hour has passed.
 
-## Voice transcription (`voice_transcription`, D1)
+## Voice transcription (`transcription`, D1, migration 0116)
 `GET|POST /api/v1/dashboard/streamers/{streamer}/donations/{donation_id}/transcription`
 - **Access:** owner, linked account or admin. POST passes the Origin + CSRF check. Responses are `no-store`.
 - **POST:**
   - **200** `{"status": "completed", "transcript": …}` when it exists.
   - **202** `{"status": "queued"|"running"}` after enqueueing (deduplicated).
   - **404** for an unknown donation or another creator's donation; **409** when there is no voice message.
-  - **429** after 30 requests per creator per hour; **503** when transcription is unavailable.
+  - **409** for a donation that was fully refunded or reversed (Q-69). One reversed after the request is skipped by the job. No provider is called in either case. A transcript made earlier stays readable, and a partly refunded donation can still be transcribed.
+    - The job reads the donation again after fetching the voice file, directly before the paid call. A reversal applied by then means no call.
+    - A reversal that arrives **during** the provider call cannot undo the call, so that one call is paid. Its transcript is not stored: storing locks the donation row and checks again, and it waits for a reversal that is being applied at that moment. The job then ends as `succeeded` with the outcome `not_stored`. The owner accepts that such a call can cost money.
+    - A reversal applied after the transcript was stored leaves it readable.
+    - "Fully reversed" means the same as for playback (REQ-P1): accounting has **applied** refunds or lost disputes for the whole captured amount. A refund that accounting has not applied (accounting off or frozen, a hold, an open dispute, an imported donation) does not count.
+  - While a job is queued or running, a further request only returns its status, also when many arrive at once.
+  - **409** when the voice message is **too old**: it arrived before the last restart of transcription (below). It can still be played, and an existing transcript stays readable.
+  - **409** when the donation's 3 requests or 3 provider calls are **used up**.
+  - **429** after 30 requests per creator per hour; **503** when transcription is unavailable or stopped.
 - **GET:** `{"status": "none"|"queued"|"running"|"completed"|"failed", "transcript": …|null}`.
 - **The job:**
   - Reads only that donation's own Phase 6 voice object: validated key, size-capped read (5 MB) from this environment's bucket. Never a URL from the request.
   - Sends it to Sarvam `speech-to-text-translate` (`saaras:v3`, mode `transcribe`).
   - Stores the transcript once in `donation_transcripts`. It is never re-run per dashboard view.
+- **Why a reversal and the write cannot miss each other:** every function that applies or undoes a reversal locks the donation row (`FOR UPDATE`). Storing first takes `FOR SHARE` on the same row, then inserts in a new statement that checks the reversal, in one `READ COMMITTED` transaction. So the reversal is either committed and seen, or it waits until the transcript is stored.
+- **At most 3 requests and 3 provider calls per donation, for good** (owner decision 2026-12-15). The calls count over all requests and all automatic retries, so a 429 uses one of them.
+  - The database counts them in `transcription_requests` and `transcription_calls` (ids, numbers, times and codes only). They are separate from the jobs, so no clean-up gives anything back.
+  - The worker reserves a call and commits it **before** it contacts the provider. A crash, a timeout or an unclear answer never gives it back. No database connection is held during the call.
+  - A refused or repeated request uses nothing.
+- **Who may call and save:** only the claim that still owns the job: `running`, its `claim_no`, lease not over. The database adds 1 to `claim_no` on every claim. Finishing, retrying, deferring and releasing a job check `claim_no` too, for every job kind.
+  - Reserving the call checks the ownership, the donation, the reversal and what is left, in one transaction. Then the remaining time is checked.
+  - Saving locks the job row, checks the ownership again, locks the donation row, checks the reversal and inserts, in one transaction. Nobody can take the job over meanwhile. No other way to write a transcript exists for the runtime roles.
+  - A worker that lost its job makes no call, saves nothing and does not touch the job. An answer it already had is lost.
+- **Stopped and too old:** transcription works only after `transcription_restart()` (owner role) was run in this very database. Every donation that exists at that moment is too old for good (Q-88). A new installation and a restored database start stopped. Procedure: docs/backup-recovery.md, "Transcription after a restore".
+- **Older releases:** their worker only knows the job kind `voice_transcription`, which nothing creates any more.
+- **No automatic repeat of an unclear call:**
+
+  | What happens | Result |
+  |---|---|
+  | Timeout, lost connection, 5xx, unreadable answer or an unexpected error | The job fails without a retry, because the provider may have charged |
+  | 429 (rate limited) | Tried again after the backoff or the provider's `Retry-After`, while one of the donation's 3 calls is left. If `Retry-After` is longer than 300 seconds or not a number of seconds, the job fails. Sarvam does not document whether it charges for a 429 |
+  | The answer arrived and saving fails | The save is tried 5 times in about 15 seconds. If the database stays away or the time is up, the answer is lost and the job fails without a new call |
+  | The worker stops during the call or before the save (shutdown) | The job fails as `interrupted`. It is not put back in the queue |
+  | The worker is killed, or its lease runs out | Before a call was reserved: the next worker runs the job again. After it: the next worker makes no call, and the job fails as `earlier_attempt_interrupted`, or is skipped when a transcript exists |
+  | The connection is lost while a call is being reserved | No call. If the reservation was committed, it stays used |
+
+- **Time limit:** download, call and all tries to save end before the job's lease (180 s) does, counted from the claim.
+  - The call gets at most 60 seconds in all and starts at most 75 seconds after the claim. A worker that was frozen past that starts no call (`too_late_for_call`). The job is tried again, unless the call was already reserved: then it is used up and the job fails.
+  - A machine that is suspended as a whole during the call is an exception, because its clock may stand still too. It still cannot save after losing the job.
+- **What this does not promise:** billing exactly once is not possible here.
+  - Our time limit ends our waiting. It does not prove that the provider stopped working or charging.
+  - A refund during a started call can still cost money, and so can a call that gave no answer.
+  - A second deliberate request can pay again. Sarvam documents no idempotency key and does not say which failed calls it charges.
+  - **Most provider calls this release starts per donation: 3 in total.** The database limits the work it hands out. It cannot stop another program that holds the provider key.
 
 ## Configuration (`/etc/hyperchat/api.env`, names only)
 `HYPERCHAT_AUDIO_PROVIDERS_ENABLED` (default `false`), `HYPERCHAT_MINIMAX_API_KEY`, `HYPERCHAT_ELEVENLABS_API_KEY`,

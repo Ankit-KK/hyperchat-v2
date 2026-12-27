@@ -7,9 +7,11 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from botocore.stub import Stubber
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from app.core.config import Settings
 from app.core.errors import ApiError
+from app.security.media_ids import MediaIds
 from app.soundboard import library, rules
 from app.soundboard.audio import Mp3Error, parse_mp3
 from app.soundboard.library import HypersoundLibrary
@@ -188,6 +190,7 @@ def test_library_pairs_sounds_with_preferred_thumbnails():
                 "hypersounds/sp ace.mp3"):
         store.seed_library(key)
     sounds = asyncio.run(HypersoundLibrary(store).sounds()).model_dump()["sounds"]
+    assert [s.pop("sound_id") for s in sounds] == [None] * 4  # no secret: no identifier
     base = "https://media.example.test/"
     assert sounds == [
         {"id": "Boom_Boom", "display_name": "Boom Boom", "audio_url": base + "hypersounds/Boom_Boom.MP3",
@@ -232,15 +235,74 @@ def client(monkeypatch):
     get_settings.cache_clear()
 
 
+def test_board_readers_share_one_listing_and_none_waits_long(monkeypatch):
+    monkeypatch.setattr(library, "BOARD_WAIT", 0.05)
+    store, clock, calls = InMemoryObjectStore(), [0.0], []
+    store.seed_library("hypersounds/drum.mp3")
+    good = store.list_keys
+
+    async def run():
+        release = asyncio.Event()
+
+        async def slow(prefix):
+            calls.append(prefix)
+            await release.wait()
+            return await good(prefix)
+
+        store.list_keys = slow
+        lib = HypersoundLibrary(store, clock=lambda: clock[0])
+        async with asyncio.timeout(2):
+            assert await asyncio.gather(*(lib.for_board() for _ in range(20))) == [None] * 20  # nobody queues
+            assert await lib.for_board() is None
+            clock[0] += library.BOARD_RETRY
+            assert await lib.for_board() is None  # asks again, and waits for the same listing
+            assert calls == ["hypersounds/"]
+            checkout = asyncio.create_task(lib.by_url())  # checkout keeps asking: no time limit, no pause
+            await asyncio.sleep(0.1)
+            assert not checkout.done()
+            release.set()
+            sold = await checkout
+            assert list(sold.values()) == ["hypersounds/drum.mp3"]
+            assert await lib.for_board() == sold and len(calls) == 2  # the late listing filled the cache
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("secret", ["TEST-ONLY-media-ids", None])
+def test_the_app_gives_the_library_the_upload_secret(monkeypatch, secret):
+    """main.py's wiring: with the secret the running app offers identifiers, without it none (addresses still work)."""
+    from app.core.config import get_settings
+    from app.main import create_app
+
+    monkeypatch.setenv("HYPERCHAT_DB_ENABLED", "false")
+    monkeypatch.setenv("HYPERCHAT_APP_ENV", "test")
+    if secret:
+        monkeypatch.setenv("HYPERCHAT_UPLOAD_GRANT_SECRET", secret)
+    else:
+        monkeypatch.delenv("HYPERCHAT_UPLOAD_GRANT_SECRET", raising=False)
+    store = InMemoryObjectStore(public_base="https://pub-dev.r2.dev")
+    store.seed_library("hypersounds/drum.mp3")
+    monkeypatch.setattr("app.main.build_object_store", lambda settings: store)
+    get_settings.cache_clear()
+    try:
+        with TestClient(create_app(), base_url="https://testserver") as c:
+            [sound] = c.get("/api/v1/public/hypersounds").json()["sounds"]
+    finally:
+        get_settings.cache_clear()
+    expected = MediaIds(SecretStr(secret)).sound_id("hypersounds/drum.mp3") if secret else None
+    assert sound["sound_id"] == expected and sound["audio_url"].endswith("/hypersounds/drum.mp3")
+
+
 def test_public_hypersound_route(client):
     assert client.get("/api/v1/public/hypersounds").json() == {"error": "Sound library unavailable"}  # no R2
     store = InMemoryObjectStore(public_base="https://pub-dev.r2.dev")
     store.seed_library("hypersounds/drum.mp3")
     store.seed_library("hypersound-thumbs/drum.gif")
-    client.app.state.hypersounds = HypersoundLibrary(store)
+    client.app.state.hypersounds = lib = HypersoundLibrary(store, SecretStr("TEST-ONLY-media-ids"))
     r = client.get("/api/v1/public/hypersounds")
     assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=60"
     [sound] = r.json()["sounds"]
+    assert sound.pop("sound_id") == lib.ids.sound_id("hypersounds/drum.mp3") is not None
     thumb = sound.pop("thumb_url")  # signed: the bucket is private; the audio URL stays the identifier
     assert sound == {"id": "drum", "display_name": "Drum", "audio_url": "https://pub-dev.r2.dev/hypersounds/drum.mp3"}
     assert "/hypersound-thumbs/drum.gif?" in thumb and "X-Amz-Signature=" in thumb

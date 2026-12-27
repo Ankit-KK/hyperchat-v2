@@ -1059,7 +1059,7 @@ def pristine(version=170000):
                       "tgtype": tgtype(timing, level, events), "enabled": "O", "tgnargs": 0, "tgargs": "",
                       "deferrable": False, "initdeferred": False, "is_constraint": False, "no_qual": True,
                       "update_cols": []} for (rel, name), (fn, timing, level, events) in TRIGGER_PINS.items()],
-        "rules": [],
+        "rules": [], "holdings": [],
         "functions": [{"schema": "public", "name": n, "args": e["args"], "returns": e["returns"],
                        "lanname": e["lanname"], "prokind": "f", "provolatile": e["provolatile"], "proparallel": "u",
                        "proisstrict": False, "proleakproof": False, "prosecdef": n in verify.DEFINER_FUNCTIONS,
@@ -1197,11 +1197,14 @@ def _statement_objects(statements) -> tuple[dict, set, set]:
     import re
     bodies, triggers, definers = {}, set(), set()
     for s in statements:
-        m, b = re.search(r"CREATE (?:OR REPLACE )?FUNCTION public\.(\w+)\(", s), re.search(r"\$\$(.*)\$\$", s, re.S)
-        if m and b:
-            bodies[m.group(1)] = hashlib.md5(b.group(1).encode()).hexdigest()
-            if re.search(r"\bSECURITY\s+DEFINER\b", s[:b.start()] + s[b.end():], re.I):  # the header, not the body
-                definers.add(m.group(1))
+        for part in re.split(r"(?=CREATE (?:OR REPLACE )?FUNCTION public\.)", s):  # 0106: three in one statement
+            m, b = re.search(r"CREATE (?:OR REPLACE )?FUNCTION public\.(\w+)\(", part), re.search(
+                r"\$\$(.*?)\$\$", part, re.S)
+            if m and b:
+                bodies[m.group(1)] = hashlib.md5(b.group(1).encode()).hexdigest()
+                # the header, not the body
+                if re.search(r"\bSECURITY\s+DEFINER\b", part[:b.start()] + part[b.end():], re.I):
+                    definers.add(m.group(1))
         made = re.findall(r"CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER (\w+)\b.*?\bON (?:public\.)?(\w+)", s, re.S)
         triggers |= {(rel, name) for name, rel in made}
     return bodies, triggers, definers
@@ -1415,6 +1418,11 @@ def acl_value_problems(head, statements, delta) -> list[str]:
     return out
 
 
+def _agency_triggers() -> set:
+    """What 0105 and 0106 create (0123 brings these tables into scope late; their names are put together in a loop)."""
+    return set().union(*(_migration_objects(next(VERSIONS_DIR.glob(f"{h}_*.py")))[1] for h in ("0105", "0106")))
+
+
 def registry_problems(head, statements, text, delta, roles_sql: str) -> list[str]:
     """Why a head's migration text and its HEAD_DELTAS entry disagree ([] = consistent). Pure over its inputs, so
     the mutation fixtures below feed it synthetic SQL."""
@@ -1428,13 +1436,17 @@ def registry_problems(head, statements, text, delta, roles_sql: str) -> list[str
         out.append("pins")
     if not (set(delta["functions"]) <= set(bodies) and set(delta["functions"]) <= set(delta["pins"])):
         out.append("functions")
-    created = {t for t in triggers if t[0] in x.trigger_relations}
+    # 0123: verify.PINNED_TRIGGER_ONLY tables are in scope for their triggers, from the head that first registers them
+    prior = {t[0] for h, d in verify.HEAD_DELTAS.items() if h < head for t in d["triggers"]}
+    late = (verify.PINNED_TRIGGER_ONLY & {t[0] for t in delta["triggers"]}) - prior
+    created = {t for t in triggers if t[0] in x.trigger_relations or t[0] in late | (verify.PINNED_TRIGGER_ONLY & prior)}
     # 0088: a registered trigger this revision does not create belongs to a relation first registered here and was
     # created by an earlier revision (a relation brought into scope late, e.g. payment_integrity_pending)
     earlier = "".join(q.read_text(encoding="utf-8") for q in sorted(VERSIONS_DIR.glob("[0-9]*_*.py"))
                       if q.name[:4] < head)
     if not created <= set(delta["triggers"]) or any(
-            t[0] not in delta["relations"] or f"TRIGGER {t[1]} " not in earlier
+            not (t[0] in delta["relations"] and f"TRIGGER {t[1]} " in earlier
+                 or t[0] in late and t in _agency_triggers())
             for t in set(delta["triggers"]) - created):
         out.append("triggers")
     if not all(f"'{n}'" in text or f'"{n}"' in text for n in delta["configs"]):  # a config-only change names each
@@ -1452,15 +1464,23 @@ def registry_problems(head, statements, text, delta, roles_sql: str) -> list[str
         elif _defining_md5(name, head) != a["pin"]:
             out.append(f"adopted_pin:{name}")
     out += [f"role_not_in_roles_sql:{n}" for n in sorted(delta["roles"]) if f"'{n}'" not in roles_sql]
+    for member, role in sorted(delta["memberships"]):  # Q-87: roles.sql names the designed edge, as 'role>member'
+        out += [] if f"'{role}>{member}'" in roles_sql else [f"membership_not_in_roles_sql:{member}->{role}"]
     out += schema_usage_problems(statements, delta)
     return out + acl_value_problems(head, statements, delta)
 
 
 def schema_usage_problems(statements, delta) -> list[str]:
     """6a-2.13: the schema public grants a migration makes equal its schema_usage entry exactly; anything else on the
-    schema (a REVOKE, CREATE, a grant option, several grantees in one clause, or in a $$ body) cannot hide in it."""
+    schema (a REVOKE, CREATE, a grant option, several grantees in one clause, or in a $$ body) cannot hide in it.
+    One exception (Q-87): PostgreSQL lets a role own a function only with CREATE on its schema, so a role that owns one
+    of this head's functions may hold CREATE between two whole statements, granted once and then revoked once."""
     import re
     granted, out = set(), []
+    for role in sorted(set(delta["owners"].values())):
+        give, take = (f"GRANT CREATE ON SCHEMA public TO {role}", f"REVOKE CREATE ON SCHEMA public FROM {role}")
+        if statements.count(give) == statements.count(take) == 1 and statements.index(give) < statements.index(take):
+            statements = [s for s in statements if s not in (give, take)]
     for s in statements:
         for m in re.finditer(r"\b(GRANT|REVOKE)\b[^;]*?\bON\s+SCHEMA\b[^;]*", s, re.I):
             clause = " ".join(m.group(0).split())
@@ -1880,7 +1900,8 @@ class FakeConn:
             verify.CAT_FUNCTION_RIGHTS: cat["function_rights"], verify.CAT_SCHEMA_CREATE: cat["schema_create"],
             verify.CAT_FUNCTION_ACL: cat["function_acl"], verify.CAT_SCHEMA_ACL: cat["schema_acl"],
             verify.CAT_TABLE_ACL: cat["table_acl"], verify.CAT_TRIGGERS: cat["triggers"],
-            verify.CAT_RULES: cat["rules"], verify.CAT_FUNCTIONS: cat["functions"], **(answers or {})}
+            verify.CAT_RULES: cat["rules"], verify.CAT_FUNCTIONS: cat["functions"],
+            verify.CAT_HOLDINGS: cat["holdings"], **(answers or {})}
 
     def cursor(self, **kw):
         return FakeCursor(self)

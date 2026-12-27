@@ -20,6 +20,8 @@ from app.security.obs_token import (
     own_origin,
     validate_obs_token,
 )
+from app.security.refusals import anonymous_refusal
+from app.security.request_limits import ANONYMOUS, obs_token_refused
 from app.security.shared_secret import PartnerKey, PartnerKeyStore, verify_partner_api_key
 
 
@@ -45,8 +47,12 @@ class ObsCaller:
 def install_security_error_handler(app: FastAPI) -> None:
     @app.exception_handler(SecurityError)
     async def _handle(request: Request, exc: SecurityError) -> JSONResponse:
-        security_event("request_rejected", reason=exc.reason, status=exc.status, path=request.url.path,
-                       method=request.method, client_ip=request.client.host if request.client else None)
+        client_ip = request.client.host if request.client else None
+        if ANONYMOUS.match(request.url.path):  # anybody can cause these without end: a bounded number of lines
+            anonymous_refusal("request_rejected", exc.reason, client_ip)
+        else:
+            security_event("request_rejected", reason=exc.reason, status=exc.status, path=request.url.path,
+                           method=request.method, client_ip=client_ip)
         return JSONResponse({"error": exc.error}, status_code=exc.status)
 
 
@@ -64,6 +70,7 @@ async def require_obs_token(request: Request) -> ObsCaller:
     token = get_obs_token(request.headers, request.query_params)
     result = await validate_obs_token(_stores(request).obs_tokens, token)
     if not result.ok:
+        obs_token_refused()
         raise SecurityError(401, "Invalid or missing OBS token", result.error or "invalid_token")
     return ObsCaller(info=result.token_info, token=token)
 

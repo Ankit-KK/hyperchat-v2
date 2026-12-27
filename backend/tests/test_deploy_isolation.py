@@ -407,13 +407,25 @@ def test_roles_sql_reasserts_every_declared_role_as_designed():
     declared = dict(re.findall(r"\('(hyperchat_\w+)',\s*(true|false)\)", sql))
     spec = {n: (login, inherit) for n, login, inherit in
             re.findall(r"\('(hyperchat_\w+)',\s*'(LOGIN|NOLOGIN)',\s*'(INHERIT|NOINHERIT)'\)", sql)}
-    assert set(spec) == set(declared) and len(declared) == 16  # 13 since 0067 (ledger), 14 since 0077, 15 since 0087, 16 since 0099
+    assert set(spec) == set(declared) and len(declared) == 17  # 17 since 0114 (Q-87), 13 since 0067 (ledger), 14 since 0077, 15 since 0087, 16 since 0099
     assert all((spec[n][0] == "LOGIN") == (declared[n] == "true") for n in declared)
     noinherit = set(re.findall(r"ALTER ROLE (hyperchat_\w+) NOINHERIT", sql))
     assert {n for n, (_, inherit) in spec.items() if inherit == "NOINHERIT"} == noinherit
     for attr in ("NOSUPERUSER", "NOCREATEDB", "NOCREATEROLE", "NOREPLICATION", "NOBYPASSRLS", "REVOKE", "GRANTED BY",
                  "RAISE EXCEPTION"):
         assert attr in sql.split("-- Re-assert")[1]
+
+
+def test_roles_sql_designs_exactly_the_memberships_the_verifier_permits():
+    """Owner decision Q-87: the server audit (check_isolation.sh runs roles.sql through roles_audit.sh) and the payment
+    verifier know the same memberships, with the same options; the reader can be reached by no login rule."""
+    from app.payments import verify
+    sql = re.sub(r"--.*", "", read("postgres/roles.sql"))
+    designed = {tuple(reversed(e.split(">"))) for e in re.findall(r"'(hyperchat_\w+>hyperchat_\w+)'", sql)}
+    assert designed == {(verify.MIGRATOR, verify.OWNER)} | verify.head_expectations(verify.EXPECTED_HEADS[-1]).memberships
+    assert re.findall(r"WITH (ADMIN [^']+)'", sql) == ["ADMIN FALSE, INHERIT FALSE, SET TRUE"]
+    for path in ("postgres/pg_hba.conf", "postgres/pg_ident.conf", "postgres/pg_ident.production.conf"):
+        assert "hyperchat_history" not in read(path)
 
 
 @needs_bash

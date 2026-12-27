@@ -135,21 +135,19 @@ def test_a_claimed_grant_never_carries_a_second_sensitive_write(mode, second):
     sensitive write in the same transaction must not fall back to draft's legacy path: one grant, one action."""
     g, args = approved(mode, "s3-draft-reuse-" + second[0], "partner_key.create", "partner_key",
                        {"partner_slug": "authtest-s3-reuse"})
-    unclaimed, user = make_streamer("authtest-s3-reuse-" + second[0]), make_user(f"s3-reuse-{second[0]}" + DOMAIN)
-    with fixture_db() as conn:
-        conn.execute("UPDATE public.streamers SET user_id = NULL WHERE id = %s", (unclaimed,))
     with refused_tx("hyperchat_app") as conn:
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
         conn.execute(KEY, ("authtest-s3-reuse", key_hash()))  # its own anchor: claims it
         if second == "same action again":
             conn.execute(KEY, ("authtest-s3-reuse-2", key_hash()))
         else:
-            conn.execute(OWNER, (user, unclaimed))
+            conn.execute(NEW_CREATOR, ("authtest-s3-reuse-new", "New"))
     assert grant_row(g["grant_id"]) == (False, None)
     with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.partner_api_keys WHERE partner_slug LIKE 'authtest-s3-reuse%%'"
                             ).fetchone()[0] == 0
-        assert conn.execute("SELECT user_id FROM public.streamers WHERE id = %s", (unclaimed,)).fetchone()[0] is None
+        assert conn.execute("SELECT count(*) FROM public.streamers WHERE streamer_slug = 'authtest-s3-reuse-new'"
+                            ).fetchone()[0] == 0
 
 
 def test_several_correctly_bound_grants_each_authorize_their_own_write(mode):
@@ -199,7 +197,7 @@ def test_a_compromised_api_role_cannot_perform_any_sensitive_write_without_a_gra
                                 "NULL)", (suspended, actor)),                       # creator.reactivate (definer)
         ("hyperchat_auth", "UPDATE public.users SET role = 'streamer' WHERE id = %s", (other,)),  # admin.user.change
         ("hyperchat_auth", "UPDATE public.users SET is_active = false WHERE id = %s", (other,)),
-        ("hyperchat_app", "UPDATE public.users SET streamer_id = %s WHERE id = %s", (unclaimed, other)),
+        ("hyperchat_auth", "UPDATE public.users SET streamer_id = %s WHERE id = %s", (unclaimed, other)),
         ("hyperchat_auth", "UPDATE public.users SET email = %s WHERE id = %s", ("s3-new" + DOMAIN, other)),
         ("hyperchat_auth", "INSERT INTO public.user_invites (email, role, token_hash, expires_at) VALUES "
                            "(%s, 'admin', %s, now() + interval '1 day')", ("s3-inv" + DOMAIN, key_hash())),
@@ -208,6 +206,7 @@ def test_a_compromised_api_role_cannot_perform_any_sensitive_write_without_a_gra
          ("s3-inv2" + DOMAIN, unclaimed, key_hash())),                             # a creator link: admin.invite
         ("hyperchat_app", KEY, ("authtest-s3-key", key_hash())),                   # partner_key.create
         ("hyperchat_app", "UPDATE public.streamers SET user_id = NULL WHERE id = %s", (claimed,)),  # never
+        ("hyperchat_auth", "UPDATE public.streamers SET user_id = NULL WHERE id = %s", (claimed,)),  # never
         ("hyperchat_app", "UPDATE public.streamers SET created_at = now() WHERE id = %s", (claimed,)),  # never
     ]
     for role, sql, args in attempts:
@@ -221,7 +220,7 @@ def test_a_compromised_api_role_cannot_perform_any_sensitive_write_without_a_gra
                             (other,)).fetchone() == ("user", True, "s3-other" + DOMAIN)
         assert conn.execute("SELECT count(*) FROM public.streamers WHERE streamer_slug = 'authtest-s3-new'").fetchone()[0] == 0
     # Ordinary, non-sensitive writes are untouched.
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.streamers SET streamer_name = 'Renamed' WHERE id = %s", (claimed,))
         conn.execute("INSERT INTO public.user_invites (email, role, token_hash, expires_at) VALUES "
                      "(%s, 'user', %s, now() + interval '1 day')", ("s3-plain" + DOMAIN, key_hash()))
@@ -287,7 +286,7 @@ def test_a_grant_bound_to_anything_else_authorizes_nothing(active, wrong):
     if wrong in ("admin", "session"):  # the API's own admin / session must be the grant's: stepup_consume refuses
         other_uid, other_sid, _ = enrolled(active, f"s3-wrong-{wrong}-2")
         args = (args[0], other_uid if wrong == "admin" else args[1], other_sid, *args[3:])
-    with refused_tx("hyperchat_app") as conn:
+    with refused_tx("hyperchat_auth") as conn:
         if wrong in ("admin", "session"):
             assert conn.execute(CONSUME, args).fetchone()[0] == "mismatch"
         else:
@@ -367,16 +366,16 @@ def test_a_transfer_unlinks_only_the_previous_owner_once(mode):
         conn.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (sid, old))
     g, args = approved(mode, "s3-transfer", "creator.owner.transfer", f"creator:{sid}",
                        {"user_id": new, "expected_owner_id": old})
-    with refused_tx("hyperchat_app") as conn:  # the grant does not unlink anyone else (here: a staff account)
+    with refused_tx("hyperchat_auth") as conn:  # the grant does not unlink anyone else (here: a staff account)
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
         conn.execute(OWNER, (new, sid))
         conn.execute("UPDATE public.users SET streamer_id = NULL WHERE id = %s", (staff,))
-    with refused_tx("hyperchat_app") as conn:  # nor the previous owner AND someone else
+    with refused_tx("hyperchat_auth") as conn:  # nor the previous owner AND someone else
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
         conn.execute(OWNER, (new, sid))
         conn.execute("UPDATE public.users SET streamer_id = NULL WHERE id = %s", (old,))
         conn.execute("UPDATE public.users SET streamer_id = NULL WHERE id = %s", (staff,))
-    with db() as conn, conn.transaction():
+    with db("hyperchat_auth") as conn, conn.transaction():
         assert conn.execute(CONSUME, args).fetchone()[0] == "ok"
         conn.execute(OWNER, (new, sid))
         conn.execute("UPDATE public.users SET streamer_id = NULL WHERE id = %s", (old,))
@@ -420,10 +419,10 @@ def test_an_approval_claims_its_grant_and_records_the_creator_it_creates(mode):
     invite = ("INSERT INTO public.user_invites (email, role, streamer_id, token_hash, expires_at, signup_id) VALUES "
               "(%s, 'streamer', %s, %s, now() + interval '1 day', %s)")
     for email, creator in (("s3-someone-else" + DOMAIN, cid), ("s3-approve" + DOMAIN, old)):
-        with refused_tx("hyperchat_app") as conn:  # its invitation: only the application's address and creator
+        with refused_tx("hyperchat_auth") as conn:  # its invitation: only the application's address and creator
             assert conn.execute(CONSUME, args2).fetchone()[0] == "ok"
             conn.execute(invite, (email, creator, key_hash(), app))
-    with db() as conn, conn.transaction():
+    with db("hyperchat_auth") as conn, conn.transaction():
         assert conn.execute(CONSUME, args2).fetchone()[0] == "ok"
         conn.execute(invite, ("S3-Approve" + DOMAIN, cid, key_hash(), app))
     assert grant_row(g2["grant_id"]) == (True, "user_invites.insert")

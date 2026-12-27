@@ -11,7 +11,7 @@ import pytest
 from app.admin.applications import ApplicationService
 from app.auth.tokens import sha256_hex
 from app.onboarding.auto_invite import MAX_ATTEMPTS
-from tests.integration import db, make_user, requires_db
+from tests.integration import db, fixture_db, make_user, requires_db
 from tests.onboarding.conftest import FakeSender, age_events, alerts, events, invites, set_enforcement
 
 pytestmark = requires_db
@@ -94,7 +94,7 @@ def test_an_applicant_with_an_account_is_skipped_with_a_reason(approved, inviter
 
 def test_a_claimed_creator_is_skipped(approved, inviter):
     sid, cid, _ = approved("auto-claimed")
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s",
                      (make_user("auto-claimer@authtest.invalid"), cid))
     sender = FakeSender()

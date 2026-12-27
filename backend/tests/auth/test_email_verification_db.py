@@ -10,7 +10,7 @@ import pytest
 
 from app.auth.google import GoogleIdentity
 from app.auth.tokens import sha256_hex
-from tests.integration import DOMAIN, db, fixture_db, login, make_user, new_browser, requires_db
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, login, make_user, new_browser, requires_db
 
 VERIFY = "/api/v1/auth/email/verify"
 RESEND = "/api/v1/auth/email/resend"
@@ -25,7 +25,7 @@ def legacy_user(email: str, **kw) -> str:
 
 
 def state(uid: str) -> tuple:
-    with db() as conn:
+    with fixture_db() as conn:
         return conn.execute("SELECT email_verified_at IS NOT NULL, email_verified_via FROM public.users WHERE id = %s",
                             (uid,)).fetchone()
 
@@ -126,7 +126,7 @@ def test_an_admin_email_correction_unverifies_and_burns_open_links():
 
 
 @requires_db
-def test_the_runtime_role_cannot_mint_a_link_but_can_burn_one(app):
+def test_the_runtime_role_can_neither_mint_nor_change_nor_burn_a_link(app):
     uid = legacy_user("ev-guard" + DOMAIN)
     import psycopg
     with pytest.raises(psycopg.errors.InsufficientPrivilege), db() as conn:
@@ -136,9 +136,8 @@ def test_the_runtime_role_cannot_mint_a_link_but_can_burn_one(app):
     with pytest.raises(psycopg.errors.InsufficientPrivilege), db() as conn:
         conn.execute("UPDATE public.user_email_tokens SET expires_at = now() + interval '1 year' WHERE user_id = %s",
                      (uid,))
-    with db() as conn:
-        assert conn.execute("UPDATE public.user_email_tokens SET used_at = now() WHERE user_id = %s "
-                            "AND used_at IS NULL", (uid,)).rowcount == 1
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), db() as conn:  # 0118: hyperchat_auth burns them
+        conn.execute("UPDATE public.user_email_tokens SET used_at = now() WHERE user_id = %s", (uid,))
 
 
 @requires_db
@@ -161,7 +160,7 @@ def _d11(uid: str, new_email: str) -> None:
     from app.cli import connection_factory
     from app.core.config import Settings
     repo = AdminRepository(connection_factory(Settings()), auth_factory=connection_factory(Settings(), "auth"))
-    assert asyncio.run(repo.change_email(uid, new_email))[0] == "ok"
+    assert asyncio.run(repo.change_email(acting_admin(), uid, new_email))[0] == "ok"
 
 
 def _stale(app, email: str):
@@ -249,7 +248,7 @@ def test_an_imported_google_identity_with_another_address_proves_nothing_and_get
         app.portal.call(auth.google_login, "code", "verifier", "nonce", "203.0.113.9", None)
     assert refused.value.reason == "email_verification_sent"
     assert [m.to for m in sent[before:]] == [email] and state(uid) == (False, None)
-    with db() as conn:
+    with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.sessions WHERE user_id = %s", (uid,)).fetchone()[0] == 0
         assert conn.execute("SELECT last_login_at FROM public.user_identities WHERE user_id = %s",
                             (uid,)).fetchone()[0] is None  # nothing written by the refused sign-in

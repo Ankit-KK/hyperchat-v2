@@ -21,7 +21,11 @@ vi.mock("../../../lib/api", () => ({
 
 // The donation flow has its own tests (donate-panel.test.tsx); here it only has to render.
 vi.mock("./donor-api", () => ({
-  donorApi: { paymentOptions: () => new Promise(() => {}), pricing: () => new Promise(() => {}) },
+  donorApi: {
+    paymentOptions: () => new Promise(() => {}),
+    pricing: () => new Promise(() => {}),
+    viewerTerms: () => new Promise(() => {}),
+  },
   isStripe: () => false,
 }));
 

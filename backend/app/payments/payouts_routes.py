@@ -44,9 +44,13 @@ _REFUSALS = {
     "payout_block": (409, "A payment block is in force for a creator in this batch: resolve it, or reject the batch"),
     "payout_gate_closed": (409, "The payout gate is closed: check the payment monitors and evidence, then try again"),
     "busy": (503, "Another payout action or a payment update is in progress: try again in a moment"),
-    "balance_changed": (409, "A creator's balance fell since the build (refund, hold or dispute): reject the batch "
-                             "and walk again"),
+    "safeguards_missing": (409, "Payouts are closed: a required safeguard is not installed yet"),
+    "balance_changed": (409, "A creator's balance fell, or a donation in the batch is no longer payable (refund, hold, "
+                             "dispute or rejection): reject the batch and walk again"),
 }
+
+
+_SAFEGUARDS_MISSING = "HC123"  # 0123: the database refuses the row while a payout safeguard is missing
 
 
 class _Refused(Exception):
@@ -74,10 +78,12 @@ def _iso(row: dict) -> dict:
             for k, v in row.items()}
 
 
+# closed_as: since 0097 a manifested batch may also get its one terminal event, which then wins (false sorts first)
 _BATCH = ("SELECT b.id, b.as_of, b.mode, b.line_count, b.total_inr_paise, b.excluded_count, b.line_digest, "
           "b.built_at, (SELECT count(*) FROM public.ledger_payout_batch_events e WHERE e.batch_id = b.id "
           "AND e.event = 'approved') AS approvals, (SELECT e.event FROM public.ledger_payout_batch_events e "
-          "WHERE e.batch_id = b.id AND e.event <> 'approved') AS closed_as, m.sha256 AS manifest_sha256 "
+          "WHERE e.batch_id = b.id AND e.event <> 'approved' ORDER BY e.event = 'manifested' LIMIT 1) AS closed_as, "
+          "m.sha256 AS manifest_sha256 "
           "FROM public.ledger_payout_batches b LEFT JOIN public.ledger_payout_manifests m ON m.batch_id = b.id")
 
 
@@ -121,6 +127,10 @@ async def _run(request: Request, stepup: StepUp, target: str, params: dict, sql:
                 raise _Refused(row["o_result"])  # rolls the consumption back: the grant is not spent
     except psycopg.errors.LockNotAvailable:  # the payout lock (L2 fence): nothing written, the grant not spent
         raise AuthError(*_REFUSALS["busy"], "busy", code="busy") from None
+    except psycopg.Error as exc:
+        if exc.sqlstate != _SAFEGUARDS_MISSING:
+            raise
+        raise AuthError(*_REFUSALS["safeguards_missing"], "safeguards_missing", code="safeguards_missing") from None
     except _Refused as refused:
         status, message = _REFUSALS[str(refused)]
         raise AuthError(status, message, str(refused), code=str(refused)) from None

@@ -8,7 +8,7 @@ allowlist; requests without an `Origin` header (OBS browser sources) work.
 
 | Tier | Credential | Data |
 |---|---|---|
-| **Anonymous donor data** | none | E1 profile (donor-page fields), E2 pricing, E4 soundboard, E6 goal (also the tokenless legacy goal overlay), hypersounds, E9 contact config, E7/E8 platform metrics; the donor actions (upload grant and uploads, checkout, signup) |
+| **Anonymous donor data** | none | E1 profile (donor-page fields), E2 pricing, E4 soundboard, E6 goal (also the tokenless legacy goal overlay), hypersounds, E9 contact config, E7/E8 platform metrics, E11 agency count; the donor actions (upload grant and uploads, checkout, signup) |
 | **OBS-token data** | `x-obs-token` (or `?token=`), the creator taken from the token | `GET /api/v1/obs/overlay-config` (overlay display settings), `GET /api/v1/obs/leaderboard` (top donor), `GET /api/v1/obs/alerts/current` (a just missed alert), `GET /api/v1/obs/session`, the audio claim, the private overlay channels |
 | **Session-protected dashboard data** | dashboard session (owner, linked account or admin) | every creator setting (`GET /api/v1/dashboard/streamers/{streamer}/settings`), donations, moderation, OBS token management |
 
@@ -21,13 +21,14 @@ CORS and rate limiting restrict browsers and volume; they are not authentication
 | E1 | `GET /api/v1/public/streamers/{slug}` | 60 s | `slug, name, brand_color, brand_logo_url, background_url, tts_enabled, media_upload_enabled, media_max_file_size_mb, soundboard_enabled, hypersound_enabled, ai_sfx_enabled, ai_music_enabled` (the last three: the HyperSound option's choices as the creator switched them, migration 0047) |
 | E2 | `GET …/{slug}/pricing?currency=INR` | 60 s | `currency, min_text, min_tts, min_voice, min_hypersound, min_media, min_ai_sfx, min_ai_music, ai_sfx_seconds, ai_music_seconds, tts_enabled, message_char_tiers[{min_amount, max_chars}] \| null, voice_duration_tiers[{min_amount, max_duration_seconds}]`. `min_text`, `min_voice`, `min_media`, `message_char_tiers` and `voice_duration_tiers` follow what the creator set in the dashboard (PAY-14, `docs/dashboard-api.md` G1), never below their floors (`docs/dashboard-api.md` G1); unset values keep the earlier defaults |
 | E3 | ~~`GET …/{slug}/overlay-config`~~ | – | **removed (2026-10-15)**: OBS-token data, `GET /api/v1/obs/overlay-config` (the token's creator) |
-| E4 | `GET …/{slug}/soundboard` | 60 s | `sounds[{id, display_name, audio_url, thumb_url}]` |
+| E4 | `GET …/{slug}/soundboard` | 60 s | `sounds[{id, sound_id, buyable, display_name, audio_url, thumb_url}]`. `sound_id` names the sound for checkout and preview (`media-access.md`), `null` when there is none; `buyable`: this creator offered the sound when the list was made, which can be up to about two minutes ago (the library list and this answer are each kept 60 s). It is no promise: checkout decides again, and also whether the creator can take donations. The board may wait up to 2 seconds for the storage; if the sound library cannot be read by then, it answers with every `buyable` false and `no-store`, and for the next 5 seconds it does so at once |
 | E5 | ~~`GET …/{slug}/leaderboard`~~ | – | **removed (2026-10-15)**: OBS-token data, `GET /api/v1/obs/leaderboard` (the token's creator) |
 | E6 | `GET …/{slug}/goal` | 10 s | `active, name, target_amount_inr, progress_inr, brand_color, goal_overlay_id`; every field except `active` is `null` while no goal is active (no stale goal) |
-| E7 | `GET /api/v1/metrics/platform` | 300 s (+ in-process cache) | `total_interactions, total_alerts, active_streams` |
-| E8 | `GET /api/v1/metrics/showcase` | 60 s (+ in-process cache) | `streamers_live, alerts_last_24h, last_sync` |
+| E7 | `GET /api/v1/metrics/platform` | 300 s (+ in-process cache) | `total_interactions, total_alerts, active_streams`, of the creators marked real (agency-program.md) |
+| E8 | `GET /api/v1/metrics/showcase` | 60 s (+ in-process cache) | `streamers_live, alerts_last_24h, last_sync`, of the creators marked real (agency-program.md) |
 | E9 | `GET /api/v1/public/config` (D5) | 300 s | `contact {name, email, phones[], discord_url}` |
 | E10 | `GET /api/v1/public/streamers?limit=50&cursor=&q=` (G5) | 60 s | `creators[{slug, name, brand_logo_url, background_url, brand_color}], next_cursor, has_more`: **active** creators only (see [Creator list](#creator-list-e10-review-gap-g5)) |
+| E11 | `GET /api/v1/metrics/agencies` | 300 s (+ in-process cache) | `active_agencies`: the number of approved agencies whose status is `active` and that an administrator marked real (agency-program.md; test and unclassified agencies are not counted). Pending, rejected, suspended and closed ones are not counted; no name or other detail is public |
 
 Errors: `404 {"error": "Streamer not found"}` for unknown, malformed, `pending` and `rejected` slugs
 (identical, so the endpoints cannot tell a hidden creator from an unknown slug; active creators are listed by E10); `404 {"error": "Soundboard not
@@ -150,5 +151,7 @@ log records rejections and failures by reason and IP, never the submitted values
 
 Audio URLs in these responses are identifiers, not playable links (docs/media-access.md). Ask for one sound at a time:
 anonymous `POST /api/v1/public/streamers/{slug}/sounds/play` (only what checkout would sell), signed-in
-`POST /api/v1/dashboard/streamers/{streamer}/soundboard/play`; body `{"sound_url": "<identifier>"}`, answer
+`POST /api/v1/dashboard/streamers/{streamer}/soundboard/play`; body `{"sound_id": "…"}` (public) or
+`{"slot_id": "…"}` (dashboard, the board's `id`); until every page sends those, `{"sound_url": "<listed URL>"}` works
+too. Exactly one of them. Answer
 `{"url": "<signed, 120 s>", "expires_in": 120}`.

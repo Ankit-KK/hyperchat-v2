@@ -57,6 +57,7 @@ The copy never promises a refund or a timeline, and never claims "not charged" o
 Request (unknown fields are refused, e.g. `media_type`, `is_hyperemote`, `upload_token`):
 ```json
 {"name": "Ravi", "amount": 100, "currency": "INR", "message": "optional",
+ "voice_upload_id": null, "sound_id": null, "media_upload_id": null,
  "voice_message_url": null, "hypersound_url": null, "media_url": null,
  "ai_kind": null, "ai_prompt": null}
 ```
@@ -73,7 +74,9 @@ Checks, in order:
 5. **Attachments**: at most one of voice / hypersound / media / an AI request (D8; `ai_kind` `sfx` or `music`, migration 0047). `ai_prompt` without `ai_kind` is 400 `ai_kind_required`.
 6. **Minimum**: the one the pricing page shows (`GET …/{slug}/pricing`) for the donation's kind (text, voice, hypersound, media, AI sound effect, AI music), in the donor's currency. The text floor is ₹40 (D3); the AI floors are ₹50 (sound effect) and ₹150 (music), raised by the creator's own minimum.
 7. **Message**: sanitised like the name, cut to 500 characters. Its length must fit the creator's `message_char_tiers` tier for the amount in INR. **Only a text donation carries one** (owner 2026-11-28, migration 0046): with a voice message, media or a HyperSound a message is 400 `Only a text donation carries a message`; one that sanitises to nothing is no message (stored NULL). The database's `donations_attachment_without_message` CHECK refuses such a row too.
-8. **Attachment URLs**:
+8. **Attachments by identifier or URL** (`media-access.md`): `voice_upload_id`, `media_upload_id` and `sound_id` lead to
+   the same checks as the URLs below, and the donation stores the server's own URL. An identifier together with a URL,
+   even of the same file, is two attachments (400).
    - **Voice and media**: uploaded less than 23 hours ago (`voice_expired` / `media_expired`, checked again just before the donation is written), and exactly a URL issued by `docs/uploads-api.md` for **this creator** in this environment's bucket (`<public base>/voice-messages/<slug>_…webm`, `<public base>/donation-media/<slug>_….<ext>`).
      - Anything else is refused: other host, other creator, query, fragment, encoded or relative paths.
      - The object must exist (an R2 HEAD, metadata only).
@@ -129,7 +132,9 @@ and the hash is cleared 90 days later (`maintenance` purge `donation_intents_ip`
 open and at most one paid attempt per intent** (partial unique indexes, the `donations_intent_guard` trigger under the
 intent's advisory lock) and refuses a Stripe attempt for an India-routed or unknown-country intent (OD-R1).
 - `GET /api/v1/public/streamers/{slug}/payment-options`: `{"gateways": [...], "stripe_minimums": {"USD": "25", ...}}`,
-  what the donor may pick before the first attempt (an international donor may pick either; India: Razorpay only).
+  what the donor may pick before the first attempt (an international donor may pick either; India: Razorpay only),
+  best first. GP-07: the creator's `preferred_gateway` (dashboard settings) moves that gateway to the front when it is
+  in the list; it never adds one. Checkout and attempts never read it.
 - `POST /api/v1/public/donations/{order_id}/attempts` (trusted Origin, `X-Status-Token`, the checkout rate limit),
   body `{"gateway": "razorpay" | "stripe"}`; the same 404 as status for a wrong order or token:
 
@@ -164,7 +169,14 @@ intent's advisory lock) and refuses a Stripe attempt for an India-routed or unkn
 - **Stripe eligibility (OD-F1, OD-G1)**: `HYPERCHAT_STRIPE_CURRENCY_MINIMUMS` lists the only currencies Stripe takes
   and each minimum; nothing is built in and INR refuses to start. Stripe itself stays off until it is approved.
 - **Card country (P-2)**: `donations.card_country`, set once on a Stripe attempt, is a review signal only: nothing reads
-  it to hold, refuse or exclude a payment.
+  it to hold, refuse or exclude a payment. After a signed paid completion commits, and after the webhook's response is
+  sent (BackgroundTasks, so Stripe's delivery never waits on it), the app reads the PaymentIntent and its latest charge with the read-only key (`HYPERCHAT_STRIPE_READONLY_KEY`) and stores
+  `payment_method_details.card.country`. A country other than the intent's routed country logs
+  `payment_card_country_mismatch` (ids and the two countries) for targeted review; without a routed country it is
+  recorded and nothing is logged as a mismatch. Any failure logs
+  `payment_card_country_unavailable` with a reason and changes nothing, never the webhook's answer; a failed read is
+  not retried. **The read-only key needs Charges read** for this: the W3 sandbox key (Checkout Sessions and
+  PaymentIntents read) is refused on `/v1/charges` (reason `stripe_auth`).
 
 ## 2. Status: `GET /api/v1/public/donations/{order_id}/status`
 Header `X-Status-Token: <token from checkout>`. The token is only read from this header, never from the URL.
@@ -218,6 +230,13 @@ Since migration 0029 the log is **append-only for every role**:
 - A guard trigger refuses UPDATE and DELETE, and TRUNCATE (direct or cascaded) while the table holds rows.
 - `donation_id` is `ON DELETE RESTRICT`: a donation with webhook evidence can't be deleted.
 
+**Size of a Stripe event.** The API and the database (migration 0058) take up to 256 KiB. That is our limit, not
+Stripe's: its documentation gives no maximum or typical size (read 2026-12-22,
+[How events work](https://docs.stripe.com/event-destinations): snapshot events are "Large", thin events "Small"). A larger
+event gets 413 and is not recorded. Stripe retries a failed delivery for up to three days in live mode; it does not say
+whether a 4xx is retried, and the same event would be refused again. It stays readable through the
+[Events API](https://docs.stripe.com/api/events) for 30 days.
+
 ## 5. Completion: the receive definer (0053), one transaction with the API's follow-ups
 `PaymentRepository.receive` calls `public.razorpay_webhook_receive`, which takes the accounting state FOR SHARE and
 locks the donation row (`FOR UPDATE`), then applies this table to the SIGNED body. The API's `fetch_payment` cross-check
@@ -269,7 +288,7 @@ credited at most once.
 
 **How it verifies each order:**
 - With the order's **own** account keys, it calls `GET /orders/{id}/payments`, the call the status poll makes. Nothing from a client is used.
-- **`verified`:** exactly one captured payment that pays exactly this order (order id, `captured`, exact subunit amount, currency). Reported: check the webhook delivery log, resend it from the Razorpay dashboard, and only then recover (§6a).
+- **`verified`:** exactly one captured payment that pays exactly this order (order id, `captured`, exact subunit amount, currency). Reported: follow `docs/operations/lost-payment-webhooks.md` (delivery log, replay through Razorpay support, and only then recover, §6a).
 - **`no_capture`:** none, `created`, `authorized`, `failed` or `refunded`. Nothing changes; an order is never failed or expired here.
 - **`multiple`** (more than one capture) and **`mismatch`:** reported and logged (`payment_reconcile_exception`), never applied, never refunded.
 - **`inconclusive`:** the account is not configured here. Reported.
@@ -293,7 +312,11 @@ Run as root with the release venv: `--env-file /etc/hyperchat/api.env --order <o
 1. The tool reads the donation as `hyperchat_readonly`.
 2. With the order's own account key it makes the three lookups of design §8.1: `GET /orders/{id}`,
    `GET /orders/{id}/payments` (exactly one captured payment, else it stops) and `GET /payments/{id}`. It keeps the
-   SHA-256 of each raw response, never the bodies.
+   SHA-256 of each raw response, never the bodies. A payment with any refund stops here (`payment_refunded`), and so
+   does one whose refund state cannot be read (`refund_state_unknown`, also when `refund_status` or `amount_refunded`
+   is absent: only an explicit `null` with `0` passes): a partly refunded payment is still `captured`
+   at Razorpay, and a recovery credits the full amount. Razorpay must send its signed events again. The tool alone
+   checks this, not the database; and Razorpay's payment does not say whether it is disputed, so look in the Dashboard.
 3. It asks for the order id typed out.
 4. Above the provisional Rs 5,000 it needs a reason of 100+ characters and the amount typed exactly as stored
    (`6000.00 INR`). This is a single-operator enhanced review: there is **no second label, and dual control is never
@@ -316,9 +339,11 @@ auto-approved). It also writes one `payment_recovered` operator alert, the off-h
 `critical` above the threshold. The credit event's actor is `hyperchat_payrecovery`.
 
 Exit codes:
-- `0`: recovered or already paid;
+- `0`: recovered, or a webhook completed it while the command ran (`already_paid`);
 - `1`: refused by the database;
-- `2`: stopped in the tool, with nothing written.
+- `2`: stopped in the tool, with nothing written. A second run after a success stops here (`payment_status_success`).
+
+When to use it, and what to do for lost refunds and disputes: `docs/operations/lost-payment-webhooks.md`.
 
 ## 7. Dispute and provider-refund evidence (C1, migration 0029)
 **Record only.** Provider-initiated disputes (chargebacks) and refunds made at Razorpay are stored as evidence.
@@ -489,7 +514,8 @@ malformed id, or a missing, non-finite or non-positive budget, is refused (exit 
   accounting state event chain (structural; a defect suspends mode-dependent I12-H conclusions).
 - **I10, the PostgreSQL security baseline (rev. 7 §5), classified in Python over captured catalog rows
   (`verify.i10_problems`):** application-role attributes; other superusers (`unexpected_superuser`) unless on the
-  administrator allow-list; **default-deny** role membership (only `hyperchat_migrator → hyperchat_owner`, stock
+  administrator allow-list; **default-deny** role membership (only `hyperchat_migrator → hyperchat_owner`, from head 0114 on also and necessarily
+  `hyperchat_owner → hyperchat_history` with `INHERIT FALSE, SET TRUE, ADMIN FALSE` (owner decision Q-87), stock
   predefined edges and administrators' own memberships), with direct and transitive `admin_path`, `owner_path` and
   `predefined_role_path` evaluated per version (PG16+ set / inherit options; PG15 `rolinherit`); the database owner
   (`hyperchat_owner`); relation, function and schema ownership; effective table / column rights on the accounting
@@ -708,14 +734,96 @@ Shadow only: nothing here pays or settles (P-8).
   `ledger_fx_settle_pending(max)` are owner-only definers (no role executes them yet). Razorpay is settled from the
   settlement records' current evidence: each line's newest match, while it is still an `exact`/`fx_difference` match
   of this donation's INR payment line, at the line's GROSS (fees and tax are never FX); the record cites that match. Stripe returns `awaiting_settlement_record` until M-A4's evidence exists.
-  Re-recording the same values is a no-op (`already_settled`); different values, or two lines that disagree, are
+  Settling again on the same evidence is a no-op (`already_settled`), also after the same settlement was read again. A
+  second settlement of the same donation is refused even with the same amount (0122, owner 2026-12-23:
+  `refused_duplicate_evidence`), as soon as the provider confirms it, before any bank receipt. Different values, or two lines that disagree, are
   refused, nothing is overwritten, and a critical `fx_settlement_conflict` alert is raised (once per donation
   and reason per day). The walker raises it on its own: each pass also re-checks donations whose evidence disagrees
-  or whose record no longer matches newer evidence (skipping one alerted in the last day, so none starves the rest). Creator figures are unchanged: no payout figure, share or creator surface reads the records.
+  or whose record no longer matches newer evidence (skipping one alerted in the last day, so none starves the rest).
+  The record alone moves no share.
+- **Final shares (Q-10, migration 0122):** `ledger_fx_shares_settle(donation)` and `ledger_fx_shares_settle_pending(max)`
+  (owner-only definers) move both shares to the evidenced rate, once per donation. They settle
+  through `ledger_fx_settle`, then add `fx_final_share` entries (`amount_minor` 0, signed INR, components gross, creator,
+  tds, platform and an accrued commission) that bring each share to the OD-L1 rule on what is left of the settled gross,
+  at the fee stored with the donation. `ledger_fx_share_settlements` is the only marker of it: with an equal rate or after
+  a full refund there are no entries. The entries split 0098's `fx_settlement_adjustment` memo; never add the two.
+  Results: `final`, `already_final`, `held`, `reversal_pending`, `evidence_withdrawn`, `awaiting_limit`, `refused_rate_limit`,
+  `no_ceiling`, `refused_rule_bounds`, or `ledger_fx_settle`'s refusal.
+  - *Which evidence counts (owner Q-115):* a line that is settled and not on hold, in a settlement the provider's sync has
+    confirmed (`docs/ledger-settlements.md`), with bank receipts of exactly the settlement's net recorded by the owner,
+    **every one of them verified**. No receipt can be verified yet, so no such donation can become final
+    (`docs/ledger-settlements.md`, "A recorded receipt is not a verified one"). It is asked at every read, before 0098's permanent record is written. An imported file alone settles nothing. Evidence that
+    stops counting after a donation became final holds the account at once; nothing is undone, and the walker alerts it
+    once a day (`evidence_withdrawn`) while its switch is on.
+  - *The limit:* the settled INR may differ from the donation's provisional INR by at most the owner's recorded limit
+    (`max_rate_change_bp`), and so may what a refund cost from its share of it. Without a recorded limit nothing settles
+    (`awaiting_limit`). Beyond it: `refused_rate_limit`, no record, and an alert once a day.
+  - *Refunds:* what was refunded before is settled on what is left. A later refund reverses the final shares pro rata
+    (both posters), so a full refund ends at zero.
+  - *What a refund really cost (owner Q-133):* `ledger_fx_refund_settle(donation)` compares the reversed share of the
+    final gross with the settled INR lines of the donation's refunds (matched by refund id) and books the difference as
+    HyperChat's own `fx_refund_difference` (component `fx`; negative: the refund cost more). It is in no share. Without a
+    settled line for every processed refund, or while the evidence of one is contradictory (`conflicting`), it answers
+    `missing_evidence` and records nothing; the ledger check names
+    such donations under `refund_cost_missing`. Missing is never zero.
+  - *Commission (owner Q-134):* the donation's recorded rate on the final gross, both ways, never above the platform share
+    or `agency_commission_policy.ceiling_bp`. Without a recorded ceiling a donation with a commission does not become final (`no_ceiling`), and no
+    commission is accrued on one that already is.
+    `agency_commission_accruals` keeps the figure it was accrued at; the ledger holds the net.
+  - *Payouts (owner Q-135):* `ledger_payout_figures` withholds a foreign donation (`o_held`, at its provisional rate)
+    until its shares are final; the creator's other money stays payable. The **whole account** is held
+    (`payout_blocks_in_force`, creator scope, reason `fx_unreconciled`) while a foreign donation's settlement evidence
+    disagrees, comes from two settlements, or was withdrawn, or its booked shares are not the approved split of what is left. That is read live at the
+    batch close, approval, manifest, export and re-delivery, and it ends only when evidence, record and shares agree
+    again. **A contradiction ends with verified evidence only (owner 2026-12-24):** a settlement that later fails, goes on
+    hold or stops counting in any other way leaves the donation `unresolved` and the account held, until exactly one line
+    is left, its bank receipt is verified, the provider calls the settlement that dropped out failed, and every bank receipt
+    that one ever had was corrected to a verified one of another settlement, with another bank reference (an amount of zero does
+    not count). A settlement that dropped out before the next one came is treated the same if it ever had a bank receipt. No receipt can
+    be verified yet, so no such hold ends under 0122. The alert is written when the evidence is stored and needs no switch.
+    It ends no other hold. It is calculated at each read. What is required before any payout is in
+    `docs/payout-execution-gate.md`. Disputes, pending refunds, holds and reserves act as before.
+  - *INR donations through Stripe (owner Q-115):* Stripe pays them out converted, so they follow the rules above like a
+    foreign donation: withheld, listed by `ledger_fx_unsettled`, and `awaiting_settlement_record` from
+    `ledger_fx_settle`. No Stripe settlement evidence can be recorded yet, so no Stripe donation can become final before the
+    migration that brings it. The donation itself, and so the dashboard and history, keeps what the donor paid.
+    Settlement evidence never releases a payout by itself.
+  - *Activation:* `hyperchat_ledger_poster` may run `ledger_fx_shares_pending_gated(max)` only: 0098's walker, then this
+    one. It answers `{"disabled": 0}` until the owner runs `ledger_set_fx_shares(true, limit in basis points, operator,
+    approval reference, reason)`; it cannot be switched on without a limit, and switching off keeps the last one. No program
+    calls it yet.
+- **Rejected donations (Q-25, Q-132, migration 0123):**
+  - *Payable needs approval.* `ledger_payout_figures` withholds (`o_held`) every donation that is not `approved` or
+    `auto_approved`, by its status at that moment and without a switch. The retained platform share leaves a rejected
+    donation out. Approval releases nothing else: holds, disputes, settlement and reserves act as before.
+  - *Already paid out.* A donation counts as paid when an unvoided instruction included it and that batch was exported.
+    Rejected after that, nothing moves by itself and the next payout is not lowered; the ledger check lists it under
+    `held_funds.paid_out_before_rejection` for the owner. A rejection between the build and the export refuses the batch
+    (`balance_changed`) at approval, manifest and export, also when other earnings cover the amount: every donation the
+    batch includes must still be payable. The payout build records what each instruction includes
+    (`ledger_payout_instruction_donations`). An instruction built before 0123 has no record: once exported, it counts if
+    it could have included the donation; a batch with one that is not exported yet is refused.
+  - *Held account.* `ledger_held_sync(donation)` (owner-only definer) moves what is left of a rejected donation out of the
+    creator's and the platform's shares into the component `held`, and reverses its commission, by added `held_move`
+    entries (signed). An approval moves it back. It always posts the difference to the target, so refunds, lost disputes
+    and the final exchange rate change the held money, and each status change moves it once. `pending` moves nothing.
+    Results: `moved_to_held`, `adjusted`, `moved_back`, `unchanged`, `pending`, `already_paid`, `before_start`,
+    `pay15_hold`, `reversal_pending`, `not_recognized`.
+  - *No function releases or uses the held money.* That needs the accountant and the owner's own approval.
+  - *Reports.* The ledger check has the total on its own line (`held_funds.held_inr_paise`) and the invariant L9 (every
+    move balances, nothing negative is held, a rejected donation keeps nothing in its shares after its newest move). The
+    administrators' ledger totals show `held_move` / `held` on their own lines.
+  - *Commission.* None is accrued on a donation that is not approved, and an accrued one is blocked
+    (`donation_not_approved`) until the donation is approved and its money is back.
+  - *Activation:* `hyperchat_ledger_poster` may run `ledger_held_pending_gated(max)` only. It answers `{"disabled": 0}`
+    until the owner runs `ledger_set_held_funds(true, operator, approval reference, reason)`. No program calls it yet.
+    Donations booked before the first switch-on are listed (`held_funds.not_moved`), never moved. The payout figures
+    do not wait for the walker to withhold a donation. The one difference with the walker on: a donation approved again is
+    payable only after its money was moved back.
 - **L-FX-1:** `ledger_fx_unsettled(streamer, as_of)` (owner-only) lists the provisional conversions that no settlement
-  record explains yet: since 0098, every recognized non-INR donation on either gateway without a record (a bare fx
-  entry explains nothing). They block those donations' payouts: the payout path (`ledger_payout_figures`, 0075) must block on
-  this function. 0083 does not touch 0075; its Stripe rule stays non-payable.
+  record explains yet: since 0098, every recognized non-INR donation on either gateway, and since 0122 every
+  Stripe donation, without a record (a bare fx entry explains nothing). They block those donations' payouts: `ledger_payout_figures` does so since 0122, by the final-share
+  record itself. 0083 does not touch 0075; its Stripe rule stays non-payable.
 - **Checker:** `app.ledger.check` L7 requires one matching FX record per non-INR Stripe recognition.
 
 ## Configuration (`/etc/hyperchat/api.env`, names only; see `deploy/api.env.example`)

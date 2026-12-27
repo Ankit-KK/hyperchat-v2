@@ -20,6 +20,7 @@ import {
   type UserKyc,
 } from "../lib/admin";
 import { Retry, when } from "./applications";
+import { IdentityMatches } from "./identity-matches";
 import { Pager, useList } from "./paging";
 import { useGuard } from "./approval";
 
@@ -69,6 +70,7 @@ export function Kyc({ ctx }: { ctx: Ctx }) {
         Identity verification (KYC)
       </h2>
       <EnforcementView ctx={ctx} asked={asked} />
+      <IdentityMatches ctx={ctx} />
       {panel}
       <Picker
         title="A creator's KYC"

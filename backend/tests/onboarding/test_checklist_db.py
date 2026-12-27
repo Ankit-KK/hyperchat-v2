@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.auth.tokens import new_hex_token, sha256_hex
-from tests.integration import accept_legal
+from tests.integration import accept_legal, fixture_db
 from tests.integration import (
     DOMAIN,
     ORIGIN,
@@ -145,7 +145,7 @@ def test_the_checklist_follows_each_step_and_never_activates(app, repo, approved
 def test_who_may_read_a_checklist(app, approved, kyc):
     sid, cid, _ = approved("chk-access")
     owner_id = make_user("chk-access-owner" + DOMAIN)
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s", (owner_id, cid))
     owner = new_browser(app)
     assert login(owner, "chk-access-owner" + DOMAIN).status_code == 200

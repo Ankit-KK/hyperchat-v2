@@ -124,7 +124,7 @@ def test_target_must_be_local(monkeypatch):
         rep.target_params()
     _answers(monkeypatch, ["", "", "", ""], [""])
     assert rep.target_params() == {"host": "/var/run/postgresql", "port": 5433, "dbname": "hyperchat_dev",
-                                   "user": "hyperchat_readonly"}
+                                   "user": "hyperchat_auth"}
 
 
 def test_failures_print_no_connection_details(monkeypatch, tmp_path, capsys):

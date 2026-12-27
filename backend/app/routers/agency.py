@@ -78,7 +78,7 @@ async def create_agency_application(body: AgencyApplicationRequest, request: Req
     if created:
         security_event("agency_application_received", level=20, application_id=created, client_ip=ip)
     # for a repeat too: only the address's owner learns anything, and only after the response
-    background.add_task(service.send_status, body.contact_email, ip, request.app.state.auth)
+    background.add_task(service.request_receipt, body.contact_email, ip, request.app.state.auth)
     return JSONResponse({"status": "received"}, status_code=201, headers=NO_STORE, background=background)
 
 
@@ -98,23 +98,18 @@ async def get_agency_application(application_id: str, request: Request,
 
 
 @admin_router.post("/{application_id}/approve")
-async def approve_agency_application(application_id: str, request: Request, background: BackgroundTasks,
+async def approve_agency_application(application_id: str, request: Request,
                                      current: CurrentUser = Depends(require_admin),
                                      stepup: StepUp = Depends(step_up("agency.application.approve"))) -> dict:
     """Approve: one active agency is created in the same transaction. Grants no payout, rate or invoice right."""
     svc = _service(request)
     params = await svc.approval_params(application_id)
     grant = stepup.bind(f"agency-application:{uid(application_id) or application_id}", params)
-    result = await svc.approve(current.user, application_id, client_ip(request), grant)
-    background.add_task(svc.send_notice, result["application"]["contact_email"], "approved", request.app.state.auth)
-    return result
+    return await svc.approve(current.user, application_id, client_ip(request), grant)
 
 
 @admin_router.post("/{application_id}/reject")
 async def reject_agency_application(application_id: str, body: AgencyApplicationReject, request: Request,
-                                    background: BackgroundTasks,
                                     current: CurrentUser = Depends(require_admin)) -> dict:
     svc = _service(request)
-    result = await svc.reject(current.user, application_id, body.reason, client_ip(request))
-    background.add_task(svc.send_notice, result["application"]["contact_email"], "rejected", request.app.state.auth)
-    return result
+    return await svc.reject(current.user, application_id, body.reason, client_ip(request))

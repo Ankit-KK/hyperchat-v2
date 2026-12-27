@@ -59,7 +59,7 @@ code never treats as Cloudflare. Choosing a Tunnel needs a dedicated nginx liste
 
 ### (3) nginx restores the real client address from Cloudflare's ranges
 
-nginx's own per-IP zones (`hyperchat_public`, the webhook zone) key on `$binary_remote_addr`, so nginx must restore
+nginx's own per-IP zones (`hyperchat_public`, the webhook zone) key on `$binary_remote_addr` (IPv6: its /64 block), so nginx must restore
 the viewer itself, **and** the app must still see the edge as the right-most hop to know the request came through
 Cloudflare. Both halves are in the repository (feature 4.10, LB-7):
 

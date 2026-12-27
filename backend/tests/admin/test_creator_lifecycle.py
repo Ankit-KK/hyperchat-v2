@@ -142,7 +142,7 @@ def test_reactivation_is_refused_when_the_creator_could_not_accept_donations(app
     first, second = make_user("life-first" + DOMAIN), make_user("life-second" + DOMAIN)
     sid = make_streamer("authtest-life-r", user_id=first)
     assert _status(app, headers, sid, "suspend", "active", "check").status_code == 200
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s", (second, sid))  # owner changed
     r = _status(app, headers, sid, "reactivate", "suspended")
     assert (r.status_code, r.json()["error"]) == (
@@ -165,7 +165,7 @@ def test_assigning_or_transferring_an_owner_stops_new_donations_until_kyc(app):
 
     a, b = make_user("life-t-a" + DOMAIN), make_user("life-t-b" + DOMAIN)
     owned = make_streamer("authtest-life-t", user_id=a)
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (owned, a))
     r = app.post(f"{A}/{owned}/owner/transfer", json={"user_id": b, "expected_owner_id": a}, headers=headers)
     assert r.status_code == 200 and r.json()["changed"] and r.json()["donation_block"] == "kyc_required", r.text

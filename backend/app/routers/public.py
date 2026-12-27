@@ -16,6 +16,7 @@ from fastapi import APIRouter, Query, Request, Response
 from app.auth.dependencies import client_ip
 from app.core.errors import ApiError
 from app.public.models import (
+    AgencyCount,
     Goal,
     PublicConfig,
     PublicContact,
@@ -37,7 +38,7 @@ metrics_router = APIRouter(prefix="/api/v1/metrics", tags=["public"])
 config_router = APIRouter(prefix="/api/v1/public", tags=["public"])
 
 CACHE_SECONDS = {"profile": 60, "creators": 60, "pricing": 60, "soundboard": 60, "goal": 10,
-                 "platform": 300, "showcase": 60, "config": 300, "legal": 60}
+                 "platform": 300, "showcase": 60, "agencies": 300, "config": 300, "legal": 60}
 
 
 def _service(request: Request) -> PublicService:
@@ -78,8 +79,11 @@ async def streamer_pricing(slug: str, request: Request, response: Response,
 
 @streamers_router.get("/{slug}/soundboard", response_model=Soundboard)
 async def streamer_soundboard(slug: str, request: Request, response: Response) -> Soundboard:
-    result = await _service(request).soundboard(slug)
-    _cache(response, "soundboard")
+    result, complete = await _service(request).soundboard(slug, getattr(request.app.state, "hypersounds", None))
+    if complete:
+        _cache(response, "soundboard")
+    else:  # what is buyable could not be read: do not keep "nothing" for a minute
+        response.headers["Cache-Control"] = "no-store"
     return result
 
 
@@ -104,6 +108,14 @@ async def showcase_metrics(request: Request, response: Response) -> ShowcaseMetr
     return result
 
 
+@metrics_router.get("/agencies", response_model=AgencyCount)
+async def agency_count(request: Request, response: Response) -> AgencyCount:
+    """The number of approved, active partner agencies; nothing else about them is public."""
+    result = await _service(request).agency_count()
+    _cache(response, "agencies")
+    return result
+
+
 @config_router.get("/config", response_model=PublicConfig)
 async def public_config(request: Request, response: Response) -> PublicConfig:
     """D5: values validated at startup; no database, no session."""
@@ -124,7 +136,7 @@ async def play_sound(slug: str, body: PlayRequest, request: Request, response: R
     if not origin or origin not in request.app.state.settings.donor_tier:
         security_event("media_access_rejected", reason="bad_origin", client_ip=client_ip(request))
         raise ApiError(403, "Request origin not allowed", "bad_origin")
-    result = await playback.public_preview(slug, body.sound_url, client_ip(request))
+    result = await playback.public_preview(slug, body, client_ip(request))
     response.headers["Cache-Control"] = "no-store"
     return PlayUrl(**result)
 

@@ -35,6 +35,7 @@ from app.payments.attempts import (
     attempt_open,
     ip_hash,
     new_attempt,
+    record_card_signal,
     stripe_refusal,
 )
 from app.payments.models import CheckoutRequest, ConfirmRequest
@@ -57,7 +58,7 @@ from app.public.exchange_rates import RATE_FRESH_DAYS
 from app.public.service import PublicService, donations_unavailable
 from app.security.audit import security_event
 from app.security.refusals import anonymous_refusal
-from app.soundboard.library import buyable_sounds
+from app.soundboard.library import buyable_sounds, named_sound
 from app.soundboard.library import HypersoundLibrary
 from app.storage.r2 import ObjectStore, StorageError
 
@@ -170,8 +171,11 @@ class PaymentService:
             raise refusal  # OD-F1 / OD-G1: configured currencies and minimums only
         if body.ai_prompt is not None and body.ai_kind is None:
             raise rules.bad_request("An AI prompt needs ai_kind (sfx or music)", "ai_kind_required")
-        attached = [k for k, v in (("voice", body.voice_message_url), ("hypersound", body.hypersound_url),
-                                   ("media", body.media_url), (f"ai_{body.ai_kind}", body.ai_kind)) if v]
+        # an identifier and a URL together are two attachments: the server never picks one of two files
+        attached = [k for k, v in (("voice", body.voice_message_url), ("voice", body.voice_upload_id),
+                                   ("hypersound", body.hypersound_url), ("hypersound", body.sound_id),
+                                   ("media", body.media_url), ("media", body.media_upload_id),
+                                   (f"ai_{body.ai_kind}", body.ai_kind)) if v]
         if len(attached) > 1:
             raise rules.bad_request("Only one attachment per donation", "too_many_attachments")
         kind = attached[0] if attached else "text"
@@ -332,7 +336,10 @@ class PaymentService:
         """GET /api/v1/public/streamers/{slug}/payment-options: what the donor may choose before the first attempt
         (P-1: an international donor picks either eligible provider), and Stripe's currencies and minimums."""
         creator = await self.public.donation_creator(slug)
-        allowed = [g for g in gateways(await self.countries.country(client_ip)) if g != "stripe" or self.stripe]
+        # GP-07: the creator's preference only reorders what the donor's country allows (gateways never adds one);
+        # every eligibility filter below still applies to it
+        allowed = [g for g in gateways(await self.countries.country(client_ip), creator.get("preferred_gateway"))
+                   if g != "stripe" or self.stripe]
         if "stripe" in allowed and self.launch_gate is not None and not (await self.launch_gate("stripe"))[0]:
             allowed.remove("stripe")  # W8 (T-GP-33): Stripe is offered only while its own readiness holds
         stripe = {c: str(m) for c, m in sorted(self.stripe_minimums.items())} if "stripe" in allowed else {}
@@ -394,14 +401,21 @@ class PaymentService:
             if not creator["hypersound_enabled"]:
                 raise ApiError(403, "HyperSounds are not enabled for this creator", "hypersound_disabled")
             allowed = await buyable_sounds(creator, self.library, self.public.repo)  # also what a preview allows
-            key = allowed.get(body.hypersound_url)
+            key = named_sound(allowed, self.library.ids, sound_id=body.sound_id, sound_url=body.hypersound_url)
             if key is None:
                 raise rules.bad_request(rules.ATTACHMENT_ERRORS["hypersound"], "hypersound_url_invalid")
             return {"hypersound_url": self.library.store.public_url(key)}  # recorded under the current base
         if self.store is None:
             raise ApiError(503, "Uploads are not available", "uploads_not_configured")
-        url = body.voice_message_url if kind == "voice" else body.media_url
-        key = rules.upload_key(url, self.store.public_url(""), creator["streamer_slug"], kind)
+        upload_id = body.voice_upload_id if kind == "voice" else body.media_upload_id
+        if upload_id:
+            key = self.library.ids.upload_key(upload_id, creator["streamer_slug"], kind)
+            if key is None:
+                raise rules.bad_request(rules.ATTACHMENT_ERRORS[kind], f"{kind}_url_invalid")
+        else:
+            key = rules.upload_key(body.voice_message_url if kind == "voice" else body.media_url,
+                                   self.store.public_url(""), creator["streamer_slug"], kind)
+        url = self.store.public_url(key)  # what is stored is always the server's own value
         if kind == "media" and not creator["media_upload_enabled"]:
             raise ApiError(403, "Media uploads are not enabled for this creator", "media_disabled")
         rules.check_upload_age(key, self._now_ms(), kind)
@@ -581,7 +595,7 @@ class PaymentService:
         return {**hint, **({"app_check": check} if check else {})}
 
     # ── POST /api/v1/webhooks/stripe (migration 0058) ──────────────────────
-    async def stripe_webhook(self, body: bytes, header: str | None, received_at: datetime) -> dict:
+    async def stripe_webhook(self, body: bytes, header: str | None, received_at: datetime, defer=None) -> dict:
         """Verified by the database's secrets first (503 / 401 as Razorpay's), then the moderation hint, then the
         receive definer, which re-verifies and binds everything from the signed body."""
         signed = await self.repo.stripe_signers(body, header)
@@ -598,7 +612,15 @@ class PaymentService:
         if not isinstance(payload, dict):
             raise ApiError(400, "Malformed payload", "webhook_malformed")
         result = await self.repo.stripe_receive(body, header, received_at, await self._stripe_hint(payload))
-        return self._answer(result)
+        answer = self._answer(result)
+        # P-2: only a committed paid completion, and only after the response is sent (`defer` is the route's
+        # BackgroundTasks.add_task: two Stripe GETs must never hold Stripe's delivery); without `defer`, no signal
+        if defer is not None and result.get("result") == "completed" and result.get("donation_id"):
+            data = payload.get("data")
+            session = data.get("object") if isinstance(data, dict) else None
+            pi = session.get("payment_intent") if isinstance(session, dict) else None
+            defer(record_card_signal, self, result["donation_id"], pi.get("id") if isinstance(pi, dict) else pi)
+        return answer
 
     async def _stripe_hint(self, payload: dict) -> dict:
         """For a paid completion of a known, unpaid Stripe donation: the moderation hint (OD-8; the database adds the
