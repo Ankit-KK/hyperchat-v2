@@ -545,7 +545,7 @@ code (IFSC / SWIFT) and a bank-portal beneficiary reference. Any other field (a 
 the call.
 
 `POST /api/v1/admin/agencies/{id}/verification` `{action: verify|revoke, fields, evidence, reason}` (201; step-up
-`agency.verification.record` on `agency:{id}`, **required in `draft` too**, migration 9024). The approval of a
+`agency.verification.record` on `agency:{id}`, **required in `draft` too**, migration 0133). The approval of a
 `verify` covers exactly what is stored: the action, the agency's country, the ten payee fields, the reason, and
 `evidence_sha256` (the SHA-256 of the evidence's canonical JSON; the evidence itself is not in the signed text, which
 `stepup_challenges` keeps). The database reads these back from the row it stored, so any other value, agency or
@@ -644,7 +644,7 @@ possible. A void needs the `payments` switch (0138), so while the list has an en
 voided either. The payment and correction routes then answer 409 `safeguards_missing`; nothing is written and the step-up
 grant stays unspent. Only the migration that brings a safeguard takes out its entry. An empty list does not authorize a payment.
 The upgrade to 0123 stops while the switch is on.
-`payee_verification_bound` is absent only while 9024 is installed and every verification that counts today was approved with a
+`payee_verification_bound` is absent only while 0133 is installed and every verification that counts today was approved with a
 passkey for exactly its row. If it is in the list, verify the agency concerned again or revoke its verification.
 `voided_payment_kept` is absent only while 0138's four functions have exactly its texts and the triggers behind them are on.
 
@@ -670,7 +670,7 @@ passkey for exactly its row. If it is in the list, verify the agency concerned a
   - A `restricted` agency (closed not for cause) may be paid (OD-P5, owner 2026-12-05).
 - `POST .../payment/void` `{reason}` (step-up `agency.invoice.payment.void` on `agency-invoice:{id}` with
   `{action: void}`) moves `paid` back to `approved`. It needs the payments switch, as the payment does
-  (`payments_disabled`; migration 0138, `9028` until its turn).
+  (`payments_disabled`; migration 0138).
   - The payment row stays; a sibling void record marks it. Voiding does not reverse the bank transfer, and the
     record and its void are never changed.
   - After a void the invoice's next payment record is a correction (below), never a plain record: every replacement

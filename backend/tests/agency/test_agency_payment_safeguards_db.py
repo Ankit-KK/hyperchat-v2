@@ -1,4 +1,4 @@
-"""SR-A2-1 and SR-A2-4 (migration 9028, 0138; owner 2026-12-23), against real PostgreSQL. A voided payment record
+"""SR-A2-1 and SR-A2-4 (migration 0138; owner 2026-12-23), against real PostgreSQL. A voided payment record
 does not say that the money came back: an invoice that ever had a payment is never invalidated, so its commission can be
 neither invoiced nor paid again. A void needs the payments switch, as the payment and the correction do.
 

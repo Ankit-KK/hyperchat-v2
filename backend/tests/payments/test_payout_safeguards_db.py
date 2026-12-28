@@ -60,7 +60,7 @@ def _count(table: str) -> int:
 
 def test_both_lists_are_complete_and_no_runtime_role_reads_or_changes_them():
     # without a verification, as other tests leave some that no passkey approved; the first entry then has its safeguard
-    # (9024). When it is back: tests/agency/test_payee_list_entry_db.py. The second has its own too (9028):
+    # (0133). When it is back: tests/agency/test_payee_list_entry_db.py. The second has its own too (0138):
     # tests/agency/test_agency_payment_safeguards_db.py
     assert listed([]) == AGENCY_LIST[2:]
     with fixture_db() as conn:
@@ -229,7 +229,7 @@ READERS = {"ledger_payout_approval_policy": {
            "agency_finance_switches": {"agency_finance_switch_on", "agency_payment_safeguard_guard"},
            "agency_invoice_payments": {"agency_invoice_payment_correction_guard", "agency_invoice_payment_void",
                                        "agency_invoices_guard",
-                                       # 9028: an invoice with a payment record is never invalidated, nor offered for
+                                       # 0138: an invoice with a payment record is never invalidated, nor offered for
                                        # payment; the list looks for the triggers that keep those records
                                        "agency_invoice_decide", "agency_invoices_payable", AGENCY}}
 # {function that inserts, or calls one that does: the runtime roles that may execute it}

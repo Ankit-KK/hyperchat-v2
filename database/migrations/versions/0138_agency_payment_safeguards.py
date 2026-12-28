@@ -1,8 +1,8 @@
 """An agency invoice that ever had a payment keeps its amount, and a void needs the payments switch (SR-A2-1, SR-A2-4;
 owner 2026-12-23, 0138). Draft: deployment needs its own go.
 
-Revision ID: 9028 (placeholder; 0138 is allocated and is taken at the merge, after 0137)
-Revises: 9027 (0137)
+Revision ID: 0138
+Revises: 0137
 
 A void says that a payment RECORD is wrong. It does not say that the money came back. Until now a voided invoice could
 be invalidated, which freed its amount to be invoiced and paid a second time.
@@ -36,15 +36,15 @@ import pathlib
 
 from alembic import op
 
-revision = "9028"
-down_revision = "9027"
+revision = "0138"
+down_revision = "0137"
 branch_labels = None
 depends_on = None
 
 
 def _load(name: str):
     path = pathlib.Path(__file__).with_name(name)
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9028", path)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_0138", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -55,7 +55,7 @@ def _before(sql: str, anchor: str, addition: str) -> str:
     return sql.replace(anchor, addition + anchor)
 
 
-SESSIONS, PAYMENTS = _load("9027_administrator_sessions.py"), _load("0106_agency_invoice_payments.py")
+SESSIONS, PAYMENTS = _load("0137_administrator_sessions.py"), _load("0106_agency_invoice_payments.py")
 OLD_SQL = {
     "agency_invoice_decide": SESSIONS.NEW_SQL["agency_invoice_decide"],
     "agency_invoice_payment_void": SESSIONS.NEW_SQL["agency_invoice_payment_void"],

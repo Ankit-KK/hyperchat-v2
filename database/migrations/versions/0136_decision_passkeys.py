@@ -1,8 +1,8 @@
 """A passkey for rejecting a creator application, rejecting an agency application, and an administrator's rename of a
 creator; the audit log says which records a passkey proves (owner 2026-12-22). Draft: deployment needs its own go.
 
-Revision ID: 9026 (placeholder; 0136 is allocated and is taken at the merge, after 0135)
-Revises: 9025 (0135)
+Revision ID: 0136
+Revises: 0135
 
 * The three need a grant in every enforcement state, draft too. The parameters are read from the rows being written:
     application.reject          application:<id>          {email, reason, reviewed_at_us}
@@ -16,7 +16,7 @@ Revises: 9025 (0135)
   trigger's statement can be that deep, and the API's roles can create none.
 * A creator's name changes only with its record: at commit, every change by the API's roles has a row in
   streamer_name_changes from the same transaction with exactly the old and the new name.
-* admin_record_proof(table, id): 'passkey', 'session' or NULL for one record of stepup_actor_records (0117, 9025), for
+* admin_record_proof(table, id): 'passkey', 'session' or NULL for one record of stepup_actor_records (0117, 0135), for
   the audit log. It says nothing else, and hyperchat_app still cannot read that table.
 
 This does not claim complete protection against concurrent changes; the documented limits are in the internal design
@@ -31,8 +31,8 @@ import pathlib
 
 from alembic import op
 
-revision = "9026"
-down_revision = "9025"
+revision = "0136"
+down_revision = "0135"
 branch_labels = None
 depends_on = None
 
@@ -40,7 +40,7 @@ HERE = pathlib.Path(__file__)
 
 
 def _load(name: str):
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9026", HERE.with_name(name))
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_0136", HERE.with_name(name))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -51,7 +51,7 @@ def _once(sql: str, old: str, new: str) -> str:
     return sql.replace(old, new)
 
 
-_RECORDS = _load("9025_audit_record_rights.py")
+_RECORDS = _load("0135_audit_record_rights.py")
 EVERYONE, REFUSE, SEC = _RECORDS.EVERYONE, _RECORDS.REFUSE, _RECORDS.SEC
 API_ROLES = _load("0037_stepup_sec_a_anchors.py").API_ROLES
 # the newest earlier migration that widened stepup_challenges.action
@@ -148,7 +148,7 @@ AGENCY_REJECT_SQL = _once(OLD_AGENCY_REJECT_SQL, "            UPDATE public.agen
             UPDATE public.agency_applications SET""")
 
 PROOF = "public.admin_record_proof(text, text)"
-# xact: a record from before 9025 may carry a grant that was given for something else
+# xact: a record from before 0135 may carry a grant that was given for something else
 PROOF_SQL = f"""
     CREATE FUNCTION public.admin_record_proof(p_table text, p_id text) RETURNS text LANGUAGE sql STABLE {SEC} AS $$
         SELECT CASE WHEN bool_or(r.grant_id IS NOT NULL AND r.xact IS NOT NULL) THEN 'passkey'

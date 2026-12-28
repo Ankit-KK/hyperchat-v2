@@ -76,11 +76,12 @@ def test_every_role_the_repository_makes_is_recognised_by_the_listing():
 
 
 def test_no_option_or_setting_can_wave_a_database_through():
-    for module in ("databases", "sessions", "obs_links"):
+    for module in ("databases", "sessions", "obs_links", "links", "rights"):
         text = (REPO / f"backend/app/backup/{module}.py").read_text(encoding="utf-8")
         assert not re.search(r"\bos\b|getenv|get_settings", text), module
         assert set(re.findall(r'add_argument\("(--[a-z0-9-]+)"', text)) <= {
-            "--dsn", "--confirm-database", "--check-only", "--set-before-0063"}, module
+            "--dsn", "--confirm-database", "--check-only", "--set-before-0063",
+            *(["--partner-key"] if module == "links" else [])}, module  # names one more thing to end
 
 
 @requires_db

@@ -345,7 +345,7 @@ _ACTIVATE_REFUSALS = {
     "identity_ambiguous": (409, "The identity check is ambiguous: the partnership stays pending"),
     "identity_match": (409, "The creator's identity matches an existing creator: held for the owner's review"),
 }
-_SIGNED_OUT = "the administrator is no longer signed in"  # migration 9027's error, once cases may have been written
+_SIGNED_OUT = "the administrator is no longer signed in"  # migration 0137's error, once cases may have been written
 # 0082: these refusals COMMIT, so the identity cases opened on the way stay for the owner's review; they are told to
 # the administrator only (no agency route reads an activation result)
 _IDENTITY_REFUSALS = ("identity_check_unavailable", "identity_ambiguous", "identity_match")

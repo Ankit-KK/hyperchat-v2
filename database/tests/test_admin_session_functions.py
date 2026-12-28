@@ -1,4 +1,4 @@
-"""Migration 9027 (0137) changes the newest text of each function, and only its question who is asking. No database.
+"""Migration 0137 changes the newest text of each function, and only its question who is asking. No database.
 (What the functions refuse: backend/tests/stepup/test_admin_session_functions_db.py.)"""
 
 import hashlib
@@ -12,14 +12,14 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 
 DATABASE = Path(__file__).resolve().parents[1]
-REVISION = "9027"
+REVISION = "0137"
 LIST = "agency_payment_safeguards_missing"
 FROM_0122 = ("ledger_admin_entries", "ledger_admin_summary", "ledger_settlement_preview")
 FUNCTION = re.compile(r"CREATE (?:OR REPLACE )?FUNCTION public\.(\w+)\((.*?)\$\$(.*?)\$\$", re.S)
 
 
 def functions(sql: str) -> dict[str, tuple[str, str]]:
-    """{name: (head, body)} of the last definition of each function; no name of 9027's is overloaded."""
+    """{name: (head, body)} of the last definition of each function; no name of 0137's is overloaded."""
     return {name: (head, body) for name, head, body in FUNCTION.findall(sql)}
 
 
@@ -37,7 +37,7 @@ def without_the_checks(module, name: str, body: str) -> str:
     return re.sub(r" *IF NOT public\.admin_session_hold\(p_actor\) THEN\n[^\n]*\n *END IF;\n", "", body)
 
 
-def test_9027_starts_from_the_newest_texts_and_changes_only_who_may_ask():
+def test_0137_starts_from_the_newest_texts_and_changes_only_who_may_ask():
     cfg = Config(str(DATABASE / "alembic.ini"))
     cfg.set_main_option("script_location", str(DATABASE / "migrations"))
     chain = list(ScriptDirectory.from_config(cfg).iterate_revisions(REVISION, "base"))[::-1]
@@ -79,8 +79,8 @@ def test_9027_starts_from_the_newest_texts_and_changes_only_who_may_ask():
     assert "now()" not in module.SIGNED_IN and "live.revoked_at IS NULL" in module.SIGNED_IN
 
 
-def test_9028_adds_to_the_newest_texts_and_keeps_who_may_ask():
-    """0138 takes two of 9027's functions, a guard and a list of invoices: each is the newest text plus one block, none
+def test_0138_adds_to_the_newest_texts_and_keeps_who_may_ask():
+    """0138 takes two of 0137's functions, a guard and a list of invoices: each is the newest text plus one block, none
     removed. The list of missing safeguards is the newest text with one entry moved behind its check, which has the
     fingerprints of exactly these four."""
     cfg = Config(str(DATABASE / "alembic.ini"))
@@ -88,9 +88,9 @@ def test_9028_adds_to_the_newest_texts_and_keeps_who_may_ask():
     script = ScriptDirectory.from_config(cfg)
     names = {"agency_invoice_decide", "agency_invoice_payment_void", "agency_invoices_guard", "agency_invoices_payable"}
     newest: dict[str, tuple[str, str]] = {}
-    for revision in list(script.iterate_revisions(script.get_revision("9028").down_revision, "base"))[::-1]:
+    for revision in list(script.iterate_revisions(script.get_revision("0138").down_revision, "base"))[::-1]:
         newest |= functions(rendered(revision, "upgrade"))
-    up, down = (functions(rendered(script.get_revision("9028"), way)) for way in ("upgrade", "downgrade"))
+    up, down = (functions(rendered(script.get_revision("0138"), way)) for way in ("upgrade", "downgrade"))
     assert set(up) == set(down) == names | {LIST} and down[LIST] == newest[LIST]
     (head, body), entry = up.pop(LIST), "'voided_payment_kept'"
     at = body.index("\n        || CASE WHEN (SELECT count(*)")
@@ -104,10 +104,10 @@ def test_9028_adds_to_the_newest_texts_and_keeps_who_may_ask():
         start = next(i for i, line in enumerate(new) if line != old[i])
         added = len(new) - len(old)
         assert head == newest[name][0] and added > 0 and new[:start] + new[start + added:] == old, name
-    sessions = script.get_revision("9027").module
+    sessions = script.get_revision("0137").module
     for name in ("agency_invoice_decide", "agency_invoice_payment_void"):
         body = up[name][1]
-        # 9027's protection, each part once and in its order: the isolation guard is the first statement, then who is
+        # 0137's protection, each part once and in its order: the isolation guard is the first statement, then who is
         # signed in, then (after the function's locks) the hold, the passkey and the first write
         guard = sessions._RECORDS.isolation_guard(name)
         assert re.search(r"BEGIN\n" + re.escape(guard), body), name

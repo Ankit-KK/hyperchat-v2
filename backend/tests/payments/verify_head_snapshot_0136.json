@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "9028": "7de4826f45399da0f1cf3676ed87caddd81bf92c1591ff7cbb9b58fb33442c54"
+  "0136": "e2b20aa4d31da7fb604034e4a99c38520618172c6915a09c2c10063d77d7d833"
  },
  "behaviours": {
-  "7de4826f45399da0f1cf3676ed87caddd81bf92c1591ff7cbb9b58fb33442c54": {
+  "e2b20aa4d31da7fb604034e4a99c38520618172c6915a09c2c10063d77d7d833": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -6833,6 +6833,25 @@
       "function|payment_attempt_mark_final|function_acl:payment_attempt_mark_final(p_order_id text, p_provider jsonb):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "exec:payment_capture_resolve": [
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):PUBLIC:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_auth:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_history:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_ledger:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_ledger_poster:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_migrator:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_paymonitor:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_rates:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_readonly:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_settle:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_stepup:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "exec:payment_evidence_fp": [
       "function|payment_evidence_fp|function_acl:payment_evidence_fp(p_donation uuid):PUBLIC:EXECUTE",
       "function|payment_evidence_fp|function_acl:payment_evidence_fp(p_donation uuid):hyperchat_alertdelivery:EXECUTE",
@@ -7077,22 +7096,22 @@
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "exec:payment_refund_confirm": [
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):PUBLIC:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_alertdelivery:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_auth:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_history:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_invoice_scan:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_ledger:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_ledger_poster:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_lifecycle:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_migrator:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_paymonitor:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_payrecovery:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_rates:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_readonly:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_settle:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_stepup:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_worker:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):PUBLIC:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_auth:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_history:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_ledger:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_ledger_poster:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_migrator:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_paymonitor:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_rates:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_readonly:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_settle:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_stepup:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "exec:payment_reversal_monitor": [
@@ -8643,6 +8662,10 @@
       "function|payment_attempt_mark_final|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "proisstrict:payment_capture_resolve": [
+      "function|payment_capture_resolve|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "proisstrict:payment_evidence_fp": [
       "function|payment_evidence_fp|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
@@ -9357,6 +9380,10 @@
      ],
      "prosecdef:payment_attempt_mark_final": [
       "function|payment_attempt_mark_final|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
+     "prosecdef:payment_capture_resolve": [
+      "function|payment_capture_resolve|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "prosecdef:payment_evidence_fp": [
@@ -29100,6 +29127,24 @@
       "function|payment_attempt_mark_final|function_acl:payment_attempt_mark_final(p_order_id text, p_provider jsonb):hyperchat_stepup:EXECUTE",
       "function|payment_attempt_mark_final|function_acl:payment_attempt_mark_final(p_order_id text, p_provider jsonb):hyperchat_worker:EXECUTE"
      ],
+     "exec:payment_capture_resolve": [
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):PUBLIC:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_auth:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_history:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_ledger:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_ledger_poster:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_migrator:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_paymonitor:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_rates:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_readonly:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_settle:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_stepup:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_worker:EXECUTE"
+     ],
      "exec:payment_evidence_fp": [
       "function|payment_evidence_fp|function_acl:payment_evidence_fp(p_donation uuid):PUBLIC:EXECUTE",
       "function|payment_evidence_fp|function_acl:payment_evidence_fp(p_donation uuid):hyperchat_alertdelivery:EXECUTE",
@@ -29331,22 +29376,22 @@
       "function|payment_recover_captured_stripe|function_acl:payment_recover_captured_stripe(p_order_id text, p_evidence jsonb, p_operator text, p_reason text, p_amount_ack text):hyperchat_worker:EXECUTE"
      ],
      "exec:payment_refund_confirm": [
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):PUBLIC:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_alertdelivery:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_auth:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_history:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_invoice_scan:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_ledger:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_ledger_poster:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_lifecycle:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_migrator:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_paymonitor:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_payrecovery:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_rates:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_readonly:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_settle:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_stepup:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_worker:EXECUTE"
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):PUBLIC:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_auth:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_history:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_ledger:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_ledger_poster:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_migrator:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_paymonitor:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_rates:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_readonly:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_settle:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_stepup:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_worker:EXECUTE"
      ],
      "exec:payment_reversal_monitor": [
       "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):PUBLIC:EXECUTE",
@@ -30609,6 +30654,9 @@
      "proisstrict:payment_attempt_mark_final": [
       "function|payment_attempt_mark_final|function_attr:proisstrict"
      ],
+     "proisstrict:payment_capture_resolve": [
+      "function|payment_capture_resolve|function_attr:proisstrict"
+     ],
      "proisstrict:payment_evidence_fp": [
       "function|payment_evidence_fp|function_attr:proisstrict"
      ],
@@ -31145,6 +31193,9 @@
      ],
      "prosecdef:payment_attempt_mark_final": [
       "function|payment_attempt_mark_final|security"
+     ],
+     "prosecdef:payment_capture_resolve": [
+      "function|payment_capture_resolve|security"
      ],
      "prosecdef:payment_evidence_fp": [
       "function|payment_evidence_fp|security"
@@ -44093,10 +44144,10 @@
   }
  },
  "heads": {
-  "9028": "f46941f03934a21a5ace46f21378c785052876b0cb97c79f9b989b9d2023f453"
+  "0136": "353e98c2b39fb606e9b1edc3afb01b4ff74a1e81da7c16407a81a5bb0628e31e"
  },
  "snapshots": {
-  "f46941f03934a21a5ace46f21378c785052876b0cb97c79f9b989b9d2023f453": {
+  "353e98c2b39fb606e9b1edc3afb01b4ff74a1e81da7c16407a81a5bb0628e31e": {
    "column_acl": [
     [
      "donations",
@@ -44499,6 +44550,7 @@
     "payment_accounting_set_state",
     "payment_accounting_settle_failed",
     "payment_attempt_mark_final",
+    "payment_capture_resolve",
     "payment_evidence_fp",
     "payment_launch_readiness",
     "payment_monitor_alert",
@@ -44781,6 +44833,9 @@
     ],
     "payment_accounting_state_guard": [],
     "payment_attempt_mark_final": [
+     "hyperchat_app"
+    ],
+    "payment_capture_resolve": [
      "hyperchat_app"
     ],
     "payment_evidence_fp": [],
@@ -46259,6 +46314,16 @@
      "returns": "text",
      "strict": false
     },
+    "payment_capture_resolve": {
+     "args": "p_payment_id text, p_resolution text, p_refund_id text",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "record",
+     "strict": false
+    },
     "payment_evidence_fp": {
      "args": "p_donation uuid",
      "lanname": "sql",
@@ -46390,7 +46455,7 @@
      "strict": false
     },
     "payment_refund_confirm": {
-     "args": "p_payment_id text, p_reason text, p_reference text, p_actor uuid",
+     "args": "p_payment_id text, p_reason text, p_reference text",
      "lanname": "plpgsql",
      "proconfig": [
       "search_path=pg_catalog, pg_temp"
@@ -46990,7 +47055,7 @@
     "agency_invoice_payment_reference_claim": "cd4e0706e46b1c664a2166d2f6072004",
     "agency_invoice_payment_reference_release": "cea6b44d44353d89a7987e868245e2d0",
     "agency_payment_safeguard_guard": "f2bc0d87f17c6b85f0548d7fc055deb5",
-    "agency_payment_safeguards_missing": "6a65f6cd344a58ccae7cdb41fe77756f",
+    "agency_payment_safeguards_missing": "602752dca34b5e126c6aed1488218036",
     "alert_channel_result": "eb12e8f4556e97b5c8127f83e0bde4f2",
     "alert_delivery_health": "9f1488bb5f0db792c473663364b66178",
     "alert_next_attempt_at": "62eea038c50cd1b0ff77e3e1b0bd12b3",
@@ -47016,11 +47081,11 @@
     "kyc_hmac_sha256": "be6c39a3c9dd01b6c8f9102b080820e5",
     "ledger_adjustment_post": "ea7b8b5ee30e534778e0bbb64736aa3a",
     "ledger_adjustments_guard": "6e22257b5a6001d911f0d80dcba5db0b",
-    "ledger_admin_creator_rates": "418742c24baf988c54c3525c8fe7eea3",
+    "ledger_admin_creator_rates": "b9201d5e36aafb4af0e77935223eb936",
     "ledger_admin_entries": "580199c0981e5fef88769a84da63a334",
     "ledger_admin_summary": "49bdfd88b808bb807b606ba29babc2f3",
     "ledger_carry_forward": "f0660f00735cbe371e692b8f8f05ca1d",
-    "ledger_creator_rate_set": "9967ba7b80cfb48426d1884ea9ee2a49",
+    "ledger_creator_rate_set": "4d0503bef56c52b49c6e4bfa7c0ad03a",
     "ledger_creator_rates_guard": "68e43dcb41c021cd96135e58a13d28b6",
     "ledger_entries_append_only": "505d4775cc4212b3465dada2ac70fd95",
     "ledger_fx_account_holds": "77b6ad5635a5b2dd383a530b24b59962",
@@ -47117,6 +47182,7 @@
     "payment_accounting_settle_failed": "f890f38f126c895a3ad371367797cdcd",
     "payment_accounting_state_guard": "cfe45cfb93b783eb743ab686f7a75e0a",
     "payment_attempt_mark_final": "98a0c1e5835e6405c02958ab5684e812",
+    "payment_capture_resolve": "1b6afdc8b80970b19658439caff43d27",
     "payment_evidence_fp": "b77b0165a8bb101cd87d8d1d68ea87dd",
     "payment_evidence_guard": "c3612b809be594eec6a03f210ca2aee2",
     "payment_launch_readiness": "3a82ba51710a7e3f946229ecaf405cb6",
@@ -47130,7 +47196,7 @@
     "payment_reconciler_record": "2627169aad48fd26c7841c19c3072f5c",
     "payment_recover_captured": "c0e60ef5751916406bacd8a85ca7af2c",
     "payment_recover_captured_stripe": "6c23230629dc7977ee627643a40851f4",
-    "payment_refund_confirm": "12ab903027c8a366496db66ddc255017",
+    "payment_refund_confirm": "ce71e7fce00b9ad64cb4b62940f23e9d",
     "payment_reversal_monitor": "9d9e84d6585e248f7da05dd7f3bf9cdd",
     "payment_reversal_monitor_failed": "e529c363916b870356a36b5ff3b7fb1d",
     "payment_stripe_coverage": "57840401b6da46409aaa81b7f96f7da7",
@@ -47159,7 +47225,7 @@
     "system_alert_delivered": "3f4ccc40bbc69cbee2b9e26c814f7337",
     "system_alert_delivery_status": "0dac4ee63f7b221ac607b0f924bdf15f",
     "system_alert_rearm": "a4d5a79fd83df63e48204ec9c3c1ec03",
-    "system_alert_record": "f3a5ac94b82b570851dd8cfc1955d573"
+    "system_alert_record": "e6d2a8051529b006d341415b202e934c"
    },
    "read_relations": [
     "agency_commission_accruals",

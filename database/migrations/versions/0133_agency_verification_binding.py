@@ -1,8 +1,8 @@
 """The passkey for an agency's payee verification covers exactly what is recorded (owner 2026-12-22). Draft:
 deployment needs its own go.
 
-Revision ID: 9024 (placeholder; 0133 is allocated and is taken at the merge, after 0132)
-Revises: 0124 (temporary)
+Revision ID: 0133
+Revises: 0124
 
 * agency_verification_record: 0104's text with five changes (same signature, result columns, owner and ACL).
   1. 'verify' is approved for exactly the row it stores. The parameters are read back from the stored row: the action,
@@ -37,13 +37,13 @@ import pathlib
 
 from alembic import op
 
-revision = "9024"
+revision = "0133"
 down_revision = "0124"
 branch_labels = None
 depends_on = None
 
 _PATH = pathlib.Path(__file__).with_name("0104_agency_verification_activation.py")
-_SPEC = importlib.util.spec_from_file_location("_hyperchat_0104_for_9024", _PATH)
+_SPEC = importlib.util.spec_from_file_location("_hyperchat_0104_for_0133", _PATH)
 _M = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_M)
 

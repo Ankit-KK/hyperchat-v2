@@ -146,7 +146,7 @@ def test_active_the_database_refuses_both_writes_without_a_grant_whatever_the_ca
     sid = make_streamer("authtest-seca-guard", user_id=make_user("seca-guard-owner" + DOMAIN))
     app_id = rejected_application("seca-guard-app")
     who = make_user("seca-guard-admin" + DOMAIN, role="admin")
-    browser(api, "seca-guard-admin" + DOMAIN)  # signed in: only the missing passkey is left to refuse (9025)
+    browser(api, "seca-guard-admin" + DOMAIN)  # signed in: only the missing passkey is left to refuse (0135)
     set_enforcement("active")
     for sql, args in (("UPDATE public.streamers SET soundboard_enabled = true WHERE id = %s", (sid,)),
                       ("UPDATE public.user_signups SET review_status = 'submitted', rejection_reason = NULL, "

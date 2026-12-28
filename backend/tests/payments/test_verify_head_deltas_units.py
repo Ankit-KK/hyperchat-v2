@@ -2785,14 +2785,14 @@ def test_the_owner_records_head_opens_only_the_receipt_and_the_closed_transfer_t
     assert found(at(OWNER_RECORDS_HEAD), OWNER_RECORDS_HEAD) == []
 
 
-PAYEE_BINDING_HEAD = "9024"  # the payee verification's passkey covers what is recorded
+PAYEE_BINDING_HEAD = "0133"  # the payee verification's passkey covers what is recorded
 AGENCY_PAYMENT_LIST = "agency_payment_safeguards_missing"
 FIXTURE_PAYEE_BINDING = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PAYEE_BINDING_HEAD}.json"))
                                    .read_text(encoding="utf-8"))
 
 
 def test_the_payee_binding_head_repins_only_the_list_of_agency_payment_safeguards():
-    """Head 9024: one pin moves, the text of 0123's list; every other expectation is the preceding head's exactly; pinned
+    """Head 0133: one pin moves, the text of 0123's list; every other expectation is the preceding head's exactly; pinned
     by its fixture. The pin is the migration's own text, and its agency function is not a PAY-15 object."""
     heads = list(verify.HEAD_DELTAS)
     snap = snapshot.canonical(after_fields(PAYEE_BINDING_HEAD))
@@ -2811,13 +2811,13 @@ def test_the_payee_binding_head_repins_only_the_list_of_agency_payment_safeguard
     assert found(at(PAYEE_BINDING_HEAD), PAYEE_BINDING_HEAD) == []
 
 
-RECORDS_HEAD = "9025"  # audit records only as the API's own transaction made them
+RECORDS_HEAD = "0135"  # audit records only as the API's own transaction made them
 FIXTURE_RECORDS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{RECORDS_HEAD}.json"))
                              .read_text(encoding="utf-8"))
 
 
 def test_the_audit_record_rights_head_adds_only_the_session_check():
-    """Head 9025: administrators' records and accounts, none a PAY-15 payment object. Its expectations are the preceding
+    """Head 0135: administrators' records and accounts, none a PAY-15 payment object. Its expectations are the preceding
     head's and admin_session_hold, which nobody may run; pinned by its fixture."""
     heads = list(verify.HEAD_DELTAS)
     snap = snapshot.canonical(after_fields(RECORDS_HEAD))
@@ -2845,13 +2845,13 @@ def test_a_weaker_session_check_is_reported(change):
         assert found(cat, head) == ["body_drift" if "src" in change else "security"]
 
 
-DECISIONS_HEAD = "9026"  # a passkey for rejections and administrators' renames
+DECISIONS_HEAD = "0136"  # a passkey for rejections and administrators' renames
 FIXTURE_DECISIONS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{DECISIONS_HEAD}.json"))
                                .read_text(encoding="utf-8"))
 
 
 def test_the_decision_passkeys_head_moves_no_payment_expectation():
-    """Head 9026: applications and creators' names, none a PAY-15 payment object; its expectations are the preceding
+    """Head 0136: applications and creators' names, none a PAY-15 payment object; its expectations are the preceding
     head's exactly; pinned by its fixture."""
     heads = list(verify.HEAD_DELTAS)
     snap = snapshot.canonical(after_fields(DECISIONS_HEAD))
@@ -2864,13 +2864,13 @@ def test_the_decision_passkeys_head_moves_no_payment_expectation():
     assert found(at(DECISIONS_HEAD), DECISIONS_HEAD) == []
 
 
-SESSIONS_HEAD = "9027"  # an administrator's name only while they are signed in
+SESSIONS_HEAD = "0137"  # an administrator's name only while they are signed in
 FIXTURE_SESSIONS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SESSIONS_HEAD}.json"))
                               .read_text(encoding="utf-8"))
 
 
 def test_the_administrator_sessions_head_re_pins_three_bodies_and_nothing_else():
-    """Head 9027: 24 bodies ask for a signed-in administrator, two of them pinned here, and the list of agency payment
+    """Head 0137: 24 bodies ask for a signed-in administrator, two of them pinned here, and the list of agency payment
     safeguards expects the new text of a third; every other expectation is the preceding head's."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(SESSIONS_HEAD) - 1]))
@@ -2886,13 +2886,13 @@ def test_the_administrator_sessions_head_re_pins_three_bodies_and_nothing_else()
     assert found(at(SESSIONS_HEAD), SESSIONS_HEAD) == []
 
 
-AGENCY_PAYMENTS_HEAD = "9028"  # an agency invoice that had a payment keeps its amount
+AGENCY_PAYMENTS_HEAD = "0138"  # an agency invoice that had a payment keeps its amount
 FIXTURE_AGENCY_PAYMENTS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{AGENCY_PAYMENTS_HEAD}.json"))
                                      .read_text(encoding="utf-8"))
 
 
 def test_the_agency_payment_safeguards_head_repins_only_the_list_of_agency_payment_safeguards():
-    """Head 9028: agency invoices and their hand-made records, none a PAY-15 payment object. One pin moves, the
+    """Head 0138: agency invoices and their hand-made records, none a PAY-15 payment object. One pin moves, the
     migration's own text of 0123's list; every other expectation is the preceding head's; pinned by its fixture."""
     head, fixture = AGENCY_PAYMENTS_HEAD, FIXTURE_AGENCY_PAYMENTS
     heads = list(verify.HEAD_DELTAS)
@@ -2906,3 +2906,19 @@ def test_the_agency_payment_safeguards_head_repins_only_the_list_of_agency_payme
     assert before["pins"][name] != _statement_objects([sql])[0][name]
     assert snap == {**before, "pins": {**before["pins"], name: _statement_objects([sql])[0][name]}}
     assert found(at(head), head) == []
+
+
+APPROVAL_SESSION_HEAD = "0134"
+FIXTURE_APPROVAL_SESSION = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{APPROVAL_SESSION_HEAD}.json"))
+                                      .read_text(encoding="utf-8"))
+
+
+def test_the_approval_session_head_is_its_generated_snapshot():
+    """Head 0134: what the verifier expects there is exactly the committed snapshot, and it accepts that catalog."""
+    snap = snapshot.canonical(after_fields(APPROVAL_SESSION_HEAD))
+    assert list(FIXTURE_APPROVAL_SESSION["heads"]) == [APPROVAL_SESSION_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_APPROVAL_SESSION["heads"][APPROVAL_SESSION_HEAD]
+    assert snap == FIXTURE_APPROVAL_SESSION["snapshots"][FIXTURE_APPROVAL_SESSION["heads"][APPROVAL_SESSION_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, APPROVAL_SESSION_HEAD) == FIXTURE_APPROVAL_SESSION["behaviours"][
+        FIXTURE_APPROVAL_SESSION["behaviour_heads"][APPROVAL_SESSION_HEAD]]
+    assert found(at(APPROVAL_SESSION_HEAD), APPROVAL_SESSION_HEAD) == []
