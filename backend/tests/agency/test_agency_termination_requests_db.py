@@ -558,10 +558,9 @@ def _migration():
     return module
 
 
-def _decide_without_the_advisory_lock() -> str:
+def _decide_without_the_advisory_lock(shipped: str) -> str:
     """The function as it was before the correction: the same text with the per-agency advisory lock taken out."""
-    sql = _migration().DECIDE_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
-    old, count = re.subn(r"        PERFORM pg_advisory_xact_lock\(.*?::text\)\);\n", "", sql, flags=re.S)
+    old, count = re.subn(r"        PERFORM pg_advisory_xact_lock\(.*?::text\)\);\n", "", shipped, flags=re.S)
     assert count == 1
     return old
 
@@ -604,8 +603,9 @@ def test_a_decision_and_a_direct_termination_wait_in_one_order_and_never_deadloc
     with fixture_db() as conn:
         agency = str(conn.execute("SELECT agency_id FROM public.agency_affiliations WHERE id = %s", (p.aff,)).fetchone()[0])
         space = _migration().INVOICING_LOCK_SPACE
+        shipped = conn.execute("SELECT pg_get_functiondef(%s::regprocedure)", (_migration().DECIDE,)).fetchone()[0]
         if not fixed:
-            conn.execute(_decide_without_the_advisory_lock())
+            conn.execute(_decide_without_the_advisory_lock(shipped))
     results = {}
 
     def decide():
@@ -667,4 +667,4 @@ def test_a_decision_and_a_direct_termination_wait_in_one_order_and_never_deadloc
             assert deadlocked, f"the old function must deadlock in this order: {results}"
     finally:
         with fixture_db() as conn:  # the corrected function back, whatever happened
-            conn.execute(_migration().DECIDE_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION"))
+            conn.execute(shipped)

@@ -3117,6 +3117,18 @@ HEAD_DELTAS = {
     "0136": no_payment_delta("a passkey for rejecting a creator's or an agency's application and for an administrator's "
                              "rename, a creator's name only with its record, and which records a passkey "
                              "proves. No PAY-15 payment object, role or grant on one changes"),
+    "0137": _delta(
+        "every function that takes an administrator's name asks for one who is signed in (0137, owner 2026-12-23): 24 "
+        "bodies change by that question, asked again before a write (admin_session_hold, 0135), and by their refusal of a "
+        "stricter isolation level (same signatures, definers and ACLs), two of them pinned here: "
+        "ledger_creator_rate_set and ledger_admin_creator_rates (0102's). 0122 has the check of the ledger's entry list, "
+        "summary and settlement preview. A trigger asks the same of an invitation (user_invites is not in TRIGGER_RELS). "
+        "agency_payment_safeguards_missing expects the new text of agency_verification_record, one of the 24. "
+        "No table, table grant, role, rate row, ledger entry or rule changes.",
+        pins={"agency_payment_safeguards_missing": "8b71340b0b1b9d028e6695aa4bb5bb18",
+              "ledger_creator_rate_set": "9967ba7b80cfb48426d1884ea9ee2a49",  # re-pinned; md5(prosrc) of the rendered bodies
+              "ledger_admin_creator_rates": "418742c24baf988c54c3525c8fe7eea3"},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

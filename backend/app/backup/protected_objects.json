@@ -2163,6 +2163,10 @@
     "hyperchat_app"
    ]
   },
+  "public.user_invites_administrator()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.user_invites_signup_immutable()": {
    "from": "0001",
    "public": true,
@@ -7425,5 +7429,5 @@
    }
   }
  },
- "through": "0136"
+ "through": "0137"
 }

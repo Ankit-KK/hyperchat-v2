@@ -46,8 +46,9 @@ Admin review (admin session and CSRF, admin tier):
 
 The database owns the rules: hyperchat_app may insert only an application's own columns and read; the review
 columns, the agency and the append-only review events are written only by the SECURITY DEFINER functions
-`agency_application_approve` and `agency_application_reject` (EXECUTE hyperchat_app only). Both check for an active
-admin and lock the application, so concurrent decisions serialise; approval claims the step-up grant at its own write.
+`agency_application_approve` and `agency_application_reject` (EXECUTE hyperchat_app only). Both, like every other
+function here that takes an administrator's name, check for an administrator who is signed in (migration 0137,
+`docs/admin-audit-log.md`) and lock the application, so concurrent decisions serialise; approval claims the step-up grant at its own write.
 
 ## Agency accounts and the portal (G02)
 
@@ -210,7 +211,8 @@ verification and affiliation activation" below): an affiliation becomes `active`
 `agency_affiliation_activate`, which follows 0082's requirement exactly. In one transaction, as the schema owner, it
 calls `kyc_identity_match_cases_open(<creator owner's user id>)` (the 0082 advisory lock, held to commit), reads
 `agency_identity_verdict(signup)`, and activates only on `none`. On any other answer it refuses, writes nothing else and
-**commits**, so the opened cases stay for the owner's review. 0082 ships disabled (`unavailable`), so nothing activates
+**commits**, so the opened cases stay for the owner's review. If the administrator's session ends during the identity
+check, it raises instead: nothing is written, and the route answers 403 (0137). 0082 ships disabled (`unavailable`), so nothing activates
 today, and no agency ever sees the verdict or a case.
 
 Admin: `GET /api/v1/admin/agency-affiliations?state=needs_admin_review|pending_identity|refused|all`, `GET .../{id}`

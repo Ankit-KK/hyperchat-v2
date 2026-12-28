@@ -9737,6 +9737,81 @@ def test_0136_changes_exactly_the_listed_objects_and_its_downgrade_restores_ever
     assert _version() == HEAD
 
 
+# ── 0137: an administrator who is signed in ──
+CALLED_0137 = {  # the API's role alone may run them; 0122 has the other three of the owner's decision
+    "agency_application_approve(uuid,uuid)", "agency_application_reject(uuid,uuid,text)",
+    "agency_owner_invite_issue(uuid,uuid,text,integer)", "agency_owner_invite_withdraw(uuid,uuid)",
+    "agency_affiliation_resolve(uuid,uuid,text,text)", "agency_affiliation_activate(uuid,uuid)",
+    "agency_affiliation_terminate(uuid,uuid,text,text)", "agency_termination_request_decide(uuid,uuid,text,text)",
+    "agency_classify(uuid,uuid,text,text)", "agency_close(uuid,uuid,text,text)", "agency_suspend(uuid,uuid,text,text)",
+    "agency_reinstate(uuid,uuid,text)", "agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)",
+    "agency_commission_rate_set(uuid,uuid,integer,bigint,text)",
+    "agency_invoice_threshold_set(uuid,uuid,text,bigint,text)", "agency_invoice_decide(uuid,uuid,text,text)",
+    "agency_invoice_payment_record(uuid,uuid,date,text,text,text,text)",
+    "agency_invoice_payment_correct(uuid,uuid,uuid,date,text,text,text,text,text)",
+    "agency_invoice_payment_void(uuid,uuid,text)",
+    "ledger_creator_rate_set(uuid,integer,timestamp with time zone,text,uuid)",
+    "ledger_admin_creator_rates(uuid,uuid,integer,integer)", "ledger_admin_fx(uuid,uuid,integer)",
+    "creator_classify(uuid[],uuid,text,text)",
+    "kyc_clear_payout_hold(uuid,uuid,text)", "kyc_apply_refresh(uuid,text,jsonb,timestamp with time zone,uuid)",
+}
+LIST_0137 = "agency_payment_safeguards_missing()"  # test_admin_session_functions.py compares its text
+WRITE_0137 = "agency_invoice_payment_write(uuid,uuid,uuid,text,date,text,text,text,text)"  # what two of them call; no runtime role may
+WRAPPERS_0137 = {f for f in CALLED_0137 if f.startswith(("agency_invoice_payment_record(", "agency_invoice_payment_correct("))}
+
+
+def _execute_0137() -> dict[str, tuple]:
+    """From the catalogue: who may run each function (every role but its owner's side, and PUBLIC), its owner, whether
+    it runs as its owner with a fixed search path, and the stored grants themselves."""
+    with _owner() as conn:
+        return {r[0]: r[1:] for r in conn.execute("""
+            SELECT f.oid::regprocedure::text,
+                   (SELECT array_agg(r.rolname::text ORDER BY r.rolname) FROM pg_roles r
+                     WHERE r.rolname LIKE 'hyperchat\\_%%' AND r.rolname NOT IN ('hyperchat_owner', 'hyperchat_migrator')
+                       AND has_function_privilege(r.oid, f.oid, 'EXECUTE')),
+                   f.proacl IS NULL OR EXISTS (SELECT 1 FROM aclexplode(f.proacl) x WHERE x.grantee = 0),
+                   f.proowner::regrole::text, f.prosecdef, f.proconfig, f.proacl::text
+              FROM pg_proc f WHERE f.pronamespace = 'public'::regnamespace AND f.oid::regprocedure::text = ANY(%s)""",
+            ([*CALLED_0137, WRITE_0137],))}
+
+
+def test_0137_changes_exactly_25_function_texts_one_trigger_and_no_right(monkeypatch):
+    """The real rights of the 25 functions and of the writer behind two of them, before, after and after the downgrade:
+    the same. Besides, the list that knows one of their texts, and one trigger and its function, which nobody may run. The downgrade restores everything.
+    (What the check refuses: backend/tests/stepup/test_admin_session_functions_db.py.)"""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0137").down_revision
+    try:
+        command.downgrade(cfg, base)
+        before, rights = _whole_schema(), _execute_0137()
+        assert len(CALLED_0137) == 25 and set(rights) == CALLED_0137 | {WRITE_0137}
+        for name, (roles, public, owner, definer, config, _) in rights.items():
+            assert roles == (None if name == WRITE_0137 else ["hyperchat_app"]), name
+            assert (public, owner, definer) == (False, "hyperchat_owner", True), name
+            assert any(c.startswith("search_path=") for c in config), name
+        command.upgrade(cfg, "0137")
+        after = _whole_schema()
+        assert _execute_0137() == rights
+        assert {k for k in before if before[k] != after[k]} == {"functions", "triggers"}
+        assert before["triggers"] < after["triggers"]
+        assert [t[:2] for t in after["triggers"] - before["triggers"]] == [("user_invites", "user_invites_administrator")]
+        lost, new = before["functions"] - after["functions"], after["functions"] - before["functions"]
+        (guard,) = [f for f in new if f[0] == "user_invites_administrator()"]
+        assert guard[2:] == ("hyperchat_owner", "{hyperchat_owner=X/hyperchat_owner}")
+        new.remove(guard)
+        assert {f[0] for f in lost} == {f[0] for f in new} == (CALLED_0137 - WRAPPERS_0137) | {WRITE_0137, LIST_0137}
+        assert len(new) == 25 and {(f[0], *f[2:]) for f in lost} == {(f[0], *f[2:]) for f in new}  # owner, grants
+        command.downgrade(cfg, base)
+        assert _whole_schema() == before and _execute_0137() == rights
+        command.upgrade(cfg, "0137")
+        assert _whole_schema() == after and _execute_0137() == rights
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
 # ── 0134: passkeys for refund confirmations and captured-payment resolutions ──
 def _refund_capture_0134() -> tuple:
     with _owner() as conn:

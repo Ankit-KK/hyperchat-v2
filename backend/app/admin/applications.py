@@ -23,7 +23,7 @@ from app.admin.repository import CreatorConflict, insert_creator
 from app.admin.service import AdminService, creator_conflict
 from app.auth.email import render
 from app.auth.repository import User
-from app.auth.service import AuthError, AuthService
+from app.auth.service import INVITER_NOT_SIGNED_IN, AuthError, AuthService
 from app.auth.tokens import new_hex_token, sha256_hex
 from app.security.audit import security_event
 from app.stepup.actions import StepUp, signable
@@ -370,6 +370,8 @@ class ApplicationService:
             try:  # a presented grant is consumed and claimed by 0027's anchor, as before
                 result, invite = await self.repo.issue_invite(signup_id, admin.id, sha256_hex(token), ttl, grant)
             except psycopg.errors.InsufficientPrivilege as exc:
+                if INVITER_NOT_SIGNED_IN in str(exc):
+                    self._check("not_authorized")
                 if "step-up" not in str(exc):
                     raise
                 raise StepUpRequired("application.invite", f"application:{signup_id}", {}) from None

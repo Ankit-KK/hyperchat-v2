@@ -13,7 +13,7 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 - **`accounts_since`:** from when the `accounts` area is complete. Earlier account changes are only in the server log,
   except invitations and Google links.
 - **`proof`:** how the named account was established. `passkey`: this administrator's passkey approved exactly this
-  change. `session`: the account the API named, without a passkey. The records of migration 0135
+  change. `session`: the account the API named, without a passkey. The records of migrations 0135 and 0137
   (below) need an administrator who is signed in. Empty: not
   an account, not recorded, or from before migration 0135 with a passkey whose purpose is not certain. It comes from
   `stepup_actor_records` through `admin_record_proof()` (migration 0136), which the API may only
@@ -95,7 +95,7 @@ The first three and the last are the ones the test finds. All: owner `hyperchat_
 | `kyc_change_creator_status` | `hyperchat_lifecycle` | creator, change, expected status, administrator, reason, expected payment account | Changes a creator's status, which no API role may do. The name is an administrator who is signed in; activating and reactivating need the passkey once enforcement is active |
 | `onboarding_auto_activate` | `hyperchat_lifecycle` | creator, expected payment account | The automatic activation. It takes no name and records nobody |
 | `onboarding_issue_invite` | `hyperchat_lifecycle` | application, hash of the link, days valid, administrator, automatic or not | An approved application's invitation without a passkey (migration 0038). The name is an administrator who is signed in, or nobody when automatic |
-| `agency_application_reject`, `agency_application_approve` | `hyperchat_app` | application, administrator (and the reason) | The only writers of an agency application's decision. Both need the administrator's passkey, a rejection in draft too (0136) |
+| `agency_application_reject`, `agency_application_approve` | `hyperchat_app` | application, administrator (and the reason) | The only writers of an agency application's decision. Both need the administrator's passkey, a rejection in draft too (0136). Since 0137 the name is an administrator who is signed in |
 | `agency_affiliation_refused_rejects_application` | nobody (a trigger) | none: the refused partnership's row | Rejects the application of an existing creator who used an agency invitation. It records nobody |
 
 0136 adds three functions with the same owner and search path. Two are triggers nobody may run:
@@ -107,6 +107,26 @@ the owner, for migrations or as `hyperchat_stepup`, which makes the passkey gran
 
 This does not claim complete protection against concurrent changes; the documented limits are in the internal
 design record.
+
+## Only an administrator who is signed in (migration 0137)
+
+**Until the write is finished:** each of 0137's functions that writes also calls `admin_session_hold` (above), after its
+own locks and before its first write. The two reads only check, through `admin_session_present` (0122), so a statement or
+cursor that began before the session ended is refused too. All
+of them refuse REPEATABLE READ and SERIALIZABLE.
+
+**The rule:** 28 functions that take an administrator's name refuse one who has no live session. 0137 changes 25 of them (agencies, creator fees and rates, exchange-rate page,
+creator classification, KYC). 0122 changes the ledger's entry list, its summary and the settlement preview.
+
+**Invitations (0137):** an invitation that the API writes itself names such an administrator too, never nobody. An
+automatic invitation still names nobody; it is written by `onboarding_issue_invite` only.
+
+- **Refused:** never signed in; session expired (idle or absolute) or ended, also ended in the same transaction; account
+  switched off; no administrator any more; unknown id; no name.
+- **The answer** is `not_authorized` (for `agency_owner_invite_withdraw`: `false`). Nothing is written.
+- **Passkeys are unchanged.** Every action that needed one still does. A session never replaces it.
+- **Automatic work is unchanged.** Didit's signed webhook names nobody and needs no session.
+- **Rights are unchanged:** `hyperchat_app` alone may run the 28. The invitation's trigger function may be run by nobody.
 
 **A former or deleted administrator.**
 

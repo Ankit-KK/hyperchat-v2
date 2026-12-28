@@ -21,7 +21,7 @@ from tests.integration import (
     db,
     fixture_db,
     make_streamer,
-    make_user,
+    make_admin,
     new_browser,
     requires_db,
     signed_in,
@@ -392,7 +392,7 @@ def test_only_the_issuing_admin_withdraws_an_open_owner_invite(portal):
     the link may withdraw it; anyone else (a non-admin id, another admin, a random id) changes nothing."""
     agency_id, headers = approved_agency(portal, "ag-withdraw")
     invite(portal, agency_id, headers)
-    make_user("ag-withdraw-other" + DOMAIN, role="admin")
+    make_admin("ag-withdraw-other" + DOMAIN)
     with fixture_db() as conn:
         boss, other = (conn.execute("SELECT id::text FROM public.users WHERE email = %s", (e + DOMAIN,)).fetchone()[0]
                        for e in ("ag-withdraw-boss", "ag-withdraw-other"))

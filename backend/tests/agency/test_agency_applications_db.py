@@ -18,7 +18,7 @@ from tests.integration import (
     CaptureSender,
     db,
     fixture_db,
-    make_user,
+    make_admin,
     new_browser,
     requires_db,
     signed_in,
@@ -265,7 +265,7 @@ def test_no_runtime_role_writes_the_review_or_an_agency(agency_app):
 def test_enforced_step_up_refuses_an_approval_without_its_grant(agency_app):
     from tests.onboarding.conftest import set_enforcement
     aid = apply(agency_app, "agency-stepup")
-    make_user("agency-stepup-boss" + DOMAIN, role="admin")
+    make_admin("agency-stepup-boss" + DOMAIN)
     with fixture_db() as conn:
         admin_id = conn.execute("SELECT id::text FROM public.users WHERE email = %s",
                                 ("agency-stepup-boss" + DOMAIN,)).fetchone()[0]
@@ -280,7 +280,7 @@ def test_enforced_step_up_refuses_an_approval_without_its_grant(agency_app):
 
 def test_concurrent_approvals_create_exactly_one_agency(agency_app):
     aid = apply(agency_app, "agency-race")
-    make_user("agency-race-boss" + DOMAIN, role="admin")
+    make_admin("agency-race-boss" + DOMAIN)
     with fixture_db() as conn:
         admin_id = conn.execute("SELECT id::text FROM public.users WHERE email = %s",
                                 ("agency-race-boss" + DOMAIN,)).fetchone()[0]
