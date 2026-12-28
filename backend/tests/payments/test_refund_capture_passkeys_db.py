@@ -1,9 +1,11 @@
 """Q-111 / migration 0134 on PostgreSQL 17: confirming a queued refund and resolving a captured payment need a passkey
 approval of exactly that case, amount and outcome, through the real API, verifier and definers."""
 
+import re
 import secrets
 import threading
 import uuid
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -287,6 +289,22 @@ def test_the_list_shows_every_value_of_the_case_the_approval_binds(app, action, 
     path, key = LISTS[action]
     row, = [r for r in admin.b.get(f"/api/v1/admin/payments/{path}").json()[key] if r["payment_id"] == case.pid]
     assert {k: row[SHOWN[action][k]] for k in bound} == bound  # a value bound later and not listed here fails too
+
+
+@both_actions
+def test_the_page_compares_exactly_the_values_the_approval_binds(action):
+    """The page's builder has every name of SHOWN, each from the field SHOWN names, and the two of the outcome
+    (Case.params), and nothing else."""
+    source = (Path(__file__).parents[3] / "frontend/apps/admin/lib/refunds.ts").read_text(encoding="utf-8")
+    builder, row, form, outcome = {
+        CONFIRM: ("refundApproval", "r", "{ reason: string; reference: string }", ["...body"]),
+        RESOLVE: ("captureApproval", "c", "Resolution", ["resolution: body.reason", "refund_id: body.refund_id"]),
+    }[action]
+    found = re.findall(rf"export const {builder} = \({row}: \w+, body: {re.escape(form)}\) => "
+                       r"\(\{\n(.*?)\n\}\);", source, re.S)
+    assert len(found) == 1
+    built = [line.strip().removesuffix(",").removesuffix(" ?? null") for line in found[0].splitlines()]
+    assert sorted(built) == sorted([f"{name}: {row}.{field}" for name, field in SHOWN[action].items()] + outcome)
 
 
 def test_a_partly_refunded_capture_shows_what_its_approval_binds(app):

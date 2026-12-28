@@ -530,9 +530,10 @@ function Payments({ ctx }: { ctx: Ctx }) {
     if (busy) return false;
     setBusy(true);
     setNote(null);
+    const params = captureApproval(c, body);
     const r = await guard(
-      { action: "payment.capture.resolve", target: `payment:${c.payment_id}` },
-      captureApproval(c, body),
+      { action: "payment.capture.resolve", target: `payment:${c.payment_id}`, params },
+      params,
       (g) => ops.resolve(c.payment_id, body, g),
       { always: true },
     );

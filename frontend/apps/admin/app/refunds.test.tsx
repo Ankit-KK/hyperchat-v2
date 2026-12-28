@@ -203,7 +203,13 @@ describe("refund queue", () => {
         /duplicate payment pay_ABC123 \(500\.00 INR, razorpay account primary, order order_1; signed refunds so far: none recorded\) was made in the provider's dashboard, reference rfnd_XYZ: "Duplicate of order_1/,
       ),
     ).toBeTruthy();
-    expect(expected).toEqual([{ action: "payment.refund.confirm", target: "payment:pay_ABC123" }]);
+    expect(expected).toEqual([
+      {
+        action: "payment.refund.confirm",
+        target: "payment:pay_ABC123",
+        params: params({ reason: "Duplicate of order_1, refunded in the dashboard" }),
+      },
+    ]);
     const sent = {
       method: "POST",
       path: "/api/v1/admin/payments/refund-queue/pay_ABC123/confirm",

@@ -140,11 +140,12 @@ function RefundItem({
             const built = refundBody({ reason, reference });
             setProblem(built.ok ? null : built.text);
             if (!built.ok) return;
+            const params = refundApproval(r, built.body);
             void run(
               () =>
                 guard(
-                  { action: "payment.refund.confirm", target: `payment:${r.payment_id}` },
-                  refundApproval(r, built.body),
+                  { action: "payment.refund.confirm", target: `payment:${r.payment_id}`, params },
+                  params,
                   (g) => ops.confirmRefund(r.payment_id, built.body, g),
                   { always: true },
                 ),

@@ -354,7 +354,22 @@ describe("operations", () => {
         /payment pay_ABC123 \(150\.00 INR, razorpay account primary, order order_1; signed refunds so far: none recorded\) was refunded by hand in the Razorpay dashboard \(refund rfnd_XYZ\). It then leaves this list. This only records it: it never refunds anything and moves no money/,
       ),
     ).toBeTruthy();
-    expect(expected).toContainEqual({ action: "payment.capture.resolve", target: "payment:pay_ABC123" });
+    expect(expected).toContainEqual({
+      action: "payment.capture.resolve",
+      target: "payment:pay_ABC123",
+      params: {
+        account: "primary",
+        alert_id: "a1",
+        amount_minor: 15000,
+        currency: "INR",
+        donation_id: null,
+        order_id: "order_1",
+        provider: "razorpay",
+        refunded_minor: 0,
+        resolution: "refunded",
+        refund_id: "rfnd_XYZ",
+      },
+    });
     const body = { reason: "refunded", refund_id: "rfnd_XYZ" };
     const sent = () => calls.filter((c) => c.name === "resolve").map((c) => c.args);
     expect(sent()).toEqual([["pay_ABC123", body, null]]); // refused by the API: nothing is recorded yet
