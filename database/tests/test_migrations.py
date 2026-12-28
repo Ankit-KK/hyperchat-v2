@@ -9443,3 +9443,38 @@ def test_0124_round_trip_keeps_old_receipts_and_refuses_while_an_owners_receipt_
             conn.execute("ALTER TABLE public.ledger_settlement_batches ENABLE TRIGGER USER")
         command.upgrade(cfg, "head")
     assert _version() == HEAD and _owner_records_0124() == after
+
+
+# ── 0147: two indexes for the ledger's searches by payment and by creator ──
+def _ledger_indexes() -> dict[str, tuple]:
+    """{name: (definition, valid, ready)} of every index on ledger_entries."""
+    with _owner() as conn:
+        return {name: rest for name, *rest in conn.execute(
+            "SELECT i.indexrelid::regclass::text, pg_get_indexdef(i.indexrelid), i.indisvalid, i.indisready "
+            "FROM pg_index i WHERE i.indrelid = 'public.ledger_entries'::regclass")}
+
+
+def test_0147_adds_two_valid_indexes_and_the_downgrade_takes_only_those(monkeypatch):
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0147").down_revision
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, base)
+        before = _ledger_indexes()
+        assert not {name for name in before if name.split(".")[-1] in (
+            "ledger_entries_payment_idx", "ledger_entries_streamer_idx")}
+        command.upgrade(cfg, "0147")
+        after = _ledger_indexes()
+        assert before.items() <= after.items()
+        assert {name.split(".")[-1]: rest for name, rest in after.items() if name not in before} == {
+            "ledger_entries_payment_idx": [
+                "CREATE INDEX ledger_entries_payment_idx ON public.ledger_entries USING btree "
+                "(provider, provider_payment_id, id) WHERE (entry_kind = 'gross_recognized'::text)", True, True],
+            "ledger_entries_streamer_idx": [
+                "CREATE INDEX ledger_entries_streamer_idx ON public.ledger_entries USING btree (streamer_id)", True, True]}
+        command.downgrade(cfg, base)
+        assert _ledger_indexes() == before
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD and _ledger_indexes() == after

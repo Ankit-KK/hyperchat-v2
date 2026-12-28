@@ -163,6 +163,22 @@ function SyncCard({ state: p }: { state: SyncProvider }) {
 const amount = (minor: number | null, currency: string | null) =>
   minor == null ? "not given" : currency ? major(minor, currency) : "not shown: currency unknown";
 
+/** 0094's statuses, each with what the stored lines and receipts show. None says that every line is stored: missing lines
+ *  can cancel each other out. */
+const STATUS: Record<string, string> = {
+  matched: "The stored lines add up to the bank receipt.",
+  over: "The bank receipt is higher than the stored lines. Lines may be missing, or the bank amount differs.",
+  short: "The bank receipt is lower than the stored lines. Lines may be missing, or the bank amount differs.",
+  no_receipt: "No bank receipt is recorded for this settlement yet. Not known whether all lines are stored.",
+  late: "No bank receipt is recorded for this settlement, and it is overdue. Not known whether all lines are stored.",
+  unreconcilable: "The amounts are in different currencies, so they are not compared.",
+  unexpected_receipt: "No stored settlement belongs to this bank receipt.",
+  accounted: "The settlement of this bank receipt is stored. Its own row says whether the amounts agree.",
+  withdrawn: "This bank receipt was withdrawn or replaced.",
+};
+const status = (name: string) =>
+  name.replaceAll("_", " ") + (Object.hasOwn(STATUS, name) ? `: ${STATUS[name]}` : "");
+
 function Reconciliations({ ctx }: { ctx: Ctx }) {
   const [openOnly, setOpenOnly] = useState(true);
   const list = useList(ctx, () => settlements.reconciliations(openOnly), [openOnly]);
@@ -186,7 +202,7 @@ function Reconciliations({ ctx }: { ctx: Ctx }) {
             "Stage",
             "Settlement",
             "Status",
-            "Provider net",
+            "Sum of stored lines", // basis line_sum, the only one there is
             "Bank receipts",
             "Difference",
             "Checked",
@@ -196,7 +212,7 @@ function Reconciliations({ ctx }: { ctx: Ctx }) {
             NAMES[r.provider],
             r.stage,
             r.settlement_ref ?? `receipt ${r.receipt_id}`,
-            r.class.replaceAll("_", " "),
+            status(r.class),
             amount(r.provider_net_minor, r.currency),
             // an unreconcilable row sums receipts whose currency need not be the lines' one
             amount(r.receipt_total_minor, r.class === "unreconcilable" ? null : r.currency),
@@ -276,10 +292,15 @@ function Import({ ctx, guard, onImported }: { ctx: Ctx; guard: Guard; onImported
       <p className="text-muted-foreground">
         The file path is for historical records, checks and recovery. Check it first: a check writes nothing.
       </p>
+      <p className="text-muted-foreground">
+        Export by settlement date, so that each settlement is in one file. For a larger export, choose a
+        shorter period. If one settlement has more than 10,000 lines, its total is right only when all its
+        files are stored: this page cannot tell that one is missing.
+      </p>
       <div aria-live="polite">{note && <Alert tone={note.tone}>{note.text}</Alert>}</div>
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1">
-          <Label htmlFor={ids.file}>Report file (up to 10 MB)</Label>
+          <Label htmlFor={ids.file}>Report file (up to 10 MB and 10,000 lines)</Label>
           <Input
             id={ids.file}
             type="file"
@@ -322,6 +343,7 @@ function Import({ ctx, guard, onImported }: { ctx: Ctx; guard: Guard; onImported
                 d.result === "already_imported"
                   ? "This file is already stored."
                   : `Checked: ${d.rows} rows can be read. Nothing was stored.`,
+              "The check was not finished. A check never stores anything. Try again.",
             )
           }
         >
@@ -345,7 +367,9 @@ function Import({ ctx, guard, onImported }: { ctx: Ctx; guard: Guard; onImported
               (d) =>
                 d.result === "already_imported"
                   ? "This file is already stored; nothing changed."
-                  : `Stored: ${d.rows} rows.`,
+                  : `Stored: ${d.rows} rows. HyperChat cannot tell whether other lines of the same settlement are missing. Compare with the provider's total.`,
+              // the import may still be running, so the stored reports cannot tell yet
+              "HyperChat does not know whether this file was stored. Wait one minute, then choose the same file, unchanged, and press Check the file. It says whether the file is already stored.",
             )
           }
         >

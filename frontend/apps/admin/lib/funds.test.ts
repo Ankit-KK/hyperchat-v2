@@ -64,6 +64,15 @@ describe("what the API's payout answer means to an administrator", () => {
   });
 });
 
+describe("a failed import of which nothing was stored", () => {
+  it("is a refusal; an unknown outcome is not", () => {
+    const failed = (code: string) =>
+      ({ ok: false, error: { kind: "http", status: 503, error: "text", code } }) as const;
+    expect(outcomeOf(failed("not_stored"))).toEqual({ kind: "refused", text: "text" });
+    expect(outcomeOf(failed("outcome_unknown"))).toEqual({ kind: "unsure", text: "text" }); // the API's words alone
+  });
+});
+
 describe("a switched-off payment record", () => {
   it("is a refusal, not an unclear answer: the 503 is sent before anything is written", () => {
     const off = {
