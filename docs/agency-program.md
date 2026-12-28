@@ -542,7 +542,21 @@ code (IFSC / SWIFT) and a bank-portal beneficiary reference. Any other field (a 
 the call.
 
 `POST /api/v1/admin/agencies/{id}/verification` `{action: verify|revoke, fields, evidence, reason}` (201; step-up
-`agency.verification.record` on `agency:{id}` with `{action}`). `verify` needs an agency that is active or
+`agency.verification.record` on `agency:{id}`, **required in `draft` too**, migration 0133). The approval of a
+`verify` covers exactly what is stored: the action, the agency's country, the ten payee fields, the reason, and
+`evidence_sha256` (the SHA-256 of the evidence's canonical JSON; the evidence itself is not in the signed text, which
+`stepup_challenges` keeps). The database reads these back from the row it stored, so any other value, agency or
+administrator is refused and nothing stays written. The function refuses to run at any isolation level but the default
+(READ COMMITTED), where what it reads after its locks is current. A `revoke` is approved in the same way for `{action, reason, evidence_sha256, verification_id}`:
+the last one is the verification it ends, so an approval never carries over to one recorded since. Field values, the reason and
+the evidence take no control characters; evidence keys are `[a-z0-9_]` and its numbers whole.
+**No long numbers.** A legal name, organisation type, address, beneficiary reference, reason or evidence with 9 digits in a
+row, or three groups of 3 to 6 digits with one space or hyphen between them, is a `bad_request` (a SHA-256 is no number). The
+API answers so before it asks for a passkey, the database again. It is a check for typing mistakes.
+`tax_id` and `registration_id` may be long: the page only asks to check them.
+A `verify` of an agency that was verified before, revoked since or not, writes the operator alert `agency_payee_changed`
+(docs/alerting.md) in the same transaction: ids and the names of the changed fields, never a value.
+`verify` needs an agency that is active or
 `restricted` (0080: closed not for cause, so it may still invoice what it earned, OD-P5; suspended and closed for cause
 are refused) whose country is enabled (0103), every field the country row requires (`required_fields`: `{field: true}` or `{field: [allowed]}`) and
 non-empty evidence. `revoke` needs a current verification and a reason; approval (and payment) stop at once.
@@ -620,12 +634,14 @@ A payment record writes down what an administrator paid **by hand**. It moves no
 path here sends money. Paying any agency still needs the owner's separate approval.
 
 **Closed until its safeguards are installed (0123).** `agency_payment_safeguards_missing()` names what is still required:
-`payee_verification_bound` (0133), `voided_payment_kept` (0138), `payment_evidence`, `check_before_transfer` and
+`payee_verification_bound`, `voided_payment_kept` (0138), `payment_evidence`, `check_before_transfer` and
 `refund_dispute_reconciliation` (0146). While the list is not empty the database refuses (SQLSTATE `HC123`) to turn the
 `payments` switch on and to record a payment or a correction. Turning the switch off, voiding, and the `eligibility` switch
 stay possible. The payment and correction routes then answer 409 `safeguards_missing`; nothing is written and the step-up
 grant stays unspent. Only the migration that brings a safeguard takes out its entry. An empty list does not authorize a payment.
 The upgrade to 0123 stops while the switch is on.
+`payee_verification_bound` is absent only while 0133 is installed and every verification that counts today was approved with a
+passkey for exactly its row. If it is in the list, verify the agency concerned again or revoke its verification.
 
 - `POST /api/v1/admin/agency-invoices/{id}/payment` `{paid_on, method, reference, note?, payout_line_ref?}` (201;
   step-up `agency.invoice.pay` on `agency-invoice:{id}` with `{method, reference}`) moves `approved` to `paid` for the

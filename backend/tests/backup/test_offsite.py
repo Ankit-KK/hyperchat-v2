@@ -17,7 +17,7 @@ import pytest
 
 from app.backup import offsite
 from app.backup.sets import load
-from tests.backup.helpers import env_for, needs_bash, run_script, sets_in, stub_bin
+from tests.backup.helpers import NO_BASH, env_for, needs_bash, run_script, sets_in, stub_bin
 
 
 class ClientError(Exception):
@@ -108,8 +108,8 @@ def config_file(tmp: Path, env="test", **over) -> Path:
 
 @pytest.fixture
 def local_set(tmp_path):
-    if not shutil.which("bash") or not shutil.which("flock"):
-        pytest.skip("needs bash and flock")
+    if NO_BASH:
+        pytest.skip("needs bash and flock (Linux)")
     bin_dir = stub_bin(tmp_path)
     (tmp_path / "test.witness").write_text('{"chain": "c1", "generation": 1, "state": "active"}\n')
     assert run_script(env_for(tmp_path, bin_dir)).returncode == 0
