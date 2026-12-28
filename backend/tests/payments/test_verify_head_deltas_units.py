@@ -2809,3 +2809,19 @@ def test_the_payee_binding_head_repins_only_the_list_of_agency_payment_safeguard
     (sql,) = [s for s in statements if f"FUNCTION public.{name}(" in s]
     assert snap["pins"][name] == _statement_objects([sql])[0][name]
     assert found(at(PAYEE_BINDING_HEAD), PAYEE_BINDING_HEAD) == []
+
+
+APPROVAL_SESSION_HEAD = "0134"
+FIXTURE_APPROVAL_SESSION = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{APPROVAL_SESSION_HEAD}.json"))
+                                      .read_text(encoding="utf-8"))
+
+
+def test_the_approval_session_head_is_its_generated_snapshot():
+    """Head 0134: what the verifier expects there is exactly the committed snapshot, and it accepts that catalog."""
+    snap = snapshot.canonical(after_fields(APPROVAL_SESSION_HEAD))
+    assert list(FIXTURE_APPROVAL_SESSION["heads"]) == [APPROVAL_SESSION_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_APPROVAL_SESSION["heads"][APPROVAL_SESSION_HEAD]
+    assert snap == FIXTURE_APPROVAL_SESSION["snapshots"][FIXTURE_APPROVAL_SESSION["heads"][APPROVAL_SESSION_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, APPROVAL_SESSION_HEAD) == FIXTURE_APPROVAL_SESSION["behaviours"][
+        FIXTURE_APPROVAL_SESSION["behaviour_heads"][APPROVAL_SESSION_HEAD]]
+    assert found(at(APPROVAL_SESSION_HEAD), APPROVAL_SESSION_HEAD) == []
