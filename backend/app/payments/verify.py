@@ -3080,7 +3080,7 @@ HEAD_DELTAS = {
         table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _OWNER_RECORD_TABLES},
         runtime_rights={t: frozenset() for t in _OWNER_RECORD_TABLES},
     ),
-    "9024": _delta("the passkey for an agency's payee verification covers exactly the row recorded and is needed in every "
+    "0133": _delta("the passkey for an agency's payee verification covers exactly the row recorded and is needed in every "
                    "enforcement state: the body of 0104's agency_verification_record changes (not compared here). 0123's list "
                    "of the safeguards agency payments still need leaves out payee_verification_bound only while that text and "
                    "0117's trigger are installed and every verification that counts was approved for its row; the other four "

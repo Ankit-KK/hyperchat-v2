@@ -1,4 +1,4 @@
-"""Migration 9024 on PostgreSQL 17: the passkey for an agency's payee verification covers exactly the
+"""Migration 0133 on PostgreSQL 17: the passkey for an agency's payee verification covers exactly the
 administrator, agency, action, payee details and evidence recorded. The first tests call the database function directly,
 with real grants; the last ones go through the route. Both enforcement states where it says
 `mode`."""

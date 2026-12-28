@@ -1,4 +1,4 @@
-"""Migration 9024 on PostgreSQL 17: when the entry payee_verification_bound leaves the list of missing safeguards of agency
+"""Migration 0133 on PostgreSQL 17: when the entry payee_verification_bound leaves the list of missing safeguards of agency
 payments, and when it comes back."""
 
 import importlib.util

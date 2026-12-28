@@ -100,7 +100,7 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          # migration 0113, written only by agency_commission_release as the owner, in the release's own transaction
          # (source admin; agency id, release id and count): one row per release, outside the hourly limit
          "agency_commission_released",
-         # migration 9024, written only by agency_verification_record as the owner, in its transaction (source admin; ids
+         # migration 0133, written only by agency_verification_record as the owner, in its transaction (source admin; ids
          # and field names): an agency that was verified before was verified again
          "agency_payee_changed")
 DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_monitor_failed", "payment_recovered",

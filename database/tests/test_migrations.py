@@ -9445,8 +9445,8 @@ def test_0124_round_trip_keeps_old_receipts_and_refuses_while_an_owners_receipt_
     assert _version() == HEAD and _owner_records_0124() == after
 
 
-# ── The payee verification's passkey covers exactly what is recorded (migration 9024) ──
-PAYEE_BINDING = "9024"
+# ── The payee verification's passkey covers exactly what is recorded (migration 0133) ──
+PAYEE_BINDING = "0133"
 
 
 def _binding_function(signature: str) -> tuple:
@@ -9464,7 +9464,7 @@ def _agency_payment_list() -> tuple:
     return _binding_function("public.agency_payment_safeguards_missing()")
 
 
-def test_9024_changes_two_bodies_and_nothing_else_and_its_downgrade_restores_both(monkeypatch):
+def test_0133_changes_two_bodies_and_nothing_else_and_its_downgrade_restores_both(monkeypatch):
     """Same owner, rights, settings and result; both approvals are refused without a grant; the round trip gives the
     same text again. (What it refuses: backend/tests/agency/test_payee_approval_binding_db.py.) Head-agnostic."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
