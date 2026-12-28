@@ -167,11 +167,12 @@ def test_a_blocked_name_is_refused_and_never_stored(app, caplog):
 
 def test_concurrent_renames_never_exceed_the_limit(app):
     """The row lock serializes the count: 6 concurrent renames apply exactly 3."""
-    sid = make_streamer("authtest-name9", user_id=make_user("name9-owner" + DOMAIN))
+    owner = make_user("name9-owner" + DOMAIN)
+    sid = make_streamer("authtest-name9", user_id=owner)
 
     async def run():
         repo = DashboardRepository(connection_factory(Settings()))
-        return await asyncio.gather(*(repo.change_name(sid, f"Race {i}", actor_user_id=sid, via="owner",
+        return await asyncio.gather(*(repo.change_name(sid, f"Race {i}", actor_user_id=owner, via="owner",
                                                        max_changes=3, window_days=30) for i in range(6)))
     results = asyncio.run(run())
     assert sorted(r[0] for r in results) == ["applied"] * 3 + ["limited"] * 3

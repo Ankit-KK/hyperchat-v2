@@ -3102,6 +3102,18 @@ HEAD_DELTAS = {
         fn_acls={"payment_refund_confirm": frozenset({"hyperchat_app"}),
                  "payment_capture_resolve": frozenset({"hyperchat_app"})},
     ),
+    "0135": _delta(
+        "audit records only as the API's own transaction made them: narrower writes for "
+        "hyperchat_app, hyperchat_auth and hyperchat_worker on application_events, creator_status_events, "
+        "streamer_name_changes, streamers (DELETE) and users (id), their guards, stepup_actor_records.xact, and four "
+        "administrator columns without a foreign key. admin_session_hold, which no runtime role may run, is pinned: "
+        "every check of a signed-in administrator before a write goes through it. No PAY-15 payment object, role or "
+        "grant on one changes.",
+        functions={"admin_session_hold": _fn("p_actor uuid", "boolean", "plpgsql", _SPT_ONLY)},
+        pins={"admin_session_hold": "b42cc529771a013093710d1621e9e082"},  # md5(prosrc) of the rendered body
+        definers=frozenset({"admin_session_hold"}),
+        fn_acls={"admin_session_hold": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
