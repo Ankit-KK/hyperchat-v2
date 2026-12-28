@@ -60,7 +60,7 @@ def _count(table: str) -> int:
 
 def test_both_lists_are_complete_and_no_runtime_role_reads_or_changes_them():
     # without a verification, as other tests leave some that no passkey approved; the first entry then has its safeguard
-    # (9024). When it is back: tests/agency/test_payee_list_entry_db.py
+    # (0133). When it is back: tests/agency/test_payee_list_entry_db.py
     assert listed([]) == AGENCY_LIST[1:]
     with fixture_db() as conn:
         assert conn.execute(f"SELECT public.{PAYOUT}()").fetchone() == (CREATOR_LIST,)

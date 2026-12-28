@@ -494,7 +494,7 @@ class VerificationIn(BaseModel):
 # 0104's payee fields; the database trims spaces from those not in _EXACT_FIELDS
 PAYEE_FIELDS = ("legal_name", "organization_type", "registration_id", "tax_id_type", "tax_id", "registered_address",
                 "payout_method", "account_last4", "bank_code", "beneficiary_ref")
-# Free text in which a long number is refused, as a full account number typed by mistake (9024's own rule and texts). Not
+# Free text in which a long number is refused, as a full account number typed by mistake (0133's own rule and texts). Not
 # the tax and registration numbers, which may be long: the page warns about those.
 _FREE_TEXT = ("legal_name", "organization_type", "registered_address", "beneficiary_ref")
 LONG_NUMBER = re.compile("[0-9]{9}|[0-9]{3,6}([ -][0-9]{3,6}){2}")
@@ -503,7 +503,7 @@ _EXACT_FIELDS = {"tax_id_type", "payout_method", "account_last4", "bank_code"}
 
 
 def verification_params(body: VerificationIn, country_code: str | None, current_id: str | None = None) -> dict:
-    """What the passkey approves, as agency_verification_record reads it back from the row it stores (9024): every
+    """What the passkey approves, as agency_verification_record reads it back from the row it stores (0133): every
     payee field, the country, the reason and the evidence's SHA-256. A revocation stores only the last two
     and also names the verification it ends (`current_id`: the agency's newest event)."""
     text = "\n".join([*(body.fields.get(k, "") for k in _FREE_TEXT), body.reason or "",
@@ -566,7 +566,7 @@ async def record_agency_verification(agency_id: str, body: VerificationIn, reque
                                      current: CurrentUser = Depends(require_admin),
                                      stepup: StepUp = Depends(step_up("agency.verification.record"))) -> dict:
     """verify | revoke (step-up agency.verification.record on agency:{id}, required even while enforcement is draft).
-    A verification is approved for exactly its payee fields, country, reason and evidence (9024), a revocation for its
+    A verification is approved for exactly its payee fields, country, reason and evidence (0133), a revocation for its
     reason, evidence and the verification it ends. The newest event decides: a revocation immediately blocks invoice approval and payment."""
     agency_id = _agency_id(agency_id)
     async with request.app.state.db.connection() as conn, conn.cursor() as cur:

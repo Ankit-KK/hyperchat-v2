@@ -1,4 +1,4 @@
-"""What the API makes of the database's "not signed in" (migration 9027), without a database."""
+"""What the API makes of the database's "not signed in" (migration 0137), without a database."""
 
 import asyncio
 from contextlib import asynccontextmanager

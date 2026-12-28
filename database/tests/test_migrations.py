@@ -893,7 +893,8 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # readonly SELECT on the refund confirmations and their admin definer for app; the migration's
                 # self-check pins them exactly
                 "donation_intents", "payment_attempt_mark_final(text,jsonb)", "donation_intents_purge_ip(boolean)",
-                "payment_refund_confirmations", "payment_refund_confirm(text,text,text,uuid)",
+                "payment_refund_confirmations", "payment_refund_confirm(text,text,text)",
+                "payment_capture_resolve(text,text,text)",  # 0134
                 # 0077 (invoice scan, D2): app and readonly SELECT on the scan records, the scanner role's EXECUTE on
                 # its two definers; the migration's self-check pins them exactly
                 "agency_invoice_document_scans", "agency_invoice_scan_next()",
@@ -1057,7 +1058,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_settlement_transfer_deductions", "ledger_settlement_transfer_preview(uuid,jsonb)",
                 "ledger_settlement_transfer_record(jsonb)", "ledger_settlement_transfers_list()",
                 "ledger_settlement_receipt_record(text,text,text,text,text,bigint,date,text,text,bigint,jsonb)",
-                # 9026: how an administrator was established, for the audit log; test_9026 pins the round trip
+                # 0136: how an administrator was established, for the audit log; test_0136 pins the round trip
                 "admin_record_proof(text,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
@@ -1075,7 +1076,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
               if not (role == "hyperchat_app" and priv == "DELETE" and t in ("sessions", "user_invites"))}
     moved |= {("hyperchat_app", "d1_hash_import_ledger", priv) for priv in ("SELECT", "INSERT")}
     moved |= {("hyperchat_readonly", t, "SELECT") for t in sign_in}
-    # 9025: whole-table writes become column writes (or none), which its downgrade restores; test_9025 pins both sides
+    # 0135: whole-table writes become column writes (or none), which its downgrade restores; test_0135 pins both sides
     moved |= {("hyperchat_app", "application_events", "INSERT"), ("hyperchat_app", "creator_status_events", "INSERT"),
               ("hyperchat_app", "streamers", "DELETE"), ("hyperchat_worker", "streamers", "DELETE"),
               ("hyperchat_auth", "users", "INSERT"), ("hyperchat_auth", "users", "UPDATE")}
@@ -9450,8 +9451,8 @@ def test_0124_round_trip_keeps_old_receipts_and_refuses_while_an_owners_receipt_
     assert _version() == HEAD and _owner_records_0124() == after
 
 
-# ── The payee verification's passkey covers exactly what is recorded (migration 9024) ──
-PAYEE_BINDING = "9024"
+# ── The payee verification's passkey covers exactly what is recorded (migration 0133) ──
+PAYEE_BINDING = "0133"
 
 
 def _binding_function(signature: str) -> tuple:
@@ -9469,7 +9470,7 @@ def _agency_payment_list() -> tuple:
     return _binding_function("public.agency_payment_safeguards_missing()")
 
 
-def test_9024_changes_two_bodies_and_nothing_else_and_its_downgrade_restores_both(monkeypatch):
+def test_0133_changes_two_bodies_and_nothing_else_and_its_downgrade_restores_both(monkeypatch):
     """Same owner, rights, settings and result; both approvals are refused without a grant; the round trip gives the
     same text again. (What it refuses: backend/tests/agency/test_payee_approval_binding_db.py.) Head-agnostic."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
@@ -9495,10 +9496,10 @@ def test_9024_changes_two_bodies_and_nothing_else_and_its_downgrade_restores_bot
         command.upgrade(cfg, "head")
 
 
-# ── 9025: audit records only as the API's own transaction made them ──
-RECORDS_9025 = "9025"
-EVENT_COLUMNS_9025 = {"signup_id", "action", "actor_user_id", "note", "streamer_id", "invite_id"}
-KEPT_9025 = (("user_signups", "reviewed_by"), ("agency_applications", "reviewed_by"), ("agencies", "created_by"),
+# ── 0135: audit records only as the API's own transaction made them ──
+RECORDS_0135 = "0135"
+EVENT_COLUMNS_0135 = {"signup_id", "action", "actor_user_id", "note", "streamer_id", "invite_id"}
+KEPT_0135 = (("user_signups", "reviewed_by"), ("agency_applications", "reviewed_by"), ("agencies", "created_by"),
              ("agency_affiliations", "decided_by"))
 
 
@@ -9541,18 +9542,18 @@ def _whole_schema() -> dict[str, set]:
         return {name: set(conn.execute(sql).fetchall()) for name, sql in queries.items()}
 
 
-def test_9025_changes_exactly_the_listed_rights_and_its_downgrade_restores_everything(monkeypatch):
+def test_0135_changes_exactly_the_listed_rights_and_its_downgrade_restores_everything(monkeypatch):
     """The whole schema before, after, after the downgrade and after a second upgrade: first and third are equal, second
     and fourth too, and the second differs from the first only as listed. (What the rules refuse:
     backend/tests/stepup/test_audit_record_rights_db.py.)"""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
-    base = ScriptDirectory.from_config(cfg).get_revision(RECORDS_9025).down_revision
+    base = ScriptDirectory.from_config(cfg).get_revision(RECORDS_0135).down_revision
     try:
         command.downgrade(cfg, base)
         before = _whole_schema()
-        command.upgrade(cfg, RECORDS_9025)
+        command.upgrade(cfg, RECORDS_0135)
         after = _whole_schema()
         lost = {k: before[k] - after[k] for k in before}
         new = {k: after[k] - before[k] for k in before}
@@ -9571,7 +9572,7 @@ def test_9025_changes_exactly_the_listed_rights_and_its_downgrade_restores_every
             | {(auth, "users", "id", p) for p in ("INSERT", "UPDATE")})
         assert new["columns"] == {("hyperchat_readonly", "stepup_actor_records", "xact", "SELECT")}
         assert {(t, c) for t, c, r, _ in new["grants"]} == {
-            *(("application_events", c) for c in EVENT_COLUMNS_9025),
+            *(("application_events", c) for c in EVENT_COLUMNS_0135),
             *(("streamer_name_changes", c) for c in ("streamer_id", "old_name", "new_name", "actor_user_id", "actor_via")),
             *(("users", c) for t, c, *_ in before["shape"] if t == "users" and c != "id")}
         assert {r for _, _, r, _ in new["grants"]} == {app, auth}
@@ -9588,13 +9589,13 @@ def test_9025_changes_exactly_the_listed_rights_and_its_downgrade_restores_every
             ("application_events", "application_events_guard"), ("streamer_name_changes", "streamer_name_changes_guard"),
             ("streamer_name_changes", "stepup_actor_guard"), ("stepup_grants", "stepup_grant_spend_guard")}
         assert new["constraints"] == set()
-        assert {c[:2] for c in lost["constraints"]} == {(t, f"{t}_{c}_fkey") for t, c in KEPT_9025}
+        assert {c[:2] for c in lost["constraints"]} == {(t, f"{t}_{c}_fkey") for t, c in KEPT_0135}
         assert lost["indexes"] == set() and {i[0] for i in new["indexes"]} == {"stepup_actor_records_xact_idx"}
         assert lost["shape"] == set() and {s[:3] for s in new["shape"]} == {("stepup_actor_records", "xact", "xid8")}
         command.downgrade(cfg, base)
         restored = _whole_schema()
         assert {k: restored[k] ^ before[k] for k in before if restored[k] != before[k]} == {}
-        command.upgrade(cfg, RECORDS_9025)
+        command.upgrade(cfg, RECORDS_0135)
         again = _whole_schema()
         assert {k: again[k] ^ after[k] for k in after if again[k] != after[k]} == {}
     finally:
@@ -9602,21 +9603,21 @@ def test_9025_changes_exactly_the_listed_rights_and_its_downgrade_restores_every
     assert _version() == HEAD
 
 
-def test_9025_keeps_every_row_and_its_downgrade_refuses_while_a_deleted_account_is_named(monkeypatch):
+def test_0135_keeps_every_row_and_its_downgrade_refuses_while_a_deleted_account_is_named(monkeypatch):
     """Rows from before, also one the new rules would refuse and an emptied reviewer, are the same in both directions.
     Each of the four columns alone stops the downgrade while it names a deleted account, and then nothing changed."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
-    base = ScriptDirectory.from_config(cfg).get_revision(RECORDS_9025).down_revision
+    base = ScriptDirectory.from_config(cfg).get_revision(RECORDS_0135).down_revision
     ids: dict = {}
-    mark = "migtest9025"
+    mark = "migtest0135"
 
     def rows() -> list:
         with _owner() as conn:
             return [conn.execute(f"SELECT to_jsonb(t) FROM public.{table} t WHERE t.id = ANY(%s::uuid[]) ORDER BY t.id",
                                  (list(ids.values()),)).fetchall()
-                    for table in ("application_events", *(t for t, _ in KEPT_9025), "users")]
+                    for table in ("application_events", *(t for t, _ in KEPT_0135), "users")]
 
     def one(conn, sql, *args) -> str:
         return conn.execute(sql + " RETURNING id::text", args).fetchone()[0]
@@ -9637,7 +9638,7 @@ def test_9025_keeps_every_row_and_its_downgrade_refuses_while_a_deleted_account_
                                        "terms_sha256) VALUES ('M', 'agency', 'IN', 'M', %s, 'd', 'v1', repeat('a', 64))",
                                  mark + "-p@example.invalid")
             ids["agency"] = one(conn, "INSERT INTO public.agencies (name, country_code, created_by) VALUES "
-                                      "('Migtest 9025', 'IN', %s)", ids["admin"])
+                                      "('Migtest 0135', 'IN', %s)", ids["admin"])
             account = one(conn, "INSERT INTO public.agency_accounts (agency_id, email, password_hash) VALUES (%s, %s, "
                                 "repeat('h', 40))", ids["agency"], mark + "-o@example.invalid")
             invitation = one(conn, "INSERT INTO public.agency_invitations (agency_id, email, token_hash, created_by, "
@@ -9648,17 +9649,17 @@ def test_9025_keeps_every_row_and_its_downgrade_refuses_while_a_deleted_account_
                                            "'pending_identity', 'none', 'v1', repeat('a', 64))",
                                      ids["agency"], invitation, ids["emptied"])
         old = rows()
-        command.upgrade(cfg, RECORDS_9025)
+        command.upgrade(cfg, RECORDS_0135)
         assert rows() == old
         live = _whole_schema()
-        for (table, column), row in zip(KEPT_9025, ("reviewed", "partner", "agency", "affiliation"), strict=True):
+        for (table, column), row in zip(KEPT_0135, ("reviewed", "partner", "agency", "affiliation"), strict=True):
             with _owner() as conn:
                 was = conn.execute(f"SELECT {column} FROM public.{table} WHERE id = %s", (ids[row],)).fetchone()[0]
                 conn.execute(f"UPDATE public.{table} SET {column} = gen_random_uuid() WHERE id = %s", (ids[row],))
             kept = rows()
-            with pytest.raises(Exception, match="downgrade of 9025 stopped: a record names a deleted account"):
+            with pytest.raises(Exception, match="downgrade of 0135 stopped: a record names a deleted account"):
                 command.downgrade(cfg, base)
-            assert _version() == RECORDS_9025 and rows() == kept and _whole_schema() == live, table
+            assert _version() == RECORDS_0135 and rows() == kept and _whole_schema() == live, table
             with _owner() as conn:
                 conn.execute(f"UPDATE public.{table} SET {column} = %s WHERE id = %s", (was, ids[row]))
         assert rows() == old
@@ -9678,19 +9679,19 @@ def test_9025_keeps_every_row_and_its_downgrade_refuses_while_a_deleted_account_
     assert _version() == HEAD
 
 
-# ── 9026: a passkey for rejections and administrators' renames ──
-def test_9026_changes_exactly_the_listed_objects_and_its_downgrade_restores_everything(monkeypatch):
-    """As 9025's test; and the downgrade refuses, changing nothing, while a challenge for one of its actions exists.
+# ── 0136: a passkey for rejections and administrators' renames ──
+def test_0136_changes_exactly_the_listed_objects_and_its_downgrade_restores_everything(monkeypatch):
+    """As 0135's test; and the downgrade refuses, changing nothing, while a challenge for one of its actions exists.
     (What the rules refuse: backend/tests/stepup/test_decision_passkeys_db.py.)"""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
-    base = ScriptDirectory.from_config(cfg).get_revision("9026").down_revision
+    base = ScriptDirectory.from_config(cfg).get_revision("0136").down_revision
     user = None
     try:
         command.downgrade(cfg, base)
         before = _whole_schema()
-        command.upgrade(cfg, "9026")
+        command.upgrade(cfg, "0136")
         after = _whole_schema()
         lost = {k: before[k] - after[k] for k in before}
         new = {k: after[k] - before[k] for k in before}
@@ -9707,7 +9708,7 @@ def test_9026_changes_exactly_the_listed_objects_and_its_downgrade_restores_ever
         assert {c[:2] for c in lost["constraints"] | new["constraints"]} - {("streamers", "streamer_rename_recorded")} == {
             ("stepup_challenges", "stepup_challenges_action_check")}
         with _owner() as conn:
-            user = conn.execute("INSERT INTO public.users (email, role) VALUES ('migtest9026@example.invalid', 'admin') "
+            user = conn.execute("INSERT INTO public.users (email, role) VALUES ('migtest0136@example.invalid', 'admin') "
                                 "RETURNING id::text").fetchone()[0]
             session = conn.execute("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, "
                                    "absolute_expires_at) VALUES (%s, repeat('9', 64), 'x', now() + interval '1 day', "
@@ -9720,14 +9721,14 @@ def test_9026_changes_exactly_the_listed_objects_and_its_downgrade_restores_ever
             conn.execute("ALTER TABLE public.stepup_challenges ENABLE TRIGGER USER")
         with pytest.raises(Exception, match="passkey challenges for its actions exist"):
             command.downgrade(cfg, base)
-        assert _version() == "9026" and _whole_schema() == after
+        assert _version() == "0136" and _whole_schema() == after
         with _owner() as conn:
             conn.execute("ALTER TABLE public.stepup_challenges DISABLE TRIGGER USER")
             conn.execute("DELETE FROM public.stepup_challenges WHERE user_id = %s", (user,))
             conn.execute("ALTER TABLE public.stepup_challenges ENABLE TRIGGER USER")
         command.downgrade(cfg, base)
         assert _whole_schema() == before
-        command.upgrade(cfg, "9026")
+        command.upgrade(cfg, "0136")
         assert _whole_schema() == after
     finally:
         with _owner() as conn:
@@ -9736,8 +9737,8 @@ def test_9026_changes_exactly_the_listed_objects_and_its_downgrade_restores_ever
     assert _version() == HEAD
 
 
-# ── 9027: an administrator who is signed in ──
-CALLED_9027 = {  # the API's role alone may run them; 0122 has the other three of the owner's decision
+# ── 0137: an administrator who is signed in ──
+CALLED_0137 = {  # the API's role alone may run them; 0122 has the other three of the owner's decision
     "agency_application_approve(uuid,uuid)", "agency_application_reject(uuid,uuid,text)",
     "agency_owner_invite_issue(uuid,uuid,text,integer)", "agency_owner_invite_withdraw(uuid,uuid)",
     "agency_affiliation_resolve(uuid,uuid,text,text)", "agency_affiliation_activate(uuid,uuid)",
@@ -9754,12 +9755,12 @@ CALLED_9027 = {  # the API's role alone may run them; 0122 has the other three o
     "creator_classify(uuid[],uuid,text,text)",
     "kyc_clear_payout_hold(uuid,uuid,text)", "kyc_apply_refresh(uuid,text,jsonb,timestamp with time zone,uuid)",
 }
-LIST_9027 = "agency_payment_safeguards_missing()"  # test_admin_session_functions.py compares its text
-WRITE_9027 = "agency_invoice_payment_write(uuid,uuid,uuid,text,date,text,text,text,text)"  # what two of them call; no runtime role may
-WRAPPERS_9027 = {f for f in CALLED_9027 if f.startswith(("agency_invoice_payment_record(", "agency_invoice_payment_correct("))}
+LIST_0137 = "agency_payment_safeguards_missing()"  # test_admin_session_functions.py compares its text
+WRITE_0137 = "agency_invoice_payment_write(uuid,uuid,uuid,text,date,text,text,text,text)"  # what two of them call; no runtime role may
+WRAPPERS_0137 = {f for f in CALLED_0137 if f.startswith(("agency_invoice_payment_record(", "agency_invoice_payment_correct("))}
 
 
-def _execute_9027() -> dict[str, tuple]:
+def _execute_0137() -> dict[str, tuple]:
     """From the catalogue: who may run each function (every role but its owner's side, and PUBLIC), its owner, whether
     it runs as its owner with a fixed search path, and the stored grants themselves."""
     with _owner() as conn:
@@ -9771,28 +9772,28 @@ def _execute_9027() -> dict[str, tuple]:
                    f.proacl IS NULL OR EXISTS (SELECT 1 FROM aclexplode(f.proacl) x WHERE x.grantee = 0),
                    f.proowner::regrole::text, f.prosecdef, f.proconfig, f.proacl::text
               FROM pg_proc f WHERE f.pronamespace = 'public'::regnamespace AND f.oid::regprocedure::text = ANY(%s)""",
-            ([*CALLED_9027, WRITE_9027],))}
+            ([*CALLED_0137, WRITE_0137],))}
 
 
-def test_9027_changes_exactly_25_function_texts_one_trigger_and_no_right(monkeypatch):
+def test_0137_changes_exactly_25_function_texts_one_trigger_and_no_right(monkeypatch):
     """The real rights of the 25 functions and of the writer behind two of them, before, after and after the downgrade:
     the same. Besides, the list that knows one of their texts, and one trigger and its function, which nobody may run. The downgrade restores everything.
     (What the check refuses: backend/tests/stepup/test_admin_session_functions_db.py.)"""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
-    base = ScriptDirectory.from_config(cfg).get_revision("9027").down_revision
+    base = ScriptDirectory.from_config(cfg).get_revision("0137").down_revision
     try:
         command.downgrade(cfg, base)
-        before, rights = _whole_schema(), _execute_9027()
-        assert len(CALLED_9027) == 25 and set(rights) == CALLED_9027 | {WRITE_9027}
+        before, rights = _whole_schema(), _execute_0137()
+        assert len(CALLED_0137) == 25 and set(rights) == CALLED_0137 | {WRITE_0137}
         for name, (roles, public, owner, definer, config, _) in rights.items():
-            assert roles == (None if name == WRITE_9027 else ["hyperchat_app"]), name
+            assert roles == (None if name == WRITE_0137 else ["hyperchat_app"]), name
             assert (public, owner, definer) == (False, "hyperchat_owner", True), name
             assert any(c.startswith("search_path=") for c in config), name
-        command.upgrade(cfg, "9027")
+        command.upgrade(cfg, "0137")
         after = _whole_schema()
-        assert _execute_9027() == rights
+        assert _execute_0137() == rights
         assert {k for k in before if before[k] != after[k]} == {"functions", "triggers"}
         assert before["triggers"] < after["triggers"]
         assert [t[:2] for t in after["triggers"] - before["triggers"]] == [("user_invites", "user_invites_administrator")]
@@ -9800,12 +9801,61 @@ def test_9027_changes_exactly_25_function_texts_one_trigger_and_no_right(monkeyp
         (guard,) = [f for f in new if f[0] == "user_invites_administrator()"]
         assert guard[2:] == ("hyperchat_owner", "{hyperchat_owner=X/hyperchat_owner}")
         new.remove(guard)
-        assert {f[0] for f in lost} == {f[0] for f in new} == (CALLED_9027 - WRAPPERS_9027) | {WRITE_9027, LIST_9027}
+        assert {f[0] for f in lost} == {f[0] for f in new} == (CALLED_0137 - WRAPPERS_0137) | {WRITE_0137, LIST_0137}
         assert len(new) == 25 and {(f[0], *f[2:]) for f in lost} == {(f[0], *f[2:]) for f in new}  # owner, grants
         command.downgrade(cfg, base)
-        assert _whole_schema() == before and _execute_9027() == rights
-        command.upgrade(cfg, "9027")
-        assert _whole_schema() == after and _execute_9027() == rights
+        assert _whole_schema() == before and _execute_0137() == rights
+        command.upgrade(cfg, "0137")
+        assert _whole_schema() == after and _execute_0137() == rights
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0134: passkeys for refund confirmations and captured-payment resolutions ──
+def _refund_capture_0134() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT oid::regprocedure::text, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, "
+                             "prosecdef FROM pg_proc WHERE proname IN ('payment_refund_confirm', 'payment_capture_resolve', "
+                             "'system_alert_record') ORDER BY 1").fetchall(),
+                conn.execute("SELECT md5(pg_get_viewdef(oid)), pg_get_userbyid(relowner), relacl::text FROM pg_class WHERE "
+                             "oid = 'public.payment_refund_queue'::regclass").fetchone(),
+                conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_name = "
+                             "'payment_refund_confirmations' AND column_name = 'grant_id'").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%payment.refund.confirm%payment.capture.resolve%' FROM "
+                             "pg_constraint WHERE conname = 'stepup_challenges_action_check'").fetchone()[0])
+
+
+def test_0134_round_trip_restores_both_writers_and_refuses_while_an_approved_record_exists(monkeypatch):
+    """Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0134").down_revision
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, base)
+        before = _refund_capture_0134()
+        assert [f[0] for f in before[0]] == ["payment_refund_confirm(text,text,text,uuid)",
+                                             "system_alert_record(text,text,text,jsonb)"] and before[2:] == (0, False)
+        command.upgrade(cfg, "0134")
+        after = _refund_capture_0134()
+        assert [f[0] for f in after[0]] == ["payment_capture_resolve(text,text,text)", "payment_refund_confirm(text,text,text)",
+                                            "system_alert_record(text,text,text,jsonb)"] and after[2:] == (1, True)
+        assert after[1][1:] == before[1][1:]  # the view keeps its owner and grants
+        with _owner() as conn:
+            alert = conn.execute(
+                "INSERT INTO public.system_alerts (source, severity, message, context) VALUES ('payments', 'info', 'duplicate', "
+                "'{\"kind\": \"captured_without_donation_resolved\", \"payment_id\": \"pay_MIG0134\", \"grant_id\": \"x\"}') "
+                "RETURNING id").fetchone()[0]
+        try:
+            with pytest.raises(Exception, match="downgrade of 0134 stopped"):
+                command.downgrade(cfg, base)
+            assert _refund_capture_0134() == after
+        finally:
+            with _owner() as conn:
+                conn.execute("DELETE FROM public.system_alerts WHERE id = %s", (alert,))
+        command.downgrade(cfg, base)
+        assert _refund_capture_0134() == before
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD

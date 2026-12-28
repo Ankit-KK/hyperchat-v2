@@ -80,7 +80,7 @@ def test_a_restore_cannot_be_caught_up_by_ordinary_changes(client, enf):
     # An unrelated admin change advances the generation to the witness's: the mismatch must NOT clear.
     r = enf.admin.post(f"{A}/creators/{b}/kyc/restrictions", json={"reason": "admin_hold"}, headers=enf.boss)
     assert r.status_code == 200 and witness_problem(enf) == "restore_suspected"
-    who = acting_admin().user.id  # 9025: the function takes a signed-in administrator only
+    who = acting_admin().user.id  # 0135: the function takes a signed-in administrator only
     with db() as conn:  # nor can the API's database role catch up directly, however far it goes
         for _ in range(3):
             conn.execute("SELECT public.kyc_restrict_creator(%s, 'admin_hold', 'catch-up', %s)", (b, who))

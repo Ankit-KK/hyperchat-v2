@@ -1,4 +1,4 @@
-"""Migration 9027 (0137) changes the newest text of each function, and only its question who is asking. No database.
+"""Migration 0137 changes the newest text of each function, and only its question who is asking. No database.
 (What the functions refuse: backend/tests/stepup/test_admin_session_functions_db.py.)"""
 
 import hashlib
@@ -12,14 +12,14 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 
 DATABASE = Path(__file__).resolve().parents[1]
-REVISION = "9027"
+REVISION = "0137"
 LIST = "agency_payment_safeguards_missing"
 FROM_0122 = ("ledger_admin_entries", "ledger_admin_summary", "ledger_settlement_preview")
 FUNCTION = re.compile(r"CREATE (?:OR REPLACE )?FUNCTION public\.(\w+)\((.*?)\$\$(.*?)\$\$", re.S)
 
 
 def functions(sql: str) -> dict[str, tuple[str, str]]:
-    """{name: (head, body)} of the last definition of each function; no name of 9027's is overloaded."""
+    """{name: (head, body)} of the last definition of each function; no name of 0137's is overloaded."""
     return {name: (head, body) for name, head, body in FUNCTION.findall(sql)}
 
 
@@ -37,7 +37,7 @@ def without_the_checks(module, name: str, body: str) -> str:
     return re.sub(r" *IF NOT public\.admin_session_hold\(p_actor\) THEN\n[^\n]*\n *END IF;\n", "", body)
 
 
-def test_9027_starts_from_the_newest_texts_and_changes_only_who_may_ask():
+def test_0137_starts_from_the_newest_texts_and_changes_only_who_may_ask():
     cfg = Config(str(DATABASE / "alembic.ini"))
     cfg.set_main_option("script_location", str(DATABASE / "migrations"))
     chain = list(ScriptDirectory.from_config(cfg).iterate_revisions(REVISION, "base"))[::-1]

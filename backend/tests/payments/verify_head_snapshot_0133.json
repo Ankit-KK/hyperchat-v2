@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "9026": "7de4826f45399da0f1cf3676ed87caddd81bf92c1591ff7cbb9b58fb33442c54"
+  "0133": "46a7198f818681445d1900c488939148622c3ead24fc990eb057a39becd756dd"
  },
  "behaviours": {
-  "7de4826f45399da0f1cf3676ed87caddd81bf92c1591ff7cbb9b58fb33442c54": {
+  "46a7198f818681445d1900c488939148622c3ead24fc990eb057a39becd756dd": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -4195,26 +4195,6 @@
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
-     "exec:admin_session_hold": [
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):PUBLIC:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_alertdelivery:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_app:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_auth:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_history:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_invoice_scan:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_ledger:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_ledger_poster:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_lifecycle:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_migrator:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_paymonitor:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_payrecovery:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_rates:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_readonly:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_settle:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_stepup:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_worker:EXECUTE",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
      "exec:admin_session_present": [
       "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):PUBLIC:EXECUTE",
       "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_alertdelivery:EXECUTE",
@@ -8103,10 +8083,6 @@
       "function|admin_closed_history|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
-     "proisstrict:admin_session_hold": [
-      "function|admin_session_hold|function_attr:proisstrict",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
      "proisstrict:admin_session_present": [
       "function|admin_session_present|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
@@ -8817,10 +8793,6 @@
      ],
      "prosecdef:admin_closed_history": [
       "function|admin_closed_history|security",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "prosecdef:admin_session_hold": [
-      "function|admin_session_hold|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "prosecdef:admin_session_present": [
@@ -26597,25 +26569,6 @@
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):hyperchat_stepup:EXECUTE",
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):hyperchat_worker:EXECUTE"
      ],
-     "exec:admin_session_hold": [
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):PUBLIC:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_alertdelivery:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_app:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_auth:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_history:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_invoice_scan:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_ledger:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_ledger_poster:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_lifecycle:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_migrator:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_paymonitor:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_payrecovery:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_rates:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_readonly:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_settle:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_stepup:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_worker:EXECUTE"
-     ],
      "exec:admin_session_present": [
       "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):PUBLIC:EXECUTE",
       "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):hyperchat_alertdelivery:EXECUTE",
@@ -30204,9 +30157,6 @@
      "proisstrict:admin_closed_history": [
       "function|admin_closed_history|function_attr:proisstrict"
      ],
-     "proisstrict:admin_session_hold": [
-      "function|admin_session_hold|function_attr:proisstrict"
-     ],
      "proisstrict:admin_session_present": [
       "function|admin_session_present|function_attr:proisstrict"
      ],
@@ -30740,9 +30690,6 @@
      ],
      "prosecdef:admin_closed_history": [
       "function|admin_closed_history|security"
-     ],
-     "prosecdef:admin_session_hold": [
-      "function|admin_session_hold|security"
      ],
      "prosecdef:admin_session_present": [
       "function|admin_session_present|security"
@@ -44093,10 +44040,10 @@
   }
  },
  "heads": {
-  "9026": "3eea9073dd3d8b6c66ebbcf35e5dc8385a79e3025f433212fdd5373d9f9170b0"
+  "0133": "94983bb24f21eb47af0ecd6ac7d1744859a060d184c653757fba6706dc46b97d"
  },
  "snapshots": {
-  "3eea9073dd3d8b6c66ebbcf35e5dc8385a79e3025f433212fdd5373d9f9170b0": {
+  "94983bb24f21eb47af0ecd6ac7d1744859a060d184c653757fba6706dc46b97d": {
    "column_acl": [
     [
      "donations",
@@ -44425,7 +44372,6 @@
    ],
    "definers": [
     "admin_closed_history",
-    "admin_session_hold",
     "admin_session_present",
     "agency_commission_post",
     "agency_commission_post_pending",
@@ -44533,7 +44479,6 @@
     "admin_closed_history": [
      "hyperchat_app"
     ],
-    "admin_session_hold": [],
     "admin_session_present": [],
     "agency_commission_post": [
      "hyperchat_ledger"
@@ -44908,16 +44853,6 @@
      ],
      "provolatile": "s",
      "returns": "record",
-     "strict": false
-    },
-    "admin_session_hold": {
-     "args": "p_actor uuid",
-     "lanname": "plpgsql",
-     "proconfig": [
-      "search_path=pg_catalog, pg_temp"
-     ],
-     "provolatile": "v",
-     "returns": "boolean",
      "strict": false
     },
     "admin_session_present": {
@@ -46982,7 +46917,6 @@
    },
    "pins": {
     "admin_closed_history": "4c1da4039dc2ab5e04a047c320b5ac7c",
-    "admin_session_hold": "b42cc529771a013093710d1621e9e082",
     "admin_session_present": "71d25a9f4dce00ae1156e194ba974c49",
     "agency_commission_post": "f2aa601bbaf903b362a9cf47f34ca95a",
     "agency_commission_post_pending": "9595d4f6b87bd45c0abb176f6398bfbb",

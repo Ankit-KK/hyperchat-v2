@@ -49,7 +49,7 @@ def draft(verifier):  # noqa: F811
     set_enforcement("draft")
     return verifier
 
-# as ApplicationRepository.approve: the decision with who made it and when (9025 refuses it without them)
+# as ApplicationRepository.approve: the decision with who made it and when (0135 refuses it without them)
 APPROVE = ("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s, reviewed_by = %s, "
            "reviewed_at = now() WHERE id = %s")
 
@@ -626,10 +626,10 @@ def test_no_api_role_can_call_the_guards_and_every_guard_pins_its_search_path():
                                     'stepup_guard_enforcement')
         """).fetchall()
         assert len(rows) == 14  # 0027's ten, 0037's stepup_guard_soundboard and stepup_guard_reopen (SEC-A), and
-        #                         0044's stepup_guard_streamer_insert_columns (audit run-4), 9026's
+        #                         0044's stepup_guard_streamer_insert_columns (audit run-4), 0136's
         #                         stepup_guard_application_reject
         for fn, definer, config, owner in rows:
-            # or 9026's narrower path: no public, every name written out
+            # or 0136's narrower path: no public, every name written out
             assert owner == "hyperchat_owner" and any(c.startswith("search_path=pg_catalog, public")
                                                       or c == "search_path=pg_catalog, pg_temp" for c in config), fn
             for role in (*API_ROLES, "hyperchat_readonly", "public"):

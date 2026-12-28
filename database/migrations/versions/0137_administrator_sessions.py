@@ -1,8 +1,8 @@
 """Every function that takes an administrator's name asks for one who is signed in (owner 2026-12-23, 0137). Draft:
 deployment needs its own go.
 
-Revision ID: 9027 (placeholder; 0137 is allocated and is taken at the merge, after 0136)
-Revises: 9026 (0136)
+Revision ID: 0137
+Revises: 0136
 
 hyperchat_app may call 25 functions here with an administrator's id. The name must be an active administrator with a
 session that is not expired (idle and absolute) and not revoked. 24 texts change; agency_invoice_payment_record and
@@ -13,12 +13,12 @@ them and has the check. The two reads here ask 0122's admin_session_present as w
 
 * An invitation that an API role writes itself (hyperchat_auth: an ordinary one, or one with a passkey) names such an
   administrator too, never nobody. Automatic invitations come from
-  onboarding_issue_invite, which runs as its owner and is not asked again: 0038 and 9025 rule its name.
+  onboarding_issue_invite, which runs as its owner and is not asked again: 0038 and 0135 rule its name.
 
 * The refusal is the one each function already had: 'not_authorized', or false for agency_owner_invite_withdraw.
   kyc_apply_refresh gains 'not_authorized', before anything else. Didit's webhook does not call it and names nobody.
 * Every passkey call stays where it was. A session never replaces a passkey.
-* The first question locks nothing. Each function that writes asks 9025's admin_session_hold again, after its own locks
+* The first question locks nothing. Each function that writes asks 0135's admin_session_hold again, after its own locks
   and before its first write: that holds the administrator and one session until the transaction ends.
   agency_affiliation_activate asks twice, because it may write identity cases first; its second refusal is an error, so those are undone.
 * Every function, the two reads too, refuses REPEATABLE READ and SERIALIZABLE.
@@ -41,8 +41,8 @@ import types
 
 from alembic import op
 
-revision = "9027"
-down_revision = "9026"
+revision = "0137"
+down_revision = "0136"
 branch_labels = None
 depends_on = None
 
@@ -50,7 +50,7 @@ HERE = pathlib.Path(__file__)
 
 
 def _load(name: str):
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9027", HERE.with_name(name))
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_0137", HERE.with_name(name))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -76,7 +76,7 @@ def _sources() -> dict[str, list[str]]:
         "0041_kyc_pan_evidence.py")
     return {
         "agency_application_approve": _inline("0062_agency_applications.py"),
-        "agency_application_reject": [_load("9026_decision_passkeys.py").AGENCY_REJECT_SQL],
+        "agency_application_reject": [_load("0136_decision_passkeys.py").AGENCY_REJECT_SQL],
         "agency_owner_invite_issue": accounts,
         "agency_owner_invite_withdraw": accounts,
         "agency_affiliation_resolve": _inline("0064_agency_invitations.py"),
@@ -87,7 +87,7 @@ def _sources() -> dict[str, list[str]]:
         "agency_close": [holds.NEW_CLOSE],
         "agency_suspend": [holds.SUSPEND_SQL],
         "agency_reinstate": [holds.REINSTATE_SQL],
-        "agency_verification_record": [_load("9024_agency_verification_binding.py").RECORD_SQL],
+        "agency_verification_record": [_load("0133_agency_verification_binding.py").RECORD_SQL],
         "agency_commission_rate_set": [_load("0081_agency_margins.py").NEW_SET],
         "agency_invoice_threshold_set": [holds.NEW_SET],
         "agency_invoice_decide": [activation.DECIDE_SQL],
@@ -107,7 +107,7 @@ def _function(statements: list[str], name: str) -> str:
     return sql if "CREATE OR REPLACE FUNCTION" in sql else _once(sql, "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
 
 
-_RECORDS = _load("9025_audit_record_rights.py")
+_RECORDS = _load("0135_audit_record_rights.py")
 EVERYONE = _RECORDS.EVERYONE
 SIGNED_IN = _RECORDS._present("p_actor")
 _ACTIVE = "EXISTS (SELECT 1 FROM public.users WHERE id = p_actor AND role = 'admin' AND is_active)"
@@ -165,7 +165,7 @@ def _new(name: str, sql: str) -> str:
     sql = _once(sql, *CHECKS.get(name, (_ACTIVE, SIGNED_IN)))
     if name not in READS:
         sql = _hold(name, sql)
-    if "transaction_isolation" not in sql:  # 9024 gave its function the guard
+    if "transaction_isolation" not in sql:  # 0133 gave its function the guard
         sql = sql.replace("BEGIN\n", "BEGIN\n" + _RECORDS.isolation_guard(name), 1)
     return sql
 
@@ -174,7 +174,7 @@ NEW_SQL = {name: _new(name, sql) for name, sql in OLD_SQL.items()}
 
 # 0133's list of missing agency payment safeguards compares the text of agency_verification_record, which changes here:
 # the list expects the new text. Nothing else in it changes.
-_BINDING = _load("9024_agency_verification_binding.py")
+_BINDING = _load("0133_agency_verification_binding.py")
 _RECORD = NEW_SQL["agency_verification_record"]
 RECORD_MD5 = hashlib.md5(_RECORD[_RECORD.index("$$") + 2:_RECORD.rindex("$$")].encode()).hexdigest()
 OLD_LIST_SQL = _BINDING.LIST_SQL

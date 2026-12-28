@@ -544,7 +544,7 @@ code (IFSC / SWIFT) and a bank-portal beneficiary reference. Any other field (a 
 the call.
 
 `POST /api/v1/admin/agencies/{id}/verification` `{action: verify|revoke, fields, evidence, reason}` (201; step-up
-`agency.verification.record` on `agency:{id}`, **required in `draft` too**, migration 9024). The approval of a
+`agency.verification.record` on `agency:{id}`, **required in `draft` too**, migration 0133). The approval of a
 `verify` covers exactly what is stored: the action, the agency's country, the ten payee fields, the reason, and
 `evidence_sha256` (the SHA-256 of the evidence's canonical JSON; the evidence itself is not in the signed text, which
 `stepup_challenges` keeps). The database reads these back from the row it stored, so any other value, agency or
@@ -642,7 +642,7 @@ path here sends money. Paying any agency still needs the owner's separate approv
 stay possible. The payment and correction routes then answer 409 `safeguards_missing`; nothing is written and the step-up
 grant stays unspent. Only the migration that brings a safeguard takes out its entry. An empty list does not authorize a payment.
 The upgrade to 0123 stops while the switch is on.
-`payee_verification_bound` is absent only while 9024 is installed and every verification that counts today was approved with a
+`payee_verification_bound` is absent only while 0133 is installed and every verification that counts today was approved with a
 passkey for exactly its row. If it is in the list, verify the agency concerned again or revoke its verification.
 
 - `POST /api/v1/admin/agency-invoices/{id}/payment` `{paid_on, method, reference, note?, payout_line_ref?}` (201;

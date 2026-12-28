@@ -97,7 +97,7 @@ export function longNumberHint(fields: Record<string, string>): string | null {
 
 /**
  * What the passkey must cover for this body, worked out here so that an answer naming anything else is refused (backend
- * verification_params, migration 9024). The country is the API's to add: it is shown, not entered. The evidence is one
+ * verification_params, migration 0133). The country is the API's to add: it is shown, not entered. The evidence is one
  * text, so its JSON is already canonical; the API refuses control characters in it. `current`: the verification this page
  * shows as the newest, the only one a revocation may end.
  */
