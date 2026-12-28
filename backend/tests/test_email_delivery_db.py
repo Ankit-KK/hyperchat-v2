@@ -5,11 +5,15 @@ another message is refused. Time passes by moving the stored times back. Synthet
 import asyncio
 import logging
 import threading
+from dataclasses import replace
+from datetime import UTC
+from pathlib import Path
 
 import psycopg
 import pytest
 
-from app.auth.email import EmailDeliveryError, EmailRecipientNotAllowed
+from app.agency.applications import NOTICES
+from app.auth.email import EmailDeliveryError, EmailRecipientNotAllowed, render
 from app.cli import connection_factory
 from app.core.config import Settings
 from app.email_delivery import EmailDeliverer
@@ -47,9 +51,24 @@ class Provider:
         return "msg-1"
 
 
-def deliverer(provider, *, active: bool = True, hash_key: str = "k" * 32) -> EmailDeliverer:
-    return EmailDeliverer(connection_factory(Settings()), provider, active=active, hash_key=hash_key,
-                          dashboard_url="https://app.example.invalid", public_url="https://example.invalid")
+class EarlierRelease(EmailDeliverer):
+    """The worker before 11.17: a status email has no status link. Its exact text is pinned in
+    tests/agency/test_agency_application_status.py."""
+
+    def _message(self, row):
+        email = render("agency-application-status", row["address"], self.public_url,
+                       idempotency_key=f"email-delivery-{row['id']}", Status=NOTICES[row["status_shown"]],
+                       AsOf=row["as_of"].astimezone(UTC).strftime("%d %B %Y, %H:%M:%S UTC"))
+        return replace(email, html=email.html.replace("Check your application", "Visit HyperChat")
+                       .replace("The link works for 30 days, or until our next email about your application. ", ""),
+                       text=email.text.replace(
+                           "Check your application (this link works for 30 days, or until our next email about it):", "HyperChat:"))
+
+
+def deliverer(provider, *, active: bool = True, hash_key: str = "k" * 32, release=EmailDeliverer) -> EmailDeliverer:
+    return release(connection_factory(Settings()), provider, active=active, hash_key=hash_key,
+                   dashboard_url="https://app.example.invalid", auth_url="https://auth.example.invalid",
+                   public_url="https://example.invalid")
 
 
 def run(provider, **kw) -> list[tuple[str, str]]:
@@ -301,6 +320,48 @@ def test_another_address_after_a_first_try_is_not_tried(first, expected):
     pass_time(cid, "1 minute")
     run(provider)
     assert len(provider.calls) == 1 and state(cid) == (expected, 1, "message_changed")
+
+
+@pytest.mark.parametrize("first", [UNCLEAR, CHANNEL, "lost", "killed"], ids=["unclear", "channel", "lost", "killed"])
+def test_a_status_email_first_tried_by_the_release_before_11_17_is_still_sent_once(first):
+    aid = application()
+    receipt()
+    provider = Provider(first)
+    if first == "killed":
+        with pytest.raises(asyncio.CancelledError):
+            run(provider, release=EarlierRelease)
+    else:
+        run(provider, release=EarlierRelease)
+    pass_time(aid, "11 minutes")
+    run(provider)
+    assert state(aid) == ("sent", 2, None) and len(provider.accepted) == 1
+    assert provider.calls[0] == provider.calls[1] and "token=" not in provider.calls[1].text
+
+
+def ends_after_a_change() -> list[str]:
+    """The check of deploy/README.md: the emails that a changed message would end."""
+    text = (Path(__file__).resolve().parents[2] / "deploy/README.md").read_text(encoding="utf-8")
+    query = text.split("### Stored emails before a switch", 1)[1].split("```sql\n", 1)[1].split("```", 1)[0]
+    with db() as conn:
+        return [str(r[0]) for r in conn.execute(query).fetchall()]
+
+
+@pytest.mark.parametrize(("first", "expected"), [(UNCLEAR, "unknown"), (CHANNEL, "failed")], ids=["unclear", "channel"])
+@pytest.mark.parametrize("change", ["address", "secret"])
+def test_a_status_email_whose_message_really_changed_is_still_not_sent(first, expected, change):
+    aid = application()
+    receipt()
+    assert ends_after_a_change() == []  # not tried yet
+    provider = Provider(first)
+    run(provider, release=EarlierRelease)
+    assert len(ends_after_a_change()) == 1
+    if change == "address":
+        with fixture_db() as conn:
+            conn.execute("UPDATE public.agency_applications SET contact_email = %s WHERE id = %s",
+                         ("moved" + DOMAIN, aid))
+    pass_time(aid, "1 minute")
+    run(provider, hash_key="x" * 32 if change == "secret" else "k" * 32)
+    assert len(provider.calls) == 1 and state(aid) == (expected, 1, "message_changed") and ends_after_a_change() == []
 
 
 def test_without_a_key_for_the_hash_there_is_one_try_only():

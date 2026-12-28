@@ -125,7 +125,8 @@ def build_email_deliverer(settings: Settings, connection_factory) -> EmailDelive
     return EmailDeliverer(connection_factory, sender_from_settings(settings),
                           active=settings.email_backend == "resend" and "onboarding" in settings.email_categories,
                           hash_key=settings.auth_secret.get_secret_value() if settings.auth_secret else "",
-                          dashboard_url=settings.dashboard_link_url, public_url=settings.public_link_url)
+                          dashboard_url=settings.dashboard_link_url, auth_url=settings.auth_link_url,
+                          public_url=settings.public_link_url)
 
 
 def build_notifier(settings: Settings, connection_factory) -> AlertNotifier:

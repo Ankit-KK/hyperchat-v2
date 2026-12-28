@@ -117,9 +117,9 @@ admin project is required, not optional (Vercel setup, step 6).
 - Frontend route guards are user experience, never authorization.
 - **Auth host pages** (`app/(auth)/auth`): `/` sign-in (password, Google, `?next=` path only, `?error=` shown as
   fixed sentences), `/forgot-password`, and the pages the API's emails link to: `/reset-password`, `/verify-email`,
-  `/invite` (the only way an account is created) and `/confirm-application`. Email-link tokens are redeemed by a
-  click, never on page load (mail scanners open links). `/confirm-application` calls the donor-tier signup routes
-  without credentials, so the auth origin must be in `HYPERCHAT_DONOR_ORIGINS`.
+  `/invite` (the only way an account is created), `/confirm-application` and `/partner-application` (the status of a
+  Partner Program application). Email-link tokens are redeemed by a click, never on page load (mail scanners open
+  links). The last two call donor-tier routes without credentials, so the auth origin must be in `HYPERCHAT_DONOR_ORIGINS`.
 - The dashboard sends a signed-out visitor to the auth host (`auth.X` for `dashboard.X`) with `?next=` and back.
 - **Not verifiable on DEV yet.** Browser calls work only once the DEV API's origin tiers include these hosts (or a
   local origin); until then sign-in answers 403 `bad_origin` or CORS refuses the call.

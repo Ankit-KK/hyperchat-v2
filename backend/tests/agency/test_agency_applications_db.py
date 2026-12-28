@@ -3,15 +3,17 @@ through the real app on the scratch database. Synthetic rows only (contact addre
 
 import asyncio
 import hashlib
+import re
 import threading
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
 
-from app.agency.applications import NOTICES
+from app.agency.applications import NOTICES, status_token
 from app.cli import connection_factory
 from app.core.config import Settings
-from app.email_delivery import EmailDeliverer
+from app.worker import build_email_deliverer
 from tests.integration import (
     DOMAIN,
     ORIGIN,
@@ -155,8 +157,9 @@ def mail(agency_app):
 
 def _told(mail, *statuses: str) -> None:
     """After one pass of the worker's email loop, everything sent so far."""
-    asyncio.run(EmailDeliverer(connection_factory(Settings()), mail, active=True, hash_key="k" * 32,
-                               dashboard_url="https://app.example.invalid", public_url="https://example.invalid").run_once())
+    worker = build_email_deliverer(Settings(auth_url="https://auth.example.invalid"), connection_factory(Settings()))
+    worker.active, worker.sender = True, mail
+    asyncio.run(worker.run_once())
     assert [next(s for s, text in NOTICES.items() if text in m.text) for m in mail.sent] == list(statuses)
 
 
@@ -198,6 +201,39 @@ def test_a_repeat_application_answers_the_same_and_only_the_address_learns_its_s
     _told(mail, "submitted", "submitted", "approved", "approved")
     assert agency_app.post(FORM, json=body("agency-rep"), headers=ORIGIN).status_code == 201
     _told(mail, "submitted", "submitted", "approved", "approved")  # at most 3 form-triggered emails per address and hour; the answer stays the same
+
+
+def _status(app, token: str, headers=ORIGIN):
+    return app.post(FORM + "/status", json={"token": token}, headers=headers)
+
+
+def test_the_emailed_link_shows_the_current_status_of_that_application_only(agency_app, mail):
+    """11.17: what is true now, not what was true when the email went out, and nothing the email may not say."""
+    aid = apply(agency_app, "agency-link")
+    _told(mail, "submitted")
+    link = re.search(r"https://auth\.example\.invalid/partner-application\?token=(\S+)", mail.sent[0].text)[1]
+    r = _status(agency_app, link)
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    seen = r.json()
+    assert set(seen) == {"status", "message", "applied_at", "decided_at"}
+    assert (seen["status"], seen["message"], seen["decided_at"]) == ("submitted", NOTICES["submitted"], None)
+    headers = admin(agency_app)
+    assert agency_app.post(f"{AP}/{aid}/reject", json={"reason": "Internal: looks fake"},
+                           headers=headers).status_code == 200
+    second = apply(agency_app, "agency-link")  # its own row: the first link never tells of it
+    assert agency_app.post(f"{AP}/{second}/approve", headers=headers).status_code == 200
+    r = _status(agency_app, link)
+    seen = r.json()
+    assert (seen["status"], seen["message"]) == ("rejected", NOTICES["rejected"]) and seen["decided_at"]
+    for private in ("Northwind", "Asha", "looks fake", aid, second, DOMAIN):
+        assert private not in r.text
+    now = datetime.now(UTC)
+    secret = Settings().auth_secret.get_secret_value()
+    dead = [status_token(secret, aid, now - timedelta(days=30, minutes=1)),
+            status_token(secret, "00000000-0000-0000-0000-000000000000", now),
+            link[:-1] + ("0" if link[-1] != "0" else "1")]
+    answers = {(_status(agency_app, t).status_code, _status(agency_app, t).text) for t in dead}
+    assert len(answers) == 1 and answers.pop()[0] == 400
 
 
 def test_a_failed_email_changes_no_answer_and_no_decision(agency_app, mail):
