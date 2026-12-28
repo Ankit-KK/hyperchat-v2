@@ -101,6 +101,11 @@ ACTIONS = {
     "agency.classify": "action",
     # migration 0110: an admin marks a list of creators real or test (public statistics only; no money moves)
     "creator.classify": "action",
+    # migration 0136: an admin rejects a creator's or an agency's application, or renames a creator; needed in
+    # draft too
+    "application.reject": "action",
+    "agency.application.reject": "action",
+    "creator.rename": "action",
     # migration 0134 (Q-111): an administrator confirms a queued refund, or resolves a captured payment (no money moves)
     "payment.refund.confirm": "action",
     "payment.capture.resolve": "action",

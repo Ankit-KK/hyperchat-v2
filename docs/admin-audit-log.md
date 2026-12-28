@@ -12,6 +12,12 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 - **Agencies:** an agency's id also finds its partnerships and invoices.
 - **`accounts_since`:** from when the `accounts` area is complete. Earlier account changes are only in the server log,
   except invitations and Google links.
+- **`proof`:** how the named account was established. `passkey`: this administrator's passkey approved exactly this
+  change. `session`: the account the API named, without a passkey. The records of migration 0135
+  (below) need an administrator who is signed in. Empty: not
+  an account, not recorded, or from before migration 0135 with a passkey whose purpose is not certain. It comes from
+  `stepup_actor_records` through `admin_record_proof()` (migration 0136), which the API may only
+  ask about one record at a time. The admin site shows it beside the account.
 - **Never returned:** notes and reasons (only `has_note`), names, email addresses, KYC results, payment ids.
 
 ## Areas
@@ -54,9 +60,10 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 | Record | What the database checks |
 |---|---|
 | `application_events` | The same transaction made exactly this change to this application, now, and names the same administrator. One event per change. The API cannot set the id or the time, and cannot change or delete a row |
-| `streamer_name_changes` | The same transaction gave the creator this name. The named person is the creator's owner, or an administrator who is signed in |
+| `streamer_name_changes` | The same transaction gave the creator this name. The named person is the creator's owner, or an administrator who is signed in. From 0136 on, the old name is the one it had, and every change of a name has its record |
 | `user_signups` (who reviewed, when) | Written only together with the decision, dated now, and never changed afterwards |
 | `creator_status_events` | No runtime role writes it. Two trusted functions do |
+| A rejection and its reason (0136) | Only with a passkey for exactly this application and reason. The reason never changes afterwards, and no application is created already rejected |
 | `kyc_restrict_creator`, `kyc_revoke_grace` | The name is an administrator who is signed in |
 
 **The administrator stays signed in until the write is finished.** Every check above goes through
@@ -75,20 +82,25 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
   first. Two administrators' passkeys never go into one transaction.
 - **`stepup_actor_records.grant_id`** is set only on a row that this passkey's own action writes about its own target.
   Anything else done in the same transaction is recorded without it.
-- **Without a passkey** (a note, a rejection, an administrator's rename, a manual invitation, a suspension, a KYC
-  restriction) the name must be an
+- **Without a passkey** (a note, a manual invitation, a suspension, a KYC restriction; before 0136 also a rejection and an
+  administrator's rename) the name must be an
   administrator who is signed in at that moment. `grant_id` is empty there, and nothing calls it proven.
 
 **Trusted functions.** They run as the schema owner, with a fixed search path. One that takes an administrator's name checks it itself.
 `backend/tests/stepup/test_audit_record_rights_db.py` fails when one is added, or when who may run one changes.
-All four: owner `hyperchat_owner`, `SECURITY DEFINER`, no execute right for `PUBLIC`, `pg_temp` last in the search path.
+The first three and the last are the ones the test finds. All: owner `hyperchat_owner`, `SECURITY DEFINER`, no execute right for `PUBLIC`, `pg_temp` last in the search path.
 
 | Function | Who may run it | Inputs | Why it is needed, and what it checks |
 |---|---|---|---|
 | `kyc_change_creator_status` | `hyperchat_lifecycle` | creator, change, expected status, administrator, reason, expected payment account | Changes a creator's status, which no API role may do. The name is an administrator who is signed in; activating and reactivating need the passkey once enforcement is active |
 | `onboarding_auto_activate` | `hyperchat_lifecycle` | creator, expected payment account | The automatic activation. It takes no name and records nobody |
 | `onboarding_issue_invite` | `hyperchat_lifecycle` | application, hash of the link, days valid, administrator, automatic or not | An approved application's invitation without a passkey (migration 0038). The name is an administrator who is signed in, or nobody when automatic |
+| `agency_application_reject`, `agency_application_approve` | `hyperchat_app` | application, administrator (and the reason) | The only writers of an agency application's decision. Both need the administrator's passkey, a rejection in draft too (0136) |
 | `agency_affiliation_refused_rejects_application` | nobody (a trigger) | none: the refused partnership's row | Rejects the application of an existing creator who used an agency invitation. It records nobody |
+
+0136 adds three functions with the same owner and search path. Two are triggers nobody may run:
+`stepup_guard_application_reject` and `streamer_rename_recorded`. `admin_record_proof` (table, record id) may be run by
+`hyperchat_app`; it only reads, and answers `passkey`, `session` or nothing.
 
 No runtime role owns a table, may become another role, or may switch a trigger off. The API's Linux account cannot log in as
 the owner, for migrations or as `hyperchat_stepup`, which makes the passkey grants (`deploy/postgres/pg_ident*.conf`).

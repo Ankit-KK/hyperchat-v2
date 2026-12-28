@@ -150,10 +150,21 @@ answer carries the exact `{action, target, params}` to approve.
 | `POST /api/v1/admin/partner-keys` | `partner_key.create` | `partner_key` | `{partner_slug}` |
 | `PUT /api/v1/admin/creators/{id}/soundboard` | `creator.soundboard` | `creator:{id}` | `{enabled}` (SEC-A) |
 | `POST /api/v1/admin/applications/{id}/reopen` | `application.reopen` | `application:{id}` | `{}` (the note only annotates; SEC-A) |
+| `POST /api/v1/admin/applications/{id}/reject` | `application.reject` | `application:{id}` | `{email, reason, reviewed_at_us}`: the applicant's address in lower case, the reason as stored (runs of spaces as one), and when the application was last decided, in microseconds since 1970, or null. Required in `draft` too (migration 0136) |
+| `POST /api/v1/admin/agency-applications/{id}/reject` | `agency.application.reject` | `agency-application:{id}` | `{email, organization_name, reason}`. Required in `draft` too (0136) |
+| `PUT /api/v1/dashboard/streamers/{slug}/name`, an administrator only | `creator.rename` | `creator:{id}` | `{name, old_name}`: the new and the present name. Required in `draft` too (0136). The creator's owner needs no passkey |
 
 - **SEC-A actions:** `creator.soundboard` and `application.reopen` (migration 0037: added to the action CHECK, and
   anchored on `streamers.soundboard_enabled` and on `user_signups.review_status` rejected → submitted). Without
   0037 the verifier cannot issue a challenge for them and `active` refuses both routes.
+- **Rejections and administrators' renames (0136):** the database reads the parameters from the row it writes, so the
+  approval fits only that application or creator in the state the administrator saw. `reviewed_at_us` and `old_name` are
+  that state: after a reopening or another rename an older approval is refused. An agency application is decided once.
+  The stored reason never changes after the approval, and no application can be created already rejected.
+  A creator's name changes only together with its record (checked at commit). The creator's owner renames without a passkey.
+- **Manual invitations and notes need no passkey (owner, 2026-12-22).** An invitation that gives authority (an administrator, or an account linked to a creator) is `admin.invite`. The
+  one without a passkey (`onboarding_issue_invite`) goes only to the address of an application that a passkey approved,
+  for the creator that approval made, and only while that creator has no owner.
 - **Unbound actions:** `mfa.credential.revoke` (passkeys are revoked by the operator only) and `creator.fee_rate.set`
   (0067; no admin route yet).
 - **Not step-up actions (aal2 only once enforcement is active):**

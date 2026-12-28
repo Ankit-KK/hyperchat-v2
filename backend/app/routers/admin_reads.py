@@ -201,6 +201,7 @@ class AuditEvent(BaseModel):
     from_status: str | None
     to_status: str | None
     has_note: bool
+    proof: Literal["passkey", "session"] | None  # how `actor_id` was established; None: not recorded, or no account
 
 
 class AuditPage(BaseModel):
