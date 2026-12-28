@@ -79,9 +79,11 @@ ROUTES = {
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment"): "agency.invoice.pay",  # 0106
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/void"): "agency.invoice.payment.void",  # 0106
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/correct"): "agency.invoice.payment.correct",  # 0106
-    ("POST", "/api/v1/admin/applications/{signup_id}/reject"): "application.reject",  # 9026, in draft too
-    ("POST", "/api/v1/admin/agency-applications/{application_id}/reject"): "agency.application.reject",  # 9026, same
-    ("PUT", "/api/v1/dashboard/streamers/{streamer}/name"): "creator.rename",  # 9026, same; only for an administrator
+    ("POST", "/api/v1/admin/applications/{signup_id}/reject"): "application.reject",  # 0136, in draft too
+    ("POST", "/api/v1/admin/agency-applications/{application_id}/reject"): "agency.application.reject",  # 0136, same
+    ("PUT", "/api/v1/dashboard/streamers/{streamer}/name"): "creator.rename",  # 0136, same; only for an administrator
+    ("POST", "/api/v1/admin/payments/refund-queue/{payment_id}/confirm"): "payment.refund.confirm",  # 0134
+    ("POST", "/api/v1/admin/payments/captured-without-donation/{payment_id}/resolve"): "payment.capture.resolve",  # 0134
 }
 UNBOUND = {"mfa.credential.revoke": "passkeys are revoked by the operator only (S1); no API route revokes one yet"}
 

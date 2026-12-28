@@ -22,7 +22,7 @@ def _arm(area: str, table: str, *, action: str, subject: str, subject_id: str, a
     """One table. `subject`: a SQL expression. `actor`: how a row without an account id is labelled. It defaults to
     'unknown', because before 0114 deleting an account also emptied the column: only what the row itself proves is
     called automatic. `proof`: the row's own word on how its account was established; without it, search() asks
-    admin_record_proof() (9026)."""
+    admin_record_proof() (0136)."""
     label = f"CASE WHEN {actor_id} IS NOT NULL THEN 'account' {actor} ELSE 'unknown' END"
     return (f"SELECT {row_id} AS row_id, {at} AS created_at, '{area}' AS area, {action} AS action, "
             f"{label} AS actor_type, {actor_id} AS actor_id, {subject} AS subject_type, {subject_id} AS subject_id, "

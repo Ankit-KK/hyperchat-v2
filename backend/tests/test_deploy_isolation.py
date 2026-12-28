@@ -239,11 +239,12 @@ def test_the_ledger_poster_has_no_network_and_a_bounded_timer(svc):
 
 def test_the_release_tool_and_the_audit_name_the_same_trees_as_the_units():
     tool, audit = read("tools/release-trees.sh"), read("check_isolation.sh")
-    assert 'TREES="hyperchat-alerts hyperchat-paymonitor hyperchat-rates hyperchat-invscan hyperchat-ledger"' in tool
-    assert 'TREES="hyperchat-prod-alerts hyperchat-prod-paymonitor hyperchat-prod-rates hyperchat-prod-invscan hyperchat-prod-ledger"' in tool
+    assert 'TREES="hyperchat-alerts hyperchat-paymonitor hyperchat-rates hyperchat-invscan"' in tool
+    assert 'TREES="hyperchat-prod-alerts hyperchat-prod-paymonitor hyperchat-prod-rates hyperchat-prod-invscan"' in tool
     assert 'PU="$SVC-$SUFFIX"; PAPP="/opt/$PU"' in audit
-    # 0088 (W8): the Stripe monitor's tree is optional until it exists, then held to every rule
-    assert 'dev) OPTIONAL="hyperchat-stripemon" ;; prod) OPTIONAL="hyperchat-prod-stripemon"' in tool
+    # the Stripe monitor's (0088, W8) and the ledger poster's trees are optional until they exist, then held to every rule
+    assert ('dev) OPTIONAL="hyperchat-stripemon hyperchat-ledger" ;; '
+            'prod) OPTIONAL="hyperchat-prod-stripemon hyperchat-prod-ledger"') in tool
     assert '"stripemon paymonitor-stripe stripemon.env paymonitor paymonitor.env paymonitor --provider stripe"' in audit
 
 

@@ -10,9 +10,10 @@ with counts, "database": the name, the oid and the newest migration of the datab
 "other_databases": every other database of the server and whether it belongs to the environment. The old and the restored
 database both have sessions, and a rename swaps their names but never their oids, so the runbook compares the oid.
 Exit 0: no session is open; 1: some still are (the restore is not finished); 2: refused, nothing changed (another
-database name, no connection, a database that is not the only open one of the environment (app.backup.databases), no
+database name, a database that is not the only open one of the environment (app.backup.databases), no
 public.sessions: an empty database, a failed restore or another cluster proves nothing; or no public.agency_sessions
-without --set-before-0063, which says that the set is older than that table and is refused from that migration on).
+without --set-before-0063, which says that the set is older than that table and is refused from that migration on);
+or "not completed": the connection or the server failed, and what was already ended stays ended. Run it again.
 """
 
 import argparse
@@ -75,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
     except psycopg.OperationalError as exc:
-        print(f"refused: {type(exc).__name__}", file=sys.stderr)
+        print(f"not completed: {type(exc).__name__}; run it again", file=sys.stderr)
         return 2
     print(json.dumps(result, sort_keys=True))
     return 0 if not any(result["still_open"].values()) else 1

@@ -1,4 +1,4 @@
-"""Audit records say what this transaction did, now, and by whom (migration 9025), against real
+"""Audit records say what this transaction did, now, and by whom (migration 0135), against real
 PostgreSQL with the real login roles and real passkey ceremonies: direct statements, indirect calls, role switching,
 both orders of a passkey and a record, and races."""
 
@@ -69,7 +69,7 @@ def done(statements, role="hyperchat_app"):
 def test_an_event_must_match_what_this_transaction_did():
     a, b = admin("rec-a")[0], admin("rec-b")[0]
     app, other = signup("rec-app"), signup("rec-other")
-    allowed, reject = may_reject(a, app, "spam"), (REJECT, ("spam", a, app))  # 9026: a rejection needs its passkey
+    allowed, reject = may_reject(a, app, "spam"), (REJECT, ("spam", a, app))  # 0136: a rejection needs its passkey
     no_match = "did not .* the application"
     for role in API:
         for action in ("approve", "reject", "reopen", "invite"):  # nothing happened
@@ -248,7 +248,7 @@ def test_a_passkey_proves_only_what_it_was_given_for(mode):  # noqa: F811
     app, other = rejected_application("rec-only"), signup("rec-only-other")
     g, spend = approved(mode, "rec-only-a", "application.reopen", f"application:{app}", {})
     a = spend[1]
-    refused([(CONSUME, spend), (REJECT, ("x", a, other))], "step-up")  # 9026: that needs its own
+    refused([(CONSUME, spend), (REJECT, ("x", a, other))], "step-up")  # 0136: that needs its own
     done([(CONSUME, spend), (REOPEN, (a, app)), event(other, "note", a, "x")])
     assert records(app) == [("user_signups", a, g["grant_id"])]
     with fixture_db() as conn:

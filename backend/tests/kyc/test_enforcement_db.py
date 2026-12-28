@@ -486,7 +486,7 @@ def test_the_runtime_role_cannot_forge_enforcement_grace_or_erase_history(enf):
                 ("DELETE FROM public.creator_status_events", ())):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(sql, args)
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):  # 9025: no runtime role deletes a creator
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):  # 0135: no runtime role deletes a creator
             conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
     with fixture_db() as conn:  # the guards hold for the schema owner as well
         with pytest.raises(psycopg.errors.ForeignKeyViolation):  # deleting the creator cannot erase its history

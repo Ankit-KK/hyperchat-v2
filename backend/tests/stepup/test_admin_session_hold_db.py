@@ -1,4 +1,4 @@
-"""admin_session_hold (migration 9025): a write that names an administrator holds that administrator's account and session
+"""admin_session_hold (migration 0135): a write that names an administrator holds that administrator's account and session
 until its transaction ends, and decides on what is committed now, by the real clock. Two real connections, the API's own
 login roles, both orders. What one name alone is refused for: test_audit_record_rights_db.py."""
 
@@ -88,7 +88,7 @@ WRITES: dict[str, Callable[[str], Write]] = {
     "event": lambda n: _application(n, "hyperchat_app", lambda app, who: event(app, "note", who, "held")),
     "event, sign-in role": lambda n: _application(n, "hyperchat_auth", lambda app, who: event(app, "note", who, "held")),
     "decision": lambda n: _application(n, "hyperchat_app", lambda app, who: (REOPEN, (who, app)), rejected_application),
-    # a rename needs its passkey since 9026: test_decision_passkeys_db.py
+    # a rename needs its passkey since 0136: test_decision_passkeys_db.py
     "restrict": lambda n: _creator(n, "hyperchat_app", "SELECT public.kyc_restrict_creator(%s, 'admin_hold', 'x', %s)",
                                    answers=False, waits=True),
     "end grace": lambda n: _creator(n, "hyperchat_auth", "SELECT public.kyc_revoke_grace(%s, 'x', %s)",

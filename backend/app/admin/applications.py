@@ -151,7 +151,7 @@ class ApplicationRepository:
             app = await self._locked(cur, signup_id)
             if app["review_status"] not in REVIEWABLE:
                 raise _Stop("not_reviewable")
-            # as 9026 derives them from the row: a decision since the approval was given makes it stale
+            # as 0136 derives them from the row: a decision since the approval was given makes it stale
             await consume(cur, stepup.require(f"application:{signup_id}", {
                 "email": app["email"].lower(), "reason": reason,
                 "reviewed_at_us": app["reviewed_at"] and epoch_us(app["reviewed_at"])}))
