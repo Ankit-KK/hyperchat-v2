@@ -54,8 +54,10 @@ def test_nothing_the_product_ships_knows_the_stand_in_or_changes_a_list():
     texts = _texts("backend/app", "database", "deploy")
     for word in (safeguard_standin.MARK, "safeguard_standin", "safeguards_present"):
         assert [p for p, t in texts.items() if word in t] == [], word
-    for fn in (safeguard_standin.PAYOUT, safeguard_standin.AGENCY):
-        assert {p for p, t in texts.items() if fn in t} == {
+    renewed = {safeguard_standin.PAYOUT: set(),
+               safeguard_standin.AGENCY: {"database/migrations/versions/0133_agency_verification_binding.py"}}
+    for fn, by in renewed.items():
+        assert {p for p, t in texts.items() if fn in t} == by | {
             "backend/app/payments/verify.py", "backend/app/backup/protected_objects.json",
             "database/migrations/versions/0123_ledger_held_funds.py", "database/tests/test_migrations.py"}
 

@@ -3080,6 +3080,12 @@ HEAD_DELTAS = {
         table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _OWNER_RECORD_TABLES},
         runtime_rights={t: frozenset() for t in _OWNER_RECORD_TABLES},
     ),
+    "0133": _delta("the passkey for an agency's payee verification covers exactly the row recorded and is needed in every "
+                   "enforcement state: the body of 0104's agency_verification_record changes (not compared here). 0123's list "
+                   "of the safeguards agency payments still need leaves out payee_verification_bound only while that text and "
+                   "0117's trigger are installed and every verification that counts was approved for its row; the other four "
+                   "entries stay. No other PAY-15 payment object, role or grant changes",
+                   pins={"agency_payment_safeguards_missing": "602752dca34b5e126c6aed1488218036"}),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
