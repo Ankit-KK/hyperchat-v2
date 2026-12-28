@@ -200,10 +200,10 @@ It covers text messages, voice messages, pictures, HyperSounds and AI sounds (ef
 - Stripe returns to `/{slug}?order_id=…&payment=stripe|cancelled`. With the stored token the page resumes the
   status; without it (another tab or browser) it shows a neutral "being processed" note.
 - "What to send" lists only what the creator has switched on (`hypersound_enabled`, `ai_sfx_enabled`, `ai_music_enabled`); the minimum shown is that kind's. One attachment per message, and only a text one carries a message, as the API requires.
-- HyperSounds come from the platform library (`GET /public/hypersounds`). With the creator's board on, only the library sounds the board shows, in its order and names (the API's `sellable` rule). A creator's own board audio is never offered. A preview asks `POST /streamers/{slug}/sounds/play` for a one-minute signed URL on click, and only then; the public CSP's `media-src` allows the media bucket's origin, taken from `HYPERCHAT_MEDIA_BASE_URL` at runtime (unset: no previews).
+- HyperSounds come from the platform library (`GET /public/hypersounds`). With the creator's board on, only the sounds it marks `buyable`, in its order and names. A sound is named by its `sound_id`, never by its address; one without a `sound_id` is not offered. When the checkout answers "Invalid HyperSound", the choice is cleared and the list is read again. A creator's own board audio is never offered. A preview asks `POST /streamers/{slug}/sounds/play` for a one-minute signed URL on click, and only then; the public CSP's `media-src` allows the media bucket's origin, taken from `HYPERCHAT_MEDIA_BASE_URL` at runtime (unset: no previews).
 - An AI sound takes a prompt of up to 500 characters; the API makes it after payment.
 - Voice messages are recorded in the browser as WebM/Opus (`MediaRecorder`; the only type the API takes), stopped at the amount's voice tier (the highest tier reached, else the lowest, as `rules.voice_max_seconds`), one recording at a time. The donor hears it back before sending (a local `blob:` URL, so the public CSP's `media-src` also allows `blob:`). A browser that cannot record WebM (Safari) is told so before recording; a recorder that refuses WebM or produces another type is caught too, so no upload fails on it. Pictures: JPG, PNG, WebP or GIF, up to the creator's limit capped at 10 MB, checked here and again by the API, with a local preview.
-- A file leaves the browser only when the form is sent: a fresh single-use grant (`POST .../upload-grant`), then the file as the raw body with its own Content-Type and the grant in `x-upload-grant` (never in a URL), then the checkout with the returned URL. A refused checkout sent again reuses that URL instead of uploading again. Uploads go to the API, so `connect-src` is unchanged.
+- A file leaves the browser only when the form is sent: a fresh single-use grant (`POST .../upload-grant`), then the file as the raw body with its own Content-Type and the grant in `x-upload-grant` (never in a URL), then the checkout with the returned `upload_id`. A refused checkout sent again reuses that identifier instead of uploading again, unless the API refused the file itself (invalid, expired or not found): then the same file is uploaded again. Uploads go to the API, so `connect-src` is unchanged.
 - The public host's CSP adds Razorpay Checkout: `frame-src https://api.razorpay.com https://checkout.razorpay.com`
   and `connect-src https://api.razorpay.com https://lumberjack.razorpay.com`. `checkout.js` loads under
   `'strict-dynamic'`. Razorpay publishes no host list. Checked 2026-12-06 under `next start`: Checkout loaded and
@@ -302,8 +302,8 @@ read; a `403 soundboard_disabled` or `soundboard_terms_required` from any soundb
 that text.
 
 - The board (`GET .../soundboard`): visible sounds in order, then hidden ones, each with its picture (a signed URL the
-  board answers), length and source. Play asks `POST .../soundboard/play` for a two-minute URL on each click; the
-  stored `audio_url` is only an identifier. Neither URL is stored.
+  board answers), length and source. Play sends the sound's `slot_id` to `POST .../soundboard/play` for a
+  two-minute URL on each click. Neither URL is stored.
 - Changes are one `PATCH .../soundboard` each (hide, show at the first free place, rename, move), then the board is
   read again. A move exchanges places with the nearest movable sound in one `reorder`; locked sounds keep their place
   and have only Play. Restore defaults asks first (`POST .../restore-defaults`).
@@ -354,8 +354,8 @@ screens yet beyond the signed-in shell; applications and invitations are the nex
 - **Step-up:** each call names the action it expects, and the target when it knows it (`withStepUp`'s `expect`). If
   the API names another, nothing is approved or sent. The approval step says in plain words what will happen and to
   whom (`approval.tsx` `describe`), beside the exact values the passkey signs.
-- **While enforcement is not `active`** the API never asks for a passkey, so approving or reopening an application and
-  inviting an administrator or a creator-linked account show the same plain-words confirmation, with the values about
+- **While enforcement is not `active`** the API never asks for a passkey for these actions: approving or reopening an application and
+  inviting an administrator or a creator-linked account. They show the same plain-words confirmation, with the values about
   to be sent and "no passkey is used yet", and only a confirmation sends them. Once it is `active`, the passkey
   approval shows those values before the first request, and asks again only when the API's values differ. The account
   invitation never needs one (Q3) and names its email.
