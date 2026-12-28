@@ -49,7 +49,7 @@ def draft(verifier):  # noqa: F811
     set_enforcement("draft")
     return verifier
 
-# as ApplicationRepository.approve: the decision with who made it and when (9025 refuses it without them)
+# as ApplicationRepository.approve: the decision with who made it and when (0135 refuses it without them)
 APPROVE = ("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s, reviewed_by = %s, "
            "reviewed_at = now() WHERE id = %s")
 

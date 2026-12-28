@@ -3080,7 +3080,29 @@ HEAD_DELTAS = {
         table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _OWNER_RECORD_TABLES},
         runtime_rights={t: frozenset() for t in _OWNER_RECORD_TABLES},
     ),
-    "9025": _delta(
+    "0133": _delta("the passkey for an agency's payee verification covers exactly the row recorded and is needed in every "
+                   "enforcement state: the body of 0104's agency_verification_record changes (not compared here). 0123's list "
+                   "of the safeguards agency payments still need leaves out payee_verification_bound only while that text and "
+                   "0117's trigger are installed and every verification that counts was approved for its row; the other four "
+                   "entries stay. No other PAY-15 payment object, role or grant changes",
+                   pins={"agency_payment_safeguards_missing": "602752dca34b5e126c6aed1488218036"}),
+    "0134": _delta(
+        "passkeys for confirming a refund and resolving a captured payment (Q-111, SR-C1-8): payment_refund_confirm loses "
+        "its administrator argument and takes the administrator from the step-up grant; the new payment_capture_resolve "
+        "(EXECUTE app only) is the one writer of a resolution, and system_alert_record no longer accepts that kind; "
+        "payment_refund_confirmations keeps the grant, the payment_refund_queue view shows the account.",
+        functions={"payment_refund_confirm": _fn("p_payment_id text, p_reason text, p_reference text", "record", "plpgsql",
+                                                 _SPT_ONLY),
+                   "payment_capture_resolve": _fn("p_payment_id text, p_resolution text, p_refund_id text", "record",
+                                                  "plpgsql", _SPT_ONLY)},
+        pins={"payment_refund_confirm": "ce71e7fce00b9ad64cb4b62940f23e9d",
+              "payment_capture_resolve": "1b6afdc8b80970b19658439caff43d27",
+              "system_alert_record": "e6d2a8051529b006d341415b202e934c"},
+        definers=frozenset({"payment_refund_confirm", "payment_capture_resolve"}),
+        fn_acls={"payment_refund_confirm": frozenset({"hyperchat_app"}),
+                 "payment_capture_resolve": frozenset({"hyperchat_app"})},
+    ),
+    "0135": _delta(
         "audit records only as the API's own transaction made them: narrower writes for "
         "hyperchat_app, hyperchat_auth and hyperchat_worker on application_events, creator_status_events, "
         "streamer_name_changes, streamers (DELETE) and users (id), their guards, stepup_actor_records.xact, and four "

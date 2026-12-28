@@ -47,7 +47,7 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 - **Privacy:** ids, codes, times and counts only. After an account is deleted its id stays and names nobody in the live
   database; a backup may hold the name until it expires.
 
-## Which records can be trusted (migration 0135; `9025` until its turn)
+## Which records can be trusted (migration 0135)
 
 **The API's own login roles (`hyperchat_app`, `hyperchat_auth`) can only add a true event.**
 

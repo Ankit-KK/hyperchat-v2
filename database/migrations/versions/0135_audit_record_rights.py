@@ -1,8 +1,8 @@
 """Audit records say what happened, when, and who did it; the API's roles write only what the application uses
 (owner 2026-12-22). Draft: deployment needs its own go.
 
-Revision ID: 9025 (placeholder; 0135 is allocated and is taken at the merge, after 0134)
-Revises: 0124 (temporary)
+Revision ID: 0135
+Revises: 0134
 
 What the API's login roles write themselves (owner-rights functions that take an administrator's name check it
 themselves, below):
@@ -50,15 +50,15 @@ import pathlib
 
 from alembic import op
 
-revision = "9025"
-down_revision = "0124"
+revision = "0135"
+down_revision = "0134"
 branch_labels = None
 depends_on = None
 HERE = pathlib.Path(__file__).resolve()
 
 
 def _load(path: pathlib.Path):
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{path.stem[:12]}_for_9025", path)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{path.stem[:12]}_for_0135", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -271,8 +271,8 @@ def _named_functions() -> tuple[str, str, str, str]:
     """The newest text of the four functions that take an administrator's name: 0023's two KYC functions, 0045's status
     change and 0038's invitation (0045's helpers render and pick them)."""
     module = _load(HERE.with_name("0045_kyc_witness_suspension_account_revoke.py"))
-    kyc = module._render("0023_kyc_enforcement.py", "_hyperchat_0023_for_9025")
-    invite = module._render("0038_onboarding_invite_exception.py", "_hyperchat_0038_for_9025")
+    kyc = module._render("0023_kyc_enforcement.py", "_hyperchat_0023_for_0135")
+    invite = module._render("0038_onboarding_invite_exception.py", "_hyperchat_0038_for_0135")
     return (module._function(kyc, "kyc_revoke_grace"), module._function(kyc, "kyc_restrict_creator"),
             module.functions()["kyc_change_creator_status"], module._function(invite, "onboarding_issue_invite"))
 

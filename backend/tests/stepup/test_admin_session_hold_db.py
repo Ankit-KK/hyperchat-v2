@@ -1,4 +1,4 @@
-"""admin_session_hold (migration 9025): a write that names an administrator holds that administrator's account and session
+"""admin_session_hold (migration 0135): a write that names an administrator holds that administrator's account and session
 until its transaction ends, and decides on what is committed now, by the real clock. Two real connections, the API's own
 login roles, both orders. What one name alone is refused for: test_audit_record_rights_db.py."""
 

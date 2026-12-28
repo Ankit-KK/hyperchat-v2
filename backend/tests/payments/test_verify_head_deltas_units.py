@@ -2785,13 +2785,39 @@ def test_the_owner_records_head_opens_only_the_receipt_and_the_closed_transfer_t
     assert found(at(OWNER_RECORDS_HEAD), OWNER_RECORDS_HEAD) == []
 
 
-RECORDS_HEAD = "9025"  # audit records only as the API's own transaction made them
+PAYEE_BINDING_HEAD = "0133"  # the payee verification's passkey covers what is recorded
+AGENCY_PAYMENT_LIST = "agency_payment_safeguards_missing"
+FIXTURE_PAYEE_BINDING = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PAYEE_BINDING_HEAD}.json"))
+                                   .read_text(encoding="utf-8"))
+
+
+def test_the_payee_binding_head_repins_only_the_list_of_agency_payment_safeguards():
+    """Head 0133: one pin moves, the text of 0123's list; every other expectation is the preceding head's exactly; pinned
+    by its fixture. The pin is the migration's own text, and its agency function is not a PAY-15 object."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(PAYEE_BINDING_HEAD))
+    assert list(FIXTURE_PAYEE_BINDING["heads"]) == [PAYEE_BINDING_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_PAYEE_BINDING["heads"][PAYEE_BINDING_HEAD]
+    assert snap == FIXTURE_PAYEE_BINDING["snapshots"][FIXTURE_PAYEE_BINDING["heads"][PAYEE_BINDING_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, PAYEE_BINDING_HEAD) == FIXTURE_PAYEE_BINDING["behaviours"][
+        FIXTURE_PAYEE_BINDING["behaviour_heads"][PAYEE_BINDING_HEAD]]
+    before, name = snapshot.canonical(after_fields(heads[heads.index(PAYEE_BINDING_HEAD) - 1])), AGENCY_PAYMENT_LIST
+    assert {k: v for k, v in snap.items() if k != "pins"} == {k: v for k, v in before.items() if k != "pins"}
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == {name}
+    assert set(snap["pins"]) == set(before["pins"])
+    statements, _ = _head_inputs(PAYEE_BINDING_HEAD)
+    (sql,) = [s for s in statements if f"FUNCTION public.{name}(" in s]
+    assert snap["pins"][name] == _statement_objects([sql])[0][name]
+    assert found(at(PAYEE_BINDING_HEAD), PAYEE_BINDING_HEAD) == []
+
+
+RECORDS_HEAD = "0135"  # audit records only as the API's own transaction made them
 FIXTURE_RECORDS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{RECORDS_HEAD}.json"))
                              .read_text(encoding="utf-8"))
 
 
 def test_the_audit_record_rights_head_adds_only_the_session_check():
-    """Head 9025: administrators' records and accounts, none a PAY-15 payment object. Its expectations are the preceding
+    """Head 0135: administrators' records and accounts, none a PAY-15 payment object. Its expectations are the preceding
     head's and admin_session_hold, which nobody may run; pinned by its fixture."""
     heads = list(verify.HEAD_DELTAS)
     snap = snapshot.canonical(after_fields(RECORDS_HEAD))
@@ -2817,3 +2843,19 @@ def test_a_weaker_session_check_is_reported(change):
         (row,) = [f for f in cat["functions"] if f["name"] == "admin_session_hold"]
         row.update(change)
         assert found(cat, head) == ["body_drift" if "src" in change else "security"]
+
+
+APPROVAL_SESSION_HEAD = "0134"
+FIXTURE_APPROVAL_SESSION = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{APPROVAL_SESSION_HEAD}.json"))
+                                      .read_text(encoding="utf-8"))
+
+
+def test_the_approval_session_head_is_its_generated_snapshot():
+    """Head 0134: what the verifier expects there is exactly the committed snapshot, and it accepts that catalog."""
+    snap = snapshot.canonical(after_fields(APPROVAL_SESSION_HEAD))
+    assert list(FIXTURE_APPROVAL_SESSION["heads"]) == [APPROVAL_SESSION_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_APPROVAL_SESSION["heads"][APPROVAL_SESSION_HEAD]
+    assert snap == FIXTURE_APPROVAL_SESSION["snapshots"][FIXTURE_APPROVAL_SESSION["heads"][APPROVAL_SESSION_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, APPROVAL_SESSION_HEAD) == FIXTURE_APPROVAL_SESSION["behaviours"][
+        FIXTURE_APPROVAL_SESSION["behaviour_heads"][APPROVAL_SESSION_HEAD]]
+    assert found(at(APPROVAL_SESSION_HEAD), APPROVAL_SESSION_HEAD) == []
