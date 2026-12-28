@@ -1,7 +1,7 @@
 "use client";
 
 import type { ApiResult, components } from "@hyperchat/api-client";
-import { adminApi } from "./api";
+import { adminApi, API_BASE_URL } from "./api";
 import { grantHeaders } from "./stepup";
 
 /**
@@ -158,8 +158,8 @@ export function outcomeOf(r: ApiResult<unknown>): Outcome {
   const e = r.error;
   if (e.kind === "unauthorized") return { kind: "signedOut" };
   if (e.kind === "http" && e.reason === "mfa_required") return { kind: "passkey" };
-  // payments_unavailable is a 503 sent before anything is written: a refusal, not an unclear answer (0106)
-  if (e.kind === "http" && (e.status < 500 || e.code === "payments_unavailable"))
+  // these 503s are sent with nothing written: a refusal, not an unclear answer (0106; the payout lock's wait, 0097)
+  if (e.kind === "http" && (e.status < 500 || e.code === "payments_unavailable" || e.code === "busy"))
     return { kind: "refused", text: e.error };
   return {
     kind: "unsure",
@@ -1281,6 +1281,110 @@ export const invoices = {
     ),
 };
 const agencyIdParams = (id: string) => ({ params: { agency_id: id } });
+
+// ── Payout batches (0090, #282): SHADOW only. Nothing here pays anyone. ──
+export type PayoutBatch = {
+  id: number;
+  as_of: string;
+  mode: string; // always "shadow"
+  line_count: number;
+  total_inr_paise: number;
+  excluded_count: number;
+  line_digest: string;
+  built_at: string;
+  approvals: number;
+  // The API's one non-approval event of the batch: rejected, expired or exported end it; 'manifested' does not (0097:
+  // a manifested batch can still be rejected), so it is read with manifest_sha256, never as closed.
+  closed_as: string | null;
+  manifest_sha256: string | null;
+  // 0141, absent from an older API: the window by the database's clock; both null once the batch is ended. Information
+  // only: a passed window is not the recorded state "expired" (closed_as).
+  window_ends_at?: string | null;
+  window_has_passed?: boolean | null;
+};
+/** 0141, absent from an older API: whether an approver is recorded now, and whether it is this account. Never who. */
+export type PayoutApprover = { approver_recorded?: boolean; you_are_approver?: boolean };
+export type PayoutLine = {
+  instruction_id: string;
+  streamer_id: string;
+  amount_inr_paise: number;
+  account_last4: string | null;
+  excluded_reason: string | null;
+};
+export type PayoutEvent = {
+  event: string;
+  actor?: string | null; // 0141: "you", "another administrator", or null for an expiry
+  actor_user_id?: string | null; // only an API older than 0141; never shown
+  reason: string | null;
+  recorded_at: string;
+};
+export type PayoutBatchDetail = PayoutApprover & {
+  mode: string;
+  batch: PayoutBatch;
+  lines: PayoutLine[];
+  events: PayoutEvent[];
+};
+const MANIFEST_TIMEOUT_MS = 30_000; // the stored file is small; a hung download must not hold the screen
+const batchParams = (id: number) => ({ params: { batch_id: String(id) } });
+
+export const payouts = {
+  list: async () =>
+    cast<PayoutApprover & { mode: string; batches: PayoutBatch[] }>(
+      await adminApi.get("/api/v1/admin/payouts/batches"),
+    ),
+  get: async (id: number) =>
+    cast<PayoutBatchDetail>(await adminApi.get("/api/v1/admin/payouts/batches/{batch_id}", batchParams(id))),
+  approve: async (id: number, digest: string, grant: string | null) =>
+    cast<{ id: number; mode: string; result: string; approvals: number }>(
+      await adminApi.post(
+        "/api/v1/admin/payouts/batches/{batch_id}/approve",
+        { digest },
+        { ...batchParams(id), init: grantHeaders(grant) },
+      ),
+    ),
+  reject: async (id: number, reason: string, grant: string | null) =>
+    cast<{ id: number; mode: string; result: string; voided: number }>(
+      await adminApi.post(
+        "/api/v1/admin/payouts/batches/{batch_id}/reject",
+        { reason },
+        { ...batchParams(id), init: grantHeaders(grant) },
+      ),
+    ),
+  buildManifest: async (id: number, grant: string | null) =>
+    cast<{ id: number; mode: string; sha256: string }>(
+      await adminApi.post("/api/v1/admin/payouts/batches/{batch_id}/manifest", undefined, {
+        ...batchParams(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  /** The stored CSV, unchanged. It is not JSON, so it is read here; the caller checks its SHA-256 against the record. */
+  manifest: async (id: number): Promise<ApiResult<{ text: string }>> => {
+    try {
+      const r = await fetch(`${API_BASE_URL}/api/v1/admin/payouts/batches/${id}/manifest`, {
+        credentials: "include",
+        cache: "no-store",
+        signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS),
+      });
+      if (!r.ok) {
+        const body = (await r.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
+        return {
+          ok: false,
+          error: {
+            kind: r.status === 401 ? "unauthorized" : "http",
+            status: r.status,
+            error: typeof body.error === "string" ? body.error : `Request failed (HTTP ${r.status})`,
+            code: typeof body.code === "string" ? body.code : null,
+          },
+        } as ApiResult<{ text: string }>;
+      }
+      return { ok: true, status: r.status, data: { text: await r.text() } };
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === "TimeoutError")
+        return { ok: false, error: { kind: "timeout", error: `No answer within ${MANIFEST_TIMEOUT_MS} ms` } };
+      return { ok: false, error: { kind: "network", error: "The API could not be reached" } };
+    }
+  },
+};
 
 // ── The shadow ledger (0093): read only. Nothing here is paid; every answer says mode "shadow". ──
 export type LedgerKind =
