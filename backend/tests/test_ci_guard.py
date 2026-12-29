@@ -1,8 +1,11 @@
 """The CI skip guard (tests/ci_guard.py): database skips fail, other skips pass, unusable reports fail closed."""
 
+import re
+from pathlib import Path
+
 import pytest
 
-from tests.ci_guard import FEE_TESTS, main, needs_0102
+from tests.ci_guard import DB_SKIP, FEE_TESTS, RESTORE_TESTS, every_test_ran, main, needs_0102
 
 CASE = '<testcase classname="tests.x" name="test_{n}">{body}</testcase>'
 
@@ -24,7 +27,8 @@ def test_database_skips_fail(tmp_path):
                    "needs the throwaway CI PostgreSQL (HYPERCHAT_CI_DB_SETUP=1)",
                    # the backup / restore tests' own texts (tests/backup): CI installs matching tools (pgdg-install.sh)
                    "needs PostgreSQL 17 client tools matching the test server, and flock",
-                   "no PostgreSQL 15 binaries matching the test server"):
+                   "no PostgreSQL 15 binaries matching the test server",
+                   "needs a POSIX bash", "needs bash and flock (Linux)", "needs owners and modes of a POSIX file system"):
         assert main([report(tmp_path, "", skip(reason))]) == 1, reason
 
 
@@ -47,10 +51,6 @@ def test_unusable_reports_fail_closed(tmp_path):
 
 def test_the_guard_matches_the_backup_tests_own_skip_texts():
     """A reworded skip in a backup or restore test must not slip past the guard (the tools are required in CI)."""
-    import re
-    from pathlib import Path
-
-    from tests.ci_guard import DB_SKIP
     backup = Path(__file__).resolve().parent / "backup"
     texts = [m for f in ("test_backup_schemas.py", "test_restore_check.py", "test_pg15_historical_restore.py",
                        "../audio/test_transcription_restore_db.py")
@@ -58,6 +58,24 @@ def test_the_guard_matches_the_backup_tests_own_skip_texts():
     assert len(texts) == 4
     for text in texts:
         assert DB_SKIP.search(text.replace("{major}", "17")), text
+
+
+def test_every_test_of_the_restore_tools_must_have_run_and_is_named(tmp_path, capsys):
+    """Whatever the reason of a skip. Each skip text for a system without the means is known to the guard too."""
+    tests = tmp_path / "backend/tests"
+    tests.mkdir(parents=True)
+    first, second = (f"tests.{file.removesuffix('.py')}" for file in RESTORE_TESTS)
+    (tests / RESTORE_TESTS[0]).write_text("def test_a(x): ...\n")
+    (tests / RESTORE_TESTS[1]).write_text("def test_b(): ...\n")
+    junit = tmp_path / "junit.xml"
+    for body, name, code in (("", "test_b", 0), (skip("no shellcheck here"), "test_b", 1), ("", "test_c", 1)):
+        junit.write_text(f'<testsuites><testcase classname="{first}" name="test_a[1]"/><testcase classname="{second}" name="{name}">{body}</testcase></testsuites>')
+        assert every_test_ran("restore tools", RESTORE_TESTS, [str(junit)], tmp_path) == code
+        out = capsys.readouterr().out
+        assert "restore tools, ran: test_deploy_restore_services::test_a[1]" in out and ("::error::" in out) == bool(code)
+    here = Path(__file__).resolve().parent
+    texts = [t for file in RESTORE_TESTS for t in re.findall(r'skipif\(.*reason="([^"]*)"\)', (here / file).read_text(encoding="utf-8"))]
+    assert len(texts) == 2 and all(DB_SKIP.search(t) for t in texts)
 
 
 ROUTE, TOOL = "tests.payments.test_ledger_fee_rates_routes_db", "tests.test_deploy_fee_protections"
