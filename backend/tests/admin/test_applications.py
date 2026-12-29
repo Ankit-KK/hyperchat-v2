@@ -9,6 +9,7 @@ import psycopg
 import pytest
 
 from app.admin.applications import ApplicationRepository
+from app.admin.service import CHANGE_WAITED
 from app.cli import connection_factory
 from app.core.config import Settings
 from app.stepup.actions import StepUp
@@ -463,3 +464,41 @@ def test_ordinary_invites_are_unaffected_by_the_binding_rules(app):
         conn.execute("DELETE FROM public.user_invites WHERE id = %s", (r.json()["invite_id"],))
     r = app.post("/api/v1/auth/invites", json={"email": "apps-ordinary2" + DOMAIN}, headers=headers)
     assert _accept(app, app.app_state.auth.sender.last_token()).status_code == 200
+
+
+@pytest.mark.parametrize("what", ["approve", "reject", "reopen", "note", "invite", "withdraw", "new invitation"])
+def test_a_decision_that_waits_too_long_changes_nothing_and_says_so(monkeypatch, request, what):
+    monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=1500")  # 15 seconds for the API's roles (roles.sql)
+    app = request.getfixturevalue("app")
+    headers, email, plain = _admin(app, "apps-waits-boss"), "apps-waits" + DOMAIN, "apps-waits-plain" + DOMAIN
+    sid = _apply(app, "apps-waits")
+    if what == "reopen":
+        assert with_passkey(app, "POST", f"{AP}/{sid}/reject", json={"reason": "x"}, headers=headers).status_code == 200
+    if what in ("invite", "withdraw"):
+        assert _approve(app, headers, sid, "authtest-apps-waits").status_code == 200
+    invite = app.post(f"{AP}/{sid}/invite", headers=headers).json()["invite_id"] if what == "withdraw" else None
+    path, body = {
+        "approve": (f"{AP}/{sid}/approve", {"slug": "authtest-apps-waits", "name": "Asha", **NEW}),
+        "reject": (f"{AP}/{sid}/reject", {"reason": "x"}), "reopen": (f"{AP}/{sid}/reopen", {}),
+        "note": (f"{AP}/{sid}/notes", {"note": "x"}), "invite": (f"{AP}/{sid}/invite", None),
+        "withdraw": (f"/api/v1/admin/invites/{invite}/revoke", None),
+        "new invitation": ("/api/v1/auth/invites", {"email": plain})}[what]
+    lock = {"withdraw": ("SELECT 1 FROM public.user_invites WHERE id = %s FOR UPDATE", invite),
+            "new invitation": ("SELECT 1 FROM public.users WHERE email = %s FOR UPDATE", "apps-waits-boss" + DOMAIN),
+            }.get(what, ("SELECT 1 FROM public.user_signups WHERE id = %s FOR UPDATE", sid))
+
+    def state():
+        with fixture_db() as conn:
+            return (_app_row(sid), _events(sid), conn.execute(
+                "SELECT (SELECT count(*) FROM public.streamers WHERE streamer_slug = 'authtest-apps-waits'), (SELECT "
+                "array_agg((id, revoked_at)::text ORDER BY id) FROM public.user_invites WHERE email IN (%s, %s)), "
+                "(SELECT count(*) FROM public.admin_account_events)", (email, plain)).fetchone())
+    before, mails = state(), len(app.app_state.auth.sender.sent)
+    with fixture_db() as holder, holder.transaction():
+        assert holder.execute(lock[0], (lock[1],)).rowcount == 1
+        r = with_passkey(app, "POST", path, json=body, headers=headers)
+        assert (r.status_code, r.json()) == (503, {"error": CHANGE_WAITED, "code": "change_busy"}), r.text
+    assert state() == before and len(app.app_state.auth.sender.sent) == mails
+    r = with_passkey(app, "POST", path, json=body, headers=headers)
+    assert r.status_code in (200, 201), r.text
+    assert state() != before

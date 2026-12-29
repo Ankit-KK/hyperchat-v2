@@ -23,7 +23,7 @@ from app.admin.repository import CreatorConflict, insert_creator
 from app.admin.service import AdminService, creator_conflict
 from app.auth.email import render
 from app.auth.repository import User
-from app.auth.service import INVITER_NOT_SIGNED_IN, AuthError, AuthService
+from app.auth.service import CHANGE_WAITED, INVITER_NOT_SIGNED_IN, AuthError, AuthService
 from app.auth.tokens import new_hex_token, sha256_hex
 from app.security.audit import security_event
 from app.stepup.actions import StepUp, signable
@@ -129,6 +129,8 @@ class ApplicationRepository:
                 return "ok", await work(cur)
         except _Stop as stop:
             return str(stop), None
+        except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back, the approval is not spent
+            return "change_busy", None
 
     async def approve(self, signup_id: str, actor_id: str, fields: dict, pusher_groups: tuple[int, ...],
                       grant: Grant | None = None):
@@ -191,7 +193,8 @@ class ApplicationRepository:
         """The approved application's invitation without a passkey grant (migration 0038, onboarding_issue_invite on
         hyperchat_lifecycle): the same lock order, revocation, refusals and event as _issue, in one transaction of
         its own. Automatic (actor None, note 'auto'): also refused as 'not_due' while an earlier invitation is
-        unrevoked and unaccepted or after a manual one, and 'attempts_exhausted' after 5 (Q4)."""
+        unrevoked and unaccepted or after a manual one, and 'attempts_exhausted' after 5 (Q4). A stopped wait stays an
+        error here: the automatic loop records any result it does not know as final, and an error is tried again."""
         if self._lifecycle is None:
             return "lifecycle_unavailable", None
         async with self._lifecycle() as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -252,6 +255,7 @@ class ApplicationRepository:
 
 _REFUSALS = {
     "not_found": (404, "Application not found"),
+    "change_busy": (503, CHANGE_WAITED),
     "already_approved": (409, "This application is already approved"),
     "not_reviewable": (409, "Only a submitted or unreviewed application can be approved or rejected"),
     "not_rejected": (409, "Only a rejected application can be reopened"),
@@ -294,7 +298,7 @@ class ApplicationService:
     def _check(result: str) -> None:
         if result != "ok":
             status, message = _REFUSALS[result]
-            raise AuthError(status, message, result)
+            raise AuthError(status, message, result, result if result == "change_busy" else None)
 
     async def search(self, *, status: str, limit: int, offset: int) -> dict:
         if status != "all" and status not in STATUSES:
@@ -365,7 +369,10 @@ class ApplicationService:
         signup_id = self._id(signup_id)
         token, ttl = new_hex_token(32), self.auth.settings.invite_ttl_days
         if grant is None:  # Q3: no passkey for an approved application's invitation (migration 0038), any state
-            result, invite = await self.repo.issue_without_grant(signup_id, admin.id, sha256_hex(token), ttl)
+            try:
+                result, invite = await self.repo.issue_without_grant(signup_id, admin.id, sha256_hex(token), ttl)
+            except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back
+                result, invite = "change_busy", None
         else:
             try:  # a presented grant is consumed and claimed by 0027's anchor, as before
                 result, invite = await self.repo.issue_invite(signup_id, admin.id, sha256_hex(token), ttl, grant)
