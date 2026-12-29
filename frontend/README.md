@@ -503,11 +503,12 @@ stays in memory and goes as `x-csrf-token` with every write.
   account, a separate identity from any creator account, then replaces the address with `/`.
 - **Overview**: `GET /agency/dashboard`, counts only.
 - **Creator invitations**: create (no email is sent; the link is shown once, hidden until asked for, never stored),
-  list with a status only, revoke (asked first). The creator application form (`/apply` on the public host, #335)
-  records the invitation when the creator applies with the invited address and accepts the creator agreement; the
-  link becomes usable once the agreement text is configured, and the page says so.
-- **Invoices**: aggregate balances and the agency's own invoices. A submission uploads the PDF (at most 5 MB, checked
-  for `%PDF-`) by a presigned `PUT` without credentials, hashes it with `crypto.subtle`, then `POST /agency/invoices`
+  list with a status only (50 a page), revoke (asked first). The creator application form (`/apply` on the public
+  host, #335) records the invitation when the creator applies with the invited address and accepts the creator
+  agreement; the link becomes usable once the agreement text is configured, and the page says so.
+- **Invoices**: aggregate balances and the agency's own invoices (the API gives the newest 200; the page
+  says so). A submission uploads the PDF (at most 5 MB, checked for `%PDF-`) by a presigned `PUT` without
+  credentials, hashes it with `crypto.subtle`, then `POST /agency/invoices`
   with an `Idempotency-Key` kept for the same body (a repeat after an unclear answer gets the first result). Nothing
   pays an agency; eligible balances stay 0 until the funds reconciler exists, so every submission is refused today.
   A clean document downloads by navigation to its 60-second signed address, never embedded.

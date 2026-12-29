@@ -3,10 +3,11 @@ administrator and the rows are stand-ins. Access through real sessions: test_adm
 
 from types import SimpleNamespace
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app.admin.service import AdminService
+from app.admin.service import SESSIONS_WAITED, AdminService
 from app.auth.dependencies import require_admin
 from app.main import create_app
 from app.routers import agency_portal
@@ -55,6 +56,17 @@ def test_the_read_is_for_administrators(api):
     api.app.dependency_overrides.clear()  # the real check: no session
     assert api.get(f"{U}/{ACCOUNT}").status_code in (401, 503)
     assert api.app.state.admin.repo.asked == []
+
+
+def test_ending_sessions_that_waited_too_long_says_that_nothing_happened(api):
+    async def user(user_id):
+        return ROW
+
+    async def revoke_sessions(by, user_id):
+        raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
+    api.app.state.admin.repo.user, api.app.state.admin.repo.revoke_sessions = user, revoke_sessions
+    r = api.post(f"{U}/{ACCOUNT}/sessions/revoke")
+    assert (r.status_code, r.json()) == (503, {"error": SESSIONS_WAITED, "code": "sessions_busy"})
 
 
 def _routes(app):

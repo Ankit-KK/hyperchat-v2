@@ -16,6 +16,7 @@ import psycopg
 import pytest
 
 from app.admin.repository import LastAdminError
+from app.admin.service import SESSIONS_WAITED
 from app.auth.service import SIGN_OUT_WAITED
 from app.auth.tokens import sha256_hex
 from app.cli import connection_factory
@@ -581,6 +582,43 @@ def test_a_rename_that_changes_nothing_does_not_spend_its_approval(verifier, mea
             "the same name": "Wanted", "another name": "Elsewhere", "the limit is reached": "Auth Test"}[meanwhile]
 
 
+@pytest.mark.parametrize("how", WITHDRAWALS)
+@pytest.mark.parametrize("first", ["withdrawal", "rename"])
+def test_a_rename_and_the_end_of_what_its_approval_rests_on_in_both_orders(boss, verifier, how, first):  # noqa: F811
+    """Whoever is second waits. The administrator's other session and passkey are no substitute."""
+    sid = make_streamer("authtest-al-rename-end")
+    work, grant_id = rename(verifier, (boss.uid, boss.sid, boss.auth), sid, "Wanted")
+    with fixture_db() as holder, fixture_db() as other:
+        with open_transaction(holder):
+            if first == "withdrawal":
+                withdraw(holder, how, boss)
+                late = Later(work)
+                until_waiting(holder)
+            else:  # the approval is spent, the creator not yet changed
+                holder.execute("SELECT 1 FROM public.streamers WHERE id = %s FOR UPDATE", (sid,))
+                late = Later(work)
+                until_waiting(holder)
+                ended = Later(lambda: withdraw(other, how, boss))
+                until_waiting(holder, 2)
+            holder.execute("COMMIT")
+        if first == "withdrawal":
+            with pytest.raises(StepUpRefused) as refused:
+                late.result()
+            assert refused.value.detail == WITHDRAWALS[how]
+        else:
+            assert late.result() == ("applied", 2)
+            ended.result()
+    renamed = first == "rename"
+    with fixture_db() as conn:
+        assert conn.execute("SELECT streamer_name FROM public.streamers WHERE id = %s",
+                            (sid,)).fetchone()[0] == ("Wanted" if renamed else "Auth Test")
+        assert conn.execute("SELECT old_name, new_name, actor_user_id::text, actor_via FROM public.streamer_name_changes "
+                            "WHERE streamer_id = %s", (sid,)).fetchall() == (
+                                [("Auth Test", "Wanted", boss.uid, "admin")] if renamed else [])
+        assert conn.execute("SELECT consumed_at IS NOT NULL FROM public.stepup_grants WHERE id = %s",
+                            (grant_id,)).fetchone()[0] == renamed
+
+
 def test_the_same_soundboard_change_twice_at_once_is_recorded_once():
     by, sid, repo = acting_admin(), make_streamer("authtest-al-twice"), repositories()[0]
 
@@ -628,6 +666,32 @@ def test_a_sign_out_that_waits_too_long_ends_nothing_and_says_so(monkeypatch, re
             assert client.get("/api/v1/auth/session").status_code == 200  # still signed in
         assert client.post(f"/api/v1/auth/{route}", headers=headers).status_code == 200
     assert client.get("/api/v1/auth/session").status_code == 401
+
+
+@pytest.mark.parametrize("held", ["the account", "its session"])
+def test_an_administrator_who_waits_too_long_to_end_sessions_ends_none_and_is_told(monkeypatch, request, held):
+    monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=1500")  # 15 seconds for the API's roles (roles.sql)
+    client, who = request.getfixturevalue("app"), Signed()
+    make_admin("al-revoker" + DOMAIN)
+    headers, target = csrf_headers(login(client, "al-revoker" + DOMAIN)), who.uid
+    path = f"/api/v1/admin/users/{target}/sessions/revoke"
+    lock = {"the account": "SELECT 1 FROM public.users WHERE id = %s FOR SHARE",
+            "its session": "SELECT 1 FROM public.sessions WHERE user_id = %s AND revoked_at IS NULL FOR SHARE"}[held]
+
+    def state(conn):
+        return conn.execute("SELECT (SELECT count(*) FROM public.sessions WHERE user_id = %s AND revoked_at IS NULL), "
+                            "(SELECT count(*) FROM public.admin_account_events WHERE subject_id = %s)",
+                            (target, target)).fetchone()
+    with fixture_db() as holder:
+        live, _ = before = state(holder)
+        assert live > 0
+        with open_transaction(holder):
+            holder.execute(lock, (target,))
+            r = client.post(path, headers=headers)
+            assert (r.status_code, r.json()) == (503, {"error": SESSIONS_WAITED, "code": "sessions_busy"}), r.text
+        assert state(holder) == before  # no session ended, nothing recorded
+        assert client.post(path, headers=headers).json() == {"sessions_revoked": live}
+        assert state(holder) == (0, before[1] + 1)
 
 
 # ── what only the time changes for ──────────────────────────────────────────────────────────────────────────────────

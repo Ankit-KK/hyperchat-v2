@@ -591,6 +591,8 @@ verifier's watch, with the text and the rights they have. 0140 has the changes d
 **Signing out can take longer, or fail.** While an action of the same person runs, their sign-out waits. After 15 seconds
 (`statement_timeout` of the API's roles) it stops with 503 and "You are still signed in, because another action of yours had
 not finished." The session is still live and the cookie stays. A sign-out is never reported as done when it was not.
+When an administrator ends another account's sessions and that waits too long, the answer is 503 with the code
+`sessions_busy`: no session was ended and nothing was recorded.
 
 **Which one wins.**
 
