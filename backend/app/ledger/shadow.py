@@ -129,7 +129,7 @@ IDLE = "one_system_idle"  # a creator only one system has, with nothing to compa
 OD_L4_REQUIRED = 2
 FEE_CEILING_BP = 1100  # 0075: the payout build blocks a creator above it
 STATEMENT_TIMEOUT = "120s"  # a long read must not hold up a migration; a timeout ends the run without a report
-# the read-only role may not run 0122's ledger_fx_account_holds or 0123's payout_safeguards_missing
+# the read-only role may not run 0122's account-hold function or 0123's check of the payout safeguards
 NOT_CHECKED_HERE = ("payout account missing or unverified", "account hold after changed settlement evidence",
                     "payout safeguards not installed yet")
 PAYOUT_STATUSES = ("paid", "draft")  # G5 3.6 item 8; any other is unclassified
