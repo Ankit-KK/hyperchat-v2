@@ -3,7 +3,7 @@
   SpeechProvider        MiniMax t2a_v2 (speech-2.8-hd), ElevenLabs TTS (eleven_v4 -> eleven_multilingual_v2)
   SoundEffectProvider   ElevenLabs sound-generation (eleven_text_to_sound_v3, the creator's 3-10 s)
   MusicProvider         ElevenLabs music (music_v2_5, the creator's 5-30 s)
-  TranscriptionProvider Sarvam speech-to-text-translate (saaras:v3, mode transcribe)
+  TranscriptionProvider Sarvam speech-to-text (saaras:v4, mode transcribe: the spoken language)
 
 Failures raise the job errors with a fixed reason code (never a provider body):
   Retryable  timeout, network, HTTP 429 (Retry-After honoured), 5xx, malformed response
@@ -213,7 +213,7 @@ class ElevenLabsProvider(_Http):
 
 class SarvamProvider(_Http):
     name = "sarvam"
-    model = "saaras:v3"
+    model = "saaras:v4"
     retry_after_cap = math.inf  # the handler must see a wait longer than its own backoff
 
     def __init__(self, api_key: str, *, transport=None, base_url: str = "https://api.sarvam.ai",
@@ -221,16 +221,14 @@ class SarvamProvider(_Http):
         super().__init__(api_key, base_url, timeout, transport)
 
     async def transcribe(self, audio: bytes) -> str:
-        response = await self._post("/speech-to-text-translate", headers={"api-subscription-key": self._key},
+        response = await self._post("/speech-to-text", headers={"api-subscription-key": self._key},
                                     files={"file": ("audio.webm", audio, "audio/webm")},
                                     data={"model": self.model, "mode": "transcribe"})
         try:
             body = response.json()
         except ValueError:
             raise Retryable("bad_response") from None
-        if not isinstance(body, dict):
-            raise Retryable("bad_response")
-        transcript = next((body[k] for k in ("transcript", "text", "result") if isinstance(body.get(k), str)), None)
-        if transcript is None:
+        transcript = body.get("transcript") if isinstance(body, dict) else None
+        if not isinstance(transcript, str):
             raise Retryable("bad_response")
         return transcript.strip()[:MAX_TRANSCRIPT_CHARS]
