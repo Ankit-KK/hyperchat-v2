@@ -294,7 +294,7 @@ def test_the_database_refuses_to_review_an_unconfirmed_application(app):
     approved application, can ever reach one."""
     email = "confirm-guard" + DOMAIN
     app.post(S, json={**VALID, "email": email}, headers=ORIGIN)
-    with pytest.raises(psycopg.errors.CheckViolation), db() as conn:
+    with pytest.raises(psycopg.errors.CheckViolation), fixture_db() as conn:  # even the owner
         conn.execute("UPDATE public.user_signups SET review_status = 'rejected', rejection_reason = 'x' "
                      "WHERE email = %s", (email,))
     from app.onboarding.auto_invite import PICK

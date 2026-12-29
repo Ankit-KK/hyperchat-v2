@@ -1,7 +1,7 @@
 """Agency applications (Partner Program G01): the public form and admin review.
 
   submitted --approve (step-up agency.application.approve)--> approved (one active agency created)
-            --reject--> rejected        (the applicant may apply again: a new application; history is kept)
+            --reject (step-up agency.application.reject, in draft too)--> rejected (the applicant may apply again: a new application; history is kept)
 
 The review columns and the agency are written only by the database definers agency_application_approve and
 agency_application_reject (migration 0062); hyperchat_app may insert an application's own fields and
@@ -25,7 +25,8 @@ from app.auth.service import AuthError
 from app.auth.tokens import email_throttle_key, sha256_hex
 from app.public.signups import EMAIL
 from app.security.audit import security_event
-from app.stepup.grants import Grant, consume
+from app.stepup.actions import StepUp, signable
+from app.stepup.grants import Grant, StepUpRequired, consume
 
 STATUSES = ("submitted", "approved", "rejected")
 ORG_TYPES = ("agency", "esports_organization", "talent_manager", "creator_network", "other")
@@ -200,10 +201,19 @@ class AgencyApplicationRepository:
         except _Refused as refused:
             return str(refused), None
 
-    async def reject(self, application_id: str, actor_id: str, reason: str) -> str:
-        async with self._conn() as conn, conn.cursor() as cur:
-            await cur.execute("SELECT public.agency_application_reject(%s, %s, %s)", (application_id, actor_id, reason))
-            return (await cur.fetchone())[0]
+    async def reject(self, application_id: str, actor_id: str, reason: str, grant: Grant | None) -> str:
+        """One transaction, as approve(). 'step_up_required': nothing was written and no grant was given."""
+        try:
+            async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+                await consume(cur, grant)
+                await cur.execute("SELECT public.agency_application_reject(%s, %s, %s) AS r",
+                                  (application_id, actor_id, reason))
+                result = (await cur.fetchone())["r"]
+                if result != "rejected":
+                    raise _Refused(result)  # rolls back: a refused rejection leaves the grant unspent
+                return result
+        except _Refused as refused:
+            return str(refused)
 
 
 class AgencyApplicationService:
@@ -252,9 +262,17 @@ class AgencyApplicationService:
                        agency_id=agency_id)
         return await self.get(application_id)
 
-    async def reject(self, admin: User, application_id: str, reason: str, ip: str | None) -> dict:
+    async def reject(self, admin: User, application_id: str, reason: str, ip: str | None, stepup: StepUp) -> dict:
         application_id = self._id(application_id)
-        self._check(await self.repo.reject(application_id, admin.id, reason), "rejected")
+        reason = signable(" ".join(reason.split()), "reason")
+        if not reason:
+            self._check("reason_required", "rejected")
+        target = f"agency-application:{application_id}"
+        params = {**await self.approval_params(application_id), "reason": reason}
+        result = await self.repo.reject(application_id, admin.id, reason, stepup.bind(target, params))
+        if result == "step_up_required":  # after every other refusal
+            raise StepUpRequired(stepup.action, target, params)
+        self._check(result, "rejected")
         security_event("agency_application_reviewed", level=20, user_id=admin.id, reason="reject", client_ip=ip)
         return await self.get(application_id)
 

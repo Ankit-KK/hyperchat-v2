@@ -367,20 +367,20 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 | The auto-activation switch (migration 0042) | `onboarding_settings_events` in the damaged database's remains; the owner's record | `restore_check` lists `auto_activation_on_after_restore` when the restored set has it on: turn it off before any service starts, and on again only on owner approval |
 | Passwords changed after the set (the old hash is back) | resets: `password_reset_completed`; a successful change logs no event | every admin: `password_hash = NULL` (they reset by email); tell users to change theirs again |
 | Agency owners' passwords changed after the set (the old password works again; the sessions step does not stop a new sign-in with it) | `agency_password_reset_completed` events (they name `agency_account_id`): make each named account's password unusable, as postgres: `UPDATE public.agency_accounts SET password_hash = 'unusable: reset after a restore' WHERE id = '<agency_account_id>'`; the owner then resets it by email | the same statement without `WHERE`, for every agency account; tell the agencies to reset |
-| Passkey revocations and recoveries | the operator's records | `python -m app.stepup.operator recover` for every admin |
+| Passkey revocations and recoveries | the operator's records; the rights list printed before the restore | `python -m app.stepup.operator recover` for every admin |
 | OBS-token revocations | (the OBS links step: every restored link is ended, always) | same; creators make new links |
 | Records of the admin account history (0114; those written after the set are gone) | the security log lists the same actions for that time | keep the gap: never write them back into `admin_account_events`, they would look like original records |
-| Partner-key revocations | `partner_key_revoked` events | revoke every partner key and issue new ones |
-| Invite revocations | `invite_revoked` events | revoke every unaccepted invite (`accepted_at IS NULL`): they can be sent again |
+| Partner-key revocations | the rights list printed before the restore (it names the partner of each key); `partner_key_revoked` events (they name the partner, not the key) | end each with the emailed links step (`--partner-key <id>`); if it is not certain which were revoked, name every working key and issue new ones |
+| Invite revocations | (the emailed links step: every open invitation, reset link and confirmation link is ended, always); `invite_revoked` events name the invitations to leave ended | same; invite again only whoever still needs it |
 | Agency affiliation refusals | `agency_affiliation_resolved` events with `reason=refused` (they name the affiliation) | refuse each again: `POST /api/v1/admin/agency-affiliations/{id}/resolve` with `decision: refuse` |
-| Agency partnership terminations | `agency_affiliation_terminated` events (they name the affiliation and the cause) | terminate each again: `POST /api/v1/admin/agency-affiliations/{id}/terminate` with the recorded cause |
+| Agency partnership terminations | `agency_affiliation_terminated` events (they name the affiliation and the cause); the rights list printed before the restore (the state, not the cause) | terminate each again: `POST /api/v1/admin/agency-affiliations/{id}/terminate` with the recorded cause |
 | Agency termination requests (0120; a request, a withdrawal and a refusal are database records a restore can undo: a request made after the set is gone, a request withdrawn or refused after it is open again; an approval is a partnership termination, re-applied by the row above) | `agency_termination_requested`, `agency_termination_withdrawn` and `agency_termination_request_decided` events (they name the request, the side and the outcome; an approval also logs `agency_affiliation_terminated` with the cause `agency_request` or `creator_request`) | terminate each approved partnership again with that cause (`POST /api/v1/admin/agency-affiliations/{id}/terminate`; any request still open for it closes with it); for a request made after the set, ask the requester to ask again; for one withdrawn or refused after it, the administrator decides again from `GET /api/v1/admin/agency-termination-requests` |
 | Agency closures | `agency_closed` events (they name the agency and the cause) | close each again: `POST /api/v1/admin/agencies/{id}/close` with the recorded cause (the event names it; it re-terminates partnerships and re-revokes invitations and sessions) |
 | Agency suspensions (0080; a for-cause suspension or closure also opens a for-cause hold, and the owner's for-cause decisions and hold releases are database records a restore can undo) | `agency_suspended` and `agency_closed` events (they name the agency and the cause) | suspend each again: `POST /api/v1/admin/agencies/{id}/suspend` with the recorded cause; the owner re-records any for-cause decision or hold release made after the backup from the owner's own records |
 | Agency classifications (0108: a restore can make an agency unclassified, or real again, in the public figures) | `agency_classified` events (they name the agency; `reason` is the value) | set each again: `POST /api/v1/admin/agencies/{id}/classification` with the recorded value |
 | Creator classifications (0110: a restore can make a creator unclassified, or real again, in the public figures) | `creator_classified` events (one per creator, by `streamer_id`; `reason` is the value) | set them again in lists of at most 100: `POST /api/v1/admin/creators/classification` with the recorded value |
 | Commission releases (0113; a lost release means the commission is held again, the safe side) | `agency_commission_released` events and alerts (agency, release id and count) | release each again on the agency's page; the list there shows what is held |
-| Agency invoice invalidations and threshold raises (an invalidated invoice is `approved` again, a raised threshold is lower again) | `agency_invoice_decided` events with `action=invalidate` and `agency_invoice_threshold_set` events (they name the invoice or agency) | invalidate each again and re-set each threshold from the owner's records; invoice PDFs live in the private invoice bucket, outside the database backup |
+| Agency invoice invalidations and threshold raises (an invalidated invoice is `approved` again, a raised threshold is lower again) | `agency_invoice_decided` events with `action=invalidate` and `agency_invoice_threshold_set` events (they name the invoice or agency) | first record every lost agency payment again (below): an invoice whose payment record was lost could otherwise be invalidated and its commission paid twice. Then invalidate each again and re-set each threshold from the owner's records; invoice PDFs live in the private invoice bucket, outside the database backup |
 | Payout batch rejections (shadow, migration 0090: a rejected batch is open again and its voided instructions count as paid again) | `payout_batch_rejected` events (they name the batch) | reject each batch again that is still open: `POST /api/v1/admin/payouts/batches/{id}/reject` with a reason; a batch past its approval window is expired by the next walk anyway. Also re-record the payout approver row if the owner changed it after the backup (schema owner, owner-run SQL in PR #282) |
 | Settlement imports (0094; shadow evidence: a restore drops the batches imported after its point, and their matches and reconciliations with them) | `ledger_settlement_imported` log lines (provider, sha256, rows) and the custody store: the owner's encrypted originals, each named by its SHA-256 (`docs/ledger-settlements.md`) | re-import each lost file from the custody store with `expected_sha256` = its name: a file that does not hash to its name, or whose name is not a SHA-256 the custody store holds, is never imported (`sha256_mismatch`); then, as the owner, `SELECT public.ledger_settlement_rematch(NULL, NULL)` and `SELECT public.ledger_settlement_reconcile('razorpay', NULL)` (and `'stripe'`), then `SELECT public.ledger_fx_shares_settle_pending(1000)` after `SELECT public.ledger_fx_settle_pending(1000)`, each until it settles nothing more (0098, 0122: the lost records and final shares are written again from the same evidence, with the same figures). Until then those payments read as unsettled and those donations are withheld from payouts (L-FX-1) |
 | Settlement receipts (0094, 0124; the owner's bank receipts have no file here, only their documents' SHA-256s: a restore drops those recorded after its point) | `ledger_settlement_receipt_recorded` log lines (provider and time only, never an amount or a reference); the bank statements are the record | re-enter each from the statement with the recorded owner's passkey (`POST /api/v1/admin/ledger/settlements/receipts`, see `docs/ledger-settlements.md`); a bank reference is unique, so a repeat is refused rather than doubled; until then the settlement reads `no_receipt` or `late`, a status with no payout effect |
@@ -388,10 +388,10 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 | Platform reserve records (migration 0101; the owner's entries have no file or route: a restore drops the limits and movements entered after its point) | the owner's approvals and the evidence files they name (each movement holds the file's SHA-256) | re-enter the limits, then each movement **in order, as the owner, with psql**, with its original approval reference (see `docs/ledger-settlements.md`): one that survived answers `already_recorded` and is not doubled. No payout effect: no figure reads them |
 | Payout exports (migration 0097: a restore forgets that a batch was exported, so a second export of the same batch becomes possible) | `payout_export_delivered` security log lines (they name the batch and its sha256) and the off-site copies of `ledger_payout_exports` | before ANY export after a restore, check the log: a batch with a recorded export is never exported again from the restored database; reject it (`POST /api/v1/admin/payouts/batches/{id}/reject`) only after the owner confirms nothing was paid from the earlier file |
 | Creator platform-fee changes (0067: a restore drops a rate set after its point, so later donations are posted at the creator's earlier fee) | `ledger_creator_fee_rate_set` events (they name the creator and the admin, not the fee); the fee, its start and the reason from the owner's records | set each again **before the ledger poster runs**: `POST /api/v1/admin/ledger/creators/{id}/fee-rates`. It starts at the earliest now: a donation created in between keeps the earlier fee, so list those for the owner |
-| Agency payment records (a payment recorded after the backup is gone: the invoice reads approved again, `agency_invoices_payable` lists it and it could be PAID TWICE) | `agency_invoice_paid` events after the backup (they name the invoice) | **the first action after a restore.** Turn the agency payment switches on only for this (`HYPERCHAT_AGENCY_PAYMENTS_ENABLED=true` and a `payments` switch record turned on; the record call needs both), record each payment again from the bank statement (`POST /api/v1/admin/agency-invoices/{id}/payment` with the same date, method and reference), and make no agency payment or payout batch until every lost payment is recorded again (a payment that was later voided or corrected is recorded, voided and corrected again, in event order, per invoice; each void answers the id of the voided record, which the correction then names). Reference check: a reference whose payment record was lost is unknown to the restored database and could be recorded on a DIFFERENT invoice; check every reference in the bank statement against its invoice before recording it. Then turn the switches off again |
+| Agency payment records (a payment recorded after the backup is gone: the invoice reads approved again, `agency_invoices_payable` lists it and it could be PAID TWICE) | `agency_invoice_paid` events after the backup (they name the invoice) | **the first action after a restore.** Turn the agency payment switches on only for this (`HYPERCHAT_AGENCY_PAYMENTS_ENABLED=true` and a `payments` switch record turned on; the record call needs both, and the switch can be turned on only while `agency_payment_safeguards_missing()` answers an empty list), record each payment again from the bank statement (`POST /api/v1/admin/agency-invoices/{id}/payment` with the same date, method and reference), and make no agency payment or payout batch until every lost payment is recorded again (a payment that was later voided or corrected is recorded, voided and corrected again, in event order, per invoice; each void answers the id of the voided record, which the correction then names). Reference check: a reference whose payment record was lost is unknown to the restored database and could be recorded on a DIFFERENT invoice; check every reference in the bank statement against its invoice before recording it. Then turn the switches off again |
 | Agency payment corrections (a correction recorded after the backup is gone: the invoice reads approved again with its reference voided, so it could be PAID TWICE) | `agency_invoice_payment_corrected` events after the backup (they name the invoice) | in the same first-action window and before any agency payment: after the original payment and its void are re-applied, record the correction again: `POST /api/v1/admin/agency-invoices/{id}/payment/correct` with `corrects_payment_id` (the id the re-applied void answered), the reference the correction carried and a reason (from the incident record; say that it was re-applied after a restore). The reference stays bound to its invoice in any restored state, live or voided, so no other invoice can take it meanwhile |
-| Agency payment voids (a voided payment is live again; the invoice reads paid; its reference is live again, so no other invoice can take it) | `agency_invoice_payment_voided` events (they name the invoice) | void each again: `POST /api/v1/admin/agency-invoices/{id}/payment/void` with the recorded reason, before any correction of it |
-| Agency verification revocations (a revoked verification is current again; approvals and payments would pass) | `agency_verification_revoked` events (they name the agency) | revoke each again: `POST /api/v1/admin/agencies/{id}/verification` with `action=revoke` and the recorded reason |
+| Agency payment voids (a voided payment is live again; the invoice reads paid; its reference is live again, so no other invoice can take it) | `agency_invoice_payment_voided` events (they name the invoice) | void each again: `POST /api/v1/admin/agency-invoices/{id}/payment/void` with the recorded reason, before any correction of it and in the same first-action window (a void needs both payment switches on, as the payment does) |
+| Agency verification revocations (a revoked verification is current again; approvals and payments would pass) | `agency_verification_revoked` events (they name the agency) | revoke each again: `POST /api/v1/admin/agencies/{id}/verification` with `action=revoke` and the recorded reason (needs an administrator's passkey in every state, 0133) |
 | Stored emails (migration 0112: the set may say `waiting` for an activation or Partner application email that was sent after it) | nothing to re-apply | **before the worker starts, as the owner:** `SELECT public.email_delivery_restart();` It marks what is open as `unknown` and starts anew, so nobody gets an email twice. Also before going forward again after a rollback to a release without 0112 |
 | Moderator removals | `moderator_removed` events | review each creator's moderators with the creator |
 | Owner transfers | `creator_owner_transferred` events | transfer again from the owner's records |
@@ -470,21 +470,35 @@ ORDER BY s.name;
   held by it: during a restore use `postgres` only for the commands of this page.
 
 ### Database corruption (server alive)
+Before **planned** work, first `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> look`. It changes nothing. Go on only
+if it ends with `READY`: then a stop knows which database is in use, and every installed service opens that one. If the API does
+not run, start it first and look again: after the stop nobody can tell any more. In an emergency do not wait for it: stop.
+`stop` asks PostgreSQL about each database before it stops anything; if PostgreSQL hangs, that takes about 20 seconds for each question, and the services run meanwhile.
+
 1. **Contain:**
    - **Stop and lock [APPROVAL]:** as root, from a checkout of the deployed commit (`<checkout>` below), and keep the output:
      `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> stop`.
-     It writes down which units are enabled, then locks, stops and disables every unit that opens the database (API, verifier,
+     It writes down which units are enabled and which databases exist, then locks, stops and disables every unit that opens the database (API, verifier,
      worker, monitors; sockets and timers too), and checks the result. Only exit 0 with the last line `LOCKED` lets you go on. It prints each command with its result.
      - `NOT LOCKED` (exit 1): the `FAIL` lines say why. The units are stopped as far as that was possible. Repair it and run `stop` again.
      - `REFUSED` (exit 2): nothing was changed, for example because the API listens in a way the script does not know. Stop and ask.
      - **It can be repeated,** also after an interruption or a reboot: it completes what is missing. The list of enabled units is
        the one of the first stop until the restore is finished (step 6); a second stop never changes it.
+     - If it prints `which databases exist is not written down`, the services are down all the same, but nothing can be restored or
+       started: when PostgreSQL answers again, run `stop` once more.
+     - **It also says which database was in use,** and that decides what `start` accepts later:
+
+       | It prints | What leads on |
+       |---|---|
+       | `the database in use is known` | `start` with it, or `restore` |
+       | `it is NOT KNOWN which database is in use` and why | `restore`, or `original` ("Going back", below) |
+       | `a new server` | only `restore` |
      - Only if the script cannot be used on this host: "Stopping and starting without the script (fallback)", below.
 
      **What the lock does:** systemd refuses to start these units once they are stopped, whether typed, by a request to the API's
      socket, by a timer or at boot. It does not hold a unit that is still running: `stop` stops those, and `check` fails while any
      unit is active. If `stop` was interrupted, run it again. `LOCKED` also means that the lock, the disabled state and the list
-     of enabled units are on disk, and that no service counts exit code 1 as a success (`SuccessExitStatus=`), because the lock's condition ends with that code. Without the lock the next request that nginx passes on would start the API, and on a restored database it would
+     of enabled units are on disk, and that no service counts exit code 1 as a success (`SuccessExitStatus=`), because the lock's condition ends with that code, or restarts by itself. Without the lock the next request that nginx passes on would start the API, and on a restored database it would
      accept every session of the backup, the ended ones included. Visitors get an error from nginx until step 6.
    - **The check stands in front of every restore command:** `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && <command>`.
      It changes nothing and can run at any time. The command after `&&` runs only while every unit is locked, stopped and
@@ -500,9 +514,9 @@ ORDER BY s.name;
      If it prints one, a service is still running: find and stop it, do not go on. Close every other database of the environment too
      ("Which databases belong to the environment", above). Such a database may have a limit of its own (`hyperchat_restore_test` on
      DEV, for example): write that down too and put it back at the end.
-     **If the restore is given up** and the old database stays in use: put the limit that was written down back
-     (`CONNECTION LIMIT -1` if it was `-1`), close the restored database or delete it, and only then start the services
-     with the script's `start` and the old database's oid, as in step 6.
+     **If nothing was restored** and the old database stays in use: put the limit that was written down back
+     (`CONNECTION LIMIT -1` if it was `-1`), and only then start the services with the script's `start` and the old database's
+     oid, as in step 6. Once `restore` (step 3) has begun: "Going back", below.
    - **Two more checks, by hand:** the script looks at the units of its own environment, not at the other environment on a
      shared host or at an API that somebody started without its unit. So, just before the restore (step 3) and just before and
      just after the sessions step (step 5):
@@ -520,11 +534,22 @@ ORDER BY s.name;
    - Run `restore_check` on the newest set (read-only, scratch).
    - If it is not valid, use the next one.
 3. **Restore [APPROVAL]:**
-   - Into a **new** database on the environment's cluster, with that cluster's own tools and the roles of `deploy/postgres/roles.sql`. Create it:
-     `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && bash <checkout>/deploy/postgres/setup_cluster.sh <version> <cluster> <cluster port> <restored database>`.
-     This sets the owner and lets only the service roles connect; the set does not hold these rights. Then restore (root opens the file, `postgres` cannot read it):
-     `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && sudo -u postgres /usr/lib/postgresql/<version>/bin/pg_restore --exit-on-error --single-transaction -h /var/run/postgresql -p <cluster port> -d "<restored database>" < <set>.dump`.
-     A restore that failed leaves a database that counts as open: close or delete it **[APPROVAL]** before the next attempt.
+   - Into a **new** database on the environment's cluster, with that cluster's own tools and the roles of `deploy/postgres/roles.sql`. **Only with this command:**
+     `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> restore <directory>/<set> <restored database>` (`<set>`: the name without `.dump`).
+     It checks the lock and the set, shows how old the set is and which newer ones lie beside it, and **asks you to type the time of the
+     set**: everything after that time is lost, so read it. It needs a terminal, and no program may answer. Then it makes the database with `deploy/postgres/setup_cluster.sh` (this sets the owner and lets only the
+     service roles connect; the set does not hold these rights), restores with the cluster's own `pg_restore`, and writes down which database it made.
+     `start` accepts no other one: not the old one, and not one that was made by hand. Only exit 0 with the last line `RESTORED: <oid>` counts.
+     If the name is taken it refuses. Drop that database only if the script says that it is empty **[APPROVAL]**.
+     A restore that failed or was interrupted leaves a database that counts as open: close or delete it **[APPROVAL]**, then run the command
+     again with another name. Until one is complete, no database can be started.
+   - **Never load a set by hand** into a database of the environment: that makes the tables anew, and `start` refuses.
+     It also refuses if a table is missing that was there at the stop or at the end of `restore`. A migration that adds tables does no harm. After a
+     downgrade below the version of the stop, the list of tables from an earlier stop or restore counts: the newest one from that version or before.
+     If there is none, `start` looks only for the few tables that it always wants, and says so with `NOTE: after a downgrade`: then compare the protected objects before
+     anybody is let in. Keep `/var/lib/hyperchat-restore/<env>.databases.last`: the earlier lists are in it.
+     Triggers, functions and rights have a check of their own.
+   - **For backup sets only,** not for a copy of a whole PostgreSQL server.
    - **Write down the oid of the restored and of the old database:**
      `sudo -u postgres psql -p <cluster port> -Atc "SELECT oid, datname FROM pg_database ORDER BY datname"`. Both have the same
      tables, and renaming swaps their names, but an oid never changes: it is how the later steps prove which one they used.
@@ -548,7 +573,8 @@ ORDER BY s.name;
      prove it:
      `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && sudo -u postgres <release>/venv/bin/python -B -m app.backup.sessions --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (both counts under `"still_open"` are
-     0). Exit 2 is a refusal, never a pass: nothing was changed, and the message names what is in the way. It refuses a database
+     0). Exit 2 is never a pass. `refused`: nothing was changed, and the message names what is in the way. `not completed`: the
+     connection or the server failed, and a part may already be ended; run it again. It refuses a database
      that is closed or does not belong to the environment, and it refuses while another database of the environment is open or
      in use ("Which databases belong to the environment", above). It also refuses without `public.agency_sessions`: add `--set-before-0063` only if
      the set's manifest names a migration older than 0063 (from 0063 on the step refuses the flag). Ending `public.sessions` alone is not enough: agency owners
@@ -568,36 +594,78 @@ ORDER BY s.name;
      with `--check-only` just before the API starts. It refuses as the sessions step does, and both times
      its `"database"` must show the same oid as the sessions step or check just before it. Creators then make new links. From 0121 on its answer also says
      `"reveal_verified": true`: until the step has recorded that, the API shows no OBS link (Q-126 R3).
-   - **Switch to the restored database [APPROVAL]**, only now that both steps have exited 0 on it, by renaming, never by
+   - **Emailed links [APPROVAL]:** before any service starts, end every open password reset link, invitation and confirmation
+     link, then prove it:
+     `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && sudo -u postgres <release>/venv/bin/python -B -m app.backup.links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
+     (from `<release>/backend`). No service starts before it has exited 0 (every count under `"still_open"` is 0), and again
+     with `--check-only` just before the API starts. It refuses as the sessions step does and shows the same oid. Tables that
+     the set is too old for are named under `"absent"`. It sends no email: invite again whoever still needs it.
+     **Partner keys:** it ends only the keys that are named, each with `--partner-key <id>`, both times; ids are in the rights list
+     below. Name each key that works again but was revoked after the set. The answer's `"partner_keys"` must show
+     `"still_working": 0`; account for every key under `"working_not_named"`.
+   - **Rights, compared:** `umask 077; sudo -u postgres <release>/venv/bin/python -B -m app.backup.rights --dsn "port=<cluster port> dbname=<database>" --confirm-database <database> > <private folder>/hyperchat-rights-<before|after>.json`
+     (as root, from `<release>/backend`) only reads. It lists accounts and roles, linked Google sign-ins, passkeys, partner keys with
+     the partner's short name, creators' owners, approval settings, moderators, blocked donors, identity decisions, agencies, their
+     owners and partnerships, one row per line, by id. It does not show changed email addresses or passwords; the table above covers
+     those. From migration 0046 on.
+     **When:** before planned work, on the running database, **before** the work begins; without that file there is nothing to
+     compare with. Again on the restored database; then `diff` the two and explain every line except `"database"`.
+     **Keeping it:** the files are personal data (roles, blocks and identity decisions by id). Only root may read them (mode
+     0600). If the server itself may be lost, keep one copy on the owner's own encrypted disk. Never in a chat, a ticket, the
+     repository or CI. Delete every copy, and the `diff`, when every line is explained and the owner has accepted the result, at the
+     latest 30 days after the work.
+   - **Switch to the restored database [APPROVAL]**, only now that all three steps have exited 0 on it, by renaming, never by
      another `HYPERCHAT_DB_NAME`: the nightly backup accepts only the environment's own database name, and every service's
      environment file names it. With nobody connected to either:
      `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && sudo -u postgres psql -X -p <cluster port> -d postgres -v ON_ERROR_STOP=1 -c 'ALTER DATABASE "<old database>" RENAME TO "<old database>_before_restore"' -c 'ALTER DATABASE "<restored database>" RENAME TO "<old database>"'`.
      Then the query of "Which databases belong to the environment" must show the restored oid under the environment's name and
      open, and the old oid under the new name and closed. If only the first rename was done, no service can start: run the second one alone.
-     **Back again:** rename both the other way round, close the restored one and put the old limit back, all before step 6.
+     **Back again:** "Going back", below.
      The old database stays closed until the owner lets it be deleted; its closing moves with the rename.
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
    - **Transcription [APPROVAL]:** "Transcription after a restore", above.
-6. **Start the services [APPROVAL]**, only after the sessions step **and** the OBS links step have exited 0, both
+6. **Start the services [APPROVAL]**, only after the sessions step, the OBS links step **and** the emailed links step have exited 0, all three
    once more with `--check-only`, with the name and port in `api.env`; the sessions check shows the restored database's oid:
    `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> start <that oid>`.
-   - **What it does:** first it makes sure that the name in the environment files is the open database with that oid. Then it starts the
+   - **What it does:** first it makes sure that this oid is the right one by its own record (after a restore: the one that `restore` made; without one: the one in use at
+     the first stop), that every unit it may start names it and every other installed service too, that it has the environment's own name, that no other database of the environment is open, and that the three steps still
+     pass with `--check-only`. The rest runs as a systemd service of its own, `hyperchat-restore-start-<dev|prod>`. It starts the
      verifier first, then the API, asks the API whether its database answers, and looks in PostgreSQL whether the services are connected to
      that oid and to no other. Only then does it enable them. It starts and enables no unit that is not on the list of the first stop.
    - Only exit 0 with `STARTED` counts. If anything fails or interrupts it, it locks and stops everything again (`NOT STARTED`): find
-     the cause, then run `start` again. If it was killed or the server went down meanwhile, run `stop`, then `start`.
+     the cause, then run `start` again. If it was killed, systemd does the same. If the server went down meanwhile, `check` says that a start
+     ended before it was complete: run `stop`, then `start`.
+   - **`--code <folder>`** at the end of `look`, `stop` and `start`: the folder with `backend/` and `venv/` for the three steps, if `postgres`
+     cannot read the checkout or the running release. Everybody may read it and only root may change it, or a folder above it.
    - **The others:** start the units it lists as still down, one at a time and in its order: the worker, then cleanup, then the others.
      **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run: a restored database may not name files that exist in the bucket, and media has no backup. Clear it only after the data is checked.
    - **Finish:** run the same `start` again. It changes no unit, verifies the same things once more and says `COMPLETE` when every
-     unit of the list is enabled again. Until then the list is kept, so the restore can still be given up.
+     unit of the list is enabled again. Until then the list is kept.
 7. **Check:** `/health`, `check_isolation.sh` (it looks at the right to connect, not at the closing: its line about the kept
    old database is expected until that is deleted, any other line is not), the KYC admin view `witness.problem`, a test donation path (DEV first).
 
-### Stopping and starting without the script (fallback)
-Not a shorter way: the same list, lock, checks, order and database check as `deploy/tools/restore-services.sh`, typed by hand.
+### Going back to the database that was in use
+Each of the two commands needs the owner's approval, each time **[APPROVAL]**. Both want everything stopped and locked, and change only
+the script's record: the databases are closed, opened and renamed by hand, as in "Database corruption", steps 1 and 5.
 
-- **First try to bring the script:** it needs only itself and `api_socket_health.py` beside it. Copy both from a checkout of the
-  deployed commit into a folder that only root can write.
+| Command (`bash <checkout>/deploy/tools/restore-services.sh <dev\|prod> ...`) | When | Before it |
+|---|---|---|
+| `give-up` | a restore has begun, and the services have never opened the restored database | close the restored database |
+| `original <oid>`, and the approval names this oid | `stop` could not tell which database was in use; or the services have already opened the restored one | close every other database of the environment |
+
+- **After `give-up`** open the old database under its own name, then `start` with its oid. The restored one stays closed until it is deleted.
+- **After `original`** a person has decided, not the record. So the three steps (sessions, OBS links, emailed links) are run on that database as after a
+  restore, and `start` demands them: everybody signs in again and creators make new OBS links.
+- **If the restored database was already open,** going back loses what came in since then. The command says since when. Before the approval, give the owner:
+  - what is only in the restored database since that time, counted there by hand: donations, refunds, sign-ups, payouts and ledger entries;
+  - the payments, refunds and disputes since the time of the set from Razorpay's and Stripe's own records, compared with both databases. The owner decides each one that is missing.
+- **A new server** has nothing to go back to: both commands refuse.
+
+### Stopping and starting without the script (fallback)
+Only to **stop, lock and check**, with the same list, lock and checks as `deploy/tools/restore-services.sh`. **Never restore or start by hand:** only the
+script knows which database is the right one. If it does not work, repair it first; everything stays down until then.
+
+- **First try to bring the script:** it needs the checkout of the deployed commit that it comes from (`deploy/` and `backend/`), in a folder that only root can write.
 - Only if that is not possible: paste the block below into **one root shell** (bash) and keep that shell open. It only defines
   names and functions and prints the installed units; it changes nothing. If an installed unit is not printed (masked or broken), stop and ask. For DEV change its first line. `set -x` shows every command.
 - It uses the script's own files, so the script can take over at any point, and the other way round.
@@ -606,10 +674,8 @@ Not a shorter way: the same list, lock, checks, order and database check as `dep
 |---|---|---|
 | `restore-services.sh <dev\|prod> stop` | `stop_all; check` | `LOCKED` |
 | `restore-services.sh <dev\|prod> check && <command>` | `check && <command>` | `LOCKED`, and then the command's own result |
-| `restore-services.sh <dev\|prod> start <oid>` | `start <oid> \|\| { stop_all; check; }` | `STARTED`; if it prints `LOCKED`, everything is down again: find the cause |
 
-After `STARTED`: the units it lists are still down. Start them as "Database corruption", step 6, says. When all are enabled again, put the
-list away: `mv $R/$S.enabled $R/$S.enabled.last`. In a new shell paste the block again; the files keep what was done.
+**When the script is there, run its `stop` once more, before anything is restored:** it keeps all this and writes down which databases exist. In a new shell paste the block again; the files keep what was done.
 
 ```bash
 U=hyperchat-prod; S=prod; PORT=8001   # DEV: U=hyperchat; S=dev; PORT=8000
@@ -621,7 +687,7 @@ ALL=$(for n in api.socket api.service stepup.socket stepup.service worker.servic
   do [ "$(systemctl show -p LoadState --value $U-$n)" != loaded ] || echo $U-$n; done); echo "$ALL"
 API=$(grep -- '-api\.' <<<"$ALL")
 on_disk() {   # what stop_all changed: the lock files, the links that enabled a unit (*.wants), the list
-  f=$(find $E -maxdepth 1 -type d) || return 1; for n in $ALL; do f="$f $E/$n.d/restore-lock.conf"; done
+  f=$(find $E -maxdepth 1 -type d) || return 1; for n in $ALL; do f="$f $E/$n.d/zz-restore-lock.conf"; done
   [ ! -e $R/$S.enabled ] || f="$f $R/$S.enabled $R ${R%/*}"; sync $f && sync -d $f
 }
 
@@ -636,7 +702,7 @@ stop_all() { (
   rm -f $R/$S.stopped               # back only when all this is on disk
   for u in $ALL; do
     install -d -m 755 $E/$u.d
-    { printf '[Unit]\n%s\n' $A; case $u in *.service) printf '[Service]\n%s\n' $C ;; esac; } > $E/$u.d/restore-lock.conf
+    { printf '[Unit]\n%s\n' $A; case $u in *.service) printf '[Service]\n%s\nRestart=no\nSuccessExitStatus=\n' $C ;; esac; } > $E/$u.d/zz-restore-lock.conf
   done
   systemctl daemon-reload; systemctl stop $ALL
   if [ -e $R/$S.enabled ]; then cat $R/$S.enabled; systemctl disable $ALL; else echo 'NO LIST: not disabled'; fi
@@ -649,9 +715,10 @@ check() { (
   bad=0; no() { echo "FAIL $*"; bad=1; }
   for u in $ALL; do
     c=$(systemctl cat $u) || no "$u cannot be read"
-    grep -A 2 -xF "# $E/$u.d/restore-lock.conf" <<<"$c" | grep -xF $A > /dev/null || no "$u is not locked"
+    grep -A 2 -xF "# $E/$u.d/zz-restore-lock.conf" <<<"$c" | grep -xF $A > /dev/null || no "$u is not locked"
     ! grep -E '^(Assert[A-Za-z]*|ExecCondition)=[[:space:]]*$' <<<"$c" || no "$u clears the lock"
-    case $u in *.service) c=$(systemctl show -p ExecCondition -p SuccessExitStatus $u)
+    case $u in *.service) c=$(systemctl show -p ExecCondition -p SuccessExitStatus -p Restart $u)
+      grep -xF Restart=no <<<"$c" > /dev/null || no "$u would restart by itself"
       grep '^SuccessExitStatus=' <<<"$c" | grep -vE '[= ]1( |$)' > /dev/null || no "$u counts exit code 1 as a success"
       grep -F "{ path=${C#*=} ; argv[]=${C#*=} ; ignore_errors=no ;" <<<"$c" > /dev/null || no "$u is not locked" ;; esac
     [ "$(systemctl show -p NeedDaemonReload --value $u)" = no ] || no "$u needs a daemon-reload"
@@ -669,41 +736,14 @@ check() { (
   ! grep -E '^(Starting|Started|Listening on) ' <<<"$j" || no 'the API was started after the stop'
   [ $bad = 0 ] && echo LOCKED
 ); }
-
-listed() { grep -xE "enabled $U-$1\.(socket|service)" $R/$S.enabled | cut -d' ' -f2; }
-all() { w=$1 q=$2; shift 2; [ "$(systemctl $q "$@" | sort -u)" = "$w" ]; }
-unlock() { for u in "$@"; do rm -f $E/$u.d/restore-lock.conf; done; systemctl daemon-reload && c=$(systemctl cat "$@") && ! grep -F $A <<<"$c"; }
-db() { (cd / && sudo -u postgres psql -X -q -At -h /var/run/postgresql -p "$DBPORT" -d postgres -c "$1"); }
-opens() {   # the environment file names the open database with this oid
-  DBNAME=$(sed -n 's/^HYPERCHAT_DB_NAME=//p' $1); DBPORT=$(sed -n 's/^HYPERCHAT_DB_PORT=//p' $1)
-  [ "$(db "SELECT oid FROM pg_database WHERE datname = '$DBNAME' AND datallowconn AND datconnlimit NOT IN (0, -2)")" = "$OID" ]
-}
-healthy() {
-  case "$API" in *.socket*) h=$(curl -fsS --noproxy '*' --max-time 5 --unix-socket /run/$U-api.sock http://localhost/health) ;;
-    *) h=$(curl -fsS --noproxy '*' --max-time 5 http://127.0.0.1:$PORT/health) ;; esac &&
-  python3 -I -c 'import json, sys; b = json.loads(sys.argv[1]); sys.exit(not b["status"] == b["database"]["status"] == "ok")' "$h" &&
-  all active is-active $API &&
-  c=$(db "SELECT DISTINCT format('%s %s', usename, datid) FROM pg_stat_activity WHERE usename LIKE 'hyperchat%' AND datid IS NOT NULL") &&
-  grep -xF "hyperchat_app $OID" <<<"$c" && ! grep -v " $OID\$" <<<"$c"
-}
-
-start() { (
-  OID=$1; V=$(listed stepup); L=$(listed api)
-  [ -n "$OID" ] && check && [ -n "$L" ] || { echo 'NOT STARTED: nothing was changed'; exit 1; }
-  { [ -z "$V" ] || opens /etc/$U-stepup/stepup.env; } && opens /etc/$U/api.env || { echo 'NOT STARTED: another database'; exit 1; }
-  if [ -n "$V" ]; then unlock $V && systemctl start $V && all active is-active $V || exit 1; fi
-  unlock $API && systemctl start $L || exit 1
-  n=1; until healthy; do [ $n -lt 10 ] || exit 1; n=$((n + 1)); sleep 1; done
-  systemctl enable $V $L && all enabled is-enabled $V $L && unlock $ALL && rm -f $R/$S.stopped || exit 1
-  echo 'STARTED. Still down, in this order (media deletion on hold before cleanup.timer):'
-  for u in $ALL; do ! grep -qxF "enabled $u" $R/$S.enabled || all enabled is-enabled $u || echo "  systemctl enable --now $u"; done
-); }
 ```
 
 ### VPS failure / restoration to a new VPS
 1. **Provision [APPROVAL]:**
    - A new Ubuntu VPS, PostgreSQL 17 clusters (production and DEV; PostgreSQL 17 is the only application version).
-   - `deploy/postgres/setup_cluster.sh`, `roles.sql`, pg_hba / pg_ident (`deploy/README.md`).
+   - `deploy/postgres/setup_cluster.sh` **without a database name** (step 5 makes the database), `roles.sql`, pg_hba / pg_ident (`deploy/README.md`).
+   - **With more than one cluster on the server** put the environment's `api.env` with its four `HYPERCHAT_DB_` lines in place before the stop
+     of step 2: the script reads the port there. With one cluster it finds the port by itself.
    - OS users `hyperchat`, `hyperchat-prod`, `hyperchat-[prod-]stepup`.
 2. **Releases:** deploy the same commit the old server ran; never an unreviewed one. The API's socket, the API, the
    worker and the cleanup timer are installed but not started before step 9.
@@ -732,7 +772,7 @@ start() { (
    - Decrypt them **offline with the owner's private key**.
    - Check each file against the signed `COMPLETE.json` (`plain_sha256`) and the set's manifest.
 4. **Verify:** `restore_check --scratch` on the decrypted set.
-5. **Restore [APPROVAL]:** into the empty cluster, with the commands and roles of "Database corruption" step 3; write down its oid as there.
+5. **Restore [APPROVAL]:** into the empty cluster, with the command of "Database corruption" step 3 and the environment's own database name; write down its oid as there.
    There is no old database and so no later switch: only step 2 (nothing started before step 9, and the lock)
    keeps the restored sessions out of reach.
 6. **Witness:**
@@ -745,7 +785,8 @@ start() { (
      prove it:
      `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && sudo -u postgres <release>/venv/bin/python -B -m app.backup.sessions --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
      (from `<release>/backend`). **The restore is not finished until it exits 0** (both counts under `"still_open"` are
-     0). Exit 2 is a refusal, never a pass: nothing was changed, and the message names what is in the way. It refuses a database
+     0). Exit 2 is never a pass. `refused`: nothing was changed, and the message names what is in the way. `not completed`: the
+     connection or the server failed, and a part may already be ended; run it again. It refuses a database
      that is closed or does not belong to the environment, and it refuses while another database of the environment is open or
      in use ("Which databases belong to the environment", above). It also refuses without `public.agency_sessions`: add `--set-before-0063` only if
      the set's manifest names a migration older than 0063 (from 0063 on the step refuses the flag). Ending `public.sessions` alone is not enough: agency owners
@@ -765,10 +806,30 @@ start() { (
      with `--check-only` just before the API starts. It refuses as the sessions step does, and both times
      its `"database"` must show the same oid as the sessions step or check just before it. Creators then make new links. From 0121 on its answer also says
      `"reveal_verified": true`: until the step has recorded that, the API shows no OBS link (Q-126 R3).
+   - **Emailed links [APPROVAL]:** before any service starts, end every open password reset link, invitation and confirmation
+     link, then prove it:
+     `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && sudo -u postgres <release>/venv/bin/python -B -m app.backup.links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
+     (from `<release>/backend`). No service starts before it has exited 0 (every count under `"still_open"` is 0), and again
+     with `--check-only` just before the API starts. It refuses as the sessions step does and shows the same oid. Tables that
+     the set is too old for are named under `"absent"`. It sends no email: invite again whoever still needs it.
+     **Partner keys:** it ends only the keys that are named, each with `--partner-key <id>`, both times; ids are in the rights list
+     below. Name each key that works again but was revoked after the set. The answer's `"partner_keys"` must show
+     `"still_working": 0`; account for every key under `"working_not_named"`.
+   - **Rights, compared:** `umask 077; sudo -u postgres <release>/venv/bin/python -B -m app.backup.rights --dsn "port=<cluster port> dbname=<database>" --confirm-database <database> > <private folder>/hyperchat-rights-<before|after>.json`
+     (as root, from `<release>/backend`) only reads. It lists accounts and roles, linked Google sign-ins, passkeys, partner keys with
+     the partner's short name, creators' owners, approval settings, moderators, blocked donors, identity decisions, agencies, their
+     owners and partnerships, one row per line, by id. It does not show changed email addresses or passwords; the table above covers
+     those. From migration 0046 on.
+     **When:** before planned work, on the running database, **before** the work begins; without that file there is nothing to
+     compare with. Again on the restored database; then `diff` the two and explain every line except `"database"`.
+     **Keeping it:** the files are personal data (roles, blocks and identity decisions by id). Only root may read them (mode
+     0600). If the server itself may be lost, keep one copy on the owner's own encrypted disk. Never in a chat, a ticket, the
+     repository or CI. Delete every copy, and the `diff`, when every line is explained and the owner has accepted the result, at the
+     latest 30 days after the work.
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
    - **Transcription [APPROVAL]:** "Transcription after a restore", above. Leave `HYPERCHAT_SARVAM_API_KEY` out of the new `api.env` until its last step.
 8. **DNS:** TLS (certbot), DNS to the new IP.
-9. **Services [APPROVAL]**, only after the sessions step **and** the OBS links step have exited 0, both once more with `--check-only` as they
+9. **Services [APPROVAL]**, only after the sessions step, the OBS links step **and** the emailed links step have exited 0, all three once more with `--check-only` as they
    say: `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> start <the restored database's oid>`, as in "Database corruption", step 6, with everything it says there: the
    verifier first, then the API, then the units it lists (hold media deletion first: "Service recovery order", step 5), then the same `start` again.
    The backup timers after that.
@@ -799,8 +860,8 @@ start() { (
    - code rollback first;
    - `alembic downgrade` only by explicit decision (several downgrades refuse once data depends on them, e.g. 0023 after enforcement left draft);
    - otherwise restore the pre-deploy set **[APPROVAL]**, with the API and its socket down and locked as in "Database corruption"
-     steps 1 and 6, into a new database that is switched to only after both steps have exited 0 (steps 3 and 5 there: the sessions
-     step and the OBS links step), and handle the witness, the sessions step, the authority step and reconciliation as above, and transcription.
+     steps 1 and 6, into a new database that is switched to only after all three steps have exited 0 (steps 3 and 5 there: the sessions
+     step, the OBS links step and the emailed links step), and handle the witness, the sessions step, the authority step and reconciliation as above, and transcription.
 
 ### KYC witness mismatch
 `kyc_enforcement_witness_mismatch` (critical) or `witness.problem` in the admin view:
