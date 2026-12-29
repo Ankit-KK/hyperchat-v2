@@ -8,6 +8,7 @@ import { usePublicOrigin } from "../../../components/public-origin";
 import {
   creatorApi,
   type Checklist,
+  type ChecklistRow,
   type CreatorAgency,
   type CreatorRef,
   type KycStatus,
@@ -34,13 +35,53 @@ const CONDITION_LABELS: Record<string, string> = {
   lifecycle_eligible: "Ready to go live",
   legal_accepted: "Legal documents reviewed",
 };
-const STATE_LABELS: Record<string, string> = {
-  ok: "Done",
-  missing: "To do",
-  set: "Uploaded, upload again to validate",
-  payout_hold: "Done, payouts on hold",
-  blocked: "Blocked: contact support",
+const DONE: Record<string, string> = { ok: "Done", payout_hold: "Done, payouts on hold" };
+const OURS = "Only HyperChat can do this";
+const SUPPORT = "Contact support";
+const PART = "Part of the identity check";
+const YOURS = "Your step";
+const AGAIN = "Uploaded, upload again to validate";
+/** Only the owner's own identity check and legal records count: a linked account cannot do these. */
+const OWNER_ONLY = "The owner's step";
+/**
+ * Whose turn an open step is, by condition, state and detail (checklist.py evaluate). Anything not listed is only
+ * "Open": the page never guesses who acts, and never shows a code. A restriction's reason is not named.
+ */
+const TURNS: Record<string, string> = {
+  "application_approved/missing/submitted": OURS,
+  "application_approved/missing/legacy_unreviewed": OURS,
+  "application_approved/missing/no_application": OURS,
+  "application_approved/missing/rejected": SUPPORT,
+  "invitation_accepted/missing/pending": "Not accepted yet",
+  "invitation_accepted/missing/expired": OURS,
+  "invitation_accepted/missing/revoked": OURS,
+  "invitation_accepted/missing/no_invitation": OURS,
+  "ownership_confirmed/missing/owner_not_invitee": OURS,
+  "ownership_confirmed/missing/owner_inactive": SUPPORT,
+  "ownership_confirmed/missing/no_owner": SUPPORT,
+  "kyc_approved/missing/owner_kyc_required": OWNER_ONLY,
+  "kyc_approved/missing/no_owner": SUPPORT,
+  "pan_policy/missing/kyc_not_approved": PART,
+  "pan_policy/missing/pan_evidence_not_recorded": SUPPORT,
+  "profile_picture/missing/null": YOURS,
+  "profile_picture/missing/legacy_path": YOURS,
+  "profile_picture/set/validation_not_recorded": AGAIN,
+  "background/missing/null": YOURS,
+  "background/missing/legacy_path": YOURS,
+  "background/set/validation_not_recorded": AGAIN,
+  "no_restriction/blocked/open_restriction": SUPPORT,
+  "razorpay_account/missing/account_not_configured": OURS,
+  "lifecycle_eligible/blocked/restricted": SUPPORT,
+  "lifecycle_eligible/blocked/no_owner": SUPPORT,
+  "lifecycle_eligible/blocked/kyc_required": PART,
+  "legal_accepted/missing/legal_acceptance_required": OWNER_ONLY,
+  "legal_accepted/missing/no_owner": SUPPORT,
 };
+function turnOf({ condition, state, detail }: ChecklistRow, owner: boolean, inReview: boolean): string {
+  const turn = DONE[state] ?? TURNS[`${condition}/${state}/${detail}`] ?? "Open";
+  if (turn !== OWNER_ONLY || !owner) return turn;
+  return condition === "kyc_approved" && inReview ? "Being reviewed" : YOURS;
+}
 
 type Section =
   "setup" | "interactions" | "moderation" | "obs" | "soundboard" | "images" | "settings" | "account";
@@ -68,6 +109,7 @@ export function CreatorHome({ account, creators: given }: { account?: ReactNode;
   const [section, setSection] = useState<Section>(confirmed ? "obs" : "setup");
   const [problem, setProblem] = useState<Outcome>(null);
   const switcher = useId();
+  const imagesTab = useRef<HTMLButtonElement>(null);
 
   useEffect(forgetGoogleConfirmResult, []);
   useEffect(() => {
@@ -120,6 +162,7 @@ export function CreatorHome({ account, creators: given }: { account?: ReactNode;
             <li key={key}>
               <button
                 type="button"
+                ref={key === "images" ? imagesTab : undefined}
                 aria-current={section === key ? "page" : undefined}
                 onClick={() => setSection(key)}
                 className={`-mb-px border-b-2 px-3 py-2 text-sm ${section === key ? "border-primary font-medium" : "border-transparent text-muted-foreground hover:text-foreground"}`}
@@ -134,7 +177,13 @@ export function CreatorHome({ account, creators: given }: { account?: ReactNode;
       {section === "setup" && (
         <div key={current.id} className="space-y-8">
           <PageLink creator={current} />
-          <OnboardingChecklist creator={current} />
+          <OnboardingChecklist
+            creator={current}
+            onOpenImages={() => {
+              setSection("images");
+              imagesTab.current?.focus(); // the pressed button is gone with its section
+            }}
+          />
           <AgencyCard creator={current} />
           <PoliciesCard />
           <KycCard />
@@ -223,18 +272,35 @@ export function PageLink({ creator }: { creator: CreatorRef }) {
 }
 
 /** Read only: what still stands between the creator and a live page. Nothing here activates anything. */
-export function OnboardingChecklist({ creator }: { creator: CreatorRef }) {
+export function OnboardingChecklist({
+  creator,
+  onOpenImages,
+}: {
+  creator: CreatorRef;
+  onOpenImages: () => void;
+}) {
+  const [owner, setOwner] = useState(false);
+  const [inReview, setInReview] = useState(false);
   const [entry, setEntry] = useState<Checklist | null | undefined>(undefined);
   const [problem, setProblem] = useState<Outcome>(null);
 
   useEffect(() => {
     let live = true;
-    void creatorApi.onboarding().then((r) => {
+    void creatorApi.onboarding().then(async (r) => {
       if (!live) return;
       // 403: a creator account that is not its owner or linked account has no checklist; nothing to show.
       if (!r.ok)
         return r.error.kind === "http" && r.error.status === 403 ? setEntry(null) : setProblem(failure(r));
-      setEntry(r.data.creators.find((c) => c.streamer_id === creator.id) ?? null);
+      const found = r.data.creators.find((c) => c.streamer_id === creator.id) ?? null;
+      if (found && found.status !== "active") {
+        // Per creator: an account can own one and be linked to another. Not known: the step stays "the owner's".
+        // The checklist does not tell a check being reviewed from one not started; the account's own state does.
+        const [via, kyc] = await Promise.all([creatorApi.access(creator.id), creatorApi.kyc()]);
+        if (!live) return;
+        setInReview(kyc.ok && kyc.data.state === "in_review");
+        setOwner(via.ok && via.data.access === "owner");
+      }
+      setEntry(found);
     });
     return () => {
       live = false;
@@ -261,28 +327,42 @@ export function OnboardingChecklist({ creator }: { creator: CreatorRef }) {
       {/* The website's numbered steps (CreatorOnboarding at 57a072f119, row A4), visual design only: the rows and
           their order and states are the server's checklist; the number is decorative (the list already numbers them). */}
       <ol className="divide-y divide-border/70 rounded-[10px] border border-border/70">
-        {entry.conditions.map((row, i) => (
-          <li
-            key={row.condition}
-            className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-4 py-3 text-sm sm:grid-cols-[2.75rem_minmax(0,1fr)_auto]"
-          >
-            <span
-              aria-hidden="true"
-              className={`font-display text-2xl tabular-nums ${row.blocking ? "text-primary" : "text-muted-foreground"}`}
+        {entry.conditions.map((row, i) => {
+          const turn = turnOf(row, owner, inReview);
+          return (
+            <li
+              key={row.condition}
+              className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-4 py-3 text-sm sm:grid-cols-[2.75rem_minmax(0,1fr)_auto]"
             >
-              {String(i + 1).padStart(2, "0")}
-            </span>
-            <span className={row.blocking ? "font-medium" : "text-muted-foreground"}>
-              {CONDITION_LABELS[row.condition] ?? row.condition}
-            </span>
-            <span
-              className={`col-start-2 inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs sm:col-start-3 ${row.blocking ? "border-primary/70 text-foreground" : "border-border/70 text-muted-foreground"}`}
-            >
-              {!row.blocking && <Check size={13} aria-hidden="true" />}
-              {STATE_LABELS[row.state] ?? row.state}
-            </span>
-          </li>
-        ))}
+              <span
+                aria-hidden="true"
+                className={`font-display text-2xl tabular-nums ${row.blocking ? "text-primary" : "text-muted-foreground"}`}
+              >
+                {String(i + 1).padStart(2, "0")}
+              </span>
+              <span className={row.blocking ? "font-medium" : "text-muted-foreground"}>
+                {CONDITION_LABELS[row.condition] ?? "Another step"}
+                {row.condition === "kyc_approved" && turn === YOURS && (
+                  <a href="#kyc-heading" className="ml-2 font-normal underline">
+                    Go to the identity check
+                  </a>
+                )}
+                {["profile_picture", "background"].includes(row.condition) &&
+                  [YOURS, AGAIN].includes(turn) && (
+                    <button type="button" onClick={onOpenImages} className="ml-2 font-normal underline">
+                      Open Images
+                    </button>
+                  )}
+              </span>
+              <span
+                className={`col-start-2 inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs sm:col-start-3 ${row.blocking ? "border-primary/70 text-foreground" : "border-border/70 text-muted-foreground"}`}
+              >
+                {row.state in DONE && <Check size={13} aria-hidden="true" />}
+                {turn}
+              </span>
+            </li>
+          );
+        })}
       </ol>
     </section>
   );

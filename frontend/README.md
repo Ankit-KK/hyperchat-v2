@@ -219,6 +219,8 @@ After the session check, `dashboard.` lists the creators the account can open (`
 when there are several) and shows, per creator:
 
 - The setup checklist (`GET /me/onboarding`), read only, until the creator is active. Nothing here activates anything.
+  Each open step says whose turn it is, from the API's condition, state and detail; anything the page does not know is
+  only "Open". The identity check and the legal records are the owner's (`GET /streamers/{streamer}/access`).
 - Creator Terms and Privacy (W-3): links to the website's pages by the public host's full address (the dashboard layout passes `publicOriginFor`'s answer down); none on an unmapped host. V2 shows no policy text of its own. The account's own records (Creator Terms, Privacy and Refunds, each separately) are taken by the legal screen in front of the dashboard ("legal documents (L-B)" below), never here.
 - Identity verification (owner only): the API's own PAN notice text, recorded (`POST /me/kyc/pan-acknowledgement`)
   before `POST /me/kyc/session` answers with Didit's https address. Didit returns to `dashboard./kyc/return`, which only
