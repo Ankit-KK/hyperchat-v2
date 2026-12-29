@@ -175,7 +175,12 @@ def at_time(table: str, column: str, where: str, value: datetime) -> None:
 
 
 def move_clearance(invoice: str, start: datetime) -> None:
-    """TEST-ONLY: the clearance was given at `start`, for 24 hours."""
+    """TEST-ONLY: the clearance was given at `start`, for 24 hours, by an owner who was recorded before that."""
+    policy, recorded = rows("SELECT r.id, r.effective_from FROM public.ledger_payout_approval_policy r JOIN "
+                            "public.agency_invoice_clearances c ON c.approver_policy_id = r.id WHERE c.invoice_id = %s",
+                            invoice)[0]
+    if recorded > start:
+        at_time("ledger_payout_approval_policy", "effective_from", f"id = {policy}", start - MINUTE)
     with fixture_db() as conn, conn.transaction():
         conn.execute("ALTER TABLE public.agency_invoice_clearances DISABLE TRIGGER USER")
         assert conn.execute("UPDATE public.agency_invoice_clearances SET valid_from = %s, valid_until = %s "
@@ -374,6 +379,25 @@ def test_a_transfer_after_a_change_of_the_approver_is_not_authorized(enabled, st
     for row, minutes in ((first, 20), (changed, 5), (back, 4)):
         at_time("ledger_payout_approval_policy", "effective_from", f"id = {row}", now() - minutes * MINUTE)
     assert record_payment(importer, invoice, transfer(invoice, "UTR-APPR", now() - 2 * MINUTE)) == "paid"
+    assert [(e["authorization"], e["failed_checks"]) for e in exceptions(invoice)] == [("none", ["outside_clearance"])]
+
+
+def test_an_owner_recorded_after_the_clearance_is_not_the_one_who_gave_it(enabled, store, importer):  # noqa: F811
+    """After a restore a later row can take the number of a lost one: nothing then shows who approved."""
+    _, _, invoice = invoice_of(enabled, "aclr-number", "XK")
+    cleared(importer, invoice)
+    policy, start = rows("SELECT approver_policy_id, valid_from FROM public.agency_invoice_clearances WHERE invoice_id = %s",
+                         invoice)[0]
+    with db() as conn:
+        assert conn.execute(CHECK, (invoice,)).fetchone()[0]["result"] == "ok"
+    at_time("ledger_payout_approval_policy", "effective_from", f"id = {policy}", start + MINUTE)
+    with db() as conn:
+        assert conn.execute(CHECK, (invoice,)).fetchone()[0]["result"] == "clearance_changed"
+        conn.execute(NOTE)
+    assert rows("SELECT n.kind, n.ended_at FROM public.agency_invoice_clearance_ends n JOIN "
+                "public.agency_invoice_clearances c ON c.id = n.clearance_id WHERE c.invoice_id = %s", invoice) == [
+                    ("changed", start)]
+    assert record_payment(importer, invoice, transfer(invoice, "UTR-NUMBER", now() - 2 * MINUTE)) == "paid"
     assert [(e["authorization"], e["failed_checks"]) for e in exceptions(invoice)] == [("none", ["outside_clearance"])]
 
 
@@ -813,8 +837,11 @@ def test_a_void_is_no_way_to_a_better_value(enabled, store, importer, first, sec
 
 def test_a_payment_with_an_open_exception_permits_nothing_further(enabled, store, importer):  # noqa: F811
     """`paid` says that money left, not that it was allowed: until the owner decides, no clearance, no release, no way back
-    to payable, and the agency stays suspended. A void changes none of it."""
+    to payable, and the agency stays suspended. A void changes none of it. Not even an agency in good standing makes it
+    payable again."""
     _, agency, invoice = invoice_of(enabled, "aclr-stays", "XT")
+    standing = rows("SELECT status FROM public.agencies WHERE id = %s", agency)[0][0]
+    assert invoice in payable()
     with fixture_db() as conn:
         conn.execute("UPDATE public.agencies SET status = 'suspended' WHERE id = %s", (agency,))
     held = rows("SELECT to_jsonb(g), public.agency_funds_hold(g.id) FROM public.agencies g WHERE g.id = %s", agency)
@@ -836,6 +863,11 @@ def test_a_payment_with_an_open_exception_permits_nothing_further(enabled, store
                     agency) == held
     nothing_moves()
     void(importer, invoice)
+    nothing_moves()
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.agencies SET status = %s WHERE id = %s", (standing, agency))
+    held = rows("SELECT to_jsonb(g), public.agency_funds_hold(g.id) FROM public.agencies g WHERE g.id = %s", agency)
+    assert held[0][1] is None
     nothing_moves()
 
 
