@@ -181,12 +181,14 @@ def agency_payment(w):
         "paid_on": "2026-01-01", "method": "wire", "reference": "ABC123"})
 
 
-def sessions_busy(w):
+def waited(path):
     """The database stopped waiting for a lock."""
-    w.admin()
-    stopped = answers(psycopg.errors.QueryCanceled("stopped"))
-    w.app.state.admin = AdminService(NS(user=answers(USER), revoke_sessions=stopped))
-    return w.client.post(f"/api/v1/admin/users/{ID}/sessions/revoke")
+    def ask(w):
+        w.admin()
+        stopped = answers(psycopg.errors.QueryCanceled("stopped"))
+        w.app.state.admin = AdminService(NS(user=answers(USER), revoke_sessions=stopped, revoke_invite=stopped))
+        return w.client.post(f"/api/v1/admin/{path}/revoke")
+    return ask
 
 
 def legal(result):
@@ -229,6 +231,7 @@ ANSWERS = {
     "agency_restricted": restricted_agency,
     "agreement_not_accepted": application,
     "fee_protections_unverified": fee(changed=False),
+    "change_busy": waited(f"invites/{ID}"),
     "email_verification_sent": imported_account,
     "legal_acceptance_required": legal_gate,
     "legal_not_published": legal("not_published"),
@@ -242,7 +245,7 @@ ANSWERS = {
     "owner_only": partnership,
     "payments_unavailable": agency_payment,
     "replayed_just_now": replayed,
-    "sessions_busy": sessions_busy,
+    "sessions_busy": waited(f"users/{ID}/sessions"),
     "soundboard_disabled": lambda w: soundboard(w, enabled=False),
     "soundboard_terms_required": soundboard,
     "unknown_answer": fee(changed=True),
