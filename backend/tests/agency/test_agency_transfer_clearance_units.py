@@ -1,0 +1,60 @@
+"""The owner's clearance before an agency transfer, without a database: the passkey actions, their routes, and that a
+payment, a correction and a report sign the transfer's day, its time (or null) and its documents."""
+
+import uuid
+from datetime import date
+
+import pytest
+from pydantic import ValidationError
+
+from app.routers import agency_invoices as routes
+from app.stepup import canonical
+from app.stepup.actions import ROUTES
+
+ADMIN = "/api/v1/admin"
+NEW = {("POST", f"{ADMIN}/agency-invoices/{{invoice_id}}/clearance"): "agency.invoice.clear",
+       ("POST", f"{ADMIN}/agency-invoices/{{invoice_id}}/clearance/release"): "agency.invoice.clearance.release",
+       ("POST", f"{ADMIN}/agency-invoices/{{invoice_id}}/transfer-report"): "agency.transfer.report",
+       ("POST", f"{ADMIN}/agency-transfer-exceptions/{{exception_id}}/resolution"): "agency.transfer.exception.resolve"}
+A, B = ({"kind": k, "sha256": c * 64, "name": f"{c}.pdf"} for k, c in (("bank_receipt", "b"), ("bank_receipt", "a")))
+DAY, TIME = date(2026, 12, 30), 1798600000
+
+
+def payment(**over) -> dict:
+    return {"paid_on": DAY, "transferred_at": TIME, "method": "bank_transfer", "reference": "UTR0001",
+            "documents": [A, B], **over}
+
+
+@pytest.mark.parametrize("route, action", NEW.items())
+def test_each_new_route_has_its_own_passkey_action(route, action):
+    assert canonical.ACTIONS.get(action) == "action" and ROUTES.get(route) == action
+
+
+def test_a_payment_needs_evidence_and_says_when_there_is_no_time():
+    assert routes.PaymentIn(**payment()) and routes.PaymentIn(**payment(transferred_at=None))
+    without_time = payment()
+    del without_time["transferred_at"]
+    for bad in (without_time, payment(documents=[]), payment(documents=[A] * 21), payment(transferred_at=1.5),
+                payment(documents=[{**A, "sha256": "x"}])):
+        with pytest.raises(ValidationError):
+            routes.PaymentIn(**bad)
+
+
+def test_the_signed_payment_names_day_time_and_documents():
+    signed = routes.payment_params(routes.PaymentIn(**payment()))
+    assert signed == {"method": "bank_transfer", "reference": "UTR0001", "paid_on": "2026-12-30", "transferred_at": TIME,
+                      "documents": [{"kind": "bank_receipt", "sha256": "a" * 64},
+                                    {"kind": "bank_receipt", "sha256": "b" * 64}]}  # sorted; the file name is not signed
+    assert signed == routes.payment_params(routes.PaymentIn(**payment(documents=[B, A])))
+    no_time = routes.payment_params(routes.PaymentIn(**payment(transferred_at=None)))
+    assert no_time["transferred_at"] is None and '"transferred_at":null' in canonical.canonical_json(no_time)
+    changed = (payment(paid_on=date(2026, 12, 29)), payment(transferred_at=TIME + 1), payment(transferred_at=None),
+               payment(documents=[A]), payment(documents=[A, {**B, "sha256": "c" * 64}]))
+    texts = {canonical.canonical_json(routes.payment_params(routes.PaymentIn(**p))) for p in (payment(), *changed)}
+    assert len(texts) == 6
+
+
+def test_a_correction_signs_the_same_and_the_record_it_corrects():
+    corrected = str(uuid.uuid4())
+    body = routes.CorrectionIn(**payment(), corrects_payment_id=corrected, correction_reason="typed twice")
+    assert routes.payment_params(body) == {**routes.payment_params(routes.PaymentIn(**payment())), "corrects": corrected}
