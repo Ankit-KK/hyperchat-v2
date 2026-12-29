@@ -278,6 +278,7 @@ export const creators = {
         { razorpay_account: "primary", ...body },
         {
           init: grantHeaders(grant),
+          timeoutMs: LOCK_WAIT_MS,
         },
       ),
     ),
@@ -294,6 +295,7 @@ export const creators = {
         {
           ...creator(id),
           init: grantHeaders(grant),
+          timeoutMs: LOCK_WAIT_MS,
         },
       ),
     ),
@@ -314,6 +316,7 @@ export const creators = {
         {
           ...creator(id),
           init: grantHeaders(grant),
+          timeoutMs: LOCK_WAIT_MS,
         },
       ),
     ),
@@ -337,6 +340,7 @@ export const creators = {
         {
           ...creator(id),
           init: grantHeaders(grant),
+          timeoutMs: LOCK_WAIT_MS,
         },
       ),
     ),

@@ -693,6 +693,42 @@ def test_a_change_that_waits_too_long_changes_nothing_and_says_so(monkeypatch, r
         assert after[:3] != before[:3] and after[3] == 0 and after[4] > before[4]
 
 
+@pytest.mark.parametrize("what", ["first owner", "new creator", "soundboard", "status"])
+def test_a_creator_change_that_waits_too_long_changes_nothing_and_says_so(monkeypatch, request, what):
+    """The new creator is already written when its record waits for the administrator's account; the others wait for
+    the creator."""
+    monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=1500")  # 15 seconds for the API's roles (roles.sql)
+    client, uid, slug = request.getfixturevalue("app"), make_user("al-first" + DOMAIN), "authtest-al-waits"
+    by = make_admin("al-creators" + DOMAIN)
+    headers = csrf_headers(login(client, "al-creators" + DOMAIN))
+    sid = None if what == "new creator" else make_streamer(slug, user_id=None if what == "first owner" else uid)
+    method, path, body = {
+        "first owner": ("POST", f"/{sid}/owner", {"user_id": uid}),
+        "new creator": ("POST", "", {"slug": slug, "name": "Waits", "razorpay_account": "primary"}),
+        "soundboard": ("PUT", f"/{sid}/soundboard", {"enabled": True}),
+        "status": ("POST", f"/{sid}/suspend", {"expected_status": "active", "reason": "waits"})}[what]
+    lock = (("SELECT 1 FROM public.users WHERE id = %s FOR NO KEY UPDATE", (by,)) if what == "new creator" else
+            ("SELECT 1 FROM public.streamers WHERE id = %s FOR SHARE", (sid,)))
+
+    def state(conn):
+        return conn.execute(
+            "SELECT s.user_id::text, s.soundboard_enabled, s.status, (SELECT count(*) FROM public.admin_account_events "
+            "WHERE subject_id = s.id) + (SELECT count(*) FROM public.creator_status_events WHERE streamer_id = s.id) "
+            "FROM public.streamers s WHERE s.streamer_slug = %s", (slug,)).fetchone()
+    with fixture_db() as holder:
+        before = state(holder)
+        assert (before is None) == (what == "new creator")
+        with open_transaction(holder):
+            assert holder.execute(*lock).rowcount == 1
+            r = client.request(method, f"/api/v1/admin/creators{path}", json=body, headers=headers)
+            assert (r.status_code, r.json()) == (503, {"error": CHANGE_WAITED, "code": "change_busy"}), r.text
+        assert state(holder) == before
+        r = client.request(method, f"/api/v1/admin/creators{path}", json=body, headers=headers)
+        assert r.status_code in (200, 201), r.text
+        after = state(holder)
+        assert after[:3] != (before or ())[:3] and after[3] > (before[3] if before else 0)
+
+
 # ── what only the time changes for ──────────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("table, column", [("sessions", "idle_expires_at"), ("sessions", "absolute_expires_at"),

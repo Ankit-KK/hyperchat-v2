@@ -2,12 +2,14 @@
 administrator and the rows are stand-ins. Access through real sessions: test_admin_api.py."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from app.admin.repository import AdminRepository
 from app.admin.service import CHANGE_WAITED, SESSIONS_WAITED, AdminService
 from app.auth.dependencies import require_admin
 from app.auth.service import AuthError
@@ -75,16 +77,55 @@ def test_ending_sessions_that_waited_too_long_says_that_nothing_happened(api):
 @pytest.mark.parametrize("what, call", [
     ("update_user", lambda s, by: s.update_user(by, ACCOUNT, {"is_active": False})),
     ("change_email", lambda s, by: s.change_email(by, ACCOUNT, "new@example.invalid", None)),
-    ("transfer_owner", lambda s, by: s.transfer_creator_owner(by, ACCOUNT, ACCOUNT, OTHER, None))],
-    ids=["account", "email", "owner"])
+    ("transfer_owner", lambda s, by: s.transfer_creator_owner(by, ACCOUNT, ACCOUNT, OTHER, None)),
+    ("assign_owner", lambda s, by: s.assign_creator_owner(by, ACCOUNT, OTHER)),
+    ("create_creator", lambda s, by: s.create_creator(by, {"slug": "new-creator", "name": "New"})),
+    ("set_soundboard_eligibility", lambda s, by: s.set_soundboard_eligibility(by, ACCOUNT, True))],
+    ids=["account", "email", "owner", "first owner", "new creator", "soundboard"])
 def test_a_change_that_waited_too_long_says_that_nothing_happened(what, call):
     async def waited(*_):
         raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
     service = AdminService.__new__(AdminService)
     service.repo = SimpleNamespace(**{what: waited})
+    service.payment_accounts, service.pusher_groups = frozenset({"primary"}), (1,)
     with pytest.raises(AuthError) as refused:
         asyncio.run(call(service, SimpleNamespace(user=SimpleNamespace(id="a"))))
     assert (refused.value.status, refused.value.body()) == (503, {"error": CHANGE_WAITED, "code": "change_busy"})
+
+
+@pytest.mark.parametrize("action", ["activate", "suspend", "reactivate"])
+@pytest.mark.parametrize("stopped", ["the change", "the read after it"])
+def test_a_status_change_is_called_undone_only_when_the_change_itself_was_stopped(action, stopped):
+    """The creator is read again after the commit: if that read is stopped, the status has changed."""
+    def connections(result):
+        class Cursor:
+            async def execute(self, query, params):
+                part = "the change" if "kyc_change_creator_status" in query else "the read after it"
+                if part == stopped and not query.startswith("SELECT razorpay_account"):  # read before the change
+                    raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
+
+            async def fetchone(self):
+                return (result,)
+
+        @asynccontextmanager
+        async def opened(**_):
+            yield SimpleNamespace(cursor=lambda **_: held(Cursor()), transaction=lambda: held(None))
+        return opened
+
+    @asynccontextmanager
+    async def held(value):
+        yield value
+    service = AdminService.__new__(AdminService)
+    service.payment_accounts, service.enforcement = frozenset({"primary"}), None
+    service.repo = AdminRepository(connections("primary"), lifecycle_factory=connections("ok"))
+    call = service.change_creator_status(SimpleNamespace(id="a"), ACCOUNT, action, "active", "a reason", None)
+    if stopped == "the change":
+        with pytest.raises(AuthError) as refused:
+            asyncio.run(call)
+        assert (refused.value.status, refused.value.body()) == (503, {"error": CHANGE_WAITED, "code": "change_busy"})
+    else:
+        with pytest.raises(psycopg.errors.QueryCanceled):
+            asyncio.run(call)
 
 
 def _routes(app):
