@@ -16,20 +16,22 @@ The portal shows aggregate balances only, never a creator or a donation (CR-02).
 import hashlib
 import json
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Literal
 
 import psycopg
 from fastapi import APIRouter, Depends, Header, Query, Request
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from app.agency.auth import AgencyPrincipal, agency_auth, require_agency
 from app.auth.dependencies import CurrentUser, client_ip, require_admin
 from app.auth.service import AuthError
+from app.routers.ledger_settlements import ReceiptDocument
 from app.security.audit import security_event
 from app.storage.r2 import INVOICE_CONTENT_TYPE, INVOICE_GET_SECONDS, ObjectStore, StorageError
-from app.stepup.actions import StepUp, step_up, uid
+from app.stepup.actions import StepUp, signable, step_up, uid
 from app.stepup.grants import consume
 
 portal_invoices_router = APIRouter(prefix="/api/v1/agency/invoices", tags=["agency"])
@@ -84,6 +86,9 @@ _DECIDE_REFUSALS = {
     "document_unverified": (409, "The document has not passed validation (the PDF scan must pass first: owner decision D2)"),
     # 0138 (SR-A2-1): a void does not say that the money came back
     "payment_recorded": (409, "This invoice had a payment, so it cannot be invalidated, even after a void"),
+    "clearance_open": (409, "The owner has cleared a transfer for this invoice: money may be on its way"),
+    "transfer_reported": (409, "A transfer was reported for this invoice"),
+    "reference_conflict": (409, "A bank reference of this invoice was also reported for another one: the owner decides first"),
     "agency_unverified": (409, "The agency's identity and payment details are not verified yet (G7)"),
     "agency_suspended": (409, "The agency is suspended: approval is held pending review"),
     # 0080 (admin only)
@@ -342,7 +347,9 @@ async def admin_list_invoices(request: Request, current: CurrentUser = Depends(r
                           (state, state))
         total = (await cur.fetchone())["n"]
         await cur.execute(f"SELECT {_INVOICE_COLUMNS}, {_PAYMENT}, {_VOIDED_PAYMENT}, agency_id::text, legal_name, "
-                          f"tax_id, billing_address, {_LATEST_SCAN} AS scan FROM public.agency_invoices i WHERE %s = 'all' OR state = %s "
+                          f"tax_id, billing_address, {_LATEST_SCAN} AS scan, t.s -> 'clearance' AS clearance, "
+                          "t.s -> 'exception' AS exception FROM public.agency_invoices i CROSS JOIN LATERAL "
+                          "(SELECT public.agency_invoice_transfer_summary(i.id) AS s) t WHERE %s = 'all' OR state = %s "
                           "ORDER BY created_at DESC, i.id LIMIT %s OFFSET %s", (state, state, limit, offset))
         return {"total": total, "limit": limit, "offset": offset, "invoices": [_iso(r) for r in await cur.fetchall()]}
 
@@ -397,9 +404,21 @@ async def admin_invoice_document(invoice_id: str, request: Request,
 
 # ── admin: agency payment records (Partner item 12, migration 0106; OD-P7: one full payment per invoice) ───────────
 
-class PaymentIn(BaseModel):
-    """What an administrator paid by hand: the record moves no money and calls no provider."""
+class Evidence(BaseModel):
+    """What the bank's evidence for a transfer shows: the time to the minute, or null if it shows only the day, and the
+    documents by their hash. The files stay with the owner."""
     model_config = ConfigDict(extra="forbid")
+    transferred_at: StrictInt | None = Field(ge=1, le=99_999_999_999, multiple_of=60)  # seconds since 1970; no default
+    documents: list[ReceiptDocument] = Field(min_length=1, max_length=20)
+
+
+def signed_documents(documents: list[ReceiptDocument]) -> list[dict]:
+    """In the order the database signs them; a file's name is not signed."""
+    return sorted(({"kind": d.kind, "sha256": d.sha256} for d in documents), key=lambda d: (d["kind"], d["sha256"]))
+
+
+class PaymentIn(Evidence):
+    """What an administrator paid by hand: the record moves no money and calls no provider."""
     paid_on: date
     method: Literal["bank_transfer", "wire", "other"]
     reference: StrictStr = Field(min_length=1, max_length=64, pattern=r"^\S(.*\S)?$")  # the definer btrims: none to trim
@@ -419,9 +438,22 @@ class CorrectionIn(PaymentIn):
     correction_reason: StrictStr = Field(min_length=1, max_length=500)
 
 
+def payment_params(body: PaymentIn) -> dict:
+    """What the passkey approves for a payment, or for the correction of a voided one."""
+    params = {"method": body.method, "reference": signable(body.reference, "reference"), "paid_on": body.paid_on.isoformat(),
+              "transferred_at": body.transferred_at, "documents": signed_documents(body.documents)}
+    return {**params, "corrects": str(body.corrects_payment_id)} if isinstance(body, CorrectionIn) else params
+
+
+def _evidence(body: PaymentIn) -> tuple:
+    at = None if body.transferred_at is None else datetime.fromtimestamp(body.transferred_at, UTC)
+    return at, Jsonb([d.model_dump() for d in body.documents])
+
+
 _PAYMENT_REFUSALS = {
     "not_authorized": (403, "Only an active administrator can record a payment"),
-    "bad_request": (400, "Check the payment date (not in the future, not before the invoice date), method and reference"),
+    "bad_request": (400, "Check the payment date (the Indian day of the transfer, not in the future, not before the invoice "
+                         "date), its time (a whole minute), method, reference and documents"),
     "not_found": (404, "Invoice not found"),
     "payments_disabled": (409, "Agency payments are not switched on"),
     "invalid_state": (409, "Only an approved invoice can be paid, and only a paid one voided"),
@@ -443,6 +475,12 @@ _PAYMENT_REFUSALS = {
     "correction_required": (409, "This invoice has a voided payment: record the next payment as a correction of it, "
                                  "with a reason (a returned transfer and a second real one included)"),
     "safeguards_missing": (409, "Agency payments are closed: a required safeguard is not installed yet"),
+    # the owner's clearance and reported transfers (app.routers.agency_transfers)
+    "report_differs": (409, "This transfer was reported with another day, time or evidence: correct the report first"),
+    "transfer_reported": (409, "Another transfer was reported for this invoice: record that one, or the owner decides first"),
+    "reference_conflict": (409, "This bank reference was also reported for another invoice: the owner decides first"),
+    "already_paid": (409, "This was reported as a second transfer for the invoice: the owner decides first"),
+    "invoice_not_approved": (409, "This was reported while the invoice was not approved: the owner decides first"),
 }
 _SAFEGUARDS_MISSING = "HC123"  # 0123: the database refuses the row while an agency payment safeguard is missing
 
@@ -475,15 +513,17 @@ async def record_invoice_payment(invoice_id: str, body: PaymentIn, request: Requ
                                  current: CurrentUser = Depends(require_admin),
                                  stepup: StepUp = Depends(step_up("agency.invoice.pay"))) -> dict:
     """approved -> paid, for the invoice's full amount (step-up agency.invoice.pay on agency-invoice:{id} with
-    {method, reference}). 503 while HYPERCHAT_AGENCY_PAYMENTS_ENABLED is false; the database refuses on its own while
+    {method, reference, paid_on, transferred_at, documents}). A transfer without a full proof of the owner's clearance is
+    recorded too, with an exception that only the owner decides. 503 while HYPERCHAT_AGENCY_PAYMENTS_ENABLED is false; the database refuses on its own while
     its 'payments' switch record is off."""
     _payments_enabled(request)
     invoice_id = _uuid(invoice_id, "Invoice not found")
-    grant = stepup.bind(f"agency-invoice:{uid(invoice_id)}", {"method": body.method, "reference": body.reference})
+    grant = stepup.bind(f"agency-invoice:{uid(invoice_id)}", payment_params(body))
     payment_id = await _payment_call(
         request, grant, "SELECT o_result, o_payment_id::text FROM public.agency_invoice_payment_record("
-        "%s, %s, %s, %s, %s, %s, %s)",
-        (invoice_id, current.user.id, body.paid_on, body.method, body.reference, body.note, body.payout_line_ref), "paid")
+        "%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (invoice_id, current.user.id, body.paid_on, body.method, body.reference, body.note, body.payout_line_ref,
+         *_evidence(body)), "paid")
     security_event("agency_invoice_paid", level=20, user_id=current.user.id, invoice_id=invoice_id,
                    client_ip=client_ip(request))
     return {"id": invoice_id, "state": "paid", "payment_id": payment_id}
@@ -494,19 +534,18 @@ async def correct_invoice_payment(invoice_id: str, body: CorrectionIn, request: 
                                   current: CurrentUser = Depends(require_admin),
                                   stepup: StepUp = Depends(step_up("agency.invoice.payment.correct"))) -> dict:
     """approved -> paid again, by a NEW record that replaces a voided payment of this invoice and reuses its reference
-    (step-up agency.invoice.payment.correct on agency-invoice:{id} with {method, reference, corrects}: the passkey
+    (step-up agency.invoice.payment.correct on agency-invoice:{id} with a payment's values and {corrects}: the passkey
     approval is bound to the corrected record, so a plain payment grant cannot be used). A reason is required. The
     voided record and its void are never changed; no bank transfer is initiated."""
     _payments_enabled(request)
     invoice_id = _uuid(invoice_id, "Invoice not found")
     corrects = str(body.corrects_payment_id)
-    grant = stepup.bind(f"agency-invoice:{uid(invoice_id)}",
-                        {"method": body.method, "reference": body.reference, "corrects": corrects})
+    grant = stepup.bind(f"agency-invoice:{uid(invoice_id)}", payment_params(body))
     payment_id = await _payment_call(
         request, grant, "SELECT o_result, o_payment_id::text FROM public.agency_invoice_payment_correct("
-        "%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (invoice_id, current.user.id, corrects, body.paid_on, body.method, body.reference, body.correction_reason,
-         body.note, body.payout_line_ref), "paid")
+         body.note, body.payout_line_ref, *_evidence(body)), "paid")
     security_event("agency_invoice_payment_corrected", level=20, user_id=current.user.id, invoice_id=invoice_id,
                    client_ip=client_ip(request))
     return {"id": invoice_id, "state": "paid", "payment_id": payment_id, "corrects_payment_id": corrects}

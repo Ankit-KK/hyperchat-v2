@@ -102,7 +102,10 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          "agency_commission_released",
          # migration 0133, written only by agency_verification_record as the owner, in its transaction (source admin; ids
          # and field names): an agency that was verified before was verified again
-         "agency_payee_changed")
+         "agency_payee_changed",
+         # migration 9144, written only by the database as the owner, in the record's own transaction (source admin; ids,
+         # codes and the transfer's time): every agency payment (info), and every transfer without a full proof (error)
+         "agency_payment_recorded", "agency_transfer_exception")
 DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_monitor_failed", "payment_recovered",
                  "payment_recovery_refused", "alert_rearmed", "alert_acknowledged", "exchange_rates_recorded_move",
                  "exchange_rates_refused", "exchange_rates_not_current", "exchange_rates_fetch_failing", "exchange_rates_owner_override",
@@ -113,7 +116,8 @@ DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_
                  "payment_payout_gate_closed", "payment_reconciliation_mismatch", "payment_early_fraud_warning",
                  "stripe_reconciliation_unmatched", "stripe_expiry_unsignaled", "fx_settlement_conflict",
                  "settlement_sync_failed", "settlement_sync_stale", "settlement_discrepancy",
-                 "agency_commission_released", "agency_payee_changed")
+                 "agency_commission_released", "agency_payee_changed",
+                 "agency_payment_recorded", "agency_transfer_exception")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
 # record()'s kinds; the capture kinds have their own methods (one per payment id, a resolution only of an open one)
 RECORDED_KINDS = tuple(k for k in KINDS if k not in DB_ONLY_KINDS and k not in (CAPTURE_KIND, RESOLVED_KIND))

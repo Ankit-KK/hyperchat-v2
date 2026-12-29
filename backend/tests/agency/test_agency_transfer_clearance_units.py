@@ -1,13 +1,17 @@
 """The owner's clearance before an agency transfer, without a database: the passkey actions, their routes, and that a
 payment, a correction and a report sign the transfer's day, its time (or null) and its documents."""
 
+import asyncio
+import inspect
 import uuid
 from datetime import date
 
 import pytest
 from pydantic import ValidationError
 
+from app.agency.clearance_ends import ends_watch
 from app.routers import agency_invoices as routes
+from app.routers import agency_transfers as transfers
 from app.stepup import canonical
 from app.stepup.actions import ROUTES
 
@@ -58,3 +62,33 @@ def test_a_correction_signs_the_same_and_the_record_it_corrects():
     corrected = str(uuid.uuid4())
     body = routes.CorrectionIn(**payment(), corrects_payment_id=corrected, correction_reason="typed twice")
     assert routes.payment_params(body) == {**routes.payment_params(routes.PaymentIn(**payment())), "corrects": corrected}
+
+
+def test_the_hourly_job_only_calls_the_database_and_outlives_an_error():
+    """What ends a clearance is the database's; a failed run leaves nothing open and is tried again."""
+    stop, asked = asyncio.Event(), []
+
+    class Connection:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+        def cursor(self):
+            return self
+
+        async def execute(self, sql):
+            asked.append(sql)
+            if len(asked) == 1:
+                raise OSError("the database is down")
+            stop.set()
+    asyncio.run(asyncio.wait_for(ends_watch(Connection, stop, every_seconds=0), timeout=5))
+    assert asked == ["SELECT public.agency_clearance_ends_note()"] * 2
+
+
+def test_a_report_and_a_decision_never_ask_whether_payments_are_open():
+    """Closed means that no money may leave, not that a transfer stays unwritten."""
+    for route in (transfers.report_transfer, transfers.resolve_transfer_exception, transfers.list_transfer_exceptions):
+        assert "_payments_enabled" not in inspect.getsource(route)
+    assert "_payments_enabled(request)" in inspect.getsource(transfers.clear_transfer)

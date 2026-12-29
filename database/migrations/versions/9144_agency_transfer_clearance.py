@@ -527,6 +527,12 @@ def _alert(severity: str, kind: str, context: str) -> str:
             f"'{kind}',\n            jsonb_strip_nulls(jsonb_build_object('kind', '{kind}', {context})));")
 
 
+# what a clearance is given for, from the stored rows: signed, and shown before it is signed
+_SIGN = """jsonb_build_object('invoice_number', i.invoice_number, 'agency', i.agency_id,
+                'amount_minor', i.amount_minor, 'currency', i.currency, 'payee_verification', (
+                    SELECT v.id FROM public.agency_payee_verifications v WHERE v.agency_id = i.agency_id
+                    ORDER BY v.verified_at DESC, v.id DESC LIMIT 1))"""
+
 CLEAR_SQL = f"""
     CREATE FUNCTION public.agency_invoice_clear(p_invoice uuid) RETURNS jsonb LANGUAGE plpgsql {SEC} AS $$
     DECLARE i public.agency_invoices%ROWTYPE; v_open text; v_checks text[]; v_verification uuid; v_policy bigint;
@@ -557,11 +563,10 @@ CLEAR_SQL = f"""
             {_says("v_checks[1]")}
         END IF;
         SELECT v.id INTO v_verification FROM public.agency_payee_verifications v WHERE v.agency_id = i.agency_id
-        ORDER BY v.verified_at DESC, v.id DESC LIMIT 1;
+        ORDER BY v.verified_at DESC, v.id DESC LIMIT 1;  -- the same as in _SIGN: under the lock of the agency
         SELECT a.o_result, a.o_grant, a.o_actor INTO v_result, v_grant, v_actor
         FROM public.ledger_settlement_owner_grant('{CLEAR_ACTION}', 'agency-invoice:' || i.id,
-            jsonb_build_object('invoice_number', i.invoice_number, 'agency', i.agency_id, 'amount_minor', i.amount_minor,
-                               'currency', i.currency, 'payee_verification', v_verification),
+            {_SIGN},
             'agency_invoice_clearances.insert') a;
         IF v_result <> 'ok' THEN
             {_says("v_result")}  -- the caller rolls back: the grant stays unspent
@@ -613,7 +618,7 @@ CHECK_SQL = f"""
             WHEN cardinality(v_checks) > 0 THEN v_checks[1]
             WHEN v_end IS NULL OR v_checks IS NULL THEN 'not_cleared'
             ELSE 'ok' END;
-        RETURN jsonb_build_object('result', v_result) || CASE WHEN c.id IS NULL THEN '{{}}'::jsonb ELSE
+        RETURN jsonb_build_object('result', v_result, 'sign', {_SIGN}) || CASE WHEN c.id IS NULL THEN '{{}}'::jsonb ELSE
             jsonb_build_object('clearance', jsonb_build_object('valid_from', c.valid_from, 'valid_until', c.valid_until,
                 'ends_at', v_end, 'bank_remark', c.bank_remark, 'amount_minor', c.amount_minor, 'currency', c.currency)) END;
     END $$
