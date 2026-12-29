@@ -594,7 +594,8 @@ not finished." The session is still live and the cookie stays. A sign-out is nev
 When an administrator ends another account's sessions and that waits too long, the answer is 503 with the code
 `sessions_busy`: no session was ended and nothing was recorded. An account change, a change of the address, an
 owner transfer, a first owner, a new creator, the soundboard switch and a creator's status change answer 503 with the
-code `change_busy`: nothing was changed or recorded, and the approval is not spent.
+code `change_busy`: nothing was changed or recorded, and the approval is not spent. So do an administrator's decision or
+note on an application, and sending or withdrawing an invitation. The automatic invitation tries again in its next pass instead.
 
 **Which one wins.**
 

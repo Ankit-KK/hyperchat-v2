@@ -5,6 +5,7 @@ synthetic rows only."""
 import asyncio
 from datetime import UTC, datetime, timedelta
 
+import psycopg
 import pytest
 
 from app.admin.applications import ApplicationService
@@ -112,6 +113,20 @@ def test_a_manual_invitation_takes_over_and_old_approvals_are_left_alone(approve
     later = datetime.now(UTC) + timedelta(days=8)  # a worker enabled more than 7 days after these approvals
     assert asyncio.run(inviter(sender, started_at=later).run_once()) == []
     assert asyncio.run(inviter(sender).run_once()) == [(candidate, "sent")]  # the manual one is the admin's
+
+
+def test_a_stopped_wait_records_nothing_and_the_next_pass_invites(monkeypatch, request):
+    monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=1500")  # 15 seconds for the lifecycle role (roles.sql)
+    sid, _, email = request.getfixturevalue("approved")("auto-waits")
+    sender = FakeSender()
+    loop = request.getfixturevalue("inviter")(sender)
+    with fixture_db() as holder:
+        with holder.transaction():  # as an administrator who is deciding on this application holds it
+            assert holder.execute("SELECT 1 FROM public.user_signups WHERE id = %s FOR UPDATE", (sid,)).rowcount == 1
+            with pytest.raises(psycopg.errors.QueryCanceled):
+                asyncio.run(loop.run_once())
+    assert events(sid) == [("approve", events(sid)[0][1], None)] and invites(sid) == [] and sender.attempts == 0
+    assert asyncio.run(loop.run_once()) == [(sid, "sent")] and [m.to for m in sender.sent] == [email]
 
 
 def test_two_workers_never_invite_the_same_application_twice(approved, inviter):

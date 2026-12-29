@@ -9,7 +9,7 @@ import psycopg
 from app.admin.repository import AdminRepository, CreatorConflict, LastAdminError, UnknownStreamerError, iso
 from app.auth.dependencies import CurrentUser
 from app.auth.repository import User
-from app.auth.service import AuthError
+from app.auth.service import CHANGE_WAITED, AuthError
 from app.security.audit import security_event
 from app.stepup.grants import Grant
 
@@ -18,8 +18,6 @@ log = logging.getLogger("hyperchat.admin")
 ROLES = ("streamer", "admin", "user")
 SESSIONS_WAITED = ("No session was ended, because another action on one of these accounts had not finished. Please try "
                    "again in a moment.")
-CHANGE_WAITED = ("Nothing was changed, because another action on the same account or creator had not finished. Please "
-                 "try again in a moment.")
 
 # New creator slugs: lowercase letters, digits, "_" and "-", 3-64 characters, starting with a letter or digit (the
 # platform-wide slug shape, at least 3 long). Reserved: the site's own top-level paths (legacy routes and the
@@ -351,7 +349,10 @@ class AdminService:
 
     async def revoke_invite(self, by: CurrentUser, invite_id: str) -> dict:
         invite_id = _uuid_or_404(invite_id, "Invite")
-        result = await self.repo.revoke_invite(by, invite_id)
+        try:
+            result = await self.repo.revoke_invite(by, invite_id)
+        except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back
+            raise AuthError(503, CHANGE_WAITED, "change_busy", "change_busy") from None
         if result == "not_found":
             raise AuthError(404, "Invite not found", "invite_not_found")
         if result != "ok":

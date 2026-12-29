@@ -80,8 +80,9 @@ def test_ending_sessions_that_waited_too_long_says_that_nothing_happened(api):
     ("transfer_owner", lambda s, by: s.transfer_creator_owner(by, ACCOUNT, ACCOUNT, OTHER, None)),
     ("assign_owner", lambda s, by: s.assign_creator_owner(by, ACCOUNT, OTHER)),
     ("create_creator", lambda s, by: s.create_creator(by, {"slug": "new-creator", "name": "New"})),
-    ("set_soundboard_eligibility", lambda s, by: s.set_soundboard_eligibility(by, ACCOUNT, True))],
-    ids=["account", "email", "owner", "first owner", "new creator", "soundboard"])
+    ("set_soundboard_eligibility", lambda s, by: s.set_soundboard_eligibility(by, ACCOUNT, True)),
+    ("revoke_invite", lambda s, by: s.revoke_invite(by, ACCOUNT))],
+    ids=["account", "email", "owner", "first owner", "new creator", "soundboard", "invitation withdrawn"])
 def test_a_change_that_waited_too_long_says_that_nothing_happened(what, call):
     async def waited(*_):
         raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")

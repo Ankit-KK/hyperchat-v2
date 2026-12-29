@@ -81,6 +81,7 @@ export const admin = {
         {
           ...id(signupId),
           init: grantHeaders(grant),
+          timeoutMs: LOCK_WAIT_MS,
         },
       ),
     ),
@@ -92,6 +93,7 @@ export const admin = {
         {
           ...id(signupId),
           init: grantHeaders(grant),
+          timeoutMs: LOCK_WAIT_MS,
         },
       ),
     ),
@@ -103,18 +105,24 @@ export const admin = {
         {
           ...id(signupId),
           init: grantHeaders(grant),
+          timeoutMs: LOCK_WAIT_MS,
         },
       ),
     ),
   note: async (signupId: string, note: string) =>
     cast<ApplicationDetail>(
-      await adminApi.post("/api/v1/admin/applications/{signup_id}/notes", { note }, id(signupId)),
+      await adminApi.post(
+        "/api/v1/admin/applications/{signup_id}/notes",
+        { note },
+        { ...id(signupId), timeoutMs: LOCK_WAIT_MS },
+      ),
     ),
   invite: async (signupId: string, grant: string | null) =>
     cast<Issued & { replaced_invites: number }>(
       await adminApi.post("/api/v1/admin/applications/{signup_id}/invite", undefined, {
         ...id(signupId),
         init: grantHeaders(grant),
+        timeoutMs: LOCK_WAIT_MS,
       }),
     ),
   invites: async (status: "pending" | "all", offset: number) =>
@@ -125,12 +133,19 @@ export const admin = {
     cast<{ success: boolean }>(
       await adminApi.post("/api/v1/admin/invites/{invite_id}/revoke", undefined, {
         params: { invite_id: inviteId },
+        timeoutMs: LOCK_WAIT_MS,
       }),
     ),
   createInvite: async (
     body: { email: string; role: string; streamer_id: string | null },
     grant: string | null,
-  ) => cast<Issued>(await adminApi.post("/api/v1/auth/invites", body, { init: grantHeaders(grant) })),
+  ) =>
+    cast<Issued>(
+      await adminApi.post("/api/v1/auth/invites", body, {
+        init: grantHeaders(grant),
+        timeoutMs: LOCK_WAIT_MS,
+      }),
+    ),
 };
 
 /**

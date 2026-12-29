@@ -8,10 +8,11 @@ const send = vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => ({
   data: { sessions_revoked: 1 },
 }));
 vi.mock("./api", () => ({ adminApi: { post: send, patch: send, put: send } }));
-const { creators, outcomeOf, users } = await import("./admin");
+const { admin, creators, outcomeOf, users } = await import("./admin");
 
 const U = "/api/v1/admin/users/{user_id}";
 const C = "/api/v1/admin/creators/{streamer_id}";
+const A = "/api/v1/admin/applications/{signup_id}";
 type Call = [name: string, route: string, call: () => Promise<unknown>];
 it.each<Call>([
   ["the end of a user's sessions", `${U}/sessions/revoke`, () => users.revokeSessions("u2")],
@@ -21,6 +22,17 @@ it.each<Call>([
     "an owner transfer",
     "/api/v1/admin/creators/{streamer_id}/owner/transfer",
     () => creators.transferOwner("c1", { user_id: "u3", expected_owner_id: "u2" }, null),
+  ],
+  ["an approved application", `${A}/approve`, () => admin.approve("s1", { slug: "new", name: "New" }, null)],
+  ["a rejected application", `${A}/reject`, () => admin.reject("s1", "a reason", null)],
+  ["a reopened application", `${A}/reopen`, () => admin.reopen("s1", null, null)],
+  ["a note", `${A}/notes`, () => admin.note("s1", "a note")],
+  ["an application's invitation", `${A}/invite`, () => admin.invite("s1", null)],
+  ["a withdrawn invitation", "/api/v1/admin/invites/{invite_id}/revoke", () => admin.revokeInvite("i1")],
+  [
+    "a new invitation",
+    "/api/v1/auth/invites",
+    () => admin.createInvite({ email: "new@example.invalid", role: "user", streamer_id: null }, null),
   ],
   ["a first owner", `${C}/owner`, () => creators.assignOwner("c1", "u3", null)],
   [
