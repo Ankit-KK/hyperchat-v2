@@ -235,8 +235,9 @@ shows the last creator's data.
   days (`GET .../donations/export.csv?from=&to=`, fetched with the session and saved as a file; the API's refusal,
   such as more than 366 days or 10,000 rows, is shown). Replaying media and moderating are phase 3d.
 - Images: the profile picture and background as `GET /streamers/{id}/images` has them, replaced by a raw-body upload
-  (`PUT .../images/profile|background`, JPG/PNG/WebP, 5 and 10 MB, one at a time). The API checks, crops (16:9 around
-  the centre for the background, at least 1920 x 1080) and resizes; its refusal is shown. No crop rectangle yet.
+  (`PUT .../images/profile|background`, JPG/PNG/WebP, 5 and 10 MB, one at a time). For the background the creator first
+  chooses the 16:9 part to show (zoom and position; at least 1920 x 1080 source pixels), sent as `crop_x`, `crop_y`,
+  `crop_width` and `crop_height`. The API checks, crops and resizes; its refusal is shown.
 
 ### Creator dashboard: settings (phase 3c)
 

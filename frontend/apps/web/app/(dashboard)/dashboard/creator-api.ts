@@ -3,6 +3,7 @@
 import type { ApiResult, Schemas } from "@hyperchat/api-client";
 import { API_BASE_URL } from "../../../lib/api";
 import { browserApi } from "../../../lib/browser-api";
+import type { Crop } from "./framing";
 
 /**
  * The signed-in creator's own reads and the two onboarding writes. The session cookie goes with every call and the
@@ -401,14 +402,19 @@ export const creatorApi = watched({
     cast<Record<ImageKind, CurrentImage>>(
       await browserApi.get("/api/v1/streamers/{streamer}/images", { params: { streamer } }),
     ),
-  /** The picture as the raw body with its own type; the API validates, crops and resizes it. */
-  uploadImage: (streamer: string, kind: ImageKind, file: File) =>
+  /** The picture as the raw body with its own type; the API validates, crops (`crop`: background only) and resizes it. */
+  uploadImage: (streamer: string, kind: ImageKind, file: File, crop?: Crop) =>
     browserApi.put(
       kind === "profile"
         ? "/api/v1/streamers/{streamer}/images/profile"
         : "/api/v1/streamers/{streamer}/images/background",
       undefined,
-      { params: { streamer }, raw: { body: file, type: file.type }, timeoutMs: IMAGE_TIMEOUT_MS },
+      {
+        params: { streamer },
+        ...(crop && { query: Object.fromEntries(Object.entries(crop).map(([k, v]) => [k, String(v)])) }),
+        raw: { body: file, type: file.type },
+        timeoutMs: IMAGE_TIMEOUT_MS,
+      },
     ),
   /** Starts (or resumes) the owner's Didit session; the answer's url is the provider's page. */
   startKyc: async () =>
