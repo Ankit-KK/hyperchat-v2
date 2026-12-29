@@ -9,9 +9,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from app.admin.service import AdminService
 from app.agency.auth import require_agency
 from app.auth.dependencies import require_admin, require_user
 from app.authz.dependencies import require_streamer_access
@@ -179,6 +181,14 @@ def agency_payment(w):
         "paid_on": "2026-01-01", "method": "wire", "reference": "ABC123"})
 
 
+def sessions_busy(w):
+    """The database stopped waiting for a lock."""
+    w.admin()
+    stopped = answers(psycopg.errors.QueryCanceled("stopped"))
+    w.app.state.admin = AdminService(NS(user=answers(USER), revoke_sessions=stopped))
+    return w.client.post(f"/api/v1/admin/users/{ID}/sessions/revoke")
+
+
 def legal(result):
     def ask(w):
         w.app.dependency_overrides[require_user] = lambda: CURRENT
@@ -232,6 +242,7 @@ ANSWERS = {
     "owner_only": partnership,
     "payments_unavailable": agency_payment,
     "replayed_just_now": replayed,
+    "sessions_busy": sessions_busy,
     "soundboard_disabled": lambda w: soundboard(w, enabled=False),
     "soundboard_terms_required": soundboard,
     "unknown_answer": fee(changed=True),
