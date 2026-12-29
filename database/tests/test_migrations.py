@@ -10130,6 +10130,65 @@ def test_9144_changes_exactly_what_it_lists_and_its_downgrade_restores_everythin
     assert _version() == HEAD
 
 
+def test_9144_stops_instead_of_losing_or_overlooking_a_payment(monkeypatch):
+    """Its two stops, on made-up rows in one transaction that is rolled back: up with a payment or the switch on, down with
+    an exception or a payment."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    module, statements = ScriptDirectory.from_config(cfg).get_revision("9144").module, []
+    for m in (module, module.DECISIONS):
+        monkeypatch.setattr(m, "op", types.SimpleNamespace(execute=statements.append))
+    module.upgrade()
+    up = statements[0]
+    statements.clear()
+    module.downgrade()
+    down = statements[0]
+
+    def stopped(conn, sql: str) -> bool:
+        try:
+            with conn.transaction():
+                conn.execute(sql)
+        except psycopg.errors.RaiseException as exc:
+            assert "of 9144 stopped" in str(exc)
+            return True
+        return False
+
+    with _owner() as conn, conn.transaction(force_rollback=True):
+        assert (stopped(conn, up), stopped(conn, down)) == (False, False)
+        with conn.transaction(force_rollback=True):
+            conn.execute("ALTER TABLE public.agency_finance_switches DISABLE TRIGGER USER")
+            conn.execute("INSERT INTO public.agency_finance_switches (switch, enabled, evidence, reason) "
+                         "VALUES ('payments', true, '{\"fixture\": true}', 'test')")
+            assert (stopped(conn, up), stopped(conn, down)) == (True, False)
+        boss = conn.execute("INSERT INTO public.users (email, role) VALUES ('migtest9144@example.invalid', 'admin') "
+                            "RETURNING id").fetchone()[0]
+        agency = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Mig 9144', 'IN') RETURNING id"
+                              ).fetchone()[0]
+        account = conn.execute("INSERT INTO public.agency_accounts (agency_id, email, password_hash) VALUES "
+                               "(%s, 'migtest9144@example.invalid', %s) RETURNING id", (agency, "h" * 40)).fetchone()[0]
+        invoice = conn.execute(
+            "INSERT INTO public.agency_invoices (agency_id, submitted_by, currency, amount_minor, invoice_number, "
+            "invoice_date, legal_name, billing_address, document_id, document_sha256, document_size, state, "
+            "idempotency_key, request_hash) VALUES (%s, %s, 'INR', 3000, 'mig-9144', current_date, 'x', 'x', "
+            "gen_random_uuid(), %s, 1, 'approved', 'mig-9144', %s) RETURNING id",
+            (agency, account, "9" * 64, "a" * 64)).fetchone()[0]
+        documents = '[{"kind": "other", "sha256": "' + "ab" * 32 + '", "name": "TEST-ONLY.pdf"}]'
+        exception = conn.execute(
+            "INSERT INTO public.agency_transfer_exceptions (invoice_id, currency, amount_minor, reference, reference_key, "
+            "paid_on, documents, \"authorization\", failed_checks, reason, reason_salt, reason_sha256, actor_user_id) "
+            "VALUES (%s, 'INR', 3000, 'MIG-1', 'MIG-1', current_date, %s, 'none', '{not_signed}', 'x', repeat('a', 32), "
+            "encode(sha256(convert_to(repeat('a', 32) || ':x', 'UTF8')), 'hex'), %s) RETURNING id",
+            (invoice, documents, boss)).fetchone()[0]
+        assert (stopped(conn, up), stopped(conn, down)) == (False, True)
+        conn.execute("ALTER TABLE public.agency_invoice_payments DISABLE TRIGGER agency_invoice_payments_safeguard")
+        conn.execute(
+            "INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, method, "
+            "reference, recorded_by, documents, exception_id, failed_checks) VALUES (%s, %s, 'INR', 3000, current_date, "
+            "'wire', 'MIG-1', %s, %s, %s, '{not_signed}')", (invoice, agency, boss, documents, exception))
+        assert (stopped(conn, up), stopped(conn, down)) == (True, True)
+
+
 # ── 0134: passkeys for refund confirmations and captured-payment resolutions ──
 def _refund_capture_0134() -> tuple:
     with _owner() as conn:

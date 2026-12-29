@@ -6,10 +6,12 @@ import json
 import logging
 import re
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
 from app.core.logging import JsonFormatter
+from app.routers.agency_transfers import ResolutionIn
 from app.security.audit import security_event
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -158,6 +160,13 @@ def test_a_sensitive_value_never_passes_under_an_allowed_name(name):
         assert name not in line, value
         assert line["refused_fields"] == [name] and line["user_id"] == UUID  # the loss itself is visible, by name only
         assert value in ("", "asha") or str(value) not in json.dumps(line, ensure_ascii=False)
+
+
+def test_each_decision_the_owner_can_take_on_a_transfer_reaches_the_log():
+    """After a restore the log line says which decision to repeat. The names are the route's own."""
+    outcomes = get_args(ResolutionIn.model_fields["outcome"].annotation)
+    assert len(outcomes) == 2
+    assert [emitted("agency_transfer_decided", action=o).get("action") for o in outcomes] == list(outcomes)
 
 
 def test_numbers_are_numbers_and_unknown_names_are_still_dropped():
