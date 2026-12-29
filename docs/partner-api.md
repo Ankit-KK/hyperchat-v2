@@ -102,7 +102,7 @@ them over, then revoke the old one. Security events: `partner_key_created`, `par
 ## Migration for ClipWave (production cutover, separate approval)
 1. Before the cutover: ClipWave tests against DEV with a DEV-only key that an admin creates for them (the production
    key must not be used on DEV).
-2. At the cutover: ClipWave changes the two URLs above to `https://api.hyperchat.space/...`. and uses the
+2. At the cutover: ClipWave changes the two URLs above to `https://api.hyperchat.space/...` and uses the
    new production key an administrator issued for them. Same header, same bodies and responses. The legacy partner signups
    are migrated with the rest of the data; the legacy keys are not.
 3. After the switch: confirm `last_used_at` advances on V2 and no calls reach the legacy functions, then retire them.
