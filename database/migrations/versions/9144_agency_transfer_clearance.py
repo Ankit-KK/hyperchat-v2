@@ -456,8 +456,7 @@ GUARD_SQL = f"""
                          AND g.user_id = v_actor AND g.claimed_at IS NOT NULL
                          AND (TG_TABLE_NAME = 'agency_transfer_exceptions' OR g.user_id = ({POLICY_NOW}))
                          AND g.consumed_txid = pg_current_xact_id_if_assigned() AND g.consumed_at = now()) THEN
-            RAISE EXCEPTION '% needs the passkey of the %', TG_TABLE_NAME,
-                CASE TG_TABLE_NAME WHEN 'agency_transfer_exceptions' THEN 'administrator' ELSE 'recorded owner' END {REFUSE};
+            RAISE EXCEPTION 'the recorded administrator is not the one who gave the passkey (%)', TG_TABLE_NAME {REFUSE};
         END IF;
         RETURN NEW;
     END $$
@@ -804,9 +803,12 @@ RESOLVE_SQL = f"""
 """
 
 LIST_SQL = f"""
-    CREATE FUNCTION public.agency_transfer_exceptions_list(p_actor uuid) RETURNS jsonb LANGUAGE sql {SEC} AS $$
-        SELECT CASE WHEN public.admin_session_present(p_actor) IS NOT TRUE THEN jsonb_build_object('result', 'not_authorized')
-        ELSE jsonb_build_object('result', 'ok', 'exceptions', COALESCE((
+    CREATE FUNCTION public.agency_transfer_exceptions_list(p_actor uuid) RETURNS jsonb LANGUAGE plpgsql STABLE {SEC} AS $$
+    BEGIN
+        IF NOT public.admin_session_present(p_actor) THEN
+            RETURN jsonb_build_object('result', 'not_authorized');
+        END IF;
+        RETURN jsonb_build_object('result', 'ok', 'exceptions', COALESCE((
             SELECT jsonb_agg(w.shown ORDER BY w.is_open DESC, w.id DESC) FROM (
                 SELECT x.id, d.id IS NULL AND n.id IS NULL AS is_open, jsonb_build_object(
                     'id', x.id, 'invoice_id', x.invoice_id, 'agency_id', i.agency_id, 'currency', x.currency,
@@ -821,8 +823,8 @@ LIST_SQL = f"""
                 FROM {EXCEPTIONS} x JOIN public.agency_invoices i ON i.id = x.invoice_id
                 LEFT JOIN {EXCEPTIONS} n ON n.corrects = x.id LEFT JOIN {PAID} p ON p.exception_id = x.id
                 LEFT JOIN {RESOLUTIONS} d ON d.exception_id = x.id
-                ORDER BY is_open DESC, x.id DESC LIMIT 1000) w), '[]'::jsonb)) END
-    $$
+                ORDER BY is_open DESC, x.id DESC LIMIT 1000) w), '[]'::jsonb));
+    END $$
 """
 
 # for the administrators' list of invoices: no reason, reference or document, so the invoice's own reading right is enough
