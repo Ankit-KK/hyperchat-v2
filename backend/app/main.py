@@ -3,6 +3,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 
+import psycopg
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
@@ -317,6 +318,15 @@ def create_app() -> FastAPI:
         if exc.status >= 500:
             security_event("auth_unavailable", reason=exc.reason, status=exc.status, path=request.url.path)
         return JSONResponse(exc.body(), status_code=exc.status)
+
+    @app.exception_handler(psycopg.DataError)
+    async def _nul_character(request: Request, exc: psycopg.DataError) -> JSONResponse:
+        """psycopg refuses text with a NUL character before it sends anything: the input's fault. Every other data
+        error (a value out of range, a wrong cast, an unreadable result) can be ours and stays a 500."""
+        if exc.sqlstate is not None or "NUL (0x00)" not in str(exc):
+            raise exc
+        security_event("nul_character_refused", status=400, path=request.url.path)
+        return JSONResponse({"error": "Invalid input"}, status_code=400)
 
     app.include_router(health.router)
     app.include_router(auth.router)

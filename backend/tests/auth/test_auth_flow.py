@@ -393,6 +393,32 @@ def test_invite_accept_creates_account_signs_in_and_cannot_be_reused(app):
     assert _login(_new_client(app), "invitee" + DOMAIN, "Invited-Pass-42").status_code == 200
 
 
+def test_an_invite_with_a_taken_username_answers_409_and_stays_usable(app):
+    """The username index ignores case. Nothing is kept from the refused attempt, for a new account and for an
+    imported one without a password (the upsert's other path)."""
+    headers = _admin(app)
+    owner = _user("name-owner" + DOMAIN)
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.users SET username = 'Authtest_Taken' WHERE id = %s", (owner,))
+    imported = _user("name-imported" + DOMAIN, password=None)
+    for email in ("name-new" + DOMAIN, "name-imported" + DOMAIN):
+        assert app.post("/api/v1/auth/invites", headers=headers, json={"email": email}).status_code == 201
+        body = {"token": app.app_state.auth.sender.last_token(), "password": "Invited-Pass-42"}
+        newcomer = _new_client(app)
+        taken = newcomer.post("/api/v1/auth/invites/accept", headers=ORIGIN,
+                              json={**body, "username": "authtest_taken"})
+        assert taken.status_code == 409 and "username is already taken" in taken.json()["error"]
+        assert "set-cookie" not in taken.headers
+        with fixture_db() as conn:
+            assert conn.execute("SELECT accepted_at FROM public.user_invites WHERE email = %s",
+                                (email,)).fetchone() == (None,)
+            assert conn.execute("SELECT id::text, password_hash FROM public.users WHERE email = %s",
+                                (email,)).fetchall() == ([(imported, None)] if "imported" in email else [])
+        acc = newcomer.post("/api/v1/auth/invites/accept", headers=ORIGIN,
+                            json={**body, "username": f"authtest_{email.split('@')[0]}"})
+        assert acc.status_code == 200, acc.text
+
+
 def test_invite_cannot_take_over_an_account_that_has_a_password(app):
     headers = _admin(app)
     _user("taken" + DOMAIN)

@@ -8,6 +8,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
 
+from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 
 from app.auth.tokens import sha256_hex
@@ -494,9 +495,14 @@ class AuthRepository:
             # the privilege) and an application's owner are always a NEW account: insert-only, and an account with the
             # address, even one committed concurrently, refuses the whole transaction (the invite is not consumed).
             new_only = invite["role"] == "admin" or invite["signup_id"] is not None
-            await cur.execute(_ACCEPT_INSERT_NEW if new_only else _ACCEPT_UPSERT,
-                              {"email": invite["email"], "hash": password_hash, "username": username,
-                               "role": invite["role"], "streamer_id": invite["streamer_id"]})
+            try:
+                await cur.execute(_ACCEPT_INSERT_NEW if new_only else _ACCEPT_UPSERT,
+                                  {"email": invite["email"], "hash": password_hash, "username": username,
+                                   "role": invite["role"], "streamer_id": invite["streamer_id"]})
+            except UniqueViolation as exc:
+                if exc.diag.constraint_name != "users_username_ci_key":
+                    raise
+                raise InviteUsernameTaken() from None  # rolls back: the invite is not consumed
             user = await cur.fetchone()
             if not user and new_only:  # DO NOTHING waited for a concurrent insert of the address and saw it commit
                 raise InviteConflict()
@@ -599,6 +605,10 @@ class GoogleLinkRefused(Exception):
 
 class InviteConflict(Exception):
     """The invited email already belongs to an account that has a password."""
+
+
+class InviteUsernameTaken(Exception):
+    """Another account already has the username typed with the invite."""
 
 
 class InviteAccountDisabled(Exception):
