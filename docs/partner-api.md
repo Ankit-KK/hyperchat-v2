@@ -2,7 +2,7 @@
 
 Server-to-server API for partner platforms. The only partner is **ClipWave**. It replaces the legacy Supabase Edge
 Functions `partner-signup`, `partner-check-streamer` and `generate-partner-key` with the same contract, so ClipWave only
-changes the URL (owner decision D4, 2026-10-13: keep the ClipWave integration). Code: `backend/app/partners/`,
+changes the URL and its key (owner decision D4, 2026-10-13: keep the ClipWave integration). Code: `backend/app/partners/`,
 `backend/app/routers/partners.py`.
 
 | Legacy (Supabase) | V2 |
@@ -17,8 +17,8 @@ API hosts: DEV `https://api.quicktestspace.site`, production `https://api.hyperc
 - Header **`x-api-key: <key>`** on every partner request. No cookie, CSRF token, Origin, HMAC signature or
   Supabase header is needed or used.
 - Keys look like `hc_<partner_slug>_<64 hex>` (20–200 characters accepted). HyperChat stores only the key's SHA-256 and
-  a 12-character display prefix, and records each key's last use. **The existing ClipWave keys keep working unchanged**:
-  the lookup is the same SHA-256 the legacy functions used.
+  a 12-character display prefix, and records each key's last use. **Legacy keys are not carried over**
+  (owner decision, 2026-11-27: `docs/operations/legacy-cutover.md`): an administrator issues a new key in V2.
 - The partner is **always the key's `partner_slug`**. A `partner_slug` in the body is refused (400); one in the query
   string is ignored.
 - Missing, malformed, unknown or revoked key: `401 {"error": "Invalid or missing API key"}` (the same for every case).
@@ -102,9 +102,9 @@ them over, then revoke the old one. Security events: `partner_key_created`, `par
 ## Migration for ClipWave (production cutover, separate approval)
 1. Before the cutover: ClipWave tests against DEV with a DEV-only key that an admin creates for them (the production
    key must not be used on DEV).
-2. At the cutover: ClipWave changes the two URLs above to `https://api.hyperchat.space/...`. Same header, same key,
-   same bodies and responses. The legacy partner rows and keys are migrated with the rest of the data, so the existing
-   production key keeps working.
+2. At the cutover: ClipWave changes the two URLs above to `https://api.hyperchat.space/...`. and uses the
+   new production key an administrator issued for them. Same header, same bodies and responses. The legacy partner signups
+   are migrated with the rest of the data; the legacy keys are not.
 3. After the switch: confirm `last_used_at` advances on V2 and no calls reach the legacy functions, then retire them.
 
 ## Security rules
