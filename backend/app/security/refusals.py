@@ -33,8 +33,8 @@ class _Hour:
 _hours: dict[tuple[str, str], _Hour] = {}  # (event, reason): fixed codes only, so this cannot grow with requests
 
 
-def anonymous_refusal(event: str, reason: str, client_ip: str | None, **more: str) -> None:
-    _bounded(event, reason, SOURCES, client_ip, client_ip=client_ip, **more)
+def anonymous_refusal(event: str, reason: str, client_ip: str | None, *, order_id: str | None = None) -> None:
+    _bounded(event, reason, SOURCES, client_ip, client_ip=client_ip, order_id=order_id)
 
 
 def creator_image_refusal(reason: str, streamer_id: str) -> None:
