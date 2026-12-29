@@ -11,16 +11,42 @@ VOICE = f"voice-messages/asha_1700000000000_{'a' * 32}.webm"
 LOGO = f"creator-assets/{CREATOR}/logo/{'b' * 64}.webp"
 SOUND = "hypersounds/air horn.mp3"
 INVOICE = f"agency-invoices/{CREATOR}/{CREATOR}.pdf"
-NAMED = {"donations.voice_message_url": [f"{BASE}/{VOICE}"], "donations.hypersound_url": [f"{BASE}/{SOUND}"],
-         "streamers.brand_logo_url": [f"{BASE}/{LOGO}"], "creator_image_uploads.variants": [LOGO],
-         "agency_invoices.document_id": [INVOICE]}
+NAMED = {"donations.voice_message_url": [(f"{BASE}/{VOICE}", False)],
+         "donations.hypersound_url": [(f"{BASE}/{SOUND}", False)],
+         "streamers.brand_logo_url": [(f"{BASE}/{LOGO}", False)],
+         "creator_image_uploads.variants": [(LOGO, False)],
+         "agency_invoices.document_id": [(INVOICE, False)]}
 ALL = {VOICE, LOGO, SOUND}
 
 
 def test_every_named_file_is_listed():
     result = compare(NAMED, BASE, ALL | {"hypersounds/unused.mp3"}, {INVOICE})
-    assert result == {"named": 4, "missing": [], "elsewhere": {}, "invoices_not_checked": 0, "listed": 5,
-                      "listed_not_named": 1, "ok": True}
+    assert result == {"named": 4, "names": dict.fromkeys(NAMED, 1), "missing": [], "missing_unpaid": [],
+                      "elsewhere": {},
+                      "invoices_not_checked": 0, "invoices_rejected": 0, "listed": 5, "listed_not_named": 1, "ok": True}
+
+
+@pytest.mark.parametrize("named", [{}, {"streamers.brand_logo_url": [], "donations.media_url": []},
+                                   {"agency_invoices.document_id": [(None, False)]}])
+def test_a_database_that_names_no_file_is_never_ok(named):
+    result = compare(named, BASE, ALL, {INVOICE})
+    assert (result["named"], result["ok"]) == (0, False) and result["names"] == dict.fromkeys(named, 0)
+
+
+def test_files_of_unpaid_donations_are_named_apart_unless_something_else_needs_them():
+    late = VOICE.replace("asha", "late")
+    named = {**NAMED, "donations.media_url": [(f"{BASE}/{late}", True), (f"{BASE}/{SOUND}", True)]}
+    result = compare(named, BASE, ALL, {INVOICE})
+    assert result["missing_unpaid"] == [{"key": late, "why": ["donations.media_url"]}]
+    assert (result["missing"], result["ok"]) == ([], True)
+    result = compare(named, BASE, ALL - {SOUND}, {INVOICE})  # a paid donation names it too
+    assert result["missing"] == [{"key": SOUND, "why": ["donations.hypersound_url", "donations.media_url"]}]
+    assert len(result["missing_unpaid"]) == 1 and result["ok"] is False
+
+
+def test_a_rejected_invoice_is_counted_and_not_looked_for():
+    result = compare({**NAMED, "agency_invoices.document_id": [(INVOICE, False), (None, False)]}, BASE, ALL, {INVOICE})
+    assert (result["invoices_rejected"], result["names"]["agency_invoices.document_id"], result["ok"]) == (1, 1, True)
 
 
 @pytest.mark.parametrize("gone,why", [
@@ -41,7 +67,7 @@ def test_invoices_are_looked_up_in_their_own_bucket_only():
 @pytest.mark.parametrize("url", ["https://old-host.invalid/a.mp3", f"{BASE}.evil.invalid/{VOICE}", "/sounds/a.mp3",
                                  f"{BASE}/{VOICE}?x=1", f"{BASE}/a/../{VOICE}"])
 def test_a_url_that_is_not_a_file_of_this_bucket_is_counted_never_passed(url):
-    result = compare({"donations.media_url": [url]}, BASE, ALL, None)
+    result = compare({"donations.media_url": [(url, False)]}, BASE, ALL, None)
     assert (result["elsewhere"], result["missing"], result["ok"]) == ({"donations.media_url": 1}, [], False)
 
 
