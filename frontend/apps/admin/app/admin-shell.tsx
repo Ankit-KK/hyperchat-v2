@@ -67,8 +67,9 @@ export function AdminShell({ credentials }: { credentials?: CredentialsContainer
     setSigningOut(false);
     if (r.ok || r.error.kind === "unauthorized")
       return setState({ kind: "signedOut", note: "You are signed out." });
-    if (r.error.kind === "http") return setSignOutProblem(r.error.error); // still signed in: the open work stays
-    setState({ kind: "problem", text: r.error.error }); // no answer: it may have happened, so the session is read again
+    // 503 is how the API says that it did not happen: the open work stays. After anything else it may have happened.
+    if (r.error.kind === "http" && r.error.status === 503) return setSignOutProblem(r.error.error);
+    setState({ kind: "problem", text: r.error.error });
   }
 
   return (

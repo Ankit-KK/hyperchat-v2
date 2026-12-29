@@ -165,8 +165,15 @@ describe("admin shell", () => {
     expect(screen.queryByText(text)).toBeNull(); // the old message is gone after signing in again
   });
 
-  it("reads the session again when a sign-out got no answer: it may have happened", async () => {
-    answers.logout = () => ({ ok: false, error: { kind: "timeout", error: "No answer within 20000 ms" } });
+  it.each([
+    ["no answer", { kind: "timeout", error: "No answer within 20000 ms" }],
+    ["a 502 on the way", { kind: "http", status: 502, error: "Bad gateway", code: null }],
+    [
+      "a success that cannot be read",
+      { kind: "http", status: 200, error: "The API answered with an unreadable body", code: null },
+    ],
+  ])("closes and reads the session again after %s: the sign-out may have happened", async (_name, error) => {
+    answers.logout = () => ({ ok: false, error });
     render(<AdminShell />);
     await screen.findByRole("heading", { name: "Administration" });
     await act(async () => {
