@@ -232,6 +232,8 @@ It protects only while it is **not** restored together with an older backup: an 
     - `list` reports them under `refused` and never as a set.
   - **Fixed paths:** `/etc/hyperchat-backup/offsite-sign-<env>.key` (private, root 0600, upload only) and `/etc/hyperchat-backup/offsite-sign-<env>.allowed` (public, root, not writable by others). The owner can install them before the code that uses them; the env file is unchanged.
   - **Off-server copy:** the owner keeps the allowed-signers line (one line, public) in their own records, off the server. A recovery takes it from there, **never from the bucket or from a backup**.
+    - **One line for each signing key.** A new key adds a line to the records, with the date from which it signs. An older line is never replaced or deleted there while a set signed with it still exists.
+    - **The public key file belongs to the same records**, one for each environment. The tool refuses every command without it, `list` too.
   - **Stamps and upload times:** a set whose stamp is later than its provider upload time (plus 10 minutes) is refused, which defeats a future-stamped plant. `verify` reports the upload time (`uploaded_at`).
   - **Limit:** the signing key is on the server. Someone who controls the server as root can sign, so after a server compromise only sets uploaded **before** the compromise are trusted. Choose by `uploaded_at`, which the uploader cannot set.
   - **Sets uploaded before signing (DEV's sets up to the rollout):**
@@ -269,7 +271,8 @@ It protects only while it is **not** restored together with an older backup: an 
    chmod 600 /etc/hyperchat-backup/offsite-sign-<env>.key; chmod 644 /etc/hyperchat-backup/offsite-sign-<env>.allowed
    cat /etc/hyperchat-backup/offsite-sign-<env>.allowed
    ```
-   Copy the printed line, which is public, into the owner's records. Without it, a recovery cannot tell genuine sets from planted ones.
+   Copy the printed line, which is public, into the owner's records, beside the older ones. Without it, a recovery cannot tell genuine sets from planted ones.
+   These commands are for an environment's first signing key: `>` replaces the file. For a later key see "Signing key replaced", below.
 2. **Units:**
    - Install the units, a `hyperchat[-dev]-offsite.timer.d/schedule.conf` drop-in with the approved time, and an `alert.conf` drop-in (`OnFailure=hyperchat-offsite-alert@%n.service`).
    - **The alert:** `deploy/backup/hyperchat-offsite-alert@.service` and `-ok@.service` run `deploy/backup/hyperchat-offsite-notify` (installed as `/usr/local/sbin/hyperchat-offsite-notify`) as a sandboxed DynamicUser. The failed unit's result comes from systemd's `$MONITOR_SERVICE_RESULT` and `$MONITOR_EXIT_STATUS`, because `systemctl show` returns nothing in that sandbox. The label names the environment: `[DEV off-site backup]`, or `[PRODUCTION backup]` for production units.
@@ -763,6 +766,7 @@ check() { (
      run. If it shows anything, the API was started: tell the owner before going on.
 3. **Fetch the newest off-site set [APPROVAL]:**
    - **First, the allowed-signers file:** put the environment's allowed-signers line **from the owner's own records** into `/etc/hyperchat-backup/offsite-sign-<env>.allowed` (root, 0644). Never take it from the bucket, a backup or the lost server.
+   - **Then, also from the owner's records:** the environment's public key file, and `/etc/hyperchat-backup/offsite-<env>.env` (root, 0600), which names that file and holds the storage access. `list`, `verify` and `fetch` refuse if one of the two is missing.
    - `offsite list` / `verify`: only sets signed by that key are listed; anything else is under `refused`.
      - Choose the newest set whose `uploaded_at` is before any suspected compromise of the old server.
      - An unexpected refused set (planted, unsigned, future-stamped) is a security event: report it before going on.
@@ -832,7 +836,8 @@ check() { (
 9. **Services [APPROVAL]**, only after the sessions step, the OBS links step **and** the emailed links step have exited 0, all three once more with `--check-only` as they
    say: `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> start <the restored database's oid>`, as in "Database corruption", step 6, with everything it says there: the
    verifier first, then the API, then the units it lists (hold media deletion first: "Service recovery order", step 5), then the same `start` again.
-   The backup timers after that.
+   The backup timers after that. **First a new signing key:** the old one was only on the lost server. Follow "Signing key replaced", below,
+   then start one backup and one upload by hand, and `offsite verify` the new set.
 10. **Checks:** `check_isolation.sh`, smoke tests (`deploy/README.md`).
 11. **Reconcile:** Razorpay and Didit.
 
@@ -840,10 +845,17 @@ check() { (
 - **Upload token lost or leaked:** revoke it in the provider console **[APPROVAL]** and issue a new backup-only token.
   - Existing objects stay protected by object lock.
   - Objects the token holder **added** are possible (the lock does not stop new keys). They are refused unless signed: run `offsite list` and report anything under `refused`.
+- **Signing key replaced (new server, or a planned change) [APPROVAL]:**
+  1. Create the key as in "Enable", step 1, but write the new line with `>>` instead of `>`, so that the older line stays in the file.
+  2. The owner adds the new line to their records before the first upload.
+  3. The older line stays in the file while a set signed with that key may still be needed. Without it the tool refuses those sets.
+  
+  This is only for a key that nobody else can have. After a compromise, or if one is suspected, the next item applies.
 - **Signing key exposed (server compromised):**
-  1. Create a new signing key on the rebuilt or cleaned server, and record its line.
+  1. Create a new signing key on the rebuilt or cleaned server, and record its line. Fetch the sets that the recovery needs, the newest witness
+     copies too, **before** the old line leaves the file; then the file holds only the new line. With the old line in it, the tool would also accept a set that somebody else signs later with the exposed key.
   2. Keep the old line in the owner's records, marked with the compromise time.
-  3. Old sets still verify with the old line. Trust only those whose `uploaded_at` is before the compromise.
+  3. Old sets still verify with the old line, by hand with `ssh-keygen -Y verify` ("Enable", step 5). Trust only those whose `uploaded_at` is before the compromise.
   
   Do not use `valid-before` in the file for this: ssh-keygen checks it against the current time, so old sets would stop verifying.
 - **GPG private key lost:** the off-site copies are unreadable. Create a new key pair, switch the recipient file, and take a fresh set at once. Local sets remain plaintext on the server.
