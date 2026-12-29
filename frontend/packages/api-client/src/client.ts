@@ -3,6 +3,8 @@ import type { components, paths } from "./schema";
 /** The DEV API. Production builds set NEXT_PUBLIC_API_BASE_URL; nothing here may name the production API host. */
 export const DEV_API_BASE_URL = "https://api.quicktestspace.site";
 export const DEFAULT_TIMEOUT_MS = 10_000;
+/** Longer than the database lets a sign-out wait (15 s, roles.sql): then the API still says that it did not happen. */
+const SIGN_OUT_TIMEOUT_MS = 20_000;
 
 export type Schemas = components["schemas"];
 type Method = "get" | "post" | "put" | "patch" | "delete";
@@ -231,7 +233,8 @@ export function createApiClient({
      * is gone (success or 401); after any other failure the session is still live and keeps working.
      */
     async logout(all = false) {
-      const result = await request<unknown>("POST", all ? "/api/v1/auth/logout-all" : "/api/v1/auth/logout");
+      const path = all ? "/api/v1/auth/logout-all" : "/api/v1/auth/logout";
+      const result = await request<unknown>("POST", path, undefined, { timeoutMs: SIGN_OUT_TIMEOUT_MS });
       if (result.ok || result.error.kind === "unauthorized") csrfToken = null;
       return result;
     },

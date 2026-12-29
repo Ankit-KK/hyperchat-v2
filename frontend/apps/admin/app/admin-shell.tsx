@@ -38,6 +38,8 @@ type State =
 
 export function AdminShell({ credentials }: { credentials?: CredentialsContainer }) {
   const [state, setState] = useState<State>({ kind: "loading" });
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutProblem, setSignOutProblem] = useState<string | null>(null);
 
   const load = useCallback(async (note?: string) => {
     const session = await adminApi.session();
@@ -59,9 +61,14 @@ export function AdminShell({ credentials }: { credentials?: CredentialsContainer
   }, [load]);
 
   async function signOut() {
-    const r = await adminApi.post("/api/v1/auth/logout");
-    if (!r.ok && r.error.kind !== "unauthorized") return setState({ kind: "problem", text: r.error.error });
-    setState({ kind: "signedOut", note: "You are signed out." });
+    setSigningOut(true);
+    setSignOutProblem(null);
+    const r = await adminApi.logout();
+    setSigningOut(false);
+    if (r.ok || r.error.kind === "unauthorized")
+      return setState({ kind: "signedOut", note: "You are signed out." });
+    if (r.error.kind === "http") return setSignOutProblem(r.error.error); // still signed in: the open work stays
+    setState({ kind: "problem", text: r.error.error }); // no answer: it may have happened, so the session is read again
   }
 
   return (
@@ -92,10 +99,11 @@ export function AdminShell({ credentials }: { credentials?: CredentialsContainer
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p>Signed in as {state.user.email}.</p>
-              <Button variant="secondary" onClick={() => void signOut()}>
+              <Button variant="secondary" disabled={signingOut} onClick={() => void signOut()}>
                 Sign out
               </Button>
             </div>
+            {signOutProblem && <Alert tone="error">{signOutProblem}</Alert>}
             {state.problem || !state.status ? (
               <Alert tone="error">
                 The passkey status could not be read, so administration stays closed. {state.problem}
