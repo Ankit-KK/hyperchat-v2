@@ -151,6 +151,8 @@ def test_who_approved_an_application_and_when_never_changes_afterwards(mode):  #
     before = decision()
     assert before[:3] == ("approved", creator, a)
     allowed = as_statement(b, "application.approve", f"application:{app}", params)
+    with db() as conn, conn.transaction(force_rollback=True):
+        assert conn.execute(*allowed).fetchone()[0] == "ok"
     for sql, args in (("reviewed_by = %s", (b,)), ("reviewed_by = NULL", ()), ("reviewed_at = now()", ()),
                       ("reviewed_at = NULL", ()), ("reviewed_by = %s, reviewed_at = now()", (b,))):
         change = (f"UPDATE public.user_signups SET {sql} WHERE id = %s", (*args, app))

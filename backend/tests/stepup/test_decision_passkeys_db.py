@@ -262,7 +262,8 @@ def test_an_approval_from_before_another_rename_is_stale(mode):  # noqa: F811
 @pytest.mark.parametrize("level", STRICTER)
 def test_an_administrators_rename_is_refused_at_a_stricter_isolation_level(level):
     """With its approval, and the record alone: neither may decide on an older snapshot."""
-    a, sid = admin("dp-ren-iso")[0], make_streamer("authtest-dp-ren-iso")
+    name = f"dp-ren-iso-{int(level)}"  # nothing is cleared between the two levels
+    a, sid = admin(name)[0], make_streamer(f"authtest-{name}")
     allowed = may_rename(a, sid, "New name")
     for statements in ([allowed, *by_admin(a, sid, "New name")], by_admin(a, sid, "New name")):
         with db() as conn:
