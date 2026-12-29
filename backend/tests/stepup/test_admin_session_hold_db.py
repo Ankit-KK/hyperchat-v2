@@ -155,6 +155,7 @@ WRITES: dict[str, Callable[[str], Write]] = {
     "invitation": _user_invite,
 }
 WAITING = ("restrict", "suspend", "invite", "approve agency", "suspend agency", "invoice threshold", "clear payout hold")
+ACCOUNT_FIRST = ("restrict", "suspend", "invite")  # 0140: they hold the account before their own row; the others as before
 
 
 @pytest.fixture(params=WRITES)
@@ -315,7 +316,13 @@ def test_the_check_is_repeated_after_a_wait_for_the_functions_own_lock(env, name
                 write.run(c, who)
         second = Later(conn, late)
         second.blocked()  # its first check has passed
-        if change in ENDINGS:
+        if name in ACCOUNT_FIRST and change in ENDINGS and change != "session ended":
+            with fixture_db() as other:
+                other.execute("SET lock_timeout = '500ms'")
+                with pytest.raises(psycopg.errors.LockNotAvailable):
+                    other.execute(ENDINGS[change], (who,))
+            expire("idle_expires_at", who)  # what can still change is seen
+        elif change in ENDINGS:
             with fixture_db() as other:
                 other.execute(ENDINGS[change], (who,))
         else:
@@ -336,12 +343,14 @@ def test_with_a_passkey_another_live_session_is_no_substitute(mode):  # noqa: F8
                      " VALUES (%s, %s, %s, now() + interval '2 hours', now() + interval '2 hours')",
                      (who, key_hash(), key_hash()))
         conn.execute("SET lock_timeout = '1s'")
+        conn.execute("UPDATE public.sessions SET idle_expires_at = clock_timestamp() + interval '4 seconds' WHERE id = %s",
+                     (session,))
         with db() as api, api.transaction(force_rollback=True):
             assert api.execute(CONSUME, spend).fetchone()[0] == "ok"
-            try:
+            with pytest.raises(psycopg.errors.LockNotAvailable):  # the spending holds the session: nobody ends it in between
                 conn.execute("UPDATE public.sessions SET revoked_at = now() WHERE id = %s", (session,))
-            except psycopg.errors.LockNotAvailable:
-                return  # the spending itself holds the session (0139): it cannot be ended in between at all
+            conn.execute("SELECT pg_sleep(greatest(0, extract(epoch FROM idle_expires_at - clock_timestamp())) + 0.1) "
+                         "FROM public.sessions WHERE id = %s", (session,))  # but it can expire
             with pytest.raises(REFUSED, match="who is signed in"), api.transaction():
                 api.execute(REOPEN, (who, app))
     assert grant_row(g["grant_id"]) == (False, None)

@@ -2908,6 +2908,45 @@ def test_the_agency_payment_safeguards_head_repins_only_the_list_of_agency_payme
     assert found(at(head), head) == []
 
 
+REGISTRATION_HEAD, AUTHORIZATION_HEAD = "0139", "0140"  # six functions pinned as they are; then their corrections
+FIXTURE_AUTHORIZATION = {h: json.loads((Path(__file__).with_name(f"verify_head_snapshot_{h}.json")).read_text(
+    encoding="utf-8")) for h in (REGISTRATION_HEAD, AUTHORIZATION_HEAD)}
+AUTHORIZATION = {"stepup_consume", "stepup_session_aal", "stepup_guard_challenges", "stepup_approve_credential",
+                 "admin_account_record", "auth_guard_sessions"}
+
+
+def test_the_registration_head_adopts_six_functions_and_the_next_one_changes_only_their_pins():
+    heads, snaps = list(verify.HEAD_DELTAS), {}
+    for head in (REGISTRATION_HEAD, AUTHORIZATION_HEAD):
+        fixture, snap = FIXTURE_AUTHORIZATION[head], snapshot.canonical(after_fields(head))
+        assert list(fixture["heads"]) == [head]
+        assert snapshot.digest(snap) == fixture["heads"][head]
+        assert snap == fixture["snapshots"][fixture["heads"][head]]
+        assert snapshot.behaviour(i10_problems, snap, head) == fixture["behaviours"][fixture["behaviour_heads"][head]]
+        assert found(at(head), head) == []
+        snaps[head] = snap
+    before = snapshot.canonical(after_fields(heads[heads.index(REGISTRATION_HEAD) - 1]))
+    registered, corrected = snaps[REGISTRATION_HEAD], snaps[AUTHORIZATION_HEAD]
+    for part in ("functions", "pins", "fn_acls"):
+        assert set(registered[part]) - set(before[part]) == AUTHORIZATION
+        assert {n: v for n, v in registered[part].items() if n not in AUTHORIZATION} == before[part]
+    assert {k for k in corrected if corrected[k] != registered[k]} == {"pins"}
+    assert {n for n in corrected["pins"] if corrected["pins"][n] != registered["pins"].get(n)} == AUTHORIZATION
+
+
+@pytest.mark.parametrize("name", sorted(AUTHORIZATION))
+@pytest.mark.parametrize("change", ["src", "prosecdef"])
+def test_a_weaker_authorization_function_is_reported(name, change):
+    """Any other text or security mode of the six: when they are registered, when they are corrected and at the newest
+    head. Neither head takes the other's text."""
+    for head in (REGISTRATION_HEAD, AUTHORIZATION_HEAD, verify.EXPECTED_HEADS[-1]):
+        cat = at(head)
+        (row,) = [f for f in cat["functions"] if f["name"] == name]
+        other = head_expectations(AUTHORIZATION_HEAD if head == REGISTRATION_HEAD else REGISTRATION_HEAD).pins[name]
+        row[change] = other if change == "src" else not row["prosecdef"]
+        assert found(cat, head) == ["body_drift" if change == "src" else "security"]
+
+
 APPROVAL_SESSION_HEAD = "0134"
 FIXTURE_APPROVAL_SESSION = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{APPROVAL_SESSION_HEAD}.json"))
                                       .read_text(encoding="utf-8"))

@@ -9738,6 +9738,177 @@ def test_0136_changes_exactly_the_listed_objects_and_its_downgrade_restores_ever
     assert _version() == HEAD
 
 
+# ── 0139: six functions pinned as they are, before 0140 changes them ──
+def _verifier_view_0139(revision: str) -> None:
+    """The payment verifier's expectation of the six at this revision, compared with the catalogue itself."""
+    sys.path.insert(0, str(DATABASE.parent / "backend"))
+    try:
+        from app.payments import verify
+    finally:
+        sys.path.pop(0)
+    want, six = verify.head_expectations(revision), sorted(verify.HEAD_DELTAS["0139"]["adopted"])
+    with _owner() as conn:
+        got = {r[0]: (*r[1:5], sorted(r[5])) for r in conn.execute("""
+            SELECT p.proname::text, md5(p.prosrc), p.proowner::regrole::text, p.prosecdef, p.proconfig,
+                   ARRAY(SELECT CASE x.grantee WHEN 0 THEN 'PUBLIC' ELSE x.grantee::regrole::text END
+                         FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x
+                         WHERE x.grantee <> p.proowner AND x.privilege_type = 'EXECUTE')
+            FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = ANY(%s)""", (six,)).fetchall()}
+    assert len(six) == 6 and got == {n: (
+        want.pins[n], "hyperchat_owner", n in want.definers, list(want.functions[n]["proconfig"]),
+        sorted(want.fn_acls.get(n, ()))) for n in six}
+
+
+def test_0139_changes_nothing_in_the_database_and_each_state_is_what_the_verifier_expects(monkeypatch):
+    """Texts, owners, settings, stored grants and every runtime right of the whole schema are equal before and after
+    0139, up and down. Then 0140 up and down: back at 0139, its fingerprints hold again."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0139").down_revision
+    try:
+        command.downgrade(cfg, base)
+        before = _whole_schema()
+        command.upgrade(cfg, "0139")
+        assert _version() == "0139" and _whole_schema() == before
+        _verifier_view_0139("0139")
+        command.downgrade(cfg, base)
+        assert _version() == base and _whole_schema() == before
+        command.upgrade(cfg, "0140")
+        _verifier_view_0139("0140")
+        corrected = _whole_schema()
+        assert corrected != before
+        command.downgrade(cfg, "0139")
+        assert _version() == "0139" and _whole_schema() == before
+        _verifier_view_0139("0139")
+        command.upgrade(cfg, "0140")
+        assert _whole_schema() == corrected
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0140: an approval stays valid until the action is finished ──
+CHANGED_0140 = {"stepup_consume(uuid,uuid,uuid,text,text,text)", "stepup_session_aal(uuid)", "stepup_guard_challenges()",
+                "admin_account_record(text,uuid,uuid,uuid,uuid,text[],text,text,boolean,boolean,integer)",
+                "stepup_approve_credential(text,text,text,text)", "auth_guard_sessions()",
+                "kyc_restrict_creator(uuid,text,text,uuid)", "kyc_change_creator_status(uuid,text,text,uuid,text,text)",
+                "onboarding_issue_invite(uuid,text,integer,uuid,boolean)"}
+
+
+def test_0140_changes_exactly_the_listed_function_texts_and_no_right(monkeypatch):
+    """Owner, grants, every runtime right and everything else are the same; the downgrade restores the texts.
+    (What the texts do: backend/tests/stepup/test_authorization_locks_db.py.)"""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0140").down_revision
+    try:
+        command.downgrade(cfg, base)
+        before = _whole_schema()
+        command.upgrade(cfg, "0140")
+        after = _whole_schema()
+        assert {k for k in before if before[k] != after[k]} == {"functions"}
+        lost, new = before["functions"] - after["functions"], after["functions"] - before["functions"]
+        assert {f[0] for f in lost} == {f[0] for f in new} == CHANGED_0140 and len(new) == len(CHANGED_0140)
+        assert {(f[0], *f[2:]) for f in lost} == {(f[0], *f[2:]) for f in new}
+        command.downgrade(cfg, base)
+        assert _whole_schema() == before
+        command.upgrade(cfg, "0140")
+        assert _whole_schema() == after
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+ACCOUNT_FIRST_0140 = {  # who calls it, and the call with (creator, administrator, application)
+    "suspend": ("hyperchat_lifecycle",
+                "SELECT public.kyc_change_creator_status(%(creator)s, 'suspend', 'active', %(who)s, 'x', NULL)"),
+    "restrict": ("hyperchat_app", "SELECT public.kyc_restrict_creator(%(creator)s, 'admin_hold', 'x', %(who)s)::text"),
+    "invite": ("hyperchat_lifecycle", "SELECT o_result FROM public.onboarding_issue_invite(%(application)s, "
+               "repeat('8', 64), 7, %(who)s, false)"),
+}
+
+
+@pytest.fixture(scope="module")
+def before_0140():
+    """The database as it is before 0140."""
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+        cfg = _cfg()
+        command.upgrade(cfg, "head")
+        command.downgrade(cfg, ScriptDirectory.from_config(cfg).get_revision("0140").down_revision)
+        try:
+            yield
+        finally:
+            command.upgrade(cfg, "head")
+
+
+@pytest.mark.parametrize("first", ["transfer", "function"])
+@pytest.mark.parametrize("what", ACCOUNT_FIRST_0140)
+def test_before_0140_the_owner_transfer_and_these_three_do_not_cross(before_0140, what, first):
+    """Both sides take the creator before the account, and 0140 turns both. The transfer's statements are
+    those of the API of that time. Nothing here is committed except the rows of the test."""
+    import threading
+    role, call = ACCOUNT_FIRST_0140[what]
+    with _owner() as conn:
+        who, new = (conn.execute("INSERT INTO public.users (email, role) VALUES (%s, %s) RETURNING id",
+                                 (f"migtest0140-{n}@example.invalid", n)).fetchone()[0] for n in ("admin", "user"))
+        conn.execute("INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, "
+                     "absolute_expires_at) VALUES (%s, repeat('8', 64), 'x', now() + interval '1 hour', "
+                     "now() + interval '1 hour')", (who,))
+        creator = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, status, user_id) VALUES "
+                               "('migtest-0140', 'Migtest', 'active', %s) RETURNING id",
+                               (None if what == "invite" else who,)).fetchone()[0]
+        application = None
+        if what == "invite":
+            application = conn.execute(
+                "INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('M', "
+                "'migtest0140-app@example.invalid', '+91 90000 00009') RETURNING id").fetchone()[0]
+            conn.execute("UPDATE public.user_signups SET review_status = 'approved', streamer_id = %s WHERE id = %s",
+                         (creator, application))
+    names = {"creator": creator, "who": who, "application": application}
+    done: dict = {}
+
+    def transfer(conn):
+        conn.execute("SELECT 1 FROM public.streamers WHERE id = %s FOR NO KEY UPDATE", (creator,))
+        conn.execute("SELECT 1 FROM public.users WHERE id = ANY(%s) ORDER BY id FOR UPDATE", ([who, new],))
+        conn.execute("UPDATE public.sessions SET revoked_at = now() WHERE user_id = %s", (who,))
+        return "ok"
+
+    def run(name):
+        try:
+            with _as("hyperchat_auth" if name == "transfer" else role) as conn, conn.transaction(force_rollback=True):
+                done[name] = transfer(conn) if name == "transfer" else conn.execute(call, names).fetchone()[0]
+        except Exception as exc:  # surfaced below
+            done[name] = exc
+    threads = [threading.Thread(target=run, args=(n,))
+               for n in (("transfer", "function") if first == "transfer" else ("function", "transfer"))]
+    try:
+        with _owner() as holder, _owner() as other:
+            with holder.transaction():
+                holder.execute("SELECT 1 FROM public.streamers WHERE id = %s FOR UPDATE", (creator,))
+                before = _lock_waiters_53()
+                for n, t in enumerate(threads, 1):
+                    t.start()
+                    for _ in range(200):
+                        if _lock_waiters_53() >= before + n or not t.is_alive():
+                            break
+                        t.join(0.05)
+                    assert t.is_alive(), done
+                with other.transaction():  # both wait for the creator, and neither holds the account
+                    other.execute("SELECT 1 FROM public.users WHERE id = %s FOR UPDATE NOWAIT", (who,))
+        for t in threads:
+            t.join(30)
+        assert not any(isinstance(d, Exception) for d in done.values()) and set(done) == {"transfer", "function"}, done
+        assert what == "restrict" or done["function"] == "ok", done
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.user_signups WHERE id = %s", (application,))
+            conn.execute("DELETE FROM public.streamers WHERE id = %s", (creator,))
+            conn.execute("DELETE FROM public.users WHERE id = ANY(%s)", ([who, new],))
+
+
 # ── 0137: an administrator who is signed in ──
 CALLED_0137 = {  # the API's role alone may run them; 0122 has the other three of the owner's decision
     "agency_application_approve(uuid,uuid)", "agency_application_reject(uuid,uuid,text)",

@@ -53,6 +53,8 @@ class Op:
 # clock_timestamp(): already over for the check, although a transaction that is open now began before it
 ENDED = {"revoked": "revoked_at = clock_timestamp()", "idle": "idle_expires_at = clock_timestamp()",
          "absolute": "absolute_expires_at = clock_timestamp()"}
+EXPIRING = ("idle_expires_at", "absolute_expires_at")
+PATIENCE = "SET lock_timeout = '25s'"  # a failure, not a hang
 LOST = {"disabled": "is_active = false", "role": "role = 'user'"}
 
 
@@ -62,8 +64,32 @@ def _end(conn: psycopg.Connection, session: str, ended: str) -> None:
 
 def _end_elsewhere(session: str, ended: str) -> None:
     with fixture_db() as conn:
-        conn.execute("SET lock_timeout = '10s'")  # a failure, not a hang, if the function already holds the row
+        conn.execute(PATIENCE)
         _end(conn, session, ended)
+
+
+def _ending(conn: psycopg.Connection, session: str, ended: str) -> tuple[threading.Thread, list]:
+    """The end of the session on a connection of its own, which has to wait; the list gets the number of rows."""
+    conn.execute(PATIENCE)
+    return _in_thread(lambda: conn.execute(f"UPDATE public.sessions SET {ended} WHERE id = %s", (session,)).rowcount)
+
+
+def _is_over(session: str) -> bool:
+    with fixture_db() as conn:
+        return conn.execute("SELECT revoked_at IS NOT NULL OR least(idle_expires_at, absolute_expires_at) <= clock_timestamp() "
+                            "FROM public.sessions WHERE id = %s", (session,)).fetchone()[0]
+
+
+def _expires_soon(session: str, column: str) -> None:
+    """Time is the one end that no lock holds back."""
+    _end_elsewhere(session, f"{column} = clock_timestamp() + interval '3 seconds'")
+
+
+def _until_over(session: str) -> None:
+    deadline = time.monotonic() + 20
+    while not _is_over(session):
+        assert time.monotonic() < deadline, "the session never expired"
+        time.sleep(0.05)
 
 
 def _wait_until_blocked(waiting: psycopg.Connection, by: psycopg.Connection) -> None:
@@ -97,9 +123,10 @@ def ended_before_consumption(ended: str, op: Op) -> None:
 
 
 def ended_after_consumption(ended: str, commit: bool, op: Op) -> None:
-    with db() as conn, conn.transaction():
+    """The function's own check. In one transaction: from another connection the end would wait (the next case)."""
+    with fixture_db() as conn, conn.transaction():
         assert op.consume(conn) == "ok"
-        _end_elsewhere(op.session, ended)
+        _end(conn, op.session, ended)
         assert op.call(conn) == "not_authorized"
         if not commit:
             raise psycopg.Rollback  # as every caller does
@@ -109,20 +136,44 @@ def ended_after_consumption(ended: str, commit: bool, op: Op) -> None:
         op.nothing_happened()
 
 
-def end_comes_first(ended: str, commit: bool, op: Op) -> None:
-    """The session is being ended when the function wants its row: it waits, and then reads the outcome."""
-    with fixture_db() as other, db() as conn, conn.transaction():
+def an_end_after_the_consumption_waits(ended: str, op: Op) -> None:
+    """The consumption holds the session: the operation is the earlier of the two, and the end follows it."""
+    with fixture_db() as other, db() as conn:
+        conn.execute(PATIENCE)
+        with conn.transaction():
+            assert op.consume(conn) == "ok"
+            ending, got = _ending(other, op.session, ended)
+            _wait_until_blocked(other, conn)
+            assert op.call(conn) == op.done
+            _wait_until_blocked(other, conn)
+            assert got == [] and not _is_over(op.session)
+        ending.join(30)
+    assert got == [1] and _is_over(op.session) and op.written() and op.spent()
+
+
+def expired_after_consumption(column: str, op: Op) -> None:
+    _expires_soon(op.session, column)
+    with db() as conn, conn.transaction():
         assert op.consume(conn) == "ok"
-        with other.transaction():
-            _end(other, op.session, ended)
-            call, got = _in_thread(lambda: op.call(conn))
-            _wait_until_blocked(conn, other)
-            if not commit:
-                raise psycopg.Rollback
-        call.join(30)
-        assert got == ["not_authorized" if commit else op.done]
-        if commit:
-            raise psycopg.Rollback
+        _until_over(op.session)
+        assert op.call(conn) == "not_authorized"
+        raise psycopg.Rollback
+    op.nothing_happened()
+
+
+def end_comes_first(ended: str, commit: bool, op: Op) -> None:
+    """The session is being ended when the approval is to be consumed: that waits, and then reads the outcome."""
+    with fixture_db() as other, db() as conn:
+        conn.execute(PATIENCE)
+        with conn.transaction():
+            with other.transaction():
+                _end(other, op.session, ended)
+                use, got = _in_thread(lambda: (op.consume(conn), op.call(conn)))
+                _wait_until_blocked(conn, other)
+                if not commit:
+                    raise psycopg.Rollback
+            use.join(30)
+    assert got == [("session_invalid", "step_up_required") if commit else ("ok", op.done)]
     if commit:
         op.nothing_happened()
     else:
@@ -132,6 +183,7 @@ def end_comes_first(ended: str, commit: bool, op: Op) -> None:
 def operation_comes_first(change: str, op: Op) -> None:
     """The change waits for the operation, which is therefore the earlier of the two, and then goes through."""
     with fixture_db() as other, db() as conn:
+        other.execute(PATIENCE)
         with conn.transaction():
             assert op.consume(conn) == "ok"
             assert op.call(conn) == op.done
@@ -142,17 +194,25 @@ def operation_comes_first(change: str, op: Op) -> None:
 
 
 def ends_while_the_function_waits_for_its_own_lock(op: Op) -> None:
-    """The check comes after the function's other locks: an end during that wait still counts."""
-    with fixture_db() as other, db() as conn, conn.transaction():
-        with other.transaction():
-            other.execute(f"SELECT {op.lock}")
-            assert op.consume(conn) == "ok"
-            call, got = _in_thread(lambda: op.call(conn))
-            _wait_until_blocked(conn, other)
-            _end_elsewhere(op.session, ENDED["idle"])
-        call.join(30)
-        assert got == ["not_authorized"]
-        raise psycopg.Rollback
+    """During that wait nobody can end the session, but it can expire: the check comes after the function's other locks."""
+    _expires_soon(op.session, "idle_expires_at")
+    with fixture_db() as holder, fixture_db() as other, db() as conn:
+        conn.execute(PATIENCE)
+        with conn.transaction():
+            with holder.transaction():
+                holder.execute(f"SELECT {op.lock}")
+                assert op.consume(conn) == "ok"
+                call, got = _in_thread(lambda: op.call(conn))
+                _wait_until_blocked(conn, holder)
+                assert not _is_over(op.session)  # it ends during the wait, not before it
+                ending, ended = _ending(other, op.session, ENDED["revoked"])
+                _wait_until_blocked(other, conn)
+                _until_over(op.session)
+            call.join(30)
+            assert (got, ended) == (["not_authorized"], [])
+            raise psycopg.Rollback
+        ending.join(30)
+    assert ended == [1]
     op.nothing_happened()
 
 
@@ -207,9 +267,9 @@ def consumed_in_an_earlier_transaction(op: Op) -> None:
 def another_isolation_level(level: psycopg.IsolationLevel, op: Op) -> None:
     with db() as conn:
         conn.isolation_level = level
-        with pytest.raises(psycopg.errors.InvalidTransactionState), conn.transaction():
-            assert op.consume(conn) == "ok"
-            op.call(conn)
+        for refuses in (op.consume, op.call):  # each by itself: the consumption would hide the function's own refusal
+            with pytest.raises(psycopg.errors.InvalidTransactionState), conn.transaction():
+                refuses(conn)
     op.nothing_happened()
 
 
@@ -235,24 +295,20 @@ def no_session_row_to_lock(op: Op) -> None:
 
 
 def deleted_at_the_same_time(op: Op) -> None:
-    """Deleting a session locks it before its approval, the operation the other way round: PostgreSQL stops one of the
-    two, and whichever it is, nothing is half done."""
-    result = None
+    """The consumption holds the session, so its deletion waits; afterwards the approval goes with it, the record stays.
+    If both start in the same instant, PostgreSQL can still stop one of the two; that is safe: its whole transaction is
+    undone."""
     with fixture_db() as other, db() as conn:
-        try:
-            with conn.transaction():
-                assert op.consume(conn) == "ok"
-                deletion, got = _in_thread(
-                    lambda: other.execute("DELETE FROM public.sessions WHERE id = %s", (op.session,)).rowcount)
-                _wait_until_blocked(other, conn)
-                result = op.call(conn)
-        except psycopg.errors.DeadlockDetected:
-            pass
+        other.execute(PATIENCE)
+        conn.execute(PATIENCE)
+        with conn.transaction():
+            assert op.consume(conn) == "ok"
+            deletion, got = _in_thread(
+                lambda: other.execute("DELETE FROM public.sessions WHERE id = %s", (op.session,)).rowcount)
+            _wait_until_blocked(other, conn)
+            assert op.call(conn) == op.done
         deletion.join(30)
-    if result is None:
-        assert got == [1] and (op.written(), op.spent()) == (0, None)
-    else:
-        assert result == op.done and got == [psycopg.errors.DeadlockDetected] and op.written() and op.spent()
+    assert got == [1] and op.written() and op.spent() is None
 
 
 OWN_LOCK = "ends while the function waits for its own lock"
@@ -260,7 +316,9 @@ CASES: dict[str, Callable[[Op], None]] = {
     **{f"{name} before consumption": partial(ended_before_consumption, sql) for name, sql in ENDED.items()},
     **{f"{name} after consumption, {'committed' if commit else 'rolled back'}": partial(ended_after_consumption, sql, commit)
        for name, sql in ENDED.items() for commit in (False, True)},
-    **{f"{name} first, the function waits": partial(end_comes_first, sql, True) for name, sql in ENDED.items()},
+    **{f"{name} after consumption waits": partial(an_end_after_the_consumption_waits, sql) for name, sql in ENDED.items()},
+    **{f"{column} passes after consumption": partial(expired_after_consumption, column) for column in EXPIRING},
+    **{f"{name} first, the consumption waits": partial(end_comes_first, sql, True) for name, sql in ENDED.items()},
     "a revocation that is rolled back": partial(end_comes_first, ENDED["revoked"], False),
     "the operation first, a revocation waits": partial(
         operation_comes_first, "UPDATE public.sessions SET revoked_at = now() WHERE id = %s"),

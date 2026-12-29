@@ -542,3 +542,79 @@ first DEV rehearsal, on the old PostgreSQL 15 cluster; do not run its commands a
    `draft`), then 0028 (the rollback function and the reason column; no grants). With this release administrator
    sessions become 2 h idle / 12 h absolute, existing ones included. Activation is a separate approval:
    "S3: activation prerequisites".
+
+## An approval holds until the action is finished (migrations 0139 and 0140)
+
+**Two migrations.** 0139 changes nothing that anybody can notice: it only puts six of the functions under the payment
+verifier's watch, with the text and the rights they have. 0140 has the changes described here.
+
+**What it does.** `stepup_consume` holds the approval, passkey and session it checked until the caller's transaction ends.
+
+**One order for everybody** (one transaction, from first to last):
+
+1. the accounts, in id order: the caller's (shared), and those that are changed (`FOR NO KEY UPDATE`; `FOR UPDATE` only
+   for a new address, which is a unique key)
+2. the approval (`stepup_grants`, for update)
+3. the approval's own passkey (shared)
+4. the approval's own session (shared)
+5. the creator (`FOR NO KEY UPDATE`, so that linking an account to it never waits)
+6. every other row or advisory lock
+
+- **Each check is a new statement after its lock.** It sees everything committed before the lock was granted.
+- **`stepup_consume` takes the approval before the caller's account.** That is safe: an approval belongs to one action,
+  so only the same action sent twice competes for it, in the same order.
+- **A new action keeps this order.**
+
+**Operations that meet.** `backend/tests/stepup/test_authorization_locks_db.py` runs both sides of each pair (11: also
+`tests/test_maintenance.py`).
+
+| Pair | Operations | What orders them |
+|---|---|---|
+| 1, 2 | Two administrators end each other's sessions, or change each other | Both accounts in id order first |
+| 3 | Two account changes read the list of administrators | The same order |
+| 4 | Somebody is promoted between the reading of that list and the locks | Only administrators already locked count (see below) |
+| 5 | An owner transfer, and an action with a passkey on that creator by its old or new owner | The transfer takes the accounts first and compares the owner again under the creator's lock |
+| 6 | The same transfer, and that administrator renames the creator | The rename spends its approval first; name and limit are asked again under the lock |
+| 7 | The same transfer, and that administrator suspends, restricts or invites | `kyc_change_creator_status`, `kyc_restrict_creator` and `onboarding_issue_invite` lock the account first |
+| 8 | The same transfer, and that administrator changes soundboard access or assigns an owner without an approval | The account first: by the record of the change, or directly |
+| 9 | An administrator's account is linked to a creator which that administrator changes | The creator's lock lets the link's foreign key check pass |
+| 10 | The operator approves a passkey and recovers the same administrator | `stepup_approve_credential` locks the account first |
+| 11 | The daily clean-up deletes long-ended sessions while that account's sessions are ended | The clean-up skips a session that is held; the next run deletes it |
+| 12 | The clean-up deletes long-expired links while that account changes | The change marks only links that have not expired |
+
+- **The last administrator (pair 4), a deliberate refusal.** Somebody who becomes an administrator in that instant is not
+  counted. The change is then refused as if it removed the last administrator. Nothing is changed, and the same request
+  succeeds when it is repeated.
+- **A rename that finds the same name, the used-up limit or another old name under the lock** is rolled back. Its
+  approval is not spent.
+
+**Signing out can take longer, or fail.** While an action of the same person runs, their sign-out waits. After 15 seconds
+(`statement_timeout` of the API's roles) it stops with 503 and "You are still signed in, because another action of yours had
+not finished." The session is still live and the cookie stays. A sign-out is never reported as done when it was not.
+
+**Which one wins.**
+
+| First | Then the other |
+|---|---|
+| Passkey withdrawn, signed out, account switched off, role removed or recovery | The action waits, and is refused with `credential_revoked`, `session_invalid` or `not_admin` |
+| The action | The withdrawal waits until the action is committed or rolled back |
+
+- **No substitute.** Only the passkey and the session that the approval names count, also when the administrator has
+  others.
+- **A refusal writes nothing.** The approval stays unspent; whether it can still be used depends on its own rules.
+- **There is no automatic retry.**
+
+**Expiry.** At `expires_at` it is over (`expires_at <= clock_timestamp()`), by the real time and not the start of the
+transaction. The same rule holds in `stepup_consume`, `admin_account_record`, `stepup_session_aal`, the two guards, the
+session check of every request (`app.auth.repository`) and the verifier (`app.stepup.verifier`: session and challenge). It
+is asked again after the locks, so time spent waiting counts. No duration changed. `consumed_at`, `used_at` and
+`created_at` are still the transaction's start: other functions recognise their own transaction by them.
+
+**Isolation.** `stepup_consume` and `admin_account_record` refuse REPEATABLE READ and SERIALIZABLE. Before a deployment,
+`SHOW default_transaction_isolation` as each runtime role must say
+`read committed`.
+
+**Database and API belong to one release:** deploy both together.
+
+This change does not claim complete protection against concurrent changes; the documented limits are in the internal
+design record.

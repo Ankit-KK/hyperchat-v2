@@ -3,6 +3,7 @@
 
 import hashlib
 import io
+import json
 import re
 from pathlib import Path
 
@@ -116,3 +117,57 @@ def test_0138_adds_to_the_newest_texts_and_keeps_who_may_ask():
         assert [body.count(part) for part in parts] == [1] * len(parts), name
         write = re.search(r"^ *(?:INSERT INTO|UPDATE|DELETE FROM)\b", body, re.M).start()
         assert (places := [*map(body.index, parts), write]) == sorted(places), name
+
+
+def test_0139_only_restates_the_rights_of_six_functions():
+    """Nothing but REVOKE and GRANT, and nothing in its downgrade. (The catalogue before and after: test_migrations.py.)"""
+    cfg = Config(str(DATABASE / "alembic.ini"))
+    cfg.set_main_option("script_location", str(DATABASE / "migrations"))
+    revision = ScriptDirectory.from_config(cfg).get_revision("0139")
+    rights, everyone = revision.module.RIGHTS, revision.module._ROLES.everyone()
+    want = [line for f, roles in rights.items() for line in (
+        f"REVOKE ALL ON FUNCTION public.{f} FROM {everyone}",
+        *([f"GRANT EXECUTE ON FUNCTION public.{f} TO {roles}"] if roles else []))]
+    assert [line.strip() for line in rendered(revision, "upgrade").split(";") if line.strip()] == want
+    assert rendered(revision, "downgrade").strip() == "" and len(rights) == 6
+    register = json.loads((DATABASE / "security_definer_grants.json").read_text(encoding="utf-8"))["execute"]
+    recorded = {f.replace(", ", ","): sorted(roles.split(", "))
+                for f, roles in rights.items() if roles}
+    assert recorded == {f: sorted(register[f]) for f in recorded}
+
+
+ACCOUNT_FIRST = ("kyc_restrict_creator", "kyc_change_creator_status", "onboarding_issue_invite")
+
+
+def test_0140_starts_from_the_newest_texts_and_changes_only_locks_clock_and_isolation():
+    """What it stores stays now() (other functions recognise their own transaction by it); no expiry is compared with it."""
+    cfg = Config(str(DATABASE / "alembic.ini"))
+    cfg.set_main_option("script_location", str(DATABASE / "migrations"))
+    chain = list(ScriptDirectory.from_config(cfg).iterate_revisions("0140", "base"))[::-1]
+    newest: dict[str, tuple[str, str]] = {}
+    for revision in chain[:-1]:
+        newest |= functions(rendered(revision, "upgrade"))
+    up, down = functions(rendered(chain[-1], "upgrade")), functions(rendered(chain[-1], "downgrade"))
+    assert set(up) == set(down) == {"stepup_consume", "stepup_session_aal", "stepup_guard_challenges",
+                                    "admin_account_record", "auth_guard_sessions", "stepup_approve_credential",
+                                    *ACCOUNT_FIRST}
+    guard = chain[-1].module._GUARD
+    for name, (head, body) in up.items():
+        assert down[name] == newest[name], f"{name}: an earlier migration has a newer text"
+        assert head == newest[name][0], name
+        if name in ACCOUNT_FIRST:  # one statement, right after the isolation check and before any other lock
+            first = "            PERFORM 1 FROM public.users held WHERE held.id = p_actor FOR SHARE;\n"
+            assert guard(name) + first in body and body.replace(first, "") == newest[name][1], name
+            continue
+        locks = name in ("stepup_consume", "admin_account_record")
+        assert body.count(guard(name)) == locks and body.count(" held WHERE held.id = ") == 2 * locks, name
+        # "now() + interval" is a challenge's longest life, no expiry
+        assert not re.search(r"expires_at\s*(?:<=|>)\s*now\(\)(?! \+)", body), name
+        old = body.replace(guard(name), "")
+        first = "            PERFORM 1 FROM public.users held WHERE held.email = p_email::citext FOR SHARE;\n"
+        assert body.count(first) == (name == "stepup_approve_credential")  # and before its passkey lock
+        assert first not in body or body.index(first) < body.index("FOR UPDATE OF c2")
+        old = old.replace(first, "")
+        old = re.sub(r" *PERFORM 1 FROM public\.\w+ held WHERE held\.id = \S+ FOR SHARE;\n| *-- each lock is held[^\n]*\n"
+                     r"| *IF g\.expires_at[^\n]*-- the locks may have waited\n", "", old)
+        assert old.replace("clock_timestamp()", "now()") == newest[name][1], name
