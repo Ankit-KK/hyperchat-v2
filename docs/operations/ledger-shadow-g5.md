@@ -97,14 +97,14 @@ Every `mismatch` or `unclassified` creator-period is listed under `blocked`, bec
 | The balance is not the sum of its parts | `mismatch` (`parts`) |
 | Ledger money is neither payable nor withheld although the rule in force holds nothing back, or the figure is above the ledger | `mismatch` (`ledger_total`) |
 | A difference from V1 that FX does not explain | `mismatch` (`payable`) |
-| A part V1 has no counterpart for is not zero: withheld, not due (holdback, or a provider rule that is closed), creator reserve, adjustments, fee waivers, V1 deductions, instructed before, carry-forward | `unclassified` |
+| A part V1 has no counterpart for is not zero: withheld (a hold, an open dispute, a donation that is not approved, or a foreign one without its final rate), not due (holdback, or a provider rule that is closed), creator reserve, adjustments, fee waivers, V1 deductions, instructed before, carry-forward | `unclassified` |
 | Another provider's money is payable, the payout gate is closed, a fee is above 11 %, V2 posted an entry after `TIME`, or there is no figure | `unclassified` |
 
 - Every part is checked on its own, so parts that cancel each other out still show.
 - A part is reported as "not zero", never with its amount. `difference_inr_paise` is V2's ledger total at `TIME` minus V1's shares. **Together with the V1 export it reveals V2's ledger total, so keep the report as owner-only evidence.**
 - A row that is not clean is listed under `blocked` with the period `payable`. A donation that differs therefore blocks its period and the creator's payable balance.
 - `not_payable_now` lists what else stops a payout at this moment: creator status, KYC hold, an incomplete ledger, an open payout block.
-- `not_checked_here` lists what the read-only role or this tool cannot judge: missing or unverified payout accounts, and settlement FX.
+- `not_checked_here` lists what the read-only role or this tool cannot judge: missing or unverified payout accounts, an account hold after changed settlement evidence (0122), and payout safeguards that are not installed yet (0123).
 - The creator reserve is money kept back from a creator. It is not HyperChat's own platform reserve.
 - The balance does not know what V1 already paid. A clean result is therefore no permission to pay (gate P-11).
 
@@ -138,8 +138,8 @@ No ledger entry is a zero balance only when nothing is missing. `v2_ledger` list
 4. The `currency_rates` history (item 6). An explanation needs V1's INR to reproduce from a rate in the export, so a rate V1 used but later overwrote makes the donation a blocking mismatch. That fails closed.
 5. The 97 legacy bank payouts with no linked transactions (item 5). These are reported `unclassified`.
 6. V2's ledger admits only account `primary` (0067). A second live V1 account mapped to anything else can never match until the ledger widens.
-7. **Settlement FX:** not in the ledger yet (NEW-L1, W9, G4). The explained class reconciles V1's static rate against V2's provisional ECB snapshot. It does not reconcile against the settled INR.
+7. **Settlement FX:** the explained class reconciles V1's static rate against V2's basis at that moment: the provisional ECB snapshot, or the evidenced settlement rate once the shares are final (0122). Before that the foreign donation is withheld, so the creator's payable balance is `unclassified`.
 8. **`v2_only`:** V2 is read live while the export is a snapshot. A V2 donation made after the export, or not yet linked in V1, shows as `v2_only` and keeps the run not-ok until the export covers it.
 9. **Status values and the payout total.** The tool assumes `active` for creators, `paid` and `draft` for payouts, and that `net_amount` is the INR total after deductions. Any other value or rule blocks; it is never read as clean.
 10. **The cut-off time.** The expected export has no transaction time, so the tool cannot check that the export was cut at `TIME`. V2 counts a donation from the moment it is posted to the ledger, a little after the payment. A donation around `TIME` that only one side counts shows as a difference and blocks.
-11. **Old times.** Holds, voids and open disputes are read as they are now. A run for an old `TIME` cannot be repeated exactly later.
+11. **Old times.** Holds, voids, open disputes and the moderation status are read as they are now. A run for an old `TIME` cannot be repeated exactly later.

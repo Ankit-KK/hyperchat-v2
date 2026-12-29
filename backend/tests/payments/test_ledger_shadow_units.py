@@ -899,7 +899,9 @@ def test_what_else_stops_a_payout_now_is_listed():
     assert _payable(blocked)["not_payable_now"] == ["a donation with an open payout block"] and not blocked["ok"]
     behind = _beside_a_clean_creator("active", {}, postings=[_posting("reversal_behind")])
     assert _payable(behind, "beta")["not_payable_now"] == ["the ledger is incomplete"]
-    assert behind["not_checked_here"] == ["payout account missing or unverified", "settlement FX"]
+    assert behind["not_checked_here"] == ["payout account missing or unverified",
+                                          "account hold after changed settlement evidence",
+                                          "payout safeguards not installed yet"]
 
 
 def test_the_report_names_no_balance_and_no_held_amount():

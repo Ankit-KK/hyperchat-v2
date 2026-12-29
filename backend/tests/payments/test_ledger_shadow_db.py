@@ -1,6 +1,6 @@
 """The shadow comparison (app.ledger.shadow) against PostgreSQL: a paid donation the ledger lacks is never a zero balance,
-every V2 creator is reported, its payable
-balance is the payout calculation's own, all reads share one snapshot, and a run reads only. Synthetic data only."""
+every V2 creator is reported, its payable balance is the payout calculation's own, all reads share one snapshot, and a run
+reads only. Synthetic data only."""
 
 import json
 
@@ -12,6 +12,7 @@ from app.ledger import shadow
 from tests.integration import db, fixture_db, make_streamer, requires_db
 from tests.payments.test_accounting_db import _apply, _creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_ledger_db import _post
+from tests.payments.test_ledger_fx_settlement_db import _rzp_usd
 from tests.payments.test_ledger_payout_db import _adjust, _admin, rule  # noqa: F401 (fixture)
 from tests.payments.test_ledger_shadow_units import OWNER, _write
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
@@ -310,6 +311,24 @@ def test_a_held_donation_is_withheld_and_blocks(clean):
     row = _payable(_run(_v1({clean[0]: [clean[1]], slug: [pid]})), slug)
     assert row["reasons"] == ["withheld: not zero"] and row["differs"] == []
     assert "a donation with an open payout block" in row["not_payable_now"]
+
+
+@pytest.mark.parametrize("status", ["pending", "rejected"])
+def test_a_donation_that_is_not_approved_is_withheld_and_blocks(clean, status):
+    """0123: only an approved donation is payable. The control sum still fits, so nothing reads as lost."""
+    sid = _creator()
+    slug, (did, pid) = _slug(sid), _paid(sid, moderation=status)
+    assert _post(did) == "recognized"
+    row = _payable(_run(_v1({clean[0]: [clean[1]], slug: [pid]})), slug)
+    assert (row["class"], row["reasons"], row["differs"]) == ("unclassified", ["withheld: not zero"], [])
+
+
+def test_a_foreign_donation_without_its_final_rate_is_withheld_and_blocks(clean):
+    """0122: after it both shares follow the evidenced rate; that side is in test_ledger_fx_shares_db."""
+    sid = _creator()
+    slug, (_, pid) = _slug(sid), _rzp_usd(sid)
+    row = _payable(_run(_v1({clean[0]: [clean[1]], slug: [pid]})), slug)
+    assert "withheld: not zero" in row["reasons"] and "ledger_total" not in row["differs"] and row["class"] != "exact_match"
 
 
 @pytest.mark.parametrize("kind, reasons", [("adjustment", ["adjustments: not zero"]),

@@ -50,7 +50,7 @@ balance or a payout figure.
 of it, for every V2 creator the owner did not exclude. It is cumulative, so it is compared with ALL of V1's creator
 shares, never with one V1 payout: payable plus what V2 instructed before, against V1's shares less its deductions. Each
 part that V1 has no counterpart for is named "not zero" (never its amount) and makes the creator unclassified, so parts
-that cancel out still show: withheld, not due (holdback or a closed provider rule), creator reserve, adjustments, fee
+that cancel out still show: withheld (a hold, an open dispute, not approved, no final rate yet), not due (holdback or a closed provider rule), creator reserve, adjustments, fee
 waivers, V1 deductions, instructed before, a negative balance (carry-forward), and another provider's payable money. A
 mismatch is: a figure whose parts do not add up, ledger money that the figure neither pays nor withholds although the
 rule in force holds nothing back (or a figure above the ledger), or a difference from V1 that FX does not explain. A
@@ -129,7 +129,9 @@ IDLE = "one_system_idle"  # a creator only one system has, with nothing to compa
 OD_L4_REQUIRED = 2
 FEE_CEILING_BP = 1100  # 0075: the payout build blocks a creator above it
 STATEMENT_TIMEOUT = "120s"  # a long read must not hold up a migration; a timeout ends the run without a report
-NOT_CHECKED_HERE = ("payout account missing or unverified", "settlement FX")
+# the read-only role may not run 0122's ledger_fx_account_holds or 0123's payout_safeguards_missing
+NOT_CHECKED_HERE = ("payout account missing or unverified", "account hold after changed settlement evidence",
+                    "payout safeguards not installed yet")
 PAYOUT_STATUSES = ("paid", "draft")  # G5 3.6 item 8; any other is unclassified
 
 

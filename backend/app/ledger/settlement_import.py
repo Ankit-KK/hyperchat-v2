@@ -12,10 +12,11 @@ use (docs/ledger-settlements.md). The amount unit is never guessed: the caller s
 Razorpay API) or `major` (decimals, as the Stripe CSV), and it is recorded with the file.
 
 Sign convention (every line, the file's own currency): a payment's gross is positive, a refund's negative; fee and tax
-are as the gateway states them; net = gross - fee - tax. Razorpay's own sample shows `credit` is already NET of fee and
-tax (credit 97100 = amount 100000 - fee 2900) and `debit` GROSS of them (debit 100296 = amount 100000 + fee 296 + tax 46),
-so gross is the row's `amount`, the direction comes from credit/debit, and a row whose credit or debit does not equal
-that arithmetic refuses the file (a wrong mapping must not pass quietly). That is enforced for payments and refunds, the
+are as the gateway states them; net = gross - fee - tax. Razorpay's own sample shows `credit` is already NET of the fee
+(credit 97100 = amount 100000 - fee 2900, tax 0) and `debit` GROSS of it (debit 100296 = amount 100000 + fee 296). The tax
+is part of the provisional mapping: it is confirmed with a real row that has one. So gross is the row's `amount`, the
+direction comes from credit/debit, and a row whose credit or debit does not equal that arithmetic refuses the file
+(a wrong mapping must not pass quietly). That is enforced for payments and refunds, the
 compared kinds; a transfer or adjustment row (never compared; the sample's own figures do not add up) takes the signed
 credit or debit as its net and derives its gross from it.
 
@@ -176,7 +177,7 @@ def _flag(cell: str, number: int, column: str) -> bool | None:
 
 def parse_razorpay(data: bytes, unit: str) -> Parsed:
     """Razorpay settlement reconciliation lines (per entity: pay_, rfnd_, adj_, trf_). Gross is `amount`; a credit row's
-    `credit` must be amount - fee - tax and a debit row's `debit` amount + fee + tax (the documented sample), else the
+    `credit` must be amount - fee - tax and a debit row's `debit` amount + fee + tax (provisional, see above), else the
     file is refused. `settled` is the column if present, else inferred from a non-empty `settled_at` (provisional)."""
     header, rows = _read(data)
     _need(header, ("entity_id", "type", "settlement_id", "currency", "credit", "debit", "amount"))

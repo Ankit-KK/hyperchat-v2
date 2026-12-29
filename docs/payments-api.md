@@ -842,7 +842,9 @@ Shadow only: nothing here pays or settles (P-8).
   record explains yet: since 0098, every recognized non-INR donation on either gateway, and since 0122 every
   Stripe donation, without a record (a bare fx entry explains nothing). They block those donations' payouts: `ledger_payout_figures` does so since 0122, by the final-share
   record itself. 0083 does not touch 0075; its Stripe rule stays non-payable.
-- **Checker:** `app.ledger.check` L7 requires one matching FX record per non-INR Stripe recognition.
+- **Checker:** `app.ledger.check` L7 requires one matching FX record per non-INR Stripe recognition, and that every
+  settlement record states its own recognition and equals its one `fx_settlement_adjustment` entry (none for a zero
+  difference). An entry without its record is a violation too.
 
 ## Configuration (`/etc/hyperchat/api.env`, names only; see `deploy/api.env.example`)
 `HYPERCHAT_RAZORPAY_PRIMARY_{KEY_ID,KEY_SECRET,WEBHOOK_SECRET}`; W1 (§1a): `HYPERCHAT_STRIPE_CURRENCY_MINIMUMS`,

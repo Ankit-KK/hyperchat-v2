@@ -25,7 +25,7 @@ from tests.payments.test_ledger_fx_settlement_db import (PROVISIONAL, _alerts, _
 from tests.payments.test_ledger_payout_db import _alerts as _payout_alerts, _build, _now
 from tests.payments.test_ledger_settlement_db import _clean, _line, _ref, _synced, importer  # noqa: F401 (fixtures)
 from tests.payments.test_ledger_shadow_db import _run, _v1
-from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
+from tests.payments.test_ledger_stripe_db import _fx_entry, _rate, _spost, _stripe_paid
 from tests.payments.test_payout_batches_db import _close, _earn, _lines, gate_open  # noqa: F401 (autouse fixture)
 from tests.payments.test_payout_batches_db import _creator as _payout_creator
 from tests.payments.test_payout_batches_db import _voided, policy  # noqa: F401 (policy: the fixture)
@@ -167,6 +167,8 @@ def test_the_shadow_comparison_reads_the_final_figures_with_the_final_rate(impor
     assert row["fx"]["delta_inr"] == {"gross_inr": 760, "creator_inr": _shares(891500)["creator"] - 792759}
     assert not [p for p in report["v2_ledger"]["postings"] if p["creator"] == slug]
     assert not [b for b in report["blocked"] if b["creator"] == slug]
+    (payable,) = [p for p in report["payable"] if p["creator"] == slug]
+    assert (payable["class"], payable["reasons"], payable["differs"]) == ("explained_difference", [], [])
 
 
 @pytest.mark.parametrize("lost", ["shares", "record_too"])
@@ -651,6 +653,60 @@ def test_a_refund_with_contradictory_evidence_records_nothing(importer, shown): 
             raise psycopg.Rollback
     assert (out, count) == ("missing_evidence", 0)
     assert _refunded(did) == "refund_recorded"  # the same evidence without the contradiction
+
+
+@pytest.mark.parametrize("lost", ["entry", "record"])
+@pytest.mark.parametrize("gross", [891500, 889900])
+def test_l7_a_settlement_record_and_its_entry_stand_only_together(importer, gross, lost):  # noqa: F811
+    did, pid = _rzp_usd(_creator())
+    _settled_line(importer, pid, gross)
+    assert _settle(did) == "settled"
+    _assert_clean(did)
+    if lost == "entry":
+        _forget("donation_id = %s AND entry_kind = 'fx_settlement_adjustment'", "ledger_entries", did)
+    else:
+        _forget("donation_id = %s", "ledger_fx_settlements", did)
+    assert did in _check()["invariants"]["L7"]["donations"]
+
+
+def test_l7_a_settlement_without_a_difference_needs_no_entry(importer):  # noqa: F811
+    did, pid = _rzp_usd(_creator())
+    _settled_line(importer, pid, PROVISIONAL)
+    assert _settle(did) == "settled_zero"
+    _assert_clean(did)
+
+
+@pytest.mark.parametrize("change", ["amount_minor = amount_minor + 1, actual_rate = round(settled_inr_paise::numeric / "
+                                    "(amount_minor + 1), 8)",
+                                    "provisional_inr_paise = provisional_inr_paise + 1, difference_paise = "
+                                    "difference_paise - 1", "gross_entry_id = -1"])
+def test_l7_a_settlement_record_states_its_own_recognition(importer, change):  # noqa: F811
+    did, pid = _rzp_usd(_creator())
+    _settled_line(importer, pid, 891500)
+    assert _settle(did) == "settled"
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        assert did not in [r[0] for r in conn.execute(check.FX_ORPHANS).fetchall()]
+        conn.execute("ALTER TABLE public.ledger_fx_settlements DISABLE TRIGGER ledger_fx_settlements_append_only")
+        conn.execute(f"UPDATE public.ledger_fx_settlements SET {change} WHERE donation_id = %s", (did,))
+        assert [r[0] for r in conn.execute(check.FX_ORPHANS).fetchall()].count(did) == 1
+
+
+def test_an_fx_entry_does_not_hide_that_a_refund_is_not_posted_yet():
+    """The entry names its record, whose id is no accounting event: with the highest id the answer is still `behind`."""
+    did, pid = _rzp_usd(_creator())
+    _refund(did, pid, 5000, [], "USD")
+
+    def answer(conn) -> tuple:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            (row,) = [r for r in cur.execute(check.LEDGER_ROWS).fetchall() if str(r["donation_id"]) == did]
+        (state,) = shadow.posting_states([], [row], {})
+        return check._l3(row), state["state"], row["pay15_event"]
+
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        before = answer(conn)
+        assert before[:2] == ("behind", "reversal_behind") and before[2] < 10 ** 12
+        conn.execute(_fx_entry(did, version=10 ** 12))
+        assert answer(conn) == before
 
 
 def test_the_checker_names_a_refund_whose_real_cost_is_missing(importer):  # noqa: F811
