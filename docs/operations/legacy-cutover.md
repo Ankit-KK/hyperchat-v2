@@ -244,7 +244,7 @@ id, order id, amount and account, once per payment.
 2. **Refund each one by hand** in the Razorpay dashboard: Payments → the payment id → Refund, full amount.
    - V2 never refunds automatically.
    - Then record it with `POST /api/v1/admin/payments/captured-without-donation/{payment_id}/resolve` and
-     `{"reason": "refunded", "refund_id": "rfnd_…"}`.
+     `{"reason": "refunded", "refund_id": "rfnd_…"}`. The administrator needs a passkey for this (0134).
    - Use `not_charged` (the payment failed or was voided) or `duplicate` only when the dashboard shows that.
    - The resolution is an append-only, audited row with the admin's id.
 3. **Sweep once, at the end of the window.** A webhook can be missed (for example while the Razorpay webhook URL still

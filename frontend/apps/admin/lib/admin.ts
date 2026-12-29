@@ -84,9 +84,16 @@ export const admin = {
         },
       ),
     ),
-  reject: async (signupId: string, reason: string) =>
+  reject: async (signupId: string, reason: string, grant: string | null) =>
     cast<ApplicationDetail>(
-      await adminApi.post("/api/v1/admin/applications/{signup_id}/reject", { reason }, id(signupId)),
+      await adminApi.post(
+        "/api/v1/admin/applications/{signup_id}/reject",
+        { reason },
+        {
+          ...id(signupId),
+          init: grantHeaders(grant),
+        },
+      ),
     ),
   reopen: async (signupId: string, note: string | null, grant: string | null) =>
     cast<ApplicationDetail>(
@@ -283,6 +290,15 @@ export const creators = {
           ...creator(id),
           init: grantHeaders(grant),
         },
+      ),
+    ),
+  /** The owner's own route: for an administrator it needs a passkey for exactly the old and the new name. */
+  rename: async (slug: string, name: string, grant: string | null) =>
+    cast<components["schemas"]["DisplayNameResult"]>(
+      await adminApi.put(
+        "/api/v1/dashboard/streamers/{streamer}/name",
+        { name },
+        { params: { streamer: slug }, init: grantHeaders(grant) },
       ),
     ),
   assignOwner: async (id: string, user_id: string, grant: string | null) =>
@@ -639,11 +655,13 @@ export type Capture = {
   created_at: string;
   code: string;
   payment_id: string;
-  order_id: string;
-  account: string;
-  amount_paise: number;
-  currency: string;
+  provider: string;
+  order_id: string | null; // null here and below: not known
+  account: string | null;
+  amount_paise: number | null;
+  currency: string | null;
   imported_donation_id: string | null;
+  refunded_paise: number; // signed refunds only; 0: none on record
 };
 export type Integrity = {
   total: number;
@@ -672,6 +690,9 @@ export type PaymentHealth = {
   status: string;
   checked_at: string;
 };
+/** Runs of spaces as one: how the API keeps these texts, so what is approved is what is sent. */
+export const oneLine = (text: string) => text.trim().replace(/\s+/g, " ");
+
 export type AuditEvent = components["schemas"]["AuditEvent"];
 export type AuditPage = { events: AuditEvent[]; total: number; accounts_since: string };
 export type AuditFilters = { area: string; subject: string; from: string; to: string };
@@ -682,6 +703,7 @@ export type RefundRow = {
   alert_id: string;
   alerted_at: string;
   provider: string;
+  account: string | null; // the provider account (0134)
   payment_id: string;
   order_id: string | null;
   donation_id: string | null;
@@ -754,7 +776,11 @@ export const ops = {
       }),
     ),
   /** Records a refund made (Razorpay) or asked of the partner (Stripe); never refunds. Not a step-up action. */
-  confirmRefund: async (paymentId: string, body: { reason: string; reference: string }) =>
+  confirmRefund: async (
+    paymentId: string,
+    body: { reason: string; reference: string },
+    grant: string | null,
+  ) =>
     cast<{
       payment_id: string;
       state: string;
@@ -765,12 +791,14 @@ export const ops = {
     }>(
       await adminApi.post("/api/v1/admin/payments/refund-queue/{payment_id}/confirm", body, {
         params: { payment_id: paymentId },
+        init: grantHeaders(grant),
       }),
     ),
-  resolve: async (paymentId: string, body: Resolution) =>
+  resolve: async (paymentId: string, body: Resolution, grant: string | null) =>
     cast<{ payment_id: string; reason: string; refund_id: string | null; resolved_at: string }>(
       await adminApi.post("/api/v1/admin/payments/captured-without-donation/{payment_id}/resolve", body, {
         params: { payment_id: paymentId },
+        init: grantHeaders(grant),
       }),
     ),
 };
@@ -1007,13 +1035,14 @@ export const partners = {
         init: grantHeaders(grant),
       }),
     ),
-  reject: async (id: string, reason: string) =>
+  reject: async (id: string, reason: string, grant: string | null) =>
     cast<AgencyApplicationDetail>(
       await adminApi.post(
         "/api/v1/admin/agency-applications/{application_id}/reject",
         { reason },
         {
           params: { application_id: id },
+          init: grantHeaders(grant),
         },
       ),
     ),

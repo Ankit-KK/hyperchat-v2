@@ -199,6 +199,20 @@ describe("agency invoices", () => {
     ]);
   });
 
+  it("offers to invalidate an approved invoice only while it never had a payment", async () => {
+    const voided_payment = { id: "p1", reference: "UTR1", method: "bank_transfer", paid_on: "2026-12-02" };
+    answers.list = () =>
+      ok({
+        invoices: [
+          invoice({ state: "approved" }),
+          invoice({ id: "inv2", state: "approved", voided_payment }),
+        ],
+      });
+    render(<Invoices ctx={draft} />);
+    expect(await screen.findByText(/This invoice had a payment, so it cannot be invalidated/)).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Invalidate…" })).toHaveLength(1);
+  });
+
   it("downloads the PDF through its signed address, never showing it in the page, and warns about links", async () => {
     answers.list = () =>
       ok({ invoices: [invoice({ scan: { outcome: "pass", reason: null, uri: true, attempts: 1 } })] });

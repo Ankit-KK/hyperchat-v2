@@ -185,6 +185,7 @@ CONNECTS = {
     ("tests/e2e/smoke_dev_backend.py", "httpx"): "asks our own API on DEV",
     ("tests/e2e/smoke_dev_backend.py", "subprocess"): "psql, systemctl, journalctl and our own command's help",
     ("tests/e2e/nginx_ratelimit_check.sh", "curl"): "asks a throwaway nginx on the same machine",
+    ("tests/e2e/restore_start_service.sh", "curl"): "asks a throwaway service on the same machine",
     (".github/scripts/pgdg-install.sh", "curl"): "PostgreSQL's package key",
     (".github/scripts/secret-scan.sh", "curl"): "the secret scanner's program file",
     (".github/workflows/ci.yml", "curl"): "installs curl for the scripts it runs",

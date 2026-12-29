@@ -337,14 +337,13 @@ def test_a_deactivation_committing_first_refuses_the_transfer(env):
 
 def test_a_streamer_link_change_in_flight_neither_deadlocks_nor_survives_the_transfer(env):
     """PATCH users.streamer_id locks the user row, then its foreign key key-share-locks the creator. The transfer
-    locks the creator FOR NO KEY UPDATE first, then the user: compatible, so it simply waits for the PATCH (a FOR
-    UPDATE on the creator would deadlock here)."""
+    takes the accounts before the creator, as the PATCH does, so it simply waits for it."""
     old_id, new_id = make_user("d13-link-old" + DOMAIN), make_user("d13-link-new" + DOMAIN)
     sid = make_streamer(SLUG, user_id=old_id)
     with db("hyperchat_auth") as conn, conn.transaction():
         conn.execute("SELECT 1 FROM public.users WHERE id = %s FOR UPDATE", (old_id,))
         pending = _in_thread(lambda: _repo().transfer_owner(acting_admin(), sid, new_id, old_id))
-        time.sleep(0.5)  # the transfer now holds the creator and waits for the old owner's row
+        time.sleep(0.5)  # the transfer waits for the old owner's row
         conn.execute("SET LOCAL lock_timeout = '5s'")
         conn.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (sid, old_id))  # FK: key share
         assert "result" not in pending

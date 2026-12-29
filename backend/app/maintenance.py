@@ -102,6 +102,8 @@ async def cleanup(connection_factory, *, dry_run: bool) -> dict[str, int]:
                 await cur.execute(f"SELECT count(*) FROM {table} WHERE {condition}")
                 counts[name] = (await cur.fetchone())[0]
             else:
+                if name == "sessions":  # one that an account's change holds waits for tomorrow, not the change for us
+                    condition = f"id IN (SELECT id FROM {table} WHERE {condition} FOR UPDATE SKIP LOCKED)"
                 await cur.execute(f"DELETE FROM {table} WHERE {condition}")
                 counts[name] = cur.rowcount
         for name, function in PURGES.items():
