@@ -96,13 +96,24 @@ def test_a_report_and_a_decision_never_ask_whether_payments_are_open():
     assert "_payments_enabled(request)" in inspect.getsource(transfers.clear_transfer)
 
 
+def test_a_report_names_another_by_its_random_key_never_by_a_number():
+    """After a restore a counted number could belong to another report."""
+    whole = {**payment(), "currency": "INR", "amount_minor": 3000, "reason": "typed twice"}
+    del whole["method"]
+    key = str(uuid.uuid4())
+    assert str(transfers.ReportIn.model_validate({**whole, "corrects": key}).corrects) == key
+    for bad in (1, "1", "x"):
+        with pytest.raises(ValidationError):
+            transfers.ReportIn.model_validate({**whole, "corrects": bad})
+
+
 def test_every_refusal_of_the_new_functions_has_a_message():
     (path,) = (Path(__file__).resolve().parents[3] / "database/migrations/versions").glob("*_agency_transfer_clearance.py")
     text = path.read_text(encoding="utf-8")
     answered = set(re.findall(r"'result', '([a-z_]+)'|_says\(\"'([a-z_]+)'", text))
     answered = {a or b for a, b in answered} - {"cleared", "reported", "resolved", "ok"}
     assert len(answered) > 10  # the scan really found them
-    answered |= {"already_cleared", "clearance_changed", "clearance_expired", "clearance_open", "transfer_reported",
+    answered |= {"already_cleared", "clearance_changed", "clearance_expired", "transfer_reported",
                  "reference_conflict", "not_owner", "owner_unset", "owner_inactive",  # composed, or the owner step's
                  "agency_suspended", "for_cause_hold", "agency_closed", "agency_unverified", "country_not_enabled",
                  "currency_not_enabled", "negative_balance"}

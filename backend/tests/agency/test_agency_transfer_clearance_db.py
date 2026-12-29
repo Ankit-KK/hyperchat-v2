@@ -128,7 +128,7 @@ def void(owner, invoice: str) -> str:  # noqa: F811
     return paid
 
 
-def resolve(owner, exception: int, outcome: str, *, who=None, between=None, **signed) -> dict:  # noqa: F811
+def resolve(owner, exception: str, outcome: str, *, who=None, between=None, **signed) -> dict:  # noqa: F811
     invoice, currency, amount, reference = rows(
         "SELECT invoice_id::text, currency, amount_minor, reference FROM public.agency_transfer_exceptions "
         "WHERE id = %s", exception)[0]
@@ -141,7 +141,7 @@ def resolve(owner, exception: int, outcome: str, *, who=None, between=None, **si
 
 def exceptions(invoice: str) -> list[dict]:
     return [r[0] for r in rows("SELECT to_jsonb(e) FROM public.agency_transfer_exceptions e WHERE e.invoice_id = %s "
-                               "ORDER BY e.id", invoice)]
+                               "ORDER BY e.recorded_at, e.id", invoice)]
 
 
 def events(invoice: str) -> list[str]:
@@ -153,7 +153,7 @@ def events(invoice: str) -> list[str]:
 def ends(invoice: str) -> list[str]:
     return [r[0] for r in rows("SELECT n.kind FROM public.agency_invoice_clearance_ends n JOIN "
                                "public.agency_invoice_clearances c ON c.id = n.clearance_id WHERE c.invoice_id = %s "
-                               "ORDER BY n.id", invoice)]
+                               "ORDER BY n.recorded_at, n.id", invoice)]
 
 
 def alerts(invoice: str) -> list[tuple]:
@@ -254,21 +254,21 @@ def test_no_table_takes_a_direct_write(enabled, store, importer):  # noqa: F811
         assert report(importer, invoice, transfer(invoice, f"UTR-DIRECT{n}", now()))["result"] == "reported"
     decided, undecided = exceptions(told)[0]["id"], exceptions(open_)[0]["id"]
     assert resolve(importer, decided, "confirmed")["result"] == "resolved"
-    clearance, until = rows("SELECT id, valid_until::text FROM public.agency_invoice_clearances WHERE invoice_id = %s",
+    clearance, until = rows("SELECT id::text, valid_until::text FROM public.agency_invoice_clearances WHERE invoice_id = %s",
                             valid)[0]
-    ended = rows("SELECT id FROM public.agency_invoice_clearances WHERE invoice_id = %s", over)[0][0]
+    ended = rows("SELECT id::text FROM public.agency_invoice_clearances WHERE invoice_id = %s", over)[0][0]
     a_day = {"valid_until": (now() + timedelta(hours=25)).isoformat()}
     new = {
         "agency_invoice_clearances": [
-            (f"id = {clearance}", {"attempt": 2, "bank_remark": "TESTONLY01", **more}, "passkey of the recorded owner")
+            (f"id = '{clearance}'", {"attempt": 2, "bank_remark": "TESTONLY01", **more}, "passkey of the recorded owner")
             for more in ({}, a_day)],
         "agency_invoice_clearance_ends": [
-            (f"clearance_id = {ended}", {"clearance_id": clearance, "ended_at": until}, "never by this row"),
-            (f"clearance_id = {ended}", {"kind": "released"}, "never by this row")],
+            (f"clearance_id = '{ended}'", {"clearance_id": clearance, "ended_at": until}, "never by this row"),
+            (f"clearance_id = '{ended}'", {"kind": "released"}, "never by this row")],
         "agency_transfer_exceptions": [
-            (f"id = {undecided}", {"reference": "UTR-DIRECT9", "reference_key": "UTR-DIRECT9"}, "passkey")],
+            (f"id = '{undecided}'", {"reference": "UTR-DIRECT9", "reference_key": "UTR-DIRECT9"}, "passkey")],
         "agency_transfer_exception_resolutions": [
-            (f"exception_id = {decided}", {"exception_id": undecided}, "passkey of the recorded owner")]}
+            (f"exception_id = '{decided}'", {"exception_id": undecided}, "passkey of the recorded owner")]}
     column = {"agency_invoice_clearances": "invoice_id", "agency_invoice_clearance_ends": "clearance_id",
               "agency_transfer_exceptions": "invoice_id", "agency_transfer_exception_resolutions": "exception_id"}
     assert new.keys() == column.keys() == set(TABLES)
@@ -276,8 +276,8 @@ def test_no_table_takes_a_direct_write(enabled, store, importer):  # noqa: F811
     for table in TABLES:
         for where, other, refusal in new[table]:
             with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match=refusal):
-                conn.execute(f"INSERT INTO public.{table} OVERRIDING SYSTEM VALUE SELECT (jsonb_populate_record(r, "
-                             f"%s || jsonb_build_object('id', r.id + 1000000))).* FROM public.{table} r WHERE {where}",
+                conn.execute(f"INSERT INTO public.{table} SELECT (jsonb_populate_record(r, "
+                             f"%s || jsonb_build_object('id', gen_random_uuid()))).* FROM public.{table} r WHERE {where}",
                              (Jsonb(other),))
         for sql in (f"UPDATE public.{table} SET {column[table]} = {column[table]}", f"DELETE FROM public.{table}",
                     f"TRUNCATE public.{table} CASCADE"):
@@ -288,7 +288,7 @@ def test_no_table_takes_a_direct_write(enabled, store, importer):  # noqa: F811
                         "WHERE has_table_privilege(%s, %s, p)", role, f"public.{table}")
             assert held == [], (table, role)
     with pytest.raises(psycopg.errors.CheckViolation):  # the table's own rule, with every trigger off
-        at_time("agency_invoice_clearances", "valid_until", f"id = {clearance}", now() + timedelta(hours=25))
+        at_time("agency_invoice_clearances", "valid_until", f"id = '{clearance}'", now() + timedelta(hours=25))
     assert [rows(f"SELECT to_jsonb(t) FROM public.{t} t ORDER BY id") for t in TABLES] == before
 
 
@@ -535,7 +535,7 @@ def test_a_report_and_its_later_payment_are_one_exception(enabled, store, import
         conn.execute("UPDATE public.agencies SET status = 'suspended' WHERE id = %s", (agency,))
     assert record_payment(importer, invoice, {**t, "reference": "utrone1"}) == "paid"  # the same reference
     (exception,) = exceptions(invoice)
-    assert rows("SELECT exception_id, failed_checks FROM public.agency_invoice_payments WHERE invoice_id = %s",
+    assert rows("SELECT exception_id::text, failed_checks FROM public.agency_invoice_payments WHERE invoice_id = %s",
                 invoice) == [(exception["id"], ["not_cleared", "agency_suspended"])]
     kinds = [kind for _, kind in alerts(invoice)]
     assert kinds.count("agency_transfer_exception") == 2  # the report, and the check that failed only afterwards
@@ -737,6 +737,34 @@ def test_a_void_is_no_way_to_a_better_value(enabled, store, importer, first, sec
     assert ("error", "agency_transfer_exception") in alerts(invoice)[told:]
 
 
+def test_a_payment_with_an_open_exception_permits_nothing_further(enabled, store, importer):  # noqa: F811
+    """`paid` says that money left, not that it was allowed: until the owner decides, no clearance, no release, no way back
+    to payable, and the agency stays suspended. A void changes none of it."""
+    _, agency, invoice = invoice_of(enabled, "aclr-stays", "XT")
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.agencies SET status = 'suspended' WHERE id = %s", (agency,))
+    held = rows("SELECT to_jsonb(g), public.agency_funds_hold(g.id) FROM public.agencies g WHERE g.id = %s", agency)
+    assert held[0][1] == "suspended"
+    assert record_payment(importer, invoice, transfer(invoice, "UTR-STAYS", now())) == "paid"
+
+    def nothing_moves() -> None:
+        assert clear(importer, invoice)["result"] in ("invalid_state", "payment_recorded")
+        with db() as conn:
+            assert conn.execute("SELECT public.agency_invoice_clearance_release(%s, '{}'::jsonb) ->> 'result'",
+                                (invoice,)).fetchone()[0] == "waiting_time_not_set"
+            assert conn.execute(DECIDE, (invoice, importer.uid)).fetchone()[0] in ("invalid_transition", "payment_recorded")
+        (one,) = exceptions(invoice)
+        assert one["authorization"] == "none" and "agency_suspended" in one["failed_checks"]
+        assert rows("SELECT count(*) FROM public.agency_transfer_exception_resolutions WHERE exception_id = %s",
+                    one["id"]) == [(0,)]
+        assert invoice not in payable()
+        assert rows("SELECT to_jsonb(g), public.agency_funds_hold(g.id) FROM public.agencies g WHERE g.id = %s",
+                    agency) == held
+    nothing_moves()
+    void(importer, invoice)
+    nothing_moves()
+
+
 def test_only_the_owner_decides_and_the_flag_stays(enabled, store, importer, verifier):  # noqa: F811
     _, _, invoice = invoice_of(enabled, "aclr-dec", "XS")
     assert record_payment(importer, invoice, transfer(invoice, "UTR-DEC", now())) == "paid"
@@ -873,8 +901,8 @@ def test_the_hash_of_a_reason_cannot_be_guessed_and_a_missing_text_is_refused(en
     for bad in (None, "", "   "):
         assert report(importer, invoice, transfer(invoice, "UTR-WHY3", now(), reason=bad))["result"] == "bad_request"
     assert resolve(importer, found[1]["id"], "confirmed")["result"] == "resolved"
-    for table, where in (("agency_transfer_exceptions", f"id = {found[1]['id']}"),
-                         ("agency_transfer_exception_resolutions", f"exception_id = {found[1]['id']}")):
+    for table, where in (("agency_transfer_exceptions", f"id = '{found[1]['id']}'"),
+                         ("agency_transfer_exception_resolutions", f"exception_id = '{found[1]['id']}'")):
         for column in ("reason", "reason_salt", "reason_sha256"):  # with every trigger off the table still refuses it
             with fixture_db() as conn, pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
                 conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER USER")
