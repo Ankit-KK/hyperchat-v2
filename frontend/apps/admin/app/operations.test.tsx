@@ -47,7 +47,7 @@ vi.mock("../lib/stepup", async (original) => ({
   },
 }));
 const { Operations } = await import("./operations");
-const { captureApproval } = await import("../lib/refunds");
+const { captureApproval, CHECK_BEFORE_REFUND } = await import("../lib/refunds");
 
 const capture = (over: object = {}) => ({
   id: "a1",
@@ -340,6 +340,7 @@ describe("operations", () => {
     render(<Operations ctx={ctx} />);
     fireEvent.click(screen.getByRole("button", { name: "Payments" }));
     await screen.findByText(/Captured without a donation \(2\)/);
+    expect(screen.getByText(CHECK_BEFORE_REFUND)).toBeTruthy();
     expect(screen.getByText("A Stripe payment cannot be recorded here.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /confirm.*refund/i })).toBeNull(); // B5: no refund-queue list route
     const row = within(screen.getByText("pay_ABC123").closest("li")!);

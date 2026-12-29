@@ -21,7 +21,7 @@ import {
   type SystemAlert,
 } from "../lib/admin";
 import { plain } from "../lib/text";
-import { amountText, captureApproval, refundedText } from "../lib/refunds";
+import { amountText, captureApproval, CHECK_BEFORE_REFUND, refundedText } from "../lib/refunds";
 import { Retry, when } from "./applications";
 import { Ledger } from "./ledger";
 import { Pager, useList } from "./paging";
@@ -619,6 +619,7 @@ function Payments({ ctx }: { ctx: Ctx }) {
               Razorpay dashboard, then record it here with your passkey; recording never refunds anything.
               Duplicate captures waiting for a refund are in the Refunds view.
             </p>
+            <Alert>{CHECK_BEFORE_REFUND}</Alert>
             <ul className="space-y-3">
               {data.captured_without_donation.map((c) => (
                 <CaptureRow

@@ -3,7 +3,7 @@
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState } from "react";
 import { major, ops, type Ctx, type RefundRow, type RefundView } from "../lib/admin";
-import { amountText, refundApproval, refundBody, refundStateText } from "../lib/refunds";
+import { amountText, CHECK_BEFORE_REFUND, refundApproval, refundBody, refundStateText } from "../lib/refunds";
 import { when } from "./applications";
 import { useGuard } from "./approval";
 import { useRun } from "./kyc";
@@ -45,6 +45,7 @@ export function RefundQueue({ ctx }: { ctx: Ctx }) {
         partner (Stripe), then record it here with your passkey. Recording never refunds anything and moves no
         money.
       </p>
+      <Alert>{CHECK_BEFORE_REFUND}</Alert>
       {panel}
       <div aria-live="polite">{note && <Alert tone={note.tone}>{note.text}</Alert>}</div>
       <div className="flex flex-col gap-1">
