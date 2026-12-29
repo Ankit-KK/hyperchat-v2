@@ -64,7 +64,7 @@ OTHER_OWNER = ("public.admin_closed_history(timestamp with time zone,timestamp w
 # never from the database being checked. An object the file does not know, or a set newer than PROTECTED_THROUGH, fails
 # the check (unknown_objects); a listed object absent from an older set is simply not there.
 PROTECTED_OBJECTS = Path(__file__).with_name("protected_objects.json")
-PROTECTED_THROUGH = "9030"
+PROTECTED_THROUGH = "0140"
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
 # Migration 0118 (Q-16): the columns of the sign-in tables each runtime role but hyperchat_auth may use. The file above
 # holds table privileges only, so a restored grant on password_hash alone would pass without this.
@@ -87,9 +87,9 @@ SIGN_IN_COLUMNS = {
     ("hyperchat_stepup", "SELECT", "users"): "id email role is_active",
     ("hyperchat_stepup", "SELECT", "sessions"): "id user_id revoked_at idle_expires_at absolute_expires_at",
 }
-# Migration 9025: who may write which columns of the audit records and of an account. A restore must
+# Migration 0135: who may write which columns of the audit records and of an account. A restore must
 # give back exactly these.
-RECORD_FROM = "9025"
+RECORD_FROM = "0135"
 RECORD_TABLES = ("application_events", "creator_status_events", "streamer_name_changes")
 RECORD_COLUMNS = {
     ("hyperchat_app", "application_events"): "signup_id action actor_user_id note streamer_id invite_id",

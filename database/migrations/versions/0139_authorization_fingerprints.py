@@ -1,8 +1,8 @@
 """Six existing functions come under the payment verifier's watch as they are (owner 2026-12-23, 0139).
 Draft: deployment needs its own go.
 
-Revision ID: 9029 (placeholder; 0139 is allocated and is taken at the merge, after 0138)
-Revises: 9027 (0137) until 0138 is below it
+Revision ID: 0139
+Revises: 0138
 
 The verifier (backend app.payments.verify, HEAD_DELTAS) takes an existing function under watch only at a migration that
 does not change its text, and only if that migration's own text decides who may run it. 0140 changes these six, so this
@@ -18,12 +18,12 @@ import pathlib
 
 from alembic import op
 
-revision = "9029"
-down_revision = "9027"
+revision = "0139"
+down_revision = "0138"
 branch_labels = None
 depends_on = None
 
-_spec = importlib.util.spec_from_file_location("_hyperchat_roles_for_9029",
+_spec = importlib.util.spec_from_file_location("_hyperchat_roles_for_0139",
                                                pathlib.Path(__file__).parent.parent / "runtime_roles.py")
 _ROLES = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_ROLES)

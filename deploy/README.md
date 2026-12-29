@@ -271,7 +271,7 @@ systemd/hyperchat[-prod]-invscan.{service,timer}  agency invoice PDF scanner as 
                                 0077 (D2); deploy/invscan.env.example, deploy/invoice-scan/; not installed yet).
 systemd/hyperchat[-prod]-ledger-poster.{service,timer}  ledger poster (shadow), a bounded pass every 15 min as
                                 hyperchat_ledger_poster, no network (deploy/ledger-poster.env.example; off by default; not
-                                installed yet). Create its user and /opt tree before the next release-trees switch:
+                                installed yet). `release-trees.sh` ignores its tree until /opt/<tree> exists:
                                 docs/operations/ledger-poster.md
                                 Both run from their own release tree, never the API's ("Process release trees")
 nginx/00-catchall.conf          drops unknown hostnames / bare-IP requests

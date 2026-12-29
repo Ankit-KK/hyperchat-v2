@@ -1607,6 +1607,12 @@
     "hyperchat_app"
    ]
   },
+  "public.payment_capture_resolve(text,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.payment_evidence_fp(uuid)": {
    "from": "0001",
    "roles": []
@@ -1697,6 +1703,12 @@
    "from": "0001",
    "roles": [
     "hyperchat_payrecovery"
+   ]
+  },
+  "public.payment_refund_confirm(text,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
    ]
   },
   "public.payment_refund_confirm(text,text,text,uuid)": {
@@ -3268,7 +3280,7 @@
     "roles": []
    },
    "INSERT": {
-    "from": "9025",
+    "from": "0135",
     "roles": []
    },
    "SELECT": {
@@ -3417,7 +3429,7 @@
     "roles": []
    },
    "INSERT": {
-    "from": "9025",
+    "from": "0135",
     "roles": []
    },
    "SELECT": {
@@ -6694,7 +6706,7 @@
     "roles": []
    },
    "INSERT": {
-    "from": "9025",
+    "from": "0135",
     "roles": []
    },
    "SELECT": {
@@ -6820,7 +6832,7 @@
   },
   "streamers": {
    "DELETE": {
-    "from": "9025",
+    "from": "0135",
     "roles": []
    },
    "INSERT": {
@@ -7339,7 +7351,7 @@
     "roles": []
    },
    "INSERT": {
-    "from": "9025",
+    "from": "0135",
     "roles": []
    },
    "SELECT": {
@@ -7353,7 +7365,7 @@
     "roles": []
    },
    "UPDATE": {
-    "from": "9025",
+    "from": "0135",
     "roles": []
    }
   },
@@ -7417,5 +7429,5 @@
    }
   }
  },
- "through": "9030"
+ "through": "0140"
 }

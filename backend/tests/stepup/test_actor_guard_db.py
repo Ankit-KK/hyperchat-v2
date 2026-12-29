@@ -38,7 +38,7 @@ GUARDED = {
     "agency_affiliation_events.actor_user_id", "agency_status_events.actor_user_id", "agency_commission_rates.set_by",
     "agency_invoice_thresholds.set_by", "agency_invoice_events.actor_user_id", "agency_payee_verifications.verified_by",
     "agency_termination_requests.closed_by_user_id",  # 0120
-    "streamer_name_changes.actor_user_id",  # 9025: an administrator's rename; the owner's own is not recorded
+    "streamer_name_changes.actor_user_id",  # 0135: an administrator's rename; the owner's own is not recorded
 }
 # Columns that name an account and have no guard, each with the reason.
 WITH_EVENT = "a definer function writes it together with the guarded event of the same call; no runtime role may"
@@ -67,7 +67,7 @@ COLUMNS = {
     "ledger_creator_rates.actor_user_id": COMPARED, "agency_classification_events.actor_user_id": COMPARED,
     "creator_classification_events.actor_user_id": COMPARED,
     "ledger_adjustments.actor_user_id": "owner-run, no runtime role may execute its writer",
-    "payment_refund_confirmations.actor_user_id": "confirming a refund needs no passkey today (open owner question)",
+    "payment_refund_confirmations.actor_user_id": FROM_GRANT,  # 0134
     "stepup_actor_records.actor_user_id": "the proof itself",
     "moderation_actions.actor_user_id": NOT_ADMIN, "moderation_actions.moderator_id": NOT_ADMIN,
     "donations.approved_by_moderator_id": NOT_ADMIN, "banned_donors.banned_by_moderator_id": NOT_ADMIN,
@@ -104,6 +104,7 @@ FUNCTIONS = {
     "ledger_settlement_sync_request": GRANT_USER,
     "kyc_identity_match_resolve": GRANT_USER, "agency_classify": GRANT_USER, "creator_classify": GRANT_USER,
     "agency_commission_release": GRANT_USER,
+    "payment_refund_confirm": GRANT_USER, "payment_capture_resolve": GRANT_USER,  # 0134
 }
 UNGUARDED_FUNCTIONS = {
     "agency_owner_invite_withdraw": "records no name: withdraws only the administrator's own invitation",
@@ -113,8 +114,7 @@ UNGUARDED_FUNCTIONS = {
     "ledger_settlement_preview": "reads only", "ledger_admin_creator_rates": "reads only",
     "ledger_creator_rate_set": COLUMNS["ledger_creator_rates.actor_user_id"],
     "ledger_shadow_adjustment_record": COLUMNS["ledger_adjustments.actor_user_id"],
-    "payment_refund_confirm": COLUMNS["payment_refund_confirmations.actor_user_id"],
-    "admin_session_hold": "records nothing: the check before a write (9025); no runtime role may execute it",
+    "admin_session_hold": "records nothing: the check before a write (0135); no runtime role may execute it",
     "donation_audio_replay": "a creator or moderator replays an alert; no passkey action, records only a label",
 }
 FIND_COLUMNS = """
@@ -138,7 +138,7 @@ def records(source_id) -> list[tuple]:
 
 
 def other_admin(name: str) -> str:
-    return admin(name)[0]  # signed in: 9025 refuses the name of one who is not
+    return admin(name)[0]  # signed in: 0135 refuses the name of one who is not
 
 
 # ── the catalogue ───────────────────────────────────────────────────────────────
@@ -210,7 +210,7 @@ def agency_safeguards():
 def test_a_grant_of_one_administrator_never_records_another(portal, store, identity, mode):  # noqa: F811
     """For each function: A's grant for exactly this operation, B (also an active administrator) as the recorded name.
     Refused, nothing written, A's grant unspent; the same call with A's name then succeeds and is recorded as proven.
-    9027: before that, the same call with the name of anyone not signed in is refused, and while passkeys are enforced
+    0137: before that, the same call with the name of anyone not signed in is refused, and while passkeys are enforced
     A's own live session does not replace A's passkey."""
     from tests.stepup.test_audit_record_rights_db import not_present  # it imports this module
     b, absent = other_admin("actor-b"), not_present("actor-absent")
@@ -232,7 +232,7 @@ def test_a_grant_of_one_administrator_never_records_another(portal, store, ident
         with pytest.raises(REFUSED, match=NOT_THE_PASSKEY), db(role) as conn, conn.transaction():
             assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
             conn.execute(sql, args(b))
-        if role == "hyperchat_app":  # 9025 covers hyperchat_lifecycle (test_audit_record_rights_db.py)
+        if role == "hyperchat_app":  # 0135 covers hyperchat_lifecycle (test_audit_record_rights_db.py)
             assert {without_passkey(sql, args(who)) for who in absent} == {"not_authorized"}, action
             if enforced:
                 assert "step" in without_passkey(sql, args(a)), action  # "step-up required", "step_up_required"
@@ -404,7 +404,7 @@ def test_a_decision_cannot_keep_or_arrive_with_another_administrators_name(mode)
     named = reopen.replace("SET ", "SET reviewed_by = %s, reviewed_at = now(), ")
     for sql, args, why in (
             (named, (b, apps[0]), NOT_THE_PASSKEY),
-            (reopen, (apps[0],), "dated now and names"),  # 9025: neither B's old name nor nobody's
+            (reopen, (apps[0],), "dated now and names"),  # 0135: neither B's old name nor nobody's
             (named, (None, apps[0]), "dated now and names"),
             (insert, ("actor-keep-new" + DOMAIN, b), "")):  # nor may a new application arrive reviewed
         with pytest.raises(REFUSED, match=why), db() as conn, conn.transaction():
@@ -440,7 +440,7 @@ def test_a_name_without_a_grant_is_recorded_as_not_proven_and_a_missing_name_is_
     with db() as conn, conn.transaction():
         assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
         hidden = conn.execute(EVENT, (app, None)).fetchone()[0]
-    assert records(hidden) == [("application_events", spend[1], None)]  # 9025: a note is not what A approved
+    assert records(hidden) == [("application_events", spend[1], None)]  # 0135: a note is not what A approved
     _, again = approved(mode, "actor-draft-c", "application.reopen", f"application:{app}", {})
     with db() as conn, conn.transaction():  # a row created in a passkey transaction is not decided by its administrator
         assert conn.execute(CONSUME, again).fetchone()[0] == "ok"
@@ -455,7 +455,7 @@ def test_the_record_outlives_the_account_and_a_later_change_of_the_name_is_recor
         event = conn.execute(EVENT, (app, b)).fetchone()[0]
         for who, status, reason in ((b, "rejected", "x"), (c, "submitted", None)):
             with conn.transaction():
-                if status == "rejected":  # 9026: never without its passkey
+                if status == "rejected":  # 0136: never without its passkey
                     spend = may_reject(who, app, reason)
                     assert conn.execute(*spend).fetchone()[0] == "ok"
                 conn.execute("UPDATE public.user_signups SET review_status = %s, rejection_reason = %s, reviewed_by = %s, "
@@ -463,7 +463,7 @@ def test_the_record_outlives_the_account_and_a_later_change_of_the_name_is_recor
     with fixture_db() as conn:
         conn.execute("DELETE FROM public.users WHERE id = ANY(%s::uuid[])", ([b, c],))
         assert conn.execute("SELECT reviewed_by::text FROM public.user_signups WHERE id = %s",
-                            (app,)).fetchone()[0] == c  # 9025: the id stays
+                            (app,)).fetchone()[0] == c  # 0135: the id stays
     assert records(event) == [("application_events", b, None)]
     assert records(app) == [("user_signups", b, spend[1][0]), ("user_signups", c, None)]
 

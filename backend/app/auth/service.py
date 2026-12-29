@@ -64,7 +64,7 @@ VERIFY_ACCOUNT_LIMIT = ("auth:verify-email", 3, 3600)  # per account (the #200 e
 VERIFY_CONFIRM_LIMIT = ("auth:verify-confirm", 20, 3600)  # link redemptions per client address per hour
 ADMIN_SITE_ONLY = "Administrators sign in on the admin site."
 CHECK_EMAIL = "Check your email: we sent you a link to confirm your address. Open it, then sign in again."
-INVITER_NOT_SIGNED_IN = "an invitation names an administrator who is signed in"  # migration 9027's trigger
+INVITER_NOT_SIGNED_IN = "an invitation names an administrator who is signed in"  # migration 0137's trigger
 BAD_VERIFY_LINK = "This confirmation link is invalid or has expired. Sign in again to get a new one."
 RESET_EMAIL_DEADLINE_SECONDS = 15.0
 

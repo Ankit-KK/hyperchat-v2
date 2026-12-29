@@ -136,7 +136,7 @@ def as_statement(uid: str, action: str, target_: str, params: dict) -> tuple[str
 
 
 def reject_params(signup_id: str, reason: str) -> dict:
-    """What rejecting this application approves now (migration 9026), read as an administrator would see it."""
+    """What rejecting this application approves now (migration 0136), read as an administrator would see it."""
     with fixture_db() as conn:
         email, at = conn.execute("SELECT lower(email::text), (extract(epoch FROM reviewed_at) * 1000000)::bigint "
                                  "FROM public.user_signups WHERE id = %s", (signup_id,)).fetchone()

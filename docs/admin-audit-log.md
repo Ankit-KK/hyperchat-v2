@@ -16,7 +16,7 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
   change. `session`: the account the API named, without a passkey. The records of migrations 0135 and 0137
   (below) need an administrator who is signed in. Empty: not
   an account, not recorded, or from before migration 0135 with a passkey whose purpose is not certain. It comes from
-  `stepup_actor_records` through `admin_record_proof()` (migration 0136, `9026` until its turn), which the API may only
+  `stepup_actor_records` through `admin_record_proof()` (migration 0136), which the API may only
   ask about one record at a time. The admin site shows it beside the account.
 - **Never returned:** notes and reasons (only `has_note`), names, email addresses, KYC results, payment ids.
 
@@ -53,7 +53,7 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 - **Privacy:** ids, codes, times and counts only. After an account is deleted its id stays and names nobody in the live
   database; a backup may hold the name until it expires.
 
-## Which records can be trusted (migration 0135; `9025` until its turn)
+## Which records can be trusted (migration 0135)
 
 **The API's own login roles (`hyperchat_app`, `hyperchat_auth`) can only add a true event.**
 
@@ -108,7 +108,7 @@ the owner, for migrations or as `hyperchat_stepup`, which makes the passkey gran
 This does not claim complete protection against concurrent changes; the documented limits are in the internal
 design record.
 
-## Only an administrator who is signed in (migration 0137; `9027` until its turn)
+## Only an administrator who is signed in (migration 0137)
 
 **Until the write is finished:** each of 0137's functions that writes also calls `admin_session_hold` (above), after its
 own locks and before its first write. The two reads only check, through `admin_session_present` (0122), so a statement or

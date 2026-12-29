@@ -174,7 +174,7 @@ def test_invite_list_pages_with_a_total(app):
     _admin(app)
     L = "/api/v1/admin/invites"
     before = app.get(L).json()["total"]
-    inviter = acting_admin().user.id  # an invitation the API writes names a signed-in administrator (9027)
+    inviter = acting_admin().user.id  # an invitation the API writes names a signed-in administrator (0137)
     with db("hyperchat_auth") as conn:  # one created_at for all three: the order must still be stable across pages
         conn.execute("INSERT INTO public.user_invites (email, role, token_hash, invited_by, expires_at) SELECT "
                      "'page' || n || %s, 'user', md5(%s || n) || md5(n || %s), %s, now() + interval '1 day' "

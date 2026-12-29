@@ -54,7 +54,7 @@ def session_of(browser) -> tuple[str, str]:
 
 
 def record(a, h, agency_id: str, action: str = "verify", fields: dict | None = None, reason: str | None = None):
-    """As the admin page: the request, then, when the API asks for a passkey (9024: always), once more with a grant for
+    """As the admin page: the request, then, when the API asks for a passkey (0133: always), once more with a grant for
     exactly what it named, from this browser's own session."""
     send = lambda extra: a.post(f"{AG}/{agency_id}/verification", headers={**h, **extra}, json={  # noqa: E731
         "action": action, "fields": FIELDS if fields is None else fields, "evidence": EVIDENCE, "reason": reason})
@@ -441,7 +441,7 @@ def test_an_activation_is_dated_after_its_locks(portal, identity):  # noqa: F811
 
 
 def test_an_activation_whose_administrator_expires_during_the_identity_check_is_refused(portal, identity):  # noqa: F811
-    """9027: the first check has passed and holds the session, so only the clock can end it. The second one, after the
+    """0137: the first check has passed and holds the session, so only the clock can end it. The second one, after the
     identity check, is an error, so the route undoes the whole transaction (the answer:
     test_administrator_session_answers_units.py)."""
     aff, uid, _ = onboarded(portal, "aver-late")

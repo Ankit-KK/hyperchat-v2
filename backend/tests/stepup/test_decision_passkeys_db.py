@@ -1,4 +1,4 @@
-"""Migration 9026 (0136): rejecting a creator's or an agency's application and an administrator's rename each need a
+"""Migration 0136: rejecting a creator's or an agency's application and an administrator's rename each need a
 passkey for exactly that, in draft too. The first tests use the API's own database role directly; the last ones
 go through the routes. `mode`: both enforcement states."""
 
@@ -274,7 +274,7 @@ def test_only_the_api_may_ask_and_an_old_grant_is_not_called_proof(verifier):  #
         assert conn.execute("SELECT public.admin_record_proof('application_events', %s)", (note,)).fetchone()[0] == "session"
         with pytest.raises(REFUSED):
             conn.execute("SELECT 1 FROM public.stepup_actor_records")
-    with guards_off("stepup_actor_records") as conn:  # a record from before 9025
+    with guards_off("stepup_actor_records") as conn:  # a record from before 0135
         conn.execute("UPDATE public.stepup_actor_records SET xact = NULL WHERE source_id = %s", (app,))
     with db() as conn:
         assert conn.execute(ask, (app,)).fetchone()[0] is None

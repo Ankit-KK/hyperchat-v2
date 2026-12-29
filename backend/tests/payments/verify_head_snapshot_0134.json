@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "9029": "0480f810e1fb790e3ae41e3b23c61214d9310a23fc627524949a33fd44568432"
+  "0134": "e9cbf9e36749f7a01b77d222621ed2ac78e76be0df65da5106006cb858ff22f2"
  },
  "behaviours": {
-  "0480f810e1fb790e3ae41e3b23c61214d9310a23fc627524949a33fd44568432": {
+  "e9cbf9e36749f7a01b77d222621ed2ac78e76be0df65da5106006cb858ff22f2": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -4176,24 +4176,6 @@
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history",
       "role|hyperchat_worker|role_attribute:missing"
      ],
-     "exec:admin_account_record": [
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):PUBLIC:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_alertdelivery:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_history:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_invoice_scan:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_ledger:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_ledger_poster:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_lifecycle:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_migrator:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_paymonitor:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_payrecovery:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_rates:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_readonly:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_settle:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_stepup:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_worker:EXECUTE",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
      "exec:admin_closed_history": [
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):PUBLIC:EXECUTE",
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):hyperchat_alertdelivery:EXECUTE",
@@ -4211,26 +4193,6 @@
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):hyperchat_settle:EXECUTE",
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):hyperchat_stepup:EXECUTE",
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):hyperchat_worker:EXECUTE",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "exec:admin_session_hold": [
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):PUBLIC:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_alertdelivery:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_app:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_auth:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_history:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_invoice_scan:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_ledger:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_ledger_poster:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_lifecycle:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_migrator:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_paymonitor:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_payrecovery:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_rates:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_readonly:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_settle:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_stepup:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "exec:admin_session_present": [
@@ -4444,26 +4406,6 @@
       "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_settle:EXECUTE",
       "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_stepup:EXECUTE",
       "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_worker:EXECUTE",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "exec:auth_guard_sessions": [
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():PUBLIC:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_alertdelivery:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_app:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_auth:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_history:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_invoice_scan:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_ledger:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_ledger_poster:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_lifecycle:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_migrator:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_paymonitor:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_payrecovery:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_rates:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_readonly:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_settle:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_stepup:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "exec:donation_accounting_apply": [
@@ -6871,6 +6813,25 @@
       "function|payment_attempt_mark_final|function_acl:payment_attempt_mark_final(p_order_id text, p_provider jsonb):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "exec:payment_capture_resolve": [
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):PUBLIC:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_auth:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_history:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_ledger:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_ledger_poster:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_migrator:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_paymonitor:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_rates:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_readonly:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_settle:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_stepup:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_worker:EXECUTE",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "exec:payment_evidence_fp": [
       "function|payment_evidence_fp|function_acl:payment_evidence_fp(p_donation uuid):PUBLIC:EXECUTE",
       "function|payment_evidence_fp|function_acl:payment_evidence_fp(p_donation uuid):hyperchat_alertdelivery:EXECUTE",
@@ -7115,22 +7076,22 @@
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "exec:payment_refund_confirm": [
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):PUBLIC:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_alertdelivery:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_auth:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_history:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_invoice_scan:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_ledger:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_ledger_poster:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_lifecycle:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_migrator:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_paymonitor:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_payrecovery:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_rates:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_readonly:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_settle:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_stepup:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_worker:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):PUBLIC:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_auth:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_history:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_ledger:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_ledger_poster:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_migrator:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_paymonitor:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_rates:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_readonly:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_settle:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_stepup:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "exec:payment_reversal_monitor": [
@@ -7418,79 +7379,6 @@
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_readonly:EXECUTE",
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_settle:EXECUTE",
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_stepup:EXECUTE",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "exec:stepup_approve_credential": [
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):PUBLIC:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_alertdelivery:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_app:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_auth:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_history:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_invoice_scan:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_ledger:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_ledger_poster:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_lifecycle:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_migrator:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_paymonitor:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_payrecovery:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_rates:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_readonly:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_settle:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_stepup:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_worker:EXECUTE",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "exec:stepup_consume": [
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):PUBLIC:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_alertdelivery:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_history:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_invoice_scan:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_ledger:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_ledger_poster:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_migrator:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_paymonitor:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_payrecovery:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_rates:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_readonly:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_settle:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_stepup:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_worker:EXECUTE",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "exec:stepup_guard_challenges": [
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():PUBLIC:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_alertdelivery:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_app:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_auth:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_history:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_invoice_scan:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_ledger:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_ledger_poster:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_lifecycle:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_migrator:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_paymonitor:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_payrecovery:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_rates:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_readonly:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_settle:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_stepup:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_worker:EXECUTE",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "exec:stepup_session_aal": [
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):PUBLIC:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_alertdelivery:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_history:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_invoice_scan:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_ledger:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_ledger_poster:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_migrator:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_paymonitor:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_payrecovery:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_rates:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_readonly:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_settle:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_worker:EXECUTE",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "exec:stripe_charge_parse": [
@@ -8210,16 +8098,8 @@
      "pristine": [
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
-     "proisstrict:admin_account_record": [
-      "function|admin_account_record|function_attr:proisstrict",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
      "proisstrict:admin_closed_history": [
       "function|admin_closed_history|function_attr:proisstrict",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "proisstrict:admin_session_hold": [
-      "function|admin_session_hold|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "proisstrict:admin_session_present": [
@@ -8264,10 +8144,6 @@
      ],
      "proisstrict:alert_next_attempt_at": [
       "function|alert_next_attempt_at|function_attr:proisstrict",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "proisstrict:auth_guard_sessions": [
-      "function|auth_guard_sessions|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "proisstrict:donation_accounting_apply": [
@@ -8762,6 +8638,10 @@
       "function|payment_attempt_mark_final|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "proisstrict:payment_capture_resolve": [
+      "function|payment_capture_resolve|function_attr:proisstrict",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "proisstrict:payment_evidence_fp": [
       "function|payment_evidence_fp|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
@@ -8878,22 +8758,6 @@
       "function|set_updated_at|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
-     "proisstrict:stepup_approve_credential": [
-      "function|stepup_approve_credential|function_attr:proisstrict",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "proisstrict:stepup_consume": [
-      "function|stepup_consume|function_attr:proisstrict",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "proisstrict:stepup_guard_challenges": [
-      "function|stepup_guard_challenges|function_attr:proisstrict",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "proisstrict:stepup_session_aal": [
-      "function|stepup_session_aal|function_attr:proisstrict",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
      "proisstrict:stripe_charge_parse": [
       "function|stripe_charge_parse|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
@@ -8950,16 +8814,8 @@
       "function|system_alert_record|function_attr:proisstrict",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
-     "prosecdef:admin_account_record": [
-      "function|admin_account_record|security",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
      "prosecdef:admin_closed_history": [
       "function|admin_closed_history|security",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "prosecdef:admin_session_hold": [
-      "function|admin_session_hold|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "prosecdef:admin_session_present": [
@@ -9004,10 +8860,6 @@
      ],
      "prosecdef:alert_next_attempt_at": [
       "function|alert_next_attempt_at|security",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "prosecdef:auth_guard_sessions": [
-      "function|auth_guard_sessions|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "prosecdef:donation_accounting_apply": [
@@ -9502,6 +9354,10 @@
       "function|payment_attempt_mark_final|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
+     "prosecdef:payment_capture_resolve": [
+      "function|payment_capture_resolve|security",
+      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
+     ],
      "prosecdef:payment_evidence_fp": [
       "function|payment_evidence_fp|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
@@ -9616,22 +9472,6 @@
      ],
      "prosecdef:set_updated_at": [
       "function|set_updated_at|security",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "prosecdef:stepup_approve_credential": [
-      "function|stepup_approve_credential|security",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "prosecdef:stepup_consume": [
-      "function|stepup_consume|security",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "prosecdef:stepup_guard_challenges": [
-      "function|stepup_guard_challenges|security",
-      "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
-     ],
-     "prosecdef:stepup_session_aal": [
-      "function|stepup_session_aal|security",
       "role|hyperchat_owner|role_edge:hyperchat_owner->hyperchat_history"
      ],
      "prosecdef:stripe_charge_parse": [
@@ -26738,23 +26578,6 @@
      "drop:hyperchat_worker": [
       "role|hyperchat_worker|role_attribute:missing"
      ],
-     "exec:admin_account_record": [
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):PUBLIC:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_alertdelivery:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_history:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_invoice_scan:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_ledger:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_ledger_poster:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_lifecycle:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_migrator:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_paymonitor:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_payrecovery:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_rates:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_readonly:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_settle:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_stepup:EXECUTE",
-      "function|admin_account_record|function_acl:admin_account_record(p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer):hyperchat_worker:EXECUTE"
-     ],
      "exec:admin_closed_history": [
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):PUBLIC:EXECUTE",
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):hyperchat_alertdelivery:EXECUTE",
@@ -26772,25 +26595,6 @@
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):hyperchat_settle:EXECUTE",
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):hyperchat_stepup:EXECUTE",
       "function|admin_closed_history|function_acl:admin_closed_history(p_since timestamp with time zone, p_until timestamp with time zone):hyperchat_worker:EXECUTE"
-     ],
-     "exec:admin_session_hold": [
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):PUBLIC:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_alertdelivery:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_app:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_auth:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_history:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_invoice_scan:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_ledger:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_ledger_poster:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_lifecycle:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_migrator:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_paymonitor:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_payrecovery:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_rates:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_readonly:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_settle:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_stepup:EXECUTE",
-      "function|admin_session_hold|function_acl:admin_session_hold(p_actor uuid):hyperchat_worker:EXECUTE"
      ],
      "exec:admin_session_present": [
       "function|admin_session_present|function_acl:admin_session_present(p_actor uuid):PUBLIC:EXECUTE",
@@ -26993,25 +26797,6 @@
       "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_settle:EXECUTE",
       "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_stepup:EXECUTE",
       "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_worker:EXECUTE"
-     ],
-     "exec:auth_guard_sessions": [
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():PUBLIC:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_alertdelivery:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_app:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_auth:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_history:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_invoice_scan:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_ledger:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_ledger_poster:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_lifecycle:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_migrator:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_paymonitor:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_payrecovery:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_rates:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_readonly:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_settle:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_stepup:EXECUTE",
-      "function|auth_guard_sessions|function_acl:auth_guard_sessions():hyperchat_worker:EXECUTE"
      ],
      "exec:donation_accounting_apply": [
       "function|donation_accounting_apply|function_acl:donation_accounting_apply(p_donation uuid, p_reversed bigint, p_hold text, p_flags text[], p_refs text[]):PUBLIC:EXECUTE",
@@ -29295,6 +29080,24 @@
       "function|payment_attempt_mark_final|function_acl:payment_attempt_mark_final(p_order_id text, p_provider jsonb):hyperchat_stepup:EXECUTE",
       "function|payment_attempt_mark_final|function_acl:payment_attempt_mark_final(p_order_id text, p_provider jsonb):hyperchat_worker:EXECUTE"
      ],
+     "exec:payment_capture_resolve": [
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):PUBLIC:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_auth:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_history:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_ledger:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_ledger_poster:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_migrator:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_paymonitor:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_rates:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_readonly:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_settle:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_stepup:EXECUTE",
+      "function|payment_capture_resolve|function_acl:payment_capture_resolve(p_payment_id text, p_resolution text, p_refund_id text):hyperchat_worker:EXECUTE"
+     ],
      "exec:payment_evidence_fp": [
       "function|payment_evidence_fp|function_acl:payment_evidence_fp(p_donation uuid):PUBLIC:EXECUTE",
       "function|payment_evidence_fp|function_acl:payment_evidence_fp(p_donation uuid):hyperchat_alertdelivery:EXECUTE",
@@ -29526,22 +29329,22 @@
       "function|payment_recover_captured_stripe|function_acl:payment_recover_captured_stripe(p_order_id text, p_evidence jsonb, p_operator text, p_reason text, p_amount_ack text):hyperchat_worker:EXECUTE"
      ],
      "exec:payment_refund_confirm": [
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):PUBLIC:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_alertdelivery:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_auth:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_history:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_invoice_scan:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_ledger:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_ledger_poster:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_lifecycle:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_migrator:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_paymonitor:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_payrecovery:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_rates:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_readonly:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_settle:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_stepup:EXECUTE",
-      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_worker:EXECUTE"
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):PUBLIC:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_auth:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_history:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_ledger:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_ledger_poster:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_migrator:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_paymonitor:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_rates:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_readonly:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_settle:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_stepup:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text):hyperchat_worker:EXECUTE"
      ],
      "exec:payment_reversal_monitor": [
       "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):PUBLIC:EXECUTE",
@@ -29814,75 +29617,6 @@
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_readonly:EXECUTE",
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_settle:EXECUTE",
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_stepup:EXECUTE"
-     ],
-     "exec:stepup_approve_credential": [
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):PUBLIC:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_alertdelivery:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_app:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_auth:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_history:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_invoice_scan:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_ledger:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_ledger_poster:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_lifecycle:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_migrator:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_paymonitor:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_payrecovery:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_rates:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_readonly:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_settle:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_stepup:EXECUTE",
-      "function|stepup_approve_credential|function_acl:stepup_approve_credential(p_email text, p_fingerprint text, p_operator text, p_verified_by text):hyperchat_worker:EXECUTE"
-     ],
-     "exec:stepup_consume": [
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):PUBLIC:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_alertdelivery:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_history:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_invoice_scan:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_ledger:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_ledger_poster:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_migrator:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_paymonitor:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_payrecovery:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_rates:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_readonly:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_settle:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_stepup:EXECUTE",
-      "function|stepup_consume|function_acl:stepup_consume(p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text):hyperchat_worker:EXECUTE"
-     ],
-     "exec:stepup_guard_challenges": [
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():PUBLIC:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_alertdelivery:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_app:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_auth:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_history:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_invoice_scan:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_ledger:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_ledger_poster:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_lifecycle:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_migrator:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_paymonitor:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_payrecovery:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_rates:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_readonly:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_settle:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_stepup:EXECUTE",
-      "function|stepup_guard_challenges|function_acl:stepup_guard_challenges():hyperchat_worker:EXECUTE"
-     ],
-     "exec:stepup_session_aal": [
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):PUBLIC:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_alertdelivery:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_history:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_invoice_scan:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_ledger:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_ledger_poster:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_migrator:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_paymonitor:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_payrecovery:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_rates:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_readonly:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_settle:EXECUTE",
-      "function|stepup_session_aal|function_acl:stepup_session_aal(p_session uuid):hyperchat_worker:EXECUTE"
      ],
      "exec:stripe_charge_parse": [
       "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):PUBLIC:EXECUTE",
@@ -30465,14 +30199,8 @@
       "relation|system_alerts|ownership:system_alerts"
      ],
      "pristine": [],
-     "proisstrict:admin_account_record": [
-      "function|admin_account_record|function_attr:proisstrict"
-     ],
      "proisstrict:admin_closed_history": [
       "function|admin_closed_history|function_attr:proisstrict"
-     ],
-     "proisstrict:admin_session_hold": [
-      "function|admin_session_hold|function_attr:proisstrict"
      ],
      "proisstrict:admin_session_present": [
       "function|admin_session_present|function_attr:proisstrict"
@@ -30506,9 +30234,6 @@
      ],
      "proisstrict:alert_next_attempt_at": [
       "function|alert_next_attempt_at|function_attr:proisstrict"
-     ],
-     "proisstrict:auth_guard_sessions": [
-      "function|auth_guard_sessions|function_attr:proisstrict"
      ],
      "proisstrict:donation_accounting_apply": [
       "function|donation_accounting_apply|function_attr:proisstrict"
@@ -30879,6 +30604,9 @@
      "proisstrict:payment_attempt_mark_final": [
       "function|payment_attempt_mark_final|function_attr:proisstrict"
      ],
+     "proisstrict:payment_capture_resolve": [
+      "function|payment_capture_resolve|function_attr:proisstrict"
+     ],
      "proisstrict:payment_evidence_fp": [
       "function|payment_evidence_fp|function_attr:proisstrict"
      ],
@@ -30966,18 +30694,6 @@
      "proisstrict:set_updated_at": [
       "function|set_updated_at|function_attr:proisstrict"
      ],
-     "proisstrict:stepup_approve_credential": [
-      "function|stepup_approve_credential|function_attr:proisstrict"
-     ],
-     "proisstrict:stepup_consume": [
-      "function|stepup_consume|function_attr:proisstrict"
-     ],
-     "proisstrict:stepup_guard_challenges": [
-      "function|stepup_guard_challenges|function_attr:proisstrict"
-     ],
-     "proisstrict:stepup_session_aal": [
-      "function|stepup_session_aal|function_attr:proisstrict"
-     ],
      "proisstrict:stripe_charge_parse": [
       "function|stripe_charge_parse|function_attr:proisstrict"
      ],
@@ -31020,14 +30736,8 @@
      "proisstrict:system_alert_record": [
       "function|system_alert_record|function_attr:proisstrict"
      ],
-     "prosecdef:admin_account_record": [
-      "function|admin_account_record|security"
-     ],
      "prosecdef:admin_closed_history": [
       "function|admin_closed_history|security"
-     ],
-     "prosecdef:admin_session_hold": [
-      "function|admin_session_hold|security"
      ],
      "prosecdef:admin_session_present": [
       "function|admin_session_present|security"
@@ -31061,9 +30771,6 @@
      ],
      "prosecdef:alert_next_attempt_at": [
       "function|alert_next_attempt_at|security"
-     ],
-     "prosecdef:auth_guard_sessions": [
-      "function|auth_guard_sessions|security"
      ],
      "prosecdef:donation_accounting_apply": [
       "function|donation_accounting_apply|security"
@@ -31434,6 +31141,9 @@
      "prosecdef:payment_attempt_mark_final": [
       "function|payment_attempt_mark_final|security"
      ],
+     "prosecdef:payment_capture_resolve": [
+      "function|payment_capture_resolve|security"
+     ],
      "prosecdef:payment_evidence_fp": [
       "function|payment_evidence_fp|security"
      ],
@@ -31520,18 +31230,6 @@
      ],
      "prosecdef:set_updated_at": [
       "function|set_updated_at|security"
-     ],
-     "prosecdef:stepup_approve_credential": [
-      "function|stepup_approve_credential|security"
-     ],
-     "prosecdef:stepup_consume": [
-      "function|stepup_consume|security"
-     ],
-     "prosecdef:stepup_guard_challenges": [
-      "function|stepup_guard_challenges|security"
-     ],
-     "prosecdef:stepup_session_aal": [
-      "function|stepup_session_aal|security"
      ],
      "prosecdef:stripe_charge_parse": [
       "function|stripe_charge_parse|security"
@@ -44393,10 +44091,10 @@
   }
  },
  "heads": {
-  "9029": "1bde369cc6d30b2d95b293ee7975956b94abf7b6030c766fcfbfbf0ecb4c7101"
+  "0134": "69b1dac57157e3de393633622df0e61eb861e5bc83c775de413c6607a427e757"
  },
  "snapshots": {
-  "1bde369cc6d30b2d95b293ee7975956b94abf7b6030c766fcfbfbf0ecb4c7101": {
+  "69b1dac57157e3de393633622df0e61eb861e5bc83c775de413c6607a427e757": {
    "column_acl": [
     [
      "donations",
@@ -44724,9 +44422,7 @@
     ]
    ],
    "definers": [
-    "admin_account_record",
     "admin_closed_history",
-    "admin_session_hold",
     "admin_session_present",
     "agency_commission_post",
     "agency_commission_post_pending",
@@ -44800,6 +44496,7 @@
     "payment_accounting_set_state",
     "payment_accounting_settle_failed",
     "payment_attempt_mark_final",
+    "payment_capture_resolve",
     "payment_evidence_fp",
     "payment_launch_readiness",
     "payment_monitor_alert",
@@ -44821,8 +44518,6 @@
     "razorpay_webhook_signer",
     "realtime_emit",
     "realtime_outbox_purge",
-    "stepup_consume",
-    "stepup_session_aal",
     "stripe_webhook_receive",
     "stripe_webhook_signer",
     "system_alert_batch_delivered",
@@ -44833,14 +44528,9 @@
     "system_alert_record"
    ],
    "fn_acls": {
-    "admin_account_record": [
-     "hyperchat_app",
-     "hyperchat_auth"
-    ],
     "admin_closed_history": [
      "hyperchat_app"
     ],
-    "admin_session_hold": [],
     "admin_session_present": [],
     "agency_commission_post": [
      "hyperchat_ledger"
@@ -44863,7 +44553,6 @@
      "hyperchat_app",
      "hyperchat_readonly"
     ],
-    "auth_guard_sessions": [],
     "donation_accounting_apply": [
      "hyperchat_app"
     ],
@@ -45091,6 +44780,9 @@
     "payment_attempt_mark_final": [
      "hyperchat_app"
     ],
+    "payment_capture_resolve": [
+     "hyperchat_app"
+    ],
     "payment_evidence_fp": [],
     "payment_evidence_guard": [],
     "payment_launch_readiness": [
@@ -45172,19 +44864,6 @@
      "hyperchat_app",
      "hyperchat_worker"
     ],
-    "stepup_approve_credential": [],
-    "stepup_consume": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_lifecycle"
-    ],
-    "stepup_guard_challenges": [],
-    "stepup_session_aal": [
-     "hyperchat_app",
-     "hyperchat_auth",
-     "hyperchat_lifecycle",
-     "hyperchat_stepup"
-    ],
     "stripe_charge_parse": [],
     "stripe_integrity_parse": [],
     "stripe_webhook_receive": [
@@ -45221,16 +44900,6 @@
     ]
    },
    "functions": {
-    "admin_account_record": {
-     "args": "p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, p_new_active boolean, p_sessions integer",
-     "lanname": "plpgsql",
-     "proconfig": [
-      "search_path=pg_catalog, pg_temp"
-     ],
-     "provolatile": "v",
-     "returns": "uuid",
-     "strict": false
-    },
     "admin_closed_history": {
      "args": "p_since timestamp with time zone, p_until timestamp with time zone",
      "lanname": "sql",
@@ -45239,16 +44908,6 @@
      ],
      "provolatile": "s",
      "returns": "record",
-     "strict": false
-    },
-    "admin_session_hold": {
-     "args": "p_actor uuid",
-     "lanname": "plpgsql",
-     "proconfig": [
-      "search_path=pg_catalog, pg_temp"
-     ],
-     "provolatile": "v",
-     "returns": "boolean",
      "strict": false
     },
     "admin_session_present": {
@@ -45359,16 +45018,6 @@
      ],
      "provolatile": "s",
      "returns": "timestamp with time zone",
-     "strict": false
-    },
-    "auth_guard_sessions": {
-     "args": "",
-     "lanname": "plpgsql",
-     "proconfig": [
-      "search_path=pg_catalog, public"
-     ],
-     "provolatile": "v",
-     "returns": "trigger",
      "strict": false
     },
     "donation_accounting_apply": {
@@ -46600,6 +46249,16 @@
      "returns": "text",
      "strict": false
     },
+    "payment_capture_resolve": {
+     "args": "p_payment_id text, p_resolution text, p_refund_id text",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "record",
+     "strict": false
+    },
     "payment_evidence_fp": {
      "args": "p_donation uuid",
      "lanname": "sql",
@@ -46731,7 +46390,7 @@
      "strict": false
     },
     "payment_refund_confirm": {
-     "args": "p_payment_id text, p_reason text, p_reference text, p_actor uuid",
+     "args": "p_payment_id text, p_reason text, p_reference text",
      "lanname": "plpgsql",
      "proconfig": [
       "search_path=pg_catalog, pg_temp"
@@ -46888,46 +46547,6 @@
      ],
      "provolatile": "v",
      "returns": "trigger",
-     "strict": false
-    },
-    "stepup_approve_credential": {
-     "args": "p_email text, p_fingerprint text, p_operator text, p_verified_by text",
-     "lanname": "plpgsql",
-     "proconfig": [
-      "search_path=pg_catalog, public"
-     ],
-     "provolatile": "v",
-     "returns": "text",
-     "strict": false
-    },
-    "stepup_consume": {
-     "args": "p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, p_params_hash text",
-     "lanname": "plpgsql",
-     "proconfig": [
-      "search_path=pg_catalog, public, pg_temp"
-     ],
-     "provolatile": "v",
-     "returns": "text",
-     "strict": false
-    },
-    "stepup_guard_challenges": {
-     "args": "",
-     "lanname": "plpgsql",
-     "proconfig": [
-      "search_path=pg_catalog, public"
-     ],
-     "provolatile": "v",
-     "returns": "trigger",
-     "strict": false
-    },
-    "stepup_session_aal": {
-     "args": "p_session uuid",
-     "lanname": "sql",
-     "proconfig": [
-      "search_path=pg_catalog, public, pg_temp"
-     ],
-     "provolatile": "s",
-     "returns": "smallint",
      "strict": false
     },
     "stripe_charge_parse": {
@@ -47362,9 +46981,7 @@
     "admin_closed_history": "hyperchat_history"
    },
    "pins": {
-    "admin_account_record": "a3c7c024010f759c20cad06585635d72",
     "admin_closed_history": "4c1da4039dc2ab5e04a047c320b5ac7c",
-    "admin_session_hold": "b42cc529771a013093710d1621e9e082",
     "admin_session_present": "71d25a9f4dce00ae1156e194ba974c49",
     "agency_commission_post": "f2aa601bbaf903b362a9cf47f34ca95a",
     "agency_commission_post_pending": "9595d4f6b87bd45c0abb176f6398bfbb",
@@ -47372,11 +46989,10 @@
     "agency_invoice_payment_reference_claim": "cd4e0706e46b1c664a2166d2f6072004",
     "agency_invoice_payment_reference_release": "cea6b44d44353d89a7987e868245e2d0",
     "agency_payment_safeguard_guard": "f2bc0d87f17c6b85f0548d7fc055deb5",
-    "agency_payment_safeguards_missing": "8b71340b0b1b9d028e6695aa4bb5bb18",
+    "agency_payment_safeguards_missing": "602752dca34b5e126c6aed1488218036",
     "alert_channel_result": "eb12e8f4556e97b5c8127f83e0bde4f2",
     "alert_delivery_health": "9f1488bb5f0db792c473663364b66178",
     "alert_next_attempt_at": "62eea038c50cd1b0ff77e3e1b0bd12b3",
-    "auth_guard_sessions": "a2ad2afe7a8afcff674a9a2511d5af1c",
     "donation_accounting_apply": "5193c012c6ae5531d75200b5b60e8f2f",
     "donation_accounting_core": "e19f875a2e38ba98b0ae3d94b186a45e",
     "donation_audio_replay": "e81609626e8ff018d956da48b93bcd9c",
@@ -47399,11 +47015,11 @@
     "kyc_hmac_sha256": "be6c39a3c9dd01b6c8f9102b080820e5",
     "ledger_adjustment_post": "ea7b8b5ee30e534778e0bbb64736aa3a",
     "ledger_adjustments_guard": "6e22257b5a6001d911f0d80dcba5db0b",
-    "ledger_admin_creator_rates": "418742c24baf988c54c3525c8fe7eea3",
+    "ledger_admin_creator_rates": "b9201d5e36aafb4af0e77935223eb936",
     "ledger_admin_entries": "580199c0981e5fef88769a84da63a334",
     "ledger_admin_summary": "49bdfd88b808bb807b606ba29babc2f3",
     "ledger_carry_forward": "f0660f00735cbe371e692b8f8f05ca1d",
-    "ledger_creator_rate_set": "9967ba7b80cfb48426d1884ea9ee2a49",
+    "ledger_creator_rate_set": "4d0503bef56c52b49c6e4bfa7c0ad03a",
     "ledger_creator_rates_guard": "68e43dcb41c021cd96135e58a13d28b6",
     "ledger_entries_append_only": "505d4775cc4212b3465dada2ac70fd95",
     "ledger_fx_account_holds": "77b6ad5635a5b2dd383a530b24b59962",
@@ -47500,6 +47116,7 @@
     "payment_accounting_settle_failed": "f890f38f126c895a3ad371367797cdcd",
     "payment_accounting_state_guard": "cfe45cfb93b783eb743ab686f7a75e0a",
     "payment_attempt_mark_final": "98a0c1e5835e6405c02958ab5684e812",
+    "payment_capture_resolve": "1b6afdc8b80970b19658439caff43d27",
     "payment_evidence_fp": "b77b0165a8bb101cd87d8d1d68ea87dd",
     "payment_evidence_guard": "c3612b809be594eec6a03f210ca2aee2",
     "payment_launch_readiness": "3a82ba51710a7e3f946229ecaf405cb6",
@@ -47513,7 +47130,7 @@
     "payment_reconciler_record": "2627169aad48fd26c7841c19c3072f5c",
     "payment_recover_captured": "c0e60ef5751916406bacd8a85ca7af2c",
     "payment_recover_captured_stripe": "6c23230629dc7977ee627643a40851f4",
-    "payment_refund_confirm": "12ab903027c8a366496db66ddc255017",
+    "payment_refund_confirm": "ce71e7fce00b9ad64cb4b62940f23e9d",
     "payment_reversal_monitor": "9d9e84d6585e248f7da05dd7f3bf9cdd",
     "payment_reversal_monitor_failed": "e529c363916b870356a36b5ff3b7fb1d",
     "payment_stripe_coverage": "57840401b6da46409aaa81b7f96f7da7",
@@ -47529,10 +47146,6 @@
     "realtime_outbox_purge": "e622a8adc91405976fad7b518ffc729d",
     "realtime_outbox_state_guard": "f38605d7a38bcde8e7d52d12886a8813",
     "set_updated_at": "a09aad262b073272ea783771aa8e40de",
-    "stepup_approve_credential": "0a138f5a8a82456bfd321d905e3f3616",
-    "stepup_consume": "416c9b810bcd3d84366ab78aaa6fb674",
-    "stepup_guard_challenges": "32f499f3c5f1b622676e6d1fa05bb5e1",
-    "stepup_session_aal": "11266f3ea4b5b1a43be1138044b17ef7",
     "stripe_charge_parse": "40413224e51677f7276899359f9d154c",
     "stripe_integrity_parse": "b99b9e73e317ef8babf1c9cd7eaf63ae",
     "stripe_webhook_receive": "70d2df004489e71b60f85093ce15fee7",
@@ -47546,7 +47159,7 @@
     "system_alert_delivered": "3f4ccc40bbc69cbee2b9e26c814f7337",
     "system_alert_delivery_status": "0dac4ee63f7b221ac607b0f924bdf15f",
     "system_alert_rearm": "a4d5a79fd83df63e48204ec9c3c1ec03",
-    "system_alert_record": "f3a5ac94b82b570851dd8cfc1955d573"
+    "system_alert_record": "e6d2a8051529b006d341415b202e934c"
    },
    "read_relations": [
     "agency_commission_accruals",

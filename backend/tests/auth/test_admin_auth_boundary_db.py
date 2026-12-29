@@ -432,7 +432,7 @@ def test_role_grants_are_exactly_the_boundary(app):
         guards = conn.execute("SELECT count(*) FROM pg_proc WHERE proname LIKE 'auth_guard_%%' "
                               "AND has_function_privilege('hyperchat_app', oid, 'EXECUTE')").fetchone()[0]
     assert dict(rows) == {"password_reset_tokens": "INSERT,SELECT,UPDATE", "sessions": "INSERT,SELECT,UPDATE",
-                          # 9025: its writes to users and application_events are column rights (the restore check
+                          # 0135: its writes to users and application_events are column rights (the restore check
                           # pins the columns): no id, and no id or time of an event
                           "d1_hash_import_ledger": "INSERT,SELECT",  # 0118: the legacy password import runs as it
                           "streamers": "SELECT", "user_identities": "DELETE,INSERT,SELECT,UPDATE",

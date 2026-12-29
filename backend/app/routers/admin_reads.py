@@ -85,7 +85,9 @@ async def payment_integrity(request: Request, since: date | None = None,
 async def captured_without_donation(request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
     """Money Razorpay captured (or authorized) on an order with no V2 donation (an unknown order, or an imported
     legacy order, never applied), not yet marked resolved, oldest first. Each must be refunded by hand in the Razorpay
-    dashboard, then resolved with POST .../{payment_id}/resolve."""
+    dashboard, then resolved with POST .../{payment_id}/resolve. Each row carries every value of the case that approval
+    binds: account, id (alert_id), amount_paise (amount_minor), currency, imported_donation_id (donation_id), order_id,
+    provider, refunded_paise (refunded_minor; 0: no signed refund on record)."""
     admin_service(request)  # 503 without a database
     return {"captured_without_donation": await alerts.Alerts(request.app.state.db.connection).open_captures()}
 

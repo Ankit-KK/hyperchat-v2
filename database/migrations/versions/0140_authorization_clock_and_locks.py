@@ -1,8 +1,8 @@
 """An approval, its passkey and its session stay valid until the protected action is finished (owner 2026-12-23, 0140).
 Draft: deployment needs its own go.
 
-Revision ID: 9030 (placeholder; 0140 is allocated and is taken at the merge, after 0139)
-Revises: 9029 (0139), which put six of the nine under the payment verifier's watch
+Revision ID: 0140
+Revises: 0139, which put six of the nine under the payment verifier's watch
 
 Nine functions change their text. Names, arguments, results, owners and rights stay; no table, right or stored row changes.
 
@@ -34,8 +34,8 @@ import types
 
 from alembic import op
 
-revision = "9030"
-down_revision = "9029"
+revision = "0140"
+down_revision = "0139"
 branch_labels = None
 depends_on = None
 
@@ -43,7 +43,7 @@ HERE = pathlib.Path(__file__)
 
 
 def _load(name: str):
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9030", HERE.with_name(name))
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_0140", HERE.with_name(name))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -69,7 +69,7 @@ def _change(sql: str, *changes: tuple[str, str]) -> str:
     return sql
 
 
-_RECORDS = _load("9025_audit_record_rights.py")
+_RECORDS = _load("0135_audit_record_rights.py")
 _GUARD = _RECORDS.isolation_guard
 _, _RESTRICT, _STATUS, _INVITE = _RECORDS.NAMED_SQL  # the first, kyc_revoke_grace, locks the account first already
 _ACCOUNT_FIRST = {"kyc_restrict_creator": _RESTRICT, "kyc_change_creator_status": _STATUS, "onboarding_issue_invite": _INVITE}

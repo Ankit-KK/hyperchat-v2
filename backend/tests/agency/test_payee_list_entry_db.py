@@ -1,4 +1,4 @@
-"""Migration 9024 on PostgreSQL 17: when the entry payee_verification_bound leaves the list of missing safeguards of agency
+"""Migration 0133 on PostgreSQL 17: when the entry payee_verification_bound leaves the list of missing safeguards of agency
 payments, and when it comes back."""
 
 import importlib.util
@@ -17,7 +17,7 @@ from tests.stepup.test_stepup_enforcement_db import approved, mode, set_enforcem
 
 pytestmark = requires_db
 ENTRY = "payee_verification_bound"
-OTHERS = ["voided_payment_kept", "payment_evidence", "check_before_transfer", "refund_dispute_reconciliation"]
+OTHERS = ["payment_evidence", "check_before_transfer", "refund_dispute_reconciliation"]
 _PATH = next((pathlib.Path(__file__).parents[3] / "database/migrations/versions").glob("*_agency_verification_binding.py"))
 _SPEC = importlib.util.spec_from_file_location("_binding_migration", _PATH)
 M = importlib.util.module_from_spec(_SPEC)

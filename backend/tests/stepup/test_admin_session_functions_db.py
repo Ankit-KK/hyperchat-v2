@@ -1,4 +1,4 @@
-"""Every function that takes an administrator's name refuses one who is not signed in (migration 9027), called directly
+"""Every function that takes an administrator's name refuses one who is not signed in (migration 0137), called directly
 in real PostgreSQL as the API's own login role. That each call works, and needs its passkey, with real targets:
 test_actor_guard_db.py. The rights, before and after: database/tests/test_migrations.py."""
 
@@ -69,7 +69,6 @@ ELSEWHERE = {
     "agency_invoice_payment_write asks", "kyc_record_provider_status": NO_RUNTIME, "kyc_enforcement_log": NO_RUNTIME,
     "ledger_shadow_adjustment_record": NO_RUNTIME,
     "donation_audio_replay": "a creator or moderator, not an administrator",
-    "payment_refund_confirm": "migration 0134's; remove this line when 0134 is merged in",
 }
 
 
