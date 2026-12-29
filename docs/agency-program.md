@@ -637,8 +637,9 @@ A payment record writes down what an administrator paid **by hand**. It moves no
 path here sends money. Paying any agency still needs the owner's separate approval.
 
 **Closed until its safeguards are installed (0123).** `agency_payment_safeguards_missing()` names what is still required:
-`payee_verification_bound`, `voided_payment_kept` (0138), `payment_evidence`, `check_before_transfer` and
-`refund_dispute_reconciliation` (0146). While the list is not empty the database refuses (SQLSTATE `HC123`) to turn the
+`payee_verification_bound`, `voided_payment_kept` (0138), `payment_evidence`, `check_before_transfer`,
+`refund_dispute_reconciliation` (0146) and `financial_recovery_lock` (for the time after a database
+restore; in the list since 9158). While the list is not empty the database refuses (SQLSTATE `HC123`) to turn the
 `payments` switch on and to record a payment or a correction. Turning the switch off and the `eligibility` switch stay
 possible. A void needs the `payments` switch (0138), so while the list has an entry and the switch is off, no record can be
 voided either. The payment and correction routes then answer 409 `safeguards_missing`; nothing is written and the step-up

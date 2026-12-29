@@ -76,7 +76,8 @@ the database refuses every new row (SQLSTATE `HC123`) in these tables, for rupee
 
 * The routes answer 409 `safeguards_missing`. Nothing is written and the step-up grant stays unspent.
 * The entries are `hold_history` (0145), `refund_dispute_reconciliation` (0146), `provider_evidence_resolution`,
-  `provider_format_verified`, `funds_control` (0143) and `receipt_verification`. Only the migration that brings a safeguard
+  `provider_format_verified`, `funds_control` (0143), `receipt_verification` and `financial_recovery_lock` (for the
+  time after a database restore; in the list since 9158). Only the migration that brings a safeguard
   takes out its entry. There is no setting, switch or table for it, and no runtime role can run or replace the function.
 * **An empty list does not authorize a payout.** The owner's separate approval and everything on this page stay required.
 * Agency payments have their own list and guard (docs/agency-program.md). Opening one side does not open the other.

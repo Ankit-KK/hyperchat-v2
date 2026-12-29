@@ -2961,3 +2961,31 @@ def test_the_approval_session_head_is_its_generated_snapshot():
     assert snapshot.behaviour(i10_problems, snap, APPROVAL_SESSION_HEAD) == FIXTURE_APPROVAL_SESSION["behaviours"][
         FIXTURE_APPROVAL_SESSION["behaviour_heads"][APPROVAL_SESSION_HEAD]]
     assert found(at(APPROVAL_SESSION_HEAD), APPROVAL_SESSION_HEAD) == []
+
+
+LIST_ENTRY_HEAD = "9158"  # one entry more in both lists of missing payment safeguards
+FIXTURE_LIST_ENTRY = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{LIST_ENTRY_HEAD}.json"))
+                                .read_text(encoding="utf-8"))
+
+
+def test_the_list_entry_head_repins_only_the_two_lists():
+    """Head 9158: the migration's own texts of both lists; every other expectation is the preceding head's; pinned by its
+    fixture. A list without the new entry is reported."""
+    head, fixture = LIST_ENTRY_HEAD, FIXTURE_LIST_ENTRY
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(head))
+    assert list(fixture["heads"]) == [head]
+    assert snapshot.digest(snap) == fixture["heads"][head] and snap == fixture["snapshots"][fixture["heads"][head]]
+    assert snapshot.behaviour(i10_problems, snap, head) == fixture["behaviours"][fixture["behaviour_heads"][head]]
+    before = snapshot.canonical(after_fields(heads[heads.index(head) - 1]))
+    statements, _ = _head_inputs(head)
+    bodies = _statement_objects(statements)[0]
+    assert set(bodies) == {"payout_safeguards_missing", AGENCY_PAYMENT_LIST}
+    assert snap == {**before, "pins": {**before["pins"], **bodies}}
+    assert found(at(head), head) == []
+    for name in bodies:
+        assert bodies[name] != before["pins"][name]
+        cat = at(head)
+        (row,) = [f for f in cat["functions"] if f["name"] == name]
+        row["src"] = before["pins"][name]
+        assert found(cat, head) == ["body_drift"]
