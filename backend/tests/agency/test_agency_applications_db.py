@@ -89,7 +89,8 @@ def test_the_form_records_the_application_and_its_accepted_terms(agency_app):
                                     {"terms_sha256": "0" * 64}])
 def test_only_the_current_terms_are_accepted(agency_app, change):
     r = agency_app.post(FORM, json=body("agency-terms", **change), headers=ORIGIN)
-    assert (r.status_code, r.json()) == (400, {"error": "Accept the current Partner Program terms to apply"})
+    assert (r.status_code, r.json()) == (400, {"error": "Accept the current Partner Program terms to apply",
+                                               "code": "terms_not_accepted"})
 
 
 @pytest.mark.parametrize("change", [{"review_status": "approved"}, {"agency_id": None}, {"website": "http://x.example"},

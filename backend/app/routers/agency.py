@@ -90,7 +90,8 @@ async def create_agency_application(body: AgencyApplicationRequest, request: Req
         raise UNAVAILABLE
     if not body.accept_terms or (body.terms_version, body.terms_sha256) != (settings.agency_terms_version,
                                                                             settings.agency_terms_sha256):
-        raise ApiError(400, "Accept the current Partner Program terms to apply", "terms_not_accepted")
+        return JSONResponse({"error": "Accept the current Partner Program terms to apply", "code": "terms_not_accepted"},
+                            status_code=400, headers=NO_STORE)  # the page reads the current terms again on this code
     try:
         created = await service.repo.add(body)
     except psycopg.Error:
