@@ -2,13 +2,17 @@
 items 1-8). No head and no migration: the snapshot proves every existing head's expectations, derived baselines and
 I10 verdicts are unchanged, and fixture-only heads (9997-0061, never registered) exercise each new key."""
 
+import hashlib
+import importlib.util
 import json
 import re
 from pathlib import Path
 
 import pytest
 
+from app.obs.queue import REPLAY_COOLDOWN_SECONDS
 from app.payments import verify
+from app.payments.figures import FULLY_REVERSED
 from app.payments.verify import OWNER, OWNER_ONLY, _delta, _fn, head_expectations, i10_problems
 from tests.payments import receipt_standin
 from tests.payments import verify_head_snapshot as snapshot
@@ -2961,3 +2965,43 @@ def test_the_approval_session_head_is_its_generated_snapshot():
     assert snapshot.behaviour(i10_problems, snap, APPROVAL_SESSION_HEAD) == FIXTURE_APPROVAL_SESSION["behaviours"][
         FIXTURE_APPROVAL_SESSION["behaviour_heads"][APPROVAL_SESSION_HEAD]]
     assert found(at(APPROVAL_SESSION_HEAD), APPROVAL_SESSION_HEAD) == []
+
+
+REPLAY_RULES_HEAD = "0149"  # REQ-P1 to REQ-P3 in the database functions
+FIXTURE_REPLAY_RULES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{REPLAY_RULES_HEAD}.json"))
+                                  .read_text(encoding="utf-8"))
+
+
+def test_the_replay_rules_head_repins_only_0054s_two_functions():
+    """Head 0149: two replaced bodies. Every other expectation is the preceding head's exactly (head-agnostic)."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(REPLAY_RULES_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(REPLAY_RULES_HEAD))
+    assert list(FIXTURE_REPLAY_RULES["heads"]) == [REPLAY_RULES_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_REPLAY_RULES["heads"][REPLAY_RULES_HEAD]
+    assert snap == FIXTURE_REPLAY_RULES["snapshots"][FIXTURE_REPLAY_RULES["heads"][REPLAY_RULES_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, REPLAY_RULES_HEAD) == FIXTURE_REPLAY_RULES["behaviours"][
+        FIXTURE_REPLAY_RULES["behaviour_heads"][REPLAY_RULES_HEAD]]
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == {
+        "realtime_emit", "donation_audio_replay"}
+    assert {k: v for k, v in snap.items() if k != "pins"} == {k: v for k, v in before.items() if k != "pins"}
+    assert found(at(REPLAY_RULES_HEAD), REPLAY_RULES_HEAD) == []
+
+
+def test_the_replay_rules_are_the_applications_and_the_pins_are_the_migrations_bodies():
+    """Reads the migration's text: the same rule for "fully reversed", the same seconds, and 0054's text otherwise."""
+    (path,) = (Path(__file__).resolve().parents[3] / "database/migrations/versions").glob(f"{REPLAY_RULES_HEAD}_*.py")
+    spec = importlib.util.spec_from_file_location("_replay_rules_migration", path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m._reversed("d.id") == FULLY_REVERSED
+    assert m.COOLDOWN_SECONDS == REPLAY_COOLDOWN_SECONDS
+
+    def pin(sql: str) -> str:
+        return hashlib.md5(sql.split("$$")[1].encode()).hexdigest()
+    for name, old, new in (("realtime_emit", m.EMIT_0054, m.EMIT_NEW),
+                           ("donation_audio_replay", m.REPLAY_0054, m.REPLAY_NEW)):
+        assert pin(old) == verify.HEAD_DELTAS["0054"]["pins"][name]
+        assert pin(new) == verify.HEAD_DELTAS[REPLAY_RULES_HEAD]["pins"][name]
+        kept = iter(new.splitlines())
+        assert all(line in kept for line in old.splitlines()), name  # lines are added, none is changed or removed

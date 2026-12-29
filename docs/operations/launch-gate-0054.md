@@ -14,11 +14,11 @@ Design of record: the payment-authenticity register (`0052-FINAL-REGISTER.md`: S
 
 | Object | Runtime roles (`hyperchat_app`, `hyperchat_worker`) after 0054 | Written by |
 |---|---|---|
-| `realtime_outbox` | SELECT; UPDATE of `status, attempts, available_at, locked_by, locked_until, published_at, last_error` only; no INSERT / DELETE / sequence | `realtime_emit` (allow-listed events; donation events only for that creator's paid donation; `new-donation` / `vaani-celebration` once; `audio-now-playing` only with its OBS claim), `realtime_outbox_purge` (maintenance) |
+| `realtime_outbox` | SELECT; UPDATE of `status, attempts, available_at, locked_by, locked_until, published_at, last_error` only; no INSERT / DELETE / sequence | `realtime_emit` (allow-listed events; donation events only for that creator's paid donation; `new-donation` / `vaani-celebration` once; `audio-now-playing` only with its OBS claim; none about a fully reversed donation, 0149), `realtime_outbox_purge` (maintenance) |
 | `jobs` | SELECT; UPDATE of `status, attempts, available_at, locked_by, locked_until, started_at, completed_at, last_error, result` only (never `claim_no`, 0116); no INSERT / DELETE | `job_enqueue` (paid; `donation_audio` approved with no generated audio; `moderator_notify` once; transcriptions only through `transcription_request`, 0116), `jobs_purge` (maintenance) |
 | `system_alerts` | SELECT only | `system_alert_record` (runtime), `system_alert_claim` / `system_alert_delivered` (`hyperchat_alertdelivery` only), `payment_monitor_alert` / `payment_monitor_heartbeat` (`hyperchat_paymonitor` only) |
 | `moderation_actions` | SELECT, INSERT (no UPDATE / DELETE: the replay rate counts it) | the dashboard, the bots, `donation_audio_replay` |
-| `donations` audio columns | `audio_played_at` only NULL -> now() (the OBS claim); `tts_audio_url` only NULL -> a URL, or -> the silence object; `created_at` frozen (`donations_audio_guard`) | the replay goes through `donation_audio_replay` (30 per creator and hour) |
+| `donations` audio columns | `audio_played_at` only NULL -> now() (the OBS claim); `tts_audio_url` only NULL -> a URL, or -> the silence object; `created_at` frozen (`donations_audio_guard`) | the replay goes through `donation_audio_replay` (30 per creator and hour; since 0149 also once per donation in 10 seconds, and never a fully reversed donation) |
 | `payment_monitor_runs` | nothing (readonly SELECT) | `payment_monitor_heartbeat` |
 
 The state guards (`realtime_outbox_state_guard`, `jobs_state_guard`) allow exactly the transitions the publisher and

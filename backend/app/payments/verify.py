@@ -3178,6 +3178,15 @@ HEAD_DELTAS = {
               "admin_account_record": "939768d2ef95e45ecaad8524939477ea",
               "auth_guard_sessions": "1bfbf3524817fb930e8d49a3a8b97907"},
     ),
+    "0149": _delta(
+        "replay and event rules (REQ-P1 to REQ-P3, owner 2026-12-15): two bodies of 0054 are re-created with the "
+        "application's own rules, after the donation's row lock: both refuse a fully reversed donation, and "
+        "donation_audio_replay refuses a second replay within 10 seconds. They read donation_reversals and "
+        "moderation_actions and write nothing new; signatures, owners, search paths and ACLs are unchanged. No payment, "
+        "evidence, refund, hold, ledger or payout object changes.",
+        pins={"realtime_emit": "6e26ccae2f38670415b5fa5d2ce8cb73",  # md5(prosrc) of the rendered body
+              "donation_audio_replay": "1076097b76295a261361617d1d03606b"},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
