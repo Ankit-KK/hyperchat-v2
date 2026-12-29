@@ -5,7 +5,7 @@ ClipWave route accepts anything defined here.
 """
 
 import psycopg
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
@@ -28,6 +28,15 @@ NO_STORE = {"Cache-Control": "no-store"}
 class AgencyApplicationReject(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: StrictStr = Field(max_length=500)
+
+
+class AgencyTermsDocument(BaseModel):
+    version: str
+    sha256: str
+
+
+class AgencyTermsStatus(BaseModel):
+    agency_terms: AgencyTermsDocument | None  # None: applications are closed
 
 
 def _service(request: Request) -> AgencyApplicationService:
@@ -56,6 +65,18 @@ async def _guard(request: Request) -> AgencyApplicationService:
         anonymous_refusal("agency_application_rejected", "rate_limited", ip)
         raise ApiError(429, "Too many applications. Please try again later.", "rate_limited")
     return service
+
+
+@public_router.get("/legal/agency-terms")
+async def agency_terms(request: Request, response: Response) -> AgencyTermsStatus:
+    """The Partner Program terms an application must accept now, by version and text hash (never the text); null while
+    applications are closed because no terms are configured."""
+    settings = request.app.state.settings
+    response.headers.update(NO_STORE)
+    if not (settings.agency_terms_version and settings.agency_terms_sha256):
+        return AgencyTermsStatus(agency_terms=None)
+    return AgencyTermsStatus(agency_terms=AgencyTermsDocument(version=settings.agency_terms_version,
+                                                             sha256=settings.agency_terms_sha256))
 
 
 @public_router.post("/agency-applications", status_code=201)
