@@ -165,8 +165,11 @@ export function outcomeOf(r: ApiResult<unknown>): Outcome {
   const e = r.error;
   if (e.kind === "unauthorized") return { kind: "signedOut" };
   if (e.kind === "http" && e.reason === "mfa_required") return { kind: "passkey" };
-  // payments_unavailable is a 503 sent before anything is written: a refusal, not an unclear answer (0106)
-  if (e.kind === "http" && (e.status < 500 || e.code === "payments_unavailable"))
+  // 503s with which the API says that nothing was changed: a refusal, not an unclear answer
+  if (
+    e.kind === "http" &&
+    (e.status < 500 || e.code === "payments_unavailable" || e.code === "sessions_busy")
+  )
     return { kind: "refused", text: e.error };
   return {
     kind: "unsure",
@@ -398,7 +401,10 @@ export const users = {
     ),
   revokeSessions: async (id: string) =>
     cast<{ sessions_revoked: number }>(
-      await adminApi.post("/api/v1/admin/users/{user_id}/sessions/revoke", undefined, user(id)),
+      await adminApi.post("/api/v1/admin/users/{user_id}/sessions/revoke", undefined, {
+        ...user(id),
+        timeoutMs: 20_000, // the database waits up to 15 s for a lock (roles.sql), then the API says so
+      }),
     ),
 };
 
