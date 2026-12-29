@@ -175,17 +175,18 @@ def failed_checks(invoice: str) -> list[str]:
 
 
 def direct_payment(conn, invoice: str, actor: str, reference: str, corrects: str | None = None,
-                   reason: str | None = None, method: str = "wire") -> str:
-    """TEST-ONLY: a payment written past the functions, by the tables' owner, with the exception it needs (9144)."""
+                   reason: str | None = None, method: str = "wire", less: int = 0, currency: str | None = None) -> str:
+    """TEST-ONLY: a payment written past the functions, by the tables' owner, with the exception it needs (9144).
+    less, currency: the exception names that much less, or another currency."""
     documents = Jsonb(EVIDENCE["documents"])
     with conn.transaction():
         exception = conn.execute(
             "INSERT INTO public.agency_transfer_exceptions (invoice_id, currency, amount_minor, reference, reference_key, "
             "paid_on, documents, \"authorization\", failed_checks, reason, reason_salt, reason_sha256, actor_user_id) "
-            "SELECT i.id, i.currency, i.amount_minor, %s, public.agency_reference_key(%s), current_date, %s, 'none', "
+            "SELECT i.id, COALESCE(%s, i.currency), i.amount_minor - %s, %s, public.agency_reference_key(%s), current_date, %s, 'none', "
             "'{not_signed}', 'x', repeat('a', 32), encode(sha256(convert_to(repeat('a', 32) || ':x', 'UTF8')), 'hex'), %s "
             "FROM public.agency_invoices i WHERE i.id = %s RETURNING id",
-            (reference, reference, documents, actor, invoice)).fetchone()[0]
+            (currency, less, reference, reference, documents, actor, invoice)).fetchone()[0]
         return conn.execute(
             "INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, method, "
             "reference, corrects_payment_id, correction_reason, recorded_by, documents, exception_id, failed_checks) "

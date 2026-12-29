@@ -17,6 +17,7 @@ from tests.agency.test_agency_payment_safeguards_db import books, payable
 from tests.agency.test_agency_payments_db import (  # noqa: F401 (_forget_switches, enabled: fixtures)
     _forget_switches,
     approved,
+    direct_payment,
     enabled,
     payments_switch,
     verified,
@@ -610,6 +611,79 @@ def test_one_transfer_belongs_to_one_invoice_or_to_none(enabled, store, importer
     assert set(pair) <= set(payable())
     assert rows("SELECT 1 FROM public.agency_invoice_payment_references WHERE reference_key = 'UTR-NEITHER'") == []
     assert record_payment(importer, pair[1], transfer(pair[1], "UTR-NEITHER", now())) == "paid"
+
+
+@pytest.mark.parametrize("value", ["shown", "not_shown"])
+def test_a_wrong_report_never_ends_a_clearance(enabled, store, importer, value):  # noqa: F811
+    """The decision says that the reported transfer was not this invoice's. The cleared one may still be on its way."""
+    _, _, invoice = invoice_of(enabled, f"aclr-keep{value[0]}", "XK")
+    cleared(importer, invoice)
+    wrong = transfer(invoice, f"UTR-KEEP{value[0].upper()}", now() if value == "shown" else None)
+    assert report(importer, invoice, wrong)["result"] == "reported"
+    (exception,) = exceptions(invoice)
+    assert exception["authorization"] == value
+    assert resolve(importer, exception["id"], "not_this_invoice")["result"] == "resolved"
+    remark = rows("SELECT bank_remark FROM public.agency_invoice_clearances WHERE invoice_id = %s", invoice)[0][0]
+    for start, look, answer in ((now() - 10 * MINUTE, "ok", "already_cleared"),
+                                (now() - timedelta(hours=25), "clearance_expired", "clearance_expired")):
+        move_clearance(invoice, start)
+        with db() as conn:
+            seen = conn.execute(CHECK, (invoice,)).fetchone()[0]
+            assert conn.execute(DECIDE, (invoice, importer.uid)).fetchone()[0] == "clearance_open"
+        assert (seen["result"], seen["clearance"]["bank_remark"]) == (look, remark)
+        assert clear(importer, invoice)["result"] == answer and invoice not in payable()
+    real = transfer(invoice, f"UTR-REAL{value[0].upper()}", now() - timedelta(hours=2))
+    assert record_payment(importer, invoice, real) == "paid"
+    assert rows("SELECT p.failed_checks, p.exception_id, c.bank_remark FROM public.agency_invoice_payments p JOIN "
+                "public.agency_invoice_clearances c ON c.id = p.clearance_id WHERE p.invoice_id = %s", invoice) == [
+                    ([], None, remark)]  # shown: nothing is missing
+    assert exceptions(invoice) == [exception]
+
+
+@pytest.mark.parametrize("way", ["reported", "paid"])
+@pytest.mark.parametrize("first, second", [("none", "none"), ("shown", "not_shown")])
+def test_the_same_reference_never_comes_back_with_a_better_value(enabled, store, importer, first,  # noqa: F811
+                                                                 second, way):
+    """After `not_this_invoice` too, also where the refused report had a corrected reference in between."""
+    _, _, invoice = invoice_of(enabled, f"aclr-back{first[:1]}{way[:1]}", "XL")
+    cleared(importer, invoice)
+    inside, reference = now(), f"UTR-BACK{first[:1]}{way[:1]}".upper()
+    at = inside if first == "shown" else inside - timedelta(hours=1)
+    assert report(importer, invoice, transfer(invoice, reference, at))["result"] == "reported"
+    (old,) = exceptions(invoice)
+    assert old["authorization"] == first
+    if first == "none":
+        fixed = transfer(invoice, reference + "-TYPO", at, corrects=old["id"])
+        assert report(importer, invoice, fixed)["result"] == "reported"
+    assert resolve(importer, exceptions(invoice)[-1]["id"], "not_this_invoice")["result"] == "resolved"
+    again = transfer(invoice, reference.lower(), inside)
+    if way == "reported":
+        assert report(importer, invoice, again)["result"] == "reported"
+    assert record_payment(importer, invoice, again) == "paid"
+    newest = exceptions(invoice)[-1]
+    assert newest["authorization"] == second and "corrected" in newest["failed_checks"] and newest["corrects"] is None
+
+
+def test_a_payment_takes_only_an_exception_of_its_own_amount_and_currency(enabled, store, importer):  # noqa: F811
+    _, _, invoice = invoice_of(enabled, "aclr-same", "XM")
+    before = books(invoice), exceptions(invoice)
+    for other in ({"less": 1}, {"currency": "USD"}):
+        with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="own exception"):
+            direct_payment(conn, invoice, importer.uid, "UTR-SAME", **other)
+    assert (books(invoice), exceptions(invoice)) == before
+    with fixture_db() as conn:
+        assert direct_payment(conn, invoice, importer.uid, "UTR-SAME")
+
+
+def test_the_summary_shows_the_newest_exception(enabled, store, importer):  # noqa: F811
+    """A random key has no order: the time decides. Five, so that the order of the keys is hardly right by chance."""
+    _, _, invoice = invoice_of(enabled, "aclr-newest", "XN")
+    corrects = None
+    for n in range(5):
+        told = report(importer, invoice, transfer(invoice, f"UTR-NEWEST{n}", now(), corrects=corrects))
+        assert told["result"] == "reported"
+        corrects = told["exception"]
+        assert rows("SELECT public.agency_invoice_transfer_summary(%s) -> 'exception' ->> 'id'", invoice) == [(corrects,)]
 
 
 def test_a_corrected_reference_lifts_no_block(enabled, store, importer):  # noqa: F811
