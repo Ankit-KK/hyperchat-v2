@@ -127,7 +127,8 @@ async def test_a_wrong_status_token_is_bounded_and_keeps_its_answer(caplog, acti
     assert len(answers) == 1 and answers.pop()[0] == 404
     event = "payment_status_rejected"
     assert lines(caplog) == [(event, reason, IP, None)] * LINES + [(event, reason, None, n) for n in (1, 10, 100)]
-    assert [getattr(r, "order_id", None) for r in caplog.records] == ["order_known"] * LINES + [None] * 3
+    orders = [getattr(r, "order_id", None) for r in caplog.records if hasattr(r, "security_event")]
+    assert orders == ["order_known"] * LINES + [None] * 3
 
 
 def test_a_noisy_source_hides_neither_another_source_nor_another_reason(caplog):
