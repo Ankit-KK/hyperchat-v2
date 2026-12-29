@@ -591,6 +591,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agency-invoices/{invoice_id}/clearance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check Clearance */
+        get: operations["check_clearance_api_v1_admin_agency_invoices__invoice_id__clearance_get"];
+        put?: never;
+        /**
+         * Clear Transfer
+         * @description The owner lets one transfer leave (step-up on agency-invoice:{id} with {invoice_number, agency, amount_minor,
+         *     currency, payee_verification}, the `sign` of the GET). 503 while HYPERCHAT_AGENCY_PAYMENTS_ENABLED is false.
+         */
+        post: operations["clear_transfer_api_v1_admin_agency_invoices__invoice_id__clearance_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-invoices/{invoice_id}/clearance/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Release Clearance
+         * @description Not open yet: the database refuses every release (`waiting_time_not_set`), so nobody is asked for a passkey. The
+         *     migration that sets the waiting time adds what is signed: statement date, reason and documents.
+         */
+        post: operations["release_clearance_api_v1_admin_agency_invoices__invoice_id__clearance_release_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agency-invoices/{invoice_id}/decision": {
         parameters: {
             query?: never;
@@ -641,7 +684,8 @@ export interface paths {
         /**
          * Record Invoice Payment
          * @description approved -> paid, for the invoice's full amount (step-up agency.invoice.pay on agency-invoice:{id} with
-         *     {method, reference}). 503 while HYPERCHAT_AGENCY_PAYMENTS_ENABLED is false; the database refuses on its own while
+         *     {method, reference, paid_on, transferred_at, documents}). A transfer without a full proof of the owner's clearance is
+         *     recorded too, with an exception that only the owner decides. 503 while HYPERCHAT_AGENCY_PAYMENTS_ENABLED is false; the database refuses on its own while
          *     its 'payments' switch record is off.
          */
         post: operations["record_invoice_payment_api_v1_admin_agency_invoices__invoice_id__payment_post"];
@@ -663,7 +707,7 @@ export interface paths {
         /**
          * Correct Invoice Payment
          * @description approved -> paid again, by a NEW record that replaces a voided payment of this invoice and reuses its reference
-         *     (step-up agency.invoice.payment.correct on agency-invoice:{id} with {method, reference, corrects}: the passkey
+         *     (step-up agency.invoice.payment.correct on agency-invoice:{id} with a payment's values and {corrects}: the passkey
          *     approval is bound to the corrected record, so a plain payment grant cannot be used). A reason is required. The
          *     voided record and its void are never changed; no bank transfer is initiated.
          */
@@ -689,6 +733,28 @@ export interface paths {
          *     record stays, voided by a sibling event; its reference is reused only by a correction of this invoice.
          */
         post: operations["void_invoice_payment_api_v1_admin_agency_invoices__invoice_id__payment_void_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-invoices/{invoice_id}/transfer-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Transfer
+         * @description A transfer that happened, with or without a clearance (step-up on agency-invoice:{id} with {agency, amount_minor,
+         *     currency, reference, paid_on, transferred_at, reason, documents, corrects}). It changes no paid amount, and never
+         *     depends on a switch.
+         */
+        post: operations["report_transfer_api_v1_admin_agency_invoices__invoice_id__transfer_report_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -768,6 +834,44 @@ export interface paths {
          * @description Refuse: the partnership continues unchanged. Step-up agency.termination_request.refuse on the request.
          */
         post: operations["admin_refuse_termination_request_api_v1_admin_agency_termination_requests__request_id__refuse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-transfer-exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Transfer Exceptions */
+        get: operations["list_transfer_exceptions_api_v1_admin_agency_transfer_exceptions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-transfer-exceptions/{exception_id}/resolution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Transfer Exception
+         * @description The owner says whether the transfer was this invoice's (step-up on agency-transfer-exception:{id} with {invoice,
+         *     agency, amount_minor, currency, reference, outcome, reason, documents}). "Unauthorized" stays either way.
+         */
+        post: operations["resolve_transfer_exception_api_v1_admin_agency_transfer_exceptions__exception_id__resolution_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5017,6 +5121,8 @@ export interface components {
              * Format: uuid
              */
             corrects_payment_id: string;
+            /** Documents */
+            documents: components["schemas"]["ReceiptDocument"][];
             /**
              * Method
              * @enum {string}
@@ -5033,6 +5139,8 @@ export interface components {
             payout_line_ref?: string | null;
             /** Reference */
             reference: string;
+            /** Transferred At */
+            transferred_at: number | null;
         };
         /** CreatorAgency */
         CreatorAgency: {
@@ -5581,6 +5689,8 @@ export interface components {
          * @description What an administrator paid by hand: the record moves no money and calls no provider.
          */
         PaymentIn: {
+            /** Documents */
+            documents: components["schemas"]["ReceiptDocument"][];
             /**
              * Method
              * @enum {string}
@@ -5597,6 +5707,8 @@ export interface components {
             payout_line_ref?: string | null;
             /** Reference */
             reference: string;
+            /** Transferred At */
+            transferred_at: number | null;
         };
         /** PayoutHoldClear */
         PayoutHoldClear: {
@@ -5891,6 +6003,31 @@ export interface components {
             reason: string;
         };
         /**
+         * ReportIn
+         * @description A transfer as the bank's evidence shows it. `corrects`: the report it replaces, which stays as it is.
+         */
+        ReportIn: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Corrects */
+            corrects?: number | null;
+            /** Currency */
+            currency: string;
+            /** Documents */
+            documents: components["schemas"]["ReceiptDocument"][];
+            /**
+             * Paid On
+             * Format: date
+             */
+            paid_on: string;
+            /** Reason */
+            reason: string;
+            /** Reference */
+            reference: string;
+            /** Transferred At */
+            transferred_at: number | null;
+        };
+        /**
          * RequestIn
          * @description The optional reason the requester gives (kept for administrators; never shown to the other side).
          */
@@ -5904,6 +6041,18 @@ export interface components {
             new_password: string;
             /** Token */
             token: string;
+        };
+        /** ResolutionIn */
+        ResolutionIn: {
+            /** Documents */
+            documents: components["schemas"]["ReceiptDocument"][];
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "confirmed" | "not_this_invoice";
+            /** Reason */
+            reason: string;
         };
         /** Restored */
         Restored: {
@@ -7497,6 +7646,105 @@ export interface operations {
             };
         };
     };
+    check_clearance_api_v1_admin_agency_invoices__invoice_id__clearance_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_transfer_api_v1_admin_agency_invoices__invoice_id__clearance_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    release_clearance_api_v1_admin_agency_invoices__invoice_id__clearance_release_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     decide_invoice_api_v1_admin_agency_invoices__invoice_id__decision_post: {
         parameters: {
             query?: never;
@@ -7678,6 +7926,43 @@ export interface operations {
             };
         };
     };
+    report_transfer_api_v1_admin_agency_invoices__invoice_id__transfer_report_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     admin_list_termination_requests_api_v1_admin_agency_termination_requests_get: {
         parameters: {
             query?: {
@@ -7800,6 +8085,65 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_transfer_exceptions_api_v1_admin_agency_transfer_exceptions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    resolve_transfer_exception_api_v1_admin_agency_transfer_exceptions__exception_id__resolution_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                exception_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolutionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

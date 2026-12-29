@@ -1622,6 +1622,15 @@
             "title": "Corrects Payment Id",
             "type": "string"
           },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptDocument"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Documents",
+            "type": "array"
+          },
           "method": {
             "enum": [
               "bank_transfer",
@@ -1666,9 +1675,25 @@
             "pattern": "^\\S(.*\\S)?$",
             "title": "Reference",
             "type": "string"
+          },
+          "transferred_at": {
+            "anyOf": [
+              {
+                "maximum": 99999999999.0,
+                "minimum": 1.0,
+                "multipleOf": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transferred At"
           }
         },
         "required": [
+          "transferred_at",
+          "documents",
           "paid_on",
           "method",
           "reference",
@@ -3496,6 +3521,15 @@
         "additionalProperties": false,
         "description": "What an administrator paid by hand: the record moves no money and calls no provider.",
         "properties": {
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptDocument"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Documents",
+            "type": "array"
+          },
           "method": {
             "enum": [
               "bank_transfer",
@@ -3540,9 +3574,25 @@
             "pattern": "^\\S(.*\\S)?$",
             "title": "Reference",
             "type": "string"
+          },
+          "transferred_at": {
+            "anyOf": [
+              {
+                "maximum": 99999999999.0,
+                "minimum": 1.0,
+                "multipleOf": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transferred At"
           }
         },
         "required": [
+          "transferred_at",
+          "documents",
           "paid_on",
           "method",
           "reference"
@@ -4573,6 +4623,89 @@
         "title": "RejectIn",
         "type": "object"
       },
+      "ReportIn": {
+        "additionalProperties": false,
+        "description": "A transfer as the bank's evidence shows it. `corrects`: the report it replaces, which stays as it is.",
+        "properties": {
+          "amount_minor": {
+            "maximum": 1000000000000000.0,
+            "minimum": 1.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "corrects": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corrects"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptDocument"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Documents",
+            "type": "array"
+          },
+          "paid_on": {
+            "format": "date",
+            "title": "Paid On",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason",
+            "type": "string"
+          },
+          "reference": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^\\S(.*\\S)?$",
+            "title": "Reference",
+            "type": "string"
+          },
+          "transferred_at": {
+            "anyOf": [
+              {
+                "maximum": 99999999999.0,
+                "minimum": 1.0,
+                "multipleOf": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transferred At"
+          }
+        },
+        "required": [
+          "transferred_at",
+          "documents",
+          "currency",
+          "amount_minor",
+          "paid_on",
+          "reference",
+          "reason"
+        ],
+        "title": "ReportIn",
+        "type": "object"
+      },
       "RequestIn": {
         "additionalProperties": false,
         "description": "The optional reason the requester gives (kept for administrators; never shown to the other side).",
@@ -4611,6 +4744,42 @@
           "new_password"
         ],
         "title": "ResetIn",
+        "type": "object"
+      },
+      "ResolutionIn": {
+        "additionalProperties": false,
+        "properties": {
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptDocument"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Documents",
+            "type": "array"
+          },
+          "outcome": {
+            "enum": [
+              "confirmed",
+              "not_this_invoice"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "reason",
+          "documents"
+        ],
+        "title": "ResolutionIn",
         "type": "object"
       },
       "Restored": {
@@ -8004,6 +8173,138 @@
         ]
       }
     },
+    "/api/v1/admin/agency-invoices/{invoice_id}/clearance": {
+      "get": {
+        "operationId": "check_clearance_api_v1_admin_agency_invoices__invoice_id__clearance_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Check Clearance Api V1 Admin Agency Invoices  Invoice Id  Clearance Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Clearance",
+        "tags": [
+          "agency"
+        ]
+      },
+      "post": {
+        "description": "The owner lets one transfer leave (step-up on agency-invoice:{id} with {invoice_number, agency, amount_minor,\ncurrency, payee_verification}, the `sign` of the GET). 503 while HYPERCHAT_AGENCY_PAYMENTS_ENABLED is false.",
+        "operationId": "clear_transfer_api_v1_admin_agency_invoices__invoice_id__clearance_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Clear Transfer Api V1 Admin Agency Invoices  Invoice Id  Clearance Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Transfer",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-invoices/{invoice_id}/clearance/release": {
+      "post": {
+        "description": "Not open yet: the database refuses every release (`waiting_time_not_set`), so nobody is asked for a passkey. The\nmigration that sets the waiting time adds what is signed: statement date, reason and documents.",
+        "operationId": "release_clearance_api_v1_admin_agency_invoices__invoice_id__clearance_release_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Release Clearance Api V1 Admin Agency Invoices  Invoice Id  Clearance Release Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Release Clearance",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
     "/api/v1/admin/agency-invoices/{invoice_id}/decision": {
       "post": {
         "description": "review | approve | reject | invalidate. Step-up agency.invoice.decide on agency-invoice:{id} with {action}.\nRejection and invalidation release the reservation exactly once; approval is a reviewed claim, never a payment.",
@@ -8105,7 +8406,7 @@
     },
     "/api/v1/admin/agency-invoices/{invoice_id}/payment": {
       "post": {
-        "description": "approved -> paid, for the invoice's full amount (step-up agency.invoice.pay on agency-invoice:{id} with\n{method, reference}). 503 while HYPERCHAT_AGENCY_PAYMENTS_ENABLED is false; the database refuses on its own while\nits 'payments' switch record is off.",
+        "description": "approved -> paid, for the invoice's full amount (step-up agency.invoice.pay on agency-invoice:{id} with\n{method, reference, paid_on, transferred_at, documents}). A transfer without a full proof of the owner's clearance is\nrecorded too, with an exception that only the owner decides. 503 while HYPERCHAT_AGENCY_PAYMENTS_ENABLED is false; the database refuses on its own while\nits 'payments' switch record is off.",
         "operationId": "record_invoice_payment_api_v1_admin_agency_invoices__invoice_id__payment_post",
         "parameters": [
           {
@@ -8160,7 +8461,7 @@
     },
     "/api/v1/admin/agency-invoices/{invoice_id}/payment/correct": {
       "post": {
-        "description": "approved -> paid again, by a NEW record that replaces a voided payment of this invoice and reuses its reference\n(step-up agency.invoice.payment.correct on agency-invoice:{id} with {method, reference, corrects}: the passkey\napproval is bound to the corrected record, so a plain payment grant cannot be used). A reason is required. The\nvoided record and its void are never changed; no bank transfer is initiated.",
+        "description": "approved -> paid again, by a NEW record that replaces a voided payment of this invoice and reuses its reference\n(step-up agency.invoice.payment.correct on agency-invoice:{id} with a payment's values and {corrects}: the passkey\napproval is bound to the corrected record, so a plain payment grant cannot be used). A reason is required. The\nvoided record and its void are never changed; no bank transfer is initiated.",
         "operationId": "correct_invoice_payment_api_v1_admin_agency_invoices__invoice_id__payment_correct_post",
         "parameters": [
           {
@@ -8263,6 +8564,61 @@
           }
         },
         "summary": "Void Invoice Payment",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-invoices/{invoice_id}/transfer-report": {
+      "post": {
+        "description": "A transfer that happened, with or without a clearance (step-up on agency-invoice:{id} with {agency, amount_minor,\ncurrency, reference, paid_on, transferred_at, reason, documents, corrects}). It changes no paid amount, and never\ndepends on a switch.",
+        "operationId": "report_transfer_api_v1_admin_agency_invoices__invoice_id__transfer_report_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Report Transfer Api V1 Admin Agency Invoices  Invoice Id  Transfer Report Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Transfer",
         "tags": [
           "agency"
         ]
@@ -8487,6 +8843,86 @@
           }
         },
         "summary": "Admin Refuse Termination Request",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-transfer-exceptions": {
+      "get": {
+        "operationId": "list_transfer_exceptions_api_v1_admin_agency_transfer_exceptions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Transfer Exceptions Api V1 Admin Agency Transfer Exceptions Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Transfer Exceptions",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-transfer-exceptions/{exception_id}/resolution": {
+      "post": {
+        "description": "The owner says whether the transfer was this invoice's (step-up on agency-transfer-exception:{id} with {invoice,\nagency, amount_minor, currency, reference, outcome, reason, documents}). \"Unauthorized\" stays either way.",
+        "operationId": "resolve_transfer_exception_api_v1_admin_agency_transfer_exceptions__exception_id__resolution_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "exception_id",
+            "required": true,
+            "schema": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "title": "Exception Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolutionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Resolve Transfer Exception Api V1 Admin Agency Transfer Exceptions  Exception Id  Resolution Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Transfer Exception",
         "tags": [
           "agency"
         ]
