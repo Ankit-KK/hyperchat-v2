@@ -103,8 +103,8 @@ Payouts withhold pending and rejected donations whatever the switch says (`docs/
 
 1. Create the OS user `hyperchat[-prod]-ledger`, with no login shell and only its own group.
 2. Create its tree: `install -d -o root -g <user> -m 750 /opt/<user> /opt/<user>/releases`.
-3. **Do this before the next `release-trees.sh switch`.** The tool now includes this tree, and refuses to switch while
-   the tree is missing.
+3. Run `release-trees.sh copy` and then `switch` for the running release. The tool ignores this tree until it exists;
+   from then on it copies, switches and verifies it with the others.
 4. Install `/etc/<user>/ledger-poster.env` (`root:<user> 0640`) and the two units. Install the `pg_ident` row and the
    `roles.sql` change (both in this PR).
 5. Run `deploy/check_isolation.sh dev|prod`.

@@ -311,8 +311,9 @@ export interface paths {
         put?: never;
         /**
          * Record Agency Verification
-         * @description verify | revoke (step-up agency.verification.record on agency:{id} with {action}). The newest event decides:
-         *     a revocation immediately blocks invoice approval and payment.
+         * @description verify | revoke (step-up agency.verification.record on agency:{id}, required even while enforcement is draft).
+         *     A verification is approved for exactly its payee fields, country, reason and evidence (0133), a revocation for its
+         *     reason, evidence and the verification it ends. The newest event decides: a revocation immediately blocks invoice approval and payment.
          */
         post: operations["record_agency_verification_api_v1_admin_agencies__agency_id__verification_post"];
         delete?: never;
@@ -541,7 +542,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reject Agency Application */
+        /**
+         * Reject Agency Application
+         * @description Needs a passkey approval of exactly this reason, in draft too: without one the answer is 403 step_up_required
+         *     with what to approve.
+         */
         post: operations["reject_agency_application_api_v1_admin_agency_applications__application_id__reject_post"];
         delete?: never;
         options?: never;
@@ -928,7 +933,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reject Application */
+        /**
+         * Reject Application
+         * @description Needs a passkey approval of exactly this reason, in draft too: without one the answer is 403 step_up_required
+         *     with what to approve.
+         */
         post: operations["reject_application_api_v1_admin_applications__signup_id__reject_post"];
         delete?: never;
         options?: never;
@@ -1688,7 +1697,9 @@ export interface paths {
          * Captured Without Donation
          * @description Money Razorpay captured (or authorized) on an order with no V2 donation (an unknown order, or an imported
          *     legacy order, never applied), not yet marked resolved, oldest first. Each must be refunded by hand in the Razorpay
-         *     dashboard, then resolved with POST .../{payment_id}/resolve.
+         *     dashboard, then resolved with POST .../{payment_id}/resolve. Each row carries every value of the case that approval
+         *     binds: account, id (alert_id), amount_paise (amount_minor), currency, imported_donation_id (donation_id), order_id,
+         *     provider, refunded_paise (refunded_minor; 0: no signed refund on record).
          */
         get: operations["captured_without_donation_api_v1_admin_payments_captured_without_donation_get"];
         put?: never;
@@ -1710,9 +1721,10 @@ export interface paths {
         put?: never;
         /**
          * Resolve Captured Without Donation
-         * @description Mark a captured-without-donation payment resolved (admin + CSRF), audited as an append-only alert row with the
-         *     admin's id and reason. The refund itself is MANUAL in the Razorpay dashboard: this records it, never refunds.
-         *     'refunded' needs the Razorpay refund id.
+         * @description Mark a captured-without-donation payment resolved (admin + CSRF + passkey), audited as an append-only alert row
+         *     with the admin's id and reason. The refund itself is MANUAL in the Razorpay dashboard: this records it, never
+         *     refunds. 'refunded' needs the Razorpay refund id. Step-up payment.capture.resolve on payment:{id}, always required;
+         *     the 403 answer names the exact parameters. A payment whose refund is confirmed is refused (409).
          */
         post: operations["resolve_captured_without_donation_api_v1_admin_payments_captured_without_donation__payment_id__resolve_post"];
         delete?: never;
@@ -1797,8 +1809,10 @@ export interface paths {
         /**
          * Confirm Queued Refund
          * @description OD-A3 (a): an operator confirms a queued refund (a duplicate capture on a paid donation intent) was made
-         *     (Razorpay) or asked of the partner (Stripe, P-5). Admin + CSRF; one append-only row recording who, when, why and
-         *     the reference. Moves the payment to operator_confirmed only: 'refunded' needs signed refund evidence. Never refunds.
+         *     (Razorpay) or asked of the partner (Stripe, P-5). Admin + CSRF + passkey; one append-only row recording who, when,
+         *     why and the reference. Moves the payment to operator_confirmed only: 'refunded' needs signed refund evidence. Never
+         *     refunds. Step-up payment.refund.confirm on payment:{id}, always required; the 403 answer names the exact
+         *     parameters.
          */
         post: operations["confirm_queued_refund_api_v1_admin_payments_refund_queue__payment_id__confirm_post"];
         delete?: never;
@@ -3105,7 +3119,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Change Display Name */
+        /**
+         * Change Display Name
+         * @description The owner renames without a passkey. An administrator needs an approval of exactly the old and the new name, in
+         *     draft too: without one the answer is 403 step_up_required with what to approve.
+         */
         put: operations["change_display_name_api_v1_dashboard_streamers__streamer__name_put"];
         post?: never;
         delete?: never;
@@ -4772,6 +4790,8 @@ export interface components {
             from_status: string | null;
             /** Has Note */
             has_note: boolean;
+            /** Proof */
+            proof: ("passkey" | "session") | null;
             /** Subject Id */
             subject_id: string | null;
             /** Subject Type */
