@@ -579,14 +579,14 @@ def _nothing_recorded() -> bool:
     return _counts() == (0, 0, 0, 0) and _count("ledger_settlement_receipts") == 0
 
 
-def _wait_until_blocked(pid: int) -> None:
+def _wait_until_awaited(pid: int) -> None:
     deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        with fixture_db() as conn:
-            if conn.execute("SELECT cardinality(pg_blocking_pids(%s)) > 0", (pid,)).fetchone()[0]:
+    with fixture_db() as conn:
+        while time.monotonic() < deadline:
+            if conn.execute("SELECT 1 FROM pg_stat_activity WHERE %s = ANY (pg_blocking_pids(pid))", (pid,)).fetchone():
                 return
-        time.sleep(0.02)
-    raise AssertionError("it did not wait for the first transaction")
+            time.sleep(0.02)
+    raise AssertionError("nobody waited for the first transaction")
 
 
 @pytest.mark.parametrize("column", ["idle_expires_at", "absolute_expires_at"])
@@ -609,35 +609,40 @@ def test_a_session_that_expires_during_the_transaction_records_nothing(importer,
 
 @pytest.mark.parametrize("kept", [True, False], ids=["committed", "rolled back"])
 def test_a_sign_out_that_came_first_decides(importer, evidence, kept):
+    """It is open when the passkey is to be spent: that waits, and then reads the outcome."""
     record, worked = evidence
-    held, threads = [], []
-
-    def sign_out(conn):
-        first = fixture_db()
-        first.execute("SET lock_timeout = '1s'")
-        first.execute("BEGIN")
-        try:
-            first.execute(REVOKE, (importer.sid,))
-        except psycopg.errors.LockNotAvailable:  # the spent passkey holds the session (0139): nothing comes between
-            held.append(True)
-            first.close()
-            return
-
-        def finish(pid=conn.info.backend_pid):
+    waited = []
+    with fixture_db() as first:
+        def finish():
             try:
-                _wait_until_blocked(pid)
+                _wait_until_awaited(first.info.backend_pid)
+                waited.append(True)
             finally:
-                first.execute("COMMIT" if kept else "ROLLBACK")
-                first.close()
-        threads.append(threading.Thread(target=finish, daemon=True))
-        threads[0].start()
-    result = record(sign_out)
-    for t in threads:
-        t.join(20)
-    if held or not kept:
-        assert result == worked
+                first.execute("COMMIT" if kept else "ROLLBACK")  # in any case: the test fails then and does not hang
+        thread = threading.Thread(target=finish, daemon=True)
+
+        def sign_out():
+            first.execute("BEGIN")
+            assert first.execute(REVOKE, (importer.sid,)).rowcount == 1
+            thread.start()
+        result = record(between=sign_out)
+        thread.join(20)
+    assert waited == [True]
+    if kept:
+        assert result == "step_up_required" and _nothing_recorded()  # the passkey was never spent
     else:
-        assert result == "not_authorized" and _nothing_recorded()
+        assert result == worked
+
+
+def test_no_sign_out_comes_between_the_spent_passkey_and_the_record(importer, evidence):
+    record, worked = evidence
+
+    def sign_out(_):
+        with fixture_db() as other:
+            other.execute("SET lock_timeout = '300ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable):  # the spent passkey holds the session
+                other.execute(REVOKE, (importer.sid,))
+    assert record(sign_out) == worked
 
 
 def test_a_sign_out_that_comes_second_waits_for_the_record(importer, evidence):

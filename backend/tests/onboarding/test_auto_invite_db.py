@@ -4,14 +4,13 @@ synthetic rows only."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 
 from app.admin.applications import ApplicationService
 from app.auth.tokens import sha256_hex
 from app.onboarding.auto_invite import MAX_ATTEMPTS
-from tests.integration import db, fixture_db, make_user, requires_db
+from tests.integration import acting_admin, db, fixture_db, make_user, requires_db
 from tests.onboarding.conftest import FakeSender, age_events, alerts, events, invites, set_enforcement
 
 pytestmark = requires_db
@@ -104,7 +103,7 @@ def test_a_claimed_creator_is_skipped(approved, inviter):
 
 def test_a_manual_invitation_takes_over_and_old_approvals_are_left_alone(approved, inviter, repo):
     manual, _, _ = approved("auto-manual")
-    admin = make_user("auto-manual-boss@authtest.invalid", role="admin")
+    admin = acting_admin().user.id
     assert asyncio.run(repo.issue_invite(manual, admin, "0" * 64, 7))[0] == "ok"
     with db() as conn:  # the admin revoked it: the system must not re-invite behind the admin's back
         conn.execute("UPDATE public.user_invites SET revoked_at = now() WHERE signup_id = %s", (manual,))
@@ -153,7 +152,7 @@ def test_a_manual_resend_needs_no_grant_and_its_link_claims_the_creator_in_both_
 
     sid, cid, email = approved(f"auto-q3-{state}")
     svc = ApplicationService(repo, admin=app.app_state.admin, auth=app.app_state.auth)
-    admin = SimpleNamespace(id=make_user(f"auto-q3-{state}-boss@authtest.invalid", role="admin"))
+    admin = acting_admin().user
     set_enforcement(state)
     try:
         asyncio.run(svc.invite(admin, sid, None))

@@ -15,8 +15,8 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_donation, make_streamer, make_user, new_browser, \
-    requires_db, signed_in
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_admin, make_donation, make_streamer, make_user, \
+    new_browser, requires_db, signed_in
 from tests.payments.receipt_standin import test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
 from tests.payments.test_accounting_db import _creator as _accounting_creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_ledger_db import _paid_in, _post
@@ -105,7 +105,7 @@ def _fx_record(did: str, sid: str, rate_id: int) -> None:
 def test_every_reader_refuses_a_non_admin_an_inactive_admin_and_an_unknown_actor():
     sid, _ = _seed("lr-refuse", 1)
     creator = make_user("lr-creator" + DOMAIN, role="streamer")
-    inactive = make_user("lr-inactive" + DOMAIN, role="admin", is_active=False)
+    inactive = make_admin("lr-inactive" + DOMAIN, is_active=False)
     root = acting_admin().user.id
     with db() as conn:
         for actor in (creator, inactive, str(uuid.uuid4()), None):

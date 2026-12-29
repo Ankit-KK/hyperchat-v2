@@ -3080,6 +3080,104 @@ HEAD_DELTAS = {
         table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _OWNER_RECORD_TABLES},
         runtime_rights={t: frozenset() for t in _OWNER_RECORD_TABLES},
     ),
+    "0133": _delta("the passkey for an agency's payee verification covers exactly the row recorded and is needed in every "
+                   "enforcement state: the body of 0104's agency_verification_record changes (not compared here). 0123's list "
+                   "of the safeguards agency payments still need leaves out payee_verification_bound only while that text and "
+                   "0117's trigger are installed and every verification that counts was approved for its row; the other four "
+                   "entries stay. No other PAY-15 payment object, role or grant changes",
+                   pins={"agency_payment_safeguards_missing": "602752dca34b5e126c6aed1488218036"}),
+    "0134": _delta(
+        "passkeys for confirming a refund and resolving a captured payment (Q-111, SR-C1-8): payment_refund_confirm loses "
+        "its administrator argument and takes the administrator from the step-up grant; the new payment_capture_resolve "
+        "(EXECUTE app only) is the one writer of a resolution, and system_alert_record no longer accepts that kind; "
+        "payment_refund_confirmations keeps the grant, the payment_refund_queue view shows the account.",
+        functions={"payment_refund_confirm": _fn("p_payment_id text, p_reason text, p_reference text", "record", "plpgsql",
+                                                 _SPT_ONLY),
+                   "payment_capture_resolve": _fn("p_payment_id text, p_resolution text, p_refund_id text", "record",
+                                                  "plpgsql", _SPT_ONLY)},
+        pins={"payment_refund_confirm": "ce71e7fce00b9ad64cb4b62940f23e9d",
+              "payment_capture_resolve": "1b6afdc8b80970b19658439caff43d27",
+              "system_alert_record": "e6d2a8051529b006d341415b202e934c"},
+        definers=frozenset({"payment_refund_confirm", "payment_capture_resolve"}),
+        fn_acls={"payment_refund_confirm": frozenset({"hyperchat_app"}),
+                 "payment_capture_resolve": frozenset({"hyperchat_app"})},
+    ),
+    "0135": _delta(
+        "audit records only as the API's own transaction made them: narrower writes for "
+        "hyperchat_app, hyperchat_auth and hyperchat_worker on application_events, creator_status_events, "
+        "streamer_name_changes, streamers (DELETE) and users (id), their guards, stepup_actor_records.xact, and four "
+        "administrator columns without a foreign key. admin_session_hold, which no runtime role may run, is pinned: "
+        "every check of a signed-in administrator before a write goes through it. No PAY-15 payment object, role or "
+        "grant on one changes.",
+        functions={"admin_session_hold": _fn("p_actor uuid", "boolean", "plpgsql", _SPT_ONLY)},
+        pins={"admin_session_hold": "b42cc529771a013093710d1621e9e082"},  # md5(prosrc) of the rendered body
+        definers=frozenset({"admin_session_hold"}),
+        fn_acls={"admin_session_hold": frozenset()},
+    ),
+    "0136": no_payment_delta("a passkey for rejecting a creator's or an agency's application and for an administrator's "
+                             "rename, a creator's name only with its record, and which records a passkey "
+                             "proves. No PAY-15 payment object, role or grant on one changes"),
+    "0137": _delta(
+        "every function that takes an administrator's name asks for one who is signed in (0137, owner 2026-12-23): 24 "
+        "bodies change by that question, asked again before a write (admin_session_hold, 0135), and by their refusal of a "
+        "stricter isolation level (same signatures, definers and ACLs), two of them pinned here: "
+        "ledger_creator_rate_set and ledger_admin_creator_rates (0102's). 0122 has the check of the ledger's entry list, "
+        "summary and settlement preview. A trigger asks the same of an invitation (user_invites is not in TRIGGER_RELS). "
+        "agency_payment_safeguards_missing expects the new text of agency_verification_record, one of the 24. "
+        "No table, table grant, role, rate row, ledger entry or rule changes.",
+        pins={"agency_payment_safeguards_missing": "8b71340b0b1b9d028e6695aa4bb5bb18",
+              "ledger_creator_rate_set": "9967ba7b80cfb48426d1884ea9ee2a49",  # re-pinned; md5(prosrc) of the rendered bodies
+              "ledger_admin_creator_rates": "418742c24baf988c54c3525c8fe7eea3"},
+    ),
+    "0138": _delta(
+        "agency invoices and their hand-made payment records (0138, SR-A2-1, SR-A2-4): four functions re-rendered with "
+        "the same signatures and grants, none a PAY-15 payment object. agency_payment_safeguards_missing leaves out "
+        "voided_payment_kept while those four texts and three triggers are in place. No role or grant changes.",
+        pins={"agency_payment_safeguards_missing": "6a65f6cd344a58ccae7cdb41fe77756f"}),
+    "0139": _delta(
+        "six existing functions that decide whether an approval, its passkey or its session is valid are pinned as they "
+        "are (0139, owner 2026-12-23), because 0140 changes them. The migration only restates the rights they have: no "
+        "body, owner, setting, right, table or row changes.",
+        adopted={
+            "stepup_consume": {
+                "expect": _fn("p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, "
+                              "p_params_hash text", "text", "plpgsql", _SPT),
+                "pin": "416c9b810bcd3d84366ab78aaa6fb674",
+                "acl": frozenset({"hyperchat_app", "hyperchat_auth", "hyperchat_lifecycle"})},
+            "stepup_session_aal": {
+                "expect": _fn("p_session uuid", "smallint", "sql", _SPT, volatile="s"),
+                "pin": "11266f3ea4b5b1a43be1138044b17ef7",
+                "acl": frozenset({"hyperchat_stepup", "hyperchat_app", "hyperchat_auth", "hyperchat_lifecycle"})},
+            "stepup_guard_challenges": {"expect": _fn("", "trigger", "plpgsql", _SP),
+                                        "pin": "32f499f3c5f1b622676e6d1fa05bb5e1", "acl": frozenset()},
+            "stepup_approve_credential": {
+                "expect": _fn("p_email text, p_fingerprint text, p_operator text, p_verified_by text", "text", "plpgsql",
+                              _SP),
+                "pin": "0a138f5a8a82456bfd321d905e3f3616", "acl": frozenset()},
+            "admin_account_record": {
+                "expect": _fn("p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, "
+                              "p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, "
+                              "p_new_active boolean, p_sessions integer", "uuid", "plpgsql", _SPT_ONLY),
+                "pin": "a3c7c024010f759c20cad06585635d72",
+                "acl": frozenset({"hyperchat_app", "hyperchat_auth"})},
+            "auth_guard_sessions": {"expect": _fn("", "trigger", "plpgsql", _SP),
+                                    "pin": "a2ad2afe7a8afcff674a9a2511d5af1c", "acl": frozenset()}},
+        definers=frozenset({"stepup_consume", "stepup_session_aal", "admin_account_record"}),
+    ),
+    "0140": _delta(
+        "an approval, its passkey and its session stay valid until the protected action is finished (0140, owner "
+        "2026-12-23). The six functions of 0139 are re-pinned (same signatures, definers and ACLs): stepup_consume and "
+        "admin_account_record hold what they checked and need READ COMMITTED, these and three more compare an expiry with "
+        "the real clock, stepup_approve_credential locks the account first. Three functions outside I10's scope (creator "
+        "status, restriction, onboarding invitation) also lock the account first. No payment object, table, right, amount "
+        "or accounting time changes.",
+        pins={"stepup_consume": "252a909616746aaec5879f37c3920f5c",
+              "stepup_session_aal": "f5cc2c8b560ee0c587d40af1c8bd9d3f",
+              "stepup_guard_challenges": "d9d2b777e34f608654fe75e536604466",
+              "stepup_approve_credential": "c755446d8f2122f38d8fa9b6faab431f",
+              "admin_account_record": "939768d2ef95e45ecaad8524939477ea",
+              "auth_guard_sessions": "1bfbf3524817fb930e8d49a3a8b97907"},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

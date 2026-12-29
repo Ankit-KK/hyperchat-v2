@@ -10,7 +10,8 @@ When no link is usable it records this database as verified (obs_link_restore_ch
 shows no link. --check-only changes nothing. Output: one JSON object with counts, "database" (name, oid and newest
 migration of the database it worked on) and "other_databases", as app.backup.sessions prints them. Exit 0: no link is
 usable; 1: some still are (the restore is not finished); 2: refused, nothing changed (another database name, no
-connection, no public.obs_tokens, or not the only open database of the environment: app.backup.databases).
+public.obs_tokens, or not the only open database of the environment: app.backup.databases); or "not completed": the
+connection or the server failed, and what was already ended stays ended. Run it again.
 """
 
 import argparse
@@ -62,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
     except psycopg.OperationalError as exc:
-        print(f"refused: {type(exc).__name__}", file=sys.stderr)
+        print(f"not completed: {type(exc).__name__}; run it again", file=sys.stderr)
         return 2
     print(json.dumps(result, sort_keys=True))
     return 0 if result["still_usable"] == 0 else 1
