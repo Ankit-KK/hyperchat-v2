@@ -5,7 +5,6 @@ transfer without a full proof is recorded as an exception, never hidden and neve
 Agencies, verifications, switches, bank evidence and past times are written TEST-ONLY, as the owner."""
 
 import secrets
-import time
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -13,8 +12,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from tests.agency.test_agency_commission_rates_db import admin_id
-from tests.agency.test_agency_invoicing_db import balance, store  # noqa: F401 (store: the fixture)
+from tests.agency.test_agency_invoicing_db import ADMIN_INV, INV, balance, store  # noqa: F401 (store: the fixture)
 from tests.agency.test_agency_payment_safeguards_db import books, payable
 from tests.agency.test_agency_payments_db import (  # noqa: F401 (_forget_switches, enabled: fixtures)
     _forget_switches,
@@ -23,10 +21,11 @@ from tests.agency.test_agency_payments_db import (  # noqa: F401 (_forget_switch
     payments_switch,
     verified,
 )
+from tests.agency.test_agency_portal_db import AGENCY as AGENCY_SITE
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture `enabled` needs)
 from tests.integration import db, fixture_db, requires_db
 from tests.payments.safeguard_standin import AGENCY, safeguards_present
-from tests.payments.test_ledger_settlement_db import importer  # noqa: F401 (the recorded owner, enrolled)
+from tests.payments.test_ledger_settlement_db import importer, record_owner  # noqa: F401 (importer: the recorded owner)
 from tests.stepup.test_audit_record_rights_db import RUNTIME
 from tests.stepup.test_stepup_db import enrolled, verifier  # noqa: F401 (verifier: importer's fixture)
 
@@ -39,6 +38,10 @@ CHECK = "SELECT public.agency_invoice_clearance_check(%s)"
 NOTE = "SELECT public.agency_clearance_ends_note()"
 RECORD = ("SELECT o_result FROM public.agency_invoice_payment_record(%s, %s, %s, 'bank_transfer', %s, NULL, NULL, "
           "%s, %s)")
+CORRECT = ("SELECT o_result FROM public.agency_invoice_payment_correct(%s, %s, %s, %s, 'bank_transfer', %s, "
+           "'typed twice', NULL, NULL, %s, %s)")
+DECIDE = "SELECT o_result FROM public.agency_invoice_decide(%s, %s, 'invalidate', 'issued in error')"
+MINUTE = timedelta(minutes=1)
 TABLES = ("agency_invoice_clearances", "agency_invoice_clearance_ends", "agency_transfer_exceptions",
           "agency_transfer_exception_resolutions")
 
@@ -77,11 +80,11 @@ def clear(owner, invoice: str, *, who=None, **signed) -> dict:  # noqa: F811
 
 
 def transfer(invoice: str, reference: str, at: datetime | None, **kw) -> dict:
-    """A bank transfer as its evidence shows it. at=None: the evidence shows only the day (today)."""
+    """A bank transfer as its evidence shows it, in whole minutes. at=None: the evidence shows only the day (today)."""
     known = facts(invoice)
     return {"currency": known["currency"], "amount_minor": known["amount_minor"], "reference": reference,
             "paid_on": (at or datetime.now(UTC)).astimezone(INDIA).date().isoformat(),
-            "transferred_at": int(at.timestamp()) if at else None, "reason": "seen on the bank statement",
+            "transferred_at": int(at.timestamp()) // 60 * 60 if at else None, "reason": "seen on the bank statement",
             "documents": [document()], "corrects": None, **kw}
 
 
@@ -92,12 +95,36 @@ def report(owner, invoice: str, record: dict, *, who=None, **signed) -> dict:  #
                          lambda conn: conn.execute(REPORT, (invoice, Jsonb(record))).fetchone()[0], who=who)
 
 
-def record_payment(local: str, invoice: str, t: dict) -> str:
-    """The payment record as the route calls it (stepup_enforcement 'draft': no grant is needed there today)."""
+def record_payment(owner, invoice: str, t: dict, *, corrects: str | None = None, unsigned: bool = False,  # noqa: F811
+                   zone: str = "UTC", **signed) -> str:
+    """The payment record, or the correction of a voided one, as an administrator signs it (here the owner, who is one).
+    unsigned: without a passkey, as stepup_enforcement 'draft' still allows."""
     at = datetime.fromtimestamp(t["transferred_at"], UTC) if t["transferred_at"] is not None else None
+    evidence = (at, Jsonb(t["documents"]))
+
+    def call(conn) -> str:
+        conn.execute("SELECT set_config('TimeZone', %s, true)", (zone,))
+        args = ((invoice, owner.uid, corrects, t["paid_on"], t["reference"], *evidence) if corrects else
+                (invoice, owner.uid, t["paid_on"], t["reference"], *evidence))
+        return conn.execute(CORRECT if corrects else RECORD, args).fetchone()[0]
+    if unsigned:
+        with db() as conn, conn.transaction():
+            return call(conn)
+    params = {"method": "bank_transfer", "reference": t["reference"], "paid_on": t["paid_on"],
+              "transferred_at": t["transferred_at"], "documents": signed_documents(t["documents"]),
+              **({"corrects": corrects} if corrects else {}), **signed}
+    return owner.present("agency.invoice.payment.correct" if corrects else "agency.invoice.pay",
+                         f"agency-invoice:{invoice}", params, call)
+
+
+def void(owner, invoice: str) -> str:  # noqa: F811
+    """The live payment is voided; its id."""
+    paid = rows("SELECT p.id::text FROM public.agency_invoice_payments p WHERE p.invoice_id = %s "
+                "ORDER BY p.recorded_at DESC LIMIT 1", invoice)[0][0]
     with db() as conn:
-        return conn.execute(RECORD, (invoice, admin_id(local + "-root"), t["paid_on"], t["reference"], at,
-                                     Jsonb(t["documents"]))).fetchone()[0]
+        assert conn.execute("SELECT o_result FROM public.agency_invoice_payment_void(%s, %s, 'on the wrong invoice')",
+                            (invoice, owner.uid)).fetchone()[0] == "voided"
+    return paid
 
 
 def resolve(owner, exception: int, outcome: str, *, who=None) -> dict:  # noqa: F811
@@ -131,13 +158,18 @@ def state(invoice: str) -> str:
     return rows("SELECT state FROM public.agency_invoices WHERE id = %s", invoice)[0][0]
 
 
-def move_clearance(invoice: str, start: datetime) -> None:
-    """TEST-ONLY: the clearance was given at `start`; its length stays."""
+def at_time(table: str, column: str, where: str, value: datetime) -> None:
+    """TEST-ONLY: this append-only row was written at `value`."""
     with fixture_db() as conn, conn.transaction():
-        conn.execute("ALTER TABLE public.agency_invoice_clearances DISABLE TRIGGER USER")
-        conn.execute("UPDATE public.agency_invoice_clearances SET valid_until = %s + (valid_until - valid_from), "
-                     "valid_from = %s WHERE invoice_id = %s", (start, start, invoice))
-        conn.execute("ALTER TABLE public.agency_invoice_clearances ENABLE TRIGGER USER")
+        conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER USER")
+        assert conn.execute(f"UPDATE public.{table} SET {column} = %s WHERE {where}", (value,)).rowcount == 1
+        conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER USER")
+
+
+def move_clearance(invoice: str, start: datetime) -> None:
+    """TEST-ONLY: the clearance was given at `start`, for 24 hours."""
+    at_time("agency_invoice_clearances", "valid_until", f"invoice_id = '{invoice}'", start + timedelta(hours=24))
+    at_time("agency_invoice_clearances", "valid_from", f"invoice_id = '{invoice}'", start)
 
 
 def invoice_of(app, local: str, code: str) -> tuple:
@@ -152,9 +184,9 @@ def invoice_of(app, local: str, code: str) -> tuple:
 
 
 def cleared(owner, invoice: str) -> None:  # noqa: F811
-    """Cleared by the owner one minute ago."""
+    """Cleared by the owner ten minutes ago."""
     assert clear(owner, invoice)["result"] == "cleared"
-    move_clearance(invoice, now() - timedelta(minutes=1))
+    move_clearance(invoice, now() - 10 * MINUTE)
 
 
 def now() -> datetime:
@@ -208,20 +240,23 @@ def test_no_table_takes_a_direct_write(enabled, store, importer):  # noqa: F811
     assert [rows(f"SELECT to_jsonb(t) FROM public.{t} t ORDER BY id") for t in TABLES] == before
 
 
-# ── what ends a clearance, for good ─────────────────────────────────────
-
-def test_changed_bank_details_end_it_and_the_same_details_do_not_bring_it_back(enabled, store, importer):  # noqa: F811
-    _, agency, invoice = invoice_of(enabled, "aclr-bank", "XN")
+@pytest.mark.parametrize("change", ["bank", "approver"])
+def test_a_change_ends_it_and_the_old_value_does_not_bring_it_back(enabled, store, importer, verifier,  # noqa: F811
+                                                                   change):
+    _, agency, invoice = invoice_of(enabled, f"aclr-ch-{change}", "XN")
     cleared(importer, invoice)
     with db() as conn:
         assert conn.execute(CHECK, (invoice,)).fetchone()[0]["result"] == "ok"
-    verified(agency, "aclr-bank2")  # the same details, verified again
+    if change == "bank":
+        verified(agency, "aclr-ch-bank2")  # the same details, verified again
+    else:
+        record_owner(enrolled(verifier, "aclr-ch-other")[0])
+        record_owner(importer.uid)  # and back
     with db() as conn:
         assert conn.execute(CHECK, (invoice,)).fetchone()[0]["result"] == "clearance_changed"
-    time.sleep(1.1)  # the evidence knows whole seconds: the transfer is surely after the change
-    t = transfer(invoice, "UTR-BANK", now())
-    assert record_payment("aclr-bank", invoice, t) == "paid"
-    assert [(e["authorization"], e["failed_checks"]) for e in exceptions(invoice)] == [("none", ["clearance_changed"])]
+    # authorized is what was authorized when the money left: five minutes ago it was
+    assert record_payment(importer, invoice, transfer(invoice, f"UTR-CH-{change}", now() - 5 * MINUTE)) == "paid"
+    assert exceptions(invoice) == []
 
 
 def test_it_ends_after_24_hours_without_any_row_and_the_row_comes_once(enabled, store, importer):  # noqa: F811
@@ -246,7 +281,7 @@ def test_a_cleared_transfer_with_its_time_is_paid_without_an_exception(enabled, 
     b, _, invoice = invoice_of(enabled, "aclr-good", "XQ")
     cleared(importer, invoice)
     assert invoice not in payable()
-    assert record_payment("aclr-good", invoice, transfer(invoice, "UTR-GOOD", now())) == "paid"
+    assert record_payment(importer, invoice, transfer(invoice, "UTR-GOOD", now())) == "paid"
     assert exceptions(invoice) == [] and state(invoice) == "paid"
     assert rows("SELECT p.clearance_id = c.id, p.exception_id, p.failed_checks FROM public.agency_invoice_payments p "
                 "JOIN public.agency_invoice_clearances c USING (invoice_id) WHERE p.invoice_id = %s",
@@ -255,24 +290,39 @@ def test_a_cleared_transfer_with_its_time_is_paid_without_an_exception(enabled, 
     assert (balance(b)["paid_minor"], balance(b)["reserved_minor"]) == (3000, 0)
 
 
-@pytest.mark.parametrize("seconds, value", [(-1, "none"), (0, "shown"), (86399, "shown"), (86400, "none")])
-def test_both_ends_of_the_24_hours(enabled, store, importer, seconds, value):  # noqa: F811
-    local = f"aclr-edge{seconds}".replace("-1", "m1")
-    _, _, invoice = invoice_of(enabled, local, "XR")
+@pytest.mark.parametrize("end, seconds, minute, value", [
+    ("start", 30, -1, "none"), ("start", 30, 0, "not_shown"), ("start", 30, 1, "shown"), ("start", 0, 0, "shown"),
+    ("24 hours", 30, -1, "shown"), ("24 hours", 30, 0, "not_shown"), ("24 hours", 30, 1, "none"),
+    ("24 hours", 0, 0, "none"),
+    ("bank details", 30, -1, "shown"), ("bank details", 30, 0, "not_shown"), ("bank details", 30, 1, "none")])
+def test_a_bank_time_is_a_whole_minute(enabled, store, importer, end, seconds, minute, value):  # noqa: F811
+    """The clearance starts or ends `seconds` into a minute; the bank shows that minute, the one before or after."""
+    local = f"aclr-m{end[0]}{seconds}{minute + 1}"
+    _, agency, invoice = invoice_of(enabled, local, "XR")
     assert clear(importer, invoice)["result"] == "cleared"
-    start = now().replace(microsecond=0) - timedelta(hours=26)
-    move_clearance(invoice, start)
-    t = transfer(invoice, "UTR-" + local.upper(), start + timedelta(seconds=seconds))
-    assert record_payment(local, invoice, t) == "paid"
-    assert [e["authorization"] for e in exceptions(invoice)] == ([] if value == "shown" else ["none"])
+    base = now().replace(second=0, microsecond=0) - timedelta(hours=1)
+    edge = base + timedelta(seconds=seconds)
+    move_clearance(invoice, edge - {"start": timedelta(0), "24 hours": timedelta(hours=24),
+                                    "bank details": timedelta(hours=1)}[end])
+    if end == "bank details":
+        verified(agency, local + "b")
+        newest = rows("SELECT id::text FROM public.agency_payee_verifications WHERE agency_id = %s "
+                      "ORDER BY verified_at DESC, id DESC LIMIT 1", agency)[0][0]
+        at_time("agency_payee_verifications", "verified_at", f"agency_id = '{agency}' AND id <> '{newest}'",
+                edge - timedelta(days=2))
+        at_time("agency_payee_verifications", "verified_at", f"id = '{newest}'", edge)
+    t = transfer(invoice, "UTR-" + local.upper(), base + minute * MINUTE)
+    assert record_payment(importer, invoice, {**t, "transferred_at": t["transferred_at"] + 1}) == "bad_request"
+    assert record_payment(importer, invoice, t) == "paid"
+    assert [e["authorization"] for e in exceptions(invoice)] == ([] if value == "shown" else [value])
 
 
 def test_a_day_without_a_time_is_not_shown_and_an_uncleared_transfer_is_none(enabled, store, importer):  # noqa: F811
     _, _, known = invoice_of(enabled, "aclr-day", "XS")
     _, _, uncleared = invoice_of(enabled, "aclr-none", "XT")
     cleared(importer, known)
-    assert record_payment("aclr-day", known, transfer(known, "UTR-DAY", None)) == "paid"
-    assert record_payment("aclr-none", uncleared, transfer(uncleared, "UTR-NONE", now())) == "paid"
+    assert record_payment(importer, known, transfer(known, "UTR-DAY", None)) == "paid"
+    assert record_payment(importer, uncleared, transfer(uncleared, "UTR-NONE", now())) == "paid"
     found = [(e["authorization"], e["failed_checks"]) for i in (known, uncleared) for e in exceptions(i)]
     assert found == [("not_shown", ["time_not_shown"]), ("none", ["not_cleared"])]
     assert all(("error", "agency_transfer_exception") in alerts(i) for i in (known, uncleared))
@@ -281,10 +331,10 @@ def test_a_day_without_a_time_is_not_shown_and_an_uncleared_transfer_is_none(ena
 def test_a_later_suspension_is_stored_and_does_not_take_the_authorization_away(enabled, store, importer):  # noqa: F811
     _, agency, invoice = invoice_of(enabled, "aclr-susp", "XU")
     cleared(importer, invoice)
-    t = transfer(invoice, "UTR-SUSP", now())
+    t = transfer(invoice, "UTR-SUSP", now() - MINUTE)
     with fixture_db() as conn:
         conn.execute("UPDATE public.agencies SET status = 'suspended' WHERE id = %s", (agency,))
-    assert record_payment("aclr-susp", invoice, t) == "paid"
+    assert record_payment(importer, invoice, t) == "paid"
     assert [(e["authorization"], e["failed_checks"]) for e in exceptions(invoice)] == [("shown", ["agency_suspended"])]
 
 
@@ -295,7 +345,7 @@ def test_evidence_is_needed_and_the_day_is_the_indian_one(enabled, store, import
     ahead = now() + timedelta(minutes=5)
     for bad in ({**t, "documents": []}, {**t, "documents": [document()] * 2}, {**t, "paid_on": wrong_day},
                 {**t, "documents": [document() for _ in range(21)]}, transfer(invoice, "UTR-EVID", ahead)):
-        assert record_payment("aclr-evid", invoice, bad) == "bad_request"
+        assert record_payment(importer, invoice, bad) == "bad_request"
         assert report(importer, invoice, bad)["result"] == "bad_request"
     assert (state(invoice), exceptions(invoice)) == ("approved", [])
 
@@ -309,7 +359,7 @@ def test_a_report_works_while_everything_is_closed_and_blocks_the_invoice(enable
     t = transfer(invoice, "UTR-REP", now())
     payments_switch(False)
     with safeguards_present(AGENCY, "ARRAY['check_before_transfer']"):
-        assert record_payment("aclr-rep", invoice, t) == "payments_disabled"
+        assert record_payment(importer, invoice, t) == "payments_disabled"
         assert report(importer, invoice, t, who=administrator)["result"] == "reported"  # any administrator's passkey
     assert (state(invoice), [e["authorization"] for e in exceptions(invoice)]) == ("approved", ["none"])
     assert invoice not in payable() and clear(importer, invoice)["result"] == "transfer_reported"
@@ -321,10 +371,10 @@ def test_a_report_and_its_later_payment_are_one_exception(enabled, store, import
     _, agency, invoice = invoice_of(enabled, "aclr-one", "XX")
     t = transfer(invoice, "UTR One 1", now())
     assert report(importer, invoice, t)["result"] == "reported"
-    assert record_payment("aclr-one", invoice, {**t, "documents": [document()]}) == "report_differs"
+    assert record_payment(importer, invoice, {**t, "documents": [document()]}) == "report_differs"
     with fixture_db() as conn:
         conn.execute("UPDATE public.agencies SET status = 'suspended' WHERE id = %s", (agency,))
-    assert record_payment("aclr-one", invoice, {**t, "reference": "utrone1"}) == "paid"  # the same reference
+    assert record_payment(importer, invoice, {**t, "reference": "utrone1"}) == "paid"  # the same reference
     (exception,) = exceptions(invoice)
     assert rows("SELECT exception_id, failed_checks FROM public.agency_invoice_payments WHERE invoice_id = %s",
                 invoice) == [(exception["id"], ["not_cleared", "agency_suspended"])]
@@ -334,28 +384,71 @@ def test_a_report_and_its_later_payment_are_one_exception(enabled, store, import
 
 # ── one reference, one transfer ─────────────────────────────────────────
 
-def test_one_reference_on_two_invoices_blocks_both_until_the_owner_decides(enabled, store, importer):  # noqa: F811
-    _, _, first = invoice_of(enabled, "aclr-ref1", "XK")
-    _, _, second = invoice_of(enabled, "aclr-ref2", "XL")
+def holder(key: str) -> str:
+    return rows("SELECT invoice_id::text FROM public.agency_invoice_payment_references WHERE reference_key = %s",
+                key)[0][0]
+
+
+@pytest.mark.parametrize("order", ["wrong first", "right first"])
+def test_one_reference_on_two_invoices_blocks_both_until_the_owner_decides(enabled, store, importer,  # noqa: F811
+                                                                             order):
+    tag = order[0]
+    key = f"UTR-TWICE-{tag.upper()}"
+    _, _, first = invoice_of(enabled, f"aclr-ref1{tag}", "XK")
+    _, _, second = invoice_of(enabled, f"aclr-ref2{tag}", "XL")
     at = now()
-    assert report(importer, first, transfer(first, "UTR-TWICE", at))["result"] == "reported"
-    assert report(importer, second, transfer(second, "utr - twice", at))["result"] == "reported"
+    t = transfer(second, key.lower().replace("-", " - "), at)  # the same without its spaces and in capital letters
+    assert report(importer, first, transfer(first, key, at))["result"] == "reported"
+    assert report(importer, second, t)["result"] == "reported"
     (one,), (two,) = exceptions(first), exceptions(second)
     assert "reference_conflict" in two["failed_checks"] and not {first, second} & set(payable())
-    assert record_payment("aclr-ref2", second, transfer(second, "UTR-TWICE", at)) == "reference_conflict"
-    assert resolve(importer, one["id"], "not_this_invoice")["result"] == "resolved"
-    assert resolve(importer, two["id"], "confirmed")["result"] == "resolved"  # the claim goes to the right invoice
-    assert first in payable() and second not in payable()
-    assert rows("SELECT invoice_id::text FROM public.agency_invoice_payment_references WHERE reference_key = %s",
-                "UTR-TWICE") == [(second,)]
+    assert record_payment(importer, second, t) == "reference_conflict"
+    decisions = [(one["id"], "not_this_invoice"), (two["id"], "confirmed")]
+    for exception, outcome in decisions if order == "wrong first" else decisions[::-1]:
+        assert holder(key) == first  # it moves with the second decision, whichever that is
+        assert resolve(importer, exception, outcome)["result"] == "resolved"
+    assert holder(key) == second and first in payable() and second not in payable()
+    assert record_payment(importer, second, t) == "paid" and state(first) == "approved"
     assert len(exceptions(first)) == len(exceptions(second)) == 1  # both reports stay
+
+
+def test_a_corrected_reference_lifts_no_block(enabled, store, importer):  # noqa: F811
+    _, _, first = invoice_of(enabled, "aclr-lift1", "XP")
+    _, _, second = invoice_of(enabled, "aclr-lift2", "XQ")
+    _, _, third = invoice_of(enabled, "aclr-lift3", "XR")
+    at = now()
+    assert report(importer, first, transfer(first, "UTR-LIFT", at))["result"] == "reported"
+    assert report(importer, second, transfer(second, "UTR-LIFT", at))["result"] == "reported"
+    fixed = transfer(second, "UTR-LIFT-NEW", at, corrects=exceptions(second)[0]["id"])
+    assert report(importer, second, fixed)["result"] == "reported"
+    assert record_payment(importer, second, fixed) == "reference_conflict"  # the reason stays until the owner decides
+    assert not {first, second} & set(payable()) and holder("UTR-LIFT") == first
+    fixed = transfer(first, "UTR-LIFT-OWN", at, corrects=exceptions(first)[0]["id"])
+    assert report(importer, first, fixed)["result"] == "reported"
+    assert holder("UTR-LIFT") == first  # a correction frees nothing
+    assert report(importer, third, transfer(third, "UTR-LIFT", at))["result"] == "reported"
+    assert "reference_conflict" in exceptions(third)[0]["failed_checks"]
+
+
+def test_a_reference_a_payment_once_held_stays_with_its_invoice(enabled, store, importer):  # noqa: F811
+    """0106's rule, unchanged here: a void does not say that the transfer belongs to another invoice."""
+    _, _, wrong = invoice_of(enabled, "aclr-held1", "XS")
+    _, _, right = invoice_of(enabled, "aclr-held2", "XT")
+    at = now()
+    assert record_payment(importer, wrong, transfer(wrong, "UTR-HELD", at)) == "paid"
+    void(importer, wrong)
+    t = transfer(right, "UTR-HELD", at)
+    assert report(importer, right, t)["result"] == "reported"
+    assert resolve(importer, exceptions(right)[0]["id"], "confirmed")["result"] == "resolved"
+    assert record_payment(importer, right, t) == "reference_other_invoice"
+    assert holder("UTR-HELD") == wrong and state(right) == "approved" and right not in payable()
 
 
 def test_a_second_real_transfer_for_a_paid_invoice_is_written_down_and_never_a_payment(enabled, store,  # noqa: F811
                                                                                         importer):  # noqa: F811
     b, _, invoice = invoice_of(enabled, "aclr-second", "XM")
     cleared(importer, invoice)
-    assert record_payment("aclr-second", invoice, transfer(invoice, "UTR-FIRST", now())) == "paid"
+    assert record_payment(importer, invoice, transfer(invoice, "UTR-FIRST", now())) == "paid"
     before = books(invoice)["payments"], balance(b)
     assert report(importer, invoice, transfer(invoice, "UTR-SECOND", now()))["result"] == "reported"
     (exception,) = exceptions(invoice)
@@ -409,7 +502,7 @@ def test_a_corrected_report_never_improves_the_value(enabled, store, importer): 
 
 def test_only_the_owner_decides_and_the_flag_stays(enabled, store, importer, verifier):  # noqa: F811
     _, _, invoice = invoice_of(enabled, "aclr-dec", "XS")
-    assert record_payment("aclr-dec", invoice, transfer(invoice, "UTR-DEC", now())) == "paid"
+    assert record_payment(importer, invoice, transfer(invoice, "UTR-DEC", now())) == "paid"
     (exception,) = exceptions(invoice)
     other = enrolled(verifier, "aclr-dec-other")
     assert resolve(importer, exception["id"], "confirmed", who=other)["result"] == "not_owner"
@@ -429,8 +522,107 @@ def test_no_alert_no_record(enabled, store, importer):  # noqa: F811
         with pytest.raises(psycopg.errors.CheckViolation):
             report(importer, invoice, transfer(invoice, "UTR-ALERT", now()))
         with pytest.raises(psycopg.errors.CheckViolation):
-            record_payment("aclr-alert", invoice, transfer(invoice, "UTR-ALERT", now()))
+            record_payment(importer, invoice, transfer(invoice, "UTR-ALERT", now()))
     finally:
         with fixture_db() as conn:
             conn.execute("ALTER TABLE public.system_alerts DROP CONSTRAINT test_no_alert")
     assert exceptions(invoice) == [] and books(invoice) == before
+
+
+# ── what the passkey approved, and what it did not ─────────────────────────────
+
+@pytest.mark.parametrize("correction", [False, True])
+def test_a_payment_and_its_correction_are_for_exactly_the_signed_evidence(enabled, store, importer,  # noqa: F811
+                                                                          correction):
+    _, _, invoice = invoice_of(enabled, f"aclr-exact{int(correction)}", "XU")
+    cleared(importer, invoice)
+    reference = f"UTR-EXACT{int(correction)}"
+    voided = None
+    if correction:
+        assert record_payment(importer, invoice, transfer(invoice, reference, now())) == "paid"
+        voided = void(importer, invoice)
+    t = {**transfer(invoice, reference, now()), "documents": [document(), document()]}
+    one, two = signed_documents(t["documents"])
+    before = books(invoice), exceptions(invoice)
+    day_before = (datetime.fromisoformat(t["paid_on"]) - timedelta(days=1)).date().isoformat()
+    for other in ({"paid_on": day_before}, {"transferred_at": t["transferred_at"] - 60}, {"transferred_at": None},
+                  {"documents": [one]}, {"documents": [one, two, *signed_documents([document()])]},
+                  {"documents": signed_documents([t["documents"][0], document()])}):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            record_payment(importer, invoice, t, corrects=voided, **other)
+    without_time = {**t, "transferred_at": None}
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):  # signed with a time, stored without one
+        record_payment(importer, invoice, without_time, corrects=voided, transferred_at=t["transferred_at"])
+    assert (books(invoice), exceptions(invoice)) == before
+    assert record_payment(importer, invoice, t, corrects=voided) == "paid"
+
+
+def test_a_payment_without_a_passkey_is_never_shown_as_authorized(enabled, store, importer):  # noqa: F811
+    _, _, invoice = invoice_of(enabled, "aclr-unsigned", "XV")
+    cleared(importer, invoice)
+    assert record_payment(importer, invoice, transfer(invoice, "UTR-UNSIGNED", now()), unsigned=True) == "paid"
+    assert [(e["authorization"], e["failed_checks"]) for e in exceptions(invoice)] == [("not_shown", ["not_signed"])]
+
+
+@pytest.mark.parametrize("zone", ["UTC", "Asia/Kolkata", "America/Los_Angeles"])
+def test_the_day_is_the_indian_one_in_every_session(enabled, store, importer, zone):  # noqa: F811
+    """00:30 in India is the day before in the other two."""
+    local = "aclr-z" + zone[:2].lower()
+    _, _, invoice = invoice_of(enabled, local, "XW")
+    at = now().astimezone(INDIA).replace(hour=0, minute=30, second=0, microsecond=0)
+    at = at if at <= now() else at - timedelta(days=1)
+    t = transfer(invoice, "UTR-" + local.upper(), at)
+    wrong = {**t, "paid_on": (at.date() - timedelta(days=1)).isoformat()}
+    assert record_payment(importer, invoice, wrong, zone=zone) == "bad_request"
+    assert record_payment(importer, invoice, t, zone=zone) == "paid"
+
+
+# ── what else must hold ───────────────────────────────────────────────
+
+def test_a_cleared_or_reported_invoice_is_not_invalidated(enabled, store, importer):  # noqa: F811
+    _, _, known = invoice_of(enabled, "aclr-inv1", "XK")
+    _, _, told = invoice_of(enabled, "aclr-inv2", "XL")
+    cleared(importer, known)
+    assert report(importer, told, transfer(told, "UTR-INV", now()))["result"] == "reported"
+    direct = "UPDATE public.agency_invoices SET state = 'invalidated', decision_reason = 'x' WHERE id = %s"
+    for invoice, answer in ((known, "clearance_open"), (told, "transfer_reported")):
+        with db() as conn:
+            assert conn.execute(DECIDE, (invoice, importer.uid)).fetchone()[0] == answer
+        with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(direct, (invoice,))
+        assert state(invoice) == "approved"
+
+
+def test_the_hourly_job_has_one_right(enabled):  # noqa: F811
+    note = "public.agency_clearance_ends_note()"
+    may = [r for r in RUNTIME if rows("SELECT has_function_privilege(%s, %s, 'EXECUTE')", r, note)[0][0]]
+    assert may == ["hyperchat_app"]  # the worker's own login
+
+
+def test_the_hash_of_a_reason_cannot_be_guessed_and_a_missing_text_is_refused(enabled, store,  # noqa: F811
+                                                                                 importer):  # noqa: F811
+    found = []
+    for n in (1, 2):
+        _, _, invoice = invoice_of(enabled, f"aclr-why{n}", "XM")
+        assert report(importer, invoice, transfer(invoice, f"UTR-WHY{n}", now()))["result"] == "reported"
+        found.append(exceptions(invoice)[0])
+    assert found[0]["reason"] == found[1]["reason"] and found[0]["reason_sha256"] != found[1]["reason_sha256"]
+    for bad in (None, "", "   "):
+        assert report(importer, invoice, transfer(invoice, "UTR-WHY3", now(), reason=bad))["result"] == "bad_request"
+
+
+def test_the_administrators_see_everything_and_the_agency_nothing(enabled, store, importer):  # noqa: F811
+    b, _, _, invoice, a, _ = approved(enabled, "aclr-list", "XN")
+    t = transfer(invoice, "UTR-LIST", now())
+    assert report(importer, invoice, t)["result"] == "reported"
+    url = "/api/v1/admin/agency-transfer-exceptions"
+    listed = a.get(url)
+    assert listed.status_code == 200, listed.text
+    (mine,) = [e for e in listed.json()["exceptions"] if e["invoice_id"] == invoice]
+    assert (mine["reason"], mine["reference"], mine["authorization"]) == (t["reason"], "UTR-LIST", "none")
+    assert mine["documents"] == t["documents"] and mine["resolution"] is None
+    row = next(i for i in a.get(f"{ADMIN_INV}?state=all&limit=200").json()["invoices"] if i["id"] == invoice)
+    assert row["clearance"] is None and row["exception"]["id"] == mine["id"]
+    own = b.get(INV, headers=AGENCY_SITE).text
+    assert not any(word in own for word in ("clearance", "exception", "UTR-LIST", t["reason"]))
+    assert b.get(url).status_code in (401, 403)

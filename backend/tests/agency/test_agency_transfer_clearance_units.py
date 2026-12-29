@@ -17,7 +17,7 @@ NEW = {("POST", f"{ADMIN}/agency-invoices/{{invoice_id}}/clearance"): "agency.in
        ("POST", f"{ADMIN}/agency-invoices/{{invoice_id}}/transfer-report"): "agency.transfer.report",
        ("POST", f"{ADMIN}/agency-transfer-exceptions/{{exception_id}}/resolution"): "agency.transfer.exception.resolve"}
 A, B = ({"kind": k, "sha256": c * 64, "name": f"{c}.pdf"} for k, c in (("bank_receipt", "b"), ("bank_receipt", "a")))
-DAY, TIME = date(2026, 12, 30), 1798600000
+DAY, TIME = date(2026, 12, 30), 1798599960  # a whole minute
 
 
 def payment(**over) -> dict:
@@ -34,7 +34,7 @@ def test_a_payment_needs_evidence_and_says_when_there_is_no_time():
     assert routes.PaymentIn(**payment()) and routes.PaymentIn(**payment(transferred_at=None))
     without_time = payment()
     del without_time["transferred_at"]
-    for bad in (without_time, payment(documents=[]), payment(documents=[A] * 21), payment(transferred_at=1.5),
+    for bad in (without_time, payment(documents=[]), payment(documents=[A] * 21), payment(transferred_at=TIME + 1),
                 payment(documents=[{**A, "sha256": "x"}])):
         with pytest.raises(ValidationError):
             routes.PaymentIn(**bad)
@@ -48,7 +48,7 @@ def test_the_signed_payment_names_day_time_and_documents():
     assert signed == routes.payment_params(routes.PaymentIn(**payment(documents=[B, A])))
     no_time = routes.payment_params(routes.PaymentIn(**payment(transferred_at=None)))
     assert no_time["transferred_at"] is None and '"transferred_at":null' in canonical.canonical_json(no_time)
-    changed = (payment(paid_on=date(2026, 12, 29)), payment(transferred_at=TIME + 1), payment(transferred_at=None),
+    changed = (payment(paid_on=date(2026, 12, 29)), payment(transferred_at=TIME + 60), payment(transferred_at=None),
                payment(documents=[A]), payment(documents=[A, {**B, "sha256": "c" * 64}]))
     texts = {canonical.canonical_json(routes.payment_params(routes.PaymentIn(**p))) for p in (payment(), *changed)}
     assert len(texts) == 6
