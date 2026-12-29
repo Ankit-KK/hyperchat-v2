@@ -172,7 +172,8 @@ def test_every_function_that_takes_an_administrators_name_asks_for_a_session_or_
     only = {name for name, (names, text, stable, _) in found.items() if asks(names, text, stable)
             and "public.sessions" not in text}
     assert only == {"kyc_revoke_grace", "ledger_admin_creator_rates", "ledger_admin_fx", "ledger_admin_entries",
-                    "ledger_admin_summary", "ledger_settlement_preview", "ledger_settlement_transfer_preview"}
+                    "ledger_admin_summary", "ledger_settlement_preview", "ledger_settlement_transfer_preview",
+                    "ledger_admin_payout_windows"}  # 0141
     for name in only:
         names, text, stable, _ = found[name]
         question = f"public.admin_session_{'present' if stable else 'hold'}"
