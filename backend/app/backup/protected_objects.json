@@ -21,6 +21,16 @@
    "from": "0001",
    "roles": []
   },
+  "public.admin_record_proof(text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.admin_session_hold(uuid)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.admin_session_present(uuid)": {
    "from": "0001",
    "roles": []
@@ -501,6 +511,10 @@
     "hyperchat_app",
     "hyperchat_readonly"
    ]
+  },
+  "public.application_events_guard()": {
+   "from": "0001",
+   "roles": []
   },
   "public.auth_guard_admin_identity_link()": {
    "from": "0001",
@@ -1599,6 +1613,12 @@
     "hyperchat_app"
    ]
   },
+  "public.payment_capture_resolve(text,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.payment_evidence_fp(uuid)": {
    "from": "0001",
    "roles": []
@@ -1689,6 +1709,12 @@
    "from": "0001",
    "roles": [
     "hyperchat_payrecovery"
+   ]
+  },
+  "public.payment_refund_confirm(text,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
    ]
   },
   "public.payment_refund_confirm(text,text,text,uuid)": {
@@ -1837,6 +1863,18 @@
    "from": "0001",
    "roles": []
   },
+  "public.stepup_grant_proves(text,text,text,jsonb)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.stepup_grant_spend_guard()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.stepup_guard_application_reject()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.stepup_guard_assurance()": {
    "from": "0001",
    "roles": []
@@ -1930,11 +1968,19 @@
    "from": "0001",
    "roles": []
   },
+  "public.streamer_name_changes_guard()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.streamer_new_order_prefix(text,uuid)": {
    "from": "0001",
    "roles": []
   },
   "public.streamer_order_prefix_free(text,uuid)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.streamer_rename_recorded()": {
    "from": "0001",
    "roles": []
   },
@@ -2122,6 +2168,10 @@
    "roles": [
     "hyperchat_app"
    ]
+  },
+  "public.user_invites_administrator()": {
+   "from": "0001",
+   "roles": []
   },
   "public.user_invites_signup_immutable()": {
    "from": "0001",
@@ -3236,11 +3286,8 @@
     "roles": []
    },
    "INSERT": {
-    "from": "0001",
-    "roles": [
-     "hyperchat_app",
-     "hyperchat_auth"
-    ]
+    "from": "0135",
+    "roles": []
    },
    "SELECT": {
     "from": "0001",
@@ -3388,10 +3435,8 @@
     "roles": []
    },
    "INSERT": {
-    "from": "0001",
-    "roles": [
-     "hyperchat_app"
-    ]
+    "from": "0135",
+    "roles": []
    },
    "SELECT": {
     "from": "0001",
@@ -6667,10 +6712,8 @@
     "roles": []
    },
    "INSERT": {
-    "from": "0001",
-    "roles": [
-     "hyperchat_app"
-    ]
+    "from": "0135",
+    "roles": []
    },
    "SELECT": {
     "from": "0001",
@@ -6795,11 +6838,8 @@
   },
   "streamers": {
    "DELETE": {
-    "from": "0001",
-    "roles": [
-     "hyperchat_app",
-     "hyperchat_worker"
-    ]
+    "from": "0135",
+    "roles": []
    },
    "INSERT": {
     "from": "0001",
@@ -7317,10 +7357,8 @@
     "roles": []
    },
    "INSERT": {
-    "from": "0118",
-    "roles": [
-     "hyperchat_auth"
-    ]
+    "from": "0135",
+    "roles": []
    },
    "SELECT": {
     "from": "0118",
@@ -7333,10 +7371,8 @@
     "roles": []
    },
    "UPDATE": {
-    "from": "0118",
-    "roles": [
-     "hyperchat_auth"
-    ]
+    "from": "0135",
+    "roles": []
    }
   },
   "visits": {

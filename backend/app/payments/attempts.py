@@ -32,6 +32,7 @@ import logging
 import re
 from decimal import Decimal
 
+import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -39,6 +40,7 @@ from app.core.errors import ApiError
 from app.payments import rules
 from app.payments.stripe import CHARGE_ID, PAYMENT_INTENT, StripeError
 from app.security.audit import security_event
+from app.stepup.grants import Grant, consume
 
 COUNTRY = re.compile(r"^[A-Z]{2}\Z")
 logger = logging.getLogger(__name__)
@@ -104,23 +106,50 @@ class AttemptStore:
             row = await cur.fetchone()
         return row[0] if not isinstance(row, dict) else next(iter(row.values()))
 
-    async def confirm_refund(self, payment_id: str, *, reason: str, reference: str, actor_user_id: str) -> dict:
-        """OD-A3 (a): an admin confirms a queued refund (one append-only payment_refund_confirmations row, written only
-        by the definer, which re-checks the admin and that the payment is queued). result: confirmed, not_authorized,
-        bad_request, not_found, not_queued or bad_reference."""
-        async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute("SELECT o_result AS result, o_confirmation_id::text AS confirmation_id, o_created_at "
-                              "AS confirmed_at FROM public.payment_refund_confirm(%s, %s, %s, %s)",
-                              (payment_id, reason, reference, actor_user_id))
-            return await cur.fetchone()
+    async def refund_case(self, payment_id: str) -> tuple[dict, dict] | None:
+        """(what a passkey approval for this payment binds, where the case stands). The database reads the same values
+        itself (0134), so an approval of anything else does not fit. Not known: None, never 0."""
+        rows = await self._rows("""
+            SELECT account, alert_id::text, captured_paise AS amount_minor, currency, donation_id, order_id, provider,
+                   refunded_paise::bigint AS refunded_minor, state, resolved_at, operator_confirmed_at
+            FROM public.payment_refund_queue WHERE payment_id = %s ORDER BY alerted_at, alert_id LIMIT 1
+        """, (payment_id,))
+        if not rows:
+            return None
+        return rows[0], {k: rows[0].pop(k) for k in ("state", "resolved_at", "operator_confirmed_at")}
+
+    async def confirm_refund(self, payment_id: str, *, reason: str, reference: str, grant: Grant) -> dict:
+        """OD-A3 (a): the grant's administrator confirms a queued refund (one append-only payment_refund_confirmations
+        row, written only by the definer, 0134)."""
+        return await self._approved("confirmed", "SELECT o_result AS result, o_confirmation_id::text AS id, o_created_at "
+                                    "AS at, o_actor::text AS actor FROM public.payment_refund_confirm(%s, %s, %s)",
+                                    (payment_id, reason, reference), grant)
+
+    async def resolve_capture(self, payment_id: str, *, resolution: str, refund_id: str | None, grant: Grant) -> dict:
+        """The grant's administrator marks an open captured-without-donation payment resolved: one append-only alert
+        row, written only by the definer (0134)."""
+        return await self._approved("resolved", "SELECT o_result AS result, o_resolution_id::text AS id, o_created_at "
+                                    "AS at, o_actor::text AS actor FROM public.payment_capture_resolve(%s, %s, %s)",
+                                    (payment_id, resolution, refund_id), grant)
+
+    async def _approved(self, done: str, sql: str, params: tuple, grant: Grant) -> dict:
+        """The grant and the record commit together; any other result rolls back, which leaves the grant unspent."""
+        async with self._conn() as conn, conn.transaction() as tx, conn.cursor(row_factory=dict_row) as cur:
+            await consume(cur, grant)
+            await cur.execute(sql, params)
+            row = await cur.fetchone()
+            if row["result"] != done:
+                raise psycopg.Rollback(tx)
+        return row
 
     async def refund_queue(self, states: tuple[str, ...] | None, limit: int, offset: int) -> list[dict]:
         """B5: the payment_refund_queue view (0076) for the admin list, oldest alert first; states None = every row.
         A confirmed row stays listed with its state, who confirmed it and the reference until refunded."""
         return await self._rows(f"""
             SELECT alert_id::text, alerted_at, provider, payment_id, order_id, donation_id, captured_paise, currency,
-                   state, refunded_paise, evidence_overdue, operator_confirmed_at, operator_confirmed_by::text,
-                   refund_reference, operator_reason, resolved_at, resolved_reason, resolved_by, resolved_refund_id
+                   state, refunded_paise::bigint AS refunded_paise, evidence_overdue, operator_confirmed_at,
+                   operator_confirmed_by::text, refund_reference, operator_reason, resolved_at, resolved_reason,
+                   resolved_by, resolved_refund_id, account
             FROM public.payment_refund_queue {"WHERE state = ANY(%s)" if states else ""}
             ORDER BY alerted_at, alert_id LIMIT %s OFFSET %s
         """, (*((list(states),) if states else ()), limit, offset))

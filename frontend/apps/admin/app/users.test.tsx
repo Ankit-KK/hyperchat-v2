@@ -191,6 +191,24 @@ describe("accounts", () => {
     expect(names().filter((n) => n === "list")).toHaveLength(2);
   });
 
+  it("says in the API's words that no session was ended, and claims nothing else", async () => {
+    const text = "No session was ended, because another action had not finished.";
+    answers.revokeSessions = () => ({
+      ok: false,
+      error: { kind: "http", status: 503, error: text, code: "sessions_busy" },
+    });
+    const panel = await manage(draft);
+    await act(async () => {
+      fireEvent.click(panel.getByRole("button", { name: "Sign out everywhere…" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Confirm and send" }));
+    });
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByText(/may have gone through/)).toBeNull();
+    expect(names().filter((n) => n === "revokeSessions")).toHaveLength(1);
+  });
+
   it("says a failed read could not be loaded and retries on request", async () => {
     answers.list = () => ({ ok: false, error: { kind: "network", error: "x" } });
     render(<Users ctx={draft} />);

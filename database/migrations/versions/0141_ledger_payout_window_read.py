@@ -2,7 +2,7 @@
 Draft: deployment needs its own go.
 
 Revision ID: 0141 (allocated by the owner 2026-12-23)
-Revises: 0124 (temporary, no release order is chosen; the final parent is set at the merge)
+Revises: 0140
 
 No table, role, trigger, table right, stored row or other function changes.
 
@@ -32,7 +32,7 @@ import pathlib
 from alembic import op
 
 revision = "0141"
-down_revision = "0124"
+down_revision = "0140"
 branch_labels = None
 depends_on = None
 

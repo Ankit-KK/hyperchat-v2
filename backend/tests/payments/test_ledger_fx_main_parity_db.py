@@ -1,9 +1,11 @@
 """0122 against the revision before it, on the same data: owner, 2026-12-23: "Preserve [...] all existing Razorpay INR
 behaviour." The boundary is the donation's currency AND its gateway.
 
-Everything is stored once, unposted. Then one transaction, rolled back at the end, posts, matches, builds and closes a
-payout and reads every figure twice: with 0122's functions, and after 0122's own downgrade. Nothing is copied or assumed
-about the earlier texts: they are the ones the downgrade installs."""
+Everything is stored once, unposted, in a database of the test's own. Then every figure is read twice: with 0122's
+functions, and after 0122's own downgrade. Each time one transaction posts, matches, builds and closes a payout, and is
+rolled back. The downgrades are committed between the two: the payout lock (0097) refuses a transaction older than 30
+seconds, and they take longer with every migration. Nothing is copied or assumed about the earlier texts: they are the
+ones the downgrade installs."""
 
 import importlib.util
 import secrets
@@ -14,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 from psycopg.types.json import Jsonb
 
+from tests import integration
 from tests.agency.test_agency_commission_accrual_db import seed_rate
 from tests.agency.test_agency_commission_rates_db import affiliation
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
@@ -24,16 +27,27 @@ from tests.payments.test_ledger_fx_settlement_db import _clean_fx, _limit, _rzp_
 from tests.payments.test_ledger_settlement_db import _clean, _line, _ref, _synced, importer  # noqa: F401
 from tests.payments.test_ledger_stripe_db import _stripe_paid
 from tests.payments.test_payout_batches_db import _creator, gate_open  # noqa: F401 (gate_open: autouse)
+from tests.payments.test_reversals_b_db import _monitor_ran
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
-pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
+pytestmark = [requires_db, pytest.mark.usefixtures("own_database", "env", "accounting_active")]
 VERSIONS = Path(__file__).resolve().parents[3] / "database/migrations/versions"
 # facts of the run, not figures: they differ between any two runs of the same version
 VOLATILE = {"id", "as_of", "recorded_at", "posted_at", "computed_at", "txid", "instruction_id"}
 
 
+@pytest.fixture
+def own_database(verify_db):
+    """A new copy of the migrated database for everything after this fixture; dropped afterwards. The value ends its use:
+    the other fixtures clean up in the shared database, as this copy has an older schema by then."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(integration, "TARGET", f"{verify_db}:{integration.target()[1]}")
+        _monitor_ran()  # gate_open ran before this, in the shared database
+        yield patch.undo
+
+
 def _before_0122(conn) -> None:
-    """This transaction only: undo every migration from the newest down to 0122, with their own downgrades."""
+    """This transaction: undo every migration from the newest down to 0122, with their own downgrades."""
     # 0124's downgrade refuses while a receipt has the owner's passkey: here they become entries of before it
     checks = conn.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conname IN "
                           "('ledger_settlement_receipts_actor_check', 'ledger_settlement_receipts_owner_check')").fetchall()
@@ -118,7 +132,7 @@ def _figures(conn, admin: str, creators: dict, paid: dict, rows: list[dict], str
     return out
 
 
-def test_rupee_donations_through_razorpay_have_the_figures_of_before_0122_and_the_others_do_not(importer, portal):  # noqa: F811
+def test_rupee_donations_through_razorpay_have_the_figures_of_before_0122_and_the_others_do_not(own_database, importer, portal):  # noqa: F811
     _limit(None)  # and nothing here may settle
     (rupee, _), (clean, _), (foreign, _), (stripe_rupee, _) = _creator(), _creator(), _creator(), _creator()
     aff, partnered = affiliation(portal, "parity-" + secrets.token_hex(3))
@@ -178,16 +192,17 @@ def test_rupee_donations_through_razorpay_have_the_figures_of_before_0122_and_th
     importer(stripe_rows, provider="stripe", fmt="stripe-itemised-1")
 
     with fixture_db() as conn:
-        conn.autocommit = False
         try:
-            conn.execute("SET LOCAL lock_timeout = '10s'")
+            assert conn.info.dbname.startswith("hyperchat_verify_")  # never the shared database: this is committed
+            conn.execute("SET lock_timeout = '10s'")
             args = importer.uid, creators, paid, file_rows, stripe_rows, agency
             now = _figures(conn, *args, set(paid))
-            _before_0122(conn)
+            with conn.transaction():
+                _before_0122(conn)
             assert conn.execute("SELECT to_regclass('public.ledger_fx_share_settlements')").fetchone()[0] is None
             before = _figures(conn, *args, same)
         finally:
-            conn.rollback()
+            own_database()
 
     for name in creators:
         for row in now["instruction", name]:  # 0123's own column: no earlier revision has it to compare with
