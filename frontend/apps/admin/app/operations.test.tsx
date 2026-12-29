@@ -624,6 +624,30 @@ describe("operations review fixes", () => {
     expect(screen.queryByText(/needs no refund/)).toBeNull();
   });
 
+  it.each([
+    ["passkey", "proved by passkey"],
+    ["session", "named by the server, no passkey"],
+    [null, "no proof recorded"],
+  ])("says in the audit log how the account was established: %s", async (proof, text) => {
+    const event = {
+      created_at: "2026-12-01T10:00:00Z",
+      area: "creators",
+      action: "suspend",
+      actor_type: "account",
+      actor_id: "admin-1",
+      subject_type: "creator",
+      subject_id: "c1",
+      from_status: "active",
+      to_status: "suspended",
+      has_note: false,
+      proof,
+    };
+    answers.audit = () => ok({ events: [event], total: 1, accounts_since: "2026-12-15T10:00:00Z" });
+    render(<Operations ctx={ctx} />);
+    fireEvent.click(screen.getByRole("button", { name: "Audit log" }));
+    expect(await screen.findByText(`creator c1 · by account admin-1 · ${text}`)).toBeTruthy();
+  });
+
   it("shows the audit log by area, subject and date, pages it, and says who without naming anyone", async () => {
     const event = {
       created_at: "2026-12-01T10:00:00Z",

@@ -581,6 +581,43 @@ def test_a_rename_that_changes_nothing_does_not_spend_its_approval(verifier, mea
             "the same name": "Wanted", "another name": "Elsewhere", "the limit is reached": "Auth Test"}[meanwhile]
 
 
+@pytest.mark.parametrize("how", WITHDRAWALS)
+@pytest.mark.parametrize("first", ["withdrawal", "rename"])
+def test_a_rename_and_the_end_of_what_its_approval_rests_on_in_both_orders(boss, verifier, how, first):  # noqa: F811
+    """Whoever is second waits. The administrator's other session and passkey are no substitute."""
+    sid = make_streamer("authtest-al-rename-end")
+    work, grant_id = rename(verifier, (boss.uid, boss.sid, boss.auth), sid, "Wanted")
+    with fixture_db() as holder, fixture_db() as other:
+        with open_transaction(holder):
+            if first == "withdrawal":
+                withdraw(holder, how, boss)
+                late = Later(work)
+                until_waiting(holder)
+            else:  # the approval is spent, the creator not yet changed
+                holder.execute("SELECT 1 FROM public.streamers WHERE id = %s FOR UPDATE", (sid,))
+                late = Later(work)
+                until_waiting(holder)
+                ended = Later(lambda: withdraw(other, how, boss))
+                until_waiting(holder, 2)
+            holder.execute("COMMIT")
+        if first == "withdrawal":
+            with pytest.raises(StepUpRefused) as refused:
+                late.result()
+            assert refused.value.detail == WITHDRAWALS[how]
+        else:
+            assert late.result() == ("applied", 2)
+            ended.result()
+    renamed = first == "rename"
+    with fixture_db() as conn:
+        assert conn.execute("SELECT streamer_name FROM public.streamers WHERE id = %s",
+                            (sid,)).fetchone()[0] == ("Wanted" if renamed else "Auth Test")
+        assert conn.execute("SELECT old_name, new_name, actor_user_id::text, actor_via FROM public.streamer_name_changes "
+                            "WHERE streamer_id = %s", (sid,)).fetchall() == (
+                                [("Auth Test", "Wanted", boss.uid, "admin")] if renamed else [])
+        assert conn.execute("SELECT consumed_at IS NOT NULL FROM public.stepup_grants WHERE id = %s",
+                            (grant_id,)).fetchone()[0] == renamed
+
+
 def test_the_same_soundboard_change_twice_at_once_is_recorded_once():
     by, sid, repo = acting_admin(), make_streamer("authtest-al-twice"), repositories()[0]
 
