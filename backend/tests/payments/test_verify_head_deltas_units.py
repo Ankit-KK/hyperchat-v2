@@ -2947,6 +2947,36 @@ def test_a_weaker_authorization_function_is_reported(name, change):
         assert found(cat, head) == ["body_drift" if change == "src" else "security"]
 
 
+CLEARANCE_HEAD = "9144"  # the owner's clearance before an agency transfer, and the reports of transfers that happened
+FIXTURE_CLEARANCE = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{CLEARANCE_HEAD}.json"))
+                               .read_text(encoding="utf-8"))
+CLEARANCE_GUARD = "agency_invoice_payment_transfer_guard"
+
+
+def test_the_clearance_head_adds_one_guard_and_repins_the_list_and_the_claim_of_a_reference():
+    """Head 9144: every other expectation is the preceding head's; each pin is the migration's own text; pinned by its
+    fixture."""
+    head, fixture = CLEARANCE_HEAD, FIXTURE_CLEARANCE
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(head))
+    assert list(fixture["heads"]) == [head]
+    assert snapshot.digest(snap) == fixture["heads"][head] and snap == fixture["snapshots"][fixture["heads"][head]]
+    assert snapshot.behaviour(i10_problems, snap, head) == fixture["behaviours"][fixture["behaviour_heads"][head]]
+    before = snapshot.canonical(after_fields(heads[heads.index(head) - 1]))
+    changed = {AGENCY_PAYMENT_LIST, "agency_invoice_payment_reference_claim", CLEARANCE_GUARD}
+    statements, _ = _head_inputs(head)
+    for name in changed:
+        (sql,) = [s for s in statements if f"FUNCTION public.{name}(" in s and "$$" in s]
+        assert snap["pins"][name] == _statement_objects([sql])[0][name] != before["pins"].get(name)
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == changed
+    assert set(snap["functions"]) - set(before["functions"]) == {CLEARANCE_GUARD}
+    assert set(snap["definers"]) - set(before["definers"]) == {CLEARANCE_GUARD} and snap["fn_acls"][CLEARANCE_GUARD] == []
+    assert {t: v for t, v in snap["triggers"].items() if t not in before["triggers"]} == {
+        "agency_invoice_payments.agency_invoice_payments_transfer": [CLEARANCE_GUARD, "BEFORE", "ROW", ["INSERT"]]}
+    assert {k for k in snap if snap[k] != before[k]} == {"pins", "functions", "definers", "fn_acls", "triggers"}
+    assert found(at(head), head) == []
+
+
 APPROVAL_SESSION_HEAD = "0134"
 FIXTURE_APPROVAL_SESSION = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{APPROVAL_SESSION_HEAD}.json"))
                                       .read_text(encoding="utf-8"))

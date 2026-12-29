@@ -3178,6 +3178,19 @@ HEAD_DELTAS = {
               "admin_account_record": "939768d2ef95e45ecaad8524939477ea",
               "auth_guard_sessions": "1bfbf3524817fb930e8d49a3a8b97907"},
     ),
+    "9144": _delta(
+        "the owner's clearance of an agency transfer and the reports of transfers that happened (9144, SR-A2-2): four "
+        "append-only tables and their functions, none a PAY-15 payment object. Two pinned functions get a new text: "
+        "agency_payment_safeguards_missing expects the four functions of 0138 as they are now, and the claim of a bank "
+        "reference also refuses one that a report holds. agency_invoice_payments has one more trigger. No role changes.",
+        functions={"agency_invoice_payment_transfer_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        pins={"agency_payment_safeguards_missing": "db95c54ff74bc3e5734e4d6cf48f00d8",
+              "agency_invoice_payment_reference_claim": "b3c5f30e20c3f4d048291f2062626993",
+              "agency_invoice_payment_transfer_guard": "f059a9dd77799a8d23b75d6ace61aa86"},
+        triggers={("agency_invoice_payments", "agency_invoice_payments_transfer"):
+                  ("agency_invoice_payment_transfer_guard", "BEFORE", "ROW", frozenset({"INSERT"}))},
+        definers=frozenset({"agency_invoice_payment_transfer_guard"}),
+        fn_acls={"agency_invoice_payment_transfer_guard": frozenset()}),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
