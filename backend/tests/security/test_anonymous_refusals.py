@@ -109,6 +109,27 @@ async def test_the_daily_upload_limit_is_bounded_too(caplog):
     assert [n for *_, n in lines(caplog)[LINES:]] == [1, 10]
 
 
+@pytest.mark.parametrize("action", ["status", "confirm", "attempt"])
+@pytest.mark.parametrize(("token", "reason"), [("0" * 64, "bad_status_token"), (None, "no_status_token")])
+async def test_a_wrong_status_token_is_bounded_and_keeps_its_answer(caplog, action, token, reason):
+    class Repo:
+        async def by_order_id(self, order_id):
+            return {"status_token_hash": "f" * 64} if order_id == "order_known" else None
+
+    service = payment_service(None)
+    service.repo = Repo()
+    more = {"status": (IP,), "confirm": (None, IP), "attempt": ("razorpay", IP)}[action]
+    answers = set()
+    for order_id in ["order_known"] * 1000 + ["order_other"]:  # an order that does not exist writes no line, as before
+        with pytest.raises(ApiError) as exc:
+            await getattr(service, action)(order_id, token, *more)
+        answers.add((exc.value.status, exc.value.error, exc.value.reason))
+    assert len(answers) == 1 and answers.pop()[0] == 404
+    event = "payment_status_rejected"
+    assert lines(caplog) == [(event, reason, IP, None)] * LINES + [(event, reason, None, n) for n in (1, 10, 100)]
+    assert [getattr(r, "order_id", None) for r in caplog.records] == ["order_known"] * LINES + [None] * 3
+
+
 def test_a_noisy_source_hides_neither_another_source_nor_another_reason(caplog):
     for _ in range(5000):
         anonymous_refusal("signup_rejected", "bad_origin", IP)
@@ -162,17 +183,18 @@ def test_only_the_named_refusals_are_bounded():
                 if isinstance(c, ast.Call) and getattr(c.func, "id", getattr(c.func, "attr", None)) == name]
 
     anonymous = [(where, c.args[0].value) for where, c in calls("anonymous_refusal")]
-    # 12 calls: 9 guards, request_limited (P-12), and SR-C1-2's two: a token refused by app.obs.gate, and every other
-    # refusal of the OBS and realtime routes, which anybody can cause without end
-    assert len(anonymous) == 12 and {event for _, event in anonymous} == GUARDS.keys() | {
-        "request_limited", "obs_request_refused", "request_rejected"}
+    # 13 calls: 9 guards, a wrong payment status token, request_limited (P-12), and SR-C1-2's two: a token refused by
+    # app.obs.gate, and every other refusal of the OBS and realtime routes, which anybody can cause without end
+    assert len(anonymous) == 13 and {event for _, event in anonymous} == GUARDS.keys() | {
+        "payment_status_rejected", "request_limited", "obs_request_refused", "request_rejected"}
     assert [where for where, event in anonymous if event in ("obs_request_refused", "request_rejected")] == [
         "security/dependencies.py", "security/request_limits.py"]
+    assert [where for where, event in anonymous if event == "payment_status_rejected"] == ["payments/service.py"]
     assert [where for where, event in anonymous if event == "request_limited"] == ["security/request_limits.py"]  # P-12
     # the only ways into the bound: the anonymous refusals above, and refused creator image uploads
     assert [(where, ast.unparse(c.args[0])) for where, c in calls("_bounded")] == [
         ("security/refusals.py", "event"), ("security/refusals.py", "'creator_image_rejected'")]
     assert [where for where, _ in calls("creator_image_refusal")] == ["onboarding/images.py",
                                                                       "routers/creator_images.py"]
-    assert not (GUARDS.keys() | {"creator_image_rejected", "request_limited", "obs_request_refused",
-                               "request_rejected"}) & RECOVERY.keys()
+    assert not (GUARDS.keys() | {"creator_image_rejected", "payment_status_rejected", "request_limited",
+                               "obs_request_refused", "request_rejected"}) & RECOVERY.keys()

@@ -1,7 +1,8 @@
 """Security events for refusals that can be triggered without end, bounded in process memory. Only for:
   - anonymous_refusal (Q-63): an origin refusal or a rate limit on the payment, viewer upload, signup and agency
     application routes. The source is the client address;
-    Also a request over the limits of app.security.request_limits (P-12);
+    Also a request over the limits of app.security.request_limits (P-12), and a missing or wrong payment status token
+    (payment_status_rejected; its lines for a source name the order too);
   - creator_image_refusal: a refused creator image upload. The source is the creator.
 Never a database call: no other limit covers these refusals, so a write for each would make an attack cheaper.
 
@@ -32,16 +33,15 @@ class _Hour:
 _hours: dict[tuple[str, str], _Hour] = {}  # (event, reason): fixed codes only, so this cannot grow with requests
 
 
-def anonymous_refusal(event: str, reason: str, client_ip: str | None) -> None:
-    _bounded(event, reason, SOURCES, client_ip=client_ip)
+def anonymous_refusal(event: str, reason: str, client_ip: str | None, **more: str) -> None:
+    _bounded(event, reason, SOURCES, client_ip, client_ip=client_ip, **more)
 
 
 def creator_image_refusal(reason: str, streamer_id: str) -> None:
-    _bounded("creator_image_rejected", reason, CREATORS, streamer_id=streamer_id)
+    _bounded("creator_image_rejected", reason, CREATORS, streamer_id, streamer_id=streamer_id)
 
 
-def _bounded(event: str, reason: str, sources: int, **who: str | None) -> None:
-    [source] = who.values()
+def _bounded(event: str, reason: str, sources: int, source: str | None, **shown: str | None) -> None:
     now = time.monotonic()
     hour = _hours.get((event, reason))
     if hour is None or now - hour.started >= WINDOW_SECONDS:
@@ -51,7 +51,7 @@ def _bounded(event: str, reason: str, sources: int, **who: str | None) -> None:
     lines = hour.logged.get(source, 0)
     if lines < LINES and (lines or len(hour.logged) < sources):
         hour.logged[source] = lines + 1
-        security_event(event, reason=reason, **who)
+        security_event(event, reason=reason, **shown)
         return
     hour.suppressed += 1
     if hour.suppressed == max(1, hour.reported * 10):

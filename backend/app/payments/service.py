@@ -482,8 +482,8 @@ class PaymentService:
         if row is None:
             raise _not_found()
         if not rules.status_token_matches(row["status_token_hash"], token):
-            security_event("payment_status_rejected", reason="bad_status_token" if token else "no_status_token",
-                           order_id=order_id, client_ip=client_ip)
+            anonymous_refusal("payment_status_rejected", "bad_status_token" if token else "no_status_token", client_ip,
+                              order_id=order_id)
             raise _not_found()
         return row
 
