@@ -109,6 +109,10 @@ class ModeratorNotifyHandler:
             if row["status"] != "pending":
                 counts[row["status"]] = counts.get(row["status"], 0) + 1
                 continue
+            if not d[f"{row['platform']}_enabled"]:  # switched off since the delivery was stored
+                await self.repo.mark_delivery(row["id"], "skipped", reason="platform_disabled")
+                counts["skipped"] += 1
+                continue
             if not allowed(self.recipients, row["target_id"]):
                 await self.repo.mark_delivery(row["id"], "skipped", reason="not_allowlisted")
                 counts["skipped"] += 1

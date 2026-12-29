@@ -900,7 +900,8 @@ def test_recent_and_stats_leave_out_a_creator_whose_telegram_is_off(text, marker
     alone = ask(on)
     assert len(alone[0]) == 1 and marker + "On Creator" in alone[0][0]  # switched on: as before
     assert ask(off, on) == alone == ask(on, off)  # only the other one appears, and only it is read
-    assert ask(off) == ask(off, {**off, "id": str(uuid.uuid4())}) == (["📴 Telegram moderation is off for your creators."], [])
+    all_off = (["📴 Telegram moderation is off for your creators."], [])  # once, and nothing is read
+    assert ask(off) == ask(off, {**off, "id": str(uuid.uuid4())}) == all_off
     assert "not registered" in ask()[0][0]
 
 
