@@ -12,6 +12,7 @@ import random
 import re
 import subprocess
 import sys
+import types
 from decimal import Decimal
 from pathlib import Path
 
@@ -9810,6 +9811,93 @@ def test_0137_changes_exactly_25_function_texts_one_trigger_and_no_right(monkeyp
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+# ── 0138: an agency invoice that had a payment keeps its amount ──
+def test_0138_changes_exactly_five_function_texts_and_its_downgrade_restores_them(monkeypatch):
+    """(What they refuse: backend/tests/agency/test_agency_payment_safeguards_db.py.)"""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0138").down_revision
+    try:
+        command.downgrade(cfg, base)
+        before = _whole_schema()
+        command.upgrade(cfg, "0138")
+        after = _whole_schema()
+        assert {k for k in before if before[k] != after[k]} == {"functions"}
+        lost, new = before["functions"] - after["functions"], after["functions"] - before["functions"]
+        assert {(f[0], *f[2:]) for f in lost} == {(f[0], *f[2:]) for f in new}  # same signatures, owners and grants
+        assert {f[0] for f in new} == {
+            "agency_invoice_decide(uuid,uuid,text,text)", "agency_invoice_payment_void(uuid,uuid,text)",
+            "agency_invoices_guard()", "agency_invoices_payable(timestamp with time zone)",
+            "agency_payment_safeguards_missing()"}
+        command.downgrade(cfg, base)
+        assert _whole_schema() == before
+        command.upgrade(cfg, "0138")
+        assert _whole_schema() == after
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_0138_keeps_every_record_and_balance_and_stops_at_an_invoice_already_freed(monkeypatch):
+    """Its own statements, down and up again, on an approved invoice whose payment was voided; then the same with an
+    invoice that was invalidated after its payment. One transaction, rolled back: nothing stays."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    module, statements = ScriptDirectory.from_config(cfg).get_revision("0138").module, []
+    monkeypatch.setattr(module, "op", types.SimpleNamespace(execute=statements.append))
+    module.downgrade()
+    module.upgrade()
+    with _owner() as conn, conn.transaction(force_rollback=True):
+        boss = conn.execute("INSERT INTO public.users (email, role) VALUES ('migtest0138@example.invalid', 'admin') "
+                            "RETURNING id").fetchone()[0]
+        agency = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Mig 0138', 'IN') RETURNING id"
+                              ).fetchone()[0]
+        account = conn.execute("INSERT INTO public.agency_accounts (agency_id, email, password_hash) VALUES "
+                               "(%s, 'migtest0138@example.invalid', %s) RETURNING id", (agency, "h" * 40)).fetchone()[0]
+
+        def invoice(number: str, state: str) -> None:
+            """With one payment. A new row may have any state: the guard watches changes."""
+            i = conn.execute(
+                "INSERT INTO public.agency_invoices (agency_id, submitted_by, currency, amount_minor, invoice_number, "
+                "invoice_date, legal_name, billing_address, document_id, document_sha256, document_size, state, "
+                "decision_reason, idempotency_key, request_hash) VALUES (%s, %s, 'INR', 3000, %s, current_date, 'x', "
+                "'x', gen_random_uuid(), %s, 1, %s, 'x', %s, %s) RETURNING id",
+                (agency, account, number, number[-1] * 64, state, number, "a" * 64)).fetchone()[0]
+            pay = ("INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, "
+                   "method, reference, recorded_by) VALUES (%s, %s, 'INR', 3000, current_date, 'wire', %s, %s) "
+                   "RETURNING id", (i, agency, number, boss))
+            # 0123 refuses every agency payment. Only its trigger is off, and only for this made-up row.
+            table, block = "public.agency_invoice_payments", "agency_invoice_payments_safeguard"
+            with pytest.raises(psycopg.Error, match="agency payments are closed") as refused, conn.transaction():
+                conn.execute(*pay)
+            assert refused.value.sqlstate == "HC123"
+            conn.execute(f"ALTER TABLE {table} DISABLE TRIGGER {block}")
+            p = conn.execute(*pay).fetchone()[0]
+            conn.execute(f"ALTER TABLE {table} ENABLE TRIGGER {block}")
+            assert conn.execute("SELECT tgenabled = 'O' FROM pg_trigger WHERE tgrelid = %s::regclass AND tgname = %s",
+                                (table, block)).fetchone() == (True,)
+            conn.execute("INSERT INTO public.agency_invoice_payment_voids (payment_id, reason, voided_by) "
+                         "VALUES (%s, 'x', %s)", (p, boss))
+
+        def records() -> list:
+            return [conn.execute(f"SELECT to_jsonb(t) FROM {t} t ORDER BY to_jsonb(t)::text").fetchall() for t in (
+                "public.agency_invoices", "public.agency_invoice_payments", "public.agency_invoice_payment_voids",
+                "public.agency_invoice_payment_references", "public.agency_invoice_events")] + [
+                conn.execute("SELECT to_jsonb(b) FROM public.agency_invoice_balance(%s) b", (agency,)).fetchall()]
+
+        invoice("mig-0138-a", "approved")
+        before = records()
+        assert before[-1][0][0]["reserved_minor"] == 3000
+        for statement in statements:
+            conn.execute(statement)
+        assert records() == before
+        invoice("mig-0138-b", "invalidated")
+        with pytest.raises(psycopg.errors.RaiseException, match="0138 stopped: 1 invalidated"), conn.transaction():
+            conn.execute(statements[len(module.OLD_SQL)])
 
 
 # ── 0134: passkeys for refund confirmations and captured-payment resolutions ──

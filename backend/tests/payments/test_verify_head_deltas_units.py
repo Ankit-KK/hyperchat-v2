@@ -2886,6 +2886,28 @@ def test_the_administrator_sessions_head_re_pins_three_bodies_and_nothing_else()
     assert found(at(SESSIONS_HEAD), SESSIONS_HEAD) == []
 
 
+AGENCY_PAYMENTS_HEAD = "0138"  # an agency invoice that had a payment keeps its amount
+FIXTURE_AGENCY_PAYMENTS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{AGENCY_PAYMENTS_HEAD}.json"))
+                                     .read_text(encoding="utf-8"))
+
+
+def test_the_agency_payment_safeguards_head_repins_only_the_list_of_agency_payment_safeguards():
+    """Head 0138: agency invoices and their hand-made records, none a PAY-15 payment object. One pin moves, the
+    migration's own text of 0123's list; every other expectation is the preceding head's; pinned by its fixture."""
+    head, fixture = AGENCY_PAYMENTS_HEAD, FIXTURE_AGENCY_PAYMENTS
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(head))
+    assert list(fixture["heads"]) == [head]
+    assert snapshot.digest(snap) == fixture["heads"][head] and snap == fixture["snapshots"][fixture["heads"][head]]
+    assert snapshot.behaviour(i10_problems, snap, head) == fixture["behaviours"][fixture["behaviour_heads"][head]]
+    before, name = snapshot.canonical(after_fields(heads[heads.index(head) - 1])), AGENCY_PAYMENT_LIST
+    statements, _ = _head_inputs(head)
+    (sql,) = [s for s in statements if f"FUNCTION public.{name}(" in s]
+    assert before["pins"][name] != _statement_objects([sql])[0][name]
+    assert snap == {**before, "pins": {**before["pins"], name: _statement_objects([sql])[0][name]}}
+    assert found(at(head), head) == []
+
+
 APPROVAL_SESSION_HEAD = "0134"
 FIXTURE_APPROVAL_SESSION = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{APPROVAL_SESSION_HEAD}.json"))
                                       .read_text(encoding="utf-8"))

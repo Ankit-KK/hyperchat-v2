@@ -77,3 +77,42 @@ def test_0137_starts_from_the_newest_texts_and_changes_only_who_may_ask():
         assert body.count("stepup_authorize") == newest[name][1].count(
             "stepup_authorize"), name
     assert "now()" not in module.SIGNED_IN and "live.revoked_at IS NULL" in module.SIGNED_IN
+
+
+def test_0138_adds_to_the_newest_texts_and_keeps_who_may_ask():
+    """0138 takes two of 0137's functions, a guard and a list of invoices: each is the newest text plus one block, none
+    removed. The list of missing safeguards is the newest text with one entry moved behind its check, which has the
+    fingerprints of exactly these four."""
+    cfg = Config(str(DATABASE / "alembic.ini"))
+    cfg.set_main_option("script_location", str(DATABASE / "migrations"))
+    script = ScriptDirectory.from_config(cfg)
+    names = {"agency_invoice_decide", "agency_invoice_payment_void", "agency_invoices_guard", "agency_invoices_payable"}
+    newest: dict[str, tuple[str, str]] = {}
+    for revision in list(script.iterate_revisions(script.get_revision("0138").down_revision, "base"))[::-1]:
+        newest |= functions(rendered(revision, "upgrade"))
+    up, down = (functions(rendered(script.get_revision("0138"), way)) for way in ("upgrade", "downgrade"))
+    assert set(up) == set(down) == names | {LIST} and down[LIST] == newest[LIST]
+    (head, body), entry = up.pop(LIST), "'voided_payment_kept'"
+    at = body.index("\n        || CASE WHEN (SELECT count(*)")
+    assert (head, body[:at].replace("ARRAY['payment_evidence'", f"ARRAY[{entry}, 'payment_evidence'") + "\n    ") == newest[LIST]
+    assert body.endswith(f"= 7\n        THEN ARRAY[]::text[] ELSE ARRAY[{entry}] END\n    ")
+    assert re.findall(r"'public\.(\w+)\([^']*\)', '(\w{32})'", body[at:]) == [
+        (name, hashlib.md5(up[name][1].replace("%%", "%").encode()).hexdigest()) for name in sorted(names)]
+    for name, (head, body) in up.items():
+        assert down[name] == newest[name], f"{name}: an earlier migration has a newer text"
+        old, new = newest[name][1].splitlines(), body.splitlines()
+        start = next(i for i, line in enumerate(new) if line != old[i])
+        added = len(new) - len(old)
+        assert head == newest[name][0] and added > 0 and new[:start] + new[start + added:] == old, name
+    sessions = script.get_revision("0137").module
+    for name in ("agency_invoice_decide", "agency_invoice_payment_void"):
+        body = up[name][1]
+        # 0137's protection, each part once and in its order: the isolation guard is the first statement, then who is
+        # signed in, then (after the function's locks) the hold, the passkey and the first write
+        guard = sessions._RECORDS.isolation_guard(name)
+        assert re.search(r"BEGIN\n" + re.escape(guard), body), name
+        parts = (guard, sessions.SIGNED_IN, "FOR UPDATE;", "IF NOT public.admin_session_hold(p_actor) THEN",
+                 "PERFORM public.stepup_authorize(")
+        assert [body.count(part) for part in parts] == [1] * len(parts), name
+        write = re.search(r"^ *(?:INSERT INTO|UPDATE|DELETE FROM)\b", body, re.M).start()
+        assert (places := [*map(body.index, parts), write]) == sorted(places), name
