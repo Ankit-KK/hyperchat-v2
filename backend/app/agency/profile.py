@@ -118,7 +118,7 @@ PROFILE_SQL = """
 
 def refusal(result: str) -> AuthError:
     status, message, code = _REFUSALS.get(result, _REFUSALS["bad_request"])
-    return AuthError(status, message, code)
+    return AuthError(status, message, code, code=code)  # the portal reads agency_restricted
 
 
 def media_store(request: Request) -> ObjectStore | None:

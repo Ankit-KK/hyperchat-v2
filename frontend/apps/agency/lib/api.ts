@@ -173,7 +173,8 @@ export const agency = {
     return result;
   },
   dashboard: () => as<Dashboard>(client.get("/api/v1/agency/dashboard")),
-  invitations: () => as<{ invitations: Invitation[] }>(client.get("/api/v1/agency/invitations")),
+  invitations: (limit: number, offset: number) =>
+    as<{ invitations: Invitation[] }>(client.get("/api/v1/agency/invitations", pageQuery(limit, offset))),
   invite: (email: string) =>
     as<NewInvitation>(client.post("/api/v1/agency/invitations", { email }, withCsrf())),
   revoke: (id: string) =>

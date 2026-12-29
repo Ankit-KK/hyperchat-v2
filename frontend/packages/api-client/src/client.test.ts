@@ -1,6 +1,8 @@
 import { delay, http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApiClient } from "./client";
 
 const BASE = "https://api.test.invalid";
@@ -104,6 +106,22 @@ describe("invites, logout and credentials", () => {
     await api.login("a@example.invalid", "pw");
     expect((await api.logout()).ok).toBe(false);
     expect(api.hasCsrfToken()).toBe(true);
+  });
+
+  it.each([false, true])("waits longer for a sign-out than the database does (all: %s)", async (all) => {
+    // A sign-out can wait for another action of the same person; the API answers 503 only at the database's limit.
+    const roles = readFileSync(join(import.meta.dirname, "../../../../deploy/postgres/roles.sql"), "utf-8");
+    const limit = /^ALTER ROLE hyperchat_auth\s+SET statement_timeout = '(\d+)s';$/m.exec(roles)![1];
+    const path = all ? "logout-all" : "logout";
+    server.use(http.post(`${BASE}/api/v1/auth/${path}`, () => HttpResponse.json({ success: true })));
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    try {
+      expect((await client().logout(all)).ok).toBe(true);
+      expect(timeout).toHaveBeenCalledOnce();
+      expect(timeout.mock.calls[0]![0]).toBeGreaterThan(Number(limit) * 1000);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it("sends credentials by default and omits them when asked", async () => {
