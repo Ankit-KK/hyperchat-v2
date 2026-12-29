@@ -14,7 +14,8 @@ Nothing here moves money. The payments switch, the enabled countries and the saf
 * agency_invoice_clearance_check: the last look before the click at the bank. A bank shows minutes, so the first and the
   last minute of a clearance are no.
 * agency_invoice_clearance_release answers `waiting_time_not_set`: how far the bank statement must reach past the end is
-  the owner's to say. Until then an unused clearance blocks a new one.
+  the owner's to say. Until then an unused clearance blocks a new one, also after the owner has decided that a transfer
+  reported for this invoice was another one's.
 * agency_transfer_report: any administrator with a passkey writes down a transfer that happened, whatever is closed.
 * A payment record names its evidence and its bank time. If anything is missing (authorization, time, passkey, a condition
   of the agency), it is recorded with an exception instead of being refused. `shown`: the whole bank minute lies inside a
@@ -114,7 +115,7 @@ KEY = "public.agency_reference_key(text)"
 SIGNED_DOCUMENTS = "public.agency_signed_documents(jsonb)"
 END = f"public.agency_clearance_end({CLEARANCES})"
 CONDITIONS = "public.agency_payment_conditions(public.agency_invoices)"
-PROBLEMS = "public.agency_transfer_problems(public.agency_invoices, date, timestamptz, boolean, uuid)"
+PROBLEMS = "public.agency_transfer_problems(public.agency_invoices, date, timestamptz, boolean, uuid, text)"
 PENDING = "public.agency_transfers_pending(uuid)"
 BLOCKED = "public.agency_reference_blocked(uuid)"
 CURRENT = "public.agency_clearance_current(uuid)"
@@ -280,15 +281,21 @@ CONDITIONS_SQL = f"""
     $$
 """
 
-# The one place that says what a transfer lacks. p_corrects: the report it corrects. A voided payment of this invoice counts
-# as corrected too, whoever writes next and in whatever form.
+# The one place that says what a transfer lacks. p_corrects: the report it corrects; p_key: its reference. A voided payment of
+# this invoice counts as corrected too, whoever writes next and in whatever form, and so does a report that named this
+# reference and that the owner decided was not this invoice's.
 PROBLEMS_SQL = f"""
     CREATE FUNCTION public.agency_transfer_problems(p_invoice public.agency_invoices, p_day date, p_at timestamptz,
-        p_signed boolean, p_corrects uuid, OUT o_value text, OUT o_clearance uuid, OUT o_checks text[])
+        p_signed boolean, p_corrects uuid, p_key text, OUT o_value text, OUT o_clearance uuid, OUT o_checks text[])
     LANGUAGE plpgsql STABLE {SEC} AS $$
     DECLARE v_start timestamptz := COALESCE(p_at, p_day::timestamp AT TIME ZONE '{INDIA}');
             v_end timestamptz := COALESCE(p_at + interval '1 minute', (p_day + 1)::timestamp AT TIME ZONE '{INDIA}');
             v_old record;
+            v_refused uuid[] := ARRAY(
+                SELECT x.id FROM {EXCEPTIONS} x JOIN {RESOLUTIONS} d ON d.exception_id = x.id
+                WHERE x.invoice_id = p_invoice.id AND d.outcome = 'not_this_invoice' AND EXISTS (
+                    SELECT 1 FROM {EXCEPTIONS} named WHERE named.reference_key = p_key
+                    AND COALESCE(named.first_report_id, named.id) = COALESCE(x.first_report_id, x.id)));
     BEGIN
         SELECT w.id, w.value INTO o_clearance, o_value FROM (
             SELECT c.id, c.attempt, CASE
@@ -309,13 +316,13 @@ PROBLEMS_SQL = f"""
             o_value := CASE o_value WHEN 'shown' THEN 'not_shown' ELSE o_value END;
         END IF;
         o_checks := o_checks || public.agency_payment_conditions(p_invoice);
-        IF p_corrects IS NOT NULL OR EXISTS (SELECT 1 FROM {PAID} p JOIN {VOIDS} v ON v.payment_id = p.id
-                                             WHERE p.invoice_id = p_invoice.id) THEN
+        IF p_corrects IS NOT NULL OR cardinality(v_refused) > 0 OR EXISTS (
+                SELECT 1 FROM {PAID} p JOIN {VOIDS} v ON v.payment_id = p.id WHERE p.invoice_id = p_invoice.id) THEN
             o_value := CASE o_value WHEN 'shown' THEN 'not_shown' ELSE o_value END;
             FOR v_old IN
                 SELECT x."authorization" AS value, x.failed_checks,
                        EXISTS (SELECT 1 FROM {RESOLUTIONS} d WHERE d.exception_id = x.id) AS decided
-                FROM {EXCEPTIONS} x WHERE x.id = p_corrects OR x.id IN (
+                FROM {EXCEPTIONS} x WHERE x.id = p_corrects OR x.id = ANY (v_refused) OR x.id IN (
                     SELECT p.exception_id FROM {PAID} p JOIN {VOIDS} v ON v.payment_id = p.id
                     WHERE p.invoice_id = p_invoice.id) ORDER BY x.recorded_at, x.id LOOP
                 IF v_old.value = 'none' THEN
@@ -359,13 +366,12 @@ BLOCKED_SQL = f"""
     $$
 """
 
-# the newest clearance, unless the transfer made with it was another invoice's
+# The newest clearance. A decision about a reported transfer never ends it: `not_this_invoice` says nothing about the
+# transfer that was cleared, which may still be on its way. Only its release will.
 CURRENT_SQL = f"""
     CREATE FUNCTION public.agency_clearance_current(p_invoice uuid) RETURNS SETOF {CLEARANCES}
     LANGUAGE sql STABLE {SEC} AS $$
-        SELECT c.* FROM (SELECT * FROM {CLEARANCES} a WHERE a.invoice_id = p_invoice ORDER BY a.attempt DESC LIMIT 1) c
-        WHERE NOT EXISTS (SELECT 1 FROM {EXCEPTIONS} x JOIN {RESOLUTIONS} d ON d.exception_id = x.id
-                          WHERE x.clearance_id = c.id AND d.outcome = 'not_this_invoice')
+        SELECT c.* FROM {CLEARANCES} c WHERE c.invoice_id = p_invoice ORDER BY c.attempt DESC LIMIT 1
     $$
 """
 
@@ -469,6 +475,7 @@ PAYMENT_GUARD_SQL = f"""
         IF NEW.exception_id IS NOT NULL THEN  -- of this transfer, and not one that allows no payment
             SELECT x.invoice_id = NEW.invoice_id AND x.reference_key = public.agency_reference_key(NEW.reference)
                    AND x.paid_on = NEW.paid_on AND x.transferred_at IS NOT DISTINCT FROM NEW.transferred_at
+                   AND x.amount_minor = NEW.amount_minor AND x.currency = NEW.currency
                    AND d.outcome IS DISTINCT FROM 'not_this_invoice'
                    AND (d.outcome = 'confirmed' OR NOT x.failed_checks && ARRAY[{_q(BLOCKING)}])
               INTO v_fits FROM {EXCEPTIONS} x LEFT JOIN {RESOLUTIONS} d ON d.exception_id = x.id
@@ -479,7 +486,7 @@ PAYMENT_GUARD_SQL = f"""
                 SELECT 1 FROM public.stepup_grants g WHERE g.action IN ('{PAYMENTS.PAY_ACTION}', '{PAYMENTS.CORRECT_ACTION}')
                 AND g.target = 'agency-invoice:' || NEW.invoice_id AND g.user_id = NEW.recorded_by
                 AND g.claimed_at IS NOT NULL AND g.consumed_txid = pg_current_xact_id_if_assigned()
-                AND g.consumed_at = now()), NULL) p WHERE i.id = NEW.invoice_id;
+                AND g.consumed_at = now()), NULL, public.agency_reference_key(NEW.reference)) p WHERE i.id = NEW.invoice_id;
         END IF;
         IF v_fits IS NOT TRUE THEN
             RAISE EXCEPTION 'an agency payment needs the owner''s clearance or its own exception' {REFUSE};
@@ -719,7 +726,7 @@ REPORT_SQL = f"""
             {_says("'already_reported'")}
         END IF;
         SELECT p.o_value, p.o_clearance, p.o_checks INTO v_value, v_clearance, v_checks
-        FROM public.agency_transfer_problems(i, v_day, v_at, true, v_old.id) p;
+        FROM public.agency_transfer_problems(i, v_day, v_at, true, v_old.id, v_key) p;
         v_others := COALESCE(v_old.other_invoice_ids, '{{}}');
         IF v_claim.invoice_id <> i.id THEN
             v_checks := array_remove(v_checks, 'reference_conflict') || 'reference_conflict'::text;
@@ -906,7 +913,8 @@ WRITE_SQL = _once(WRITE_SQL, "jsonb_build_object('method', p_method, 'reference'
                   f"jsonb_build_object({_SIGNED}, 'corrects', p_corrects::text),")
 WRITE_SQL = _once(WRITE_SQL, "        BEGIN\n            INSERT INTO public.agency_invoice_payments (", f"""\
         SELECT x.o_value, x.o_clearance, x.o_checks INTO v_value, v_clearance, v_checks
-        FROM public.agency_transfer_problems(i, p_paid_on, p_transferred_at, v_grant IS NOT NULL, v_report.corrects) x;
+        FROM public.agency_transfer_problems(i, p_paid_on, p_transferred_at, v_grant IS NOT NULL, v_report.corrects,
+                                             v_key) x;
         BEGIN
             v_exception := v_report.id;
             IF v_exception IS NULL AND cardinality(v_checks) > 0 THEN

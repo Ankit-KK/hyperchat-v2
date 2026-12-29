@@ -869,7 +869,8 @@ export interface paths {
         /**
          * Resolve Transfer Exception
          * @description The owner says whether the transfer was this invoice's (step-up on agency-transfer-exception:{id} with {invoice,
-         *     agency, amount_minor, currency, reference, outcome, reason, documents}). "Unauthorized" stays either way.
+         *     agency, amount_minor, currency, reference, outcome, reason, documents}). "Unauthorized" stays either way, and
+         *     `not_this_invoice` leaves an open clearance of the invoice open: the cleared transfer may still be on its way.
          */
         post: operations["resolve_transfer_exception_api_v1_admin_agency_transfer_exceptions__exception_id__resolution_post"];
         delete?: never;

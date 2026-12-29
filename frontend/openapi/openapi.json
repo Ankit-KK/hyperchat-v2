@@ -8872,7 +8872,7 @@
     },
     "/api/v1/admin/agency-transfer-exceptions/{exception_id}/resolution": {
       "post": {
-        "description": "The owner says whether the transfer was this invoice's (step-up on agency-transfer-exception:{id} with {invoice,\nagency, amount_minor, currency, reference, outcome, reason, documents}). \"Unauthorized\" stays either way.",
+        "description": "The owner says whether the transfer was this invoice's (step-up on agency-transfer-exception:{id} with {invoice,\nagency, amount_minor, currency, reference, outcome, reason, documents}). \"Unauthorized\" stays either way, and\n`not_this_invoice` leaves an open clearance of the invoice open: the cleared transfer may still be on its way.",
         "operationId": "resolve_transfer_exception_api_v1_admin_agency_transfer_exceptions__exception_id__resolution_post",
         "parameters": [
           {

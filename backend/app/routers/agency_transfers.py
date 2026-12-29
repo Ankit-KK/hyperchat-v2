@@ -162,7 +162,7 @@ async def report_transfer(invoice_id: str, body: ReportIn, request: Request,
     reported = await _call(request, grant, "SELECT public.agency_transfer_report(%s, %s)", (invoice_id, Jsonb(record)),
                            "reported")
     security_event("agency_transfer_reported", level=20, user_id=current.user.id, invoice_id=invoice_id,
-                   client_ip=client_ip(request))
+                   exception_id=reported["exception"], client_ip=client_ip(request))
     return {"id": invoice_id, **reported}
 
 
@@ -186,7 +186,8 @@ async def resolve_transfer_exception(exception_id: str, body: ResolutionIn, requ
                                      current: CurrentUser = Depends(require_admin),
                                      stepup: StepUp = Depends(step_up("agency.transfer.exception.resolve"))) -> dict:
     """The owner says whether the transfer was this invoice's (step-up on agency-transfer-exception:{id} with {invoice,
-    agency, amount_minor, currency, reference, outcome, reason, documents}). "Unauthorized" stays either way."""
+    agency, amount_minor, currency, reference, outcome, reason, documents}). "Unauthorized" stays either way, and
+    `not_this_invoice` leaves an open clearance of the invoice open: the cleared transfer may still be on its way."""
     exception_id = _uuid(exception_id, "Report not found")
     row = next((e for e in await _exceptions(request, current) if e["id"] == exception_id), None)
     if row is None:
@@ -199,5 +200,5 @@ async def resolve_transfer_exception(exception_id: str, body: ResolutionIn, requ
     await _call(request, grant, "SELECT public.agency_transfer_exception_resolve(%s, %s)", (exception_id, Jsonb(decision)),
                 "resolved")
     security_event("agency_transfer_decided", level=20, user_id=current.user.id, invoice_id=row["invoice_id"],
-                   action=body.outcome, client_ip=client_ip(request))
+                   exception_id=exception_id, action=body.outcome, client_ip=client_ip(request))
     return {"id": exception_id, "outcome": body.outcome}

@@ -3186,7 +3186,7 @@ HEAD_DELTAS = {
         functions={"agency_invoice_payment_transfer_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
         pins={"agency_payment_safeguards_missing": "db95c54ff74bc3e5734e4d6cf48f00d8",
               "agency_invoice_payment_reference_claim": "b3c5f30e20c3f4d048291f2062626993",
-              "agency_invoice_payment_transfer_guard": "f059a9dd77799a8d23b75d6ace61aa86"},
+              "agency_invoice_payment_transfer_guard": "d6db41e5c66d202f6533681d230755d0"},
         triggers={("agency_invoice_payments", "agency_invoice_payments_transfer"):
                   ("agency_invoice_payment_transfer_guard", "BEFORE", "ROW", frozenset({"INSERT"}))},
         definers=frozenset({"agency_invoice_payment_transfer_guard"}),

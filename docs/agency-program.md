@@ -705,6 +705,17 @@ passkey for exactly its row. If it is in the list, verify the agency concerned a
 - `agency_invoice_balance` gains `paid_minor`: `available = eligible - reserved - paid`.
 - The portal and admin invoice lists show a paid invoice's `payment` (`paid_on`, `method`, `reference`).
 - `agency_invoices_payable(as_of)` is read-only. Only `hyperchat_ledger` (NOLOGIN) may run it and nothing calls it.
+  - It lists approved invoices that never had a payment record, where: the payments switch is on, there is no funds
+    hold, the portal is `full` or `restricted`, the agency is verified, the country and currency are enabled, the
+    balance is `>= 0`, and no clearance, reported transfer or reference conflict of the invoice is open (9144, below).
+- Agency payments are never combined with creator payout batches: no code here reads or writes the payout batch or
+  export tables (0090, 0097). `payout_line_ref` is optional free text that nothing reads.
+- Locks, in 0080's order: the agencies row FOR SHARE, then 0074's per-agency lock, then the invoice row, then a lock
+  on the upper-cased reference (record, correction and void alike), so two agencies never record the same reference at
+  once; the claim table keeps the rule for any writer that does not take the lock.
+- A payment recorded after a backup is lost in a restore and must be recorded again as the first action after the
+  restore (the payment switches on only for that), before any agency payment or payout batch
+  (docs/backup-recovery.md).
 
 ## The owner's clearance before an agency transfer (migration 9144, draft)
 
@@ -724,9 +735,9 @@ list of missing safeguards.
   since 1970, a whole minute, cut off and never rounded; null when the bank shows only the day) and `documents` (1 to 20 of
   `{kind, sha256, name}`; the files stay with the owner).
 - **Authorized** has three values, set by the database when the record is made and never changed: `shown` (the transfer's
-  minute lies wholly inside a clearance that was not used before, and the record was made with a passkey), `not_shown` (the
-  evidence cannot show it) and `none`. Only `shown` counts as authorized. The time is what the administrator read in the
-  bank's evidence.
+  minute lies wholly inside a clearance, no other transfer of the invoice is recorded or reported, and the record was made
+  with a passkey), `not_shown` (the evidence cannot show it) and `none`. Only `shown` counts as authorized. The time is what
+  the administrator read in the bank's evidence.
 - **Exceptions.** A payment that is not `shown`, or that failed a check, is recorded together with an exception that names
   what failed. Every agency payment and every exception raises an alert in the same transaction (docs/alerting.md).
 - **Reports.** `POST .../transfer-report` `{currency, amount_minor, paid_on, transferred_at, reference, reason, documents,
@@ -736,19 +747,11 @@ list of missing safeguards.
   is refused (`amount_differs`) until the owner has decided how to record it.
   - A reported transfer keeps its invoice from being cleared, invalidated or paid with another reference. One reference on
     two invoices blocks both until the owner has decided.
-  - `corrects` (the report's id, a random UUID) replaces the newest report; the old one stays. A correction lifts no block and never improves the value.
+  - `corrects` (the report's id, a random UUID) replaces the newest report; the old one stays. A correction lifts no block
+    and never improves the value. The same holds when a reference comes back that the owner decided was not this invoice's.
 - **Decisions.** `GET /api/v1/admin/agency-transfer-exceptions` lists every exception, undecided ones first.
   `POST /api/v1/admin/agency-transfer-exceptions/{id}/resolution` `{outcome: confirmed | not_this_invoice, reason,
   documents}` (201), only the recorded owner with a passkey. "Not authorized" stays visible either way.
+  - `not_this_invoice` says only that the reported transfer was another one's. If the invoice has a clearance, that stays
+    open and keeps blocking: the cleared transfer may still be on its way. Without a clearance the invoice is free again.
 - The worker writes each end of a clearance once an hour (`agency_clearance_ends_note`). The end itself does not wait for it.
-  - It lists approved invoices that never had a payment record, where: the payments switch is on, there is no funds
-    hold, the portal is `full` or `restricted`, the agency is verified, the country and currency are enabled, and the
-    balance is `>= 0`.
-- Agency payments are never combined with creator payout batches: no code here reads or writes the payout batch or
-  export tables (0090, 0097). `payout_line_ref` is optional free text that nothing reads.
-- Locks, in 0080's order: the agencies row FOR SHARE, then 0074's per-agency lock, then the invoice row, then a lock
-  on the upper-cased reference (record, correction and void alike), so two agencies never record the same reference at
-  once; the claim table keeps the rule for any writer that does not take the lock.
-- A payment recorded after a backup is lost in a restore and must be recorded again as the first action after the
-  restore (the payment switches on only for that), before any agency payment or payout batch
-  (docs/backup-recovery.md).
