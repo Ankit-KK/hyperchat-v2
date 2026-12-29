@@ -132,6 +132,36 @@ def test_who_decided_and_when_is_written_with_the_decision_and_never_later():
     done([("UPDATE public.user_signups SET name = 'y' WHERE id = %s", (app,))])  # other columns stay editable
 
 
+def test_who_approved_an_application_and_when_never_changes_afterwards(mode):  # noqa: F811
+    """Not without a passkey, and not with another administrator's for the same application."""
+    app, b = signup("rec-appr"), admin("rec-appr-b")[0]
+    params = {"slug": "authtest-rec-appr", "name": "Approved", "razorpay_account": "primary",
+              "email": ("rec-appr" + DOMAIN).lower()}
+    g, spend = approved(mode, "rec-appr-a", "application.approve", f"application:{app}", params)
+    a = spend[1]
+    with db() as conn, conn.transaction():
+        assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
+        creator = conn.execute(NEW_CREATOR, (params["slug"], params["name"])).fetchone()[0]
+        conn.execute(APPROVE, (creator, a, app))
+
+    def decision() -> tuple:
+        with fixture_db() as conn:
+            return conn.execute("SELECT review_status, streamer_id::text, reviewed_by::text, reviewed_at "
+                                "FROM public.user_signups WHERE id = %s", (app,)).fetchone()
+    before = decision()
+    assert before[:3] == ("approved", creator, a)
+    allowed = as_statement(b, "application.approve", f"application:{app}", params)
+    with db() as conn, conn.transaction(force_rollback=True):
+        assert conn.execute(*allowed).fetchone()[0] == "ok"
+    for sql, args in (("reviewed_by = %s", (b,)), ("reviewed_by = NULL", ()), ("reviewed_at = now()", ()),
+                      ("reviewed_at = NULL", ()), ("reviewed_by = %s, reviewed_at = now()", (b,))):
+        change = (f"UPDATE public.user_signups SET {sql} WHERE id = %s", (*args, app))
+        refused([change], "never changes afterwards")
+        refused([allowed, change], "never changes afterwards")
+        refused([change], "permission denied", "hyperchat_auth")
+    assert decision() == before and records(app) == [("user_signups", a, g["grant_id"])]
+
+
 def test_a_rename_is_recorded_as_it_happened():
     owner, a = make_user("rec-ren-owner" + DOMAIN), admin("rec-ren-a")[0]
     silent = make_user("rec-ren-silent" + DOMAIN, role="admin")
