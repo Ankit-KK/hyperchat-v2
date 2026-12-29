@@ -1465,3 +1465,11 @@ def test_each_website_apps_runtime_settings_equal_its_allowed_list(app):
         read_names |= set(re.findall(r"process\.env\.([A-Z][A-Z0-9_]*)", f.read_text(encoding="utf-8")))
     runtime = {n for n in read_names if n not in NOT_RUNTIME and not n.startswith("NEXT_PUBLIC_")}
     assert runtime | PENDING[app] == FRONTEND_SETTINGS[app], (app, runtime)
+
+
+def test_systemd_accepts_every_documentation_address():
+    """systemd ignores a relative one and warns each time it reads its files, for each unit that has it."""
+    units = [p for p in (DEPLOY / "systemd").rglob("*") if p.is_file()]
+    lines = [(p.name, uri) for p in units for line in p.read_text(encoding="utf-8").splitlines()
+             if line.startswith("Documentation=") for uri in line.partition("=")[2].split()]
+    assert units and [x for x in lines if not re.match(r"(https?://|file:/|info:|man:)", x[1])] == []

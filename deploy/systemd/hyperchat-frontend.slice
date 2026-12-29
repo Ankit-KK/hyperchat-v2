@@ -1,6 +1,5 @@
 [Unit]
 Description=HyperChat v2 DEV website (web, admin, agency): one shared budget, never above the backend
-Documentation=file:deploy/README.md
 Before=slices.target
 
 # Hard limits for the three Next.js servers together (deploy/README.md "DEV website on Oracle"). The host has 2 CPUs
