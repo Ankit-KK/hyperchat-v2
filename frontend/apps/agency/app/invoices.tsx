@@ -9,6 +9,8 @@ import { Field, Submit, day, message, refusal, text, useRead, type Outcome } fro
 
 const MAX_BYTES = 5 * 1024 * 1024; // the API's limit (routers/agency_invoices.py MAX_DOCUMENT_BYTES)
 
+/** The API gives at most this many, newest first, and does not say that it left some out. */
+const INVOICES_LIMIT = 200;
 const STATE: Record<string, string> = {
   submitted: "submitted",
   under_review: "being reviewed",
@@ -206,6 +208,11 @@ export function Invoices({ active, signedOut }: { active: boolean; signedOut: ()
       <section className="space-y-2">
         <h2 className="text-lg font-semibold">Your invoices</h2>
         {list.data && list.data.invoices.length === 0 && <p className="text-sm">No invoices yet.</p>}
+        {list.data && list.data.invoices.length >= INVOICES_LIMIT && (
+          <p className="text-sm text-muted-foreground">
+            At most your newest {INVOICES_LIMIT} invoices are listed here.
+          </p>
+        )}
         <ul className="space-y-2 text-sm">
           {list.data?.invoices.map((i) => (
             <li key={i.id} className="rounded-md border border-border p-3">
@@ -220,7 +227,11 @@ export function Invoices({ active, signedOut }: { active: boolean; signedOut: ()
                   Download the PDF
                 </Button>
               ) : (
-                <p className="text-muted-foreground">The PDF is checked before anyone can open it.</p>
+                <p className="text-muted-foreground">
+                  {i.document_state === "rejected"
+                    ? "This PDF did not pass HyperChat's check, so it cannot be opened."
+                    : "The PDF is checked before anyone can open it."}
+                </p>
               )}
             </li>
           ))}

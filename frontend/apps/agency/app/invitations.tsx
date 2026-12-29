@@ -1,8 +1,9 @@
 "use client";
 
 import { Alert, Button, Input } from "@hyperchat/ui";
-import { useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import { agency, type Invitation, type NewInvitation } from "../lib/api";
+import { at, PAGE, Pages } from "./roster";
 import { Field, Submit, day, message, refusal, text, useRead, type Outcome } from "./ui";
 
 const STATUS: Record<string, string> = {
@@ -19,7 +20,11 @@ const STATUS: Record<string, string> = {
  * once and never stored, so it is shown once here and gone when hidden or when the page closes.
  */
 export function Invitations({ canInvite, signedOut }: { canInvite: boolean; signedOut: () => void }) {
-  const list = useRead(agency.invitations, signedOut);
+  const [offset, setOffset] = useState(0);
+  // one more than a page: the API gives no total, so the extra row says that there is a next page
+  const load = useCallback(() => at(offset, agency.invitations(PAGE + 1, offset)), [offset]);
+  const list = useRead(load, signedOut);
+  const rows = list.data?.invitations.slice(0, PAGE);
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>(null);
   const [created, setCreated] = useState<NewInvitation | null>(null);
@@ -33,6 +38,7 @@ export function Invitations({ canInvite, signedOut }: { canInvite: boolean; sign
     setOutcome(null);
     const result = await agency.invite(text(new FormData(form), "email"));
     setPending(false);
+    setOffset(0); // a new invitation is the newest
     list.reload(); // whatever the answer: the list says what happened
     if (result.ok) {
       setCreated(result.data);
@@ -100,9 +106,14 @@ export function Invitations({ canInvite, signedOut }: { canInvite: boolean; sign
 
       <section className="space-y-2">
         <h2 className="text-lg font-semibold">Your invitations</h2>
-        {list.failed && message(list.failed)}
-        {list.data && list.data.invitations.length === 0 && <p className="text-sm">No invitations yet.</p>}
-        {list.data && list.data.invitations.length > 0 && (
+        {message(list.failed)}
+        {list.failed && (
+          <Button size="sm" variant="secondary" onClick={list.reload}>
+            Try again
+          </Button>
+        )}
+        {rows?.length === 0 && list.data?.offset === 0 && <p className="text-sm">No invitations yet.</p>}
+        {rows && rows.length > 0 && (
           <table className="w-full text-left text-sm">
             <thead>
               <tr>
@@ -116,7 +127,7 @@ export function Invitations({ canInvite, signedOut }: { canInvite: boolean; sign
               </tr>
             </thead>
             <tbody>
-              {list.data.invitations.map((i) => (
+              {rows.map((i) => (
                 <tr key={i.id} className="border-t border-border">
                   <td>{i.email}</td>
                   <td>{day(i.created_at)}</td>
@@ -133,6 +144,14 @@ export function Invitations({ canInvite, signedOut }: { canInvite: boolean; sign
               ))}
             </tbody>
           </table>
+        )}
+        {list.data && rows && (
+          <Pages
+            offset={list.data.offset}
+            count={rows.length}
+            more={list.data.invitations.length > PAGE}
+            onPage={setOffset}
+          />
         )}
         <p className="text-xs text-muted-foreground">
           A status only: the portal never says why an invitation closed or anything about the person.
