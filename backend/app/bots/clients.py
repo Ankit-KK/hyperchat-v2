@@ -86,19 +86,25 @@ class TelegramClient:
         try:
             body = response.json()
         except ValueError:
-            raise Retryable("telegram_malformed") from None
-        if not isinstance(body, dict) or not body.get("ok"):
+            raise Unreadable("telegram_malformed") from None
+        if not isinstance(body, dict):
+            raise Unreadable("telegram_malformed")
+        if not body.get("ok"):
             raise Permanent("telegram_rejected")
         return body.get("result")
 
     async def send_message(self, chat_id: str, text: str, keyboard: list | None = None, *, html: bool = True) -> str:
+        """The message id; "" when Telegram accepted the message but its answer cannot be read (never sent again)."""
         payload = {"chat_id": int(chat_id), "text": text, "disable_web_page_preview": True}
         if html:
             payload["parse_mode"] = "HTML"
         if keyboard:
             payload["reply_markup"] = {"inline_keyboard": keyboard}
-        result = await self.call("sendMessage", payload)
-        return str(result.get("message_id", "")) if isinstance(result, dict) else ""
+        try:
+            result = await self.call("sendMessage", payload)
+        except Unreadable:
+            return ""
+        return str(result.get("message_id") or "") if isinstance(result, dict) else ""
 
     async def edit_message_text(self, chat_id: str, message_id: int, text: str) -> None:
         """Plain text (no parse_mode): the original message text comes back from Telegram without its markup."""
