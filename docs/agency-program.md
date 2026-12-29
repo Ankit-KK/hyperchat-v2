@@ -667,7 +667,7 @@ passkey for exactly its row. If it is in the list, verify the agency concerned a
       unknown.
   - A hold, a closed or unverified agency, a country or currency that is not enabled and a negative balance no longer
     refuse the record: the transfer has happened. They are written into its exception (next section), and they still keep
-    the invoice out of `agency_invoices_payable` and refuse a clearance (9144, owner 2026-12-29).
+    the invoice out of `agency_invoices_payable` and refuse a clearance (9144, owner 2026-12-30).
   - A `restricted` agency (closed not for cause) may be paid (OD-P5, owner 2026-12-05).
 - `POST .../payment/void` `{reason}` (step-up `agency.invoice.payment.void` on `agency-invoice:{id}` with
   `{action: void}`) moves `paid` back to `approved`. It needs the payments switch, as the payment does
@@ -719,7 +719,7 @@ passkey for exactly its row. If it is in the list, verify the agency concerned a
 
 ## The owner's clearance before an agency transfer (migration 9144, draft)
 
-Owner decisions of 2026-12-29. Nothing here moves money. Agency payments stay closed; `check_before_transfer` stays in the
+Owner decisions of 2026-12-30. Nothing here moves money. Agency payments stay closed; `check_before_transfer` stays in the
 list of missing safeguards.
 
 - **Clearance.** `POST /api/v1/admin/agency-invoices/{id}/clearance` (201), only the recorded owner account, with a passkey

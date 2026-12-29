@@ -1,5 +1,5 @@
 """Only the recorded owner lets agency money leave, and a transfer that happened is always written down (SR-A2-2; owner
-2026-12-29). Draft: deployment needs its own go. 9144 is a placeholder.
+2026-12-30). Draft: deployment needs its own go. 9144 is a placeholder.
 
 Revision ID: 9144
 Revises: 0140

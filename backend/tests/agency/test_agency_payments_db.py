@@ -221,7 +221,7 @@ def test_two_agencies_never_record_one_reference_at_once(enabled, store):  # noq
 def test_a_negative_balance_is_never_payable(enabled, store):  # noqa: F811
     """OD-L3: an approved invoice whose eligible commission was taken away after approval (here a for-cause hold on
     its partnership, which 0080's balance no longer counts) leaves available below 0. The payout walker's predicate leaves
-    it out; a transfer that happened anyway is recorded with that finding (9144, owner 2026-12-29)."""
+    it out; a transfer that happened anyway is recorded with that finding (9144, owner 2026-12-30)."""
     b, _, agency_id, invoice, a, h = approved(enabled, "apay-neg", "XV")
     with fixture_db() as conn:
         aff = conn.execute("SELECT affiliation_id FROM public.agency_commission_accruals WHERE agency_id = %s LIMIT 1",
