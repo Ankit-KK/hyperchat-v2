@@ -142,7 +142,7 @@ DEV moved to PostgreSQL 17, so a DEV host keeps the 15 binaries while any 15 set
   - `missing`: the database has KYC history but no usable witness was given.
 - **`live_operation_approved`:** always `false`. The tool never approves resuming live operation, never acknowledges
   a restore and never installs or replaces a witness. `live_operation_blockers` lists what remains, e.g.
-  `kyc_witness_inconsistent`, `sessions_revoke_required`, `obs_links_revoke_required`, `authority_reapply_required`, `stepup_state_unconfirmed`
+  `kyc_witness_inconsistent`, `sessions_revoke_required`, `obs_links_revoke_required`, `emailed_links_end_required`, `authority_reapply_required`, `stepup_state_unconfirmed`
   (or `stepup_enforcement_behind`), `transcription_restart_required`, `external_reconciliation_required`, `owner_approval_required`.
 
 **Exit codes:** 0 structurally valid with the witness consistent / not applicable; 3 structurally valid but the
