@@ -738,6 +738,7 @@ def test_a_creator_change_that_waits_too_long_changes_nothing_and_says_so(monkey
     client, uid, slug = request.getfixturevalue("app"), make_user("al-first" + DOMAIN), "authtest-al-waits"
     by = make_admin("al-creators" + DOMAIN)
     headers = csrf_headers(login(client, "al-creators" + DOMAIN))
+    client.app_state.admin.payment_accounts = frozenset({"primary"})  # a new creator must name a configured one
     sid = None if what == "new creator" else make_streamer(slug, user_id=None if what == "first owner" else uid)
     method, path, body = {
         "first owner": ("POST", f"/{sid}/owner", {"user_id": uid}),
