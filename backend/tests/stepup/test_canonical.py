@@ -22,6 +22,9 @@ CASES = [
     {"name": "unicode and nesting", "action": "admin.user.change", "target": "user:9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a",
      "params": {"changes": {"role": "streamer", "is_active": False}, "note": "Grüße — 日本 ✓", "count": 9007199254740991,
                 "list": [1, None, True, "a\"b\\c"]}},
+    {"name": "a list of objects", "action": "agency.invoice.pay", "target": "agency-invoice:3f2b9a10-0c1d-4e5f-9a8b-7c6d5e4f3a2b",
+     "params": {"method": "bank_transfer", "reference": "UTR0001", "paid_on": "2027-01-02", "transferred_at": None,
+                "documents": [{"sha256": "ab" * 32, "kind": "bank_receipt"}, {"kind": "other", "sha256": "cd" * 32}]}},
 ]
 
 

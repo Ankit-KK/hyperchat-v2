@@ -48,8 +48,14 @@ REMOVES = {
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/correct"): "Agency payment corrections",
     # a payment lost in a restore is not neutral: the invoice reads approved again and could be paid twice
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment"): "Agency payment records",
+    # 9144: a lost clearance or report no longer blocks its invoice, so the same invoice could be paid twice
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/clearance"): "Agency transfer clearances",
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/transfer-report"): "Agency transfer reports and decisions",
+    ("POST", "/api/v1/admin/agency-transfer-exceptions/{exception_id}/resolution"):
+        "Agency transfer reports and decisions",
 }
 GRANTS_OR_NEUTRAL = {
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/clearance/release"): "refused, always (9144)",
     # 0113: after a restore a lost release means the commission is held again (the safe side): repeat it
     ("POST", "/api/v1/admin/agencies/{agency_id}/held-commission/release"): "lifts a hold (no money moves)",
     # 0099: records a read-only sync request; a restore loses only the request (the unit syncs again on schedule)

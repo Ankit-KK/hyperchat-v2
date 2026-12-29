@@ -18,20 +18,23 @@ from app.stepup.actions import ROUTES
 
 INVOICE = str(uuid.uuid4())
 CORRECTED = str(uuid.uuid4())
+EVIDENCE = {"transferred_at": None, "documents": [{"kind": "other", "sha256": "ab" * 32, "name": "TEST-ONLY.pdf"}]}
+SIGNED = {"method": "bank_transfer", "reference": "UTR0001", "transferred_at": None,
+          "documents": [{"kind": "other", "sha256": "ab" * 32}]}
 CORRECT_ROUTE = ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/correct")
 PAY_ROUTE = ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment")
 
 
 def body(**over):
     return routes.CorrectionIn(**{"corrects_payment_id": CORRECTED, "correction_reason": "recorded with the wrong method",
-                                  "paid_on": date.today(), "method": "bank_transfer", "reference": "UTR0001", **over})
+                                  "paid_on": date.today(), "method": "bank_transfer", "reference": "UTR0001", **EVIDENCE, **over})
 
 
 def test_a_correction_needs_a_target_and_a_reason_and_nothing_else():
     assert str(body().corrects_payment_id) == CORRECTED
     for missing in ("corrects_payment_id", "correction_reason"):
         fields = {"corrects_payment_id": CORRECTED, "correction_reason": "x", "paid_on": date.today(),
-                  "method": "wire", "reference": "R1"}
+                  "method": "wire", "reference": "R1", **EVIDENCE}
         del fields[missing]
         with pytest.raises(ValidationError):
             routes.CorrectionIn(**fields)
@@ -78,12 +81,13 @@ def call(route, request_body):
 def test_the_grant_is_bound_to_the_corrected_record_so_a_pay_grant_cannot_be_used():
     target, payload = call(routes.correct_invoice_payment, body())
     assert target == f"agency-invoice:{INVOICE}"
-    assert payload == {"method": "bank_transfer", "reference": "UTR0001", "corrects": CORRECTED}
+    today = date.today().isoformat()
+    assert payload == {**SIGNED, "paid_on": today, "corrects": CORRECTED}
     other = call(routes.correct_invoice_payment, body(corrects_payment_id=str(uuid.uuid4())))[1]
     assert other != payload  # another corrected record is another approval
     pay_target, pay_payload = call(routes.record_invoice_payment, routes.PaymentIn(
-        paid_on=date.today(), method="bank_transfer", reference="UTR0001"))
-    assert pay_target == target and pay_payload == {"method": "bank_transfer", "reference": "UTR0001"}
+        paid_on=date.fromisoformat(today), method="bank_transfer", reference="UTR0001", **EVIDENCE))
+    assert pay_target == target and pay_payload == {**SIGNED, "paid_on": today}
 
 
 def test_the_routes_answer_503_while_payments_are_switched_off():
@@ -95,9 +99,11 @@ def test_the_routes_answer_503_while_payments_are_switched_off():
 
 
 def test_every_refusal_the_database_can_answer_has_a_message():
-    migration = Path(__file__).resolve().parents[3] / "database" / "migrations" / "versions" / \
-        "0106_agency_invoice_payments.py"
-    answered = set(re.findall(r"'([a-z_]+)'::text, NULL::uuid", migration.read_text(encoding="utf-8")))
+    versions = Path(__file__).resolve().parents[3] / "database" / "migrations" / "versions"
+    answered = set()
+    for name in ("0106_agency_invoice_payments.py", "9144_agency_transfer_clearance.py"):
+        answered |= set(re.findall(r"'([a-z_]+)'::text, NULL::uuid", (versions / name).read_text(encoding="utf-8")))
+    answered |= {"reference_conflict", "already_paid", "invoice_not_approved"}  # what a report found
     answered |= {"reference_other_invoice", "reference_voided", "correction_target_live", "correction_target_invalid",
                  "already_corrected", "correction_required", "correction_not_latest"}  # the triggers' messages too
     assert answered - {"paid", "voided"} <= set(routes._PAYMENT_REFUSALS), answered - set(routes._PAYMENT_REFUSALS)

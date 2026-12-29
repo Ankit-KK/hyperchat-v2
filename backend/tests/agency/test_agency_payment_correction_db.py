@@ -14,7 +14,16 @@ import pytest
 
 from tests.agency.test_agency_commission_rates_db import admin_id
 from tests.agency.test_agency_invoicing_db import ADMIN_INV, AGENCY, INV, balance, store  # noqa: F401 (store: fixture)
-from tests.agency.test_agency_payments_db import _forget_switches, approved, enabled, pay, void  # noqa: F401
+from tests.agency.test_agency_payments_db import (  # noqa: F401 (_forget_switches, enabled: fixtures)
+    EVIDENCE,
+    EVIDENCE_SQL,
+    _forget_switches,
+    approved,
+    direct_payment,
+    enabled,
+    pay,
+    void,
+)
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (portal: the fixture `enabled` needs)
 from tests.integration import db, fixture_db, requires_db
 from tests.onboarding.conftest import set_enforcement
@@ -22,14 +31,14 @@ from tests.stepup.test_stepup_db import CONSUME, REFUSED, enrolled, grant, verif
 
 pytestmark = requires_db
 CORRECT_SQL = ("SELECT o_result, o_payment_id::text FROM public.agency_invoice_payment_correct(%s, %s, %s, current_date, "
-               "'bank_transfer', %s, %s, NULL, NULL)")
+               f"'bank_transfer', %s, %s, NULL, NULL, {EVIDENCE_SQL})")
 
 
 def correct(a, h, invoice: str, corrects: str, reference: str = "UTR0001", reason: str = "wrong date entered",
             method: str = "bank_transfer"):
     return a.post(f"{ADMIN_INV}/{invoice}/payment/correct", headers=h, json={
         "corrects_payment_id": corrects, "correction_reason": reason, "paid_on": date.today().isoformat(),
-        "method": method, "reference": reference})
+        "method": method, "reference": reference, **EVIDENCE})
 
 
 def paid_and_voided(a, h, invoice: str, reference: str = "UTR0001") -> str:
@@ -205,11 +214,7 @@ def test_a_correction_must_name_the_newest_voided_payment(enabled, store):  # no
     actor = admin_id("apc-newest-root")
     with fixture_db() as conn, conn.transaction():
         conn.execute("ALTER TABLE public.agency_invoice_payments DISABLE TRIGGER agency_invoice_payments_correction")
-        newest = conn.execute(
-            "INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, method, "
-            "reference, recorded_by) SELECT i.id, i.agency_id, i.currency, i.amount_minor, current_date, 'wire', "
-            "'UTR-NEWEST', %s FROM public.agency_invoices i WHERE i.id = %s RETURNING id::text", (actor, invoice)
-        ).fetchone()[0]
+        newest = direct_payment(conn, invoice, actor, "UTR-NEWEST")
         conn.execute("ALTER TABLE public.agency_invoice_payments ENABLE TRIGGER agency_invoice_payments_correction")
         conn.execute("INSERT INTO public.agency_invoice_payment_voids (payment_id, reason, voided_by) VALUES (%s, 'x', %s)",
                      (newest, actor))
@@ -263,15 +268,11 @@ def test_the_database_keeps_both_rules_without_the_lock(enabled, store):  # noqa
     _, _, _, second, _, _ = approved(enabled, "apc-raw2", "XJ")
     live = pay(a, h, first, "UTR-RAW").json()["payment_id"]
     assert pay(a, h, second, "UTR-SEC").status_code == 201
-    insert = ("INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, "
-              "method, reference, corrects_payment_id, correction_reason, recorded_by) SELECT i.id, i.agency_id, "
-              "i.currency, i.amount_minor, current_date, %s::text, %s::text, %s::uuid, %s::text, %s::uuid "
-              "FROM public.agency_invoices i WHERE i.id = %s")
     actor = admin_id("apc-raw1-root")
 
-    def attempt(invoice, ref, corrects=None, reason=None, method="wire"):
+    def attempt(invoice, ref, corrects=None, reason=None):
         with fixture_db() as conn:
-            conn.execute(insert, (method, ref, corrects, reason, actor, invoice))
+            direct_payment(conn, invoice, actor, ref, corrects, reason)
 
     with pytest.raises(psycopg.errors.UniqueViolation):  # live twice, same invoice
         attempt(first, "utr-raw")
@@ -375,16 +376,12 @@ def test_a_real_backup_and_restore_keeps_the_claims_the_links_and_the_refusals(e
                 ("UTR-BK-NEW", second, second), ("UTR-BK-OLD", first, None)]
             assert restored.execute("SELECT count(*) FROM public.agency_invoice_payment_voids WHERE payment_id = %s",
                                     (first,)).fetchone() == (1,)
-            insert = ("INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, "
-                      "method, reference, corrects_payment_id, correction_reason, recorded_by) SELECT i.id, i.agency_id, "
-                      "i.currency, i.amount_minor, current_date, 'wire', %s::text, %s::uuid, %s::text, p.recorded_by "
-                      "FROM public.agency_invoices i, public.agency_invoice_payments p WHERE i.id = %s AND p.id = %s")
             for invoice, ref, corrects, why, error in (
                     (other, "UTR-BK-OLD", None, None, psycopg.errors.CheckViolation),  # voided, bound to `one`
                     (other, "utr-bk-new", None, None, psycopg.errors.UniqueViolation),  # live on `one`
                     (one, "UTR-BK-ANOTHER", None, None, psycopg.errors.CheckViolation)):  # plain after a void
                 with pytest.raises(error):
-                    restored.execute(insert, (ref, corrects, why, invoice, second))
+                    direct_payment(restored, invoice, admin_id("apc-bk1-root"), ref, corrects, why)
     finally:
         with psycopg.connect(dbname="postgres", autocommit=True, **conn) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{scratch}" WITH (FORCE)')
@@ -398,7 +395,10 @@ def test_an_enforced_passkey_grant_is_bound_to_the_correction(verifier, enabled,
     _, _, _, invoice, a, h = approved(enabled, "apc-su", "XO")
     voided = paid_and_voided(a, h, invoice)
     target = f"agency-invoice:{invoice}"
-    base = {"method": "bank_transfer", "reference": "UTR0001"}
+    with fixture_db() as conn:
+        today = conn.execute("SELECT current_date::text").fetchone()[0]
+    base = {"method": "bank_transfer", "reference": "UTR0001", "paid_on": today, "transferred_at": None,
+            "documents": [{k: v for k, v in d.items() if k != "name"} for d in EVIDENCE["documents"]]}
     uid, sid, auth = enrolled(verifier, "apc-su-pass")
     actor = uid  # the administrator who holds the passkey
 
@@ -432,7 +432,7 @@ def test_the_runtime_roles_may_call_the_definers_and_read_but_nothing_else(enabl
     derived table); the app calls only the three public definers."""
     with db() as conn:
         for sql in ("SELECT * FROM public.agency_invoice_payment_write(gen_random_uuid(), gen_random_uuid(), "
-                    "NULL, 'wire', current_date, 'x', NULL, NULL, 'x')",
+                    f"NULL, 'wire', current_date, 'x', NULL, NULL, 'x', {EVIDENCE_SQL})",
                     "INSERT INTO public.agency_invoice_payment_references (reference_key, invoice_id, first_payment_id) "
                     "VALUES ('X', gen_random_uuid(), gen_random_uuid())",
                     "UPDATE public.agency_invoice_payment_references SET live_payment_id = NULL",

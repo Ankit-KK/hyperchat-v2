@@ -6,11 +6,13 @@ decide, a 'restricted' agency may be paid (OD-P5); the payout walker's predicate
 
 Country rows, switch records, verifications and accruals are written TEST-ONLY, as the owner."""
 
+import json
 import threading
 from datetime import date, timedelta
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from tests.agency.test_agency_commission_rates_db import admin, admin_id
 from tests.agency.test_agency_invoicing_db import ADMIN_INV, AG, INV, balance, claim, eligible, partner, store, submit, \
@@ -23,6 +25,10 @@ from tests.payments.test_ledger_db import LEDGER, as_role
 
 pytestmark = requires_db
 PAYABLE = "SELECT invoice_id::text FROM public.agency_invoices_payable(clock_timestamp())"
+# what every record of a transfer names since 9144: its time (here the evidence shows only the day) and the documents
+EVIDENCE = {"transferred_at": None,
+            "documents": [{"kind": "bank_receipt", "sha256": "ab" * 32, "name": "TEST-ONLY-statement.pdf"}]}
+EVIDENCE_SQL = f"NULL, '{json.dumps(EVIDENCE['documents'])}'"
 
 
 def payments_switch(enabled: bool) -> None:
@@ -82,7 +88,7 @@ def approved(app, local: str, code: str, amount: int = 3000, eligible_minor: int
 
 def pay(a, h, invoice: str, reference: str = "UTR0001", paid_on: date | None = None, method: str = "bank_transfer"):
     return a.post(f"{ADMIN_INV}/{invoice}/payment", headers=h, json={
-        "paid_on": (paid_on or date.today()).isoformat(), "method": method, "reference": reference})
+        "paid_on": (paid_on or date.today()).isoformat(), "method": method, "reference": reference, **EVIDENCE})
 
 
 def void(a, h, invoice: str, reason: str = "entered against the wrong invoice"):
@@ -131,7 +137,7 @@ def test_a_full_payment_its_void_and_no_reused_reference(enabled, store):  # noq
         assert pay(a, h, invoice, ref).json()["code"] == "correction_required"
     r = a.post(f"{ADMIN_INV}/{invoice}/payment/correct", headers=h, json={
         "corrects_payment_id": voided, "correction_reason": "mistyped reference", "paid_on": date.today().isoformat(),
-        "method": "bank_transfer", "reference": "UTR0003"})
+        "method": "bank_transfer", "reference": "UTR0003", **EVIDENCE})
     assert r.status_code == 201, r.text
     with fixture_db() as conn:
         assert conn.execute("SELECT count(*), count(v.payment_id) FROM public.agency_invoice_payments p LEFT JOIN "
@@ -155,7 +161,37 @@ def test_a_live_reference_is_not_reused_for_another_invoice(enabled, store):  # 
 
 
 RECORD = ("SELECT o_result FROM public.agency_invoice_payment_record(%s, %s, current_date, 'bank_transfer', %s, NULL, "
-          "NULL)")
+          f"NULL, {EVIDENCE_SQL})")
+
+
+def failed_checks(invoice: str) -> list[str]:
+    """Of its one payment, and the same on the exception that goes with it."""
+    with fixture_db() as conn:
+        (row,) = conn.execute("SELECT p.failed_checks, x.failed_checks FROM public.agency_invoice_payments p LEFT JOIN "
+                              "public.agency_transfer_exceptions x ON x.id = p.exception_id WHERE p.invoice_id = %s",
+                              (invoice,)).fetchall()
+    assert row[0] == row[1]
+    return row[0]
+
+
+def direct_payment(conn, invoice: str, actor: str, reference: str, corrects: str | None = None,
+                   reason: str | None = None, method: str = "wire") -> str:
+    """TEST-ONLY: a payment written past the functions, by the tables' owner, with the exception it needs (9144)."""
+    documents = Jsonb(EVIDENCE["documents"])
+    with conn.transaction():
+        exception = conn.execute(
+            "INSERT INTO public.agency_transfer_exceptions (invoice_id, currency, amount_minor, reference, reference_key, "
+            "paid_on, documents, \"authorization\", failed_checks, reason, reason_salt, reason_sha256, actor_user_id) "
+            "SELECT i.id, i.currency, i.amount_minor, %s, public.agency_reference_key(%s), current_date, %s, 'none', "
+            "'{not_signed}', 'x', repeat('a', 32), encode(sha256(convert_to(repeat('a', 32) || ':x', 'UTF8')), 'hex'), %s "
+            "FROM public.agency_invoices i WHERE i.id = %s RETURNING id",
+            (reference, reference, documents, actor, invoice)).fetchone()[0]
+        return conn.execute(
+            "INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, method, "
+            "reference, corrects_payment_id, correction_reason, recorded_by, documents, exception_id, failed_checks) "
+            "SELECT i.id, i.agency_id, i.currency, i.amount_minor, current_date, %s, %s, %s, %s, %s, %s, %s, "
+            "'{not_signed}' FROM public.agency_invoices i WHERE i.id = %s RETURNING id::text",
+            (method, reference, corrects, reason, actor, documents, exception, invoice)).fetchone()[0]
 
 
 def test_two_agencies_never_record_one_reference_at_once(enabled, store):  # noqa: F811
@@ -181,10 +217,10 @@ def test_two_agencies_never_record_one_reference_at_once(enabled, store):  # noq
     assert result.get("value") == "reference_in_use", result
 
 
-def test_a_negative_balance_is_never_paid(enabled, store):  # noqa: F811
+def test_a_negative_balance_is_never_payable(enabled, store):  # noqa: F811
     """OD-L3: an approved invoice whose eligible commission was taken away after approval (here a for-cause hold on
-    its partnership, which 0080's balance no longer counts) leaves available below 0; neither the record nor the payout
-    walker's predicate lets it be paid."""
+    its partnership, which 0080's balance no longer counts) leaves available below 0. The payout walker's predicate leaves
+    it out; a transfer that happened anyway is recorded with that finding (9144, owner 2026-12-29)."""
     b, _, agency_id, invoice, a, h = approved(enabled, "apay-neg", "XV")
     with fixture_db() as conn:
         aff = conn.execute("SELECT affiliation_id FROM public.agency_commission_accruals WHERE agency_id = %s LIMIT 1",
@@ -192,10 +228,10 @@ def test_a_negative_balance_is_never_paid(enabled, store):  # noqa: F811
         conn.execute("INSERT INTO public.agency_for_cause_holds (agency_id, affiliation_id, opened_by, note, "
                      "recorded_by) VALUES (%s, %s, 'owner', 'test hold', 'test')", (agency_id, aff))
     assert balance(b)["available_minor"] < 0
-    r = pay(a, h, invoice)
-    assert (r.status_code, r.json()["code"]) == (409, "negative_balance"), r.text
     with as_role(LEDGER) as conn:
         assert invoice not in [r[0] for r in conn.execute(PAYABLE).fetchall()]
+    r = pay(a, h, invoice)
+    assert r.status_code == 201 and "negative_balance" in failed_checks(invoice), r.text
 
 
 @pytest.mark.parametrize("change, code", [
@@ -205,7 +241,8 @@ def test_a_negative_balance_is_never_paid(enabled, store):  # noqa: F811
     ("country_off", "country_not_enabled"),
     ("currency_off", "currency_not_enabled"),
 ])
-def test_each_refusal_with_everything_else_satisfied(enabled, store, change, code):  # noqa: F811
+def test_each_failed_condition_with_everything_else_satisfied(enabled, store, change, code):  # noqa: F811
+    """Not payable; a transfer that happened anyway is recorded with that finding, never refused (9144)."""
     _, _, agency_id, invoice, a, h = approved(enabled, f"apay-no-{change[:7]}", "XO" if change != "currency_off" else "XQ")
     if change == "suspend":
         with fixture_db() as conn:
@@ -222,10 +259,10 @@ def test_each_refusal_with_everything_else_satisfied(enabled, store, change, cod
         country("XO", False, ())
     else:
         country("XQ", True, ("USD",))
-    r = pay(a, h, invoice)
-    assert (r.status_code, r.json()["code"]) == (409, code), r.text
     with as_role(LEDGER) as conn:
         assert invoice not in [r[0] for r in conn.execute(PAYABLE).fetchall()]
+    r = pay(a, h, invoice)
+    assert r.status_code == 201 and code in failed_checks(invoice), r.text
 
 
 def test_a_restricted_agency_may_be_paid(enabled, store):  # noqa: F811
@@ -260,7 +297,7 @@ def test_an_open_payment_never_blocks_an_accrual_but_holds_a_suspension(enabled,
     with db() as conn:
         conn.execute("BEGIN")
         assert conn.execute("SELECT o_result FROM public.agency_invoice_payment_record(%s, %s, current_date, "
-                            "'bank_transfer', 'UTR-LOCK', NULL, NULL)", (invoice, actor)).fetchone()[0] == "paid"
+                            f"'bank_transfer', 'UTR-LOCK', NULL, NULL, {EVIDENCE_SQL})", (invoice, actor)).fetchone()[0] == "paid"
         t1, inserted = start(
             "INSERT INTO public.agency_commission_accruals (donation_id, affiliation_id, agency_id, streamer_id, "
             "currency, rate_bp, fee_bp, applied_bp, amount_minor, amount_inr_paise, state, hold_reason, ledger_entry_id) "
@@ -287,4 +324,4 @@ def test_runtime_roles_write_nothing_and_the_walker_only_reads(portal):  # noqa:
         conn.execute(PAYABLE).fetchall()  # executable by the poster role (read-only)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("SELECT * FROM public.agency_invoice_payment_record(gen_random_uuid(), gen_random_uuid(), "
-                         "current_date, 'wire', 'x', NULL, NULL)")
+                         f"current_date, 'wire', 'x', NULL, NULL, {EVIDENCE_SQL})")

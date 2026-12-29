@@ -9,6 +9,7 @@ import pytest
 
 from tests.agency.test_agency_commission_rates_db import admin_id
 from tests.agency.test_agency_invoicing_db import ADMIN_INV, store  # noqa: F401 (store: the fixture)
+from tests.agency.test_agency_payments_db import EVIDENCE, EVIDENCE_SQL
 from tests.agency.test_agency_payments_db import _forget_switches, approved, pay, payments_switch, void  # noqa: F401
 from tests.agency.test_agency_payout_countries_db import _forget_countries  # noqa: F401 (autouse)
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
@@ -188,15 +189,15 @@ def test_a_switch_that_was_already_on_lets_no_payment_or_correction_be_recorded(
         assert _closed(pay(a, h, other, "UTR-SG-2"))  # the routes: the same answer as a payout route
         assert _closed(a.post(f"{ADMIN_INV}/{invoice}/payment/correct", headers=h, json={
             "corrects_payment_id": voided, "correction_reason": "wrong date", "paid_on": date.today().isoformat(),
-            "method": "bank_transfer", "reference": "UTR-SG-1"}))
+            "method": "bank_transfer", "reference": "UTR-SG-1", **EVIDENCE}))
     finally:
         portal.app_state.settings = before
     actor, rows = admin_id("apsg-pay-root"), _count("agency_invoice_payments")
     for sql, args in (
             ("SELECT * FROM public.agency_invoice_payment_record(%s, %s, current_date, 'bank_transfer', 'UTR-SG-2', "
-             "NULL, NULL)", (other, actor)),
+             f"NULL, NULL, {EVIDENCE_SQL})", (other, actor)),
             ("SELECT * FROM public.agency_invoice_payment_correct(%s, %s, %s, current_date, 'bank_transfer', "
-             "'UTR-SG-1', 'wrong date', NULL, NULL)", (invoice, actor, voided))):
+             f"'UTR-SG-1', 'wrong date', NULL, NULL, {EVIDENCE_SQL})", (invoice, actor, voided))):
         with db() as conn, pytest.raises(psycopg.Error) as e:
             conn.execute(sql, args)
         assert e.value.sqlstate == CLOSED, e.value
@@ -223,7 +224,9 @@ READERS = {"ledger_payout_approval_policy": {
                "ledger_payout_config_guard", "ledger_payout_export_batch", "ledger_payout_manifest_build",
                "ledger_payout_walk_prepare",
                # 0124: the recorded approver is also the account that records settlement evidence
-               "ledger_settlement_owner_grant", "ledger_settlement_owner_guard", "ledger_settlement_transfer_check"},
+               "ledger_settlement_owner_grant", "ledger_settlement_owner_guard", "ledger_settlement_transfer_check",
+               # 9144: and the one who clears an agency transfer; a change of that account ends the clearance
+               "agency_invoice_clear", "agency_clearance_end", "agency_transfer_guard"},
            "ledger_payout_manifests": {"ledger_payout_export_batch"},
            "payment_payout_clearances": {"payment_payout_clearance_check"},
            "agency_finance_switches": {"agency_finance_switch_on", "agency_payment_safeguard_guard"},
@@ -231,7 +234,11 @@ READERS = {"ledger_payout_approval_policy": {
                                        "agency_invoices_guard",
                                        # 0138: an invoice with a payment record is never invalidated, nor offered for
                                        # payment; the list looks for the triggers that keep those records
-                                       "agency_invoice_decide", "agency_invoices_payable", AGENCY}}
+                                       "agency_invoice_decide", "agency_invoices_payable", AGENCY,
+                                       # 9144: whether a transfer is already a payment
+                                       "agency_invoice_clear", "agency_transfer_exception_resolve",
+                                       "agency_transfer_exceptions_list", "agency_transfer_problems",
+                                       "agency_transfer_report", "agency_transfers_pending"}}
 # {function that inserts, or calls one that does: the runtime roles that may execute it}
 REACH = {"ledger_payout_manifest_build": {"hyperchat_app"}, "ledger_payout_export_batch": {"hyperchat_app"},
          "payment_payout_clearance_issue": {"hyperchat_ledger"}, "agency_invoice_payment_write": set(),

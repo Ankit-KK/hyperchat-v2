@@ -3,8 +3,10 @@ payment, a correction and a report sign the transfer's day, its time (or null) a
 
 import asyncio
 import inspect
+import re
 import uuid
 from datetime import date
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -92,3 +94,15 @@ def test_a_report_and_a_decision_never_ask_whether_payments_are_open():
     for route in (transfers.report_transfer, transfers.resolve_transfer_exception, transfers.list_transfer_exceptions):
         assert "_payments_enabled" not in inspect.getsource(route)
     assert "_payments_enabled(request)" in inspect.getsource(transfers.clear_transfer)
+
+
+def test_every_refusal_of_the_new_functions_has_a_message():
+    (path,) = (Path(__file__).resolve().parents[3] / "database/migrations/versions").glob("*_agency_transfer_clearance.py")
+    text = path.read_text(encoding="utf-8")
+    answered = set(re.findall(r"'result', '([a-z_]+)'", text)) - {"cleared", "reported", "resolved", "ok"}
+    answered |= {"already_cleared", "clearance_changed", "clearance_expired", "clearance_open", "transfer_reported",
+                 "reference_conflict", "not_owner", "owner_unset", "owner_inactive",  # composed, or the owner step's
+                 "agency_suspended", "for_cause_hold", "agency_closed", "agency_unverified", "country_not_enabled",
+                 "currency_not_enabled", "negative_balance"}
+    assert answered <= set(transfers._REFUSALS), answered - set(transfers._REFUSALS)
+    assert {"clearance_open", "transfer_reported", "reference_conflict"} <= set(routes._DECIDE_REFUSALS)

@@ -59,6 +59,9 @@ OLDER = {
     ("POST", "/agency-invoices/{invoice_id}/payment"): "agency_invoice_events",
     ("POST", "/agency-invoices/{invoice_id}/payment/correct"): "agency_invoice_events",
     ("POST", "/agency-invoices/{invoice_id}/payment/void"): "agency_invoice_events",
+    ("POST", "/agency-invoices/{invoice_id}/clearance"): "agency_invoice_events",  # 9144
+    ("POST", "/agency-invoices/{invoice_id}/transfer-report"): "agency_invoice_events",
+    ("POST", "/agency-transfer-exceptions/{exception_id}/resolution"): "agency_invoice_events",
     ("POST", "/payments/captured-without-donation/{payment_id}/resolve"): "system_alerts",
     # closed tables: only that it happened
     ("POST", "/payments/refund-queue/{payment_id}/confirm"): "admin_closed_history",
@@ -72,6 +75,8 @@ OLDER = {
 LEFT_OUT = {("POST", f"/payouts/batches/{{batch_id}}/{step}") for step in ("approve", "reject", "manifest", "export")}
 # 0124: closed (gate P-14). The database refuses every transfer, so there is nothing to show; what opens it adds its place
 LEFT_OUT |= {("POST", "/ledger/settlements/transfers")}
+# 9144: the same: every release is refused until the migration that sets the waiting time
+LEFT_OUT |= {("POST", "/agency-invoices/{invoice_id}/clearance/release")}
 
 
 def test_every_changing_admin_route_has_its_place_in_the_history(admin_routes):  # noqa: F811
