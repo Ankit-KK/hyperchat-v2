@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from app.core.config import Settings
+from app.payments.integrity import INTEGRITY_EVENTS
 
 REPO = Path(__file__).resolve().parents[2]
 DEPLOY = REPO / "deploy"
@@ -366,6 +367,14 @@ def test_every_worker_setting_in_the_production_template_is_a_real_setting():
         assert key in named, key
     # the allow-lists are DEV-only (ignored in production): not offered in the production template
     assert not {"BOT_RECIPIENT_ALLOWLIST", "BOT_CREATOR_ALLOWLIST"} & named
+
+
+def test_the_production_template_names_every_razorpay_event_and_no_webhook_secret():
+    text = read("api.env.production.example")
+    listed = re.search(r"Webhook events, all of them:(.*?)\n#    The webhook secret", text, re.S)[1]
+    events = re.findall(r"[a-z_]+(?:\.[a-z_]+)+", listed)
+    assert sorted(events) == sorted({"payment.captured", "payment.failed"} | INTEGRITY_EVENTS)
+    assert "RAZORPAY_PRIMARY_WEBHOOK_SECRET" not in text
 
 
 SECRET_KEYS = ("SECRET", "PASSWORD", "API_KEY", "CLIENT_ID", "TOKEN")
