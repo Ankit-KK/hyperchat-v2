@@ -4,6 +4,8 @@ import logging
 import re
 import uuid
 
+import psycopg
+
 from app.admin.repository import AdminRepository, CreatorConflict, LastAdminError, UnknownStreamerError, iso
 from app.auth.dependencies import CurrentUser
 from app.auth.repository import User
@@ -14,6 +16,8 @@ from app.stepup.grants import Grant
 log = logging.getLogger("hyperchat.admin")
 
 ROLES = ("streamer", "admin", "user")
+SESSIONS_WAITED = ("No session was ended, because another action on one of these accounts had not finished. Please try "
+                   "again in a moment.")
 
 # New creator slugs: lowercase letters, digits, "_" and "-", 3-64 characters, starting with a letter or digit (the
 # platform-wide slug shape, at least 3 long). Reserved: the site's own top-level paths (legacy routes and the
@@ -313,7 +317,10 @@ class AdminService:
         user_id = _uuid_or_404(user_id, "User")
         if await self.repo.user(user_id) is None:
             raise AuthError(404, "User not found", "user_not_found")
-        revoked = await self.repo.revoke_sessions(by, user_id)
+        try:
+            revoked = await self.repo.revoke_sessions(by, user_id)
+        except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back, nothing ended or recorded
+            raise AuthError(503, SESSIONS_WAITED, "sessions_busy", "sessions_busy") from None
         security_event("user_sessions_revoked", level=20, user_id=by.user.id, target_user_id=user_id, count=revoked)
         return {"sessions_revoked": revoked}
 
