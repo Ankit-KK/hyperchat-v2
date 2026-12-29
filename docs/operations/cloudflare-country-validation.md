@@ -28,16 +28,30 @@ firewalls and the setting below each need the owner's separate go. This file is 
 ## V-CF steps
 
 Run on DEV first (`api.quicktestspace.site`), then production. Record evidence for each step; a failed step stops.
+The steps say what must be true; "The window" below says in which order things are switched.
 
 ### (1) Origin lockdown: the API is reachable only through our Cloudflare zone
 
 Supported path: **zone-level Authenticated Origin Pulls with our own certificate** (not Cloudflare's shared one,
 which every Cloudflare customer can present), plus the origin firewall.
 
-- Generate our own client certificate for the zone; upload it to Cloudflare (zone-level AOP) and enable AOP.
+- Generate our own client certificate for the zone; upload it to Cloudflare (zone-level AOP) and enable AOP. On the
+  owner's own computer; the CA's key gets a passphrase and never goes to a server or to Cloudflare:
+
+  ```sh
+  openssl req -x509 -newkey rsa:2048 -sha256 -days 1826 -subj "/CN=HyperChat origin pull CA" -keyout ca.key -out ca.pem
+  printf 'basicConstraints=CA:FALSE\nextendedKeyUsage=clientAuth\n' > leaf.ext
+  for n in current spare; do
+      openssl req -new -nodes -newkey rsa:2048 -subj "/CN=HyperChat origin pull $n" -keyout $n.key -out $n.csr
+      openssl x509 -req -sha256 -days 365 -in $n.csr -CA ca.pem -CAkey ca.key -CAcreateserial -extfile leaf.ext -out $n.pem
+      openssl verify -purpose sslclient -CAfile ca.pem $n.pem
+  done
+  ```
+
+  `ca.pem` goes to nginx, `current.pem` with `current.key` to Cloudflare; the spare stays with the CA. Each ends after a year.
 - nginx: `deploy/nginx/snippets/hyperchat-cloudflare-origin.conf` holds the certificate check **and** step (3)'s address
-  rules in one file, so the rewrite can never be on without the lock. Both API vhosts carry its `include` commented out;
-  it is installed nowhere. It needs the CA of OUR zone certificate in `/etc/nginx/cloudflare/hyperchat-aop-ca.pem`
+  rules in one file, so the rewrite can never be on without the lock. Both API vhosts carry its `include` commented out,
+  and `hyperchat-frontend-server.conf` carries it for every website host; it is installed nowhere. It needs the CA of OUR zone certificate in `/etc/nginx/cloudflare/hyperchat-aop-ca.pem`
   (`nginx -t` fails without it). Requests without our certificate get 403, one with another certificate 400. The one
   exception is the TCP peer 127.0.0.1, this host's own website rendering, which never gets a country.
 - Origin firewall: allow 80/443 only from Cloudflare's ranges (the same lists as `CLOUDFLARE_RANGES`), keep SSH as
@@ -54,8 +68,8 @@ code never treats as Cloudflare. Choosing a Tunnel needs a dedicated nginx liste
   TCP peer, `XX` / `T1` / malformed / duplicate values) and `test_a_spoofed_cloudflare_country_never_opens_stripe` in
   `backend/tests/payments/test_stripe_db.py`.
 - Live evidence after (1): a request straight to the origin with `CF-IPCountry: US` cannot connect at all; one through
-  Cloudflare carries the edge's own value (Cloudflare overwrites a client-sent `CF-IPCountry` and
-  `CF-Connecting-IP`).
+  Cloudflare with a client-sent `CF-IPCountry` carries the edge's own value. One with a client-sent `CF-Connecting-IP`
+  is either refused by Cloudflare (its error 1000) or carries the edge's own value: record which.
 
 ### (3) nginx restores the real client address from Cloudflare's ranges
 
@@ -73,10 +87,8 @@ Cloudflare. Both halves are in the repository (feature 4.10, LB-7):
 - **In `hyperchat-cloudflare-origin.conf`, not included yet:** `real_ip_header CF-Connecting-IP` and one `set_real_ip_from`
   per range.
 
-To turn it on (owner's go, after Cloudflare's side of step (1) is ready): a pull request uncomments the `include` in that
-environment's vhost and updates the test that pins it off; then install the CA file, the snippet and the vhost, run
-`nginx -t`, and reload. Turn the application setting on in the same window: with the include on and the setting off, the
-app's own per-IP limits count each Cloudflare edge as one client. To undo it, comment the line again and reload.
+To turn it on, follow "The window" below. The include and the application setting always change together: with the
+include on and the setting off, the app's own per-IP limits count each Cloudflare edge as one client.
 
 `$realip_remote_addr` is the TCP peer before the rewrite (the edge on the Cloudflare path, the client otherwise), so
 the right-most hop stays the address nginx itself saw, exactly as today.
@@ -130,9 +142,38 @@ A viewer address equal to a Cloudflare edge in any of these is a failure (step 3
 - Live evidence: a request over Tor (Cloudflare sends `T1`) and, where possible, one Cloudflare cannot place (`XX`)
   are offered Razorpay only; a `gateway=stripe` checkout answers 403 `gateway_unavailable`.
 
-## Turning the gate on (after all six pass and the owner's go)
+## The window (owner's go; DEV first, then production)
 
-1. `HYPERCHAT_CLOUDFLARE_TRUST_ENABLED=true` in the environment file, `HYPERCHAT_PAYMENT_STATIC_COUNTRY` unset.
-2. Restart the API; repeat (2), (4) and (6) against the running service.
-3. Rollback: set it back to false (or remove it) and restart. Nothing is stored by this reader, so there is
-   nothing to undo in the database.
+The checks of steps (2) to (6) need the lock, the address rewrite and the setting on, so these are switched first, in one
+short window without public traffic. A failed check stops; go back as below.
+
+1. **Before:** compare the address lists (step 3). A pull request uncomments the `include` for that environment (the API
+   vhost and `hyperchat-frontend-server.conf`) and changes the test that pins it off. Keep copies of the nginx files, the
+   firewall rules and the environment file. Make the client certificate and a spare one from the same CA.
+2. **Cloudflare's side:** the certificate, strict TLS to the origin, the cache rule (5a). Nothing is proxied yet.
+3. **Stop public traffic.** Proxy the names.
+4. **The server, together:** install the CA file, the snippets and the vhosts, `nginx -t`, reload;
+   `HYPERCHAT_CLOUDFLARE_TRUST_ENABLED=true` with `HYPERCHAT_PAYMENT_STATIC_COUNTRY` unset; restart the API.
+5. **Close the origin firewall** (step 1). Check a second SSH session before ending the first.
+6. **Trial certificate renewal** with the firewall closed, then every check of steps (1) to (6).
+7. **Open** only when all of them pass.
+
+### Going back
+
+The firewall and the lock never open as a way back, and the setting is never turned off alone.
+
+| Problem | Step |
+|---|---|
+| A Cloudflare rule blocks real visitors | switch off that one rule; nothing changes on the server |
+| nginx or the API refuses wrongly | stop public traffic, keep the firewall closed; put back the previous nginx files **and** the previous setting together; open again only after the cause is fixed and the checks pass |
+| The client certificate expired or is wrong | upload the spare one from our own CA; the server needs no change |
+| Cloudflare is down | wait and show the status page; no step opens the origin |
+| The window is given up before opening | take the names off the proxy with the API stopped, then put back the nginx files and the setting together, and start again |
+
+This reader stores nothing, so there is nothing to undo in the database.
+
+### Watching it
+
+- Cloudflare: an alert for attacks and for the client certificate, 30 and 14 days before it ends.
+- Ours: one website and one API address checked from outside every minute; a regular check that the address lists are the
+  same, that the certificate has more than 30 days, and that the origin refuses a request without it. **Not built yet.**

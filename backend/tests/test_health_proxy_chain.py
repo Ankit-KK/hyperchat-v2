@@ -192,6 +192,9 @@ def test_the_cloudflare_snippet_is_included_nowhere_yet():
             tls = text.split("listen 443", 1)[1]
             assert text.count("    # " + CLOUDFLARE_INCLUDE) == 1
             assert tls.index(CLOUDFLARE_INCLUDE) < tls.index("location ")
+    # the website hosts: once in the snippet that every one of their TLS blocks includes (test_deploy_production.py)
+    website = (ROOT / "deploy/nginx/snippets/hyperchat-frontend-server.conf").read_text(encoding="utf-8")
+    assert website.count("\n# " + CLOUDFLARE_INCLUDE + "\n") == 1
 
 
 # ── 2. the real app, reached through the socket (as nginx) and over TCP ─────────
