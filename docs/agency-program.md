@@ -739,7 +739,8 @@ list of missing safeguards.
   with a passkey), `not_shown` (the evidence cannot show it) and `none`. Only `shown` counts as authorized. The time is what
   the administrator read in the bank's evidence.
 - **Exceptions.** A payment that is not `shown`, or that failed a check, is recorded together with an exception that names
-  what failed. Every agency payment and every exception raises an alert in the same transaction (docs/alerting.md).
+  what failed. Every agency payment, every void and every exception raises an alert in the same transaction
+  (docs/alerting.md).
 - **Reports.** `POST .../transfer-report` `{currency, amount_minor, paid_on, transferred_at, reference, reason, documents,
   corrects?}` (201) writes down a transfer that is not a payment yet, or that must not become one: a second transfer for a
   paid invoice, one for an invoice that is not approved, a reference also reported elsewhere. Any administrator with a

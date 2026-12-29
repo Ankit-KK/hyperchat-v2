@@ -24,7 +24,8 @@ Nothing here moves money. The payments switch, the enabled countries and the saf
   conflict, and no payment is recorded, corrected or voided on either invoice until the owner decides
   (agency_transfer_exception_resolve). What only a report held moves with the owner's decisions; what a payment ever held
   never moves (0106).
-* Every payment writes an info alert, every exception an error alert, in the same transaction: no alert, no record.
+* Every payment writes an info alert, every void a warning, every exception an error alert, in the same transaction: no
+  alert, no record.
 * An invoice with a clearance or an open report is neither payable nor invalidated.
 
 What rests on a person: day and time are what the administrator read in the bank's evidence. Only its hash is kept here.
@@ -94,7 +95,8 @@ UNNAMED_EVENTS = ("clearance_changed", "clearance_expired")  # nobody did it
 NEW_EVENTS = OLD_EVENTS + ("cleared", *UNNAMED_EVENTS, "transfer_reported", "transfer_decided")
 VALUES = ("shown", "not_shown", "none")  # from the best to the worst
 BLOCKING = ("reference_conflict", "already_paid", "invoice_not_approved")  # no payment before the owner's `confirmed`
-PAYMENT_KIND, EXCEPTION_KIND = "agency_payment_recorded", "agency_transfer_exception"  # app.alerts.DB_ONLY_KINDS
+PAYMENT_KIND, VOID_KIND = "agency_payment_recorded", "agency_payment_voided"  # app.alerts.DB_ONLY_KINDS
+EXCEPTION_KIND = "agency_transfer_exception"  # app.alerts.DB_ONLY_KINDS
 INDIA = "Asia/Kolkata"
 
 CLEAR = "public.agency_invoice_clear(uuid)"
@@ -983,6 +985,9 @@ NEW_SQL = {
 NEW_SQL["agency_invoice_payment_void"] = KEPT._before(
     NEW_SQL["agency_invoice_payment_void"], "        IF public.agency_reference_blocked(i.id) THEN",
     "        PERFORM public.agency_references_lock(i.id, public.agency_reference_key(pref));  -- as the record\n")
+NEW_SQL["agency_invoice_payment_void"] = KEPT._before(
+    NEW_SQL["agency_invoice_payment_void"], "        RETURN QUERY SELECT 'voided'::text, pay;",
+    "        " + _alert("warning", VOID_KIND, "'invoice_id', i.id, 'payment_id', pay") + "\n")
 
 
 def _md5(sql: str) -> str:
