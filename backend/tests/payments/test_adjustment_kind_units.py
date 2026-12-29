@@ -1,4 +1,4 @@
-"""The kind of an adjustment (migration 0125): required, except beside the write-off a deduction decides on. No database."""
+"""The kind of an adjustment (migration 0150): required, except beside the write-off a deduction decides on. No database."""
 import pytest
 from pydantic import ValidationError
 

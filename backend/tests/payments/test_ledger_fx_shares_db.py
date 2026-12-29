@@ -627,7 +627,7 @@ def test_a_refund_settled_twice_is_refused_and_alerted_once(importer):  # noqa: 
 
 @pytest.mark.parametrize("shown", ["processed", "failed"])
 def test_a_refund_with_contradictory_evidence_records_nothing(importer, shown):  # noqa: F811
-    """A stand-in for 0132's held reference, always rolled back: today a processed Razorpay refund contradicts nothing.
+    """A stand-in for 0157's held reference, always rolled back: today a processed Razorpay refund contradicts nothing.
     Whatever status the view shows for it, what was refunded is unknown."""
     did, pid = _rzp_usd(_creator())
     _settled_line(importer, pid, 891500)

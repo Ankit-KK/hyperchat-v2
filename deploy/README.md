@@ -271,7 +271,7 @@ systemd/hyperchat[-prod]-invscan.{service,timer}  agency invoice PDF scanner as 
                                 0077 (D2); deploy/invscan.env.example, deploy/invoice-scan/; not installed yet).
 systemd/hyperchat[-prod]-ledger-poster.{service,timer}  ledger poster (shadow), a bounded pass every 15 min as
                                 hyperchat_ledger_poster, no network (deploy/ledger-poster.env.example; off by default; not
-                                installed yet). Create its user and /opt tree before the next release-trees switch:
+                                installed yet). `release-trees.sh` ignores its tree until /opt/<tree> exists:
                                 docs/operations/ledger-poster.md
                                 Both run from their own release tree, never the API's ("Process release trees")
 nginx/00-catchall.conf          drops unknown hostnames / bare-IP requests
@@ -326,6 +326,9 @@ user (or anything running as it) connect to production and forge `X-Forwarded-Fo
 and root can connect; `app.core.proxy` takes the right-most `X-Forwarded-For` hop from a socket peer, and a socket peer
 without the header is a local deploy check. No OS user but nginx may be in group www-data (`check_isolation.sh`).
 
+- **Stopping the API:** `systemctl stop` of the service alone does not keep it down: the socket still listens and the next
+  request starts it again. Stop both: `systemctl stop hyperchat-api.socket hyperchat-api.service` (production:
+  `hyperchat-prod-api.*`). For a database restore follow `docs/backup-recovery.md`, which also disables and locks them.
 - **Local health check (root):** `curl -fsS --unix-socket /run/hyperchat-api.sock http://localhost/health`
   (production: `/run/hyperchat-prod-api.sock`). There is no `127.0.0.1:8000` / `:8001` any more.
 - **Switching a host:** `deploy/tools/api-socket-install.sh <dev|prod>` (owner-run, with its own approval; DEV first)

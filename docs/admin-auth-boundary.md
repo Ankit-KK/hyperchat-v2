@@ -52,7 +52,7 @@ A sixth path was found during the assessment: **credentials prepared on an ordin
 | `sessions` | inserting a session for an admin, under a share lock on the user row taken *before* the role is read, so a concurrent promotion is waited for. For every session: changing its user, token or CSRF hash, absolute expiry or creation time; reviving a revoked one; extending one that already expired. Sliding a live session within its absolute expiry stays allowed, because the API does it on every request. |
 | `user_identities` | linking to an admin; changing any identity's owner, provider or subject; any update of an admin's identity |
 | `password_reset_tokens` | creating one for an admin; anything but burning one (`used_at` NULL → now) |
-| `user_invites` | role `admin`; anything but accepting or revoking, once |
+| `user_invites` | role `admin`; anything but accepting or revoking, once. Since 0137 every direct insert names an administrator who is signed in |
 
 **Policy changes that close the prepared-credential path:**
 - **No promotion.** An existing account can't be made an admin: the API answers 409, "Send an admin invitation instead". The `users` guard refuses an UPDATE that makes a row admin for **every** role the API connects as, `hyperchat_auth` included. Demotion and deactivation still work.
@@ -70,7 +70,7 @@ A sixth path was found during the assessment: **credentials prepared on an ordin
 ## What each threat model gets
 | Threat | Protected? |
 |---|---|
-| **SQL injection** in any `hyperchat_app` query, a leaked `hyperchat_app` connection, or a component holding only `hyperchat_app` | **Yes, for administrators.** It can't become, impersonate or extend an admin, so it can't reach admin APIs or the lifecycle transition. |
+| **SQL injection** in any `hyperchat_app` query, a leaked `hyperchat_app` connection, or a component holding only `hyperchat_app` | **Yes, for administrators' accounts and sessions.** It can't become an admin or create or extend an admin's session, so it can't reach admin APIs or the lifecycle transition. What is checked about an administrator's name in a record: `docs/admin-audit-log.md`. |
 | **SQL injection inside the authentication code** (`hyperchat_auth` queries) | That code is small and fully parameterized, but `hyperchat_auth` could write admin rows. It is a much smaller surface, not zero. |
 | **Compromise of the API process or its OS user** (`hyperchat` / `hyperchat-prod`) | **No.** Peer authentication maps the same OS user to `hyperchat_app`, `hyperchat_auth` and `hyperchat_lifecycle`, and the process holds the session secret. An extra PostgreSQL role does not protect against a process that is legitimately allowed to open all of them. |
 | **Ordinary (non-admin) accounts against `hyperchat_app`** | **Yes, since migration 0118** (stage 3 below), apart from what that section lists as remaining. |

@@ -1,4 +1,4 @@
-"""What the recorded owner records with a passkey (migration 0125): a creator's reserve, an adjustment, and the confirmation
+"""What the recorded owner records with a passkey (migration 0150): a creator's reserve, an adjustment, and the confirmation
 after a restore. Each call approves exactly its values, as the routes do, and writes only when the answer is `recorded`."""
 
 import hashlib

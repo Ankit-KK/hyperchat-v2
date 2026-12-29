@@ -5,6 +5,7 @@ import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import {
   admin,
+  oneLine,
   outcomeOf,
   readProblem,
   type Application,
@@ -254,7 +255,19 @@ function ApplicationView({
             action="Reject"
             required
             busy={busy}
-            onSend={(reason) => run(() => admin.reject(id, reason), "Rejected.")}
+            onSend={(text) => {
+              const params = { reason: oneLine(text) };
+              return run(
+                () =>
+                  guard(
+                    { action: "application.reject", target, params },
+                    params,
+                    (g) => admin.reject(id, params.reason, g),
+                    { who: `"${a.name}"`, always: true },
+                  ),
+                "Rejected.",
+              );
+            }}
           />
         </>
       )}

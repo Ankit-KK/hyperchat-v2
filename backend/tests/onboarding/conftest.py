@@ -1,7 +1,6 @@
 """Fixtures for the automatic invitation loop's database tests (synthetic rows only, removed by the env fixture)."""
 
 import asyncio
-import itertools
 
 import pytest
 
@@ -11,9 +10,7 @@ from app.auth.email import EmailDeliveryError
 from app.cli import connection_factory
 from app.core.config import Settings
 from app.onboarding.auto_invite import AutoInviter
-from tests.integration import DOMAIN, FRONT, db, fixture_db, make_user
-
-_n = itertools.count()
+from tests.integration import DOMAIN, FRONT, acting_admin, db, fixture_db
 
 
 class FakeSender:
@@ -69,8 +66,6 @@ def repo(env) -> ApplicationRepository:
 @pytest.fixture
 def approved(repo):
     """approved(local) -> (signup id, creator id, email): an application approved by an admin, creator pending."""
-    admin = make_user(f"auto-boss{next(_n)}" + DOMAIN, role="admin")
-
     def make(local: str) -> tuple[str, str, str]:
         email = local + DOMAIN
         with fixture_db() as conn:
@@ -79,8 +74,11 @@ def approved(repo):
         slug = f"authtest-{local}"
         fields = {"streamer_slug": slug, "streamer_name": "Auto", "razorpay_account": "primary",
                   "custom_page_path": f"/{slug}"}
-        result, creator = asyncio.run(repo.approve(sid, admin, fields, ()))
+        by = acting_admin()  # signed in for the decision (0135), signed out before the loop runs
+        result, creator = asyncio.run(repo.approve(sid, by.user.id, fields, ()))
         assert result == "ok"
+        with fixture_db() as conn:
+            conn.execute("UPDATE public.sessions SET revoked_at = now() WHERE id = %s", (by.session.id,))
         return sid, creator["id"], email
     return make
 

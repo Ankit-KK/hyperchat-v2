@@ -1,3 +1,6 @@
+"""Fixtures of the payment tests."""
+
+from tests.agency.test_agency_classification_db import passkeys  # noqa: F401 (here: its module imports this layer's)
 """The tests that ask the batch check run twice: as installed, and with both ways to calculate it (batch_check_before.py)."""
 
 import pytest

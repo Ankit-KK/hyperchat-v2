@@ -542,8 +542,9 @@ def test_every_action_is_bound_to_a_route_or_explained(api):
     actions = {a for a, purpose in ACTIONS.items() if purpose == "action"}
     assert set(ROUTES.values()) | set(UNBOUND) == actions and not set(ROUTES.values()) & set(UNBOUND)
     from app.payments.payouts_routes import admin_payouts_router
-    from app.routers import (admin, agency, agency_invitations, agency_invoices, agency_portal, agency_termination, auth, kyc,
-                             ledger_fee_rates, ledger_settlement_sync, ledger_settlements, partners)
+    from app.routers import (admin, agency, agency_invitations, agency_invoices, agency_portal, agency_termination, auth,
+                             kyc, ledger_creator_reserves, ledger_fee_rates, ledger_settlement_sync, ledger_settlements,
+                             partners)
     routes = {(m, r.path): r for router in (admin.router, auth.router, partners.admin_router, kyc.admin_router, kyc.enforcement_router,
                                                        agency.admin_router, agency_portal.admin_agencies_router,
                                                        agency_invitations.affiliations_router,
@@ -551,9 +552,13 @@ def test_every_action_is_bound_to_a_route_or_explained(api):
                                                        agency_invoices.admin_agency_invoicing_router,
                                                        agency_termination.admin_termination_router,
                                                        admin_payouts_router, ledger_settlements.router,
+                                                       ledger_creator_reserves.router,
                                                        ledger_settlement_sync.router, ledger_fee_rates.router)
               for r in router.routes for m in r.methods}
     for (method, path), action in ROUTES.items():
+        if action == "creator.rename":  # the owner's route too: it asks only an administrator (test_decision_passkeys_db)
+            assert (method, path) == ("PUT", "/api/v1/dashboard/streamers/{streamer}/name")
+            continue
         route = routes[(method, path)]
         names = {getattr(d.call, "__qualname__", "") for d in route.dependant.dependencies}
         assert any(n.startswith("step_up.") for n in names), (path, names)

@@ -46,8 +46,9 @@ Admin review (admin session and CSRF, admin tier):
 
 The database owns the rules: hyperchat_app may insert only an application's own columns and read; the review
 columns, the agency and the append-only review events are written only by the SECURITY DEFINER functions
-`agency_application_approve` and `agency_application_reject` (EXECUTE hyperchat_app only). Both check for an active
-admin and lock the application, so concurrent decisions serialise; approval claims the step-up grant at its own write.
+`agency_application_approve` and `agency_application_reject` (EXECUTE hyperchat_app only). Both, like every other
+function here that takes an administrator's name, check for an administrator who is signed in (migration 0137,
+`docs/admin-audit-log.md`) and lock the application, so concurrent decisions serialise; approval claims the step-up grant at its own write.
 
 ## Agency accounts and the portal (G02)
 
@@ -210,7 +211,8 @@ verification and affiliation activation" below): an affiliation becomes `active`
 `agency_affiliation_activate`, which follows 0082's requirement exactly. In one transaction, as the schema owner, it
 calls `kyc_identity_match_cases_open(<creator owner's user id>)` (the 0082 advisory lock, held to commit), reads
 `agency_identity_verdict(signup)`, and activates only on `none`. On any other answer it refuses, writes nothing else and
-**commits**, so the opened cases stay for the owner's review. 0082 ships disabled (`unavailable`), so nothing activates
+**commits**, so the opened cases stay for the owner's review. If the administrator's session ends during the identity
+check, it raises instead: nothing is written, and the route answers 403 (0137). 0082 ships disabled (`unavailable`), so nothing activates
 today, and no agency ever sees the verdict or a case.
 
 Admin: `GET /api/v1/admin/agency-affiliations?state=needs_admin_review|pending_identity|refused|all`, `GET .../{id}`
@@ -488,7 +490,8 @@ payment record and no payout instruction (OD-P7). `approved` is a reviewed claim
   submit. `GET /api/v1/agency/invoices` lists the balance and the agency's own invoices.
 - **Review** (admin, step-up `agency.invoice.decide` on `agency-invoice:{id}` with `{action}`):
   `POST /api/v1/admin/agency-invoices/{id}/decision` `{action: review | approve | reject | invalidate, reason}`.
-  `submitted -> under_review -> approved -> invalidated`; `submitted | under_review -> rejected`. Rejection and
+  `submitted -> under_review -> approved -> invalidated`; `submitted | under_review -> rejected`. An invoice that ever
+  had a payment record is never invalidated (below). Rejection and
   invalidation need a reason and release the reservation exactly once; a guard trigger allows only these transitions
   and never changes an invoice's amount, currency or document. `GET /api/v1/admin/agency-invoices?state=&limit=&offset=` lists them with the total;
   `GET /api/v1/admin/agency-invoices/negative-balances` lists agencies a reversal took below zero (computed on read, not a stored flag).
@@ -542,7 +545,21 @@ code (IFSC / SWIFT) and a bank-portal beneficiary reference. Any other field (a 
 the call.
 
 `POST /api/v1/admin/agencies/{id}/verification` `{action: verify|revoke, fields, evidence, reason}` (201; step-up
-`agency.verification.record` on `agency:{id}` with `{action}`). `verify` needs an agency that is active or
+`agency.verification.record` on `agency:{id}`, **required in `draft` too**, migration 0133). The approval of a
+`verify` covers exactly what is stored: the action, the agency's country, the ten payee fields, the reason, and
+`evidence_sha256` (the SHA-256 of the evidence's canonical JSON; the evidence itself is not in the signed text, which
+`stepup_challenges` keeps). The database reads these back from the row it stored, so any other value, agency or
+administrator is refused and nothing stays written. The function refuses to run at any isolation level but the default
+(READ COMMITTED), where what it reads after its locks is current. A `revoke` is approved in the same way for `{action, reason, evidence_sha256, verification_id}`:
+the last one is the verification it ends, so an approval never carries over to one recorded since. Field values, the reason and
+the evidence take no control characters; evidence keys are `[a-z0-9_]` and its numbers whole.
+**No long numbers.** A legal name, organisation type, address, beneficiary reference, reason or evidence with 9 digits in a
+row, or three groups of 3 to 6 digits with one space or hyphen between them, is a `bad_request` (a SHA-256 is no number). The
+API answers so before it asks for a passkey, the database again. It is a check for typing mistakes.
+`tax_id` and `registration_id` may be long: the page only asks to check them.
+A `verify` of an agency that was verified before, revoked since or not, writes the operator alert `agency_payee_changed`
+(docs/alerting.md) in the same transaction: ids and the names of the changed fields, never a value.
+`verify` needs an agency that is active or
 `restricted` (0080: closed not for cause, so it may still invoice what it earned, OD-P5; suspended and closed for cause
 are refused) whose country is enabled (0103), every field the country row requires (`required_fields`: `{field: true}` or `{field: [allowed]}`) and
 non-empty evidence. `revoke` needs a current verification and a reason; approval (and payment) stop at once.
@@ -620,12 +637,16 @@ A payment record writes down what an administrator paid **by hand**. It moves no
 path here sends money. Paying any agency still needs the owner's separate approval.
 
 **Closed until its safeguards are installed (0123).** `agency_payment_safeguards_missing()` names what is still required:
-`payee_verification_bound` (0133), `voided_payment_kept` (0138), `payment_evidence`, `check_before_transfer` and
+`payee_verification_bound`, `voided_payment_kept` (0138), `payment_evidence`, `check_before_transfer` and
 `refund_dispute_reconciliation` (0146). While the list is not empty the database refuses (SQLSTATE `HC123`) to turn the
-`payments` switch on and to record a payment or a correction. Turning the switch off, voiding, and the `eligibility` switch
-stay possible. The payment and correction routes then answer 409 `safeguards_missing`; nothing is written and the step-up
+`payments` switch on and to record a payment or a correction. Turning the switch off and the `eligibility` switch stay
+possible. A void needs the `payments` switch (0138), so while the list has an entry and the switch is off, no record can be
+voided either. The payment and correction routes then answer 409 `safeguards_missing`; nothing is written and the step-up
 grant stays unspent. Only the migration that brings a safeguard takes out its entry. An empty list does not authorize a payment.
 The upgrade to 0123 stops while the switch is on.
+`payee_verification_bound` is absent only while 0133 is installed and every verification that counts today was approved with a
+passkey for exactly its row. If it is in the list, verify the agency concerned again or revoke its verification.
+`voided_payment_kept` is absent only while 0138's four functions have exactly its texts and the triggers behind them are on.
 
 - `POST /api/v1/admin/agency-invoices/{id}/payment` `{paid_on, method, reference, note?, payout_line_ref?}` (201;
   step-up `agency.invoice.pay` on `agency-invoice:{id}` with `{method, reference}`) moves `approved` to `paid` for the
@@ -648,12 +669,17 @@ The upgrade to 0123 stops while the switch is on.
       unknown.
   - A `restricted` agency (closed not for cause) may be paid (OD-P5, owner 2026-12-05).
 - `POST .../payment/void` `{reason}` (step-up `agency.invoice.payment.void` on `agency-invoice:{id}` with
-  `{action: void}`) moves `paid` back to `approved`.
+  `{action: void}`) moves `paid` back to `approved`. It needs the payments switch, as the payment does
+  (`payments_disabled`; migration 0138).
   - The payment row stays; a sibling void record marks it. Voiding does not reverse the bank transfer, and the
     record and its void are never changed.
   - After a void the invoice's next payment record is a correction (below), never a plain record: every replacement
     is linked to the voided one and carries a reason. That also covers a transfer the bank returned and a second real
     one (the reason says so).
+  - **A void does not say that the money came back** (0138, owner 2026-12-23). The invoice's amount therefore stays
+    reserved for good: the invoice cannot be invalidated (`payment_recorded`; the table's guard refuses the owner too)
+    and `agency_invoices_payable` no longer lists it. No passkey or administrator overrides this. Money that really came
+    back needs stored evidence and its own approval, which do not exist yet (tracker SR-A2-1b).
   - A void is re-applied after a whole-database restore (docs/backup-recovery.md).
 - The admin invoice list gives each invoice `voided_payment` (`id`, `reference`, `method`, `paid_on`) or null: the
   voided payment no later record corrected, whose `id` a correction names. The agency list does not have it.
@@ -678,8 +704,9 @@ The upgrade to 0123 stops while the switch is on.
 - `agency_invoice_balance` gains `paid_minor`: `available = eligible - reserved - paid`.
 - The portal and admin invoice lists show a paid invoice's `payment` (`paid_on`, `method`, `reference`).
 - `agency_invoices_payable(as_of)` is read-only. Only `hyperchat_ledger` (NOLOGIN) may run it and nothing calls it.
-  - It lists approved invoices where: the payments switch is on, there is no funds hold, the portal is `full` or
-    `restricted`, the agency is verified, the country and currency are enabled, and the balance is `>= 0`.
+  - It lists approved invoices that never had a payment record, where: the payments switch is on, there is no funds
+    hold, the portal is `full` or `restricted`, the agency is verified, the country and currency are enabled, and the
+    balance is `>= 0`.
 - Agency payments are never combined with creator payout batches: no code here reads or writes the payout batch or
   export tables (0090, 0097). `payout_line_ref` is optional free text that nothing reads.
 - Locks, in 0080's order: the agencies row FOR SHARE, then 0074's per-agency lock, then the invoice row, then a lock

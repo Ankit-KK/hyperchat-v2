@@ -85,7 +85,7 @@ the database refuses every new row (SQLSTATE `HC123`) in these tables, for rupee
 * A new function or route that reaches one of these tables fails `test_payout_safeguards_db.py` or
   `test_payout_safeguards_units.py` until it is listed there.
 
-## Payouts wait for the confirmation of this database (migration 0125)
+## Payouts wait for the confirmation of this database (migration 0150)
 
 The recorded owner confirms once per database, with a passkey, that the reserves, adjustments, exports and voided lines of
 exported batches in it are complete
@@ -98,7 +98,7 @@ exit code is 2. After the confirmation run the same `--as-of` again. The steps a
 [backup-recovery.md](backup-recovery.md), "Payout confirmation after a restore". A confirmation authorizes no payout: every
 gate below stays.
 
-## Creator reserves and adjustments (migration 0125)
+## Creator reserves and adjustments (migration 0150)
 
 Only the recorded owner records one, with a passkey on every stored value. Nothing is recorded by the installation.
 
@@ -126,7 +126,7 @@ A creator's next payout is calculated when the earlier one was exported, rejecte
 `earlier_payout_open`. Each payout stores per donation, deduction and credit what it settles and what it holds back
 (`ledger_payout_instruction_shares`), so every result can be calculated again. The installation is refused while a payout
 from before it counts, and says how many. One that is not voided: reject or expire its batch with the installed version
-first. An exported one counts for good, also after a void, so 0125 cannot be installed while one exists.
+first. An exported one counts for good, also after a void, so 0150 cannot be installed while one exists.
 
 ### Debts that stand again
 
@@ -178,12 +178,12 @@ Withholding one unsettled foreign donation (0122) opens none of these. Each stil
 | Gate (codes) | Where | Test |
 |---|---|---|
 | **A safeguard is not installed** (`safeguards_missing`, 0123) | approver, manifest, export, re-delivery, clearance | `test_payout_safeguards_db.py` |
-| **Payout records of this database not confirmed** (`restore_unconfirmed`, 0125) | payout build, write-off, expiry, close, approval, reject, manifest, export, re-delivery, clearance | `test_creator_reserves_db.py`, `test_creator_debt_records_db.py` |
-| **The creator's reserve changed since the build** (`reserve_changed`, 0125) | close, every later stage | same file |
-| **An earlier payout is open** (`earlier_payout_open`, 0125) | payout build, write-off | `test_creator_debt_records_db.py` |
-| **What is owed is not explained** (`debt_not_explained`, `records_differ`, `written_off_too_much`, 0125) | payout build, write-off | same file; the decision on a write-off: `test_write_off_decisions_db.py` |
-| **A line of an exported payout was voided** (`exported_payout_voided` for the creator, `instruction_voided` for the batch, 0125) | payout build, write-off; every later stage of the batch | same file |
-| **Paying the batch would make a fixed reserve smaller** (`reserve_smaller`, 0125) | approval and every later stage | same file |
+| **Payout records of this database not confirmed** (`restore_unconfirmed`, 0150) | payout build, write-off, expiry, close, approval, reject, manifest, export, re-delivery, clearance | `test_creator_reserves_db.py`, `test_creator_debt_records_db.py` |
+| **The creator's reserve changed since the build** (`reserve_changed`, 0150) | close, every later stage | same file |
+| **An earlier payout is open** (`earlier_payout_open`, 0150) | payout build, write-off | `test_creator_debt_records_db.py` |
+| **What is owed is not explained** (`debt_not_explained`, `records_differ`, `written_off_too_much`, 0150) | payout build, write-off | same file; the decision on a write-off: `test_write_off_decisions_db.py` |
+| **A line of an exported payout was voided** (`exported_payout_voided` for the creator, `instruction_voided` for the batch, 0150) | payout build, write-off; every later stage of the batch | same file |
+| **Paying the batch would make a fixed reserve smaller** (`reserve_smaller`, 0150) | approval and every later stage | same file |
 | Accounting not active (`accounting_not_active`) | payout build | `test_ledger_payout_db.py`: `test_a_block_keeps_its_evidence_and_alerts_critically_once_a_day` |
 | Creator not active (`creator_not_active`) | payout build | same file: `test_a_suspended_creator_blocks` |
 | KYC hold (`kyc_payout_hold`) | payout build | same file: `test_a_kyc_hold_blocks_until_it_is_cleared` |
@@ -238,7 +238,7 @@ donations, and before the verification of bank receipts is activated (2026-12-24
 
 ## Required before money is left with a creator: the accountant's confirmation
 
-Before `write_off_left` (0125) is used with real money, the accountant has confirmed how such an amount is classified (owner
+Before `write_off_left` (0150) is used with real money, the accountant has confirmed how such an amount is classified (owner
 2026-12-26). The database does not check this. The deduction does not depend on it.
 
 ## Concurrency: the payout fence (L2, owner 12-13)
@@ -249,7 +249,7 @@ reconciler findings and ledger rows. So the fence is on the sources.
 * **Writers.** Every source table carries the statement trigger `<table>_payout_fence`:
   * The tables are 0097's `FENCED` and, since 0122, the settlement batches, settlements, lines, their states, matches,
     discrepancies, bank receipts, FX records and final shares, and since 0123 the
-    batch lines and events and what each instruction included, and since 0125
+    batch lines and events and what each instruction included, and since 0150
     the reserve steps, the shares per payout and `payment_recovery_events` (when a donation arrived). They are every
     base table read by `payment_payout_block_rows`,
     `payment_payout_gate`, `payout_blocks_in_force`, `payment_stripe_coverage` and `ledger_payout_figures`.
@@ -285,8 +285,9 @@ reconciler findings and ledger rows. So the fence is on the sources.
   donation row lock, `hyperchat:efw:*`, `hyperchat:capture-unfinalized:*`, `hyperchat:payment-recovery`,
   `hyperchat:reversal-monitor` (0084), `ledg`, or `payment_accounting_state` FOR UPDATE. Their existing mutual order is
   unchanged.
-* **Payout actions:** `pyba` EXCLUSIVE is outermost: the first lock after the step-up grant row (`stepup_consume`
-  locks only the request's own grant row). After it they take only these locks:
+* **Payout actions:** `pyba` EXCLUSIVE is outermost: the first lock after those of `stepup_consume`: the request's
+  own grant row, then, shared and until the commit, the approving administrator's account, passkey and session
+  (migration 0140). No holder of `pyba` waits for a passkey or a session. After it they take only these locks:
   * rows of the payout-private tables (batches, lines, events, manifests, voids, exports, deliveries);
   * their own step-up grant (`stepup_authorize`);
   * the FOR KEY SHARE that the foreign keys of new lines and voids take on `streamers` and

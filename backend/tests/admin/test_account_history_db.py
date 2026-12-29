@@ -49,7 +49,7 @@ def _load(path: Path):
 
 ROLES = _load(MIGRATIONS / "runtime_roles.py")
 MIGRATION = _load(MIGRATIONS / "versions" / "0114_admin_account_history.py")
-RESERVES = _load(MIGRATIONS / "versions" / "0125_ledger_creator_reserves.py")  # the closed list's text since then
+RESERVES = _load(MIGRATIONS / "versions" / "0150_ledger_creator_reserves.py")  # the closed list's text since then
 
 
 def records(*subjects: str, columns=COLUMNS) -> list[tuple]:
@@ -249,7 +249,9 @@ def test_a_caller_the_database_cannot_vouch_for_changes_nothing(env, kind):
                    lambda: repo.set_soundboard_eligibility(by, free, True),
                    lambda: partners.create_key(by, "authtest-histk", uuid.uuid4().hex * 2, "hc_authtest"),
                    lambda: partners.revoke_key(by, key)):
-        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="live session of an active administrator"):
+        # 0135: ending a KYC grace refuses first when the account is no signed-in administrator
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="live session of an active administrator"
+                           "|KYC restriction names an administrator who is signed in"):
             asyncio.run(change())
         assert state() == before
 

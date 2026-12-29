@@ -1,4 +1,4 @@
-"""Migration 0125 on PostgreSQL: a creator's percentage reserve, adjustments and the confirmation after a restore. Every
+"""Migration 0150 on PostgreSQL: a creator's percentage reserve, adjustments and the confirmation after a restore. Every
 amount is a fixed number worked out by hand; the last part takes single rules out and shows that the answer changes."""
 
 import secrets
@@ -160,10 +160,48 @@ def test_a_session_that_ended_after_the_approval_records_nothing(owner, record):
     sid, _ = _creator()
 
     def sign_out(conn) -> None:
-        with fixture_db() as other:
-            other.execute("UPDATE public.sessions SET revoked_at = now() WHERE user_id = %s", (owner,))
+        # in the same transaction: since 0140 another connection waits (below)
+        conn.execute("UPDATE public.sessions SET revoked_at = now() WHERE user_id = %s", (owner,))
     assert record(owner, sid, before=sign_out)["result"] == "not_authorized"
     assert [_count(t) for t in TABLES] == [0, 0, 0]
+
+
+@pytest.mark.parametrize("record", [lambda uid, sid, **kw: reserve(uid, sid, **kw),
+                                    lambda uid, sid, **kw: adjust(uid, sid, "adjustment", 500, **kw),
+                                    lambda uid, sid, **kw: confirm(uid, **kw)], ids=["reserve", "adjustment", "confirmation"])
+def test_a_session_that_expired_after_the_approval_records_nothing(owner, record):
+    sid, _ = _creator()
+
+    def soon() -> None:
+        with fixture_db() as other:
+            other.execute("UPDATE public.sessions SET idle_expires_at = clock_timestamp() + interval '3 seconds' "
+                          "WHERE user_id = %s AND revoked_at IS NULL", (owner,))
+
+    def until_over(_) -> None:
+        with fixture_db() as other:
+            other.execute("SELECT pg_sleep(greatest(0, extract(epoch FROM max(idle_expires_at) - clock_timestamp())) + 0.1) "
+                          "FROM public.sessions WHERE user_id = %s", (owner,))
+    assert record(owner, sid, approved=soon, before=until_over)["result"] == "not_authorized"
+    assert [_count(t) for t in TABLES] == [0, 0, 0]
+
+
+@pytest.mark.parametrize("record", [lambda uid, sid, **kw: reserve(uid, sid, **kw),
+                                    lambda uid, sid, **kw: adjust(uid, sid, "adjustment", 500, **kw),
+                                    lambda uid, sid, **kw: confirm(uid, **kw)], ids=["reserve", "adjustment", "confirmation"])
+def test_a_sign_out_after_the_approval_waits_for_the_record(owner, record):
+    sid, _ = _creator()
+    runs = []
+
+    def sign_out() -> int:
+        with fixture_db() as other:
+            other.execute("SET lock_timeout = '25s'")  # a failure, not a hang
+            return other.execute("UPDATE public.sessions SET revoked_at = now() WHERE user_id = %s", (owner,)).rowcount
+
+    def meanwhile(_) -> None:
+        runs.append(_Run(sign_out))
+        assert _blocked("transactionid"), "the sign-out did not wait"
+    assert record(owner, sid, before=meanwhile)["result"] == "recorded"
+    assert runs[0].value() >= 1 and sum(_count(t) for t in TABLES) == 1
 
 
 def test_no_row_is_written_changed_or_removed_past_the_functions(owner):

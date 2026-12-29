@@ -1,4 +1,4 @@
-"""Creator reserves, adjustments and the confirmation after a restore (migration 0125). SHADOW: nothing here pays anyone.
+"""Creator reserves, adjustments and the confirmation after a restore (migration 0150). SHADOW: nothing here pays anyone.
 
   GET  /api/v1/admin/ledger/reserves                          every reserve in force, the earliest review date first
   GET  /api/v1/admin/ledger/creators/{streamer_id}/reserves   one creator's, with every step

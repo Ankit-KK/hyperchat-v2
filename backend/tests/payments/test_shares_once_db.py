@@ -1,4 +1,4 @@
-"""Migration 0125 on PostgreSQL: one calculation says what a creator's fixed amount holds without a payout and with it. Every row
+"""Migration 0150 on PostgreSQL: one calculation says what a creator's fixed amount holds without a payout and with it. Every row
 is compared with the function as it was (shares_before.py), and the amounts of each course are also expected by number, in
 rupees; the creator's fee is 0 %."""
 

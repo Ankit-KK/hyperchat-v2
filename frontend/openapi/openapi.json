@@ -1014,6 +1014,21 @@
             "title": "Has Note",
             "type": "boolean"
           },
+          "proof": {
+            "anyOf": [
+              {
+                "enum": [
+                  "passkey",
+                  "session"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proof"
+          },
           "subject_id": {
             "anyOf": [
               {
@@ -1052,7 +1067,8 @@
           "subject_id",
           "from_status",
           "to_status",
-          "has_note"
+          "has_note",
+          "proof"
         ],
         "title": "AuditEvent",
         "type": "object"
@@ -4876,6 +4892,7 @@
           "reason": {
             "maxLength": 500,
             "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f]+$",
             "title": "Reason",
             "type": "string"
           },
@@ -7722,7 +7739,7 @@
         ]
       },
       "post": {
-        "description": "verify | revoke (step-up agency.verification.record on agency:{id} with {action}). The newest event decides:\na revocation immediately blocks invoice approval and payment.",
+        "description": "verify | revoke (step-up agency.verification.record on agency:{id}, required even while enforcement is draft).\nA verification is approved for exactly its payee fields, country, reason and evidence (0133), a revocation for its\nreason, evidence and the verification it ends. The newest event decides: a revocation immediately blocks invoice approval and payment.",
         "operationId": "record_agency_verification_api_v1_admin_agencies__agency_id__verification_post",
         "parameters": [
           {
@@ -8328,6 +8345,7 @@
     },
     "/api/v1/admin/agency-applications/{application_id}/reject": {
       "post": {
+        "description": "Needs a passkey approval of exactly this reason, in draft too: without one the answer is 403 step_up_required\nwith what to approve.",
         "operationId": "reject_agency_application_api_v1_admin_agency_applications__application_id__reject_post",
         "parameters": [
           {
@@ -9358,6 +9376,7 @@
     },
     "/api/v1/admin/applications/{signup_id}/reject": {
       "post": {
+        "description": "Needs a passkey approval of exactly this reason, in draft too: without one the answer is 403 step_up_required\nwith what to approve.",
         "operationId": "reject_application_api_v1_admin_applications__signup_id__reject_post",
         "parameters": [
           {
@@ -12301,7 +12320,7 @@
     },
     "/api/v1/admin/payments/captured-without-donation": {
       "get": {
-        "description": "Money Razorpay captured (or authorized) on an order with no V2 donation (an unknown order, or an imported\nlegacy order, never applied), not yet marked resolved, oldest first. Each must be refunded by hand in the Razorpay\ndashboard, then resolved with POST .../{payment_id}/resolve.",
+        "description": "Money Razorpay captured (or authorized) on an order with no V2 donation (an unknown order, or an imported\nlegacy order, never applied), not yet marked resolved, oldest first. Each must be refunded by hand in the Razorpay\ndashboard, then resolved with POST .../{payment_id}/resolve. Each row carries every value of the case that approval\nbinds: account, id (alert_id), amount_paise (amount_minor), currency, imported_donation_id (donation_id), order_id,\nprovider, refunded_paise (refunded_minor; 0: no signed refund on record).",
         "operationId": "captured_without_donation_api_v1_admin_payments_captured_without_donation_get",
         "responses": {
           "200": {
@@ -12325,7 +12344,7 @@
     },
     "/api/v1/admin/payments/captured-without-donation/{payment_id}/resolve": {
       "post": {
-        "description": "Mark a captured-without-donation payment resolved (admin + CSRF), audited as an append-only alert row with the\nadmin's id and reason. The refund itself is MANUAL in the Razorpay dashboard: this records it, never refunds.\n'refunded' needs the Razorpay refund id.",
+        "description": "Mark a captured-without-donation payment resolved (admin + CSRF + passkey), audited as an append-only alert row\nwith the admin's id and reason. The refund itself is MANUAL in the Razorpay dashboard: this records it, never\nrefunds. 'refunded' needs the Razorpay refund id. Step-up payment.capture.resolve on payment:{id}, always required;\nthe 403 answer names the exact parameters. A payment whose refund is confirmed is refused (409).",
         "operationId": "resolve_captured_without_donation_api_v1_admin_payments_captured_without_donation__payment_id__resolve_post",
         "parameters": [
           {
@@ -12536,7 +12555,7 @@
     },
     "/api/v1/admin/payments/refund-queue/{payment_id}/confirm": {
       "post": {
-        "description": "OD-A3 (a): an operator confirms a queued refund (a duplicate capture on a paid donation intent) was made\n(Razorpay) or asked of the partner (Stripe, P-5). Admin + CSRF; one append-only row recording who, when, why and\nthe reference. Moves the payment to operator_confirmed only: 'refunded' needs signed refund evidence. Never refunds.",
+        "description": "OD-A3 (a): an operator confirms a queued refund (a duplicate capture on a paid donation intent) was made\n(Razorpay) or asked of the partner (Stripe, P-5). Admin + CSRF + passkey; one append-only row recording who, when,\nwhy and the reference. Moves the payment to operator_confirmed only: 'refunded' needs signed refund evidence. Never\nrefunds. Step-up payment.refund.confirm on payment:{id}, always required; the 403 answer names the exact\nparameters.",
         "operationId": "confirm_queued_refund_api_v1_admin_payments_refund_queue__payment_id__confirm_post",
         "parameters": [
           {
@@ -16131,6 +16150,7 @@
     },
     "/api/v1/dashboard/streamers/{streamer}/name": {
       "put": {
+        "description": "The owner renames without a passkey. An administrator needs an approval of exactly the old and the new name, in\ndraft too: without one the answer is 403 step_up_required with what to approve.",
         "operationId": "change_display_name_api_v1_dashboard_streamers__streamer__name_put",
         "parameters": [
           {

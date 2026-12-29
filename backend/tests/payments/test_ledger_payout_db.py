@@ -23,7 +23,7 @@ TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments
 APP_READS = "(uuid, uuid, integer, integer)"
 FUNCTIONS = {"public.ledger_payout_figures(uuid, timestamp with time zone)": {"hyperchat_readonly"},  # 0111
              "public.ledger_payout_shadow_build(uuid, timestamp with time zone)": {LEDGER},
-             # 0125: each needs the recorded owner's passkey or a signed-in administrator; what it calls stays closed
+             # 0150: each needs the recorded owner's passkey or a signed-in administrator; what it calls stays closed
              "public.ledger_shadow_adjustment_record(uuid, text, bigint, text, text, text, bigint, bigint, timestamptz, "
              "text, bigint)": {"hyperchat_app"},
              "public.ledger_creator_reserve_record(uuid, text, text, bigint, bigint, integer, text, text, text, date, "
@@ -56,7 +56,7 @@ SHA = "ab" * 32
 
 @pytest.fixture(autouse=True)
 def confirmed():
-    """0125: a calculation, a batch, its events and its voids need the owner's confirmation of this database."""
+    """0150: a calculation, a batch, its events and its voids need the owner's confirmation of this database."""
     with restore_confirmed():
         yield
 
@@ -82,7 +82,7 @@ def _export_event(batch: int) -> None:
 
 
 def _exported(sid: str, iid: int) -> None:
-    """The payout in a batch that was exported: 0125 calculates no next one before that."""
+    """The payout in a batch that was exported: 0150 calculates no next one before that."""
     from tests.payments.test_payout_batches_db import _account, _close, _lines  # it imports this module
     from tests.payments.test_reversals_b_db import _monitor_ran, _resolve_mismatches
     _account(sid)

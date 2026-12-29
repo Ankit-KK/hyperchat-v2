@@ -1,5 +1,5 @@
-"""TEST-ONLY. Migration 0125 reads the payment blocks once per payout step. Here are the functions as they were with one read
-per creator: the blocks of one creator (0122), the batch close and the payment block of a batch (0125 before that change)."""
+"""TEST-ONLY. Migration 0150 reads the payment blocks once per payout step. Here are the functions as they were with one read
+per creator: the blocks of one creator (0122), the batch close and the payment block of a batch (0150 before that change)."""
 
 import hashlib
 import importlib.util
@@ -31,7 +31,7 @@ def _body(text: str) -> str:
 
 
 def before() -> dict[str, str]:
-    now, shares = _load("0125_ledger_creator_reserves.py"), _load("0122_ledger_fx_final_shares.py")
+    now, shares = _load("0150_ledger_creator_reserves.py"), _load("0122_ledger_fx_final_shares.py")
     gate = "        IF NOT EXISTS (SELECT 1 FROM public.payment_payout_gate() g WHERE g.ok) THEN\n"
     close = _cut(now.CLOSE_SQL, "        v_blocks jsonb;\n", "    BEGIN\n", "")
     close = _cut(close, "        SELECT jsonb_agg(", "            RETURN QUERY SELECT 'payout_gate_closed'", gate)

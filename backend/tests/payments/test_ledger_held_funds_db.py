@@ -325,7 +325,7 @@ def test_a_donation_rejected_later_that_no_payout_included_is_never_taken_for_pa
 
 @pytest.mark.parametrize("exported", [False, True])
 def test_every_payout_stores_what_it_settled_and_only_that_record_makes_a_donation_paid(started, policy, exported):  # noqa: F811
-    """0125 is not installed while an earlier payout without a record counts (database/tests/test_migrations.py). Each payout
+    """0150 is not installed while an earlier payout without a record counts (database/tests/test_migrations.py). Each payout
     calculated since then has one; the record is taken away here by hand, to show what the answer rests on."""
     policy(_admin())
     sid, _ = _creator()

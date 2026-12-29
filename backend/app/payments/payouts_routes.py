@@ -56,7 +56,7 @@ _REFUSALS = {
 }
 
 
-# the database refuses the row while a payout safeguard is missing (0123), or the confirmation of this database (0125)
+# the database refuses the row while a payout safeguard is missing (0123), or the confirmation of this database (0150)
 _CLOSED = {"HC123": "safeguards_missing", "HC125": "restore_unconfirmed"}
 
 

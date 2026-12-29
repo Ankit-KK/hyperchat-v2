@@ -178,7 +178,7 @@ class CreatorAgency(_Model):  # D-R9
     partnership: AgencyPartnership | None  # None: this creator did not join through an agency
 
 
-class CreatorReserve(_Model):  # D-R10 (migration 0125)
+class CreatorReserve(_Model):  # D-R10 (migration 0150)
     kind: Literal["amount", "rate"]
     amount_inr_paise: int | None  # kind amount
     rate_bp: int | None           # kind rate: basis points of every donation that arrives after `since`

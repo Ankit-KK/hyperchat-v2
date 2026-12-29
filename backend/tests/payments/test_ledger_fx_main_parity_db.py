@@ -42,7 +42,7 @@ def _before_0122(conn) -> None:
     conn.execute("UPDATE public.ledger_settlement_receipts SET source = 'owner_entry', actor_user_id = NULL, grant_id = NULL")
     conn.execute(receipts + "ENABLE TRIGGER USER, " + ", ".join(
         f"ADD CONSTRAINT {name} {text.removesuffix(' NOT VALID')} NOT VALID" for name, text in checks))
-    # 0125's refuses while a confirmation exists: the fixture's is not a fact of the comparison
+    # 0150's refuses while a confirmation exists: the fixture's is not a fact of the comparison
     confirmations = "public.ledger_payout_restore_confirmations"
     conn.execute(f"ALTER TABLE {confirmations} DISABLE TRIGGER USER")
     conn.execute(f"DELETE FROM {confirmations}")
@@ -196,7 +196,7 @@ def test_rupee_donations_through_razorpay_have_the_figures_of_before_0122_and_th
     for name in creators:
         for row in now["instruction", name]:  # 0123's own column: no earlier revision has it to compare with
             assert row.pop("donations_recorded") is True, name
-            assert row.pop("calculated_at", None) is not None or row["outcome"] == "blocked", name  # 0125's own two
+            assert row.pop("calculated_at", None) is not None or row["outcome"] == "blocked", name  # 0150's own two
             assert row.pop("reserve_left_inr_paise") in (0, None), name
     refs = {paid[name][1] for name in same}
     compared = {k for k in now if k[0] != "preview" and k[1] in same | {"rupee", "clean", "partnered"} or k[1] in refs

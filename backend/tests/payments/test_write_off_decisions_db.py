@@ -1,4 +1,4 @@
-"""Migration 0125 on PostgreSQL, part 3: the two decisions about a write-off that was too high (deduct it again, or leave an
+"""Migration 0150 on PostgreSQL, part 3: the two decisions about a write-off that was too high (deduct it again, or leave an
 exact amount). Fixed numbers in rupees. First every worked example the owner approved on 2026-12-26, one test per row; then
 what is refused, two at once, a restore, and single rules taken out, which changes the answer."""
 

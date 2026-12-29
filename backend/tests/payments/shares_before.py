@@ -1,4 +1,4 @@
-"""TEST-ONLY. Migration 0125 reads a creator's donations once for the batch check, with and without the batch's own payout. Here is
+"""TEST-ONLY. Migration 0150 reads a creator's donations once for the batch check, with and without the batch's own payout. Here is
 the function as it was with a call for each of the two, to the letter."""
 
 import hashlib

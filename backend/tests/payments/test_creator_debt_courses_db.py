@@ -1,4 +1,4 @@
-"""Migration 0125 on PostgreSQL, part 2 of test_creator_debt_records_db.py: longer courses, each as it is and then with one
+"""Migration 0150 on PostgreSQL, part 2 of test_creator_debt_records_db.py: longer courses, each as it is and then with one
 rule taken out, which changes the answer. Fixed numbers in rupees; the creator's fee is 0 %."""
 
 from contextlib import nullcontext

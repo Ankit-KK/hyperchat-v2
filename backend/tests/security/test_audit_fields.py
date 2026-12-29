@@ -34,6 +34,7 @@ RECOVERY = {
     "user_updated": {"target_user_id", "reason"},
     "soundboard_eligibility_changed": {"streamer_id", "reason"},
     "password_reset_completed": {"user_id"},
+    "agency_password_reset_completed": {"agency_account_id"},
     "partner_key_revoked": {"partner_slug"},
     "invite_revoked": {"invite_id"},
     "agency_commission_released": {"agency_id", "count"},

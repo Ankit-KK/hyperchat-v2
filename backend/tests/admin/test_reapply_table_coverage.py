@@ -38,7 +38,7 @@ REMOVES = {
     # 0124: re-entered after a restore, corrections too
     ("POST", "/api/v1/admin/ledger/settlements/receipts"): "Settlement receipts",
     ("POST", "/api/v1/admin/ledger/settlements/transfers"): "Settlement transfers",  # 0124: the same
-    # 0125: a restore loses a reserve step or an adjustment after its point, and the confirmation is due after each one
+    # 0150: a restore loses a reserve step or an adjustment after its point, and the confirmation is due after each one
     ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/reserves"): "Creator reserves",
     ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/adjustments"): "Creator adjustments",
     ("POST", "/api/v1/admin/payouts/restore-confirmation"): "Payout confirmation after a restore",

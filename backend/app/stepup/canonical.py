@@ -86,7 +86,7 @@ ACTIONS = {
     "ledger.settlement.import": "action",
     "ledger.settlement.receipt": "action",
     "ledger.settlement.transfer": "action",
-    # migration 0125: the recorded owner sets, changes or releases a creator's reserve, records an adjustment, or confirms
+    # migration 0150: the recorded owner sets, changes or releases a creator's reserve, records an adjustment, or confirms
     # the reserves and adjustments of this database after a restore
     "ledger.creator.reserve": "action",
     "ledger.creator.adjustment": "action",
@@ -106,6 +106,14 @@ ACTIONS = {
     "agency.classify": "action",
     # migration 0110: an admin marks a list of creators real or test (public statistics only; no money moves)
     "creator.classify": "action",
+    # migration 0136: an admin rejects a creator's or an agency's application, or renames a creator; needed in
+    # draft too
+    "application.reject": "action",
+    "agency.application.reject": "action",
+    "creator.rename": "action",
+    # migration 0134 (Q-111): an administrator confirms a queued refund, or resolves a captured payment (no money moves)
+    "payment.refund.confirm": "action",
+    "payment.capture.resolve": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")
@@ -115,7 +123,7 @@ class CanonicalError(ValueError):
     pass
 
 
-def _check(value, depth: int = 0):
+def _check(value, depth: int = 0, max_string: int = 512):
     if depth > 4:
         raise CanonicalError("nested too deep")
     if value is None or isinstance(value, bool):
@@ -125,14 +133,14 @@ def _check(value, depth: int = 0):
             raise CanonicalError("integer out of the safe range")
         return
     if isinstance(value, str):
-        if len(value) > 512 or any(ord(ch) < 0x20 or 0xD800 <= ord(ch) <= 0xDFFF for ch in value):
+        if len(value) > max_string or any(ord(ch) < 0x20 or 0xD800 <= ord(ch) <= 0xDFFF for ch in value):
             raise CanonicalError("string not allowed")
         return
     if isinstance(value, list):
         if len(value) > 64:
             raise CanonicalError("list too long")
         for item in value:
-            _check(item, depth + 1)
+            _check(item, depth + 1, max_string)
         return
     if isinstance(value, dict):
         if len(value) > 64:
@@ -140,13 +148,14 @@ def _check(value, depth: int = 0):
         for key, item in value.items():
             if not isinstance(key, str) or not _KEY.match(key):
                 raise CanonicalError(f"key not allowed: {key!r}")
-            _check(item, depth + 1)
+            _check(item, depth + 1, max_string)
         return
     raise CanonicalError(f"type not allowed: {type(value).__name__}")
 
 
-def canonical_json(value) -> str:
-    _check(value)
+def canonical_json(value, max_string: int = 512) -> str:
+    """`max_string` is raised only for a value whose HASH is signed, never for the signed text itself."""
+    _check(value, max_string=max_string)
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 

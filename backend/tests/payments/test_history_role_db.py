@@ -32,7 +32,7 @@ def _migration(name: str = "0114_admin_account_history"):
 
 
 MIGRATION = _migration()
-RESERVES = _migration("0125_ledger_creator_reserves")  # the function's text since then, and three tables more
+RESERVES = _migration("0150_ledger_creator_reserves")  # the function's text since then, and three tables more
 CLOSED_COLUMNS = {**MIGRATION.CLOSED_COLUMNS, **RESERVES.HISTORY_COLUMNS}
 
 

@@ -1,4 +1,4 @@
-"""Migration 0125 on PostgreSQL: a donation in another currency beside a reserve, a deduction and debts. In a file of its own
+"""Migration 0150 on PostgreSQL: a donation in another currency beside a reserve, a deduction and debts. In a file of its own
 because the clean-up of the settlement evidence runs after every test of the file that imports it."""
 
 import pytest

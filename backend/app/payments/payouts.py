@@ -15,9 +15,11 @@ Nothing at all is written while W4's payout gate (0084) is closed for every prov
 and ledger_payout_batch_close refuses the same way (LB-0090). A creator with a payout block in force at the close gets an
 excluded line, its instruction voided, so the amount stays owed for a later walk.
 
-Until the recorded owner has confirmed this database (0125; a restored one is another one), the walk writes nothing: every
+Until the recorded owner has confirmed this database (0150; a restored one is another one), the walk writes nothing: every
 evaluation and the close answer restore_unconfirmed. After the confirmation run the same --as-of again, or a later one.
 A creator whose earlier payout is still open answers earlier_payout_open and waits for the next walk.
+
+The command does not start before the migration with the creator reserves and the confirmation after a restore is installed.
 
 Exit codes: 0 closed or empty, 1 a creator's evaluation raised (the rest still ran; no batch closed), 2 refused.
 """
@@ -30,6 +32,7 @@ from datetime import datetime
 import psycopg
 
 DSN_ENV = "HYPERCHAT_LEDGER_DSN"
+NEEDS = "public.ledger_payout_restore_confirmed()"  # comes with the migration that this command waits for
 
 
 def _as_of(text: str) -> datetime:
@@ -87,6 +90,9 @@ def main(argv=None) -> int:
         print(f"{DSN_ENV} is not set", file=sys.stderr)
         return 2
     with psycopg.connect(dsn, autocommit=True) as conn:
+        if conn.execute("SELECT to_regprocedure(%s) IS NULL", (NEEDS,)).fetchone()[0]:
+            print(f"refused: {NEEDS} is not installed; nothing was written", file=sys.stderr)
+            return 2
         return walk(conn, args.as_of)
 
 

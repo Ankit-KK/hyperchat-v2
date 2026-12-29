@@ -1,4 +1,4 @@
-"""The routes of migration 0125: the administrator's reserves, adjustments and confirmation, and the creator's own read. The
+"""The routes of migration 0150: the administrator's reserves, adjustments and confirmation, and the creator's own read. The
 rules themselves are tested in test_creator_reserves_db.py."""
 
 import pytest

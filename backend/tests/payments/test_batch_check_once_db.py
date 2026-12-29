@@ -1,4 +1,4 @@
-"""Migration 0125 on PostgreSQL: the batch check calculates each creator once, in one statement, after every earlier refusal.
+"""Migration 0150 on PostgreSQL: the batch check calculates each creator once, in one statement, after every earlier refusal.
 That it answers as before is tests/payments/conftest.py's part: the existing tests of the check run with both."""
 
 import importlib

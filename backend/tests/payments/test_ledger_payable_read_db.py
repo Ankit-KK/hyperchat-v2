@@ -99,7 +99,7 @@ def test_the_reader_can_create_no_payout_instruction():
     assert held == {  # each with the caller's rights (f), and each a read: STABLE (s) or IMMUTABLE (i), never VOLATILE
         "ledger_payout_figures": "(f,s)", "ledger_rule_tds": "(f,i)",
         "ledger_payout_donations": "(f,s)", "ledger_payout_exported": "(f,s)",  # 0123: what the figures call
-        "ledger_payout_shares": "(f,s)", "ledger_donation_arrived": "(f,s)", "ledger_creator_reserve_steps": "(f,s)"}  # 0125
+        "ledger_payout_shares": "(f,s)", "ledger_donation_arrived": "(f,s)", "ledger_creator_reserve_steps": "(f,s)"}  # 0150
     assert {"ledger_payout_instructions", "ledger_payout_batches"} <= set(tables)
     with db(READER) as conn:
         conn.execute("SET default_transaction_read_only = off")  # the missing right refuses, not the role's default

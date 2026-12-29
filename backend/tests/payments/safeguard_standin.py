@@ -29,7 +29,7 @@ def standin_sql(function: str, answer: str = "'{}'::text[]") -> str:
 
 @contextmanager
 def restore_confirmed():
-    """TEST-ONLY. 0125: the recorded owner's confirmation of this database as it is stored, without its passkey (the owner
+    """TEST-ONLY. 0150: the recorded owner's confirmation of this database as it is stored, without its passkey (the owner
     guard is off for this one row); what the passkey needs is tested in test_creator_reserves_db.py."""
     table = "public.ledger_payout_restore_confirmations"
     with fixture_db() as conn, conn.transaction():
@@ -51,7 +51,7 @@ def restore_confirmed():
 
 @contextmanager
 def safeguards_present(function: str, answer: str = "'{}'::text[]", *, confirmed: bool = True):
-    """`confirmed` (creator payouts only): 0125's confirmation is stored as well."""
+    """`confirmed` (creator payouts only): 0150's confirmation is stored as well."""
     with restore_confirmed() if confirmed and function == PAYOUT else nullcontext():
         with _replaced(function, answer):
             yield

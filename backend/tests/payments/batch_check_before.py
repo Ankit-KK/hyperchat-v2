@@ -1,4 +1,4 @@
-"""TEST-ONLY. Migration 0125 calculates each creator of a batch once and takes three answers from it. Here is the check as it
+"""TEST-ONLY. Migration 0150 calculates each creator of a batch once and takes three answers from it. Here is the check as it
 would be with a calculation for every answer. tests/payments/conftest.py runs the tests in COMPARED a second time with both
 in place: every call asks both, and an answer that differs is an error."""
 

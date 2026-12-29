@@ -1,8 +1,8 @@
 """Creator reserves and owner-approved adjustments, and one confirmation after a restore. Draft: deployment and any real
 reserve need their own go.
 
-Revision ID: 0125
-Revises: 0124
+Revision ID: 0150
+Revises: 0140
 
 Nothing here moves money. The installation writes no row and changes no payout figure. It is refused while a payout from
 before it counts (not voided, or exported), because what that one settled per donation was not stored.
@@ -73,8 +73,8 @@ import re
 
 from alembic import op
 
-revision = "0125"
-down_revision = "0124"
+revision = "0150"
+down_revision = "0140"
 branch_labels = None
 depends_on = None
 
@@ -86,6 +86,14 @@ def _load(path: pathlib.Path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _previous_actions() -> tuple:
+    """The step-up action list of the newest earlier migration that defines one, whatever the chain (0099's rule)."""
+    for path in sorted(_HERE.glob("[0-9]*_*.py"), reverse=True):
+        if path.name[:4] < revision and re.search(r"^ACTIONS = ", path.read_text(encoding="utf-8"), re.M):
+            return tuple((_OWNER if str(path) == _OWNER.__file__ else _load(path)).ACTIONS)  # loaded once: it is slow
+    raise RuntimeError("no earlier step-up action list")
 
 
 def _once(text: str, old: str, new: str) -> str:
@@ -108,7 +116,7 @@ _HELD = _load(_HERE / "0123_ledger_held_funds.py")
 _OWNER = _load(_HERE / "0124_settlement_owner_records.py")
 EVERYONE = _ROLES.everyone()
 _q = _OWNER._RECORDS._Q
-OLD_ACTIONS = _OWNER.ACTIONS
+OLD_ACTIONS = _previous_actions()
 RESERVE_ACTION, ADJUST_ACTION, CONFIRM_ACTION = ("ledger.creator.reserve", "ledger.creator.adjustment",
                                                  "ledger.payout.restore_confirm")
 ACTIONS = OLD_ACTIONS + (RESERVE_ACTION, ADJUST_ACTION, CONFIRM_ACTION)  # app.stepup.canonical.ACTIONS
@@ -289,7 +297,7 @@ TABLES_SQL = f"""
         ADD COLUMN seen_mark bigint,  -- a write-off: the creator's newest mark then
         ADD COLUMN resolves_id bigint REFERENCES {ADJUSTMENTS} (id),  -- the write-off that was too high
         ADD COLUMN left_inr_paise bigint CHECK (left_inr_paise BETWEEN 1 AND {MAX_PAISE}),  -- left with the creator: no money
-        ADD COLUMN entered_at timestamptz;  -- later than recorded_at: entered again after a restore. NULL: before 0125
+        ADD COLUMN entered_at timestamptz;  -- later than recorded_at: entered again after a restore. NULL: before 0150
     ALTER TABLE {ADJUSTMENTS} ALTER COLUMN entered_at SET DEFAULT clock_timestamp();
     ALTER TABLE {ADJUSTMENTS} ADD CONSTRAINT ledger_adjustments_undoes_check
         CHECK (undoes_id IS NULL OR (kind = 'adjustment' AND amount_inr_paise > 0));

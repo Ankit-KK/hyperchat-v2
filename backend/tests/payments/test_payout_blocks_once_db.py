@@ -1,4 +1,4 @@
-"""Migration 0125 on PostgreSQL: a payout step reads the gate and the payment blocks once for all its creators. Its answers are
+"""Migration 0150 on PostgreSQL: a payout step reads the gate and the payment blocks once for all its creators. Its answers are
 compared with the functions as they were (payout_blocks_before.py), and each kind of answer is also expected by name."""
 
 import json
@@ -193,12 +193,26 @@ def test_each_reason_alone_and_two_on_one_creator(reason):
         assert _same([blocked, two, clean], _now() - timedelta(days=1)) == {blocked: set(), two: set(), clean: set()}
 
 
+def _reasons(text: str) -> set[str]:
+    """What each branch of the list gives as its reason: its first column, one word or a CASE of words. Other words in
+    the text (a provider's status) are no reasons. A list or a branch of another form fails here."""
+    (branches,) = re.findall(r"\)\s+SELECT p\.id, p\.streamer_id, p\.provider, x\.reason, [^()]*?\bFROM paid p\s+"
+                             r"JOIN LATERAL \((.*)\) AS x\(reason, amount, ref, since\) ON true\s*\Z", text, re.S)
+    found = set()
+    for branch in re.split(r"\bUNION(?: ALL)?\b", branches):
+        first = re.match(r"(?:\s|--[^\n]*\n)*SELECT (?:'(\w+)',|CASE (.*?) END,)", branch, re.S)
+        assert first, branch
+        words = [first[1]] if first[1] else re.findall(r"\b(?:THEN|ELSE)\s+'(\w+)'", first[2])
+        assert first[1] or len(words) == len(re.findall(r"\b(?:THEN|ELSE)\b", first[2])), first[2]
+        found.update(words)
+    return found
+
+
 def test_every_reason_of_the_list_is_covered_here():
     """A migration that adds a reason has to add it to REASONS too."""
     with fixture_db() as conn:
         text = conn.execute("SELECT prosrc FROM pg_proc WHERE oid = %s::regprocedure", (ROWS,)).fetchone()[0]
-    found = set(re.findall(r"'([a-z]+_[a-z_]+)'", text)) - {"under_review", "action_required", "pre_arbitration"}
-    assert found == set(REASONS)
+    assert _reasons(text) == set(REASONS)
 
 
 def test_one_donation_with_two_blocks_keeps_both_rows():

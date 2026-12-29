@@ -1,4 +1,4 @@
-"""Migration 0125 on PostgreSQL: the exact fixed amount, the notes about debts that stand again, and the reasons to stop.
+"""Migration 0150 on PostgreSQL: the exact fixed amount, the notes about debts that stand again, and the reasons to stop.
 Each test is one worked example with fixed numbers in rupees (the creator's fee is 0 %, so a donation of 100 is worth 100).
 The last part takes single rules out and shows that the answer changes."""
 
