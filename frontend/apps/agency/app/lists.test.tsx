@@ -213,4 +213,18 @@ describe("the PDF of an invoice", () => {
     expect(screen.queryByText(other)).toBeNull();
     expect(screen.queryByRole("button", { name: "Download the PDF" })).toBeNull();
   });
+
+  const next =
+    "HyperChat will reject this invoice. After that you can send a new one, with a new invoice number and a new PDF.";
+  it.each([
+    ["rejected", "submitted", true],
+    ["rejected", "rejected", false], // done: "will reject" is no longer true
+    ["quarantined", "submitted", false],
+    ["clean", "submitted", false],
+  ])("a %s PDF of a %s invoice says what comes next: %s", async (document_state, state, said) => {
+    invoices = [invoice(1, { document_state, state })];
+    await open("Invoices");
+    await screen.findByText(/BT-1 /);
+    expect(!!screen.queryByText(next)).toBe(said);
+  });
 });

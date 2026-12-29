@@ -233,6 +233,12 @@ export function Invoices({ active, signedOut }: { active: boolean; signedOut: ()
                     : "The PDF is checked before anyone can open it."}
                 </p>
               )}
+              {i.document_state === "rejected" && i.state === "submitted" && (
+                <p>
+                  HyperChat will reject this invoice. After that you can send a new one, with a new invoice
+                  number and a new PDF.
+                </p>
+              )}
             </li>
           ))}
         </ul>
