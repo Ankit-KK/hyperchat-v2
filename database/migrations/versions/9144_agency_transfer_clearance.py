@@ -258,9 +258,10 @@ END_SQL = f"""
             (SELECT min(later.effective_from) FROM {POLICY} later JOIN {POLICY} own
              ON own.id = p_clearance.approver_policy_id
              WHERE (later.effective_from, later.id) > (own.effective_from, own.id)),
-            -- the owner's row is gone (it is append-only): nothing shows who approved
+            -- the owner's row is gone, or a later one has its number (after a restore): nothing shows who approved
             (SELECT p_clearance.valid_from WHERE NOT EXISTS (
-                SELECT 1 FROM {POLICY} own WHERE own.id = p_clearance.approver_policy_id))) AS at) c
+                SELECT 1 FROM {POLICY} own WHERE own.id = p_clearance.approver_policy_id
+                  AND own.effective_from <= p_clearance.valid_from))) AS at) c
     $$
 """
 
