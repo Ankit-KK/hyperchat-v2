@@ -336,7 +336,8 @@ async def require_agency(request: Request) -> AgencyPrincipal:
     if principal.access != "full":  # OD-P5 restricted portal: an allow-list, so a new route is closed by default
         route = request.scope.get("route")
         if (request.method, getattr(route, "path", None)) not in RESTRICTED_ROUTES:
-            raise AuthError(403, "This closed agency can only view its balance and submit invoices", "agency_restricted")
+            raise AuthError(403, "This closed agency can only view its balance and submit invoices",
+                            "agency_restricted", code="agency_restricted")
     if unsafe:
         presented = request.headers.get("x-csrf-token") or ""
         if not presented or not constant_time_equal(presented, svc.csrf_token(principal.session_id)):

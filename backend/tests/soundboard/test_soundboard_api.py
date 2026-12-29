@@ -192,7 +192,8 @@ def test_soundboard_switch_is_checked_after_access(sb):
     stranger, sh, _ = browser(sb)
     for method, path, body in ROUTES:
         r = call(sb, method, "authtest-sb-off", path, body, h)
-        assert (r.status_code, r.json()) == (403, {"error": "Soundboard not enabled"}), (method, path)
+        assert (r.status_code, r.json()) == (
+            403, {"error": "Soundboard not enabled", "code": "soundboard_disabled"}), (method, path)
         assert call(stranger, method, "authtest-sb-off", path, body, sh).json() == {"error": "Forbidden"}
         assert call(new_browser(sb), method, "authtest-sb-off", path, body, ORIGIN).status_code == 401
     assert rows("authtest-sb-off") == []  # nothing seeded
