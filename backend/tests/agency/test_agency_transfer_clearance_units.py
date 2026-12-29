@@ -12,6 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.agency.clearance_ends import ends_watch
+from app.alerts import DB_ONLY_KINDS, KINDS
 from app.routers import agency_invoices as routes
 from app.routers import agency_transfers as transfers
 from app.stepup import canonical
@@ -94,6 +95,14 @@ def test_a_report_and_a_decision_never_ask_whether_payments_are_open():
     for route in (transfers.report_transfer, transfers.resolve_transfer_exception, transfers.list_transfer_exceptions):
         assert "_payments_enabled" not in inspect.getsource(route)
     assert "_payments_enabled(request)" in inspect.getsource(transfers.clear_transfer)
+
+
+def test_every_alert_of_the_migration_is_known_and_only_the_database_writes_it():
+    (path,) = (Path(__file__).resolve().parents[3] / "database/migrations/versions").glob("*_agency_transfer_clearance.py")
+    lines = [n for n in path.read_text(encoding="utf-8").splitlines() if n.endswith("# app.alerts.DB_ONLY_KINDS")]
+    kinds = set(re.findall(r'"(\w+)"', "".join(lines)))
+    assert kinds == {"agency_payment_recorded", "agency_payment_voided", "agency_transfer_exception"}
+    assert kinds <= set(DB_ONLY_KINDS) <= set(KINDS)
 
 
 def test_a_report_names_another_by_its_random_key_never_by_a_number():

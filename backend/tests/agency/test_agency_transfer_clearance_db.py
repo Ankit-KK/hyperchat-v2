@@ -837,8 +837,8 @@ def test_a_void_is_no_way_to_a_better_value(enabled, store, importer, first, sec
 
 def test_a_payment_with_an_open_exception_permits_nothing_further(enabled, store, importer):  # noqa: F811
     """`paid` says that money left, not that it was allowed: until the owner decides, no clearance, no release, no way back
-    to payable, and the agency stays suspended. A void changes none of it. Not even an agency in good standing makes it
-    payable again."""
+    to payable, and the agency stays suspended. A void changes none of it, and the owner is told of it. Not even an agency in
+    good standing makes it payable again."""
     _, agency, invoice = invoice_of(enabled, "aclr-stays", "XT")
     standing = rows("SELECT status FROM public.agencies WHERE id = %s", agency)[0][0]
     assert invoice in payable()
@@ -862,7 +862,9 @@ def test_a_payment_with_an_open_exception_permits_nothing_further(enabled, store
         assert rows("SELECT to_jsonb(g), public.agency_funds_hold(g.id) FROM public.agencies g WHERE g.id = %s",
                     agency) == held
     nothing_moves()
+    told = len(alerts(invoice))
     void(importer, invoice)
+    assert alerts(invoice)[told:] == [("warning", "agency_payment_voided")]
     nothing_moves()
     with fixture_db() as conn:
         conn.execute("UPDATE public.agencies SET status = %s WHERE id = %s", (standing, agency))
