@@ -5,15 +5,18 @@ authority only after this passes G5 (decision register 2026-12-05: OD-L4 two cle
 L-ACCT-1). The module docstring is the full contract; this page lists what the run needs and what is still unverified.
 
 ```
-python -m app.ledger.shadow --export DIR --owner-inputs FILE
+python -m app.ledger.shadow --export DIR --owner-inputs FILE --as-of TIME
 ```
+
+- `TIME` is the moment the V1 export was cut at: ISO 8601 with an offset, for example `2026-12-01T00:00:00+05:30`, and not in the future. V2's payable balance is calculated at that time. The report records it with the snapshot's time, the migration head and the SHA-256 of every input file.
+- Migration 0111 must be installed. Without its grant the run ends with exit `2`.
 
 - Exit `0`: the run is clean. `1`: something is blocked or unclassified. `2`: the input is refused or the database could not be read; nothing was compared and no report is printed.
 - The tool never connects to Supabase, writes nothing, and prints no payout figure or balance, only differences.
 - V2 is read as `hyperchat_readonly` in one `REPEATABLE READ, READ ONLY` snapshot. A donation posted while it runs is seen by all reads or by none.
 - The tests use synthetic fixtures only.
 
-**Gate P-9 bars real use (owner, 2026-12-15).** Until all its items are met the tool is not used on real data, no period it reports counts toward the two clean periods of OD-L4, and no ledger cutover decision relies on it. Items 1 to 4 (every creator is compared) are met here. Item 5, V2's payable balance, is not. Meeting the gate does not itself allow a run on real data: that is a separate owner go.
+**Gate P-9 bars real use (owner, 2026-12-15).** Until all its items are met the tool is not used on real data, no period it reports counts toward the two clean periods of OD-L4, and no ledger cutover decision relies on it. Items 1 to 4 (every creator is compared) are met here. Item 5, V2's payable balance, is implemented here; it counts as met only after its database tests have passed in CI, 0111 is installed and the owner has accepted it. Meeting the gate does not itself allow a run on real data: that is a separate owner go.
 
 ## The V1 export it reads (DIR/<name>.csv)
 
@@ -74,15 +77,36 @@ The full definitions are in the docstring.
 | Payouts, paid and draft | `net_amount` and the links | none: V2 has paid nothing | the total is not its donations less deductions, a donation is in two payouts or in another creator's payout: `mismatch`. A linked transaction is not in the export, the status is unknown, or V1 paid a donation refunded since: `unclassified` |
 | Creator balance | sum of the creator share | the creator's ledger total, read on its own | money that no compared donation carries: `mismatch`. V2 adjustments: `unclassified` (L-ADJ-1) |
 | V2 instructions | V1 still pays everyone | unvoided `instructed` rows | any exists: `unclassified`, because the same money would be instructed twice |
+| Payable balance | all creator shares less deductions | `ledger_payout_figures(creator, TIME)`, plus what V2 instructed before | see the next section |
 | Restrictions | creator `status` | creator not `active`, or an open KYC payout hold | on one side only: `mismatch`. On both: `unclassified`, because the reasons cannot be compared |
 
-The last three rows are per creator. `creators` holds every creator of either system, also one with no donation or payout, except those the owner excluded (L-FEE-2). One that is not clean is listed under `blocked` with the period `creator`. `balance_difference_inr_paise` splits V2 minus V1 into what FX explains, what the blocked donations carry, and what nothing explains.
+The last four rows are per creator. `creators` holds every creator of either system, also one with no donation or payout, except those the owner excluded (L-FEE-2). One that is not clean is listed under `blocked` with the period `creator`. `balance_difference_inr_paise` splits V2 minus V1 into what FX explains, what the blocked donations carry, and what nothing explains.
 
 **A creator only one system has** is always listed in `one_system`. With a donation (also one the ledger lacks), a payout, a balance, an adjustment, an instruction or a restriction it is `unclassified` and blocks. With none of these it is `one_system_idle`: reported, not blocking. A V2 creator still in onboarding is not `active`, so it counts as restricted and blocks.
 
 Every `mismatch` or `unclassified` creator-period is listed under `blocked`, because it blocks that creator's payout for the period.
 
 **OD-L4:** `od_l4` lists the V1 payout periods in order, each clean or not. It counts the trailing run of adjacent clean periods. It is `met` only when that run is at least 2 and the whole run is clean. A clean period with a draft payout is not over: it neither counts nor breaks the run.
+
+## The payable balance (gate P-9 item 5)
+
+`payable` has one row for every V2 creator the owner did not exclude. The tool calls the payout calculation itself (0075) and keeps no second copy of it. V2's balance is cumulative and a V1 payout covers one period, so the balance is compared with all of V1's creator shares, never with one payout.
+
+| Finding | Class |
+|---|---|
+| The balance is not the sum of its parts | `mismatch` (`parts`) |
+| Ledger money is neither payable nor withheld although the rule in force holds nothing back, or the figure is above the ledger | `mismatch` (`ledger_total`) |
+| A difference from V1 that FX does not explain | `mismatch` (`payable`) |
+| A part V1 has no counterpart for is not zero: withheld, not due (holdback, or a provider rule that is closed), creator reserve, adjustments, fee waivers, V1 deductions, instructed before, carry-forward | `unclassified` |
+| Another provider's money is payable, the payout gate is closed, a fee is above 11 %, V2 posted an entry after `TIME`, or there is no figure | `unclassified` |
+
+- Every part is checked on its own, so parts that cancel each other out still show.
+- A part is reported as "not zero", never with its amount. `difference_inr_paise` is V2's ledger total at `TIME` minus V1's shares. **Together with the V1 export it reveals V2's ledger total, so keep the report as owner-only evidence.**
+- A row that is not clean is listed under `blocked` with the period `payable`. A donation that differs therefore blocks its period and the creator's payable balance.
+- `not_payable_now` lists what else stops a payout at this moment: creator status, KYC hold, an incomplete ledger, an open payout block.
+- `not_checked_here` lists what the read-only role or this tool cannot judge: missing or unverified payout accounts, and settlement FX.
+- The creator reserve is money kept back from a creator. It is not HyperChat's own platform reserve.
+- The balance does not know what V1 already paid. A clean result is therefore no permission to pay (gate P-11).
 
 ## Zero balance or missing data
 
@@ -104,8 +128,7 @@ No ledger entry is a zero balance only when nothing is missing. `v2_ledger` list
 
 ## Not compared
 
-- **V2's payable balance** (`ledger_payout_figures`: holdback, reserve, carry-forward). Only the database owner may execute it. Comparing it needs a read-only grant, so a migration.
-- **Stripe amounts.** V1 never took Stripe. A Stripe donation that is missing or incomplete in the ledger still blocks, also while the switch for Stripe posting is off. A creator known only to V2 whose only fact is a complete Stripe balance is `one_system_idle`, but not in `zero_creators`.
+- **Stripe amounts.** V1 never took Stripe. If a payout rule makes Stripe money payable, the creator's payable balance is `unclassified`. A Stripe donation that is missing or incomplete in the ledger still blocks, also while the switch for Stripe posting is off. A creator known only to V2 whose only fact is a complete Stripe balance is `one_system_idle`, but not in `zero_creators`.
 
 ## Still unverified (each closes against the real export, G5 §3.6)
 
@@ -118,3 +141,5 @@ No ledger entry is a zero balance only when nothing is missing. `v2_ledger` list
 7. **Settlement FX:** not in the ledger yet (NEW-L1, W9, G4). The explained class reconciles V1's static rate against V2's provisional ECB snapshot. It does not reconcile against the settled INR.
 8. **`v2_only`:** V2 is read live while the export is a snapshot. A V2 donation made after the export, or not yet linked in V1, shows as `v2_only` and keeps the run not-ok until the export covers it.
 9. **Status values and the payout total.** The tool assumes `active` for creators, `paid` and `draft` for payouts, and that `net_amount` is the INR total after deductions. Any other value or rule blocks; it is never read as clean.
+10. **The cut-off time.** The expected export has no transaction time, so the tool cannot check that the export was cut at `TIME`. V2 counts a donation from the moment it is posted to the ledger, a little after the payment. A donation around `TIME` that only one side counts shows as a difference and blocks.
+11. **Old times.** Holds, voids and open disputes are read as they are now. A run for an old `TIME` cannot be repeated exactly later.
