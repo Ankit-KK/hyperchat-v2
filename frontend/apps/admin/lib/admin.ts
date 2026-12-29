@@ -160,16 +160,15 @@ export type Outcome =
   | { kind: "unsure"; text: string }
   | { kind: "refused"; text: string };
 
+/** 503s with which the API says that nothing was changed: a refusal, not an unclear answer. */
+const NOTHING_CHANGED = new Set(["payments_unavailable", "sessions_busy", "change_busy"]);
+
 export function outcomeOf(r: ApiResult<unknown>): Outcome {
   if (r.ok) return { kind: "done" };
   const e = r.error;
   if (e.kind === "unauthorized") return { kind: "signedOut" };
   if (e.kind === "http" && e.reason === "mfa_required") return { kind: "passkey" };
-  // 503s with which the API says that nothing was changed: a refusal, not an unclear answer
-  if (
-    e.kind === "http" &&
-    (e.status < 500 || e.code === "payments_unavailable" || e.code === "sessions_busy")
-  )
+  if (e.kind === "http" && (e.status < 500 || NOTHING_CHANGED.has(e.code ?? "")))
     return { kind: "refused", text: e.error };
   return {
     kind: "unsure",
@@ -241,6 +240,9 @@ const creator = (id: string) => ({ params: { streamer_id: id } });
 const page = (offset: number, more: Record<string, string> = {}) => ({
   query: { limit: "50", offset: String(offset), ...more },
 });
+
+/** The database waits up to 15 s for a lock (roles.sql), then the API says that nothing was changed. */
+const LOCK_WAIT_MS = 20_000;
 
 export const creators = {
   /** Step-up creator.fee_rate.set, asked for even while enforcement is draft. Prospective only. */
@@ -324,6 +326,7 @@ export const creators = {
       await adminApi.post("/api/v1/admin/creators/{streamer_id}/owner/transfer", body, {
         ...creator(id),
         init: grantHeaders(grant),
+        timeoutMs: LOCK_WAIT_MS,
       }),
     ),
   soundboard: async (id: string, enabled: boolean, grant: string | null) =>
@@ -383,6 +386,7 @@ export const users = {
       await adminApi.patch("/api/v1/admin/users/{user_id}", patch, {
         ...user(id),
         init: grantHeaders(grant),
+        timeoutMs: LOCK_WAIT_MS,
       }),
     ),
   email: async (id: string, email: string, grant: string | null) =>
@@ -396,14 +400,14 @@ export const users = {
       await adminApi.put(
         "/api/v1/admin/users/{user_id}/email",
         { email },
-        { ...user(id), init: grantHeaders(grant) },
+        { ...user(id), init: grantHeaders(grant), timeoutMs: LOCK_WAIT_MS },
       ),
     ),
   revokeSessions: async (id: string) =>
     cast<{ sessions_revoked: number }>(
       await adminApi.post("/api/v1/admin/users/{user_id}/sessions/revoke", undefined, {
         ...user(id),
-        timeoutMs: 20_000, // the database waits up to 15 s for a lock (roles.sql), then the API says so
+        timeoutMs: LOCK_WAIT_MS,
       }),
     ),
 };

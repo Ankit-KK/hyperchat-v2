@@ -18,6 +18,8 @@ log = logging.getLogger("hyperchat.admin")
 ROLES = ("streamer", "admin", "user")
 SESSIONS_WAITED = ("No session was ended, because another action on one of these accounts had not finished. Please try "
                    "again in a moment.")
+CHANGE_WAITED = ("Nothing was changed, because another action on the same account or creator had not finished. Please "
+                 "try again in a moment.")
 
 # New creator slugs: lowercase letters, digits, "_" and "-", 3-64 characters, starting with a letter or digit (the
 # platform-wide slug shape, at least 3 long). Reserved: the site's own top-level paths (legacy routes and the
@@ -167,7 +169,10 @@ class AdminService:
             user_id, expected_owner_id = str(uuid.UUID(user_id)), str(uuid.UUID(expected_owner_id))
         except (ValueError, AttributeError, TypeError):
             raise AuthError(400, "user_id and expected_owner_id must be user ids", "bad_user") from None
-        result, row, counts = await self.repo.transfer_owner(by, streamer_id, user_id, expected_owner_id, grant)
+        try:
+            result, row, counts = await self.repo.transfer_owner(by, streamer_id, user_id, expected_owner_id, grant)
+        except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back, the approval is not spent
+            raise AuthError(503, CHANGE_WAITED, "change_busy", "change_busy") from None
         if result == "not_found":
             raise AuthError(404, "Creator not found", "creator_not_found")
         if result == "unclaimed":
@@ -278,6 +283,8 @@ class AdminService:
             raise AuthError(409, "At least one active admin must remain", "last_admin") from None
         except UnknownStreamerError:
             raise AuthError(400, "Unknown streamer", "bad_streamer_id") from None
+        except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back, the approval is not spent
+            raise AuthError(503, CHANGE_WAITED, "change_busy", "change_busy") from None
         if row is None:
             raise AuthError(404, "User not found", "user_not_found")
         if changed:
@@ -299,6 +306,8 @@ class AdminService:
             result, row, counts = await self.repo.change_email(by, user_id, email, grant)
         except LastAdminError:
             raise AuthError(409, "At least one active admin must remain", "last_admin") from None
+        except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back, the approval is not spent
+            raise AuthError(503, CHANGE_WAITED, "change_busy", "change_busy") from None
         if result == "not_found":
             raise AuthError(404, "User not found", "user_not_found")
         if result == "email_taken":

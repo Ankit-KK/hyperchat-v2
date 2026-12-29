@@ -1,18 +1,21 @@
 """GET /api/v1/admin/users/{user_id} and the agency list's limit, without a database: the real app and routes; only the
 administrator and the rows are stand-ins. Access through real sessions: test_admin_api.py."""
 
+import asyncio
 from types import SimpleNamespace
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app.admin.service import SESSIONS_WAITED, AdminService
+from app.admin.service import CHANGE_WAITED, SESSIONS_WAITED, AdminService
 from app.auth.dependencies import require_admin
+from app.auth.service import AuthError
 from app.main import create_app
 from app.routers import agency_portal
 
 ACCOUNT = "12345678-1234-1234-1234-123456789abc"
+OTHER = "00000000-0000-0000-0000-000000000001"
 ROW = {"id": ACCOUNT, "email": "owner@example.invalid", "role": "streamer", "is_active": False}
 U = "/api/v1/admin/users"
 
@@ -67,6 +70,21 @@ def test_ending_sessions_that_waited_too_long_says_that_nothing_happened(api):
     api.app.state.admin.repo.user, api.app.state.admin.repo.revoke_sessions = user, revoke_sessions
     r = api.post(f"{U}/{ACCOUNT}/sessions/revoke")
     assert (r.status_code, r.json()) == (503, {"error": SESSIONS_WAITED, "code": "sessions_busy"})
+
+
+@pytest.mark.parametrize("what, call", [
+    ("update_user", lambda s, by: s.update_user(by, ACCOUNT, {"is_active": False})),
+    ("change_email", lambda s, by: s.change_email(by, ACCOUNT, "new@example.invalid", None)),
+    ("transfer_owner", lambda s, by: s.transfer_creator_owner(by, ACCOUNT, ACCOUNT, OTHER, None))],
+    ids=["account", "email", "owner"])
+def test_a_change_that_waited_too_long_says_that_nothing_happened(what, call):
+    async def waited(*_):
+        raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
+    service = AdminService.__new__(AdminService)
+    service.repo = SimpleNamespace(**{what: waited})
+    with pytest.raises(AuthError) as refused:
+        asyncio.run(call(service, SimpleNamespace(user=SimpleNamespace(id="a"))))
+    assert (refused.value.status, refused.value.body()) == (503, {"error": CHANGE_WAITED, "code": "change_busy"})
 
 
 def _routes(app):

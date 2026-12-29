@@ -16,7 +16,7 @@ import psycopg
 import pytest
 
 from app.admin.repository import LastAdminError
-from app.admin.service import SESSIONS_WAITED
+from app.admin.service import CHANGE_WAITED, SESSIONS_WAITED
 from app.auth.service import SIGN_OUT_WAITED
 from app.auth.tokens import sha256_hex
 from app.cli import connection_factory
@@ -655,6 +655,42 @@ def test_an_administrator_who_waits_too_long_to_end_sessions_ends_none_and_is_to
         assert state(holder) == before  # no session ended, nothing recorded
         assert client.post(path, headers=headers).json() == {"sessions_revoked": live}
         assert state(holder) == (0, before[1] + 1)
+
+
+@pytest.mark.parametrize("held", ["the account", "its session"])
+@pytest.mark.parametrize("what", ["account", "email", "owner"])
+def test_a_change_that_waits_too_long_changes_nothing_and_says_so(monkeypatch, request, what, held):
+    """The sessions come last: with one of them held, the change itself is already written and must roll back."""
+    monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=1500")  # 15 seconds for the API's roles (roles.sql)
+    client, uid, new = request.getfixturevalue("app"), make_user("al-busy" + DOMAIN), make_user("al-busy-new" + DOMAIN)
+    sid = make_streamer("authtest-al-busy", user_id=uid)
+    make_admin("al-changer" + DOMAIN)
+    headers = csrf_headers(login(client, "al-changer" + DOMAIN))
+    method, path, body = {
+        "account": ("PATCH", f"users/{uid}", {"is_active": False}),
+        "email": ("PUT", f"users/{uid}/email", {"email": "al-busy-moved" + DOMAIN}),
+        "owner": ("POST", f"creators/{sid}/owner/transfer", {"user_id": new, "expected_owner_id": uid})}[what]
+    lock = {"the account": "SELECT 1 FROM public.users WHERE id = %s FOR SHARE",
+            "its session": "SELECT 1 FROM public.sessions WHERE user_id = %s AND revoked_at IS NULL FOR SHARE"}[held]
+
+    def state(conn):
+        return conn.execute(
+            "SELECT u.is_active, u.email::text, (SELECT user_id::text FROM public.streamers WHERE id = %s), (SELECT "
+            "count(*) FROM public.sessions WHERE user_id = u.id AND revoked_at IS NULL), (SELECT count(*) FROM "
+            "public.admin_account_events WHERE subject_id IN (u.id, %s)) FROM public.users u WHERE u.id = %s",
+            (sid, sid, uid)).fetchone()
+    with fixture_db() as holder:
+        admin_session(uid)
+        before = state(holder)
+        assert before[:3] == (True, "al-busy" + DOMAIN, uid) and before[3] > 0
+        with open_transaction(holder):
+            assert holder.execute(lock, (uid,)).rowcount > 0
+            r = client.request(method, f"/api/v1/admin/{path}", json=body, headers=headers)
+            assert (r.status_code, r.json()) == (503, {"error": CHANGE_WAITED, "code": "change_busy"}), r.text
+        assert state(holder) == before
+        assert client.request(method, f"/api/v1/admin/{path}", json=body, headers=headers).status_code == 200
+        after = state(holder)
+        assert after[:3] != before[:3] and after[3] == 0 and after[4] > before[4]
 
 
 # ── what only the time changes for ──────────────────────────────────────────────────────────────────────────────────

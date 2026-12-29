@@ -592,7 +592,8 @@ verifier's watch, with the text and the rights they have. 0140 has the changes d
 (`statement_timeout` of the API's roles) it stops with 503 and "You are still signed in, because another action of yours had
 not finished." The session is still live and the cookie stays. A sign-out is never reported as done when it was not.
 When an administrator ends another account's sessions and that waits too long, the answer is 503 with the code
-`sessions_busy`: no session was ended and nothing was recorded.
+`sessions_busy`: no session was ended and nothing was recorded. An account change, a change of the address and an owner
+transfer answer 503 with the code `change_busy`: nothing was changed or recorded, and the approval is not spent.
 
 **Which one wins.**
 
