@@ -85,6 +85,7 @@ Neither a Didit webhook nor anything else activates a creator automatically. **R
 | Revoke grace | `POST …/kyc/grace/revoke` `{reason}` | admin (Origin + CSRF) |
 | Grant grace | `python -m app.kyc.operator grant` | **operator** (migration role) |
 | Activate / close enforcement | `python -m app.kyc.operator activate` / `close` | **operator** (migration role) |
+| After a restore: hold every creator whose owner counts as approved | `python -m app.kyc.operator hold-approved` | **operator** (migration role) |
 | Acknowledge a reconciled restore | `python -m app.kyc.operator acknowledge-restore` | **operator** (migration role) |
 
 **API limits:**
@@ -121,7 +122,7 @@ So the API and the operator tool record the database's **generation, chain and s
 - **The API and the daily cleanup** append a line only when the database **extends** the anchored history. They never re-anchor.
 - **The only re-anchoring:** the operator's `acknowledge-restore`, an audited database change, and `witness-init` when no file exists.
 - **Admin changes** (restrict, revoke grace) need a witness path (503 otherwise). They stay allowed during a suspected restore, because they are how lost revocations are re-applied.
-- **The operator tool** refuses every change without a witness path. It also refuses to loosen anything on a database inconsistent with its witness. Only `activate` and `close`, which tighten, may re-apply a state that a restore lost.
+- **The operator tool** refuses every change without a witness path. It also refuses to loosen anything on a database inconsistent with its witness. Only `activate`, `close` and `hold-approved`, which tighten, may run after a restore before the acknowledgement.
 
 **Server setup (per environment, separate files):**
 ```
@@ -148,7 +149,7 @@ chattr +a /var/lib/hyperchat-kyc/<env>.witness   # append-only: not even its own
 **Limits (deliberately not claimed):**
 - **Read-time check only:** the witness is checked by the API and the operator tool, not by PostgreSQL itself. The donations trigger can't read a file, so a donation inserted directly with the application's database credentials, outside the API, still uses only the in-database rule.
 - **Unwitnessed changes:** a change committed but not yet witnessed is accepted as an extension of the witnessed history. This covers a crash between the commit and the file write, and a direct database-role call. It is only protected against a later restore once a line records it: the next witnessed change, or the daily cleanup. A restore to a point between the last witnessed line and such a change goes undetected.
-- **Only enforcement history is witnessed:** Didit results (`kyc_sessions`, migration 0022) are not. A restore that loses a later Didit decline or expiry revives that owner's approval until Didit sends a new result, or an admin refresh records the adverse state again.
+- **Only enforcement history is witnessed:** Didit results (`kyc_sessions`, migration 0022) are not. A restore that loses a later Didit decline or expiry revives that owner's approval until Didit sends a new result, or an admin refresh records the adverse state again. So `hold-approved` holds every approved owner's creators before the API starts (`docs/backup-recovery.md`, "Identity approvals after a restore").
 - **File handling matters:** the witness protects only as long as the file is kept with the server, not inside the restored backup. Losing or replacing it (as root, with `chattr -a`) removes the protection.
 - **Not a defence against a compromised host or operator:** the schema owner can disable any trigger. The witness is a detection mechanism for restores and wrong-snapshot mistakes.
 - **Release switching:** an older application release (before PR4) still uses the database rule, because the rule lives in PostgreSQL. It lacks only the witness check. A database can't be downgraded below 0023 once enforcement left `draft` or has any history: the downgrade refuses.
