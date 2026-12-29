@@ -293,7 +293,8 @@ def test_no_table_takes_a_direct_write(enabled, store, importer):  # noqa: F811
 
 
 @pytest.mark.parametrize("case, answer", [
-    ("no owner recorded", "owner_unset"), ("owner switched off", "owner_inactive"), ("session ended", "step_up_required")])
+    ("no owner recorded", "owner_unset"), ("owner switched off", "owner_inactive"),
+    ("session ended", "step_up_required")])
 def test_without_a_recorded_active_and_signed_in_owner_nobody_clears_or_decides(enabled, store, importer,  # noqa: F811
                                                                                  case, answer):
     """The passkey was given before; the owner step of 0124 decides when it is used."""
@@ -652,7 +653,20 @@ def test_a_second_real_transfer_for_a_paid_invoice_is_written_down_and_never_a_p
     assert report(importer, invoice, transfer(invoice, "UTR-SECOND", now()))["result"] == "reported"
     (exception,) = exceptions(invoice)
     assert "already_paid" in exception["failed_checks"] and state(invoice) == "paid"
+    assert exception["authorization"] == "not_shown"  # the owner approved one transfer, and here are two
     assert (books(invoice)["payments"], balance(b)) == before
+
+
+def test_a_transfer_for_an_invoice_that_is_not_approved_is_written_down_and_pays_nothing(enabled, store,  # noqa: F811
+                                                                                             importer):  # noqa: F811
+    _, _, invoice = invoice_of(enabled, "aclr-dead", "XP")
+    with db() as conn:
+        assert conn.execute(DECIDE, (invoice, importer.uid)).fetchone()[0] == "decided"
+    t = transfer(invoice, "UTR-DEAD", now())
+    assert report(importer, invoice, t)["result"] == "reported"
+    assert exceptions(invoice)[0]["failed_checks"] == ["not_cleared", "invoice_not_approved"]
+    assert resolve(importer, exceptions(invoice)[0]["id"], "confirmed")["result"] == "resolved"
+    assert record_payment(importer, invoice, t) == "invalid_state" and state(invoice) == "invalidated"
 
 
 def test_a_report_holds_its_reference_until_it_commits(enabled, store, importer):  # noqa: F811
@@ -879,6 +893,7 @@ def test_the_administrators_see_everything_and_the_agency_nothing(enabled, store
     assert mine["documents"] == t["documents"] and mine["resolution"] is None
     row = next(i for i in a.get(f"{ADMIN_INV}?state=all&limit=200").json()["invoices"] if i["id"] == invoice)
     assert row["clearance"] is None and row["exception"]["id"] == mine["id"]
+    assert not {"reason", "reference", "documents"} & set(row["exception"])  # those only in the list above
     own = b.get(INV, headers=AGENCY_SITE).text
     assert not any(word in own for word in ("clearance", "exception", "UTR-LIST", t["reason"]))
     assert b.get(url).status_code in (401, 403)
