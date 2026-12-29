@@ -104,7 +104,7 @@ async def agency_withdraw_termination_request(request_id: str, request: Request,
 
 def _owner_only(access: StreamerAccess) -> None:
     if access.via != "owner":
-        raise ApiError(403, "Only the creator's owner can ask to end a partnership", "owner_only")
+        raise AuthError(403, "Only the creator's owner can ask to end a partnership", "owner_only", code="owner_only")
 
 
 _CREATOR_FROM = """

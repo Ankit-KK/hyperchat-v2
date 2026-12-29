@@ -19,6 +19,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from app.auth.service import AuthError
 from app.authz.dependencies import StreamerAccess
 from app.core.errors import ApiError
 from app.dashboard.validation import USER_AGENT_MAX, parse_uuid
@@ -117,9 +118,10 @@ class SoundboardService:
         """D3 gate for every Custom Soundboard route: eligible AND the current terms accepted, not revoked."""
         state = await self.repo.terms_state(access.streamer.id)
         if not state or not state["enabled"]:
-            raise ApiError(403, "Soundboard not enabled", "soundboard_disabled")
+            raise AuthError(403, "Soundboard not enabled", "soundboard_disabled", code="soundboard_disabled")
         if state["accepted_at"] is None or state["revoked_at"] is not None:
-            raise ApiError(403, "Accept the current Custom Soundboard terms first", "soundboard_terms_required")
+            raise AuthError(403, "Accept the current Custom Soundboard terms first", "soundboard_terms_required",
+                            code="soundboard_terms_required")
 
     # ── terms (D3): status for anyone with access; acceptance by the owner only ──
     async def terms_status(self, access: StreamerAccess) -> TermsStatus:
