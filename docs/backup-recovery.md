@@ -765,8 +765,10 @@ check() { (
      `journalctl -u hyperchat[-prod]-api.service` **without** `--since`: it prints `-- No entries --`, because here the API has never
      run. If it shows anything, the API was started: tell the owner before going on.
 3. **Fetch the newest off-site set [APPROVAL]:**
-   - **First, the allowed-signers file:** put the environment's allowed-signers line **from the owner's own records** into `/etc/hyperchat-backup/offsite-sign-<env>.allowed` (root, 0644). Never take it from the bucket, a backup or the lost server.
+   - **First, the allowed-signers file:** put the environment's allowed-signers lines **from the owner's own records** into `/etc/hyperchat-backup/offsite-sign-<env>.allowed` (root, 0644): every line whose sets may be needed. Never take one from the bucket, a backup or the lost server.
+     - A line marked as compromised goes in only to fetch sets uploaded **before** that time, and leaves the file again before the first new backup ("Signing key exposed", below).
    - **Then, also from the owner's records:** the environment's public key file, and `/etc/hyperchat-backup/offsite-<env>.env` (root, 0600), which names that file and holds the storage access. `list`, `verify` and `fetch` refuse if one of the two is missing.
+     - **If a break-in is suspected,** the storage access was on the lost server too: first follow "Upload token lost or leaked", below, and put the **new** token into this file, not the one from the records.
    - `offsite list` / `verify`: only sets signed by that key are listed; anything else is under `refused`.
      - Choose the newest set whose `uploaded_at` is before any suspected compromise of the old server.
      - An unexpected refused set (planted, unsigned, future-stamped) is a security event: report it before going on.
@@ -847,6 +849,7 @@ check() { (
   - Objects the token holder **added** are possible (the lock does not stop new keys). They are refused unless signed: run `offsite list` and report anything under `refused`.
 - **Signing key replaced (new server, or a planned change) [APPROVAL]:**
   1. Create the key as in "Enable", step 1, but write the new line with `>>` instead of `>`, so that the older line stays in the file.
+     On the same server `ssh-keygen` asks whether to overwrite the existing key file: answer `y`. The old private key is then gone; its sets still verify with its line.
   2. The owner adds the new line to their records before the first upload.
   3. The older line stays in the file while a set signed with that key may still be needed. Without it the tool refuses those sets.
   
