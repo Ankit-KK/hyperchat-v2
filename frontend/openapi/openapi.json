@@ -4636,9 +4636,8 @@
           "corrects": {
             "anyOf": [
               {
-                "maximum": 9007199254740991.0,
-                "minimum": 1.0,
-                "type": "integer"
+                "format": "uuid",
+                "type": "string"
               },
               {
                 "type": "null"
@@ -8881,10 +8880,8 @@
             "name": "exception_id",
             "required": true,
             "schema": {
-              "maximum": 9007199254740991,
-              "minimum": 1,
               "title": "Exception Id",
-              "type": "integer"
+              "type": "string"
             }
           }
         ],

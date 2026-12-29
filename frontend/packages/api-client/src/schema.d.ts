@@ -6010,7 +6010,7 @@ export interface components {
             /** Amount Minor */
             amount_minor: number;
             /** Corrects */
-            corrects?: number | null;
+            corrects?: string | null;
             /** Currency */
             currency: string;
             /** Documents */
@@ -8132,7 +8132,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                exception_id: number;
+                exception_id: string;
             };
             cookie?: never;
         };

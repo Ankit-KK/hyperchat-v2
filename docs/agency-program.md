@@ -736,7 +736,7 @@ list of missing safeguards.
   is refused (`amount_differs`) until the owner has decided how to record it.
   - A reported transfer keeps its invoice from being cleared, invalidated or paid with another reference. One reference on
     two invoices blocks both until the owner has decided.
-  - `corrects` replaces the newest report; the old one stays. A correction lifts no block and never improves the value.
+  - `corrects` (the report's id, a random UUID) replaces the newest report; the old one stays. A correction lifts no block and never improves the value.
 - **Decisions.** `GET /api/v1/admin/agency-transfer-exceptions` lists every exception, undecided ones first.
   `POST /api/v1/admin/agency-transfer-exceptions/{id}/resolution` `{outcome: confirmed | not_this_invoice, reason,
   documents}` (201), only the recorded owner with a passkey. "Not authorized" stays visible either way.

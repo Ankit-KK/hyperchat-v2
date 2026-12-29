@@ -127,7 +127,7 @@ EXPECTED_TABLES = {
 CLEARANCE_9144 = {  # what the API's role may execute
     "agency_invoice_clear(uuid)", "agency_invoice_clearance_release(uuid,jsonb)", "agency_invoice_clearance_check(uuid)",
     "agency_clearance_ends_note()", "agency_transfer_report(uuid,jsonb)",
-    "agency_transfer_exception_resolve(bigint,jsonb)", "agency_transfer_exceptions_list(uuid)",
+    "agency_transfer_exception_resolve(uuid,jsonb)", "agency_transfer_exceptions_list(uuid)",
     "agency_invoice_transfer_summary(uuid)",
     "agency_invoice_payment_record(uuid,uuid,date,text,text,text,text,timestamp with time zone,jsonb)",
     "agency_invoice_payment_correct(uuid,uuid,uuid,date,text,text,text,text,text,timestamp with time zone,jsonb)",
@@ -10137,8 +10137,7 @@ def test_9144_stops_instead_of_losing_or_overlooking_a_payment(monkeypatch):
     cfg = _cfg()
     command.upgrade(cfg, "head")
     module, statements = ScriptDirectory.from_config(cfg).get_revision("9144").module, []
-    for m in (module, module.DECISIONS):
-        monkeypatch.setattr(m, "op", types.SimpleNamespace(execute=statements.append))
+    monkeypatch.setattr(module, "op", types.SimpleNamespace(execute=statements.append))
     module.upgrade()
     up = statements[0]
     statements.clear()

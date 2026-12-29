@@ -54,7 +54,7 @@
     "agency_termination_request_create_creator(uuid,uuid,text)": ["hyperchat_app"],
     "agency_termination_request_decide(uuid,uuid,text,text)": ["hyperchat_app"],
     "agency_termination_request_withdraw(uuid,uuid,uuid)": ["hyperchat_app"],
-    "agency_transfer_exception_resolve(bigint,jsonb)": ["hyperchat_app"],
+    "agency_transfer_exception_resolve(uuid,jsonb)": ["hyperchat_app"],
     "agency_transfer_exceptions_list(uuid)": ["hyperchat_app"],
     "agency_transfer_report(uuid,jsonb)": ["hyperchat_app"],
     "agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)": ["hyperchat_app"],

@@ -101,7 +101,7 @@ CLEARANCE_RELEASE = "public.agency_invoice_clearance_release(uuid, jsonb)"
 CHECK = "public.agency_invoice_clearance_check(uuid)"
 NOTE = "public.agency_clearance_ends_note()"
 REPORT = "public.agency_transfer_report(uuid, jsonb)"
-RESOLVE = "public.agency_transfer_exception_resolve(bigint, jsonb)"
+RESOLVE = "public.agency_transfer_exception_resolve(uuid, jsonb)"
 LIST = "public.agency_transfer_exceptions_list(uuid)"
 SUMMARY = "public.agency_invoice_transfer_summary(uuid)"
 RECORD = "public.agency_invoice_payment_record(uuid, uuid, date, text, text, text, text, timestamptz, jsonb)"
@@ -114,20 +114,20 @@ KEY = "public.agency_reference_key(text)"
 SIGNED_DOCUMENTS = "public.agency_signed_documents(jsonb)"
 END = f"public.agency_clearance_end({CLEARANCES})"
 CONDITIONS = "public.agency_payment_conditions(public.agency_invoices)"
-PROBLEMS = "public.agency_transfer_problems(public.agency_invoices, date, timestamptz, boolean, bigint)"
+PROBLEMS = "public.agency_transfer_problems(public.agency_invoices, date, timestamptz, boolean, uuid)"
 PENDING = "public.agency_transfers_pending(uuid)"
 BLOCKED = "public.agency_reference_blocked(uuid)"
 CURRENT = "public.agency_clearance_current(uuid)"
 STATE = "public.agency_invoice_transfer_state(uuid)"
 LOCK = "public.agency_references_lock(uuid, text)"
-SETTLE = "public.agency_references_settle(bigint)"
+SETTLE = "public.agency_references_settle(uuid)"
 GUARD = "public.agency_transfer_guard()"
 PAYMENT_GUARD = "public.agency_invoice_payment_transfer_guard()"
 CLOSED = (WRITE, KEY, SIGNED_DOCUMENTS, END, CONDITIONS, PROBLEMS, PENDING, BLOCKED, CURRENT, STATE, LOCK, SETTLE, GUARD,
           PAYMENT_GUARD)
 
 _REASON = """reason text NOT NULL CHECK (reason = btrim(reason) AND char_length(reason) BETWEEN 1 AND 500),
-        -- the salt stands only in this row: whoever has the hash alone cannot find a short reason by trying
+        -- the salt never leaves with the hash alone (log, alert, event): a short reason could be found by trying
         reason_salt text NOT NULL CHECK (reason_salt ~ '^[0-9a-f]{32}$'),
         reason_sha256 text NOT NULL CHECK (reason_sha256
             = encode(sha256(convert_to(reason_salt || ':' || reason, 'UTF8')), 'hex')),"""
@@ -137,7 +137,7 @@ _MINUTE = "CHECK (extract(epoch FROM transferred_at) % 60 = 0)"  # as the bank s
 
 TABLES_SQL = (f"""
     CREATE TABLE {CLEARANCES} (
-        id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
         invoice_id uuid NOT NULL REFERENCES public.agency_invoices (id) ON DELETE RESTRICT,
         attempt integer NOT NULL CHECK (attempt >= 1),
         currency text NOT NULL CHECK (currency ~ '^[A-Z]{{3}}$'),
@@ -155,8 +155,8 @@ TABLES_SQL = (f"""
     )
 """, f"""
     CREATE TABLE {ENDS} (
-        id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-        clearance_id bigint NOT NULL REFERENCES {CLEARANCES} (id) ON DELETE RESTRICT,
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        clearance_id uuid NOT NULL REFERENCES {CLEARANCES} (id) ON DELETE RESTRICT,
         kind text NOT NULL CHECK (kind IN ('changed', 'expired', 'released')),
         ended_at timestamptz NOT NULL,
         recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -164,7 +164,7 @@ TABLES_SQL = (f"""
     )
 """, f"""
     CREATE TABLE {EXCEPTIONS} (
-        id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
         invoice_id uuid NOT NULL REFERENCES public.agency_invoices (id) ON DELETE RESTRICT,
         currency text NOT NULL CHECK (currency ~ '^[A-Z]{{3}}$'),
         amount_minor bigint NOT NULL CHECK (amount_minor > 0),
@@ -174,11 +174,11 @@ TABLES_SQL = (f"""
         transferred_at timestamptz {_MINUTE},  -- NULL: the evidence shows no time
         {_DOCUMENTS},  -- kind, sha256, name; the files stay with the owner
         "authorization" text NOT NULL CHECK ("authorization" IN ({_q(VALUES)})),
-        clearance_id bigint REFERENCES {CLEARANCES} (id) ON DELETE RESTRICT,  -- the one that covers the transfer
+        clearance_id uuid REFERENCES {CLEARANCES} (id) ON DELETE RESTRICT,  -- the one that covers the transfer
         failed_checks text[] NOT NULL,
         other_invoice_ids uuid[] NOT NULL DEFAULT '{{}}',  -- the other parties of a reference conflict
-        corrects bigint UNIQUE REFERENCES {EXCEPTIONS} (id) ON DELETE RESTRICT,
-        first_report_id bigint REFERENCES {EXCEPTIONS} (id) ON DELETE RESTRICT,  -- of this chain; NULL: this is it
+        corrects uuid UNIQUE REFERENCES {EXCEPTIONS} (id) ON DELETE RESTRICT,
+        first_report_id uuid REFERENCES {EXCEPTIONS} (id) ON DELETE RESTRICT,  -- of this chain; NULL: this is it
         {_REASON}
         actor_user_id uuid NOT NULL,  -- no FK, as 0124
         grant_id uuid UNIQUE,  -- NULL: a payment recorded without a passkey, while step-up is a draft
@@ -191,8 +191,8 @@ TABLES_SQL = (f"""
 """, f"CREATE INDEX agency_transfer_exceptions_invoice ON {EXCEPTIONS} (invoice_id)",
     f"CREATE INDEX agency_transfer_exceptions_reference ON {EXCEPTIONS} (reference_key)", f"""
     CREATE TABLE {RESOLUTIONS} (
-        id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-        exception_id bigint NOT NULL UNIQUE REFERENCES {EXCEPTIONS} (id) ON DELETE RESTRICT,
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        exception_id uuid NOT NULL UNIQUE REFERENCES {EXCEPTIONS} (id) ON DELETE RESTRICT,
         outcome text NOT NULL CHECK (outcome IN ('confirmed', 'not_this_invoice')),
         {_DOCUMENTS},
         {_REASON}
@@ -202,17 +202,17 @@ TABLES_SQL = (f"""
     )
 """, f"""
     ALTER TABLE {PAID}
-        ADD COLUMN clearance_id bigint REFERENCES {CLEARANCES} (id) ON DELETE RESTRICT,
+        ADD COLUMN clearance_id uuid REFERENCES {CLEARANCES} (id) ON DELETE RESTRICT,
         ADD COLUMN transferred_at timestamptz CONSTRAINT agency_invoice_payments_minute {_MINUTE},
         ADD COLUMN {_DOCUMENTS},
-        ADD COLUMN exception_id bigint UNIQUE REFERENCES {EXCEPTIONS} (id) ON DELETE RESTRICT,
+        ADD COLUMN exception_id uuid UNIQUE REFERENCES {EXCEPTIONS} (id) ON DELETE RESTRICT,
         ADD COLUMN failed_checks text[] NOT NULL,
         ADD CONSTRAINT agency_invoice_payments_proven CHECK (exception_id IS NOT NULL OR (
             cardinality(failed_checks) = 0 AND clearance_id IS NOT NULL AND transferred_at IS NOT NULL))
 """, f"""
     ALTER TABLE {REFERENCES}
         ALTER COLUMN first_payment_id DROP NOT NULL,
-        ADD COLUMN exception_id bigint REFERENCES {EXCEPTIONS} (id) ON DELETE RESTRICT,  -- the report that holds it
+        ADD COLUMN exception_id uuid REFERENCES {EXCEPTIONS} (id) ON DELETE RESTRICT,  -- the report that holds it
         ADD CONSTRAINT agency_invoice_payment_references_holder CHECK (first_payment_id IS NOT NULL
             OR (exception_id IS NOT NULL AND live_payment_id IS NULL)),
         ADD CONSTRAINT agency_invoice_payment_references_key CHECK (reference_key
@@ -284,7 +284,7 @@ CONDITIONS_SQL = f"""
 # as corrected too, whoever writes next and in whatever form.
 PROBLEMS_SQL = f"""
     CREATE FUNCTION public.agency_transfer_problems(p_invoice public.agency_invoices, p_day date, p_at timestamptz,
-        p_signed boolean, p_corrects bigint, OUT o_value text, OUT o_clearance bigint, OUT o_checks text[])
+        p_signed boolean, p_corrects uuid, OUT o_value text, OUT o_clearance uuid, OUT o_checks text[])
     LANGUAGE plpgsql STABLE {SEC} AS $$
     DECLARE v_start timestamptz := COALESCE(p_at, p_day::timestamp AT TIME ZONE '{INDIA}');
             v_end timestamptz := COALESCE(p_at + interval '1 minute', (p_day + 1)::timestamp AT TIME ZONE '{INDIA}');
@@ -317,7 +317,7 @@ PROBLEMS_SQL = f"""
                        EXISTS (SELECT 1 FROM {RESOLUTIONS} d WHERE d.exception_id = x.id) AS decided
                 FROM {EXCEPTIONS} x WHERE x.id = p_corrects OR x.id IN (
                     SELECT p.exception_id FROM {PAID} p JOIN {VOIDS} v ON v.payment_id = p.id
-                    WHERE p.invoice_id = p_invoice.id) ORDER BY x.id LOOP
+                    WHERE p.invoice_id = p_invoice.id) ORDER BY x.recorded_at, x.id LOOP
                 IF v_old.value = 'none' THEN
                     o_value := 'none';
                 END IF;
@@ -340,7 +340,7 @@ PENDING_SQL = f"""
           AND NOT EXISTS (SELECT 1 FROM {EXCEPTIONS} n WHERE n.corrects = x.id)
           AND NOT EXISTS (SELECT 1 FROM {PAID} p WHERE p.exception_id = x.id)
           AND NOT EXISTS (SELECT 1 FROM {RESOLUTIONS} d WHERE d.exception_id = x.id AND d.outcome = 'not_this_invoice')
-        ORDER BY x.id
+        ORDER BY x.recorded_at, x.id
     $$
 """
 
@@ -395,7 +395,7 @@ LOCK_SQL = f"""
 # After a decision: each reference of the decided chain goes to the invoice the owner confirmed it for, or becomes free.
 # It stays where it is while a report that ever named it is undecided, and for good once a payment held it.
 SETTLE_SQL = f"""
-    CREATE FUNCTION public.agency_references_settle(p_exception bigint) RETURNS void LANGUAGE plpgsql {SEC} AS $$
+    CREATE FUNCTION public.agency_references_settle(p_exception uuid) RETURNS void LANGUAGE plpgsql {SEC} AS $$
     DECLARE v_claim {REFERENCES}%ROWTYPE; v_mine {EXCEPTIONS}%ROWTYPE;
     BEGIN
         FOR v_claim IN
@@ -430,7 +430,7 @@ GUARD_SQL = f"""
     BEGIN
         IF TG_TABLE_NAME = 'agency_invoice_clearance_ends' THEN
             SELECT e.o_kind, e.o_at INTO v_kind, v_at FROM {CLEARANCES} c
-            CROSS JOIN LATERAL public.agency_clearance_end(c) e WHERE c.id = (v_row ->> 'clearance_id')::bigint;
+            CROSS JOIN LATERAL public.agency_clearance_end(c) e WHERE c.id = (v_row ->> 'clearance_id')::uuid;
             IF (v_row ->> 'kind' = v_kind AND (v_row ->> 'ended_at')::timestamptz = v_at
                 AND v_at <= clock_timestamp()) IS NOT TRUE THEN
                 RAISE EXCEPTION 'a clearance ends by the clock or by a change, never by this row' {REFUSE};
@@ -632,7 +632,7 @@ NOTE_SQL = f"""
             INSERT INTO {ENDS} (clearance_id, kind, ended_at)
             SELECT c.id, e.o_kind, e.o_at FROM {CLEARANCES} c CROSS JOIN LATERAL public.agency_clearance_end(c) e
             WHERE e.o_at <= clock_timestamp() AND NOT EXISTS (SELECT 1 FROM {ENDS} n WHERE n.clearance_id = c.id)
-            ORDER BY c.id ON CONFLICT DO NOTHING RETURNING clearance_id, kind, ended_at)
+            ORDER BY c.recorded_at, c.id ON CONFLICT DO NOTHING RETURNING clearance_id, kind, ended_at)
         INSERT INTO {EVENTS} (invoice_id, action, from_state, to_state, note)
         SELECT i.id, 'clearance_' || n.kind, i.state, i.state,
                'ended at ' || to_char(n.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
@@ -654,7 +654,7 @@ REPORT_SQL = f"""
             v_ref text := btrim(p_record ->> 'reference'); v_key text := public.agency_reference_key(v_ref);
             v_reason text := nullif(btrim(p_record ->> 'reason'), ''); v_salt text := {_SALT};
             v_old {EXCEPTIONS}%ROWTYPE; v_claim {REFERENCES}%ROWTYPE; v_grant uuid; v_actor uuid; v_value text;
-            v_clearance bigint; v_checks text[]; v_others uuid[]; v_new bigint; v_chain bigint;
+            v_clearance uuid; v_checks text[]; v_others uuid[]; v_new uuid; v_chain uuid;
     BEGIN
 {_RECORDS.isolation_guard("agency_transfer_report")}\
         IF (jsonb_typeof(p_record) = 'object' AND p_record ?& ARRAY[{_q(_REPORT_KEYS)}]
@@ -664,8 +664,8 @@ REPORT_SQL = f"""
             AND pg_input_is_valid(p_record ->> 'paid_on', 'date')
             AND (jsonb_typeof(p_record -> 'transferred_at') = 'null' OR (jsonb_typeof(p_record -> 'transferred_at') = 'number'
                  AND p_record ->> 'transferred_at' ~ '^[1-9][0-9]{{0,10}}$'))
-            AND (jsonb_typeof(p_record -> 'corrects') = 'null' OR (jsonb_typeof(p_record -> 'corrects') = 'number'
-                 AND p_record ->> 'corrects' ~ '^[1-9][0-9]{{0,17}}$'))
+            AND (jsonb_typeof(p_record -> 'corrects') = 'null' OR (jsonb_typeof(p_record -> 'corrects') = 'string'
+                 AND pg_input_is_valid(p_record ->> 'corrects', 'uuid')))
             AND jsonb_typeof(v_docs) = 'array') IS NOT TRUE THEN
             {_says("'bad_request'")}
         END IF;
@@ -688,7 +688,7 @@ REPORT_SQL = f"""
         v_grant := public.stepup_authorize('{REPORT_ACTION}', 'agency-invoice:' || i.id, jsonb_build_object(
             'agency', i.agency_id, 'amount_minor', i.amount_minor, 'currency', i.currency, 'reference', v_ref,
             'paid_on', to_char(v_day, 'YYYY-MM-DD'), 'transferred_at', extract(epoch FROM v_at)::bigint, 'reason', v_reason,
-            'documents', public.agency_signed_documents(v_docs), 'corrects', (p_record ->> 'corrects')::bigint),
+            'documents', public.agency_signed_documents(v_docs), 'corrects', (p_record ->> 'corrects')::uuid),
             'agency_transfer_exceptions.insert');
         IF v_grant IS NULL THEN  -- in draft too
             {_says("'step_up_required'")}
@@ -698,7 +698,7 @@ REPORT_SQL = f"""
             {_says("'not_authorized'")}
         END IF;
         IF p_record ->> 'corrects' IS NOT NULL THEN
-            SELECT * INTO v_old FROM {EXCEPTIONS} WHERE id = (p_record ->> 'corrects')::bigint AND invoice_id = i.id;
+            SELECT * INTO v_old FROM {EXCEPTIONS} WHERE id = (p_record ->> 'corrects')::uuid AND invoice_id = i.id;
             IF NOT FOUND THEN
                 {_says("'bad_request'")}
             ELSIF EXISTS (SELECT 1 FROM {EXCEPTIONS} n WHERE n.corrects = v_old.id) THEN
@@ -750,7 +750,7 @@ REPORT_SQL = f"""
 """
 
 RESOLVE_SQL = f"""
-    CREATE FUNCTION public.agency_transfer_exception_resolve(p_exception bigint, p_decision jsonb) RETURNS jsonb
+    CREATE FUNCTION public.agency_transfer_exception_resolve(p_exception uuid, p_decision jsonb) RETURNS jsonb
     LANGUAGE plpgsql {SEC} AS $$
     DECLARE x {EXCEPTIONS}%ROWTYPE; i public.agency_invoices%ROWTYPE; v_docs jsonb := p_decision -> 'documents';
             v_outcome text := p_decision ->> 'outcome'; v_reason text := nullif(btrim(p_decision ->> 'reason'), '');
@@ -809,8 +809,8 @@ LIST_SQL = f"""
             RETURN jsonb_build_object('result', 'not_authorized');
         END IF;
         RETURN jsonb_build_object('result', 'ok', 'exceptions', COALESCE((
-            SELECT jsonb_agg(w.shown ORDER BY w.is_open DESC, w.id DESC) FROM (
-                SELECT x.id, d.id IS NULL AND n.id IS NULL AS is_open, jsonb_build_object(
+            SELECT jsonb_agg(w.shown ORDER BY w.is_open DESC, w.recorded_at DESC, w.id) FROM (
+                SELECT x.id, x.recorded_at, d.id IS NULL AND n.id IS NULL AS is_open, jsonb_build_object(
                     'id', x.id, 'invoice_id', x.invoice_id, 'agency_id', i.agency_id, 'currency', x.currency,
                     'amount_minor', x.amount_minor, 'reference', x.reference, 'paid_on', to_char(x.paid_on, 'YYYY-MM-DD'),
                     'transferred_at', extract(epoch FROM x.transferred_at)::bigint, 'documents', x.documents,
@@ -823,7 +823,7 @@ LIST_SQL = f"""
                 FROM {EXCEPTIONS} x JOIN public.agency_invoices i ON i.id = x.invoice_id
                 LEFT JOIN {EXCEPTIONS} n ON n.corrects = x.id LEFT JOIN {PAID} p ON p.exception_id = x.id
                 LEFT JOIN {RESOLUTIONS} d ON d.exception_id = x.id
-                ORDER BY is_open DESC, x.id DESC LIMIT 1000) w), '[]'::jsonb));
+                ORDER BY is_open DESC, x.recorded_at DESC, x.id LIMIT 1000) w), '[]'::jsonb));
     END $$
 """
 
@@ -838,7 +838,7 @@ SUMMARY_SQL = f"""
             'exception', (SELECT jsonb_build_object('id', x.id, 'authorization', x."authorization",
                                                     'failed_checks', to_jsonb(x.failed_checks), 'outcome', d.outcome)
                           FROM {EXCEPTIONS} x LEFT JOIN {RESOLUTIONS} d ON d.exception_id = x.id
-                          WHERE x.invoice_id = p_invoice ORDER BY x.id DESC LIMIT 1))
+                          WHERE x.invoice_id = p_invoice ORDER BY x.recorded_at DESC, x.id LIMIT 1))
     $$
 """
 
@@ -851,7 +851,7 @@ WRITE_SQL = _once(OLD_WRITE_SQL, "CREATE OR REPLACE FUNCTION", "CREATE FUNCTION"
 WRITE_SQL = _once(WRITE_SQL, _OLD_ARGS, _NEW_ARGS)
 WRITE_SQL = _once(WRITE_SQL, "why text := nullif(btrim(p_correction_reason), '');", f"""why text := nullif(btrim(p_correction_reason), '');
             v_docs jsonb := p_documents; v_key text := public.agency_reference_key(p_reference);
-            v_report {EXCEPTIONS}%ROWTYPE; v_value text; v_clearance bigint; v_checks text[]; v_exception bigint;
+            v_report {EXCEPTIONS}%ROWTYPE; v_value text; v_clearance uuid; v_checks text[]; v_exception uuid;
             v_grant uuid; v_reason text; v_salt text := {_SALT};""")
 WRITE_SQL = _once(WRITE_SQL, "        IF p_paid_on IS NULL OR p_paid_on > current_date OR p_method IS NULL", f"""\
         IF jsonb_typeof(v_docs) IS DISTINCT FROM 'array' THEN
@@ -1035,10 +1035,15 @@ def _stop(what: str, condition: str, why: str) -> str:
     """
 
 
+def _action_check(actions) -> None:
+    op.execute("ALTER TABLE public.stepup_challenges DROP CONSTRAINT stepup_challenges_action_check, "
+               f"ADD CONSTRAINT stepup_challenges_action_check CHECK (action IN ({_q(actions)}))")
+
+
 def upgrade() -> None:
     op.execute(_stop("upgrade", f"EXISTS (SELECT 1 FROM {PAID}) OR public.agency_finance_switch_on('payments')",
                      "an agency payment is recorded or the payments switch is on"))
-    DECISIONS._action_check(ACTIONS)
+    _action_check(ACTIONS)
     op.execute(KEY_SQL)
     for sql in TABLES_SQL:
         op.execute(sql)
@@ -1050,7 +1055,6 @@ def upgrade() -> None:
         op.execute(f"CREATE TRIGGER {table}_append_only_truncate BEFORE TRUNCATE ON public.{table} "
                    "FOR EACH STATEMENT EXECUTE FUNCTION public.ledger_entries_append_only()")
         op.execute(f"REVOKE ALL ON public.{table} FROM {EVERYONE}")  # 0007's default privileges
-        op.execute(f"REVOKE ALL ON SEQUENCE public.{table}_id_seq FROM {EVERYONE}")
         op.execute(f"GRANT SELECT ON public.{table} TO hyperchat_readonly")
     op.execute(f"DROP FUNCTION {PAYMENTS.RECORD}, {PAYMENTS.CORRECT}, {PAYMENTS.WRITE}")
     for sql in (SIGNED_DOCUMENTS_SQL, END_SQL, CONDITIONS_SQL, PROBLEMS_SQL, PENDING_SQL, BLOCKED_SQL, CURRENT_SQL, STATE_SQL,
@@ -1089,4 +1093,4 @@ def downgrade() -> None:
     op.execute(f"DROP TABLE {RESOLUTIONS}, {EXCEPTIONS}, {ENDS}, {CLEARANCES}")
     op.execute(f"DROP FUNCTION {KEY}")
     op.execute(_events_sql(OLD_EVENTS, ONE_ACTOR))
-    DECISIONS._action_check(OLD_ACTIONS)
+    _action_check(OLD_ACTIONS)

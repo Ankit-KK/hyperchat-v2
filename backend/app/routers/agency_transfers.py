@@ -19,9 +19,10 @@ owner keeps the files.
 
 from datetime import date
 from typing import Literal
+from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, Depends, Path, Request
+from fastapi import APIRouter, Depends, Request
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
@@ -73,7 +74,7 @@ class ReportIn(Evidence):
     paid_on: date
     reference: StrictStr = Field(min_length=1, max_length=64, pattern=r"^\S(.*\S)?$")
     reason: StrictStr = Field(min_length=1, max_length=500, pattern=r"\S")
-    corrects: StrictInt | None = Field(default=None, ge=1, le=2**53 - 1)
+    corrects: UUID | None = None
 
 
 class ResolutionIn(BaseModel):
@@ -154,7 +155,7 @@ async def report_transfer(invoice_id: str, body: ReportIn, request: Request,
     sign = (await _last_look(request, invoice_id))["sign"]
     record = {"currency": body.currency, "amount_minor": body.amount_minor, "paid_on": body.paid_on.isoformat(),
               "reference": signable(body.reference, "reference"), "transferred_at": body.transferred_at,
-              "reason": signable(body.reason.strip(), "reason"), "corrects": body.corrects,
+              "reason": signable(body.reason.strip(), "reason"), "corrects": str(body.corrects) if body.corrects else None,
               "documents": [d.model_dump() for d in body.documents]}
     grant = stepup.require(f"agency-invoice:{invoice_id}",
                            {**record, "agency": sign["agency"], "documents": signed_documents(body.documents)})
@@ -181,12 +182,12 @@ async def list_transfer_exceptions(request: Request, current: CurrentUser = Depe
 
 
 @admin_transfers_router.post("/agency-transfer-exceptions/{exception_id}/resolution", status_code=201)
-async def resolve_transfer_exception(body: ResolutionIn, request: Request,
-                                     exception_id: int = Path(ge=1, le=2**53 - 1),
+async def resolve_transfer_exception(exception_id: str, body: ResolutionIn, request: Request,
                                      current: CurrentUser = Depends(require_admin),
                                      stepup: StepUp = Depends(step_up("agency.transfer.exception.resolve"))) -> dict:
     """The owner says whether the transfer was this invoice's (step-up on agency-transfer-exception:{id} with {invoice,
     agency, amount_minor, currency, reference, outcome, reason, documents}). "Unauthorized" stays either way."""
+    exception_id = _uuid(exception_id, "Report not found")
     row = next((e for e in await _exceptions(request, current) if e["id"] == exception_id), None)
     if row is None:
         raise AuthError(404, "Report not found", "not_found")
