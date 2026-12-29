@@ -775,7 +775,7 @@ check() { (
    - `offsite fetch` the chosen set. It keeps `COMPLETE.json` and `COMPLETE.json.sig`.
    - **Where the files are decrypted (the owner's PC), check the signature again:**
      `cmd /c "ssh-keygen -Y verify -f allowed -I hyperchat-offsite-<env> -n hyperchat-offsite -s COMPLETE.json.sig < COMPLETE.json"` must print `Good "hyperchat-offsite" signature…`.
-   - Decrypt them **offline with the owner's private key**.
+   - Decrypt them **offline with the owner's private key**. If the key was imported for this, check the import first ("After every key import", below).
    - Check each file against the signed `COMPLETE.json` (`plain_sha256`) and the set's manifest.
 4. **Verify:** `restore_check --scratch` on the decrypted set.
 5. **Restore [APPROVAL]:** into the empty cluster, with the command of "Database corruption" step 3 and the environment's own database name; write down its oid as there.
@@ -861,6 +861,20 @@ check() { (
   3. Old sets still verify with the old line, by hand with `ssh-keygen -Y verify` ("Enable", step 5). Trust only those whose `uploaded_at` is before the compromise.
   
   Do not use `valid-before` in the file for this: ssh-keygen checks it against the current time, so old sets would stop verifying.
+- **After every key import** (a new PC, a copy taken from its safe place, a test of the copy): GnuPG can report a successful import
+  although a part of the private key is missing. Before anyone relies on that copy:
+  1. Test a copy in a new, empty key folder (`--homedir`); otherwise a key that was there before can hide the fault.
+     `gpg --list-secret-keys` must show `sec` and `ssb` **without** a `#`. `sec#` or `ssb#` means that this private part is not there.
+  2. The key must open one encrypted file of a backup set (take the smallest), and the opened file's SHA-256 must be its `plain_sha256` in the
+     signed `COMPLETE.json`. Then delete the opened file: it can hold personal data.
+  3. When the test is over, end the key agent of that folder (`gpgconf --homedir <folder> --kill all`) and delete the folder, so that no further
+     copy of the key stays behind. A copy that is to be used from now on is kept only in its agreed safe place.
+
+  The test runs only on the owner's PC, never on a server.
+
+  If point 1 or 2 fails, do not rely on that copy: keep every other one, and import again from an export **with** a passphrase. Seen with
+  a newer GnuPG version on Windows: exported without a passphrase the key lost its `ssb` part, exported with one it did not.
+  **Never export the real key without a passphrase**, not even to get around this.
 - **GPG private key lost:** the off-site copies are unreadable. Create a new key pair, switch the recipient file, and take a fresh set at once. Local sets remain plaintext on the server.
 
 ### Accidental deletion
