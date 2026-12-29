@@ -83,7 +83,8 @@ def test_a_buyable_sound_gets_one_short_lived_url_and_lists_keep_identifiers(med
     [horn] = library(media, "authtest-prev")
     on_board(slug, "authtest-prev", order=0)
     listed = media.get(f"/api/v1/public/streamers/{slug}/soundboard")
-    assert horn in listed.text and SIGNATURE not in listed.text
+    assert IDS.sound_id("hypersounds/authtest-prev.mp3") in listed.text
+    assert horn not in listed.text and SIGNATURE not in listed.text
     r = play(media, slug, horn)
     assert r.status_code == 200, r.text
     assert r.json()["expires_in"] == 120 and SIGNATURE in r.json()["url"] and r.json()["url"] != horn
