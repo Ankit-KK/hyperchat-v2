@@ -5,6 +5,7 @@ transfer without a full proof is recorded as an exception, never hidden and neve
 Agencies, verifications, switches, bank evidence and past times are written TEST-ONLY, as the owner."""
 
 import secrets
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -25,7 +26,7 @@ from tests.agency.test_agency_payments_db import (  # noqa: F401 (_forget_switch
 from tests.agency.test_agency_portal_db import AGENCY as AGENCY_SITE
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture `enabled` needs)
 from tests.integration import db, fixture_db, requires_db
-from tests.payments.safeguard_standin import AGENCY, safeguards_present
+from tests.payments.safeguard_standin import AGENCY, standin_sql
 from tests.payments.test_ledger_settlement_db import importer, record_owner  # noqa: F401 (importer: the recorded owner)
 from tests.payments.test_payout_batches_db import forget_approvers
 from tests.stepup.test_audit_record_rights_db import RUNTIME
@@ -219,6 +220,18 @@ def now() -> datetime:
     return rows("SELECT clock_timestamp()")[0][0]
 
 
+@contextmanager
+def missing(entry: str):
+    """TEST-ONLY: inside `enabled`, which holds the stand-in with an empty list: this entry is missing meanwhile."""
+    with fixture_db() as conn:
+        conn.execute(standin_sql(AGENCY, f"ARRAY['{entry}']"))
+    try:
+        yield
+    finally:
+        with fixture_db() as conn:
+            conn.execute(standin_sql(AGENCY))
+
+
 # ── only the owner ────────────────────────────────────────────────
 
 def test_only_the_owner_clears_and_only_with_a_passkey(enabled, store, importer, verifier):  # noqa: F811
@@ -337,7 +350,7 @@ def test_a_clearance_is_not_given_while_payments_are_closed(enabled, store, impo
     _, _, invoice = invoice_of(enabled, "aclr-closed", "XS")
     _, _, known = invoice_of(enabled, "aclr-closed2", "XT")
     cleared(importer, known)
-    with safeguards_present(AGENCY, "ARRAY['payment_evidence']"):
+    with missing("payment_evidence"):
         assert clear(importer, invoice)["result"] == "payments_disabled"
         with db() as conn:
             assert conn.execute(CHECK, (known,)).fetchone()[0]["result"] == "payments_disabled"
@@ -542,7 +555,7 @@ def test_a_report_works_while_everything_is_closed_and_blocks_the_invoice(enable
     administrator = enrolled(verifier, "aclr-rep-admin")
     t = transfer(invoice, "UTR-REP", now())
     payments_switch(False)
-    with safeguards_present(AGENCY, "ARRAY['check_before_transfer']"):
+    with missing("check_before_transfer"):
         assert record_payment(importer, invoice, t) == "payments_disabled"
         assert report(importer, invoice, t, who=administrator)["result"] == "reported"  # any administrator's passkey
     assert (state(invoice), [e["authorization"] for e in exceptions(invoice)]) == ("approved", ["none"])
@@ -614,14 +627,15 @@ def test_one_reference_on_two_invoices_blocks_both_until_the_owner_decides(enabl
     assert len(exceptions(first)) == len(exceptions(second)) == 1  # both reports stay
 
 
-def test_one_transfer_belongs_to_one_invoice_or_to_none(enabled, store, importer):  # noqa: F811
+def test_one_transfer_belongs_to_one_invoice_or_to_none(enabled, store, importer, verifier):  # noqa: F811
     """The owner confirms both by mistake: the second answer is reference_conflict and nothing is stored, so the right
     decision is still possible. Neither invoice: the reference and both invoices are free."""
+    other = enrolled(verifier, "aclr-two-admin")  # reports: the attempts of one administrator are limited
     made = []
     for n, key in ((1, "UTR-BOTH"), (2, "UTR-NEITHER")):
         pair = [invoice_of(enabled, f"aclr-two{n}{side}", "XN")[2] for side in "ab"]
         records = [transfer(invoice, key, now()) for invoice in pair]
-        assert [report(importer, i, r)["result"] for i, r in zip(pair, records)] == ["reported"] * 2
+        assert [report(importer, i, r, who=other)["result"] for i, r in zip(pair, records)] == ["reported"] * 2
         made.append((pair, records, [exceptions(i)[0]["id"] for i in pair]))
     (one, two), (t1, t2), (e1, e2) = made[0]
     assert resolve(importer, e1, "confirmed")["result"] == "resolved"
@@ -933,15 +947,17 @@ def test_a_payment_and_its_correction_are_for_exactly_the_signed_evidence(enable
 NOBODY = "00000000-0000-0000-0000-000000000000"
 
 
-def test_a_report_and_a_decision_are_for_exactly_the_signed_values(enabled, store, importer):  # noqa: F811
+def test_a_report_and_a_decision_are_for_exactly_the_signed_values(enabled, store, importer,  # noqa: F811
+                                                                   verifier):  # noqa: F811
     _, _, invoice = invoice_of(enabled, "aclr-exact2", "XT")
     t = transfer(invoice, "UTR-EXACT2", now())
     day_before = (datetime.fromisoformat(t["paid_on"]) - timedelta(days=1)).date().isoformat()
+    reporter = enrolled(verifier, "aclr-exact2-admin")  # the attempts of one administrator are limited
     for other in ({"agency": NOBODY}, {"amount_minor": 2999}, {"currency": "USD"}, {"reference": "UTR-EXACT3"},
                   {"paid_on": day_before}, {"transferred_at": None}, {"transferred_at": t["transferred_at"] - 60},
                   {"reason": "another"}, {"documents": signed_documents([document()])}, {"corrects": 1}):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            report(importer, invoice, t, **other)
+            report(importer, invoice, t, who=reporter, **other)
     assert exceptions(invoice) == [] == alerts(invoice)
     assert report(importer, invoice, t)["result"] == "reported"
     (exception,) = exceptions(invoice)
