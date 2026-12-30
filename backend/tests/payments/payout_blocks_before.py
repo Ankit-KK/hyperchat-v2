@@ -1,6 +1,7 @@
 """TEST-ONLY. Migration 0150 reads the payment blocks once per payout step. Here are the functions as they were with one read
 per creator: the blocks of one creator (0122), the batch close and the payment block of a batch (0150 before that change)."""
 
+import functools
 import hashlib
 import importlib.util
 import pathlib
@@ -30,6 +31,7 @@ def _body(text: str) -> str:
     return text.split("$$")[1]
 
 
+@functools.cache  # the migrations load each other again and again: seconds, once per process
 def before() -> dict[str, str]:
     now, shares = _load("0150_ledger_creator_reserves.py"), _load("0122_ledger_fx_final_shares.py")
     gate = "        IF NOT EXISTS (SELECT 1 FROM public.payment_payout_gate() g WHERE g.ok) THEN\n"

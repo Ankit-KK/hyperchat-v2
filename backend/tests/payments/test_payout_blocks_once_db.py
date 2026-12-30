@@ -195,12 +195,16 @@ def test_each_reason_alone_and_two_on_one_creator(reason):
 
 def _reasons(text: str) -> set[str]:
     """What each branch of the list gives as its reason: its first column, one word or a CASE of words. Other words in
-    the text (a provider's status) are no reasons. A list or a branch of another form fails here."""
-    (branches,) = re.findall(r"\)\s+SELECT p\.id, p\.streamer_id, p\.provider, x\.reason, [^()]*?\bFROM paid p\s+"
-                             r"JOIN LATERAL \((.*)\) AS x\(reason, amount, ref, since\) ON true\s*\Z", text, re.S)
+    the text (a provider's status) are no reasons. A list or a branch of another form fails here. From 0150 the branches
+    that read the evidence alone stand before the list per donation."""
+    ((outer, branches),) = re.findall(
+        r"\)\s+((?:SELECT p\.id, p\.streamer_id, p\.provider,\s+(?:'|CASE ).*?\bUNION ALL\s+)?)"
+        r"SELECT p\.id, p\.streamer_id, p\.provider, x\.reason, [^()]*?\bFROM paid p\s+"
+        r"JOIN LATERAL \((.*)\) AS x\(reason, amount, ref, since\) ON true\s*\Z", text, re.S)
+    head = r"(?:\s|--[^\n]*\n)*SELECT (?:p\.id, p\.streamer_id, p\.provider,\s+)?(?:'(\w+)',|CASE (.*?) END,)"
     found = set()
-    for branch in re.split(r"\bUNION(?: ALL)?\b", branches):
-        first = re.match(r"(?:\s|--[^\n]*\n)*SELECT (?:'(\w+)',|CASE (.*?) END,)", branch, re.S)
+    for branch in [b for b in re.split(r"\bUNION(?: ALL)?\b", outer) if b.strip()] + re.split(r"\bUNION(?: ALL)?\b", branches):
+        first = re.match(head, branch, re.S)
         assert first, branch
         words = [first[1]] if first[1] else re.findall(r"\b(?:THEN|ELSE)\s+'(\w+)'", first[2])
         assert first[1] or len(words) == len(re.findall(r"\b(?:THEN|ELSE)\b", first[2])), first[2]
