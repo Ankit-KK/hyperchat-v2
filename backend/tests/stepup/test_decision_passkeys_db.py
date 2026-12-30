@@ -2,6 +2,7 @@
 passkey for exactly that, in draft too. The first tests use the API's own database role directly; the last ones
 go through the routes. `mode`: both enforcement states."""
 
+import psycopg
 import pytest
 
 from tests.integration import DOMAIN, csrf_headers, db, fixture_db, login, make_streamer, make_user, new_browser, requires_db
@@ -18,8 +19,9 @@ from tests.stepup.test_audit_record_rights_db import (
     refused,
     together,
 )
+from tests.stepup.test_authorization_locks_db import STRICTER
 from tests.stepup.test_mfa_api import admin_browser, ceremony, enroll
-from tests.stepup.test_sec_a_f_db import GRANT, api, review_status  # noqa: F401
+from tests.stepup.test_sec_a_f_db import GRANT, api, rejected_application, review_status  # noqa: F401
 from tests.stepup.test_stepup_db import (  # noqa: F401
     CONSUME,
     admin,
@@ -257,6 +259,23 @@ def test_an_approval_from_before_another_rename_is_stale(mode):  # noqa: F811
     assert name_of(sid) == "By owner" and spent(allowed) == UNSPENT
 
 
+@pytest.mark.parametrize("level", STRICTER)
+def test_an_administrators_rename_is_refused_at_a_stricter_isolation_level(level):
+    """With its approval, and the record alone: neither may decide on an older snapshot."""
+    name = f"dp-ren-iso-{int(level)}"  # nothing is cleared between the two levels
+    a, sid = admin(name)[0], make_streamer(f"authtest-{name}")
+    allowed = may_rename(a, sid, "New name")
+    for statements in ([allowed, *by_admin(a, sid, "New name")], by_admin(a, sid, "New name")):
+        with db() as conn:
+            conn.isolation_level = level
+            with pytest.raises(psycopg.errors.InvalidTransactionState, match="READ COMMITTED"), conn.transaction():
+                for sql, args in statements:
+                    conn.execute(sql, args)
+    assert name_of(sid) == "Auth Test" and spent(allowed) == UNSPENT
+    done([allowed, *by_admin(a, sid, "New name")])
+    assert name_of(sid) == "New name"
+
+
 # ── what the audit log says about each record ───────────────────────────────────
 
 def test_only_the_api_may_ask_and_an_old_grant_is_not_called_proof(verifier):  # noqa: F811
@@ -320,6 +339,21 @@ def test_the_three_routes_name_exactly_what_to_approve_and_take_nothing_else(api
     log = b.get("/api/v1/admin/audit", params={"limit": 50}).json()["events"]
     proofs = {e["action"]: e["proof"] for e in log if e["subject_id"] in (app, partner, sid)}
     assert proofs["reject"] == proofs["application_reject"] == proofs["name_changed"] == "passkey", proofs
+
+
+def test_the_same_change_with_and_without_a_passkey_differs_only_in_its_proof(api):  # noqa: F811
+    b, h = admin_browser(api, "dp-both")
+    auth = enroll(api, b, h, "dp-both" + DOMAIN)
+    without, with_ = rejected_application("dp-both-1"), rejected_application("dp-both-2")
+    grant = ceremony(b, h, auth, "application.reopen", f"application:{with_}", {})["grant_id"]
+    for app, headers in ((without, h), (with_, {**h, GRANT: grant})):
+        r = b.post(f"/api/v1/admin/applications/{app}/reopen", json={"note": "again"}, headers=headers)
+        assert r.status_code == 200, r.text
+    log = b.get("/api/v1/admin/audit", params={"limit": 50}).json()["events"]
+    (one,), (two,) = ([e for e in log if e["subject_id"] == app and e["action"] == "reopen"] for app in (without, with_))
+    assert (one["proof"], two["proof"]) == ("session", "passkey")
+    own = {"proof", "subject_id", "created_at"}
+    assert {k: v for k, v in one.items() if k not in own} == {k: v for k, v in two.items() if k not in own}
 
 
 def test_an_expired_approval_and_text_nobody_could_approve_are_refused(api):  # noqa: F811

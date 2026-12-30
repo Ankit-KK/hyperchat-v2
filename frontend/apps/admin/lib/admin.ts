@@ -81,6 +81,7 @@ export const admin = {
         {
           ...id(signupId),
           init: grantHeaders(grant),
+          timeoutMs: LOCK_WAIT_MS,
         },
       ),
     ),
@@ -92,6 +93,7 @@ export const admin = {
         {
           ...id(signupId),
           init: grantHeaders(grant),
+          timeoutMs: LOCK_WAIT_MS,
         },
       ),
     ),
@@ -103,18 +105,24 @@ export const admin = {
         {
           ...id(signupId),
           init: grantHeaders(grant),
+          timeoutMs: LOCK_WAIT_MS,
         },
       ),
     ),
   note: async (signupId: string, note: string) =>
     cast<ApplicationDetail>(
-      await adminApi.post("/api/v1/admin/applications/{signup_id}/notes", { note }, id(signupId)),
+      await adminApi.post(
+        "/api/v1/admin/applications/{signup_id}/notes",
+        { note },
+        { ...id(signupId), timeoutMs: LOCK_WAIT_MS },
+      ),
     ),
   invite: async (signupId: string, grant: string | null) =>
     cast<Issued & { replaced_invites: number }>(
       await adminApi.post("/api/v1/admin/applications/{signup_id}/invite", undefined, {
         ...id(signupId),
         init: grantHeaders(grant),
+        timeoutMs: LOCK_WAIT_MS,
       }),
     ),
   invites: async (status: "pending" | "all", offset: number) =>
@@ -125,12 +133,19 @@ export const admin = {
     cast<{ success: boolean }>(
       await adminApi.post("/api/v1/admin/invites/{invite_id}/revoke", undefined, {
         params: { invite_id: inviteId },
+        timeoutMs: LOCK_WAIT_MS,
       }),
     ),
   createInvite: async (
     body: { email: string; role: string; streamer_id: string | null },
     grant: string | null,
-  ) => cast<Issued>(await adminApi.post("/api/v1/auth/invites", body, { init: grantHeaders(grant) })),
+  ) =>
+    cast<Issued>(
+      await adminApi.post("/api/v1/auth/invites", body, {
+        init: grantHeaders(grant),
+        timeoutMs: LOCK_WAIT_MS,
+      }),
+    ),
 };
 
 /**
@@ -160,13 +175,15 @@ export type Outcome =
   | { kind: "unsure"; text: string }
   | { kind: "refused"; text: string };
 
+/** 503s with which the API says that nothing was changed: a refusal, not an unclear answer. */
+const NOTHING_CHANGED = new Set(["payments_unavailable", "sessions_busy", "change_busy"]);
+
 export function outcomeOf(r: ApiResult<unknown>): Outcome {
   if (r.ok) return { kind: "done" };
   const e = r.error;
   if (e.kind === "unauthorized") return { kind: "signedOut" };
   if (e.kind === "http" && e.reason === "mfa_required") return { kind: "passkey" };
-  // payments_unavailable is a 503 sent before anything is written: a refusal, not an unclear answer (0106)
-  if (e.kind === "http" && (e.status < 500 || e.code === "payments_unavailable"))
+  if (e.kind === "http" && (e.status < 500 || NOTHING_CHANGED.has(e.code ?? "")))
     return { kind: "refused", text: e.error };
   return {
     kind: "unsure",
@@ -239,6 +256,9 @@ const page = (offset: number, more: Record<string, string> = {}) => ({
   query: { limit: "50", offset: String(offset), ...more },
 });
 
+/** The database waits up to 15 s for a lock (roles.sql), then the API says that nothing was changed. */
+const LOCK_WAIT_MS = 20_000;
+
 export const creators = {
   /** Step-up creator.fee_rate.set, asked for even while enforcement is draft. Prospective only. */
   setFeeRate: async (id: string, body: import("./fee").FeeBody, grant: string | null) =>
@@ -273,6 +293,7 @@ export const creators = {
         { razorpay_account: "primary", ...body },
         {
           init: grantHeaders(grant),
+          timeoutMs: LOCK_WAIT_MS,
         },
       ),
     ),
@@ -289,6 +310,7 @@ export const creators = {
         {
           ...creator(id),
           init: grantHeaders(grant),
+          timeoutMs: LOCK_WAIT_MS,
         },
       ),
     ),
@@ -309,6 +331,7 @@ export const creators = {
         {
           ...creator(id),
           init: grantHeaders(grant),
+          timeoutMs: LOCK_WAIT_MS,
         },
       ),
     ),
@@ -321,6 +344,7 @@ export const creators = {
       await adminApi.post("/api/v1/admin/creators/{streamer_id}/owner/transfer", body, {
         ...creator(id),
         init: grantHeaders(grant),
+        timeoutMs: LOCK_WAIT_MS,
       }),
     ),
   soundboard: async (id: string, enabled: boolean, grant: string | null) =>
@@ -331,6 +355,7 @@ export const creators = {
         {
           ...creator(id),
           init: grantHeaders(grant),
+          timeoutMs: LOCK_WAIT_MS,
         },
       ),
     ),
@@ -380,6 +405,7 @@ export const users = {
       await adminApi.patch("/api/v1/admin/users/{user_id}", patch, {
         ...user(id),
         init: grantHeaders(grant),
+        timeoutMs: LOCK_WAIT_MS,
       }),
     ),
   email: async (id: string, email: string, grant: string | null) =>
@@ -393,12 +419,15 @@ export const users = {
       await adminApi.put(
         "/api/v1/admin/users/{user_id}/email",
         { email },
-        { ...user(id), init: grantHeaders(grant) },
+        { ...user(id), init: grantHeaders(grant), timeoutMs: LOCK_WAIT_MS },
       ),
     ),
   revokeSessions: async (id: string) =>
     cast<{ sessions_revoked: number }>(
-      await adminApi.post("/api/v1/admin/users/{user_id}/sessions/revoke", undefined, user(id)),
+      await adminApi.post("/api/v1/admin/users/{user_id}/sessions/revoke", undefined, {
+        ...user(id),
+        timeoutMs: LOCK_WAIT_MS,
+      }),
     ),
 };
 

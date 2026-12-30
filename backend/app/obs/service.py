@@ -15,6 +15,7 @@ import uuid
 
 from app.authz.dependencies import StreamerAccess
 from app.auth.google import GoogleAuthError
+from app.auth.service import AuthError
 from app.core.errors import ApiError
 from app.obs import confirm
 from app.obs.media import SILENCE_PATH
@@ -215,8 +216,8 @@ class ObsService:
         except ReplayRateLimited:  # the database's own count (migration 0054)
             raise ApiError(429, "Too many requests", "rate_limited") from None
         except ReplayedJustNow:
-            raise ApiError(409, "This alert was replayed a moment ago. Wait a few seconds to replay it again",
-                           "replayed_just_now") from None
+            raise AuthError(409, "This alert was replayed a moment ago. Wait a few seconds to replay it again",
+                            "replayed_just_now", code="replayed_just_now") from None
         log.info("donation audio replay queued", extra={"streamer_id": access.streamer.id, "donation_id": donation_id})
         return {"result": "queued", "donation_id": donation_id}
 

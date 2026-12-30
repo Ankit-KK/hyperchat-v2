@@ -34,6 +34,8 @@ GENERIC_LOGIN_ERROR = "Invalid email or password, or too many attempts. Please t
 TOO_MANY = "Too many attempts. Please try again later."
 SIGN_OUT_WAITED = ("You are still signed in, because another action of yours had not finished. Please try again in a "
                    "moment.")
+CHANGE_WAITED = ("Nothing was changed, because another action on the same account or creator had not finished. Please "
+                 "try again in a moment.")
 # Security audit F2: layered sign-in throttling. (key, bucket, attempts, window seconds).
 # Every attempt is counted BEFORE the password check (atomic upsert in rate_limits), so concurrent requests cannot
 # exceed a limit and a throttled request reveals nothing about the password. "account_ip" = the normalized email at
@@ -394,6 +396,8 @@ class AuthService:
             if INVITER_NOT_SIGNED_IN not in str(exc):
                 raise
             raise AuthError(403, "Only an administrator who is signed in can invite", "not_authorized") from None
+        except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back, the approval is not spent
+            raise AuthError(503, CHANGE_WAITED, "change_busy", "change_busy") from None
         url = f"{self.settings.auth_link_url}/invite?token={token}"
         try:
             await self.sender.send(render("invite", email, url))

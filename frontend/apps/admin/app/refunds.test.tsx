@@ -38,7 +38,7 @@ vi.mock("../lib/stepup", async (original) => ({
   },
 }));
 const { Operations } = await import("./operations");
-const { refundApproval } = await import("../lib/refunds");
+const { CHECK_BEFORE_REFUND, refundApproval } = await import("../lib/refunds");
 
 const draft = { admin: "u1", enforcement: "draft", recheck: vi.fn() };
 const row = (over: object = {}) => ({
@@ -147,6 +147,7 @@ describe("refund queue", () => {
       "/api/v1/admin/payments/refund-queue?state=open&limit=50&offset=0",
     );
     expect(screen.getByText(/Recording never refunds anything and moves no money/)).toBeTruthy();
+    expect(screen.getByText(CHECK_BEFORE_REFUND)).toBeTruthy();
     expect(screen.getByText(/queued: no refund recorded yet/)).toBeTruthy();
     expect(
       screen.getByText(/Confirmed more than 7 days ago and still no signed refund evidence/),
