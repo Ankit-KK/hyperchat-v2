@@ -3204,7 +3204,9 @@ HEAD_DELTAS = {
         "walk's first step expires and voids nothing, no payout is calculated and its last one closes no batch. 0097's payout fence joins the reserve "
         "steps and "
         "payment_recovery_events. A payout step reads the gate and the payment blocks once for all its creators (payout_blocks_of, "
-        "owner only). admin_closed_history also reads who recorded the three kinds of row and when.",
+        "owner only). admin_closed_history also reads who recorded the three kinds of row and when. "
+        "payment_payout_block_rows and payment_evidence_fp read the current evidence once a call instead of once per paid "
+        "donation; their results are unchanged.",
         functions={"ledger_shadow_adjustment_record": _fn(
                        "p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, "
                        "p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, "
@@ -3294,6 +3296,9 @@ HEAD_DELTAS = {
               "ledger_creator_reserve_preview": "ea9be82e793a3871015a743b7f6a2abf",
               "ledger_creator_reinstatements_list": "6be029c456d08a8e97eb64fcdddb2254",
               "payout_blocks_of": "bd860e166f2ecb21a6b4f7af6d5b9514",
+              # the same rows and fingerprints, the current evidence read once a call
+              "payment_payout_block_rows": "5991ae2d378a70a2f7f5c333a9dd821c",
+              "payment_evidence_fp": "1caa9aa70ab95d1857ffd5764bb2aa3f",
               "ledger_adjustments_guard": "b6f3367cdaecc3a788902fddffe1a539",  # from here on: replaced bodies
               "ledger_payout_figures": "a23d1a673df235ce2fac1000cc901195",
               "ledger_payout_batch_problem": "9eebe372f5c676702127280d15f0588a",

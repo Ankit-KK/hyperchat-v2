@@ -1028,6 +1028,43 @@ CLOSE_SQL = _once(CLOSE_SQL, _LOCKED, f"""{_LOCKED}
 # source changes before the step ends.
 # jit = off: the estimate of these reads is far above the server's limit for just-in-time compilation, and compiling them
 # takes longer than running them. The setting ends with the call and is for the functions called inside too.
+# One read of the payment blocks reads the current evidence once, not once per paid donation: a filter on donation_id
+# cannot reach below the view's windows (by provider_ref). Same rows, same fingerprints; the row order was never fixed.
+# Later revisions that replace these two bodies build on these texts.
+_ROWS_OLD = _RECONCILER.BLOCK_ROWS_NEW
+_FP_OLD = _RECONCILER._M85.FP_NEW
+_PENDING_HAS = "WHERE EXISTS (SELECT 1 FROM public.payment_integrity_current c WHERE c.donation_id = p.id)"
+_SELECT_ROWS = "        SELECT p.id, p.streamer_id, p.provider, x.reason, x.amount, p.currency, x.ref, x.since\n"
+_EV_BRANCHES = _ROWS_OLD[_ROWS_OLD.index("            SELECT CASE WHEN e.phase = 'retrieval'"):
+                         _ROWS_OLD.index("            SELECT 'accounting_hold'")]
+BLOCK_ROWS_SQL = _once(_ROWS_OLD, _EV_BRANCHES, "")
+BLOCK_ROWS_SQL = _once(BLOCK_ROWS_SQL, "p.captured - r.applied_reversed_paise, 0), NULL, r.evaluated_at",
+                       "p.captured - r.applied_reversed_paise, 0), NULL::text, r.evaluated_at")
+BLOCK_ROWS_SQL = _once(BLOCK_ROWS_SQL, _PENDING_HAS,
+                       "WHERE p.id IN (SELECT c.donation_id FROM public.payment_integrity_current c)")
+BLOCK_ROWS_SQL = _once(BLOCK_ROWS_SQL, _SELECT_ROWS, f"""\
+        SELECT p.id, p.streamer_id, p.provider,
+               CASE WHEN e.phase = 'retrieval' THEN 'inquiry_open'
+                    WHEN e.phase IN ('pre_arbitration', 'arbitration') THEN 'chargeback_appeal'
+                    ELSE 'chargeback_open' END,
+               CASE WHEN e.phase = 'retrieval' THEN 0::bigint ELSE p.captured END, p.currency, e.provider_ref,
+               e.received_at
+        FROM ev e JOIN paid p ON p.id = e.donation_id
+        WHERE e.kind = 'dispute' AND e.status IN ('open', 'under_review', 'action_required')
+        UNION ALL
+        SELECT p.id, p.streamer_id, p.provider, 'refund_pending',
+               LEAST(coalesce(e.amount_paise, p.captured), p.captured), p.currency, e.provider_ref, e.received_at
+        FROM ev e JOIN paid p ON p.id = e.donation_id
+        WHERE e.kind = 'refund' AND e.status = 'pending'
+        UNION ALL
+{_SELECT_ROWS}""")
+# the donation's own provider_refs first: OFFSET 0 keeps the provider_ref filter inside, where it reaches the events
+FP_SQL = _once(_FP_OLD, "FROM public.payment_integrity_current c WHERE c.donation_id = p_donation", """\
+FROM (SELECT DISTINCT e.provider_ref FROM public.payment_integrity_events e
+                          WHERE e.donation_id = p_donation) r
+                   JOIN LATERAL (SELECT * FROM public.payment_integrity_current v
+                                  WHERE v.provider_ref = r.provider_ref OFFSET 0) c ON true
+                   WHERE c.donation_id = p_donation""")
 BLOCKS_OF_SQL = f"""
     CREATE FUNCTION public.payout_blocks_of(p_streamers uuid[], p_as_of timestamptz)
     RETURNS TABLE (o_streamer uuid, o_scope text, o_donation_id uuid, o_reason text, o_since timestamptz, o_detail text)
@@ -1760,7 +1797,7 @@ def upgrade() -> None:
                 IN_FORCE_SQL, BUILD_SQL, PAYMENT_BLOCK_SQL, PROBLEM_SQL, REJECT_SQL,
                 PREPARE_SQL, CLOSE_SQL, EXPORTED_WITH_SQL, RESERVE_SQL, ADJUST_SQL, GUARD_SQL, RESTORE_GUARD_SQL,
                 CONFIRM_SQL, SUMMARY_SQL, RESERVES_LIST_SQL, PREVIEW_SQL, REINSTATEMENTS_LIST_SQL, ADJUSTMENTS_LIST_SQL,
-                RESTORE_STATE_SQL, OWN_SQL):  # a replaced function keeps its owner and grants
+                RESTORE_STATE_SQL, OWN_SQL, BLOCK_ROWS_SQL, FP_SQL):  # a replaced function keeps its owner and grants
         op.execute(sql)
     op.execute(f"REVOKE ALL ON FUNCTION {', '.join((*OPEN, *READ_FNS, *CLOSED))} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {', '.join(OPEN)} TO {APP}")
@@ -1806,7 +1843,7 @@ def downgrade() -> None:
         op.execute(f"DROP TRIGGER {table.removeprefix('public.')}_unconfirmed ON {table}")
     for sql in (_HELD.FIGURES_SQL, _HELD.BUILD_SQL, _HELD.PROBLEM_SQL, _replace_fn(_HELD.PAID_SQL),
                 _replace_fn(_EXPORT.BLOCK_SQL), _replace_fn(_EXPORT.REJECT_SQL), _replace_fn(_SHARES.CLOSE_SQL),
-                _replace_fn(_EXPORT.PREPARE_SQL), _replace_fn(_PAYOUT.GUARD_SQL), _SHARES.BLOCKS_SQL):
+                _replace_fn(_EXPORT.PREPARE_SQL), _replace_fn(_PAYOUT.GUARD_SQL), _SHARES.BLOCKS_SQL, _ROWS_OLD, _FP_OLD):
         op.execute(sql)
     op.execute(f"DROP FUNCTION {', '.join((*OPEN, *READ_FNS, *CLOSED))}")
     op.execute(f"DROP TABLE {', '.join(NEW_TABLES)}")

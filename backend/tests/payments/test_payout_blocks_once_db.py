@@ -353,3 +353,63 @@ def test_the_comparison_sees_a_source_that_is_left_out(source):
         for compare in (lambda: _same([clean]), lambda: _both_closes(as_of)):
             with _instead(OF, _without(*LEFT_OUT[source])), pytest.raises(AssertionError):
                 compare()
+
+
+# ── one read of the blocks reads the current evidence once, and answers as the old bodies did ─────────────────────────
+
+def _evidence_tuples_of_one_read() -> int:
+    with fixture_db() as conn, conn.transaction():
+        conn.execute(f"SELECT count(*) FROM {ROWS}")
+        return conn.execute("SELECT coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0) FROM pg_stat_xact_user_tables "
+                            "WHERE relid = 'public.payment_integrity_events'::regclass").fetchone()[0]
+
+
+def test_paid_donations_without_evidence_do_not_make_a_read_of_the_blocks_read_more_evidence():
+    sid = _creator()[0]
+    for _ in range(5):
+        _block(sid, "evaluation_pending")
+        _block(sid, "refund_pending")
+    before_more = _evidence_tuples_of_one_read()
+    for _ in range(30):
+        _paid(sid)
+    with fixture_db() as conn:
+        evidence = conn.execute("SELECT count(*) FROM public.payment_integrity_events").fetchone()[0]
+    # once per paid donation, the 30 new ones would read 30 times the whole table
+    assert _evidence_tuples_of_one_read() - before_more < 15 * evidence
+
+
+def _answers(conn) -> tuple[list, list]:
+    return (sorted(conn.execute(f"SELECT * FROM {ROWS}").fetchall(), key=repr),
+            conn.execute("SELECT id, public.payment_evidence_fp(id) FROM public.donations ORDER BY id").fetchall())
+
+
+def _as_before(*, empty: bool = False) -> list:
+    """The answers of the installed bodies, after checking that 0150's downgrade texts give the same, in one transaction."""
+    migration = old._load("0150_ledger_creator_reserves.py")
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        if empty:  # undone with the rest
+            conn.execute("ALTER TABLE public.payment_integrity_events DISABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.payment_integrity_events")
+        new = _answers(conn)
+        conn.execute(migration._FP_OLD)
+        conn.execute(migration._ROWS_OLD)
+        was = _answers(conn)
+    assert new[1] == was[1], "a fingerprint differs, and fingerprints are stored"
+    assert new[0] == was[0]
+    return new[0]
+
+
+def test_the_rows_and_fingerprints_are_those_of_the_bodies_before():
+    sid = _creator()[0]
+    for reason in REASONS:
+        _block(sid, reason)
+    did, pid = _paid(sid)  # no evidence at all
+    other, other_pid = _paid(sid)
+    _evidence(None, pid, "refund", _ref("refund"), "pending", 2500)  # a current row without a donation
+    shared = _ref("refund")  # one provider_ref whose rows name two donations; the later row is the current one
+    _evidence(did, pid, "refund", shared, "pending", 2500)
+    _evidence(other, other_pid, "refund", shared, "pending", 2500, at=1)
+    rows = _as_before()
+    assert set(REASONS) <= {r[3] for r in rows}
+    assert {str(r[0]) for r in rows if r[6] == shared} == {other}
+    _as_before(empty=True)
