@@ -1001,7 +1001,7 @@ def test_a_report_and_a_decision_are_for_exactly_the_signed_values(enabled, stor
     for other in ({"agency": NOBODY}, {"amount_minor": 2999}, {"currency": "USD"}, {"reference": "UTR-EXACT3"},
                   {"paid_on": day_before}, {"transferred_at": None}, {"transferred_at": t["transferred_at"] - 60},
                   {"reason": "another"}, {"documents": signed_documents([document()])}, {"corrects": 1}):
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="step-up"):
             report(importer, invoice, t, who=reporter, **other)
     assert exceptions(invoice) == [] == alerts(invoice)
     assert report(importer, invoice, t)["result"] == "reported"
@@ -1009,7 +1009,7 @@ def test_a_report_and_a_decision_are_for_exactly_the_signed_values(enabled, stor
     for other in ({"invoice": NOBODY}, {"agency": NOBODY}, {"amount_minor": 2999}, {"currency": "USD"},
                   {"reference": "UTR-EXACT3"}, {"outcome": "not_this_invoice"}, {"reason": "another"},
                   {"documents": signed_documents([document()])}):
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="step-up"):
             resolve(importer, exception["id"], "confirmed", **other)
     assert rows("SELECT count(*) FROM public.agency_transfer_exception_resolutions WHERE exception_id = %s",
                 exception["id"])[0][0] == 0
