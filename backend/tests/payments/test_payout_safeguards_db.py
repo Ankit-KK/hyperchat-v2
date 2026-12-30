@@ -108,7 +108,9 @@ def test_an_empty_list_opens_its_own_tables_and_not_the_other_side():
         _refused(SWITCH)
         _refused(AGENCY_EMPTY)
     with safeguards_present(AGENCY):
-        with fixture_db() as conn, pytest.raises(psycopg.errors.NotNullViolation):
+        # 9144's payment guard answers before NOT NULL: a row with neither a clearance nor its own exception is no payment
+        with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege,
+                                                 match="clearance or its own exception"):
             conn.execute(AGENCY_EMPTY)
         for sql in EMPTY.values():
             _refused(sql)

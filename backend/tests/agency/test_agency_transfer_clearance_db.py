@@ -30,7 +30,7 @@ from tests.payments.safeguard_standin import AGENCY, standin_sql
 from tests.payments.test_ledger_settlement_db import importer, record_owner  # noqa: F401 (importer: the recorded owner)
 from tests.payments.test_payout_batches_db import forget_approvers
 from tests.stepup.test_audit_record_rights_db import RUNTIME
-from tests.stepup.test_stepup_db import enrolled, verifier  # noqa: F401 (verifier: importer's fixture)
+from tests.stepup.test_stepup_db import enrolled, grant, verifier  # noqa: F401 (verifier: importer's fixture)
 
 pytestmark = requires_db
 INDIA = ZoneInfo("Asia/Kolkata")
@@ -72,13 +72,17 @@ def facts(invoice: str) -> dict:
     return {"agency": agency, "currency": currency, "amount_minor": amount}
 
 
-def clear(owner, invoice: str, *, who=None, between=None, **signed) -> dict:  # noqa: F811
+def clear_values(invoice: str) -> dict:
+    """What the owner's passkey signs for a clearance."""
     number, verification = rows(
         "SELECT i.invoice_number, (SELECT v.id::text FROM public.agency_payee_verifications v WHERE v.agency_id = "
         "i.agency_id ORDER BY v.verified_at DESC, v.id DESC LIMIT 1) FROM public.agency_invoices i WHERE i.id = %s",
         invoice)[0]
-    params = {**facts(invoice), "invoice_number": number, "payee_verification": verification, **signed}
-    return owner.present("agency.invoice.clear", f"agency-invoice:{invoice}", params,
+    return {**facts(invoice), "invoice_number": number, "payee_verification": verification}
+
+
+def clear(owner, invoice: str, *, who=None, between=None, **signed) -> dict:  # noqa: F811
+    return owner.present("agency.invoice.clear", f"agency-invoice:{invoice}", {**clear_values(invoice), **signed},
                          lambda conn: conn.execute(CLEAR, (invoice,)).fetchone()[0], between, who)
 
 
@@ -279,7 +283,7 @@ def test_no_table_takes_a_direct_write(enabled, store, importer):  # noqa: F811
     a_day = {"valid_until": (now() + timedelta(hours=25)).isoformat()}
     new = {
         "agency_invoice_clearances": [
-            (f"id = '{clearance}'", {"attempt": 2, "bank_remark": "TESTONLY01", **more}, "passkey of the recorded owner")
+            (f"id = '{clearance}'", {"attempt": 2, "bank_remark": "TESTONLY01", **more}, "not the one who gave the passkey")
             for more in ({}, a_day)],
         "agency_invoice_clearance_ends": [
             (f"clearance_id = '{ended}'", {"clearance_id": clearance, "ended_at": until}, "never by this row"),
@@ -287,7 +291,7 @@ def test_no_table_takes_a_direct_write(enabled, store, importer):  # noqa: F811
         "agency_transfer_exceptions": [
             (f"id = '{undecided}'", {"reference": "UTR-DIRECT9", "reference_key": "UTR-DIRECT9"}, "passkey")],
         "agency_transfer_exception_resolutions": [
-            (f"exception_id = '{decided}'", {"exception_id": undecided}, "passkey of the recorded owner")]}
+            (f"exception_id = '{decided}'", {"exception_id": undecided}, "not the one who gave the passkey")]}
     column = {"agency_invoice_clearances": "invoice_id", "agency_invoice_clearance_ends": "clearance_id",
               "agency_transfer_exceptions": "invoice_id", "agency_transfer_exception_resolutions": "exception_id"}
     assert new.keys() == column.keys() == set(TABLES)
@@ -309,6 +313,47 @@ def test_no_table_takes_a_direct_write(enabled, store, importer):  # noqa: F811
     with pytest.raises(psycopg.errors.CheckViolation):  # the table's own rule, with every trigger off
         at_time("agency_invoice_clearances", "valid_until", f"id = '{clearance}'", now() + timedelta(hours=25))
     assert [rows(f"SELECT to_jsonb(t) FROM public.{t} t ORDER BY id") for t in TABLES] == before
+
+
+def test_only_the_owners_passkey_lets_a_row_in(enabled, store, importer, verifier):  # noqa: F811
+    """The table guard has one text for all its conditions. Here each row is whole and its passkey approval is of this
+    very transaction, so only the signer differs: the recorded owner's row goes in (and is rolled back), another
+    administrator's is refused."""
+    _, _, valid = invoice_of(enabled, "aclr-row1", "XM")
+    _, _, told = invoice_of(enabled, "aclr-row2", "XN")
+    _, _, open_ = invoice_of(enabled, "aclr-row3", "XO")
+    assert clear(importer, valid)["result"] == "cleared"
+    for n, invoice in enumerate((told, open_)):
+        assert report(importer, invoice, transfer(invoice, f"UTR-ROW{n}", now()))["result"] == "reported"
+    decided, undecided = exceptions(told)[0], exceptions(open_)[0]
+    assert resolve(importer, decided["id"], "confirmed")["result"] == "resolved"
+    other = enrolled(verifier, "aclr-row-other")
+    body = {"reason": "checked with the bank", "documents": signed_documents([document()])}
+    cases = [
+        ("agency_invoice_clearances", "cleared_by", f"invoice_id = '{valid}'",
+         {"attempt": 2, "bank_remark": "HC0123456789"},
+         ("agency.invoice.clear", f"agency-invoice:{valid}", clear_values(valid))),
+        ("agency_transfer_exception_resolutions", "actor_user_id", f"exception_id = '{decided['id']}'",
+         {"exception_id": undecided["id"]},
+         ("agency.transfer.exception.resolve", f"agency-transfer-exception:{undecided['id']}",
+          {**body, **facts(open_), "outcome": "confirmed", "invoice": open_, "reference": undecided["reference"]}))]
+    for table, actor, where, change, (action, target, params) in cases:
+        for (uid, sid, auth), is_owner in (((importer.uid, importer.sid, importer.auth), True), (other, False)):
+            g = grant(verifier, uid, sid, auth, {"action": action, "target": target, "params": params})
+            with fixture_db() as conn, conn.transaction(force_rollback=True):
+                assert conn.execute("SELECT public.stepup_consume(%s, %s, %s, %s, %s, %s)", (
+                    g["grant_id"], uid, sid, g["action"], g["target"], g["params_hash"])).fetchone()[0] == "ok"
+                claimed = conn.execute("SELECT public.stepup_authorize(%s, %s, %s, %s)::text",
+                                       (action, target, Jsonb(params), f"{table}.insert")).fetchone()[0]
+                insert = (f"INSERT INTO public.{table} SELECT (jsonb_populate_record(r, %s || jsonb_build_object("
+                          f"'id', gen_random_uuid()))).* FROM public.{table} r WHERE {where}")
+                row = Jsonb({**change, actor: uid, "grant_id": claimed})
+                if is_owner:
+                    assert conn.execute(insert, (row,)).rowcount == 1, table
+                else:
+                    with pytest.raises(psycopg.errors.InsufficientPrivilege,
+                                       match="not the one who gave the passkey"), conn.transaction():
+                        conn.execute(insert, (row,))
 
 
 @pytest.mark.parametrize("case, answer", [
@@ -990,6 +1035,14 @@ def test_the_day_is_the_indian_one_in_every_session(enabled, store, importer, zo
     wrong = {**t, "paid_on": (at.date() - timedelta(days=1)).isoformat()}
     assert record_payment(importer, invoice, wrong, zone=zone) == "bad_request"
     assert record_payment(importer, invoice, t, zone=zone) == "paid"
+
+
+def test_a_payment_with_its_exception_still_needs_a_method(enabled, store, importer):  # noqa: F811
+    """With the payment guard satisfied, the column's own rule is reached."""
+    _, _, invoice = invoice_of(enabled, "aclr-null", "XP")
+    with fixture_db() as conn, pytest.raises(psycopg.errors.NotNullViolation):
+        direct_payment(conn, invoice, importer.uid, "UTR-NULL", method=None)
+    assert exceptions(invoice) == []
 
 
 # ── what else must hold ───────────────────────────────────────────────
