@@ -3037,7 +3037,7 @@ def test_0150_creates_the_history_function_again_as_its_owner_with_0114s_rights(
 
 
 def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_every_payout_table():
-    """Head 0150: ten app definers, three reader functions, eighteen owner-only ones, five append-only tables, eleven replaced
+    """Head 0150: ten app definers, three reader functions, eighteen owner-only ones, five append-only tables, thirteen replaced
     bodies and one trigger on each of the ten tables that wait for the confirmation; every other signature, ACL and role is
     0124's, except the history reader's columns of the three owner records."""
     heads = list(verify.HEAD_DELTAS)
@@ -3069,7 +3069,8 @@ def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_eve
         "ledger_payout_walk_prepare", "ledger_payout_shadow_build", "ledger_payout_exported",
         "ledger_payout_batch_payment_block", "ledger_payout_batch_reject",
         "ledger_adjustments_guard", "ledger_payout_figures", "ledger_payout_batch_problem", "ledger_payout_batch_close",
-        "payout_blocks_in_force", "admin_closed_history"}
+        "payout_blocks_in_force", "admin_closed_history",
+        "payment_payout_block_rows", "payment_evidence_fp"}
     assert set(snap["definers"]) - set(before["definers"]) == app | {"payout_blocks_of"}
     assert set(before["definers"]) <= set(snap["definers"])
     for names, roles in ((app, ["hyperchat_app"]), (read, ["hyperchat_readonly"]), (closed, [])):
