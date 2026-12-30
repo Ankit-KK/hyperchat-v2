@@ -9,7 +9,7 @@ import psycopg
 from app.admin.repository import AdminRepository, CreatorConflict, LastAdminError, UnknownStreamerError, iso
 from app.auth.dependencies import CurrentUser
 from app.auth.repository import User
-from app.auth.service import AuthError
+from app.auth.service import CHANGE_WAITED, AuthError
 from app.security.audit import security_event
 from app.stepup.grants import Grant
 
@@ -104,6 +104,8 @@ class AdminService:
             row = await self.repo.create_creator(by, fields, self.pusher_groups, grant)
         except CreatorConflict as exc:
             raise creator_conflict(exc) from None
+        except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back, the approval is not spent
+            raise AuthError(503, CHANGE_WAITED, "change_busy", "change_busy") from None
         security_event("creator_created", level=20, user_id=by.user.id, streamer_id=row["id"],
                        streamer_slug=row["slug"], account=row["razorpay_account"])
         await self.creator_created_alert(row, "admin_create")
@@ -144,7 +146,10 @@ class AdminService:
             user_id = str(uuid.UUID(user_id))
         except (ValueError, AttributeError, TypeError):
             raise AuthError(400, "Unknown or inactive user", "bad_user") from None
-        result, row = await self.repo.assign_owner(by, streamer_id, user_id, grant)
+        try:
+            result, row = await self.repo.assign_owner(by, streamer_id, user_id, grant)
+        except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back, the approval is not spent
+            raise AuthError(503, CHANGE_WAITED, "change_busy", "change_busy") from None
         if result == "not_found":
             raise AuthError(404, "Creator not found", "creator_not_found")
         if result == "claimed":
@@ -167,7 +172,10 @@ class AdminService:
             user_id, expected_owner_id = str(uuid.UUID(user_id)), str(uuid.UUID(expected_owner_id))
         except (ValueError, AttributeError, TypeError):
             raise AuthError(400, "user_id and expected_owner_id must be user ids", "bad_user") from None
-        result, row, counts = await self.repo.transfer_owner(by, streamer_id, user_id, expected_owner_id, grant)
+        try:
+            result, row, counts = await self.repo.transfer_owner(by, streamer_id, user_id, expected_owner_id, grant)
+        except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back, the approval is not spent
+            raise AuthError(503, CHANGE_WAITED, "change_busy", "change_busy") from None
         if result == "not_found":
             raise AuthError(404, "Creator not found", "creator_not_found")
         if result == "unclaimed":
@@ -200,6 +208,8 @@ class AdminService:
             raise AuthError(400, "A reason is required to suspend a creator", "reason_required")
         result, row = await self.repo.change_status(streamer_id, action, expected_status, admin.id, reason,
                                                     self.payment_accounts, grant)
+        if result == "change_busy":
+            raise AuthError(503, CHANGE_WAITED, "change_busy", "change_busy")
         refusals = {
             "not_found": (404, "Creator not found"),
             "status_changed": (409, "The creator's status is not expected_status"),
@@ -229,7 +239,10 @@ class AdminService:
         """Grant / revoke Custom Soundboard eligibility (D3). Idempotent. Never accepts terms for the owner and never
         deletes acceptance history: usable access also needs the owner's acceptance of the current version."""
         streamer_id = _uuid_or_404(streamer_id, "Creator")
-        previous = await self.repo.set_soundboard_eligibility(by, streamer_id, enabled, grant)
+        try:
+            previous = await self.repo.set_soundboard_eligibility(by, streamer_id, enabled, grant)
+        except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back, the approval is not spent
+            raise AuthError(503, CHANGE_WAITED, "change_busy", "change_busy") from None
         if previous is None:
             raise AuthError(404, "Creator not found", "creator_not_found")
         changed = previous != enabled
@@ -278,6 +291,8 @@ class AdminService:
             raise AuthError(409, "At least one active admin must remain", "last_admin") from None
         except UnknownStreamerError:
             raise AuthError(400, "Unknown streamer", "bad_streamer_id") from None
+        except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back, the approval is not spent
+            raise AuthError(503, CHANGE_WAITED, "change_busy", "change_busy") from None
         if row is None:
             raise AuthError(404, "User not found", "user_not_found")
         if changed:
@@ -299,6 +314,8 @@ class AdminService:
             result, row, counts = await self.repo.change_email(by, user_id, email, grant)
         except LastAdminError:
             raise AuthError(409, "At least one active admin must remain", "last_admin") from None
+        except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back, the approval is not spent
+            raise AuthError(503, CHANGE_WAITED, "change_busy", "change_busy") from None
         if result == "not_found":
             raise AuthError(404, "User not found", "user_not_found")
         if result == "email_taken":
@@ -332,7 +349,10 @@ class AdminService:
 
     async def revoke_invite(self, by: CurrentUser, invite_id: str) -> dict:
         invite_id = _uuid_or_404(invite_id, "Invite")
-        result = await self.repo.revoke_invite(by, invite_id)
+        try:
+            result = await self.repo.revoke_invite(by, invite_id)
+        except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back
+            raise AuthError(503, CHANGE_WAITED, "change_busy", "change_busy") from None
         if result == "not_found":
             raise AuthError(404, "Invite not found", "invite_not_found")
         if result != "ok":

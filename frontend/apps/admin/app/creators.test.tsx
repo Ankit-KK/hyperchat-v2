@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 type Result = { ok: true; status: number; data: unknown } | { ok: false; error: unknown };
 const ok = (data: unknown): Result => ({ ok: true, status: 200, data });
 const calls: { name: string; args: unknown[] }[] = [];
-let answers: Record<string, (...args: unknown[]) => Result>;
+let answers: Record<string, (...args: unknown[]) => Result | Promise<Result>>;
 const NAMES = [
   "list",
   "classify",
@@ -404,6 +404,47 @@ describe("creators", () => {
     expect(screen.getByText(/It may have gone through/)).toBeTruthy();
     expect(names().filter((n) => n === "status")).toHaveLength(1);
     expect(names().filter((n) => n === "list")).toHaveLength(2);
+  });
+
+  type Scope = Pick<typeof screen, "getByRole" | "getByLabelText">;
+  it.each<[string, string, string, Record<string, string>, object]>([
+    ["a first owner", "assignOwner", "Make owner…", { "Owner's account id": "u-new" }, { claimed: false }],
+    ["a new creator", "create", "Create…", { "Page address (slug)": "new-one", "Creator name": "New" }, {}],
+    ["the soundboard switch", "soundboard", "Allow…", {}, {}],
+    ["activating", "status", "Activate…", {}, {}],
+    ["suspending", "status", "Suspend…", { "Reason for suspending (required)": "why" }, { status: "active" }],
+    ["reactivating", "status", "Reactivate…", {}, { status: "suspended" }],
+  ])("%s: locked while it runs; a busy API's words are shown and nothing closes", async (...row) => {
+    const [, name, label, typed, over] = row;
+    const text =
+      "Nothing was changed, because another action had not finished. Please try again in a moment.";
+    let finish!: (r: Result) => void;
+    answers[name] = () => new Promise<Result>((resolve) => (finish = resolve));
+    answers.list = () => ok({ total: 1, creators: [creator(over)] });
+    render(<Creators ctx={draft} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Tsukii" }));
+    const at: Scope = name === "create" ? screen : within(screen.getByRole("region", { name: /Tsukii/ }));
+    for (const [field, value] of Object.entries(typed))
+      fireEvent.change(at.getByLabelText(field), { target: { value } });
+    const button = at.getByRole<HTMLButtonElement>("button", { name: label });
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Confirm and send" }));
+    });
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    await act(async () =>
+      finish({ ok: false, error: { kind: "http", status: 503, error: text, code: "change_busy" } }),
+    );
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByText(/may have gone through/)).toBeNull();
+    expect(names().filter((n) => n === name)).toHaveLength(1);
+    expect(screen.getByRole("region", { name: /Tsukii/ })).toBeTruthy();
+    for (const [field, value] of Object.entries(typed))
+      expect((at.getByLabelText(field) as HTMLInputElement).value).toBe(value); // ready to try again
+    expect(button.isConnected && !button.disabled).toBe(true);
   });
 
   it("sends the administrator back to the passkey step on mfa_required", async () => {

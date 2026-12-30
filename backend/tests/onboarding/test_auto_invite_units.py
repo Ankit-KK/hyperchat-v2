@@ -1,13 +1,17 @@
 """Units of the automatic invitation loop (no database): the backoff schedule, the selection SQL's shape, the
 failure codes and when the worker starts the loop at all."""
 
+import asyncio
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+import psycopg
 import pytest
 
+from app.admin.applications import ApplicationRepository
 from app.auth.email import EmailCategoryInactive, EmailDeliveryError, EmailRecipientNotAllowed
 from app.core.config import Settings
-from app.onboarding.auto_invite import DELAYS, MAX_ATTEMPTS, PICK, failure_code, retry_delay
+from app.onboarding.auto_invite import DELAYS, MAX_ATTEMPTS, PICK, AutoInviter, failure_code, retry_delay
 from app.worker import build_auto_inviter
 
 
@@ -62,3 +66,40 @@ def test_the_poll_interval_is_bounded(monkeypatch, value):
     monkeypatch.setenv("HYPERCHAT_AUTO_INVITE_POLL_SECONDS", value)
     with pytest.raises(ValueError):
         Settings(_env_file=None)
+
+
+def test_a_stopped_wait_records_nothing_and_the_next_pass_invites():
+    """Any result the loop does not know is recorded as final, so a stopped wait must stay an error here."""
+    asked, sent, due = [], [], [{"id": "s1", "attempts": 0}, {"id": "s1", "attempts": 0}, None]
+    issued = [psycopg.errors.QueryCanceled("canceling statement due to statement timeout"),
+              {"o_result": "ok", "o_invite_id": "i1", "o_expires_at": None, "o_email": "a@example.invalid",
+               "o_replaced": 0}]
+
+    def connections(rows):
+        class Cursor:
+            async def execute(self, query, params=()):
+                asked.append(query)
+                self.row = rows.pop(0)
+                if isinstance(self.row, Exception):
+                    raise self.row
+
+            async def fetchone(self):
+                return self.row
+
+        @asynccontextmanager
+        async def cursor(**_):
+            yield Cursor()
+
+        @asynccontextmanager
+        async def opened():
+            yield SimpleNamespace(cursor=cursor, transaction=cursor)
+        return opened
+
+    async def send(email):
+        sent.append(email.to)
+    loop = AutoInviter(ApplicationRepository(connections(due), connections(issued)), SimpleNamespace(send=send), None,
+                       frontend_url="https://x.invalid", ttl_days=7, poll_seconds=60)
+    with pytest.raises(psycopg.errors.QueryCanceled):
+        asyncio.run(loop.run_once())
+    assert sent == [] and not [q for q in asked if "INSERT" in q or "UPDATE" in q]
+    assert asyncio.run(loop.run_once()) == [("s1", "sent")] and sent == ["a@example.invalid"]

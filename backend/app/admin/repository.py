@@ -339,6 +339,8 @@ class AdminRepository:
                     result = (await cur.fetchone())[0]
                     if grant is not None and result != "ok":
                         raise psycopg.Rollback(tx)
+        except psycopg.errors.QueryCanceled:  # waited too long for a lock: rolled back. Not around the read below
+            return "change_busy", None
         except psycopg.Error as exc:  # 0091's streamers_legal_activation: rolled back, the grant is not spent
             if exc.sqlstate != LEGAL_ACTIVATION_REFUSED:
                 raise
