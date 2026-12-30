@@ -8,6 +8,7 @@ import pathlib
 from contextlib import contextmanager
 
 from tests.integration import fixture_db
+from tests.migrations_once import migration_files
 
 VERSIONS = pathlib.Path(__file__).parents[3] / "database/migrations/versions"
 BLOCKS, CLOSE, STAGE = "public.test_blocks_before", "public.test_close_before", "public.test_stage_before"
@@ -18,7 +19,8 @@ MD5 = {CLOSE: "c212ca61ae6b36a0987b065eb71e38f2", STAGE: "515dcb8c53d8d436a7366f
 def _load(name: str):
     spec = importlib.util.spec_from_file_location(f"blocks_before_{name[:4]}", VERSIONS / name)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    with migration_files():
+        spec.loader.exec_module(module)
     return module
 
 
