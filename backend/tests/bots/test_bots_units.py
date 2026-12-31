@@ -424,6 +424,41 @@ def test_an_unreadable_2xx_is_still_an_error_where_the_answer_is_needed():
     assert exc.value.reason == "discord_network"
 
 
+@pytest.mark.parametrize("answer", [
+    lambda: httpx.Response(200, html="<html>"), lambda: httpx.Response(200, json=[]), lambda: httpx.Response(200, json=None),
+    lambda: httpx.Response(200, json={"ok": True}), lambda: httpx.Response(200, json={"ok": True, "result": {"message_id": None}}),
+    lambda: httpx.Response(204), lambda: httpx.Response(200, stream=BrokenBody()),
+])
+def test_a_telegram_message_answered_with_2xx_is_sent_whatever_the_body(answer):
+    assert run(telegram(lambda _: answer()).send_message("1", "x")) == ""
+
+
+def test_telegram_is_still_an_error_where_the_message_was_refused_or_the_answer_is_needed():
+    with pytest.raises(Permanent) as refused:  # Telegram itself says no: never "sent"
+        run(telegram(lambda _: httpx.Response(200, json={"ok": False})).send_message("1", "x"))
+    assert refused.value.reason == "telegram_rejected"
+    for answer, reason in ((httpx.Response(200, html="<html>"), "telegram_malformed"),
+                           (httpx.Response(200, stream=BrokenBody()), "telegram_network")):
+        with pytest.raises(Retryable) as exc:
+            run(telegram(lambda _: answer).get_me())
+        assert exc.value.reason == reason
+    with pytest.raises(Retryable) as exc:  # not accepted: a broken body changes nothing
+        run(telegram(lambda _: httpx.Response(503, stream=BrokenBody())).send_message("1", "x"))
+    assert exc.value.reason == "telegram_network"
+
+
+def test_a_notification_with_an_unreadable_telegram_answer_goes_out_once():
+    repo, sent = FakeRepo(donation(), [moderator()]), []
+
+    def unreadable(request):
+        sent.append(request.url.path)
+        return httpx.Response(200, html="<html>")
+    for _ in range(2):  # the job, and the same job once more
+        result = finish(run(handler(repo, tg=telegram(unreadable)).run(job())), repo)
+        assert result["sent"] == 1 and result["pending"] == 0
+    assert len(sent) == 1 and [r["status"] for r in repo.rows.values()] == ["sent"]
+
+
 # ── Discord signatures (D3) ─────────────────────────────────────────────────
 
 def keypair():
