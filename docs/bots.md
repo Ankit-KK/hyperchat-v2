@@ -25,7 +25,7 @@ button "m:<16 chars>" ─ stored row (action, donation, creator, recipient) ─ 
 | D7 | 429 (`retry_after`), 5xx and network errors are retried; only the deliveries that failed are re-sent. 400/401/403/404 fail that one recipient. When attempts run out, leftover deliveries are marked `failed` and the donation counts as notified, so there's no endless loop. |
 | D8 | Legacy layout. Donor text is HTML-escaped (Telegram) and markdown-escaped (Discord). Discord `allowed_mentions` is limited to the moderators the bot pings. |
 | D9 | Approve, reject, hide and ban, checked at click time. Roles: owner = all, viewer = none, otherwise the `can_*` flags. The reply reports the real result. No bot replay (legacy never offered one). A ban works as on the dashboard (`docs/dashboard-api.md`, "What a ban does"): it rejects and hides that donation, and every later donation from the same name to the same creator is held for approval in every mode, HyperSound included; it is not refused at checkout. |
-| D10 | `/start`, `/pending`, `/recent`, `/stats`, `/status` and `/settings` cover **every** creator the user moderates (outside production: only allow-listed creators, see D13). A safety bound of 50 creators applies; past it the bot says the list was cut. **`/stats` shows the pending count and the user's own action count, never revenue.** |
+| D10 | `/start`, `/pending`, `/recent`, `/stats`, `/status` and `/settings` cover **every** creator the user moderates (outside production: only allow-listed creators, see D13). A safety bound of 50 creators applies; past it the bot says the list was cut. **`/stats` shows the pending count and the user's own action count, never revenue.** With a creator's Telegram moderation off, `/pending`, `/recent` and `/stats` leave that creator out and buttons are refused; `/status` and `/settings` still list the creator, without donor data. |
 | D11 | `moderation_actions` records `telegram` and `discord` (CHECK widened), plus the moderator row and platform user ID. The moderator's `last_action_at` / `total_actions` are updated in the same transaction. Every applied action gets its own row, including a decision repeated after a reversal (migration `0015`); a redelivered webhook is stopped by the update / interaction ID, and repeating an action on a donation already in that state changes nothing and writes nothing. |
 | D12 | Discord invite endpoint: deferred (the current frontend doesn't need it). |
 | D13 | **Bots off by default.** Outside production, **only allow-listed recipient IDs** (`HYPERCHAT_BOT_RECIPIENT_ALLOWLIST`) receive anything; an empty list means nobody. **The bots also act only for allow-listed creators** (`HYPERCHAT_BOT_CREATOR_ALLOWLIST`, slugs; empty = none): notifications, every command and every button press. A tester is often a moderator of real DEV creators too, and without this `/pending` would hand them live buttons for those creators. DEV uses separate test bots. |
@@ -51,6 +51,7 @@ Recipients:
 How a delivery ends:
 - **Sent:** status `sent`, with the platform's message ID.
 - **Non-allowlisted recipient:** `skipped (not_allowlisted)`.
+- **Platform switched off before a retry:** `skipped (platform_disabled)`.
 - **400/401/403/404:** `failed`.
 - **Transient error:** stays `pending`, and the job is retried.
 

@@ -202,6 +202,14 @@ class TelegramBot:
             await self._say(chat_id, "❌ You are not registered as a moderator.\n\nContact the streamer to add you.")
         return rows
 
+    async def _switched_on(self, chat_id: str, user_id: str) -> list[dict]:
+        """The assignments whose creator has Telegram moderation on: donor data of the others is never shown."""
+        rows = await self._assignments(chat_id, user_id)
+        shown = [m for m in rows if m["telegram_enabled"]]
+        if rows and not shown:
+            await self._say(chat_id, "📴 Telegram moderation is off for your creators.")
+        return shown
+
     async def _pending(self, chat_id: str, user_id: str) -> None:
         total = 0
         for m in await self._assignments(chat_id, user_id):
@@ -224,7 +232,7 @@ class TelegramBot:
             await self._say(chat_id, "✅ No pending donations to moderate.")
 
     async def _recent(self, chat_id: str, user_id: str) -> None:
-        for m in await self._assignments(chat_id, user_id):
+        for m in await self._switched_on(chat_id, user_id):
             rows = await self.repo.recent_donations(m["streamer_id"])
             if not rows:
                 await self._say(chat_id, f"📋 No recent donations for {fmt.esc_html(m['streamer_name'])}.")
@@ -239,7 +247,7 @@ class TelegramBot:
             await self._say(chat_id, "\n".join(lines))
 
     async def _stats(self, chat_id: str, user_id: str) -> None:
-        for m in await self._assignments(chat_id, user_id):  # D10: no revenue, ever
+        for m in await self._switched_on(chat_id, user_id):  # D10: no revenue, ever
             pending = await self.repo.pending_count(m["streamer_id"])
             await self._say(chat_id, f"📊 <b>Stats - {fmt.esc_html(m['streamer_name'])}</b>\n\n"
                                      f"⏳ Pending: {pending}\n🛡️ Your Actions: {m['total_actions']}")

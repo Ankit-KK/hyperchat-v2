@@ -597,6 +597,33 @@ def test_transient_failure_retries_only_the_pending_recipient():
     assert result["sent"] == 2  # the earlier delivery (not re-sent) + the retried one
 
 
+@pytest.mark.parametrize("off, stays", [("telegram", "discord"), ("discord", "telegram")])
+def test_a_retry_sends_nothing_to_a_platform_switched_off_since(off, stays):
+    """A delivery stored while the platform was on: its retry must not show the donation there."""
+    repo = FakeRepo(donation(discord_moderation_channel_id="222222222222222222"),
+                    [moderator(discord_user_id="444444444444444444")])
+
+    def clients(status):
+        calls = {"telegram": 0, "discord": 0}
+
+        def h(platform):
+            def respond(_):
+                calls[platform] += 1
+                return httpx.Response(status, json={"ok": status == 200, "id": "5", "result": {"message_id": 1}})
+            return httpx.MockTransport(respond)
+        return calls, {"tg": TelegramClient(TOKEN, h("telegram")), "dc": DiscordClient(TOKEN, h("discord"))}
+    calls, both = clients(502)
+    with pytest.raises(Retryable):
+        run(handler(repo, **both).run(job()))
+    assert calls == {"telegram": 1, "discord": 1} and {r["status"] for r in repo.rows.values()} == {"pending"}
+    repo.d[f"{off}_enabled"] = False
+    calls, both = clients(200)
+    result = finish(run(handler(repo, **both).run(job())), repo)
+    assert calls == {off: 0, stays: 1} and result["sent"] == 1 and result["skipped"] == 1 and repo.notified == [DID]
+    assert {r["platform"]: (r["status"], r["reason"]) for r in repo.rows.values()} == {
+        off: ("skipped", "platform_disabled"), stays: ("sent", None)}
+
+
 def test_permanent_failure_is_per_recipient():
     repo = FakeRepo(donation(), [moderator(), moderator(telegram_user_id="333333333")])
     tg, _ = sends([403, 200])
@@ -848,6 +875,34 @@ def test_telegram_malformed_bodies():
 def command(text, user="111111111", chat_type="private", update_id=20):
     return json.dumps({"update_id": update_id, "message": {"message_id": 1, "text": text, "from": {"id": int(user)},
                                                            "chat": {"id": int(user), "type": chat_type}}}).encode()
+
+
+@pytest.mark.parametrize("text, marker", [("/recent", "Recent Donations - "), ("/stats", "Stats - ")])
+def test_recent_and_stats_leave_out_a_creator_whose_telegram_is_off(text, marker):
+    on, off = moderator(streamer_name="On Creator"), moderator(
+        streamer_name="Off Creator", id=str(uuid.uuid4()), streamer_id=str(uuid.uuid4()), telegram_enabled=False)
+
+    def ask(*assignments):
+        sent, repo = [], BotRepo(assignments=assignments)
+        asked = []
+        recent, count = repo.recent_donations, repo.pending_count
+
+        async def recent_donations(sid, limit=5):
+            asked.append(sid)
+            return await recent(sid, limit)
+
+        async def pending_count(sid):
+            asked.append(sid)
+            return await count(sid)
+        repo.recent_donations, repo.pending_count = recent_donations, pending_count
+        run(tbot(repo, sent=sent).handle(command(text)))
+        return [m["text"] for m in sent], asked
+    alone = ask(on)
+    assert len(alone[0]) == 1 and marker + "On Creator" in alone[0][0]  # switched on: as before
+    assert ask(off, on) == alone == ask(on, off)  # only the other one appears, and only it is read
+    all_off = (["📴 Telegram moderation is off for your creators."], [])  # once, and nothing is read
+    assert ask(off) == ask(off, {**off, "id": str(uuid.uuid4())}) == all_off
+    assert "not registered" in ask()[0][0]
 
 
 def test_stats_never_shows_revenue():
