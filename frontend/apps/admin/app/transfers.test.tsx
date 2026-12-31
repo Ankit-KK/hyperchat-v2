@@ -360,6 +360,13 @@ describe("clearance", () => {
     expect(document.body.textContent).not.toContain("null");
   });
 
+  it("says in words that a payment was already recorded", async () => {
+    checked = { result: "payment_recorded", sign };
+    await show();
+    await press("Check the clearance…");
+    expect(await screen.findByText(/Do not make the transfer\. A payment was already recorded/)).toBeTruthy();
+  });
+
   it.each([
     ["revoked", { action: "revoked" }],
     ["without a name", { legal_name: null }],

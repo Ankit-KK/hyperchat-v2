@@ -60,6 +60,8 @@ export const CHECK_REASONS: Record<string, string> = {
   ...FAILED_CHECKS,
   invalid_state: "Only an approved invoice can be cleared",
   payments_disabled: "Agency payments are not switched on",
+  payment_recorded:
+    "A payment was already recorded for this invoice. A void does not say that the money came back",
   transfer_reported: "A transfer was reported for this invoice",
   reference_conflict:
     "A bank reference of this invoice was also reported for another one: the owner decides first",

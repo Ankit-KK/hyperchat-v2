@@ -571,6 +571,22 @@ def test_a_cleared_transfer_with_its_time_is_paid_without_an_exception(enabled, 
     assert (balance(b)["paid_minor"], balance(b)["reserved_minor"]) == (3000, 0)
 
 
+@pytest.mark.parametrize("record", ["voided", "corrected_then_voided"])
+def test_the_last_look_after_a_voided_payment_says_it_was_recorded(enabled, store, importer, record):  # noqa: F811
+    """A void does not say that the money came back: the invoice takes a correction, not a second transfer."""
+    _, _, invoice = invoice_of(enabled, f"aclr-void{len(record)}", "XQ")
+    cleared(importer, invoice)
+    assert record_payment(importer, invoice, transfer(invoice, "UTR-VOID", now())) == "paid"
+    paid = void(importer, invoice)
+    if record == "corrected_then_voided":
+        again = transfer(invoice, "UTR-VOID-2", now())
+        assert record_payment(importer, invoice, again, corrects=paid) == "paid"
+        void(importer, invoice)
+    assert state(invoice) == "approved"
+    with db() as conn:
+        assert conn.execute(CHECK, (invoice,)).fetchone()[0]["result"] == "payment_recorded"
+
+
 @pytest.mark.parametrize("end, seconds, minute, value", [
     ("start", 30, -1, "none"), ("start", 30, 0, "not_shown"), ("start", 30, 1, "shown"), ("start", 0, 0, "shown"),
     ("24 hours", 30, -1, "shown"), ("24 hours", 30, 0, "not_shown"), ("24 hours", 30, 1, "none"),

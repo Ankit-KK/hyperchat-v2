@@ -620,6 +620,7 @@ CHECK_SQL = f"""
         END IF;
         v_result := CASE
             WHEN i.state <> 'approved' THEN 'invalid_state'
+            WHEN EXISTS (SELECT 1 FROM {PAID} p WHERE p.invoice_id = i.id) THEN 'payment_recorded'  -- also voided
             WHEN v_open IS DISTINCT FROM 'clearance_open' THEN COALESCE(v_open, 'not_cleared')
             WHEN v_minute + interval '1 minute' > v_end THEN 'clearance_' || v_kind  -- the bank's minute must fit
             WHEN v_minute < c.valid_from THEN 'wait'

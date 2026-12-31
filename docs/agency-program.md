@@ -728,7 +728,8 @@ list of missing safeguards.
   `HYPERCHAT_AGENCY_PAYMENTS_ENABLED` is false.
 - **The last look.** `GET` on the same path, right before the click at the bank: `result` is `ok` only while the whole
   present minute lies inside a clearance. In its first minute the answer is `wait`: wait for the next full minute before you
-  make the transfer.
+  make the transfer. Once a payment has been recorded for the invoice, also one voided since, the answer is
+  `payment_recorded`: a void does not say that the money came back.
 - **Release.** `POST .../clearance/release` answers 409 `waiting_time_not_set` until the owner has set how far the bank
   statement must reach past the end. An ended clearance blocks a new one until then.
 - **Every record of a transfer** (payment, correction, report) names `paid_on` (the Indian day), `transferred_at` (seconds
