@@ -2,10 +2,13 @@
 
 import type { ApiResult } from "@hyperchat/api-client";
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   creators,
+  oneLine,
   outcomeOf,
+  users,
+  type Account,
   type Classification,
   type Creator,
   type Ctx,
@@ -56,7 +59,9 @@ export function Creators({ ctx }: { ctx: Ctx }) {
   const [busy, setBusy] = useState(false);
   const { guard, panel, cancel, active } = useGuard(ctx);
   /** Another creator (or none): an approval still open for the previous one is declined, never sent to this one. */
+  const picks = useRef(0);
   const pick = (id: string | null) => {
+    picks.current++;
     cancel();
     setSelected(id);
   };
@@ -78,6 +83,25 @@ export function Creators({ ctx }: { ctx: Ctx }) {
     [search, status, classification],
     offset,
   );
+
+  /** The new owner by its id, before anything is asked: a refusal unless exactly that account can be named and used. */
+  async function newOwner(id: string): Promise<ApiResult<Account>> {
+    const picked = picks.current;
+    const stop = (error: string): ApiResult<Account> => ({
+      ok: false,
+      error: { kind: "http", status: 409, error, code: null },
+    });
+    const r = await users.one(id);
+    if (!r.ok && ["signedOut", "passkey"].includes(outcomeOf(r).kind)) return r;
+    if (picks.current !== picked) return stop("The change was not confirmed.");
+    if (!r.ok || r.data.user.id !== id)
+      return stop("The account with exactly this id could not be read, so nothing was asked or sent.");
+    if (!r.data.user.is_active)
+      return stop(
+        `The account ${r.data.user.email} is deactivated, so it cannot own a creator. Nothing was sent.`,
+      );
+    return { ...r, data: r.data.user };
+  }
 
   /** One change at a time; the list is read again whatever the answer. */
   async function run<T>(send: () => Promise<ApiResult<T>>, done: (data: T) => string) {
@@ -211,8 +235,15 @@ export function Creators({ ctx }: { ctx: Ctx }) {
           creator={current}
           busy={busy}
           onClose={() => pick(null)}
-          act={(expect, preview, send, done, options) =>
-            run(() => guard({ ...expect, target: `creator:${current.id}` }, preview, send, options), done)
+          act={(expect, preview, send, done, { ownerId, ...options }) =>
+            run(async () => {
+              const owner = ownerId === undefined ? undefined : await newOwner(ownerId);
+              if (owner && !owner.ok) return owner;
+              return guard({ ...expect, target: `creator:${current.id}` }, preview, send, {
+                ...options,
+                owner: owner?.data,
+              });
+            }, done)
           }
         />
       )}
@@ -289,8 +320,8 @@ function Classify({
         Classify {chosen.length} creator(s) (at most {MOST})
       </h3>
       <p className="text-muted-foreground">
-        Only for the public statistics. Your passkey approves exactly this list and value; all are marked, or
-        none.
+        Only for the public statistics and the financial reports. Your passkey approves exactly this list and
+        value; all are marked, or none.
       </p>
       <ul className="divide-y divide-border">
         {chosen.map((c) => (
@@ -337,11 +368,12 @@ function Classify({
 }
 
 type Act = <T>(
-  expect: { action: string },
+  expect: { action: string; params?: Record<string, unknown> },
   preview: Record<string, unknown>,
   send: (grant: string | null) => Promise<ApiResult<T>>,
   done: (data: T) => string,
-  options: { passkey?: boolean; who: string; always?: boolean },
+  /** `ownerId`: the new owner's account id, read first and named in the approval. */
+  options: { passkey?: boolean; who: string; always?: boolean; ownerId?: string },
 ) => Promise<boolean>;
 
 function CreatorPanel({
@@ -423,7 +455,7 @@ function CreatorPanel({
                 d.changed
                   ? `Moved to the new owner. ${d.sessions_revoked} session(s) of the old owner were ended. Its OBS links stopped working: the new owner makes new ones.${blockText(d.donation_block)}`
                   : "That account already owns this creator: nothing changed.",
-              { who },
+              { who, ownerId: body.user_id },
             )
           }
         />
@@ -438,11 +470,28 @@ function CreatorPanel({
               { user_id },
               (g) => creators.assignOwner(c.id, user_id, g),
               (d) => `The owner is set.${blockText(d.donation_block)}`,
-              { who },
+              { who, ownerId: user_id },
             )
           }
         />
       )}
+      <TextAction
+        label="New display name (at most 3 changes in 30 days)"
+        action="Rename…"
+        max={100}
+        busy={busy}
+        onSend={(text) => {
+          const params = { name: oneLine(text) };
+          return act(
+            { action: "creator.rename", params },
+            params,
+            (g) => creators.rename(c.slug, params.name, g),
+            (d) =>
+              d.result === "applied" ? `Renamed to ${d.name}.` : "It already has that name: nothing changed.",
+            { who, always: true },
+          );
+        }}
+      />
       <FeeRate
         busy={busy}
         onSend={(body) =>
@@ -498,7 +547,7 @@ function CreatorPanel({
 }
 
 /**
- * The creator's platform fee. This screen does not show the fee in force yet (it waits for 0129), and says so
+ * The creator's platform fee. This screen does not show the fee in force yet (it waits for 0154), and says so
  * rather than showing a figure. Success is said only for the API's own answer.
  */
 function FeeRate({ busy, onSend }: { busy: boolean; onSend: (body: FeeBody) => Promise<boolean> }) {
@@ -559,11 +608,13 @@ function FeeRate({ busy, onSend }: { busy: boolean; onSend: (body: FeeBody) => P
 function TextAction({
   label,
   action,
+  max = 500,
   busy,
   onSend,
 }: {
   label: string;
   action: string;
+  max?: number;
   busy: boolean;
   onSend: (text: string) => Promise<boolean>;
 }) {
@@ -578,7 +629,7 @@ function TextAction({
     <form method="post" onSubmit={(e) => void submit(e)} className="flex flex-wrap items-end gap-2">
       <div className="flex flex-col gap-1">
         <Label htmlFor={id}>{label}</Label>
-        <Input id={id} value={text} maxLength={500} onChange={(e) => setText(e.target.value)} />
+        <Input id={id} value={text} maxLength={max} onChange={(e) => setText(e.target.value)} />
       </div>
       <Button type="submit" size="sm" variant="secondary" disabled={busy || !text.trim()}>
         {action}

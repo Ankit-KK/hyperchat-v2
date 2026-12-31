@@ -81,6 +81,13 @@ final rate may be from the recorded one: required to switch on, the newest one g
 nothing settles. `ledger_set_fx_shares(false, <limit>, ...)` records a limit without switching anything on. The poster program does not call it yet: that is a separate
 change. Until then the owner runs the two steps by hand (`docs/ledger-settlements.md`).
 
+## Held funds of rejected donations: a switch, and no caller yet (migration 0123)
+
+The poster's role may run `ledger_held_pending_gated(max)`. It answers `{"disabled": 0}` until the owner runs
+`ledger_set_held_funds(true, operator, approval_reference, reason)`; the newest row of the append-only
+`ledger_held_funds_switch` is the state and no row means off. Only donations booked after the first switch-on are moved.
+Payouts withhold pending and rejected donations whatever the switch says (`docs/payments-api.md`).
+
 ## How it feeds W6 and G5
 
 1. The poster keeps `ledger_entries` current with PAY-15, at most one timer interval behind.
@@ -96,8 +103,8 @@ change. Until then the owner runs the two steps by hand (`docs/ledger-settlement
 
 1. Create the OS user `hyperchat[-prod]-ledger`, with no login shell and only its own group.
 2. Create its tree: `install -d -o root -g <user> -m 750 /opt/<user> /opt/<user>/releases`.
-3. **Do this before the next `release-trees.sh switch`.** The tool now includes this tree, and refuses to switch while
-   the tree is missing.
+3. Run `release-trees.sh copy` and then `switch` for the running release. The tool ignores this tree until it exists;
+   from then on it copies, switches and verifies it with the others.
 4. Install `/etc/<user>/ledger-poster.env` (`root:<user> 0640`) and the two units. Install the `pg_ident` row and the
    `roles.sql` change (both in this PR).
 5. Run `deploy/check_isolation.sh dev|prod`.

@@ -4,7 +4,7 @@ Fixed field sets (extra fields are forbidden) and snake_case names, as in the pu
 models use strict types: booleans must be JSON booleans and integers JSON integers.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -178,6 +178,23 @@ class CreatorAgency(_Model):  # D-R9
     partnership: AgencyPartnership | None  # None: this creator did not join through an agency
 
 
+class CreatorReserve(_Model):  # D-R10 (migration 0150)
+    kind: Literal["amount", "rate"]
+    amount_inr_paise: int | None  # kind amount
+    rate_bp: int | None           # kind rate: basis points of every donation that arrives after `since`
+    applies_to: Literal["earnings_before", "donations_after"]
+    since: datetime
+    changed_at: datetime
+    reason: str                   # the text written for the creator, never the internal reason
+    release_condition: str
+    review_on: date
+    review_overdue: bool          # nothing ends by itself
+
+
+class CreatorReserves(_Model):
+    reserves: list[CreatorReserve]
+
+
 # ── G2 donations ────────────────────────────────────────────────────────────────
 
 class DonationItem(_Model):  # D-R2 row (hidden messages included: the creator moderates them, D8)
@@ -188,10 +205,16 @@ class DonationItem(_Model):  # D-R2 row (hidden messages included: the creator m
     amount_inr: float
     message: str | None
     message_visible: bool
-    voice_message_url: str | None
-    tts_audio_url: str | None
-    hypersound_url: str | None
-    media_url: str | None
+    has_voice: bool  # is a file stored; never its address. To play or show it: POST .../{id}/media
+    has_tts: bool
+    has_hypersound: bool  # a stored HyperSound only; an AI sound is ai_kind
+    has_media: bool
+    # For pages opened before has_* existed: they only test whether these are set. The fixed word, never an address.
+    # To be removed in a later PR; its precondition is in the internal design record.
+    voice_message_url: Literal["stored"] | None
+    tts_audio_url: Literal["stored"] | None
+    hypersound_url: Literal["stored"] | None
+    media_url: Literal["stored"] | None
     media_type: str | None
     moderation_status: str
     created_at: datetime

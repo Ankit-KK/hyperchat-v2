@@ -11,6 +11,7 @@ import logging
 import os
 import tempfile
 import threading
+import uuid
 from datetime import timedelta
 
 import psycopg
@@ -118,6 +119,7 @@ def test_with_enforcement_active_an_aal1_admin_reaches_no_creator_route_or_dashb
     assert set(surface.values()) == {(403, "mfa_required")}, surface
     assert reason(channel(api, admin, admin_h, "authtest-a1")) == (403, "mfa_required")
     assert reason(admin.get("/api/v1/admin/users")) == (403, "mfa_required")  # unchanged
+    assert reason(admin.get(f"/api/v1/admin/users/{uuid.uuid4()}")) == (403, "mfa_required")
     with db() as conn:  # nothing happened
         assert conn.execute("SELECT count(*) FROM public.obs_tokens WHERE streamer_id = %s",
                             (sid,)).fetchone()[0] == tokens_before

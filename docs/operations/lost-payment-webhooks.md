@@ -76,3 +76,31 @@ Continue only when steps 2 and 3 are done.
 
 Use `stripe_reconciler_resolutions` only for a finding that the owner has checked to be harmless, never to finish a
 real refund or dispute. Only the database owner can write it, once per finding.
+
+## What the Stripe monitor compares (needs migration 0153)
+- Each run lists the new refunds and disputes, and again the refunds created in the last 50 days and the disputes of the
+  last 180 days. If a listing fails, the run fails.
+- A listed refund or dispute agrees only when the current signed evidence of its id is in exactly that state (same
+  currency, at least that amount). Anything else is a finding: the donation's payout is blocked at once and alerted at the
+  next run. Evidence whose signed events disagree (0071's `conflicting`) never agrees: only the owner's
+  resolution ends that finding.
+- Stripe's latest listed state of each id is kept (`stripe_reconciler_last_seen`). A finding ends when Stripe and the
+  evidence agree again, or when the owner resolves it, and comes back if Stripe shows that state again. The payout block
+  reads this table, so it carries 0097's payout fence: every write of it takes the payout lock shared.
+- Run one Stripe monitor only: its timer starts one oneshot unit. Never start a second one, by hand or on another host.
+
+## Provider keys of the processes that read
+No process here may change anything at a provider. Each reads through a client that sends nothing but a GET of a
+listed path and refuses everything else before it is sent (`ReadOnlyRazorpayClient`, `ReadOnlyStripeClient`).
+
+| Process | Stripe key | Razorpay key |
+|---|---|---|
+| Payment monitor and reconciler (`app.paymonitor`, OS user and database role `hyperchat_paymonitor`) | restricted `rk_` key with read rights only, credential `stripe-monitor-key` | the account's key |
+| Owner's record of a lost refund or dispute (API, owner account and passkey; being built) | restricted `rk_` key with read rights only, credential `stripe-evidence-key` (may be the same Dashboard key) | the account's key |
+
+- **Stripe:** the `rk_` prefix proves the key is restricted, not that it can only read. Set the read rights in the
+  Dashboard when the key is created; the client's own GET-only rule is the second guard.
+- **Razorpay:** both processes use the GET-only client.
+- **"Two sources"** (design section 2) means separate programs, OS users and database roles, not separate credentials. The
+  monitor's role can only write findings; the owner's record is written only through a function that requires an open
+  finding of the monitor with the same id, payment, amount, currency and status.

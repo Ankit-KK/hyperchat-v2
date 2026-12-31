@@ -14,15 +14,18 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
+import psycopg
 from psycopg import errors as pg_errors
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from app.dashboard.moderation import Step, transition
+from app.dashboard.moderation import Step, TextShown, transition
 from app.dashboard.validation import WRITABLE_SETTINGS
 from app.jobs.queue import enqueue
 from app.payments import figures
 from app.realtime import outbox
+from app.stepup.actions import StepUp, signable
+from app.stepup.grants import StepUpRefused, consume
 
 # Nullable booleans / mode are served with their column default, as Phase 4 does for the public API.
 _SETTINGS_COLS = """streamer_slug AS slug, streamer_name AS name, status,
@@ -73,9 +76,15 @@ _AI_BLOCKED = ("(d.ai_kind IS NOT NULL AND EXISTS (SELECT 1 FROM public.tts_mode
                "WHERE a.donation_id = d.id AND a.blocked))")
 # PAY-15 stage 5 (S5-D1): reversed_inr / net_inr (stage 4 figures) and the coarse reversal_flag, from the donation's
 # accounting state; every query selecting these columns joins it (figures.REVERSAL_JOIN) inside its creator scope.
+# A stored media address never leaves in a list, only whether there is one (has_*). An empty address counts
+# as none, and an AI sound is ai_kind, not has_hypersound. POST .../donations/{id}/media signs one donation's media.
+# The four old names carry the word 'stored' or null, for pages opened before has_* existed.
+_MEDIA_COLS = ", ".join(
+    f"COALESCE(d.{column}, '') <> '' AS {flag}, CASE WHEN COALESCE(d.{column}, '') <> '' THEN 'stored' END AS {column}"
+    for column, flag in (("voice_message_url", "has_voice"), ("tts_audio_url", "has_tts"),
+                         ("hypersound_url", "has_hypersound"), ("media_url", "has_media")))
 _DONATION_COLS = f"""d.id::text AS donation_id, d.donor_name, d.amount, d.currency, d.amount_inr, d.message,
-    d.message_visible, d.voice_message_url, d.tts_audio_url, d.hypersound_url, d.media_url,
-    d.media_type, d.moderation_status, d.created_at, d.ai_kind,
+    d.message_visible, {_MEDIA_COLS}, d.media_type, d.moderation_status, d.created_at, d.ai_kind,
     CASE WHEN {_AI_BLOCKED} THEN NULL ELSE d.ai_prompt END AS ai_prompt, {_AI_BLOCKED} AS ai_blocked,
     {figures.REVERSED_INR} AS reversed_inr,
     {figures.NET_INR} AS net_inr, {figures.REVERSAL_FLAG} AS reversal_flag"""
@@ -177,30 +186,48 @@ class DashboardRepository:
             return await cur.fetchone(), changed
 
     async def change_name(self, streamer_id: str, name: str, *, actor_user_id: str, via: str, max_changes: int,
-                          window_days: int) -> tuple[str, int] | None:
+                          window_days: int, stepup: StepUp | None = None) -> tuple[str, int] | None:
         """T19: (result, changes remaining in the window) or None when the creator is gone. Under the creator's row
         lock, so concurrent requests count each other: 'unchanged' (same name, nothing written), 'limited' (the
-        window's changes are used up, nothing written) or 'applied' (streamers and its audit row, one transaction)."""
+        window's changes are used up, nothing written) or 'applied' (streamers and its audit row, one transaction).
+        `stepup`: an administrator's; its approval names the old and the new name and is spent only by a change. It is
+        spent before the creator is locked (every path takes accounts before a creator), so everything is asked again
+        under the lock: anything but a change of the very name it was given for rolls it back."""
         params = {"id": streamer_id, "name": name, "actor": actor_user_id, "via": via, "days": window_days}
-        async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute("SELECT streamer_name FROM public.streamers WHERE id = %(id)s FOR UPDATE", params)
+
+        async def look(cur, lock: str = "") -> tuple[str | None, int, tuple[str, int] | None]:
+            """(the name now, changes left, the answer when nothing is to be changed)."""
+            await cur.execute(f"SELECT streamer_name FROM public.streamers WHERE id = %(id)s {lock}", params)
             row = await cur.fetchone()
-            if row is None:
-                return None
             await cur.execute("SELECT count(*) AS n FROM public.streamer_name_changes WHERE streamer_id = %(id)s "
                               "AND created_at > now() - make_interval(days => %(days)s)", params)
-            used = (await cur.fetchone())["n"]
-            if row["streamer_name"] == name:
-                return "unchanged", max(max_changes - used, 0)
-            if used >= max_changes:
-                return "limited", 0
-            # updated_at: the creator's page changed (app.public.revalidate reads it); streamers has no trigger for it
-            await cur.execute("UPDATE public.streamers SET streamer_name = %(name)s, updated_at = now() "
-                              "WHERE id = %(id)s", params)
-            await cur.execute("INSERT INTO public.streamer_name_changes (streamer_id, old_name, new_name, "
-                              "actor_user_id, actor_via) VALUES (%(id)s, %(old)s, %(name)s, %(actor)s, %(via)s)",
-                              {**params, "old": row["streamer_name"]})
-            return "applied", max_changes - used - 1
+            left = max(max_changes - (await cur.fetchone())["n"], 0)
+            old = row["streamer_name"] if row else None
+            return old, left, ("unchanged", left) if old == name else ("limited", 0) if left == 0 else None
+
+        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+            async with conn.transaction() as tx:
+                if via == "admin":
+                    approved, _, answer = await look(cur)
+                    if approved is None:
+                        return None
+                    if answer:
+                        return answer
+                    await consume(cur, stepup.require(f"creator:{streamer_id}", {
+                        "name": name, "old_name": signable(approved, "old_name")}))
+                old, left, answer = await look(cur, "FOR NO KEY UPDATE")
+                if old is None or answer:
+                    raise psycopg.Rollback(tx)  # nothing changes, so the approval is not spent
+                if via == "admin" and old != approved:
+                    raise StepUpRefused("mismatch")  # as an approval that names another old name
+                # updated_at: the creator's page changed (app.public.revalidate reads it); streamers has no trigger for it
+                await cur.execute("UPDATE public.streamers SET streamer_name = %(name)s, updated_at = now() "
+                                  "WHERE id = %(id)s", params)
+                await cur.execute("INSERT INTO public.streamer_name_changes (streamer_id, old_name, new_name, "
+                                  "actor_user_id, actor_via) VALUES (%(id)s, %(old)s, %(name)s, %(actor)s, %(via)s)",
+                                  {**params, "old": old})
+                return "applied", left - 1
+            return answer if old is not None else None
 
     @staticmethod
     async def _replace_voice_tiers(cur, streamer_id: str, tiers: list[dict]) -> bool:
@@ -248,6 +275,9 @@ class DashboardRepository:
             WHERE s.streamer_id = %s
         """, (streamer_id,))
 
+    async def reserves(self, streamer_id: str) -> list[dict]:
+        return (await self._one("SELECT public.ledger_creator_reserve_own(%s) AS r", (streamer_id,)))["r"]
+
     async def donation_stats(self, streamer_id: str, *, day: tuple[datetime, datetime],
                              month: tuple[datetime, datetime]) -> dict:
         # PAY-15 stage 4 (S4-D2, S4-D4): revenue is NET of applied reversals; the reversed sums are reported next to
@@ -285,7 +315,8 @@ class DashboardRepository:
         return row["n"]
 
     async def moderate(self, streamer_id: str, donation_id: str, action: str, *, actor_user_id: str | None,
-                       actor_label: str, notes: str | None, bot: BotActor | None = None) -> tuple[str, Step, dict] | None:
+                       actor_label: str, notes: str | None, bot: BotActor | None = None,
+                       only_if_hidden: bool = False) -> tuple[str, Step, dict] | None:
         """One action in ONE transaction: lock the donation (scoped to the creator), decide with
         transition(), then write the donation, the donor total, the ban and the audit row.
 
@@ -293,7 +324,8 @@ class DashboardRepository:
         all moderate through here, with the same state machine, audio job and realtime events.
 
         Returns (previous status, step, donation row), or None when this creator has no such donation.
-        NotPaid (raised by transition) rolls back with nothing written; so does any other error.
+        only_if_hidden (the bots' approve_hidden button): TextShown instead of an approval when the text is visible.
+        NotPaid (raised by transition) and TextShown roll back with nothing written; so does any other error.
         Concurrent actions on one donation serialise on the row lock: the second sees the new state.
         """
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
@@ -312,6 +344,8 @@ class DashboardRepository:
             step = transition(action, payment_status=current["payment_status"],
                               moderation_status=current["moderation_status"],
                               message_visible=current["message_visible"], donor_banned=banned)
+            if step.approve and only_if_hidden and current["message_visible"]:
+                raise TextShown()  # under the row lock: an unhide has either committed before this or waits
             if step.result == "applied":
                 # The audit row is written BEFORE _write_donation: migration 0055's donations_moderation_audit_guard
                 # refuses a runtime-role moderation_status change (the UPDATE in _write_donation) that has no matching

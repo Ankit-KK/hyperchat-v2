@@ -3,7 +3,13 @@
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState } from "react";
 import { partners, type Ctx, type VerificationEvent } from "../lib/admin";
-import { VERIFICATION_FIELDS, payoutText, verificationBody } from "../lib/funds";
+import {
+  VERIFICATION_FIELDS,
+  longNumberHint,
+  payoutText,
+  verificationApproval,
+  verificationBody,
+} from "../lib/funds";
 import { when } from "./applications";
 import type { useGuard } from "./approval";
 import { useRun } from "./kyc";
@@ -16,7 +22,8 @@ type Agency = { id: string; name: string; status: string };
  * An agency's payee verification (backend 0104, G7). Masked payment details only: the API refuses a full account
  * number and never returns the evidence. The newest event decides, and a revocation stops invoice approval and
  * payment at once. Recording a verification pays nothing. While no country is enabled, the API refuses to verify and
- * says so (country_not_enabled): its sentence is shown as it is.
+ * says so (country_not_enabled): its sentence is shown as it is. Both actions always need a passkey, and a verification
+ * is approved for exactly the details, reason and evidence entered here, a revocation for its reason and evidence.
  */
 export function AgencyVerification({ agency, ctx, guard }: { agency: Agency; ctx: Ctx; guard: Guard }) {
   const data = useList(ctx, () => partners.verification(agency.id), [agency.id]);
@@ -29,18 +36,28 @@ export function AgencyVerification({ agency, ctx, guard }: { agency: Agency; ctx
   const [problem, setProblem] = useState<string | null>(null);
   const read = data.data;
 
+  const newest = read?.events[0];
+  const hint = longNumberHint(fields);
+
   function submit(action: "verify" | "revoke") {
     const built = verificationBody({ action, fields, evidence, reason });
     setProblem(built.ok ? null : built.text);
     if (!built.ok) return;
     void run(
-      () =>
-        guard(
-          { action: "agency.verification.record", target: `agency:${agency.id}` },
-          { action },
+      async () => {
+        const params = await verificationApproval(built.body, newest?.id ?? null);
+        return guard(
+          { action: "agency.verification.record", target: `agency:${agency.id}`, params },
+          params,
           (g) => partners.recordVerification(agency.id, built.body, g),
-          { who: `the agency "${agency.name}"` },
-        ),
+          {
+            who:
+              `the agency "${agency.name}"` +
+              (action === "revoke" && newest ? ` recorded as: ${eventLine(newest)}` : ""),
+            always: true,
+          },
+        );
+      },
       () => (action === "verify" ? "Verification recorded." : "Verification revoked."),
     ).then((ok) => ok && (setFields({}), setEvidence(""), setReason("")));
   }
@@ -77,7 +94,8 @@ export function AgencyVerification({ agency, ctx, guard }: { agency: Agency; ctx
           onSubmit={(e) => e.preventDefault()}
         >
           <p className="text-xs text-muted-foreground">
-            Masked details only: never a full account number. Fill in what the agency&apos;s country requires.
+            Masked details only: never a full account number. Long numbers are refused, except as tax or
+            registration numbers. Fill in what the agency&apos;s country requires.
           </p>
           <div className="flex flex-wrap gap-2">
             {VERIFICATION_FIELDS.map(([key, label]) => (
@@ -92,6 +110,9 @@ export function AgencyVerification({ agency, ctx, guard }: { agency: Agency; ctx
               </div>
             ))}
           </div>
+          <p role="status" className="text-sm">
+            {hint}
+          </p>
           <div className="flex flex-wrap items-end gap-2">
             <div className="flex flex-col gap-1">
               <Label htmlFor={ids.evidence}>Evidence (documents or notes; kept, never shown again)</Label>
