@@ -346,6 +346,18 @@ describe("after signing, a later answer leaves no remark and no end time on the 
     expect(anywhere()).toBeNull();
   });
 
+  it("when the agency's verification is revoked further down the page", async () => {
+    routes["POST /api/v1/admin/agencies/g1/verification"] = () => answer({ error: "Not now" }, 409);
+    await show();
+    await sign1();
+    type("Agency", "g1");
+    await screen.findByRole("button", { name: "Revoke the verification…" });
+    type("Reason (required to revoke)", "Account closed");
+    await press("Revoke the verification…");
+    expect(await screen.findByText("Not now")).toBeTruthy();
+    expect(anywhere()).toBeNull();
+  });
+
   it("when the clearance ends while the page is open", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     try {

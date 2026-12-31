@@ -47,6 +47,7 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
   const [sent, setSent] = useState(0);
   const guard: Guard = async (...args) => {
     setSent((n) => n + 1);
+    forget(); // a change sent from anywhere on this page may end what an earlier notice allows
     try {
       return await send(...args);
     } finally {
