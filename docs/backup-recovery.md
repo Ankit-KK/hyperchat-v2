@@ -367,6 +367,7 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 | The auto-activation switch (migration 0042) | `onboarding_settings_events` in the damaged database's remains; the owner's record | `restore_check` lists `auto_activation_on_after_restore` when the restored set has it on: turn it off before any service starts, and on again only on owner approval |
 | Passwords changed after the set (the old hash is back) | resets: `password_reset_completed`; a successful change logs no event | every admin: `password_hash = NULL` (they reset by email); tell users to change theirs again |
 | Agency owners' passwords changed after the set (the old password works again; the sessions step does not stop a new sign-in with it) | `agency_password_reset_completed` events (they name `agency_account_id`): make each named account's password unusable, as postgres: `UPDATE public.agency_accounts SET password_hash = 'unusable: reset after a restore' WHERE id = '<agency_account_id>'`; the owner then resets it by email | the same statement without `WHERE`, for every agency account; tell the agencies to reset |
+| Webhook secrets of Razorpay, Stripe and Didit (they are in the database: a secret replaced after the set is back, and the one in use now is gone) | the owner's records of each change; the audit rows of the damaged database's remains | **before any service starts**, make sure that no replaced secret is accepted: put in the present secret with the provider's own tool (`docs/payments-api.md`, `docs/kyc.md`; Didit: `etl.kyc_provider_config` for the primary account, `etl.kyc_provider_account update --new-secret` for every other), so that the old one is deleted, not only added to. If it is not certain which one the set holds, make a new one at the provider. The same for a server that only tests a restore and can be reached from outside |
 | Passkey revocations and recoveries | the operator's records; the rights list printed before the restore | `python -m app.stepup.operator recover` for every admin |
 | OBS-token revocations | (the OBS links step: every restored link is ended, always) | same; creators make new links |
 | Records of the admin account history (0114; those written after the set are gone) | the security log lists the same actions for that time | keep the gap: never write them back into `admin_account_events`, they would look like original records |
@@ -395,6 +396,7 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 | Stored emails (migration 0112: the set may say `waiting` for an activation or Partner application email that was sent after it) | nothing to re-apply | **before the worker starts, as the owner:** `SELECT public.email_delivery_restart();` It marks what is open as `unknown` and starts anew, so nobody gets an email twice. Also before going forward again after a rollback to a release without 0112 |
 | Moderator removals | `moderator_removed` events | review each creator's moderators with the creator |
 | Owner transfers | `creator_owner_transferred` events | transfer again from the owner's records |
+| Identity results (a decline or expiry after the set is undone) | Didit's own list | "Identity approvals after a restore", below |
 | Creator suspensions | `creator_status_changed` events; witness lines once its history started | suspend again |
 | Didit account revocations | `etl.kyc_provider_account revoke` output; `witness-sync` lines | revoke again |
 | Step-up enforcement state | the newest manifest's `stepup_enforcement` of any set, local or off-site, or the owner's record | treat it as `active`: re-activate before any admin write |
@@ -404,6 +406,51 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 - `stepup_enforcement_behind` means the restored set predates activation, so admin writes would lose step-up until the state is re-activated.
 
 `restore_check` also checks that the restored state matches the set's own manifest (`stepup_matches_manifest`).
+
+### Identity approvals after a restore (mandatory, every kind of restore)
+A restored database shows Didit's results as they were in the set. A person whom Didit declined or let expire later reads
+"approved" again, and the KYC witness does not notice. So every creator with an approved owner is held before the API
+starts, and each hold is lifted only after a check at Didit. While a creator is held, new donations and activation stop.
+
+**Before any service starts [APPROVAL]**, in this order:
+1. **The Didit configuration first** (`docs/kyc-rollout.md`, "Didit accounts"): bring the workflow, the accounts and their
+   webhook secrets to the state of today. A workflow change made after the set had ended older approvals; the restore revives them.
+2. **The witness file must exist**, readable by the API's user; the command refuses without it. If the restored database has KYC
+   history, install the newest copy ("KYC restore witness", above), never an empty file. Without history (draft, generation 0):
+   create it as in `docs/kyc-rollout.md`, "Server setup". Created by root alone, the API could not read it and would refuse every new donation.
+3. If the witness shows a lost activation or closure: `activate` or `close` first.
+4. **Hold,** as root, from `<release>/backend`, with a migration DSN that names the restored database and `HYPERCHAT_KYC_WITNESS_PATH` of the environment:
+   `bash <checkout>/deploy/tools/restore-services.sh <dev|prod> check && <release>/venv/bin/python -B -m app.kyc.operator hold-approved --operator NAME --detail "restore of <set>" --confirm-database <restored database>`
+
+   | Exit | Meaning |
+   |---|---|
+   | 0 | done: go on |
+   | 3 | every approved owner is held, but the printed creators still accept donations on grace. Look each printed owner up at Didit, by our user id, and write the result down. If one was declined or expired, run the command again with `--creator <id>` for that creator: it ends the grace for good. Go on when every printed owner is checked |
+   | 2 | nothing was changed: start nothing |
+   | any other, or no exit code | the holds may be saved without a witness line: start nothing, find the cause, run it again |
+
+   **No `held` line although Didit's list shows approved people:** the configuration is wrong (another environment or workflow).
+   The command cannot notice that. Start nothing, correct step 1 and run it again.
+
+   Keep the output: it names the restriction of each creator. A second run adds nothing. If the Didit configuration is changed
+   afterwards, run it again.
+5. **A release without this command:** compare with Didit's own list instead, by our user id, every person who is approved in the
+   restored database **and** the owner of every creator on grace; somebody declined after the set can be on grace again.
+   `python -B -m app.kyc.operator report --json` prints both. If one person is approved here and not at Didit, or is on grace here
+   and was declined or expired at Didit, start nothing and tell the owner.
+
+**Until every held owner has been checked:**
+- approve, export and pay **no payout**;
+- activate **no agency partnership**;
+- give **no creator** to a person whose approval was not checked: the hold covers only the creators that existed when it ran.
+
+**Lifting, one owner at a time**, once the API runs:
+1. Look the person up in Didit's own list by our user id, **all** their sessions: the database does not know those made after the set.
+2. An administrator refreshes the person (`POST /api/v1/admin/users/{id}/kyc/refresh`). It records a decline or an expiry of the newest
+   session the database knows. It never approves; for an approval that still stands it answers `approval_needs_webhook`.
+3. If a later session exists only at Didit, or the newest result there is not an approval: do not lift, tell the owner.
+4. Otherwise `lift-restriction`, with what was found at Didit in `--note`. It is refused until `acknowledge-restore`, if the
+   witness showed a mismatch.
 
 ### Transcription after a restore (mandatory, every kind of restore; migration 0116)
 A donation gets at most 3 transcription requests and 3 provider calls, for good. A restore loses the records made after
@@ -623,6 +670,8 @@ not run, start it first and look again: after the stop nobody can tell any more.
      **Back again:** "Going back", below.
      The old database stays closed until the owner lets it be deleted; its closing moves with the rename.
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
+   - **Identity approvals [APPROVAL]:** hold every creator whose owner the restored database calls approved, before any service
+     starts: "Identity approvals after a restore", above.
    - **Transcription [APPROVAL]:** "Transcription after a restore", above.
 6. **Start the services [APPROVAL]**, only after the sessions step, the OBS links step **and** the emailed links step have exited 0, all three
    once more with `--check-only`, with the name and port in `api.env`; the sessions check shows the restored database's oid:
@@ -827,6 +876,8 @@ check() { (
      repository or CI. Delete every copy, and the `diff`, when every line is explained and the owner has accepted the result, at the
      latest 30 days after the work.
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
+   - **Identity approvals [APPROVAL]:** hold every creator whose owner the restored database calls approved, before any service
+     starts: "Identity approvals after a restore", above.
    - **Transcription [APPROVAL]:** "Transcription after a restore", above. Leave `HYPERCHAT_SARVAM_API_KEY` out of the new `api.env` until its last step.
 8. **DNS:** TLS (certbot), DNS to the new IP.
 9. **Services [APPROVAL]**, only after the sessions step, the OBS links step **and** the emailed links step have exited 0, all three once more with `--check-only` as they
@@ -834,7 +885,7 @@ check() { (
    verifier first, then the API, then the units it lists (hold media deletion first: "Service recovery order", step 5), then the same `start` again.
    The backup timers after that.
 10. **Checks:** `check_isolation.sh`, smoke tests (`deploy/README.md`).
-11. **Reconcile:** Razorpay and Didit.
+11. **Reconcile:** Razorpay, and Didit by lifting the holds one by one ("Identity approvals after a restore", above).
 
 ### Lost storage credentials
 - **Upload token lost or leaked:** revoke it in the provider console **[APPROVAL]** and issue a new backup-only token.
