@@ -138,6 +138,7 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
       {reports.data && (
         <TransferReports
           rows={reports.data.exceptions}
+          more={reports.data.more}
           numbers={Object.fromEntries((list.data?.invoices ?? []).map((i) => [i.id, i.invoice_number]))}
           ctx={ctx}
           busy={busy}

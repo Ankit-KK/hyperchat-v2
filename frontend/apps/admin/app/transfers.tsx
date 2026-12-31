@@ -489,16 +489,17 @@ function Report({ row, number, ...shared }: Shared & { row: TransferException; n
 
 export function TransferReports({
   rows,
+  more,
   numbers,
   ...shared
-}: Shared & { rows: TransferException[]; numbers: Record<string, string> }) {
+}: Shared & { rows: TransferException[]; more: boolean; numbers: Record<string, string> }) {
   return (
     <section aria-labelledby="transfers-heading" className="space-y-2">
       <h3 id="transfers-heading" className="font-semibold">
         Reported transfers for the owner to decide
       </h3>
       {rows.length === 0 && <p className="text-muted-foreground">None.</p>}
-      {rows.length >= 1000 && <p>There may be more reports than shown.</p>}
+      {more && <p>There may be more reports than shown.</p>}
       <ul className="space-y-3">
         {rows.map((row) => (
           <Report key={row.id} row={row} number={numbers[row.invoice_id] ?? row.invoice_id} {...shared} />
