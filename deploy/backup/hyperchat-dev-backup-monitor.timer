@@ -1,0 +1,14 @@
+[Unit]
+Description=HyperChat DEV backup monitor schedule (04:15 and 16:15 UTC)
+
+[Timer]
+# 04:15 follows the DEV backup (02:00-02:11), the production backup (02:30 +- 10 min) and both cleanup jobs (~03:20, ~03:50);
+# 16:15 re-checks persistent conditions and anything left PENDING. Persistent= runs a missed check at the next boot.
+OnCalendar=*-*-* 04:15:00 UTC
+OnCalendar=*-*-* 16:15:00 UTC
+Persistent=true
+AccuracySec=1min
+RandomizedDelaySec=0
+
+[Install]
+WantedBy=timers.target

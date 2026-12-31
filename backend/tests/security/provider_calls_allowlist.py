@@ -190,6 +190,8 @@ CONNECTS = {
     (".github/scripts/secret-scan.sh", "curl"): "the secret scanner's program file",
     (".github/workflows/ci.yml", "curl"): "installs curl for the scripts it runs",
     (".github/workflows/dev-website-build.yml", "curl"): "asks the website it has just built, on the same machine",
+    ("deploy/backup/hyperchat-dev-backup-monitor", "subprocess"): "systemctl and journalctl; curl for the backup check's "
+                                                                  "alarm and sign of life, addresses from root files",
     ("deploy/backup/hyperchat-offsite-notify", "curl"): "the backup's alarm and sign of life; addresses from a root file",
     ("deploy/pgpolicy/hyperchat-pgcheck-notify", "curl"): "the package check's alarm; address from a root file",
     ("deploy/pay15-6b/common.sh", "curl"): "our own health page",

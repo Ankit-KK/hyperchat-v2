@@ -1,6 +1,8 @@
 """deploy/backup units and templates: each environment backs up its own database with its own tools and directory,
 off-site copies are separate, disabled until configured, hardened, and never read the API's environment file."""
 
+import ast
+import hashlib
 import re
 
 import pytest
@@ -87,7 +89,7 @@ def test_backup_files_hold_no_credentials_or_endpoints():
 # ── DEV's cluster drop-ins (Oracle / PostgreSQL 17 relocation) ───────────────────────────────────────────────────────
 
 def test_dev_backup_cluster_dependency_lives_in_exactly_one_of_two_drop_ins():
-    drop_ins = sorted(p.name for p in (BACKUP / DROPIN_DIR).iterdir())
+    drop_ins = sorted(p.name for p in (BACKUP / DROPIN_DIR).glob("cluster-*"))
     assert drop_ins == ["cluster-15-restoretest.conf", "cluster-17-hyperchat_dev.conf"]
     old = unit(f"{DROPIN_DIR}/cluster-15-restoretest.conf")  # the shared VPS: exactly the two lines the unit had
     assert old == {"[Unit]After": "postgresql@15-restoretest.service",
@@ -110,3 +112,42 @@ def test_the_dev_backup_unit_and_its_cluster_drop_in_are_installed_together():
     assert steps, "no install step for the DEV backup unit"
     for line in steps:
         assert f"{DROPIN_DIR}/cluster-" in line, line  # unit and drop-in in one step, never the unit alone
+
+
+# ── DEV's own drop-ins and its backup monitor (S0-6) ─────────────────────────────────────────────────────────────────
+
+def test_dev_drop_ins_only_set_what_the_host_decides():
+    assert unit(f"{DROPIN_DIR}/retention.conf") == {"[Service]Environment": "HYPERCHAT_BACKUP_KEEP_DAYS=3650"}
+    assert unit("hyperchat-dev-offsite.service.d/alert.conf") == {
+        "[Unit]OnFailure": "hyperchat-offsite-alert@%n.service", "[Unit]OnSuccess": "hyperchat-offsite-ok@%n.service"}
+    lines = (BACKUP / "hyperchat-dev-offsite.timer.d/schedule.conf").read_text().splitlines()
+    assert lines[1:3] == ["OnCalendar=", "OnCalendar=*-*-* 05:30:00 UTC"]  # the empty line first: replace, not add
+
+
+def test_the_monitor_expects_the_backup_files_of_this_repository():
+    """The monitor reports CONFIG_CHANGED when an installed file differs from its pin: a change to one of these files and
+    the new pin belong in one commit (and one installation)."""
+    pins = {node.targets[0].id: ast.literal_eval(node.value)
+            for node in ast.parse((BACKUP / "hyperchat-dev-backup-monitor").read_text(encoding="utf-8")).body
+            if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in
+            ("SCRIPT_SHA", "SVC_SHA", "TMR_SHA", "DROPINS")}
+
+    def sha(name):
+        return hashlib.sha256((BACKUP / name).read_bytes()).hexdigest()
+    assert pins == {"SCRIPT_SHA": sha("hyperchat-pgbackup.sh"), "SVC_SHA": sha("hyperchat-dev-pgbackup.service"),
+                    "TMR_SHA": sha("hyperchat-dev-pgbackup.timer"),
+                    "DROPINS": {name: sha(f"{DROPIN_DIR}/{name}")
+                                for name in ("cluster-17-hyperchat_dev.conf", "retention.conf")}}
+
+
+def test_the_document_names_the_hash_of_the_monitor_in_this_repository():
+    """The same program as on DEV, comments shortened: its hash differs from DEV's, and the document gives both."""
+    here = hashlib.sha256((BACKUP / "hyperchat-dev-backup-monitor").read_bytes()).hexdigest()
+    assert f"- here: `{here}`" in (REPO / "docs/backup-recovery.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ["notify", "failed", "test"])
+def test_the_monitor_units_with_a_network_carry_only_the_example_address(name):
+    text = (BACKUP / f"hyperchat-dev-backup-monitor-{name}.service.example").read_text(encoding="utf-8")
+    deny = [line for line in text.splitlines() if line.startswith("IPAddressDeny=")]
+    assert len(deny) == 1 and deny[0].split()[-1] == "203.0.113.10/32"  # the host's own address is filled in on the host

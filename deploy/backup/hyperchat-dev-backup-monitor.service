@@ -1,0 +1,68 @@
+[Unit]
+Description=HyperChat DEV backup monitor: check (read-only judgement of the DEV PostgreSQL backups; no network, no secrets)
+OnSuccess=hyperchat-dev-backup-monitor-notify.service
+OnFailure=hyperchat-dev-backup-monitor-failed.service
+# Independent of the backup units on purpose: no Requires=, Wants=, BindsTo= or After= on hyperchat-dev-pgbackup.*,
+# so a broken, failed or missing backup unit cannot stop or skip this check.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hyperchat-dev-backup-monitor --check
+# 0 OK, 10 WARNING, 11 CRITICAL, 12 PENDING are completed judgements (the notifier then runs); anything else (2 refused,
+# 70 internal error, a signal or a timeout) fails the unit and starts the OnFailure= alert.
+SuccessExitStatus=10 11 12
+TimeoutStartSec=15min
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+# Identity: the monitor's own system user, never root.
+User=hyperchat-devmon
+Group=hyperchat-devmon
+StateDirectory=hyperchat-dev-backup-monitor
+StateDirectoryMode=0700
+# The one privilege: read and search, never write, of root-only files: the DEV backup tree, the DEV backup script, the journal.
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+# No network: local sockets (the D-Bus system bus) only; it holds no alert secret.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+# What the read privilege can see. /etc, /var and /run/postgresql are empty views with only the files the check reads bound back
+# read-only (an allowlist: secrets, other services' files, production paths and every database socket stay out of view); /home,
+# /root and /run/user are empty; the credentials of other units and the manager socket are
+# inaccessible. Nothing the host can see is writable except the state directory: /tmp, /var/tmp, /home, /root, /run/user and
+# /dev/mqueue exist only in this unit's namespace, and the host's /dev/shm, /run/lock and /run/shm are inaccessible (F-1).
+ProtectSystem=strict
+ProtectHome=tmpfs
+PrivateTmp=yes
+PrivateDevices=yes
+# not needed by this unit
+InaccessiblePaths=-/dev/shm -/run/lock -/run/shm
+PrivateIPC=yes
+TemporaryFileSystem=/etc:ro /var:ro /run/postgresql:ro /opt:ro /srv:ro /mnt:ro /media:ro /boot:ro
+BindReadOnlyPaths=/etc/passwd -/etc/nsswitch.conf -/etc/ld.so.cache /etc/machine-id -/etc/environment
+BindReadOnlyPaths=/etc/systemd/system -/etc/systemd/system.conf -/etc/systemd/system.conf.d -/etc/postgresql/17/hyperchat_dev/postgresql.conf
+BindReadOnlyPaths=-/run/postgresql/17-hyperchat_dev.pid /var/backups/hyperchat-dev /var/log/journal
+InaccessiblePaths=-/run/credentials -/run/systemd/private
+# not needed by this unit
+InaccessiblePaths=-/run/cloud-init -/usr/share/chrony
+# not needed by this unit
+InaccessiblePaths=-/swapfile
+# v2.7: time service runtime directory; no unit needs it.
+InaccessiblePaths=-/run/chrony
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
