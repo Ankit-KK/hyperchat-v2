@@ -49,6 +49,7 @@ def _load(path: Path):
 
 ROLES = _load(MIGRATIONS / "runtime_roles.py")
 MIGRATION = _load(MIGRATIONS / "versions" / "0114_admin_account_history.py")
+NEWEST = _load(MIGRATIONS / "versions" / "0156_settlement_sync_controls.py")  # admin_closed_history's text
 
 
 def records(*subjects: str, columns=COLUMNS) -> list[tuple]:
@@ -304,7 +305,7 @@ def test_with_a_grant_its_administrator_is_named_whoever_the_api_names(with_pass
 
 # ── Rights, as each role itself ─────────────────────────────────────────────────────────────────────────────────
 
-CLOSED = tuple(source[0] for source in MIGRATION.CLOSED_SOURCES)
+CLOSED = tuple(source[0] for source in NEWEST.CLOSED_SOURCES)
 
 
 def test_no_runtime_role_writes_the_record_and_the_closed_tables_stay_closed(env):
@@ -357,12 +358,29 @@ PLANTED = [
      ("settlement_receipt_recorded", None, "operator", None)),
     ("ledger_settlement_sync_requests", dict(id=1, provider="razorpay", requested_by=ACTOR, grant_id=X, requested_at=NOW),
      ("settlement_sync_requested", ACTOR, "account", None)),
+    *(("ledger_settlement_sync_switches", dict(id=n, provider=provider, enabled=on, reason=MARK, changed_by=ACTOR,
+                                               grant_id=X, changed_at=NOW), (f"settlement_sync_switch_{provider}_{state}", ACTOR,
+                                                                 "account", None))
+      for n, provider, on, state in ((1, "razorpay", True, "on"), (2, "stripe", False, "off"))),
     ("ledger_payout_rules", dict(id=1, provider="razorpay", payable=False, requires_funds_control=True, holdback_days=1,
                                  reserve_bp=1, reserve_days=1, effective_from=NOW, reason=MARK, recorded_by=MARK,
                                  recorded_at=NOW), ("payout_rule_recorded", None, "operator", None)),
     ("ledger_creator_rates", dict(id=1, streamer_id=CREATOR, fee_bp=987, tds_bp=1, effective_from=NOW, previous_fee_bp=1,
                                   previous_tds_bp=1, actor_user_id=ACTOR, actor_email=MARK, reason=MARK, recorded_at=NOW),
      ("creator_fee_changed", ACTOR, "account", CREATOR)),
+    ("ledger_creator_reserve_events", dict(id=1, entry_no=1, streamer_id=CREATOR, kind="rate", step="imposed", rate_bp=987,
+                                           reason=MARK, creator_text=MARK, release_condition=MARK, review_on="2026-12-31",
+                                           evidence_ref=MARK, evidence_sha256="a" * 64, actor_user_id=ACTOR, grant_id=X,
+                                           recorded_at=NOW), ("creator_reserve_recorded", ACTOR, "account", CREATOR)),
+    ("ledger_adjustments", dict(id=1, streamer_id=CREATOR, kind="adjustment", amount_inr_paise=987, reason=MARK,
+                                evidence_ref=MARK, evidence_sha256="a" * 64, actor_user_id=ACTOR, actor_email=MARK,
+                                grant_id=X, entry_no=1, recorded_at=NOW),
+     ("creator_adjustment_recorded", ACTOR, "account", CREATOR)),
+    ("ledger_payout_restore_confirmations", dict(id=1, database_identity=MARK, fingerprint_sha256="a" * 64, reserve_steps=987,
+                                                 adjustments=987, exports=987, exported_voids=987, reason=MARK, evidence_ref=MARK,
+                                                 evidence_sha256="a" * 64,
+                                                 actor_user_id=ACTOR, grant_id=X, confirmed_at=NOW),
+     ("payout_restore_confirmed", ACTOR, "account", None)),
     ("payment_recovery_events", dict(id=1, order_id="MARKED", operator=MARK, reason=MARK, enhanced_review=False,
                                      result="refused", refusal="marked", created_at=NOW),
      ("payment_recovery_run", None, "operator", None)),
@@ -397,14 +415,16 @@ def test_the_closed_tables_show_a_time_a_code_and_who_and_nothing_else(env):
         for table, cols, _ in PLANTED:
             conn.execute(f"INSERT INTO closed_fixture.{table} ({', '.join(cols)}) VALUES "
                          f"({', '.join(['%s'] * len(cols))})", list(cols.values()))
-        conn.execute(MIGRATION.CLOSED_SQL.replace("public.", "closed_fixture."))
+        conn.execute(NEWEST.CLOSED_SQL.replace("public.", "closed_fixture."))
         ask = "SELECT * FROM closed_fixture.admin_closed_history(%s, %s)"
         cur = conn.execute(ask, (NOW, "2026-12-11"))
-        assert [c.name for c in cur.description] == ["created_at", "action", "actor_user_id", "actor_type", "creator_id"]
+        assert [c.name for c in cur.description] == ["created_at", "action", "actor_user_id", "actor_type", "creator_id",
+                                                       "proof"]
         rows = cur.fetchall()
         assert conn.execute(ask, ("2026-12-01", NOW)).fetchall() == []  # the end is not included
-    got = sorted((a, u and str(u), t, c and str(c)) for _, a, u, t, c in rows)
+    got = sorted((a, u and str(u), t, c and str(c)) for _, a, u, t, c, _ in rows)
     assert got == sorted((e for _, _, e in PLANTED if e), key=lambda e: e[0])
+    assert {(r[1].startswith("settlement_sync_switch_"), r[5]) for r in rows} == {(True, "passkey"), (False, None)}
     assert "marked" not in str(rows).lower() and "987" not in str(got).replace(ACTOR, "").replace(CREATOR, "")
 
 

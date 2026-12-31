@@ -1391,6 +1391,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/ledger/creators/{streamer_id}/adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Creator Adjustments
+         * @description `written_off_too_much`: write-offs that were too high, the oldest first. The first open one carries the two `ways` to
+         *     decide on it; the deduction is the default, leaving the money is always the owner's own choice.
+         */
+        get: operations["creator_adjustments_api_v1_admin_ledger_creators__streamer_id__adjustments_get"];
+        put?: never;
+        /** Record Adjustment */
+        post: operations["record_adjustment_api_v1_admin_ledger_creators__streamer_id__adjustments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/creators/{streamer_id}/fee": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Creator Fee
+         * @description A creator's platform fee now (0154), in basis points: the fee in force and since when (current_source "default"
+         *     with no start when no rate is recorded), the changes scheduled after it (soonest first, at most 50, with their
+         *     total), all read at one database time `as_of`. changes_active is false: owner condition L-FEE-2 has no record yet,
+         *     so a screen shows the fee and offers no change.
+         */
+        get: operations["creator_fee_api_v1_admin_ledger_creators__streamer_id__fee_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates": {
         parameters: {
             query?: never;
@@ -1412,6 +1457,72 @@ export interface paths {
          *     exactly this creator, fee, time and reason, even while step-up enforcement is draft.
          */
         post: operations["set_fee_rate_api_v1_admin_ledger_creators__streamer_id__fee_rates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/creators/{streamer_id}/reinstatements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Creator Reinstatements
+         * @description Notes on debts that stand again because the donation that covered them was rejected. A note moves no money, and
+         *     the notes are never added up: `owed_now_inr_paise` comes from the balance.
+         */
+        get: operations["creator_reinstatements_api_v1_admin_ledger_creators__streamer_id__reinstatements_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/creators/{streamer_id}/reserve-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reserve Preview
+         * @description What a fixed amount would hold and leave payable, beside what it is now. Writes nothing.
+         */
+        get: operations["reserve_preview_api_v1_admin_ledger_creators__streamer_id__reserve_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/creators/{streamer_id}/reserves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Creator Reserves
+         * @description The creator's reserves in force and every step, newest first; what is held and payable now; and, for a fixed amount, each
+         *     event since it was set that can have made it smaller or larger.
+         */
+        get: operations["creator_reserves_api_v1_admin_ledger_creators__streamer_id__reserves_get"];
+        put?: never;
+        /**
+         * Record Reserve
+         * @description The answer lists the batches with this creator that are already exported: they stay as they are.
+         */
+        post: operations["record_reserve_api_v1_admin_ledger_creators__streamer_id__reserves_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1475,6 +1586,28 @@ export interface paths {
          * @description The provisional FX records (0083), unsettled ones first, with the unsettled count and INR total (L-FX-1).
          */
         get: operations["fx_records_api_v1_admin_ledger_fx_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/reserves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reserves
+         * @description Every reserve in force, the earliest review date first, with how many are past it (nothing ends by itself).
+         *     `exported_batches`: batches with this creator that were already exported when the step was recorded; the step does not
+         *     change them, so the owner looks at them separately.
+         */
+        get: operations["reserves_api_v1_admin_ledger_reserves_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1579,6 +1712,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/ledger/settlements/sync/switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch Sync */
+        post: operations["switch_sync_api_v1_admin_ledger_settlements_sync_switch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/ledger/settlements/transfers": {
         parameters: {
             query?: never;
@@ -1594,6 +1744,33 @@ export interface paths {
          * @description Record or correct an international transfer. Closed until gate P-14: the database refuses every one.
          */
         post: operations["record_transfer_api_v1_admin_ledger_settlements_transfers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/settlements/{provider}/{settlement_ref}/lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Settlement Lines
+         * @description One settlement's lines (0155), by line, with the totals per currency over all of them. Fee and tax each carry a
+         *     status: reported (0 included), not_reported_by_provider (amount null; Stripe's tax always) or unverified_historical
+         *     (stored before 0155: amount null, the stored value apart as unverified_stored_minor). A total is given only when
+         *     every line's value is reported. Each line's provider hold and
+         *     HyperChat hold are labelled by source; neither provider gives a hold reason. A HyperChat hold is held while it has a
+         *     reason: a payout block, stopped_by_another_donation (a block of another donation of this creator, not named),
+         *     donation_not_approved or withheld_by_payout_rule (the payout figures' own rule), or an agency commission reason,
+         *     commission_record_missing included. Read only: nothing is released.
+         */
+        get: operations["settlement_lines_api_v1_admin_ledger_settlements__provider___settlement_ref__lines_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1775,6 +1952,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/payments/lost-reversals/{donation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Review Lost Reversal
+         * @description What the provider shows now for this payment, and what a record of it would change. Writes nothing.
+         */
+        get: operations["review_lost_reversal_api_v1_admin_payments_lost_reversals__donation_id__get"];
+        put?: never;
+        /**
+         * Record Lost Reversal
+         * @description Step-up payment.reversal.record on donation:{id} with {evidence, payment, reason, references}: the reviewed
+         *     evidence hash. Owner account only, a passkey in draft enforcement too. Every refusal leaves the grant unspent.
+         */
+        post: operations["record_lost_reversal_api_v1_admin_payments_lost_reversals__donation_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/payments/refund-queue": {
         parameters: {
             query?: never;
@@ -1910,7 +2112,7 @@ export interface paths {
         };
         /**
          * Download Manifest
-         * @description The stored bytes, unchanged, so the file's SHA-256 is the recorded one.
+         * @description The stored bytes, unchanged, so the file's SHA-256 is the recorded one. X-Batch-Stopped: a line of it was voided.
          */
         get: operations["download_manifest_api_v1_admin_payouts_batches__batch_id__manifest_get"];
         put?: never;
@@ -1939,6 +2141,89 @@ export interface paths {
          * @description Step-up payout.batch.reject on payout-batch:{id} with {reason}. Voids every instruction of the batch.
          */
         post: operations["reject_batch_api_v1_admin_payouts_batches__batch_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payouts/restore-confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Restore State */
+        get: operations["restore_state_api_v1_admin_payouts_restore_confirmation_get"];
+        put?: never;
+        /** Confirm Restore */
+        post: operations["confirm_restore_api_v1_admin_payouts_restore_confirmation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Reports
+         * @description Stored reports, newest period first: identity and hashes (not the figures).
+         */
+        get: operations["list_reports_api_v1_admin_reports_get"];
+        put?: never;
+        /**
+         * Request Report
+         * @description A report for a range of completed Asia/Kolkata days. The same range again answers the stored version (200).
+         */
+        post: operations["request_report_api_v1_admin_reports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/reports/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Report
+         * @description One version: the stored JSON and CSV text exactly as hashed.
+         */
+        get: operations["get_report_api_v1_admin_reports__report_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/reports/{report_id}/correct": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Correct Report
+         * @description Make a corrected NEW version from the ledger as it is now (step-up report.correct on report:{id}; the recorded
+         *     owner only). The older versions stay. The same figures again create nothing.
+         */
+        post: operations["correct_report_api_v1_admin_reports__report_id__correct_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2445,6 +2730,47 @@ export interface paths {
          *     as a creator's profile picture is, stored privately and shown as a signed link valid ten minutes.
          */
         put: operations["put_logo_api_v1_agency_profile_logo_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/statements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Statements
+         * @description This agency's statements, newest period first.
+         */
+        get: operations["list_statements_api_v1_agency_statements_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/statements/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Statement
+         * @description One statement: the stored JSON and CSV. Another agency's, an unknown one and one outside this agency's access
+         *     answer exactly the same 404.
+         */
+        get: operations["get_statement_api_v1_agency_statements__report_id__get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -3214,6 +3540,27 @@ export interface paths {
          *     removed link, owner transfer, deactivation, lost admin role or assurance) stops delivery to it at the next event.
          */
         get: operations["dashboard_realtime_api_v1_dashboard_streamers__streamer__realtime_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dashboard/streamers/{streamer}/reserves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Creator Reserves
+         * @description What HyperChat holds back of the creator's earnings: the amount or rate, what it applies to, the reason, when it
+         *     ends and the review date. Empty without one.
+         */
+        get: operations["creator_reserves_api_v1_dashboard_streamers__streamer__reserves_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4499,6 +4846,33 @@ export interface components {
             /** Username */
             username?: string | null;
         };
+        /**
+         * AdjustmentIn
+         * @description A write-off that was too high (`written_off_too_much` in the list) is resolved with `resolves`: usually a deduction, so
+         *     an amount below 0. Only then the kind may be left out. Leaving the money with the creator needs kind `write_off_left`
+         *     and the exact amount.
+         */
+        AdjustmentIn: {
+            /** Amount Inr Paise */
+            amount_inr_paise: number;
+            covers?: components["schemas"]["CoversIn"] | null;
+            /** Evidence Ref */
+            evidence_ref: string;
+            /** Evidence Sha256 */
+            evidence_sha256: string;
+            /** Follows */
+            follows?: number | null;
+            /** Kind */
+            kind?: ("adjustment" | "fee_waiver" | "write_off" | "write_off_left") | null;
+            /** Reason */
+            reason: string;
+            /** Recorded At */
+            recorded_at?: string | null;
+            /** Resolves */
+            resolves?: number | null;
+            /** Undoes */
+            undoes?: number | null;
+        };
         /** AdminDonationItem */
         AdminDonationItem: {
             /** Ai Blocked */
@@ -4791,7 +5165,7 @@ export interface components {
             /** Has Note */
             has_note: boolean;
             /** Proof */
-            proof: ("passkey" | "session") | null;
+            proof: ("passkey" | "session" | "operator") | null;
             /** Subject Id */
             subject_id: string | null;
             /** Subject Type */
@@ -4993,6 +5367,30 @@ export interface components {
             razorpay_signature: string;
         };
         /**
+         * ConfirmationIn
+         * @description What the owner compared: the values of the GET, and the evidence of the comparison.
+         */
+        ConfirmationIn: {
+            /** Adjustments */
+            adjustments: number;
+            /** Database */
+            database: string;
+            /** Evidence Ref */
+            evidence_ref: string;
+            /** Evidence Sha256 */
+            evidence_sha256: string;
+            /** Exported Voids */
+            exported_voids: number;
+            /** Exports */
+            exports: number;
+            /** Fingerprint Sha256 */
+            fingerprint_sha256: string;
+            /** Reason */
+            reason: string;
+            /** Reserve Steps */
+            reserve_steps: number;
+        };
+        /**
          * Contact
          * @description The agency's one contact. Sent whole: it replaces the stored contact.
          */
@@ -5005,34 +5403,14 @@ export interface components {
             phone?: string | null;
         };
         /**
-         * CorrectionIn
-         * @description A NEW payment record replacing a voided one of the same invoice, with the same reference. Nothing is sent to
-         *     a bank; the voided record and its void stay as they are.
+         * CoversIn
+         * @description What a lost write-off covered, as the register holds it.
          */
-        CorrectionIn: {
-            /** Correction Reason */
-            correction_reason: string;
-            /**
-             * Corrects Payment Id
-             * Format: uuid
-             */
-            corrects_payment_id: string;
-            /**
-             * Method
-             * @enum {string}
-             */
-            method: "bank_transfer" | "wire" | "other";
-            /** Note */
-            note?: string | null;
-            /**
-             * Paid On
-             * Format: date
-             */
-            paid_on: string;
-            /** Payout Line Ref */
-            payout_line_ref?: string | null;
-            /** Reference */
-            reference: string;
+        CoversIn: {
+            /** Debts */
+            debts: components["schemas"]["DebtIn"][];
+            /** Held Back */
+            held_back: string[];
         };
         /** CreatorAgency */
         CreatorAgency: {
@@ -5053,6 +5431,49 @@ export interface components {
             razorpay_account: "primary";
             /** Slug */
             slug: string;
+        };
+        /** CreatorReserve */
+        CreatorReserve: {
+            /** Amount Inr Paise */
+            amount_inr_paise: number | null;
+            /**
+             * Applies To
+             * @enum {string}
+             */
+            applies_to: "earnings_before" | "donations_after";
+            /**
+             * Changed At
+             * Format: date-time
+             */
+            changed_at: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "amount" | "rate";
+            /** Rate Bp */
+            rate_bp: number | null;
+            /** Reason */
+            reason: string;
+            /** Release Condition */
+            release_condition: string;
+            /**
+             * Review On
+             * Format: date
+             */
+            review_on: string;
+            /** Review Overdue */
+            review_overdue: boolean;
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+        };
+        /** CreatorReserves */
+        CreatorReserves: {
+            /** Reserves */
+            reserves: components["schemas"]["CreatorReserve"][];
         };
         /** CreatorStatusChange */
         CreatorStatusChange: {
@@ -5165,6 +5586,18 @@ export interface components {
             voice_tiers: {
                 [key: string]: unknown;
             }[];
+        };
+        /** DebtIn */
+        DebtIn: {
+            /** Amount */
+            amount: number;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "donation" | "adjustment";
         };
         /** DisplayNameResult */
         DisplayNameResult: {
@@ -5829,6 +6262,26 @@ export interface components {
             /** Pending Count */
             pending_count: number;
         };
+        /** RangeIn */
+        RangeIn: {
+            /** Agency Id */
+            agency_id?: string | null;
+            /**
+             * From
+             * Format: date
+             */
+            from: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "platform" | "agency";
+            /**
+             * To
+             * Format: date
+             */
+            to: string;
+        };
         /** ReceiptDocument */
         ReceiptDocument: {
             /**
@@ -5878,6 +6331,13 @@ export interface components {
             /** Supersedes */
             supersedes?: number | null;
         };
+        /** RecordIn */
+        RecordIn: {
+            /** Digest */
+            digest: string;
+            /** Reason */
+            reason: string;
+        };
         /** RefundConfirmation */
         RefundConfirmation: {
             /** Reason */
@@ -5897,6 +6357,43 @@ export interface components {
         RequestIn: {
             /** Reason */
             reason?: string | null;
+        };
+        /**
+         * ReserveIn
+         * @description One step of a reserve. `rate_bp` holds that part of every donation that arrives after the step;
+         *     `amount_inr_paise` holds money that had already arrived, never later earnings.
+         */
+        ReserveIn: {
+            /** Amount Inr Paise */
+            amount_inr_paise?: number | null;
+            /** Creator Text */
+            creator_text?: string | null;
+            /** Evidence Ref */
+            evidence_ref: string;
+            /** Evidence Sha256 */
+            evidence_sha256: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "amount" | "rate";
+            /** Previous */
+            previous: number | null;
+            /** Rate Bp */
+            rate_bp?: number | null;
+            /** Reason */
+            reason: string;
+            /** Recorded At */
+            recorded_at?: string | null;
+            /** Release Condition */
+            release_condition?: string | null;
+            /** Review On */
+            review_on?: string | null;
+            /**
+             * Step
+             * @enum {string}
+             */
+            step: "imposed" | "changed" | "released";
         };
         /** ResetIn */
         ResetIn: {
@@ -6187,6 +6684,18 @@ export interface components {
             /** Swaps Used */
             swaps_used: number;
         };
+        /** SwitchRequest */
+        SwitchRequest: {
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "razorpay" | "stripe";
+            /** Reason */
+            reason: string;
+        };
         /** SyncRequest */
         SyncRequest: {
             /**
@@ -6446,6 +6955,36 @@ export interface components {
             /** Is Admin */
             is_admin: boolean;
         };
+        /**
+         * CorrectionIn
+         * @description A NEW payment record replacing a voided one of the same invoice, with the same reference. Nothing is sent to
+         *     a bank; the voided record and its void stay as they are.
+         */
+        app__routers__agency_invoices__CorrectionIn: {
+            /** Correction Reason */
+            correction_reason: string;
+            /**
+             * Corrects Payment Id
+             * Format: uuid
+             */
+            corrects_payment_id: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "bank_transfer" | "wire" | "other";
+            /** Note */
+            note?: string | null;
+            /**
+             * Paid On
+             * Format: date
+             */
+            paid_on: string;
+            /** Payout Line Ref */
+            payout_line_ref?: string | null;
+            /** Reference */
+            reference: string;
+        };
         /** DecisionIn */
         app__routers__agency_invoices__DecisionIn: {
             /**
@@ -6455,6 +6994,11 @@ export interface components {
             action: "review" | "approve" | "reject" | "invalidate";
             /** Reason */
             reason?: string | null;
+        };
+        /** CorrectionIn */
+        app__routers__reports__CorrectionIn: {
+            /** Reason */
+            reason: string;
         };
         /** TermsStatus */
         app__soundboard__models__TermsStatus: {
@@ -7615,7 +8159,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CorrectionIn"];
+                "application/json": components["schemas"]["app__routers__agency_invoices__CorrectionIn"];
             };
         };
         responses: {
@@ -8895,6 +9439,110 @@ export interface operations {
             };
         };
     };
+    creator_adjustments_api_v1_admin_ledger_creators__streamer_id__adjustments_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                streamer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_adjustment_api_v1_admin_ledger_creators__streamer_id__adjustments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustmentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    creator_fee_api_v1_admin_ledger_creators__streamer_id__fee_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     creator_fee_rates_api_v1_admin_ledger_creators__streamer_id__fee_rates_get: {
         parameters: {
             query?: {
@@ -8955,6 +9603,148 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    creator_reinstatements_api_v1_admin_ledger_creators__streamer_id__reinstatements_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                streamer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reserve_preview_api_v1_admin_ledger_creators__streamer_id__reserve_preview_get: {
+        parameters: {
+            query: {
+                amount_inr_paise: number;
+            };
+            header?: never;
+            path: {
+                streamer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    creator_reserves_api_v1_admin_ledger_creators__streamer_id__reserves_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                streamer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_reserve_api_v1_admin_ledger_creators__streamer_id__reserves_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReserveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -9044,6 +9834,40 @@ export interface operations {
             query?: {
                 streamer_id?: string | null;
                 limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reserves_api_v1_admin_ledger_reserves_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -9277,6 +10101,39 @@ export interface operations {
             };
         };
     };
+    switch_sync_api_v1_admin_ledger_settlements_sync_switch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     settlement_transfers_api_v1_admin_ledger_settlements_transfers_get: {
         parameters: {
             query?: never;
@@ -9319,6 +10176,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    settlement_lines_api_v1_admin_ledger_settlements__provider___settlement_ref__lines_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                provider: "razorpay" | "stripe";
+                settlement_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -9581,6 +10475,76 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_lost_reversal_api_v1_admin_payments_lost_reversals__donation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                donation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_lost_reversal_api_v1_admin_payments_lost_reversals__donation_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                donation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -9887,6 +10851,194 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_state_api_v1_admin_payouts_restore_confirmation_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    confirm_restore_api_v1_admin_payouts_restore_confirmation_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_reports_api_v1_admin_reports_get: {
+        parameters: {
+            query?: {
+                kind?: ("platform" | "agency") | null;
+                agency_id?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_report_api_v1_admin_reports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RangeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_report_api_v1_admin_reports__report_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    correct_report_api_v1_admin_reports__report_id__correct_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["app__routers__reports__CorrectionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -10821,6 +11973,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    list_statements_api_v1_agency_statements_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_statement_api_v1_agency_statements__report_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -12339,6 +13554,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DashboardRealtime"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    creator_reserves_api_v1_dashboard_streamers__streamer__reserves_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatorReserves"];
                 };
             };
             /** @description Validation Error */

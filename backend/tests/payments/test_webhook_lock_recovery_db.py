@@ -3,9 +3,8 @@ retries or by the reconciliation paths, with no missing and no duplicate ledger 
 real webhook routes, receive definers, PAY-15, the monitors, the recovery tools and the ledger poster. Synthetic data;
 no provider is ever called. A "redelivery" is the same event id and body (Stripe signs each attempt with a new time).
 
-A test whose last check needs migration 0128 or 0132 ends with needs_later_migration(): everything before it must
-pass, and once the check holds the test passes by itself. The measure is always the same: what the provider holds for
-the donation equals what the ledger holds, or a payout block or an alert says why not."""
+The measure is always the same: what the provider holds for the donation equals what the ledger holds, or a payout block
+or an alert says why not. The owner's record (Q92-G5) has its own tests too: test_lost_reversals_db.py."""
 
 import asyncio
 import secrets
@@ -31,15 +30,19 @@ from tests.payments import test_stripe_db as st
 from tests.payments import test_stripe_reversals_db as st_reversals
 from tests.payments import test_w8_stripe_monitor_db as w8
 from tests.payments.fakes import integrity_body, sign, webhook_body
+from tests.payments.lost_reversals_tools import Owner, razorpay_objects, stripe_objects
 from tests.payments.stripe_integrity_corpus import event as stripe_event
 from tests.payments.stripe_integrity_corpus import raw as stripe_raw
-from tests.payments.test_ledger_db import _assert_mirrors_pay15, _check, _entries, _sums
+from tests.payments.test_accounting_db import _paid as _v1_paid
+from tests.payments.test_ledger_db import _admin, _assert_mirrors_pay15, _check, _entries, _sums
 from tests.payments.test_ledger_stripe_switch_db import _pass, switched_on
 from tests.payments.test_payments_db import client, rz_env  # noqa: F401 (fixtures)
+from tests.payments.test_payout_batches_db import _admin_session, policy  # noqa: F401 (policy: fixture)
 from tests.payments.test_reversals_b_db import _blocks
 from tests.payments.test_stripe_db import stripe  # noqa: F401 (the fixture sapp needs)
 from tests.payments.test_stripe_reversals_db import sapp  # noqa: F401 (fixture)
 from tests.payments.test_w8_stripe_monitor_db import w8_clean  # noqa: F401 (fixture)
+from tests.stepup.test_sec_a_f_db import api  # noqa: F401 (fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("accounting_active", "w8_clean")]
 EVENTS = "payment_webhook_events"
@@ -48,11 +51,6 @@ FOUR = {"gross_recognized": 1, "platform_allocation": 1, "creator_entitlement": 
 WATCHED = (EVENTS, "payment_integrity_events", "payment_integrity_pending", "stripe_charge_snapshots",
            "payment_recovery_events", "donation_reversals", "donation_credit_events", "streamer_donator_totals", "jobs",
            "realtime_outbox", "ledger_entries", "agency_commission_accruals")
-
-
-def needs_later_migration() -> None:
-    """An expected failure: the last check of this test is completed by migration 0128 or 0132."""
-    pytest.xfail("completed by migration 0128 or 0132")
 
 
 # ── the two providers behind one interface ─────────────────────────────────────────────────────────────────────────
@@ -81,13 +79,19 @@ class Razorpay:
 
     def refund(self, o, ref: str, amount: int = REFUND, status: str = "processed", total: int | None = None):
         return self._event(integrity_body({"pending": "refund.created"}.get(status, f"refund.{status}"), ref=ref,
-                                          payment_id=o.pid, order_id=o.session, amount=amount,
+                                          payment_id=o.pid, order_id=o.session, amount=amount, created_at=self.at(),
                                           payment={"amount": PAID, "amount_refunded": total or amount}))
 
-    def dispute(self, o, ref: str, status: str = "lost"):
+    def dispute(self, o, ref: str, status: str = "lost", deducted: int | None = PAID):
         return self._event(integrity_body({"open": "payment.dispute.created"}.get(status, f"payment.dispute.{status}"),
                                           ref=ref, payment_id=o.pid, order_id=o.session, amount=PAID,
-                                          amount_deducted=PAID if status == "lost" else 0))
+                                          created_at=self.at(),
+                                          amount_deducted=deducted if status == "lost" else 0))
+
+    @staticmethod
+    def at() -> int:
+        """When Razorpay made the event: a real time (Q92-G4 compares it with the time of the listing)."""
+        return int(time.time()) - 600
 
     def ref(self, kind: str) -> str:
         return {"refund": "rfnd_TEST", "dispute": "disp_TEST"}[kind] + secrets.token_hex(5)
@@ -98,9 +102,26 @@ class Razorpay:
             "x-razorpay-signature": sign(rz.secret(self.client, "PRIMARY_WEBHOOK_SECRET"), body),
             "x-razorpay-event-id": event_id, "content-type": "application/json"})
 
-    def monitor(self, *orders, **_) -> dict:
-        """The scheduled monitor, with Razorpay listing the payments (a partly refunded payment stays 'captured')."""
-        return asyncio.run(monitors.monitor(monitors.FakeRazorpay([o.payment for o in orders])).run_once())
+    def monitor(self, *orders, refunds=(), disputes=(), created: int = 1800, fail=None, amount=REFUND,
+                deducted=PAID) -> dict:
+        """The scheduled monitor: Razorpay lists the payments (a partly refunded payment stays 'captured') and the
+        (order, ref, status) refunds and disputes, all created `created` seconds ago."""
+        api, at = monitors.FakeRazorpay([o.payment for o in orders]), int(time.time()) - created
+        api.reversals["refunds"] = [
+            (at, {"kind": "refund", "provider_ref": r, "payment_id": o.pid, "phase": None, "amount": amount,
+                  "status": {"succeeded": "processed"}.get(s, s), "currency": "INR"}) for o, r, s in refunds]
+        api.reversals["disputes"] = [
+            (at, {"kind": "dispute", "provider_ref": r, "payment_id": o.pid, "phase": "chargeback", "amount": PAID,
+                  "status": s, "currency": "INR", "deducted": deducted if s == "lost" else 0}) for o, r, s in disputes]
+        api.reversal_error = fail
+        self.calls = api.calls
+        return asyncio.run(monitors.monitor(api).run_once())
+
+    def objects(self, o, refunds=(), disputes=(), *, amount=REFUND, deducted=PAID, **over) -> dict:
+        """What GET answers about o's payment (Q92-G5), for the same (order, ref, status) lists as monitor()."""
+        return razorpay_objects(o.pid, o.session, [(r, {"succeeded": "processed"}.get(s, s), amount) for _, r, s in
+                                                   refunds],
+                                [(r, s, PAID, deducted if s == "lost" else 0) for _, r, s in disputes], **over)
 
     def recover(self, o) -> tuple:
         code, printed = rz_recovery.recover_cli(self.client, o.order_id, [o.order_id])
@@ -147,9 +168,9 @@ class Stripe:
         return self._event("refund.failed" if status == "failed" else "refund.updated", st_reversals.refund(
             o.pid, ref, {"processed": "succeeded"}.get(status, status), amount))
 
-    def dispute(self, o, ref: str, status: str = "lost"):
+    def dispute(self, o, ref: str, status: str = "lost", bt=None):
         return self._event("charge.dispute.created" if status == "open" else "charge.dispute.closed",
-                           st_reversals.dispute(o.pid, ref, {"open": "needs_response"}.get(status, status)))
+                           st_reversals.dispute(o.pid, ref, {"open": "needs_response"}.get(status, status), bt=bt))
 
     def ref(self, kind: str) -> str:
         return st_reversals.ref({"refund": "re_", "dispute": "du_"}[kind])
@@ -165,6 +186,10 @@ class Stripe:
         api.disputes = [w8._object("21-charge.dispute.created-needs_response.json", id=r, payment_intent=o.pid,
                                    created=at, amount=PAID, currency="inr", status=s) for o, r, s in disputes]
         return w8._run(api)
+
+    def objects(self, o, refunds=(), disputes=(), *, amount=REFUND, **over) -> dict:
+        return stripe_objects(o.pid, o.session, [(r, s, amount) for _, r, s in refunds],
+                              [(r, s, PAID, True) for _, r, s in disputes], **over)
 
     def recover(self, o) -> tuple:
         code, result = w8._recover(o.api, o.order_id)
@@ -194,6 +219,17 @@ def razorpay_only(request, monkeypatch):
 @pytest.fixture
 def stripe_only(request, monkeypatch):
     return ready(Stripe(request), monkeypatch)
+
+
+@pytest.fixture
+def owner(request, policy, monkeypatch):  # noqa: F811
+    """owner(p): the recorded owner account at an application with the step-up verifier, made after p's settings."""
+    def make(p) -> Owner:
+        api_ = request.getfixturevalue("api")
+        session = _admin_session(api_, "authtest-lost-reversal")
+        policy(session[3])
+        return Owner(api_, session, monkeypatch)
+    return make
 
 
 def ready(p, monkeypatch):
@@ -502,27 +538,26 @@ def test_a_capture_that_is_never_redelivered_is_alerted_once_recovered_and_a_lat
 
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
 def test_a_refund_or_dispute_completed_by_the_operators_resend(provider, kind):
-    """Stripe: the reconciler lists it, blocks the payout at once and alerts at its next run. For both providers the
-    event itself corrects the ledger, so the test ends with the operator's resend."""
+    """The reconciler lists it, blocks the payout at once and alerts at its next run (Razorpay: 0157). The event
+    itself corrects the ledger, so the test ends with the operator's resend."""
     p = provider
     o, ref = paid(p), p.ref(kind)
     delivery = lost_event(p, o, kind, ref)
     lose(p, delivery)
-    listed = {} if p.name == "razorpay" else {
-        kind + "s": [(o, ref, "succeeded" if kind == "refund" else "lost")]}
-    for _ in range(2):
+    listed = {kind + "s": [(o, ref, "succeeded" if kind == "refund" else "lost")]}
+    for seen_alerts in ([], ["stripe_reconciliation_unmatched"]):
         summary = p.monitor(o, **listed)
-        assert summary["error"] is None and not summary.get("reversal_error")
+        assert not (summary["error"] or summary.get("reversal_error") or summary.get("reconciler_error"))
+        assert reasons(o) == ["reconciler_unmatched"] and alerts_for(ref, o.pid) == seen_alerts
     post_twice(p, o)  # the poster and the ledger checker are content: both mirror PAY-15, which never heard of it
     assert in_ledger(o) == PAID != o.held
-    seen = {"alerts": alerts_for(ref, o.pid), "blocks": reasons(o), "reports": reports(p, o, ref, kind)}
-    if p.name == "stripe":
-        assert seen["alerts"] == ["stripe_reconciliation_unmatched"] and seen["blocks"] == ["reconciler_unmatched"]
+    if p.name == "razorpay":
+        assert reports(p, o, ref, kind) == []  # the monitor is what lists it
     redeliver(p, delivery, "integrity_recorded")
     corrected(p, o, kind)
     assert "reconciler_unmatched" not in reasons(o)
-    if not any(seen.values()):
-        needs_later_migration()
+    assert not p.monitor(o, **listed)["error"] and "reconciler_unmatched" not in reasons(o)
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
 
 
 def reports(p, o, ref: str, kind: str) -> list[str]:
@@ -551,8 +586,8 @@ def reports(p, o, ref: str, kind: str) -> list[str]:
 
 
 def test_two_razorpay_refunds_of_one_payment_when_the_first_event_comes_last(razorpay_only):
-    """Razorpay's payment entity carries the total refunded, so payment-integrity-report names the missing refund; its
-    event, sent again, corrects the ledger."""
+    """Razorpay's payment entity carries the total refunded, so the next refund of the same payment reveals the lost
+    one in the report an operator has to run (payment-integrity-report); the monitor blocks and alerts it."""
     p = razorpay_only
     o, first, second = paid(p), p.ref("refund"), p.ref("refund")
     delivery = p.refund(o, first)
@@ -563,12 +598,169 @@ def test_two_razorpay_refunds_of_one_payment_when_the_first_event_comes_last(raz
     assert in_ledger(o) == PAID - 1000 != o.held
     assert reports(p, o, first, "refund") == ["refund_snapshots"]
     for _ in range(2):
-        assert p.monitor(o)["error"] is None
-    flagged = reasons(o) + [a for a in alerts_for(first, o.pid) if a != "payment_refund_succeeded"]
+        assert p.monitor(o, refunds=[(o, first, "processed")])["reconciler_error"] is None
+    assert reasons(o) == ["reconciler_unmatched"] and "stripe_reconciliation_unmatched" in alerts_for(first)
     redeliver(p, delivery, "integrity_recorded")
     corrected(p, o, "refund")
-    if not flagged:
-        needs_later_migration()
+    assert reasons(o) == []
+
+
+def test_a_razorpay_refund_that_changes_weeks_later_is_found_by_the_daily_listing(razorpay_only):
+    """The lists select by creation time: a refund made 20 days ago that fails today is in no "new" listing. The daily
+    listing of the last 50 days has it. A complete one is not repeated within the day; a failed one is retried."""
+    p = razorpay_only
+    o, ref = paid(p), p.ref("refund")
+    redeliver(p, p.refund(o, ref), "integrity_recorded")
+    lose(p, p.refund(o, ref, status="failed"))
+    post_twice(p, o)
+    listed = {"refunds": [(o, ref, "failed")], "created": 20 * 86400}
+    assert p.monitor(o, **listed)["reconciler_error"] is None
+    assert reasons(o) == ["reconciler_unmatched"] and [c[0] for c in p.calls if c[0] != "order"] == [
+        "list", "refunds", "disputes", "refunds", "disputes"]
+    assert p.monitor(o, **listed)["reconciler_error"] is None  # the next run: new ones only, and the alert
+    assert [c[0] for c in p.calls if c[0] != "order"] == ["list", "refunds", "disputes"]
+    assert reasons(o) == ["reconciler_unmatched"]
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
+
+
+def test_a_signed_event_newer_than_the_daily_listing_ends_a_finding_and_a_late_older_one_does_not(razorpay_only):
+    p = razorpay_only
+    o, ref = paid(p), p.ref("refund")
+    redeliver(p, p.refund(o, ref, status="pending"), "integrity_recorded")
+    delivery = p.refund(o, ref)  # made before the listing, delivered after it
+    assert p.monitor(o, refunds=[(o, ref, "failed")])["reconciler_error"] is None
+    assert "reconciler_unmatched" in reasons(o)
+    redeliver(p, delivery, "integrity_recorded")
+    assert "reconciler_unmatched" in reasons(o)  # an older event says nothing about what Razorpay showed later
+    p.at = lambda: int(time.time()) + 60
+    redeliver(p, p.refund(o, ref, status="failed"), "integrity_recorded")
+    redeliver(p, p.refund(o, ref), "integrity_recorded")  # processed again, after the listing
+    assert "reconciler_unmatched" not in reasons(o)
+
+
+@pytest.mark.parametrize("changed", [{"amount": REFUND + 1}, {"amount": REFUND - 1}, {"status": "a_new_word"}])
+def test_a_razorpay_refund_agrees_only_with_the_same_amount_and_a_known_status(razorpay_only, changed):
+    p = razorpay_only
+    o, ref = paid(p), p.ref("refund")
+    redeliver(p, p.refund(o, ref), "integrity_recorded")
+    post_twice(p, o)
+    assert p.monitor(o, refunds=[(o, ref, "processed")])["reconciler_error"] is None and reasons(o) == []
+    p.monitor(o, refunds=[(o, ref, changed.get("status", "processed"))], amount=changed.get("amount", REFUND))
+    assert reasons(o) == ["reconciler_unmatched"]
+    p.monitor(o, refunds=[(o, ref, "processed")])  # Razorpay and the evidence agree again
+    assert reasons(o) == []
+
+
+def test_a_refund_of_a_payment_hyperchat_does_not_know_is_stored_without_an_alert_or_a_block(razorpay_only):
+    """Another product may use the same Razorpay account."""
+    p = razorpay_only
+    o, ref = paid(p), p.ref("refund")
+    stranger = SimpleNamespace(pid="pay_STRANGER" + secrets.token_hex(3))
+    for _ in range(3):
+        assert p.monitor(o, refunds=[(stranger, ref, "processed")])["reconciler_error"] is None
+    assert alerts_for(ref, stranger.pid) == [] and reasons(o) == []
+    with fixture_db() as conn:
+        assert conn.execute("SELECT provider, account, mode, phase FROM public.stripe_reconciler_findings WHERE "
+                            "provider_ref = %s", (ref,)).fetchall() == [("razorpay", "primary", "test", None)]
+
+
+def test_catching_up_days_of_listings_with_v1_and_unknown_refunds_alerts_nothing_and_blocks_no_payout(razorpay_only):
+    """S2 on Q92-G4 (questions 1 and 2): after a deployment the watermark is days behind and the account holds refunds of
+    V1 payments and of payments that are not HyperChat's. Catching up, a day per run, keeps the Razorpay payout gate
+    closed (reconciler_gap, a time rule) and then opens it; none of them is alerted or blocks a payout, and the owner can
+    count them with one read (docs/operations/lost-payment-webhooks.md, section 3)."""
+    p = razorpay_only
+    o = paid(p)
+    v1 = [SimpleNamespace(pid=_imported(o.sid)) for _ in range(2)]
+    strangers = [SimpleNamespace(pid="pay_STRANGER" + secrets.token_hex(3)) for _ in range(2)]
+    refunds = [(x, p.ref("refund"), "processed") for x in v1 + strangers]
+    with fixture_db() as conn, conn.transaction():  # deployed three days after the first paid V2 donation
+        conn.execute("UPDATE public.donations SET created_at = now() - interval '3 days' WHERE id = %s", (o.did,))
+        conn.execute("UPDATE public.razorpay_reconciler_runs SET covered_from = least(covered_from, now() - interval "
+                     "'4 days'), covered_through = least(covered_through, now() - interval '3 days'), watermark = "
+                     "least(watermark, now() - interval '3 days') WHERE ok AND NOT again")
+
+    def gate() -> list:
+        with db("hyperchat_readonly") as conn:
+            return conn.execute("SELECT reasons FROM public.payment_payout_gate() WHERE provider = 'razorpay'"
+                                ).fetchone()[0]
+    try:
+        assert "reconciler_gap" in gate()
+        for _ in range(3 + 2):  # three days behind, a day per run, and two to spare: never waits for the CI timeout
+            for created in (2 * 86400 + 600, 86400 + 600, 600):  # the same refunds, created on each of those days
+                assert p.monitor(o, refunds=refunds, created=created)["reconciler_error"] is None
+            if "reconciler_gap" not in gate():
+                break
+        assert "reconciler_gap" not in gate(), "the watermark did not catch up a day per run"
+        refs = [r for _, r, _ in refunds]
+        assert alerts_for(*refs, *(x.pid for x in v1 + strangers)) == [] and reasons(o) == []
+        with fixture_db() as conn:
+            v1_dids = [r[0] for r in conn.execute("SELECT id::text FROM public.donations WHERE provider_payment_id = "
+                                                  "ANY (%s)", ([x.pid for x in v1],)).fetchall()]
+            (stored,) = conn.execute(NOT_V2_FINDINGS + " AND f.provider_ref = ANY (%s)", (refs,)).fetchone()
+        assert len(v1_dids) == 2 and all(_blocks(d) == [] for d in v1_dids)
+        assert stored == len(refunds)
+    finally:
+        with fixture_db() as conn:
+            conn.execute("UPDATE public.donations SET created_at = now() WHERE id = %s", (o.did,))
+
+
+# The owner's count of Razorpay findings that belong to no paid V2 donation (V1 or another product); the same query as in
+# docs/operations/lost-payment-webhooks.md
+NOT_V2_FINDINGS = ("SELECT count(*) FROM public.stripe_reconciler_findings f WHERE f.provider = 'razorpay' AND NOT "
+                   "EXISTS (SELECT 1 FROM public.donations d WHERE d.provider_payment_id = f.provider_payment_id AND "
+                   "d.legacy_source_table IS NULL AND d.payment_account IS NOT NULL AND d.provider_order_id IS NOT NULL)")
+
+
+def _imported(sid: str) -> str:
+    """A paid V1 donation as the cutover ETL loads it; its Razorpay payment id."""
+    return _v1_paid(sid, provenance="imported")[1]
+
+
+@pytest.mark.parametrize("kind", ["refunds", "disputes"])
+def test_a_failed_razorpay_listing_closes_the_payout_gate_but_never_checkout(razorpay_only, kind):
+    p = razorpay_only
+    o = paid(p)
+
+    def gate() -> list:
+        with db("hyperchat_readonly") as conn:
+            return conn.execute("SELECT reasons FROM public.payment_payout_gate() WHERE provider = 'razorpay'"
+                                ).fetchone()[0]
+
+    def checkout_problems() -> list:
+        with fixture_db() as conn:
+            return conn.execute("SELECT public.payment_launch_readiness() -> 'problems'").fetchone()[0]
+    assert p.monitor(o)["reconciler_error"] is None and "reconciler_gap" not in gate()
+    before = checkout_problems()
+    for column, age in (("NOT again", "31 minutes"), ("again", "49 hours")):
+        with fixture_db() as conn, conn.transaction():  # time passes: the donation and the last complete listing age
+            conn.execute("UPDATE public.donations SET created_at = now() - interval '3 days' WHERE id = %s", (o.did,))
+            conn.execute("UPDATE public.razorpay_reconciler_runs SET watermark = watermark - %s::interval, "
+                         "covered_from = covered_from - %s::interval, covered_through = covered_through - %s::interval, "
+                         f"finished_at = finished_at - %s::interval WHERE ok AND {column}", (age,) * 4)
+        summary = p.monitor(o, fail=kind)
+        assert summary["error"] is None and summary["reconciler_error"] == "reconciler_page_cap"
+        assert "reconciler_gap" in gate() and checkout_problems() == before
+        assert p.monitor(o)["reconciler_error"] is None and "reconciler_gap" not in gate()
+    with fixture_db() as conn:  # one alert per hour and reason, whatever the number of failed runs
+        assert conn.execute("SELECT count(*) FROM public.system_alerts WHERE message = 'reconciler_page_cap' AND "
+                            "created_at > now() - interval '1 hour'").fetchone()[0] == 1
+        conn.execute("UPDATE public.donations SET created_at = now() WHERE id = %s", (o.did,))
+
+
+def test_the_monitors_role_records_listings_only_through_its_function(razorpay_only):
+    with monitors.as_role("hyperchat_paymonitor") as conn:
+        for sql in ("SELECT * FROM public.razorpay_reconciler_runs",
+                    "INSERT INTO public.razorpay_reconciler_runs (ok, error, listed) VALUES (false, 'x', 0)",
+                    "DELETE FROM public.stripe_reconciler_findings"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(sql)
+        for items in ('{}', '[{"kind": "refund"}]', '[{"kind": "refund", "provider_ref": "re_X", "payment_id": "pay_X", '
+                      '"status": "processed", "amount": 1, "currency": "INR", "account": "primary", "mode": "test"}]'):
+            with pytest.raises(psycopg.errors.InvalidParameterValue):
+                conn.execute("SELECT public.payment_razorpay_reconciler_record(%s, NULL, NULL, NULL)", (items,))
+        with pytest.raises(psycopg.errors.InvalidParameterValue):  # a new listing that covers nothing
+            conn.execute("SELECT public.payment_razorpay_reconciler_record('[]', now(), now(), NULL)")
 
 
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
@@ -581,14 +773,18 @@ def test_a_final_status_that_never_arrives_keeps_the_payout_blocked(provider, ki
     redeliver(p, opening, "integrity_recorded")
     delivery = lost_event(p, o, kind, ref)
     lose(p, delivery)
-    listed = {} if p.name == "razorpay" else {
-        kind + "s": [(o, ref, "succeeded" if kind == "refund" else "lost")]}
+    listed = {kind + "s": [(o, ref, "succeeded" if kind == "refund" else "lost")]}
     for _ in range(2):
-        assert p.monitor(o, **listed)["error"] is None
+        summary = p.monitor(o, **listed)
+        assert not (summary["error"] or summary.get("reconciler_error"))
     post_twice(p, o)
-    assert in_ledger(o) == PAID and reasons(o) == [{"refund": "refund_pending", "dispute": "chargeback_open"}[kind]]
+    opening_block = {"refund": "refund_pending", "dispute": "chargeback_open"}[kind]
+    # Q92-G6, G4: the provider lists a final state the evidence has not reached: a finding, blocked and alerted
+    assert in_ledger(o) == PAID and sorted(reasons(o)) == sorted([opening_block, "reconciler_unmatched"])
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
     redeliver(p, delivery, "integrity_recorded")
     corrected(p, o, kind)
+    assert "reconciler_unmatched" not in reasons(o)  # the signed final state reached the listed one
 
 
 def test_a_stripe_refund_that_changes_its_status_later(stripe_only):
@@ -602,15 +798,21 @@ def test_a_stripe_refund_that_changes_its_status_later(stripe_only):
         assert p.monitor(o, refunds=[(o, ref, "failed")])["error"] is None
     post_twice(p, o)
     assert in_ledger(o) == PAID - REFUND != o.held
-    flagged = reasons(o) + [a for a in alerts_for(ref, o.pid) if a != "payment_refund_succeeded"]
+    # 0153: the listed status is compared with the current evidence
+    assert reasons(o) == ["reconciler_unmatched"]
+    assert [a for a in alerts_for(ref, o.pid) if a != "payment_refund_succeeded"] == ["stripe_reconciliation_unmatched"]
     redeliver(p, delivery, "integrity_recorded")
     corrected(p, o, "refund")
-    if not flagged:
-        needs_later_migration()
+    assert "reconciler_unmatched" not in reasons(o)
+    for _ in range(2):  # the provider and the evidence agree now: no new finding, no new alert
+        assert p.monitor(o, refunds=[(o, ref, "failed")])["error"] is None
+    assert "reconciler_unmatched" not in reasons(o)
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
 
 
 def test_the_owners_release_of_a_stripe_finding(stripe_only):
-    """stripe_reconciler_resolutions: one release per finding."""
+    """stripe_reconciler_resolutions ends no finding that Stripe's latest listing still shows (Q92-G5, 0157): the money
+    has moved, and only evidence may say so."""
     p = stripe_only
     o, ref = paid(p), p.ref("refund")
     lose(p, lost_event(p, o, "refund", ref))
@@ -625,23 +827,87 @@ def test_the_owners_release_of_a_stripe_finding(stripe_only):
                          "the same release again' FROM public.stripe_reconciler_findings WHERE provider_ref = %s",
                          (ref,))
     post_twice(p, o)
-    if in_ledger(o) != o.held and not reasons(o):
-        needs_later_migration()
+    assert in_ledger(o) == PAID != o.held and reasons(o) == ["reconciler_unmatched"]
 
 
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
-def test_a_refund_or_dispute_recorded_without_its_event(provider, kind):
-    """The recovery command and the accounting sweep leave a completed payment as it is."""
+def test_a_refund_or_dispute_recorded_without_its_event(provider, kind, owner):
+    """Q92-G5 (0157): the owner reviews what the provider shows, approves exactly that with a passkey, and the ledger
+    follows as if the event had come. The event, delivered after all, changes nothing."""
     p = provider
-    o = paid(p)
-    lose(p, lost_event(p, o, kind, p.ref(kind)))
+    o, ref = paid(p), p.ref(kind)
+    delivery = lost_event(p, o, kind, ref)
+    lose(p, delivery)
     assert p.recover(o) == (2, "stopped", "payment_status_success")
-    repo = PaymentRepository(factory())
-    repo.accounting = True
-    asyncio.run(repo.sweep_accounting())  # app.cli payment-accounting-sweep
+    listed = {kind + "s": [(o, ref, "succeeded" if kind == "refund" else "lost")]}
+    p.monitor(o, **listed)
+    assert reasons(o) == ["reconciler_unmatched"]
+    me = owner(p)
+    me.provider.objects = p.objects(o, **listed)
+    r = me.record(o.did)
+    assert (r.status_code, r.json()["recorded"]) == (200, 1), r.text
+    corrected(p, o, kind)
+    assert "reconciler_unmatched" not in reasons(o)
+    entries = _entries(o.did)
+    redeliver(p, delivery, "integrity_recorded")
+    corrected(p, o, kind)
+    assert not p.monitor(o, **listed)["error"] and "reconciler_unmatched" not in reasons(o)
+    assert _entries(o.did) == entries
+
+
+@pytest.mark.parametrize("signed", [PAID // 2, None], ids=["another", "none"])
+def test_a_lost_dispute_whose_signed_deduction_is_not_the_providers_blocks_and_can_be_recorded(razorpay_only, owner, signed):
+    """A deduction that differs from the one Razorpay shows now: the payout is blocked, it is alerted, and the owner's
+    record corrects the ledger."""
+    p = razorpay_only
+    o, ref = paid(p), p.ref("dispute")
+    redeliver(p, p.dispute(o, ref, deducted=signed), "integrity_recorded")
     post_twice(p, o)
-    if in_ledger(o) != o.held and "accounting_hold" not in reasons(o):
-        needs_later_migration()
+    assert in_ledger(o) == PAID - (signed or 0) and "reconciler_unmatched" not in reasons(o)
+    listed = {"disputes": [(o, ref, "lost")]}  # Razorpay: all of it was deducted
+    for _ in range(2):
+        assert p.monitor(o, **listed)["reconciler_error"] is None
+    assert "reconciler_unmatched" in reasons(o) and all("reconciler_unmatched" in seen for seen in owner_sees(o))
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
+    me = owner(p)
+    me.provider.objects = p.objects(o, **listed)
+    assert [i["standing"] for i in me.review(o.did).json()["evidence"]["items"]] == ["to_record"]
+    r = me.record(o.did)
+    assert (r.status_code, r.json()["recorded"]) == (200, 1), r.text
+    o.held = 0
+    corrected(p, o, "dispute")
+    assert not {"reconciler_unmatched", "accounting_hold"} & set(reasons(o))
+    assert p.monitor(o, **listed)["reconciler_error"] is None and "reconciler_unmatched" not in reasons(o)
+
+
+def owner_sees(o) -> tuple[set, set]:
+    """The reasons where the owner looks: the payout build's predicate and the admin ledger summary."""
+    root = _admin()  # signed in: 0122's summary answers nobody else
+    with fixture_db() as conn:
+        in_force = {r[0] for r in conn.execute("SELECT reason FROM public.payout_blocks_in_force(%s, now()) WHERE "
+                                               "donation_id = %s", (o.sid, o.did)).fetchall()}
+        (summary,) = conn.execute("SELECT o_data FROM public.ledger_admin_summary(%s, %s)", (root, o.sid)).fetchone()
+    return in_force, {b["reason"] for b in summary["payout_blocks"]}
+
+
+def test_a_stripe_dispute_whose_signed_withdrawal_is_missing_is_found_and_an_unknown_listing_says_nothing(stripe_only):
+    p = stripe_only
+    o, ref = paid(p), p.ref("dispute")
+    redeliver(p, p.dispute(o, ref, bt=[]), "integrity_recorded")  # signed: nothing withdrawn
+    p.monitor(o, disputes=[(o, ref, "lost")])  # Stripe: withdrawn
+    assert "reconciler_unmatched" in reasons(o)  # blocked at once
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 0
+    p.monitor(o, disputes=[(o, ref, "lost")])  # alerted at the next run, if it still stands
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
+    with fixture_db() as conn:  # as last listed before 0157, whose rows have no deduction
+        conn.execute("UPDATE public.stripe_reconciler_last_seen SET deducted = NULL WHERE provider_ref = %s", (ref,))
+    assert "reconciler_unmatched" not in reasons(o) and "accounting_hold" in reasons(o)
+    # S2: the same finding standing again only because of the deduction is not alerted twice, so it must show where
+    # the owner looks
+    p.monitor(o, disputes=[(o, ref, "lost")])
+    assert "reconciler_unmatched" in reasons(o)
+    assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
+    assert all("reconciler_unmatched" in seen for seen in owner_sees(o))
 
 
 # ── the operator procedure (docs/operations/lost-payment-webhooks.md) ─────────────────────────────────────────────

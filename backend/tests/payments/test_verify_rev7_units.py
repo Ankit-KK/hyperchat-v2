@@ -1187,6 +1187,9 @@ def _migration_statements(path) -> list[str]:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.op = op = _RecordingOp()
+    for sibling in vars(module).values():  # an earlier migration whose helpers this one calls: their SQL is its own
+        if hasattr(sibling, "down_revision"):
+            sibling.op = op
     module.upgrade()
     return op.statements
 

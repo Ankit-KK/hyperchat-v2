@@ -415,6 +415,7 @@ const ACTOR: Record<AuditEvent["actor_type"], string> = {
 const PROOF = {
   passkey: "proved by passkey",
   session: "named by the server, no passkey",
+  operator: "recorded by the operator",
   unknown: "no proof recorded",
 };
 const words = (code: string) => code.replaceAll("_", " ");

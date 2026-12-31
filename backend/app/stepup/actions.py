@@ -67,12 +67,17 @@ ROUTES = {
     ("POST", "/api/v1/admin/ledger/settlements/receipts"): "ledger.settlement.receipt",  # 0124
     ("POST", "/api/v1/admin/ledger/settlements/transfers"): "ledger.settlement.transfer",  # 0124, closed (P-14)
     ("POST", "/api/v1/admin/ledger/settlements/sync"): "ledger.settlement.sync",  # 0099
+    ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/reserves"): "ledger.creator.reserve",  # 0150
+    ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/adjustments"): "ledger.creator.adjustment",  # 0150
+    ("POST", "/api/v1/admin/payouts/restore-confirmation"): "ledger.payout.restore_confirm",  # 0150
+    ("POST", "/api/v1/admin/ledger/settlements/sync/switch"): "ledger.settlement.sync.switch",  # 0156, owner only
     ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates"): "creator.fee_rate.set",  # 0067
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "agency.invoice_threshold.set",  # 0074
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "agency.invoice.decide",  # 0074
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/approve"): "payout.batch.approve",  # 0090, shadow
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/reject"): "payout.batch.reject",
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/manifest"): "payout.manifest.export",
+    ("POST", "/api/v1/admin/reports/{report_id}/correct"): "report.correct",  # 0151
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/export"): "payout.batch.export",  # 0097, export only
     ("POST", "/api/v1/admin/agencies/{agency_id}/verification"): "agency.verification.record",  # 0104
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/activate"): "agency.affiliation.activate",  # 0104
@@ -84,6 +89,7 @@ ROUTES = {
     ("PUT", "/api/v1/dashboard/streamers/{streamer}/name"): "creator.rename",  # 0136, same; only for an administrator
     ("POST", "/api/v1/admin/payments/refund-queue/{payment_id}/confirm"): "payment.refund.confirm",  # 0134
     ("POST", "/api/v1/admin/payments/captured-without-donation/{payment_id}/resolve"): "payment.capture.resolve",  # 0134
+    ("POST", "/api/v1/admin/payments/lost-reversals/{donation_id}"): "payment.reversal.record",  # 0157
 }
 UNBOUND = {"mfa.credential.revoke": "passkeys are revoked by the operator only (S1); no API route revokes one yet"}
 

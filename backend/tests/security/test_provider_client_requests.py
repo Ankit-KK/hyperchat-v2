@@ -21,8 +21,8 @@ from pydantic import SecretStr
 
 from app.ledger import settlement_sync_clients
 from app.payments import razorpay, stripe
-from app.payments.razorpay import RazorpayAccount, RazorpayClient
-from app.payments.stripe import StripeClient
+from app.payments.razorpay import RazorpayAccount, RazorpayClient, ReadOnlyRazorpayClient
+from app.payments.stripe import ReadOnlyStripeClient, StripeClient
 from tests.security.provider_calls_allowlist import MUTATIONS, PROVIDER_FILES, READS
 
 ACCOUNT = RazorpayAccount("primary", "rzp_test_TESTONLYkey", SecretStr("TEST-ONLY-key-secret"), None)
@@ -43,6 +43,8 @@ ANSWERS = {
         "POST /v1/orders": {"id": ORDER, "amount": 4000, "currency": "INR", "status": "created"},
         "GET /v1/orders/{}": {"id": ORDER}, "GET /v1/orders/{}/payments": {"items": [PAID]},
         "GET /v1/payments": {"items": [PAID]}, "GET /v1/payments/{}": PAID,
+        "GET /v1/payments/{}/refunds": {"items": []}, "GET /v1/refunds": {"items": []}, "GET /v1/disputes": {"items": []},
+        "GET /v1/disputes/{}": {"id": "disp_TESTONLY1"},
         "GET /v1/settlements": {"items": [{"id": "setl_TESTONLY1", "created_at": AT, "amount": 1, "status": "processed"}]},
         "GET /v1/settlements/recon/combined": {"items": []},
     },
@@ -93,6 +95,14 @@ def _stripe(t):
     return StripeClient("sk_test_TESTONLYkey", transport=t)
 
 
+def _razorpay_reader(t):
+    return ReadOnlyRazorpayClient(transport=t)
+
+
+def _stripe_reader(t):
+    return ReadOnlyStripeClient("rk_test_TESTONLYkey", transport=t)
+
+
 async def _all(items) -> list:
     return [item async for item in items]
 
@@ -104,6 +114,7 @@ async def _each_list(t):
 
 R, S = "backend/app/payments/razorpay.py::RazorpayClient.", "backend/app/payments/stripe.py::"
 L = "backend/app/ledger/settlement_sync_clients.py::"
+RO, SO = "backend/app/payments/razorpay.py::ReadOnlyRazorpayClient.", S + "ReadOnlyStripeClient."
 CALLS = {
     R + "create_order": lambda t: _razorpay(t).create_order(ACCOUNT, amount=4000, currency="INR", receipt="r"),
     R + "evidence": lambda t: _razorpay(t).evidence(ACCOUNT, f"/orders/{ORDER}"),
@@ -119,6 +130,16 @@ CALLS = {
     S + "StripeClient.retrieve_raw": lambda t: _stripe(t).retrieve_raw("/charges/ch_TESTONLY1"),
     S + "StripeClient.session_state": lambda t: _stripe(t).session_state(SESSION),
     S + "StripeClient.payment_intent_status": lambda t: _stripe(t).payment_intent_status(INTENT),
+    RO + "refunds": lambda t: _razorpay_reader(t).refunds(ACCOUNT, AT, AT + 60),
+    RO + "disputes": lambda t: _razorpay_reader(t).disputes(ACCOUNT, AT, AT + 60),
+    RO + "dated_payment": lambda t: _razorpay_reader(t).dated_payment(ACCOUNT, PAYMENT),
+    RO + "dated_refunds": lambda t: _razorpay_reader(t).dated_refunds(ACCOUNT, PAYMENT, 100),
+    RO + "dated_dispute": lambda t: _razorpay_reader(t).dated_dispute(ACCOUNT, "disp_TESTONLY1"),
+    SO + "dated_session": lambda t: _stripe_reader(t).dated_session(SESSION),
+    SO + "dated_intent": lambda t: _stripe_reader(t).dated_intent(INTENT),
+    SO + "dated_charge": lambda t: _stripe_reader(t).dated_charge("ch_TESTONLY1"),
+    SO + "dated_refunds": lambda t: _stripe_reader(t).dated_refunds(INTENT, 100),
+    SO + "dated_disputes": lambda t: _stripe_reader(t).dated_disputes(INTENT, 100),
     S + "StaticCountry.country": lambda t: stripe.StaticCountry("US").country("192.0.2.1"),
     S + "CloudflareCountry.country": lambda t: stripe.CloudflareCountry().country("192.0.2.1"),
     L + "RazorpaySettlementClient.settlements": lambda t: _all(settlement_sync_clients.RazorpaySettlementClient(

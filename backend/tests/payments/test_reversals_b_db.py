@@ -79,6 +79,11 @@ def _monitor_ran(ok: bool = True) -> None:
         conn.execute("SELECT public.payment_monitor_heartbeat('razorpay', %s, 0, 0, %s, NULL, NULL)",
                      (ok, None if ok else "monitor_error"))
         conn.execute("INSERT INTO public.payment_reversal_monitor_runs (ok) VALUES (true)")
+        # Q92-G4: Razorpay's refunds and disputes were listed, the new ones and the older ones. A database before 0157 has
+        # no listing (test_settlement_history)
+        if conn.execute("SELECT to_regclass('public.razorpay_reconciler_runs') IS NOT NULL").fetchone()[0]:
+            conn.execute("SELECT public.payment_razorpay_reconciler_record('[]', '2026-01-01', now(), NULL)")
+            conn.execute("SELECT public.payment_razorpay_reconciler_record('[]', NULL, NULL, NULL)")
 
 
 def _reversal_monitor(threshold: int = 500_000) -> dict:

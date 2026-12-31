@@ -39,9 +39,9 @@ nothing is compared. **A rupee donation through Razorpay is classed as it was be
 hold counts as no hold, and the confirmation below is not asked. Its INR is final when it is paid, and no payout or ledger
 figure reads its class.
 
-**Who may read** (0122, owner 2026-12-23). The import preview, like the administrators' ledger summary and entry list, asks
-`admin_session_present(actor)`: this active administrator has a session that is live at that moment. The reads are STABLE and
-the check is VOLATILE on purpose, so a statement or a cursor that began earlier is not answered from before the session
+**Who may read** (0122, owner 2026-12-23). The import preview, like the administrators' ledger summary, entry list and fee
+read (0154) and the settlement lines read (0155), asks `admin_session_present(actor)`: this active administrator has a
+session that is live at that moment. The reads are STABLE and the check is VOLATILE on purpose, so a statement or a cursor that began earlier is not answered from before the session
 ended. The function is for reads only and holds nothing; a write needs the check that a later migration (0135) adds. No runtime role
 may run it. This change does not claim complete protection against concurrent changes; the documented limits are in the
 internal design record.
@@ -173,6 +173,11 @@ report as the request body (at most 10 MB and 50,000 rows). Admin session, CSRF 
   (all strings), **required even while enforcement is draft**. Only the recorded owner account (above). The file
   is accepted **whole or not at all**: any bad row, unknown type or category, missing column, duplicate line, two UTRs for one
   settlement, or a line whose immutable facts disagree with the stored line refuses it, writes nothing and spends no grant.
+  Directly before the first write the database locks the owner's row and the row of the session the grant was
+  given in, and checks both again (active administrator; session not revoked, not expired by the clock). Another live
+  session of the same account does not count. If not: `not_authorized`, nothing stored (0124). A sign-out at the
+  same time either comes first, and the import is refused, or waits until it is stored. This change does not claim
+  complete protection against concurrent changes; the documented limits are in the internal design record.
   The same SHA-256 answers `already_imported` without spending a grant. An identical overlap with an earlier file adds no
   second line; a changed settled/available state is **appended**, never a conflict. **Exception (0124):** once the
   provider's API has read a settlement, no file changes the state of a line already stored in it, whether the API reported
@@ -230,6 +235,9 @@ A restore drops the batches imported and the receipts entered after its point. T
 
 Until then those payments read as unsettled and those donations are withheld from payouts (L-FX-1): fail closed.
 
+The settlement sync switch (0156) comes back as it was at the backup's point: the owner checks it in the status view
+before the sync unit's timer is started again.
+
 ## Checker
 `python -m app.ledger.check` (version L1.4) adds **L8**: every match that names a ledger entry names the real
 `gross_recognized` entry of its donation, for the line's provider and payment id. Findings are match ids.
@@ -282,3 +290,135 @@ copy of the calculation.
   give it, and it gets no build, batch, approval or export function.
 - The figure is a calculation, not a decision to pay. It knows no V1 payout: a donation that V2 processed and V1 paid is
   still in it. V2 pays nothing before the payout cutover gate (P-11) has passed.
+
+## The creator fee now (0154)
+`GET /api/v1/admin/ledger/creators/{streamer_id}/fee` gives an administrator the fee in force and the changes after it,
+all read at one database time (`as_of`). Read-only, `no-store`, for a signed-in active administrator only: the
+database function asks for a live session of that administrator itself.
+
+| Field | Meaning |
+|---|---|
+| `current_fee_bp` | the fee a donation made at `as_of` would take (the poster's rule, 0067) |
+| `current_source` | `rate` (a recorded rate) or `default` (none recorded: the 11 % default) |
+| `current_effective_from`, `current_rate_id` | the recorded rate's start and id; `null` for the default, which has no recorded start |
+| `scheduled`, `scheduled_total` | rates starting after `as_of`, soonest first, at most 50; the total counts all |
+| `changes_active`, `changes_active_reason` | always `false`, `l_fee_2_not_recorded`: L-FEE-2 has no database record, so a screen offers no change |
+
+`changes_active` refuses nothing by itself: `ledger_creator_rate_set` keeps its own passkey rule (0102). Only a later
+migration that records L-FEE-2 can make it `true`.
+
+## Fee and tax evidence, the settlement lines read, discrepancy currencies (0155)
+
+Read only, and it changes no figure: nothing in the ledger, the matcher, FX or reconciliation reads a line's fee or tax.
+
+**Whether the provider reported each value.** Every line now records `fee_reported` and `tax_reported`:
+
+| Stored | Meaning | The read returns |
+|---|---|---|
+| `true` | the provider gave a value, **0 included** | `status: reported`, `minor` = the value |
+| `false` | the cell was blank or the column absent (stored as 0, a CHECK says so) | `status: not_reported_by_provider`, `minor: null` |
+| `NULL` | stored before 0155, when a blank was also stored as 0 | `status: unverified_historical`, `minor: null`, the stored value apart as `unverified_stored_minor` |
+
+- Stripe's report has no tax column, so a Stripe line's tax is always `not_reported_by_provider`, old or new. It is never
+  assumed to be 0.
+- Nothing is backfilled and no stored line changes.
+- Lines are immutable, so **the first write stands**. A later report that omits a reported value does not erase it: an equal
+  amount is a no-op, and a different one is a refused `line_conflict`, as before.
+- The reverse also holds: a value first stored as not reported stays not reported, even when a later report gives it.
+- `ledger_settlement_row_ok` refuses a row whose flags are missing or not JSON booleans, and a row that says a value was not
+  reported but carries a non-zero one.
+
+**The read**: `GET /api/v1/admin/ledger/settlements/{provider}/{settlement_ref}/lines?limit=&offset=`, for a signed-in
+active admin only (`ledger_admin_settlement_lines`, 0093's style, `no-store`; the function asks for a live session itself, see "Who may read").
+
+- `lines` are returned by line, paged (at most 200).
+- `totals_by_currency` covers the whole settlement. A fee or tax total is given only when every line's value is
+  `reported`; otherwise it is `null`, with the count of lines in each status.
+- `provider_hold` comes from the newest state that reported a hold; a later state that omits it does not erase it.
+  - `status` is `on_hold`, `not_on_hold` or `not_reported_by_provider`.
+  - `reason` is always `null`, with `reason_status: not_reported_by_provider`: neither provider gives a reason.
+- `hyperchat_hold` covers the matched donation. `status` is `held` while there is a reason, else `not_held`. The reasons:
+  - the blocks of `payout_blocks_in_force(creator, now())`: every block of the whole account (scope `creator`), also one that
+    another donation caused, and this donation's own;
+  - `stopped_by_another_donation` (scope `creator`): a block that concerns another donation of this creator. A payout batch
+    leaves the whole account out while it stands. Neither the other donation nor its reason is shown;
+  - `donation_not_approved` or `withheld_by_payout_rule` (scope `donation`): the payout figures' own rule
+    (`ledger_payout_donations`, 0123) withholds the donation. The second covers a payment hold, an open dispute and a final
+    rate not recorded yet, and a donation the rule gives no answer for. A donation rejected after its payout was exported is
+    not withheld;
+  - scope `agency_commission`: `agency_commission_block_reason`. A donation without agency commission has none. A commission
+    entry in the ledger without its accrual is `commission_record_missing`. The commission of a donation that is not
+    approved stays blocked, also after the donation's payout was exported.
+  - With no matched donation: `status: no_linked_donation`, `reasons: null`.
+- `payout_gate` is `payment_payout_gate()` for the provider.
+- Every hold is labelled with its `source`. Nothing is released or changed.
+
+**Discrepancy currencies.** `reported_currency` and `computed_currency` are written when the row is made:
+
+| Code | Amounts | Currency |
+|---|---|---|
+| `total_mismatch` | both in the settlement's currency | that currency |
+| `unmatched`, `unexplained` | INR paise | `INR` |
+| `line_conflict` | a **count** of lines | never (a CHECK) |
+| any other code | none | none |
+
+`/settlements/sync` lists them with `amount_kind` (`money`, `count`, `none`) and `currency_status` (`recorded`,
+`not_applicable`, or `unknown` for a row stored before 0155).
+
+## Settlement sync controls: the owner's switch and the sync's states (0156)
+
+**Off by default.** Each provider (Razorpay, Stripe) has a switch, and the migration records none, so both are off.
+The switch lives in the database (`ledger_settlement_sync_switches`, append-only for every role, the owner too). The
+sync process cannot go around it: start, apply and report are the only ways it can write, and each one refuses a
+provider that is off.
+
+- **Off at start:** the pass answers `disabled` before any provider call, and nothing is written. A pending manual
+  request stays pending.
+- **Switched off during a run:** the run's next settlement answers `disabled`, the process stops reading and the run
+  ends as failed with `switched_off` (one `settlement_sync_failed` alert). Settlements applied before it stay, as for
+  any partial run.
+- **Manual request:** in the database, a provider that is off answers `disabled` before any grant is used. Over HTTP
+  the route asks for the passkey first, then rolls back, so the grant stays unspent. `all` records a request for the
+  providers that are on.
+
+**Who changes it.** Only the owner's one named account changes the switch: the account recorded in 0090's payout
+approval policy, which must be an active administrator. The owner needs a passkey grant for exactly this change
+(`POST /api/v1/admin/ledger/settlements/sync/switch`, `{"provider", "enabled", "reason"}`, step-up
+`ledger.settlement.sync.switch`). The grant is required even while step-up enforcement is draft. The database takes
+the actor from the grant, never from the request. Refusals:
+
+| Code | When |
+|---|---|
+| `step_up_required` | no grant for exactly this provider, value and reason |
+| `owner_unset` | no owner account is recorded yet: nobody can switch |
+| `owner_inactive` | the recorded account is not an active administrator |
+| `not_owner` | anyone else's grant |
+| `not_authorized` | the session the grant was given in has ended since the grant was used (403) |
+| `unchanged` | the value is already in force (200; nothing written, the grant stays unspent) |
+
+**The history.** `GET /api/v1/admin/audit` lists every switch: when, which provider, on or off, the owner's account and
+`proof: passkey` (docs/admin-audit-log.md). The reason stays in the table.
+
+**The session.** Directly before writing, the switch and the manual request both lock the administrator's row and the row
+of the session the grant was given in, and check both again, as the file import does (see "Importing a file" above): a
+sign-out at the same time either comes first, and the call answers `not_authorized` with nothing written, or waits until
+the row is stored. This change does not claim
+complete protection against concurrent changes; the documented limits are in the internal design record.
+
+Each change is a new row with the provider, the value, the owner's reason (10-500 characters), the account and the
+grant. Turning a provider on in any environment is a separate owner go; nothing in this migration does it.
+
+**The states** (`GET /api/v1/admin/ledger/settlements/sync`, per provider). These are separate fields because several
+can hold at once:
+
+| Field | Meaning |
+|---|---|
+| `enabled`, `enabled_changed_at` | the switch; `false` and `null` when no row exists |
+| `credentials`, `credentials_reported_at` | `present` or `missing`, as the sync unit last reported its own env file on each pass (also with no credential at all, so a removed key reads `missing`). The database cannot see that file, so before any report this is `unknown`, never `present`. |
+| `running` | the newest run event is a start less than 30 minutes old (0099's retry window; after that a start treats the run as dead) |
+| `failed` | the newest finished run failed (`last_error` says why) |
+| `stale` | switched on, and no success within the longer of 24 hours and 3 times the interval, counted from the later of the last success and the switching-on. A provider that is off is never stale. |
+| `never_run` | no run was ever started |
+
+The earlier fields (`last_success_at`, `watermark`, `last_run_at`, `last_outcome`, `last_error`, `request_pending`,
+`discrepancies_30d`) are unchanged.

@@ -128,6 +128,8 @@ ROWS = [
                                   changed_fields=["role", "is_active", "streamer_id"], old_role="streamer",
                                   new_role="user", old_active=True, new_active=False),
      ("account_changed", "account", False)),
+    ("admin_account_events", dict(action="google_account_linked", proof="operator", subject_type="account",
+                                  subject_id=ACCOUNT), ("google_account_linked", "operator", False)),
     ("user_invites", dict(email="leak@example.invalid", role="admin", token_hash="b" * 64, invited_by=ACTOR,
                           expires_at=NOW + timedelta(days=1)), ("invitation_sent", "account", False)),
     ("user_invites", dict(email="leak@example.invalid", role="streamer", streamer_id=CREATOR, token_hash="c" * 64,
@@ -182,6 +184,11 @@ ROWS = [
     ("payment_accounting_events", dict(id=1, from_state="a", to_state="b", from_mode="hold", to_mode="hold",
                                        operator=PII, reason=PII, ref=PII, db_user=PII, txid=1, from_stripe_mode="hold",
                                        to_stripe_mode="hold"), ("accounting_changed", "operator", True)),
+    ("payment_owner_reversal_records", dict(
+        donation_id=X, finding_id=X, provider="razorpay", account="primary", mode="test", kind="refund",
+        provider_ref="rfnd_A", provider_payment_id="pay_A", provider_status="processed", status="processed",
+        amount_paise=1, currency="INR", shown_at=NOW, evidence_sha256="0" * 64, actor_user_id=ACTOR, grant_id=X,
+        reason=PII), ("reversal_recorded", "account", True)),
     ("system_alerts", dict(source="payments", severity="info", message=PII, context=(
         f'{{"kind": "{RESOLVED}", "payment_id": "pay_{X}", "refund_id": "{PII}", "actor_user_id": "{ACTOR}"}}')),
      ("capture_resolved", "account", False)),
@@ -217,7 +224,8 @@ def every_table(monkeypatch):
                     await conn.execute(f"INSERT INTO audit_fixture.{table} (id, agency_id) VALUES (%s, %s)",
                                        (key, AGENCY))
                 for n, (table, cols, _) in enumerate(ROWS):
-                    at = "verified_at" if table == "agency_payee_verifications" else "created_at"
+                    at = {"agency_payee_verifications": "verified_at",
+                          "payment_owner_reversal_records": "recorded_at"}.get(table, "created_at")
                     cols = {**cols, at: NOW + timedelta(minutes=n)} if table != "kyc_payout_holds" else cols
                     await conn.execute(f"INSERT INTO audit_fixture.{table} ({', '.join(cols)}) "
                                        f"VALUES ({', '.join(['%s'] * len(cols))})", list(cols.values()))
@@ -232,9 +240,10 @@ def every_table(monkeypatch):
                 # the closed tables' function (its own rows: test_account_history_db)
                 await conn.execute("""
                     CREATE FUNCTION audit_fixture.admin_closed_history(timestamptz, timestamptz) RETURNS TABLE (
-                        created_at timestamptz, action text, actor_user_id uuid, actor_type text, creator_id uuid)
+                        created_at timestamptz, action text, actor_user_id uuid, actor_type text, creator_id uuid,
+                        proof text)
                     LANGUAGE sql AS $$ SELECT $2 - interval '1 hour', 'passkey_approved', NULL::uuid, 'operator',
-                                              NULL::uuid $$""")
+                                              NULL::uuid, NULL::text $$""")
 
                 args = {"area": None, "action": None, "actor": None, "subject": None, "limit": 200, "offset": 0}
                 return await audit_log.search(Factory, since=NOW - timedelta(days=1), until=NOW + timedelta(days=1),
@@ -253,9 +262,10 @@ def test_every_table_shows_its_events_and_never_a_name_a_note_or_a_payment_id(ev
     assert {e["area"] for e in events} == set(audit_log.AREAS)
     assert {t for t, _, _ in ROWS} == set(re.findall(r"FROM audit_fixture\.(\w+) t ", audit_log._EVENTS))
     [change] = every_table(action="account_changed")[0]
-    assert change["proof"] == "session"  # that table's own word; the rest have no record here
-    assert {e["proof"] for e in events if e["action"] != "account_changed"} == {None}
     assert (change["from_status"], change["to_status"]) == ("streamer/active", "user/inactive/creator_link_changed")
+    assert change["proof"] == "session"
+    assert {e["action"]: e["proof"] for e in events if e["proof"]} == {
+        "account_changed": "session", "google_account_linked": "operator"}
     assert every_table(subject=CREATOR, area="accounts")[1] == 1  # the linked creator finds it
 
 
@@ -265,4 +275,5 @@ def test_an_agency_id_finds_everything_recorded_under_the_agency(every_table):
     assert every_table(subject=AFFILIATION)[1] == 4
     assert every_table(actor=ACTOR, area="kyc")[1] == 2
     # over every area: another alert kind's malformed actor must not fail the list
-    assert every_table(actor=ACTOR)[1] == 17
+    # 18: 0120's refused termination request and 0157's owner record of a lost reversal are one event by ACTOR each
+    assert every_table(actor=ACTOR)[1] == 18

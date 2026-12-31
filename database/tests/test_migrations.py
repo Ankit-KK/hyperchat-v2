@@ -117,8 +117,15 @@ EXPECTED_TABLES = {
     "obs_link_reveals", "obs_link_restore_checks",  # 0121 (own OBS links)
     "ledger_fx_share_settlements", "ledger_fx_refund_settlements", "ledger_fx_shares_switch",  # 0122 (final rate for both shares)
     "ledger_held_moves", "ledger_payout_instruction_donations", "ledger_held_funds_switch",  # 0123 (held funds)
+    "ledger_creator_reserve_events", "ledger_payout_restore_confirmations", "ledger_payout_instruction_shares",  # 0150
+    "ledger_reinstatement_marks", "ledger_reinstatement_notes",
     "ledger_settlement_transfers", "ledger_settlement_transfer_payouts", "ledger_settlement_transfer_retentions",  # 0124
     "ledger_settlement_retention_classes", "ledger_settlement_documents", "ledger_settlement_transfer_deductions",
+    "report_settings", "report_versions",  # 0151 (monthly reports)
+    "stripe_reconciler_last_seen",  # 0153 (Q92-G6)
+    "razorpay_reconciler_runs",  # 0157 (Q92-G4)
+    "payment_owner_reversal_records", "payment_full_check_marks",  # 0157 (Q92-G5)
+    "ledger_settlement_sync_switches", "ledger_settlement_sync_config_reports",  # 0156 (sync controls)
 }
 
 
@@ -1060,7 +1067,45 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_settlement_transfer_record(jsonb)", "ledger_settlement_transfers_list()",
                 "ledger_settlement_receipt_record(text,text,text,text,text,bigint,date,text,text,bigint,jsonb)",
                 # 0136: how an administrator was established, for the audit log; test_0136 pins the round trip
-                "admin_record_proof(text,text)")
+                "admin_record_proof(text,text)",
+                # 0150: readonly SELECT on the five new tables and EXECUTE on the three functions behind the payout figures,
+                # app's EXECUTE on ten definers; the self-check pins them
+                "ledger_creator_reserve_events", "ledger_payout_restore_confirmations", "ledger_donation_arrived(uuid)",
+                "ledger_payout_instruction_shares", "ledger_reinstatement_marks", "ledger_reinstatement_notes",
+                "ledger_payout_shares(uuid,timestamp with time zone,bigint,bigint)", "ledger_payout_batch_stopped(bigint)",
+                "ledger_creator_reserve_preview(uuid,uuid,bigint)",
+                "ledger_creator_reinstatements_list(uuid,uuid,integer,integer)",
+                "ledger_creator_reserve_steps(uuid)",
+                "ledger_creator_reserve_record(uuid,text,text,bigint,bigint,integer,text,text,text,date,text,text,"
+                "timestamp with time zone)",
+                "ledger_shadow_adjustment_record(uuid,text,bigint,text,text,text,bigint,bigint,timestamp with time zone,text,"
+                "bigint)",
+                "ledger_payout_restore_confirm(text,text,bigint,bigint,bigint,bigint,text,text,text)",
+                "ledger_creator_reserves_list(uuid,uuid,integer,integer)",
+                "ledger_creator_adjustments_list(uuid,uuid,integer,integer)", "ledger_payout_restore_state(uuid)",
+                "ledger_creator_reserve_own(uuid)",
+                # 0151 (monthly reports): readonly SELECT on the two tables; the ledger role's two timer doors and
+                # the app's six definers; the migration's self-check pins them exactly
+                "report_settings", "report_versions", "report_generate_month(text,uuid,date)", "report_due(timestamp with time zone)",
+                "report_request_range(uuid,text,uuid,date,date)", "report_correct(uuid,text)", "report_admin_list(uuid,text,uuid,integer,integer)", "report_admin_get(uuid,uuid)", "agency_statement_list(uuid,integer,integer)", "agency_statement_get(uuid,uuid)",
+                # 0153 (Q92-G6): readonly SELECT on its table, written only by payment_reconciler_record; test_0153
+                "stripe_reconciler_last_seen",
+                # 0157 (Q92-G4): readonly SELECT on the listing runs, the monitor's two definers; test_0157
+                "razorpay_reconciler_runs", "payment_razorpay_coverage()",
+                "payment_razorpay_reconciler_record(jsonb,"
+                "timestamp with time zone,timestamp with time zone,text)",
+                # 0157 (Q92-G5): the owner's records, the view both sources are read through and the restore mark
+                "payment_owner_reversal_records", "payment_evidence_rows", "payment_full_check_marks",
+                "payment_owner_reversal_record(uuid,jsonb,timestamp with time zone,text,text)",
+                # 0154 (creator fee read): EXECUTE hyperchat_app; test_0154 pins it
+                "ledger_admin_creator_fee(uuid,uuid)",
+                # 0155 (settlement lines read): EXECUTE hyperchat_app; test_0155 pins it
+                "ledger_admin_settlement_lines(uuid,text,text,integer,integer)",
+                # 0156 (sync controls): readonly SELECT on the switch and configuration records, app's EXECUTE on the
+                # switch writer, hyperchat_settle's on the configuration report; the self-check and test_0156 pin them
+                "ledger_settlement_sync_switches", "ledger_settlement_sync_config_reports",
+                "ledger_settlement_sync_switch_set(text,boolean,text)",
+                "ledger_settlement_sync_config_report(text,boolean)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -5487,7 +5532,8 @@ def test_0065_the_owners_requirements_reference_bounds_dates_republication_and_p
     command.upgrade(cfg, "head")
     command.downgrade(cfg, "0065")
     _clean65()
-    today = date.today()
+    from datetime import UTC, datetime
+    today = datetime.now(UTC).date()  # the function's today
     usd = lambda f, base=BASE_65: (base[0] * Decimal(f), *base[1:])  # noqa: E731
     try:
         assert _versions65() == 0
@@ -5557,7 +5603,8 @@ def test_0065_concurrency_staleness_failures_and_no_runtime_role_can_forge_or_ex
     command.upgrade(cfg, "head")
     command.downgrade(cfg, "0065")
     _clean65()
-    today = date.today()
+    from datetime import UTC, datetime
+    today = datetime.now(UTC).date()  # the function's today
     try:
         seed = _override65(today - timedelta(days=1))
         _age65(seed, "2 days")
@@ -8532,7 +8579,8 @@ def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_r
                 "'hyperchat_history'::regrole AND dbid IN (0, (SELECT oid FROM pg_database WHERE datname = "
                 "current_database()))").fetchone()
     uid = sid = None
-    grants = 1 + sum(map(len, script.module.CLOSED_COLUMNS.values()))  # USAGE on the schema, and each column
+    newest = ScriptDirectory.from_config(cfg).get_revision("0156").module  # the function's last text
+    grants = 1 + sum(map(len, newest.CLOSED_COLUMNS.values()))  # USAGE on the schema, and each column
     try:
         assert len(kept) == 9 and state() == (True, 3, 0) and reader() == (1, grants, False)
         command.downgrade(cfg, base)
@@ -9133,6 +9181,63 @@ def test_obs_links_round_trip_keeps_existing_links_and_refuses_while_a_reveal_is
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+# ── 0154: the creator fee read ──
+def test_0154_round_trip_adds_only_the_fee_reader_and_leaves_0102s_functions_and_the_rates(monkeypatch):
+    """0154 adds ledger_admin_creator_fee with 0102's reader's owner, ACL, settings and definer, STABLE, and touches
+    neither 0102 function nor any rate row; the downgrade drops only the reader. (The figures:
+    backend/tests/payments/test_ledger_creator_fee_read_db.py.) Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0154").down_revision
+    sid = None
+    names = "('ledger_creator_rate_set', 'ledger_admin_creator_rates', 'ledger_admin_creator_fee')"
+    query = ("SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile, "
+             f"pg_get_function_identity_arguments(oid) FROM pg_proc WHERE proname IN {names} "
+             "AND pronamespace = 'public'::regnamespace")
+    rows = "SELECT to_jsonb(r) FROM public.ledger_creator_rates r WHERE r.streamer_id = %s"
+
+    def functions() -> dict:
+        with _owner() as conn:
+            return {r[0]: r[1:] for r in conn.execute(query)}
+    try:
+        command.downgrade(cfg, base)
+        before = functions()
+        assert set(before) == {"ledger_creator_rate_set", "ledger_admin_creator_rates"}
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, status, kyc_track) VALUES "
+                               "('authtest-fee-0154', 'Fee 0154 test', 'active', 'legacy') RETURNING id").fetchone()[0]
+            with conn.transaction():
+                conn.execute("SELECT set_config('hyperchat.ledger_rate_writer', 'ledger_creator_rate_set', true)")
+                conn.execute("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, "
+                             "previous_fee_bp, previous_tds_bp, actor_user_id, actor_email, reason) VALUES (%s, 1000, "
+                             "0, now() + interval '1 day', 1100, 0, gen_random_uuid(), 'mig@authtest.invalid', "
+                             "'test: a scheduled fee')", (sid,))
+            stored = conn.execute(rows, (sid,)).fetchall()
+        command.upgrade(cfg, "0154")
+        after = functions()
+        assert {k: v for k, v in after.items() if k in before} == before
+        reader = after["ledger_admin_creator_fee"]
+        assert reader[1:5] == before["ledger_admin_creator_rates"][1:5] and reader[5] == "s"  # owner, ACL, settings
+        assert reader[6] == "p_actor uuid, p_streamer uuid"
+        with _owner() as conn:
+            assert conn.execute(rows, (sid,)).fetchall() == stored
+        command.downgrade(cfg, base)
+        assert functions() == before
+        with _owner() as conn:
+            assert conn.execute(rows, (sid,)).fetchall() == stored
+    finally:
+        try:
+            with _owner() as conn, conn.transaction():
+                conn.execute("ALTER TABLE public.ledger_creator_rates DISABLE TRIGGER ledger_creator_rates_append_only")
+                conn.execute("DELETE FROM public.ledger_creator_rates WHERE streamer_id = %s", (sid,))
+                conn.execute("ALTER TABLE public.ledger_creator_rates ENABLE TRIGGER ledger_creator_rates_append_only")
+                conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
+        finally:  # a failed clean-up must not leave later tests below head
+            command.upgrade(cfg, "head")
+    assert _version() == HEAD
 # ── 0122: the final exchange rate for both shares ──
 _REPLACED_0122 = ("ledger_post_donation", "ledger_post_stripe_donation", "ledger_reversal_state",
                   "ledger_settlement_receipt_record",
@@ -9258,6 +9363,100 @@ def test_0122_re_evaluates_the_matches_stored_before_it_and_the_downgrade_restor
                 conn.execute(f"DELETE FROM public.{table} WHERE {where}")
                 conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER USER")
         command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0155: settlement fee and tax evidence, the settlement lines read, discrepancy currencies ──
+def _verifier_pin(head: str, function: str) -> str:
+    """The body md5 the payment verifier expects of a function that migration `head` replaces."""
+    sys.path.insert(0, str(DATABASE.parent / "backend"))
+    try:
+        from app.payments import verify
+    finally:
+        sys.path.pop(0)
+    return verify.HEAD_DELTAS[head]["pins"][function]
+
+
+def test_0155_round_trip_adds_nullable_evidence_never_backfills_and_restores_every_body(monkeypatch):
+    """0155 adds four nullable columns, re-renders row_ok, import and sync_apply, re-creates the discrepancy list with
+    the same ACL and adds the admin reader. A line and a discrepancy stored before it keep every value and read NULL
+    (no backfill); the downgrade restores the four bodies exactly and drops only what it added. (The behaviour:
+    backend/tests/payments/test_ledger_settlement_evidence_db.py.) Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    names = ("('ledger_settlement_row_ok', 'ledger_settlement_import', 'ledger_settlement_sync_apply', "
+             "'ledger_settlement_discrepancies_list', 'ledger_admin_settlement_lines')")
+    query = ("SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile "
+             f"FROM pg_proc WHERE proname IN {names} AND pronamespace = 'public'::regnamespace")
+    columns = ("SELECT table_name || '.' || column_name FROM information_schema.columns WHERE table_schema = 'public' "
+               "AND column_name IN ('fee_reported', 'tax_reported', 'reported_currency', 'computed_currency')")
+    line = "SELECT to_jsonb(l) FROM public.ledger_settlement_lines l WHERE l.line_ref = 'MIGTEST0155'"
+    flaw = "SELECT to_jsonb(d) FROM public.ledger_settlement_discrepancies d WHERE d.settlement_ref = 'MIGTEST0155'"
+
+    def functions() -> dict:
+        with _owner() as conn:
+            return {r[0]: r[1:] for r in conn.execute(query)}
+    try:
+        command.downgrade(cfg, "0154")
+        before = functions()
+        assert set(before) == {"ledger_settlement_row_ok", "ledger_settlement_import", "ledger_settlement_sync_apply",
+                               "ledger_settlement_discrepancies_list"}
+        with _owner() as conn, conn.transaction():
+            assert conn.execute(columns).fetchall() == []
+            # one raw file batch: 0124's owner guard, which this test is not about, is off for this row
+            conn.execute("ALTER TABLE public.ledger_settlement_batches DISABLE TRIGGER "
+                         "ledger_settlement_batches_owner_guard")
+            batch = conn.execute(
+                "INSERT INTO public.ledger_settlement_batches (provider, label, sha256, size_bytes, format_version, "
+                "amount_unit, row_count, imported_by, grant_id) VALUES ('razorpay', 'migtest0155.csv', repeat('d', 64), "
+                "10, 'razorpay-recon-1', 'minor', 1, gen_random_uuid(), gen_random_uuid()) RETURNING id").fetchone()[0]
+            conn.execute("ALTER TABLE public.ledger_settlement_batches ENABLE TRIGGER "
+                         "ledger_settlement_batches_owner_guard")
+            setl = conn.execute("INSERT INTO public.ledger_settlements (provider, provider_ref, first_batch_id) "
+                                "VALUES ('razorpay', 'MIGTEST0155', %s) RETURNING id", (batch,)).fetchone()[0]
+            conn.execute("INSERT INTO public.ledger_settlement_lines (settlement_id, batch_id, line_ref, kind, "
+                         "provider_payment_id, currency, gross_minor, fee_minor, tax_minor, net_minor) VALUES (%s, %s, "
+                         "'MIGTEST0155', 'payment', 'pay_MIGTEST0155', 'INR', 1000, 0, 0, 1000)", (setl, batch))
+            conn.execute("INSERT INTO public.ledger_settlement_discrepancies (provider, settlement_ref, code, "
+                         "reported_minor, computed_minor) VALUES ('razorpay', 'MIGTEST0155', 'total_mismatch', 10, 11)")
+            stored = (conn.execute(line).fetchone()[0], conn.execute(flaw).fetchone()[0])
+        command.upgrade(cfg, "0155")
+        after = functions()
+        assert set(after) == set(before) | {"ledger_admin_settlement_lines"}
+        assert all(after[k][0] != before[k][0] and after[k][1:] == before[k][1:] for k in before)  # body only
+        for name in ("ledger_settlement_sync_apply", "ledger_settlement_import"):
+            assert after[name][0] == _verifier_pin("0155", name)
+        assert before["ledger_settlement_import"][0] == _verifier_pin("0124", "ledger_settlement_import")
+        reader = after["ledger_admin_settlement_lines"]
+        assert reader[1:5] == (before["ledger_settlement_discrepancies_list"][1:4] + (True,)) and reader[5] == "s"
+        with _owner() as conn:
+            assert sorted(r[0] for r in conn.execute(columns)) == [
+                "ledger_settlement_discrepancies.computed_currency", "ledger_settlement_discrepancies.reported_currency",
+                "ledger_settlement_lines.fee_reported", "ledger_settlement_lines.tax_reported"]
+            now_line, now_flaw = conn.execute(line).fetchone()[0], conn.execute(flaw).fetchone()[0]
+        assert now_line == {**stored[0], "fee_reported": None, "tax_reported": None}  # no backfill, nothing rewritten
+        assert now_flaw == {**stored[1], "reported_currency": None, "computed_currency": None}
+        command.downgrade(cfg, "0154")
+        assert functions() == before
+        with _owner() as conn:
+            assert conn.execute(columns).fetchall() == []
+            assert (conn.execute(line).fetchone()[0], conn.execute(flaw).fetchone()[0]) == stored
+    finally:
+        try:
+            with _owner() as conn, conn.transaction():
+                for t in ("ledger_settlement_discrepancies", "ledger_settlement_lines", "ledger_settlements",
+                          "ledger_settlement_batches"):
+                    conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER {t}_append_only")
+                conn.execute("DELETE FROM public.ledger_settlement_discrepancies WHERE settlement_ref = 'MIGTEST0155'")
+                conn.execute("DELETE FROM public.ledger_settlement_lines WHERE line_ref = 'MIGTEST0155'")
+                conn.execute("DELETE FROM public.ledger_settlements WHERE provider_ref = 'MIGTEST0155'")
+                conn.execute("DELETE FROM public.ledger_settlement_batches WHERE label = 'migtest0155.csv'")
+                for t in ("ledger_settlement_discrepancies", "ledger_settlement_lines", "ledger_settlements",
+                          "ledger_settlement_batches"):
+                    conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER {t}_append_only")
+        finally:  # a failed clean-up must not leave later tests on 0154
+            command.upgrade(cfg, "head")
     assert _version() == HEAD
 
 
@@ -9440,6 +9639,8 @@ def test_0124_round_trip_keeps_old_receipts_and_refuses_while_an_owners_receipt_
         with _owner() as conn:
             assert conn.execute("SELECT to_jsonb(b) FROM public.ledger_settlement_batches b "
                                 "WHERE label = 'migtest0124.csv'").fetchone() == batch
+        command.upgrade(cfg, "0124")  # compared here: a later migration changes some of these bodies again
+        assert _owner_records_0124() == after
     finally:
         with _owner() as conn, conn.transaction():
             conn.execute("ALTER TABLE public.ledger_settlement_receipts DISABLE TRIGGER USER")
@@ -9449,7 +9650,7 @@ def test_0124_round_trip_keeps_old_receipts_and_refuses_while_an_owners_receipt_
             conn.execute("DELETE FROM public.ledger_settlement_batches WHERE label = 'migtest0124.csv'")
             conn.execute("ALTER TABLE public.ledger_settlement_batches ENABLE TRIGGER USER")
         command.upgrade(cfg, "head")
-    assert _version() == HEAD and _owner_records_0124() == after
+    assert _version() == HEAD
 
 
 # ── The payee verification's passkey covers exactly what is recorded (migration 0133) ──
@@ -10116,5 +10317,844 @@ def test_0134_round_trip_restores_both_writers_and_refuses_while_an_approved_rec
         command.downgrade(cfg, base)
         assert _refund_capture_0134() == before
     finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0150: creator reserves, adjustments with a passkey, the confirmation after a restore ──
+def _reserves_0150() -> tuple:
+    """(the replaced functions with everything about them, the columns and CHECKs of the adjustments and the payouts, every
+    trigger the migration adds, the reasons a line is left out for, what the history reader holds, the new tables, functions,
+    indexes and actions)."""
+    with _owner() as conn:
+        functions = {r[0]: r[1:] for r in conn.execute(
+            "SELECT oid::regprocedure::text, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, "
+            "provolatile, pg_get_function_result(oid) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN "
+            "('ledger_payout_figures', 'ledger_payout_batch_problem', 'ledger_payout_batch_close', 'ledger_adjustments_guard', "
+            "'ledger_payout_walk_prepare', 'ledger_payout_shadow_build', 'ledger_payout_exported', "
+            "'ledger_payout_batch_payment_block', 'ledger_payout_batch_reject', 'payout_blocks_in_force', "
+            "'ledger_shadow_adjustment_record', 'admin_closed_history')")}
+        both = "IN ('public.ledger_adjustments'::regclass, 'public.ledger_payout_instructions'::regclass)"
+        columns = [r[0] for r in conn.execute("SELECT attrelid::regclass || '.' || attname FROM pg_attribute WHERE attrelid " +
+                                              both + " AND attnum > 0 "
+                                              "AND NOT attisdropped ORDER BY attrelid::regclass::text, attnum")]
+        checks = dict(conn.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid " + both +
+                                   " AND contype <> 'n'").fetchall())
+        triggers = conn.execute("SELECT count(*) FROM pg_trigger WHERE (tgname LIKE '%\\_unconfirmed' AND "
+                                "tgrelid <> 'public.user_signups'::regclass) OR tgname IN "  # that one is 0051's
+                                "('payment_recovery_events_payout_fence', 'ledger_creator_reserve_events_payout_fence', "
+                                "'ledger_payout_instruction_shares_payout_fence')"
+                                ).fetchone()[0]
+        reasons = conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = "
+                               "'ledger_payout_batch_lines_excluded_reason_check'").fetchone()[0]
+        history = conn.execute("SELECT count(*) FROM information_schema.column_privileges WHERE grantee = 'hyperchat_history' "
+                               "AND table_name IN ('ledger_adjustments', 'ledger_creator_reserve_events', "
+                               "'ledger_payout_restore_confirmations')").fetchone()[0]
+        create = conn.execute("SELECT has_schema_privilege('hyperchat_history', 'public', 'CREATE')").fetchone()[0]
+        new = conn.execute(
+            "SELECT (SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace AND relname IN "
+            "('ledger_creator_reserve_events', 'ledger_payout_restore_confirmations', 'ledger_payout_instruction_shares', "
+            "'ledger_reinstatement_marks', 'ledger_reinstatement_notes')), (SELECT count(*) FROM pg_proc WHERE "
+            "pronamespace = 'public'::regnamespace AND proname IN ('ledger_creator_reserve_record', "
+            "'ledger_payout_restore_confirm', 'ledger_creator_reserves_list', 'ledger_creator_adjustments_list', "
+            "'ledger_payout_restore_state', 'ledger_creator_reserve_own', 'ledger_donation_arrived', "
+            "'ledger_creator_reserve_steps', 'ledger_owner_records_state', 'ledger_payout_restore_confirmed', "
+            "'ledger_payout_restore_guard', 'ledger_creator_exported_batches', 'ledger_creator_reinstatements_list', "
+            "'ledger_creator_reserve_preview', 'ledger_payout_batch_stopped', 'ledger_payout_shares', 'ledger_creator_facts', "
+            "'ledger_standing_rejections', 'ledger_not_counting', 'ledger_creator_debts', 'ledger_reinstatements_due', "
+            "'ledger_reinstatements_missing', 'ledger_reinstatement_unmarked', 'ledger_reinstatement_record', "
+            "'ledger_debt_problem', 'ledger_write_offs_open', 'ledger_payout_open', 'ledger_payout_stop', 'ledger_creator_money', "
+            "'payout_blocks_of')), (SELECT count(*) FROM pg_class WHERE relname IN "
+            "('payment_webhook_events_completed_idx', 'payment_recovery_events_recovered_idx', "
+            "'ledger_adjustments_evidence_idx', 'ledger_adjustments_undoes_idx', 'ledger_entries_streamer_idx', "
+            "'ledger_adjustments_resolves_idx')), (SELECT pg_get_constraintdef(oid) LIKE '%ledger.creator.reserve%' FROM "
+            "pg_constraint WHERE conname = 'stepup_challenges_action_check')").fetchone()
+    return functions, columns, checks, triggers, reasons, history, create, new
+
+
+# one raw row per reason to refuse the downgrade; the owner guard is not under test
+ROWS_0150 = {
+    "ledger_creator_reserve_events": "(entry_no, streamer_id, kind, step, rate_bp, reason, creator_text, release_condition, "
+                                     "review_on, evidence_ref, evidence_sha256, actor_user_id, grant_id) SELECT 1, s.id, 'rate', "
+                                     "'imposed', 100, 'migtest 0150 reason', 'migtest 0150 text', 'migtest 0150 condition', "
+                                     "'2099-01-01', 'x', repeat('a', 64), gen_random_uuid(), gen_random_uuid()",
+    "ledger_payout_restore_confirmations": "(database_identity, fingerprint_sha256, reserve_steps, adjustments, exports, "
+                                           "exported_voids, reason, evidence_ref, evidence_sha256, actor_user_id, grant_id) "
+                                           "SELECT 'x', repeat('a', 64), 0, 0, 0, 0, 'migtest 0150 reason', 'x', repeat('a', 64), "
+                                           "gen_random_uuid(), gen_random_uuid()",
+    "ledger_adjustments": "(entry_no, streamer_id, kind, amount_inr_paise, reason, evidence_ref, evidence_sha256, actor_user_id, "
+                          "actor_email, grant_id) SELECT 1, s.id, 'adjustment', 1, 'migtest 0150 reason', 'x', repeat('a', 64), "
+                          "gen_random_uuid(), 'x@x.invalid', gen_random_uuid()"}
+
+
+# what the calculation writes; each blocks the downgrade too. The payout under the share is one from before 0150: alone it does not
+_PAYOUT_0150 = ("INSERT INTO public.ledger_payout_instructions (streamer_id, as_of, outcome, {0}) SELECT s.id, now(), {1} "
+                "FROM public.streamers s WHERE s.streamer_slug = 'migtest-0150'")
+CALCULATED_0150 = {
+    "what a payout settled": (_PAYOUT_0150.format("block_reason", "'blocked', 'evaluation_failed'"),
+                              "INSERT INTO public.ledger_payout_instruction_shares SELECT p.id, 'donation', 'x', 0, 0, 0, 0, 0, 0 "
+                              "FROM public.ledger_payout_instructions p JOIN public.streamers s ON s.id = p.streamer_id "
+                              "WHERE s.streamer_slug = 'migtest-0150'"),
+    "a mark": ("INSERT INTO public.ledger_reinstatement_marks (streamer_id, mark_no, event_kind, event_id, occurred_at, held_back) "
+               "SELECT s.id, 1, 'booking', 'migtest 0150', now(), '{}' FROM public.streamers s "
+               "WHERE s.streamer_slug = 'migtest-0150'",),
+    "a new reason to stop": (_PAYOUT_0150.format("block_reason", "'blocked', 'records_differ'"),),
+    "a payout calculated with it": (_PAYOUT_0150.format("block_reason, calculated_at", "'blocked', 'evaluation_failed', now()"),)}
+_BATCH_0150 = "SELECT b.id FROM public.ledger_payout_batches b WHERE b.line_digest = repeat('c', 64)"
+FORGET_0150 = [f"DELETE FROM public.{t} WHERE {w}" for t, w in (
+    ("ledger_payout_instruction_shares", "item_id = 'x'"), ("ledger_reinstatement_marks", "event_id = 'migtest 0150'"),
+    ("ledger_payout_instruction_voids", "reason = 'migtest 0150 void'"),
+    ("ledger_payout_batch_events", f"batch_id IN ({_BATCH_0150})"), ("ledger_payout_batch_lines", f"batch_id IN ({_BATCH_0150})"),
+    ("ledger_payout_batches", "line_digest = repeat('c', 64)"),
+    ("ledger_payout_instructions", "streamer_id = (SELECT s.id FROM public.streamers s WHERE s.streamer_slug = 'migtest-0150')"))]
+
+
+# a payout from before 0150, its void, and its export
+OLD_PAYOUT_0150 = _PAYOUT_0150.format(
+    "amount_inr_paise, eligible_net_inr_paise, reserved_inr_paise, held_inr_paise, adjustments_inr_paise, "
+    "instructed_before_inr_paise, balance_inr_paise", "'instructed', 1, 1, 0, 0, 0, 0, 1")
+_OF_0150 = ("FROM public.ledger_payout_instructions p JOIN public.streamers s ON s.id = p.streamer_id "
+            "WHERE s.streamer_slug = 'migtest-0150'")
+VOID_0150 = ("INSERT INTO public.ledger_payout_instruction_voids (instruction_id, reason) "
+             f"SELECT p.id, 'migtest 0150 void' {_OF_0150}")
+EXPORT_0150 = (
+    "INSERT INTO public.ledger_payout_batches (as_of, line_count, total_inr_paise, excluded_count, line_digest) "
+    "VALUES ('2001-01-01Z', 1, 1, 0, repeat('c', 64))",
+    "INSERT INTO public.ledger_payout_batch_lines (instruction_id, batch_id, streamer_id, amount_inr_paise, payout_account_id, "
+    f"account_fingerprint) SELECT p.id, ({_BATCH_0150}), s.id, 1, gen_random_uuid(), repeat('d', 64) {_OF_0150}",
+    "INSERT INTO public.ledger_payout_batch_events (batch_id, event, actor_user_id, grant_id) SELECT b.id, 'exported', "
+    "gen_random_uuid(), gen_random_uuid() FROM public.ledger_payout_batches b WHERE b.line_digest = repeat('c', 64)")
+
+CALCULATED_0150["a line left out because of a reserve"] = (
+    CALCULATED_0150["what a payout settled"][0], EXPORT_0150[0],
+    "INSERT INTO public.ledger_payout_batch_lines (instruction_id, batch_id, streamer_id, amount_inr_paise, excluded_reason) "
+    f"SELECT p.id, ({_BATCH_0150}), s.id, 1, 'reserve_changed' {_OF_0150}")
+
+
+def _raw_0150(*statements: str, before_commit=None) -> None:
+    with _owner() as conn, conn.transaction():
+        tables = [t for t in (*ROWS_0150, *(sql.split("public.")[1].split()[0] for sql in FORGET_0150)) if conn.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{t}",)).fetchone()[0]]
+        for t in tables:
+            conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER USER")
+        for sql in statements:
+            conn.execute(sql)
+        for t in tables:
+            conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER USER")
+        if before_commit:
+            before_commit()
+
+
+@pytest.mark.parametrize("way", ["upgrade", "downgrade"])
+def test_0150_waits_for_a_payout_or_a_record_that_is_being_written_and_then_refuses(monkeypatch, way):
+    """The row is written but not committed when the migration starts. It waits, sees the row, refuses and changes nothing."""
+    import threading
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0150").down_revision
+    start, target, row, refusal = {
+        "upgrade": (base, "0150", OLD_PAYOUT_0150, r"0150 refused: .* 1 not voided .* 0 exported"),
+        "downgrade": ("0150", base, CALCULATED_0150["a mark"][0], "downgrade of 0150 refused")}[way]
+    failed = []
+
+    def migrate():
+        try:
+            getattr(command, way)(cfg, target)
+        except Exception as exc:  # compared below
+            failed.append(str(exc))
+    second = threading.Thread(target=migrate)
+
+    def wait_for_it():
+        before = _lock_waiters_53()
+        second.start()
+        for _ in range(200):
+            if _lock_waiters_53() > before or not second.is_alive():
+                break
+            second.join(0.05)
+        assert second.is_alive(), failed
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, start)  # a later migration may have replaced the same functions
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest-0150', 'New')")
+        state = _reserves_0150()
+        _raw_0150(row, before_commit=wait_for_it)
+        second.join(60)
+        assert len(failed) == 1 and re.search(refusal, failed[0]), failed
+        assert _version() == start and _reserves_0150() == state
+    finally:
+        if second.ident:
+            second.join(60)
+        _raw_0150(*FORGET_0150[0 if _version() >= "0150" else 2:])
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest-0150'")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_0150_stops_when_the_history_reader_still_holds_create(monkeypatch):
+    """Both directions ask this last (test_verify_head_deltas_units)."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    check = ScriptDirectory.from_config(cfg).get_revision("0150").module.CREATE_GONE_SQL
+    with _owner() as conn:
+        conn.execute(check)
+        with conn.transaction(force_rollback=True):
+            conn.execute("GRANT CREATE ON SCHEMA public TO hyperchat_history")
+            with pytest.raises(psycopg.errors.RaiseException, match="hyperchat_history still holds CREATE"):
+                with conn.transaction():
+                    conn.execute(check)
+        conn.execute(check)
+
+
+# owner, 2026-12-26: what the history reader may read of 0150's records, for good
+APPROVED_READS_0150 = {("ledger_creator_reserve_events", c) for c in ("actor_user_id", "recorded_at", "streamer_id")} | {
+    ("ledger_adjustments", c) for c in ("actor_user_id", "recorded_at", "streamer_id")} | {
+    ("ledger_payout_restore_confirmations", c) for c in ("actor_user_id", "confirmed_at")}
+
+
+def _history_rights_0150() -> tuple:
+    """What hyperchat_history can really do, by whatever way: ({(table, column)} it reads, every right on a whole table, every
+    right to write a column, its grant options, CREATE on the schema for it and for PUBLIC, the roles it is a member of, and
+    everything about its function except the body)."""
+    with _owner() as conn:
+        role, tables = "'hyperchat_history'", "c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f')"
+        columns = (f"FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped, "
+                   f"unnest(%s::text[]) p WHERE {tables} AND has_column_privilege({role}, c.oid, a.attnum, p)")
+        return (set(conn.execute(f"SELECT c.relname::text, a.attname::text {columns}", (["SELECT"],)).fetchall()),
+                conn.execute(f"SELECT c.relname, p FROM pg_class c, unnest(%s::text[]) p WHERE {tables} "
+                             f"AND has_table_privilege({role}, c.oid, p)", (
+                                 ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER", "MAINTAIN"],)
+                             ).fetchall(),
+                conn.execute(f"SELECT c.relname, a.attname, p {columns}", (["INSERT", "UPDATE", "REFERENCES"],)).fetchall(),
+                conn.execute(f"SELECT c.relname, a.attname {columns}", (["SELECT WITH GRANT OPTION"],)).fetchall(),
+                conn.execute(f"SELECT has_schema_privilege({role}, 'public', 'CREATE'), "
+                             "has_schema_privilege('public', 'public', 'CREATE')").fetchone(),
+                conn.execute(f"SELECT roleid::regrole::text FROM pg_auth_members WHERE member = {role}::regrole").fetchall(),
+                conn.execute("SELECT oid::regprocedure::text, pg_get_userbyid(proowner), prosecdef, proconfig, proacl::text, "
+                             f"provolatile FROM pg_proc WHERE proowner = {role}::regrole").fetchall())
+
+
+def test_0150_gives_the_history_reader_exactly_the_approved_columns(monkeypatch):
+    """Effective rights, not only the grants: eight columns more than before, no table, nothing to write, no CREATE, also not
+    by PUBLIC or a membership. The function keeps its owner, SECURITY DEFINER, its search path and who may call it."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0150").down_revision
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, base)
+        before = _history_rights_0150()
+        command.upgrade(cfg, "0150")
+        after = _history_rights_0150()
+        assert after[0] - before[0] == APPROVED_READS_0150 and before[0] <= after[0]
+        assert {(t, c) for t, c in after[0] if t in {t for t, _ in APPROVED_READS_0150}} == APPROVED_READS_0150
+        assert before[1:] == after[1:] == ([], [], [], (False, False), [], after[6])
+        (name, owner, definer, config, acl, _), = after[6]
+        assert (name.split("(")[0], owner, definer) == ("admin_closed_history", "hyperchat_history", True)
+        assert config == ["search_path=pg_catalog, pg_temp"] and "hyperchat_app=X/hyperchat_history" in acl and "{=X" not in acl
+        command.downgrade(cfg, base)
+        assert _history_rights_0150() == before
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+@pytest.mark.parametrize("fails", ["not at all", "after the grant", "in the function", "before the revoke"])
+@pytest.mark.parametrize("way", ["upgrade", "downgrade"])
+def test_0150_lends_create_to_nobody_else_and_an_error_leaves_nothing(monkeypatch, way, fails):
+    """While the migration holds the right: only hyperchat_history has it, no runtime role can act as that role, and another
+    session does not see it. An error in between undoes the whole migration."""
+    from alembic import op
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0150").down_revision
+    start, target = (base, "0150") if way == "upgrade" else ("0150", base)
+    holders = "SELECT rolname::text FROM pg_roles WHERE has_schema_privilege(oid, 'public', 'CREATE')"
+    grant, revoke = (f"{x} hyperchat_history" for x in ("GRANT CREATE ON SCHEMA public TO", "REVOKE CREATE ON SCHEMA public FROM"))
+    real, seen = op.execute, []
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, start)  # a later migration may have replaced the same functions
+        state, rights = _reserves_0150(), _history_rights_0150()
+        with _owner() as other:
+            usual = {r for r, in other.execute(holders)}
+            assert usual.isdisjoint({*RUNTIME_52, "hyperchat_history", "public"})
+
+            def execute(sql, *args, **kw):
+                if (sql == revoke and fails == "before the revoke") or (
+                        seen and "CREATE FUNCTION public.admin_closed_history" in str(sql) and fails == "in the function"):
+                    real("SELECT 1 / 0")
+                real(sql, *args, **kw)
+                if sql == grant:
+                    ask = op.get_bind().exec_driver_sql
+                    seen.append({r for r, in ask(holders)})
+                    assert {r for r, in ask("SELECT rolname::text FROM pg_roles WHERE NOT rolsuper AND "
+                                            "pg_has_role(oid, 'hyperchat_history', 'MEMBER')")} <= {
+                        "hyperchat_history", "hyperchat_owner", "hyperchat_migrator"}  # who runs migrations
+                    assert {r for r, in other.execute(holders)} == usual  # not committed: nobody else sees it
+                    if fails == "after the grant":
+                        real("SELECT 1 / 0")
+            monkeypatch.setattr(op, "execute", execute)
+            if fails == "not at all":
+                getattr(command, way)(cfg, target)
+            else:
+                with pytest.raises(Exception, match="division by zero"):
+                    getattr(command, way)(cfg, target)
+            monkeypatch.setattr(op, "execute", real)
+            assert seen == [usual | {"hyperchat_history"}]
+            assert {r for r, in other.execute(holders)} == usual
+        if fails != "not at all":
+            assert (_version(), _reserves_0150(), _history_rights_0150()) == (start, state, rights)
+    finally:
+        monkeypatch.setattr(op, "execute", real)
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_0150_round_trip_keeps_old_adjustments_and_refuses_while_a_record_of_its_own_exists(monkeypatch):
+    """The downgrade restores the earlier functions, columns, CHECKs and rights exactly. An adjustment recorded before 0150
+    (without a passkey and a number) survives both ways unchanged; a reserve step, a confirmation, an adjustment with a
+    passkey and everything the calculation stores each block the downgrade. The upgrade refuses while an earlier payout counts."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0150").down_revision
+    command.upgrade(cfg, "head")
+    newest = _reserves_0150()  # a later migration may have replaced the same functions
+    old = "SELECT to_jsonb(j) FROM public.ledger_adjustments j WHERE reason = 'migtest 0150 before'"
+    try:
+        command.downgrade(cfg, base)
+        before = _reserves_0150()
+        assert (before[3], before[5:]) == (0, (0, False, (0, 0, 0, False)))
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest-0150', 'New')")
+        _raw_0150("INSERT INTO public.ledger_adjustments (streamer_id, kind, amount_inr_paise, reason, evidence_ref, "
+                  "evidence_sha256, actor_user_id, actor_email) SELECT s.id, 'adjustment', 1, 'migtest 0150 before', 'x', "
+                  "repeat('b', 64), gen_random_uuid(), 'x@x.invalid' FROM public.streamers s "
+                  "WHERE s.streamer_slug = 'migtest-0150'")
+        with _owner() as conn:
+            row, = conn.execute(old).fetchone()
+        for rows, found in (((), "1 not voided .* 0 exported"), (EXPORT_0150, "0 not voided .* 1 exported"),
+                            ((*EXPORT_0150, VOID_0150), "0 not voided .* 1 exported")):  # an exported one counts for good
+            _raw_0150(OLD_PAYOUT_0150, *rows)
+            with _owner() as conn:  # nothing says which donations it included
+                assert conn.execute(f"SELECT p.donations_recorded {_OF_0150}").fetchall() == [(False,)]
+            with pytest.raises(Exception, match=f"0150 refused: .* {found}"):
+                command.upgrade(cfg, "0150")
+            assert _version() == base and _reserves_0150() == before
+            _raw_0150(*FORGET_0150[2:])
+        _raw_0150(OLD_PAYOUT_0150, VOID_0150)
+        command.upgrade(cfg, "0150")  # one that was voided does not count
+        _raw_0150(*FORGET_0150)
+        after = _reserves_0150()
+        assert after[3] == 13 and after[5] > 0 and after[6:] == (False, (5, 30, 6, True))
+        with _owner() as conn:  # the one function that switches just-in-time compilation off, for itself and what it calls
+            assert conn.execute("SELECT oid::regprocedure::text, proconfig, prosecdef FROM pg_proc WHERE EXISTS (SELECT 1 FROM "
+                                "unnest(proconfig) c WHERE c LIKE 'jit%')").fetchall() == [
+                ("payout_blocks_of(uuid[],timestamp with time zone)", ["search_path=pg_catalog, pg_temp", "jit=off"], True)]
+        assert set(after[1]) - set(before[1]) == {*(f"ledger_adjustments.{c}" for c in (
+            "currency", "follows_id", "grant_id", "entry_no", "previous_sha256", "undoes_id", "covers", "held_back", "seen_mark",
+            "entered_at", "resolves_id", "left_inr_paise")),
+            *(f"ledger_payout_instructions.{c}" for c in ("reserve_left_inr_paise", "calculated_at"))}
+        stops = "ledger_payout_instructions_block_reason_check"  # longer by the new reasons
+        kinds = {"ledger_adjustments_kind_check", "ledger_adjustments_sign"}  # and by the kind that moves no money
+        assert {k: v for k, v in before[2].items() if k not in {stops, *kinds}}.items() <= after[2].items()
+        assert all("write_off_left" in after[2][k] and "write_off_left" not in before[2][k] for k in kinds)
+        assert "records_differ" in after[2][stops] and "records_differ" not in before[2][stops]
+        assert "reserve_changed" in after[4] and "reserve_changed" not in before[4]
+        with _owner() as conn:
+            assert conn.execute(old).fetchone()[0] == {**row, "currency": "INR", **dict.fromkeys(
+                ("follows_id", "grant_id", "entry_no", "previous_sha256", "undoes_id", "covers", "held_back", "seen_mark",
+                 "entered_at", "resolves_id", "left_inr_paise"))}
+        for table, values in ROWS_0150.items():
+            insert = f"INSERT INTO public.{table} {values} FROM public.streamers s WHERE s.streamer_slug = 'migtest-0150'"
+            with _owner() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="passkey of the recorded owner"):
+                conn.execute(insert)
+            _raw_0150(insert)
+            with pytest.raises(Exception, match="downgrade of 0150 refused"):
+                command.downgrade(cfg, base)
+            assert _version() == "0150" and _reserves_0150() == after
+            _raw_0150(f"DELETE FROM public.{table} WHERE reason = 'migtest 0150 reason'")
+        for name, rows in CALCULATED_0150.items():
+            _raw_0150(*rows)
+            with pytest.raises(Exception, match="downgrade of 0150 refused"):
+                command.downgrade(cfg, base)
+            assert _version() == "0150" and _reserves_0150() == after, name
+            _raw_0150(*FORGET_0150)
+        _raw_0150(CALCULATED_0150["what a payout settled"][0])
+        command.downgrade(cfg, base)  # a payout row from before it stays
+        assert _reserves_0150() == before
+        with _owner() as conn:
+            assert conn.execute(old).fetchone()[0] == row
+    finally:
+        _raw_0150(*(f"DELETE FROM public.{t} WHERE reason LIKE 'migtest 0150 %'" for t in ROWS_0150
+                    if t == "ledger_adjustments" or _version() >= "0150"),
+                  *FORGET_0150[0 if _version() >= "0150" else 2:])
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest-0150'")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD and _reserves_0150() == newest
+
+
+# ── the count before an upgrade to 0123 or later ──
+COUNT_0123 = (DATABASE / "tests" / "count_before_0123.sql").read_text(encoding="utf-8")
+# {table: (the lines that then say STOP, a row)}. Foreign keys and triggers are off: only the counting is under test.
+COUNTED_0123 = {
+    "ledger_payout_instructions": ({1, 2}, "(streamer_id, as_of, outcome, amount_inr_paise, eligible_net_inr_paise, "
+        "reserved_inr_paise, held_inr_paise, adjustments_inr_paise, instructed_before_inr_paise, balance_inr_paise) VALUES "
+        "(gen_random_uuid(), now(), 'instructed', 1, 1, 0, 0, 0, 0, 1)"),
+    "ledger_payout_approval_policy": ({3, 4}, "(approver_user_id, effective_from, reason) VALUES (gen_random_uuid(), "
+        "now() + interval '1 day', 'migtest: a payout approval policy')"),
+    "ledger_payout_manifests": ({5}, "(batch_id, format_version, body, sha256, row_count, total_inr_paise, actor_user_id, "
+        "grant_id) VALUES (1, 'x', 'x', encode(sha256('x'), 'hex'), 0, 0, gen_random_uuid(), gen_random_uuid())"),
+    "ledger_payout_exports": ({6}, "(batch_id, format_version, body, sha256, manifest_sha256, row_count, total_inr_paise, "
+        "actor_user_id, grant_id) SELECT 1, 'export-1', b, encode(sha256(convert_to(b, 'UTF8')), 'hex'), repeat('a', 64), 0, 0, "
+        "gen_random_uuid(), gen_random_uuid() FROM (VALUES ('# HYPERCHAT PAYOUT EXPORT - NOT EXECUTED - test')) v(b)"),
+    "ledger_payout_export_deliveries": ({7}, "(batch_id, delivery_no, sha256, actor_user_id, grant_id) VALUES (1, 1, "
+        "repeat('a', 64), gen_random_uuid(), gen_random_uuid())"),
+    "payment_payout_clearances": ({8, 9}, "(id, issued_at, valid_until, period_from, period_to, providers, items, row_count, "
+        "sha256, database, issued_by) VALUES (gen_random_uuid(), now(), now() + interval '1 hour', now() - interval '2 hours', "
+        "now() - interval '1 hour', '{razorpay}', '[]', 0, repeat('a', 64), 'x', 'migration test')"),
+    "agency_invoice_payments": ({10}, "(invoice_id, agency_id, currency, amount_minor, paid_on, method, reference, recorded_by) "
+        "VALUES (gen_random_uuid(), gen_random_uuid(), 'INR', 1, current_date, 'wire', 'x', gen_random_uuid())"),
+    "agency_finance_switches": ({11, 12}, "(switch, enabled, evidence, reason) VALUES ('payments', true, '{\"t\": 1}', "
+        "'migration test')")}
+
+
+def test_the_count_before_0123_says_ok_for_an_empty_database_and_stop_for_a_row_of_each_kind(monkeypatch):
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0123").down_revision
+    query = COUNT_0123[COUNT_0123.index("WITH head AS"):COUNT_0123.index("ROLLBACK;")]
+
+    def stopped(conn) -> set:
+        rows = conn.execute(query).fetchall()
+        assert [r[0] for r in rows] == list(range(13)) and {r[4] for r in rows} <= {"ok", "STOP"}, rows
+        return {r[0] for r in rows if r[4] == "STOP"}
+    command.upgrade(cfg, "head")
+    with _owner() as conn:
+        assert 0 in stopped(conn)  # already past 0123
+    try:
+        command.downgrade(cfg, base)
+        with _owner() as conn:
+            cur = conn.execute(COUNT_0123)  # the whole file, as psql runs it
+            while cur.description is None:
+                assert cur.nextset()
+            assert len(cur.fetchall()) == 13 and conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+        for table, (lines, row) in {None: (set(), ""), **COUNTED_0123}.items():
+            with _owner() as conn, conn.transaction():
+                for t in ("ledger_payout_instruction_voids", "ledger_payout_batch_lines", *COUNTED_0123):
+                    for name, in conn.execute("SELECT conname FROM pg_constraint WHERE contype = 'f' AND conrelid = "
+                                              "%s::regclass", (f"public.{t}",)).fetchall():
+                        conn.execute(f'ALTER TABLE public.{t} DROP CONSTRAINT "{name}"')
+                    conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER USER")
+                for source, name in conn.execute(
+                        "SELECT conrelid::regclass::text, conname FROM pg_constraint WHERE contype = 'f' AND confrelid = ANY "
+                        "(%s::regclass[])", ([f"public.{t}" for t in COUNTED_0123],)).fetchall():
+                    conn.execute(f'ALTER TABLE {source} DROP CONSTRAINT "{name}"')
+                for t in ("ledger_payout_instruction_voids", "ledger_payout_batch_lines", *COUNTED_0123):
+                    conn.execute(f"DELETE FROM public.{t}")
+                if table:
+                    conn.execute(f"INSERT INTO public.{table} {row}")
+                assert stopped(conn) == lines, table
+                raise psycopg.Rollback
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── monthly reports and agency statements (migration 0151) ──
+MONTHLY_REPORTS = "0151"
+
+
+def _reports_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM pg_class WHERE relname IN ('report_settings', 'report_versions')"
+                             ).fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND "
+                             "(proname LIKE 'report\\_%' OR proname LIKE 'agency\\_statement\\_%')").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%report.correct%' FROM pg_constraint WHERE "
+                             "conname = 'stepup_challenges_action_check'").fetchone()[0])
+
+
+def test_monthly_reports_round_trip_ships_switched_off(monkeypatch):
+    """Head-agnostic: down to its base and back; no setting row ships, so reports are off."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(MONTHLY_REPORTS).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _reports_state() == (0, 0, False)
+        command.upgrade(cfg, MONTHLY_REPORTS)
+        assert _reports_state() == (2, 20, True)
+        with _owner() as conn:
+            assert conn.execute("SELECT count(*) FROM public.report_settings").fetchone()[0] == 0
+            assert conn.execute("SELECT public.report_enabled()").fetchone()[0] is False
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── a reserved number without a change (migration 0152, Q-138) ──
+RESERVED_NUMBER = "0152"
+# every row of these catalogs, the statistics of pg_class apart: autovacuum writes those at any time
+CATALOGS = ("pg_attrdef", "pg_attribute", "pg_auth_members", "pg_constraint", "pg_db_role_setting", "pg_default_acl",
+            "pg_depend", "pg_description", "pg_event_trigger", "pg_extension", "pg_index", "pg_namespace", "pg_policy",
+            "pg_proc", "pg_rewrite", "pg_roles", "pg_sequence", "pg_sequences", "pg_trigger", "pg_type")
+
+
+def _everything(conn) -> dict:
+    """A digest of every catalog above and of every row of every table in public, the version row apart."""
+    rows = "SELECT count(*), md5(string_agg(t::text, chr(10) ORDER BY t::text)) FROM {} t"
+    tables = [r[0] for r in conn.execute(
+        "SELECT format('public.%I', relname) FROM pg_class WHERE relnamespace = 'public'::regnamespace "
+        "AND relkind IN ('r', 'p') AND relname <> 'alembic_version' ORDER BY 1").fetchall()]
+    assert tables
+    out = {t: conn.execute(rows.format(t)).fetchone() for t in [f"pg_catalog.{c}" for c in CATALOGS] + tables}
+    out["pg_class"] = conn.execute(
+        "SELECT count(*), md5(string_agg(r, chr(10) ORDER BY r)) FROM (SELECT (to_jsonb(c) - ARRAY['relpages', "
+        "'reltuples', 'relallvisible', 'relfrozenxid', 'relminmxid'])::text AS r FROM pg_class c) q").fetchone()
+    return out
+
+
+def test_the_reserved_number_changes_nothing_but_the_version_both_ways(monkeypatch):
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(RESERVED_NUMBER).down_revision
+    try:
+        command.downgrade(cfg, base)
+        with _owner() as conn:
+            first = _everything(conn)
+            for change in ("GRANT SELECT ON public.donations TO PUBLIC",  # the comparison does see a right and a row
+                           "INSERT INTO public.report_settings (enabled) VALUES (true)"):
+                with conn.transaction(force_rollback=True):
+                    conn.execute(change)
+                    assert _everything(conn) != first, change
+            before = _everything(conn)  # again: a rolled back row still moves its sequence
+        for go, version in ((command.upgrade, RESERVED_NUMBER), (command.downgrade, base)):
+            go(cfg, version)
+            with _owner() as conn:
+                assert _version() == version and _everything(conn) == before
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0153: Q92-G6 reconciler state ──
+_G6_PINS_0088 = {"payment_reconciler_record": "2627169aad48fd26c7841c19c3072f5c",
+                 "payment_payout_block_rows": "5991ae2d378a70a2f7f5c333a9dd821c"}  # 0150's: what 0153 finds and puts back
+_G6_PINS_0153 = {"payment_reconciler_record": "6d7921dc4c107b50e9d1a061dbf29f15",
+                 "payment_payout_block_rows": "ff017d3b0d1115c88594e8ae660f1b67"}
+
+
+def _g6_state() -> tuple:
+    with _owner() as conn:
+        pins = dict(conn.execute("SELECT proname, md5(prosrc) FROM pg_proc WHERE pronamespace = 'public'::regnamespace "
+                                 "AND proname = ANY(%s)", (list(_G6_PINS_0088),)).fetchall())
+        return conn.execute("SELECT to_regclass('public.stripe_reconciler_last_seen') IS NOT NULL").fetchone()[0], pins
+
+
+def _clear_last_seen() -> None:
+    with _owner() as conn:
+        if conn.execute("SELECT to_regclass('public.stripe_reconciler_last_seen') IS NOT NULL").fetchone()[0]:
+            conn.execute("DELETE FROM public.stripe_reconciler_last_seen")
+
+
+def test_0153_round_trip_restores_0088_and_the_downgrade_refuses_while_a_listing_is_recorded(monkeypatch):
+    """0153 adds stripe_reconciler_last_seen and re-renders two 0088 definers (the pins are read on PostgreSQL 17 here);
+    the downgrade refuses while a listed state is recorded and otherwise restores 0088's bodies exactly."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0153").down_revision
+    command.downgrade(cfg, "0153")
+    try:
+        assert _g6_state() == (True, _G6_PINS_0153)
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.stripe_reconciler_last_seen (provider_ref, kind, provider_payment_id, "
+                         "provider_status, amount, currency) VALUES ('re_MIGTEST0153', 'refund', 'pi_MIGTEST0153', "
+                         "'failed', 100, 'INR')")
+        with pytest.raises(Exception, match="downgrade of 0153 stopped"):
+            command.downgrade(cfg, base)
+        assert _version() == "0153" and _g6_state() == (True, _G6_PINS_0153)
+        _clear_last_seen()
+        command.downgrade(cfg, base)
+        assert _g6_state() == (False, _G6_PINS_0088)
+    finally:
+        _clear_last_seen()
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0157: Q92-G4, Razorpay's refunds and disputes ──
+_G4_PINS_BEFORE = {**_G6_PINS_0153, "payment_payout_gate": "af11c166bb52a129b42396a87b7064eb",
+                   "payment_reversal_monitor": "9d9e84d6585e248f7da05dd7f3bf9cdd",
+                   "payment_stripe_coverage": "57840401b6da46409aaa81b7f96f7da7",
+                   "payment_evidence_fp": "1caa9aa70ab95d1857ffd5764bb2aa3f"}  # 0150's: the downgrade puts it back
+_G4_PINS = {"payment_reconciler_record": "06fad1aa545694d65124527ad09446ba",
+            "payment_payout_block_rows": "04c3debd40379d0d8f6260eeb814ba19",
+            "payment_payout_gate": "91229a0eea7510c721508bc721e3adf2",
+            "payment_reversal_monitor": "cf33cf6827e6212a1737edc9cac7646f",
+            "payment_stripe_coverage": "fd80512d5daab8ac7b8c974477448b36",
+            "payment_owner_reversal_record": "133febd66e441c2eb88444ca477efcda",
+            "payment_razorpay_coverage": "f95ce4312cde8022b323129754fc6383",
+            "payment_razorpay_reconciler_record": "b44b3d52e2fa453237e246292d664702",
+            "payment_evidence_fp": "2bd5a42cc5a7b3341efe6fc8393565dd"}
+
+
+def _g4_state() -> tuple:
+    """The bodies, the evidence view and the step-up actions, and the columns and constraints of the three tables."""
+    with _owner() as conn:
+        pins = dict(conn.execute("SELECT proname, md5(prosrc) FROM pg_proc WHERE pronamespace = 'public'::regnamespace "
+                                 "AND proname = ANY(%s)", (list(_G4_PINS),)).fetchall())
+        shape = conn.execute(
+            "SELECT c.relname, a.attname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND "
+            "NOT a.attisdropped WHERE c.relname ~ '^(stripe|razorpay)_reconciler_' AND c.relkind = 'r' "
+            "UNION ALL SELECT r.relname, k.conname || ' ' || pg_get_constraintdef(k.oid) FROM pg_constraint k "
+            "JOIN pg_class r ON r.oid = k.conrelid WHERE r.relname ~ '^(stripe|razorpay)_reconciler_' "
+            "ORDER BY 1, 2").fetchall()
+        shape += conn.execute("SELECT 'view', pg_get_viewdef('public.payment_integrity_current'::regclass) UNION ALL "
+                              "SELECT 'app', has_table_privilege('hyperchat_app', 'public.stripe_reconciler_last_seen', "
+                              "'SELECT')::text UNION ALL SELECT 'actions', md5(regexp_replace(pg_get_constraintdef(oid), "
+                              "' NOT VALID$', '')) FROM pg_constraint WHERE conname = 'stepup_challenges_action_check'"
+                              ).fetchall()
+    return pins, shape
+
+
+def _clear_g4() -> None:
+    with _owner() as conn:
+        if conn.execute("SELECT to_regclass('public.razorpay_reconciler_runs') IS NOT NULL").fetchone()[0]:
+            conn.execute("DELETE FROM public.razorpay_reconciler_runs")
+            conn.execute("DELETE FROM public.stripe_reconciler_last_seen")
+            conn.execute("ALTER TABLE public.payment_full_check_marks DISABLE TRIGGER payment_full_check_marks_guard")
+            conn.execute("DELETE FROM public.payment_full_check_marks")
+            conn.execute("ALTER TABLE public.payment_full_check_marks ENABLE TRIGGER payment_full_check_marks_guard")
+            conn.execute("ALTER TABLE public.stripe_reconciler_findings DISABLE TRIGGER stripe_reconciler_findings_guard")
+            conn.execute("DELETE FROM public.stripe_reconciler_findings WHERE provider_ref ~ 'MIGTEST'")
+            conn.execute("ALTER TABLE public.stripe_reconciler_findings ENABLE TRIGGER stripe_reconciler_findings_guard")
+
+
+def test_0157_round_trip_restores_0153_and_the_downgrade_refuses_while_a_listing_is_recorded(monkeypatch):
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    _clear_g4()
+    base = ScriptDirectory.from_config(cfg).get_revision("0157").down_revision
+    try:
+        command.downgrade(cfg, "0157")
+        after = _g4_state()
+        assert after[0] == _G4_PINS
+        command.downgrade(cfg, base)
+        before = _g4_state()
+        assert before[0] == _G4_PINS_BEFORE and before[1] != after[1]
+        with _owner() as conn:  # a Stripe finding and listing of 0153 survive the upgrade unchanged
+            conn.execute("INSERT INTO public.stripe_reconciler_findings (kind, provider_ref, provider_payment_id, "
+                         "provider_status, amount, currency) VALUES ('refund', 're_MIGTEST0157', 'pi_MIGTEST0157', "
+                         "'failed', 100, 'INR')")
+        command.upgrade(cfg, "0157")
+        assert _g4_state() == after
+        with _owner() as conn:
+            assert conn.execute("SELECT provider, account, mode, phase FROM public.stripe_reconciler_findings WHERE "
+                                "provider_ref = 're_MIGTEST0157'").fetchone() == ("stripe", "stripe", None, None)
+            conn.execute("SELECT public.payment_razorpay_reconciler_record('[{\"kind\": \"refund\", \"provider_ref\": "
+                         "\"rfnd_MIGTEST0157\", \"payment_id\": \"pay_MIGTEST0157\", \"status\": \"processed\", "
+                         "\"amount\": 100, \"currency\": \"INR\", \"account\": \"primary\", \"mode\": \"test\"}]', "
+                         "NULL, NULL, NULL)")
+        with pytest.raises(Exception, match="downgrade of 0157 stopped"):
+            command.downgrade(cfg, base)
+        assert _version() == "0157" and _g4_state() == after
+        _clear_g4()
+        with _owner() as conn:  # Q92-G5: a full check marked after a restore must not be forgotten
+            conn.execute("INSERT INTO public.payment_full_check_marks (reason) VALUES ('test: a restore was marked')")
+            with pytest.raises(Exception, match="append-only|cannot be"):
+                conn.execute("DELETE FROM public.payment_full_check_marks")
+        with pytest.raises(Exception, match="a full check was marked"):
+            command.downgrade(cfg, base)
+        _clear_g4()
+        command.downgrade(cfg, base)
+        assert _g4_state() == before
+    finally:
+        _clear_g4()
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0156: settlement sync controls ──
+def test_0156_round_trip_seeds_no_switch_restores_the_sync_bodies_and_refuses_while_records_exist(monkeypatch):
+    """0156 adds the switch and configuration tables (empty: off by default), two definers and the switch's step-up
+    action, and re-renders six sync definers (same signatures and ACLs; the overview re-created and re-granted). The
+    downgrade restores every body exactly and refuses while a switch row exists. (The behaviour:
+    backend/tests/payments/test_settlement_sync_controls_db.py.) Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    query = ("SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile "
+             "FROM pg_proc WHERE proname LIKE 'ledger_settlement_sync\\_%' AND pronamespace = 'public'::regnamespace")
+    tables = ("SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname IN "
+              "('ledger_settlement_sync_switches', 'ledger_settlement_sync_config_reports') ORDER BY relname")
+    action = ("SELECT pg_get_constraintdef(oid) LIKE '%ledger.settlement.sync.switch%' FROM pg_constraint "
+              "WHERE conname = 'stepup_challenges_action_check'")
+
+    def functions() -> dict:
+        with _owner() as conn:
+            return {r[0]: r[1:] for r in conn.execute(query)}
+
+    def reader() -> tuple:
+        """The administrators' history: its function whole, and every right its role holds, column by column."""
+        with _owner() as conn:
+            made = conn.execute(
+                "SELECT md5(prosrc), pg_get_function_result(oid), pg_get_userbyid(proowner)::text, proacl::text, proconfig, "
+                "prosecdef, provolatile::text, has_schema_privilege('hyperchat_history', 'public', 'CREATE') FROM pg_proc "
+                "WHERE oid = 'public.admin_closed_history(timestamptz, timestamptz)'::regprocedure").fetchone()
+            held = {tuple(r) for r in conn.execute(
+                "SELECT c.relname::text, a.attname::text, p FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid "
+                "AND a.attnum > 0 AND NOT a.attisdropped CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) p "
+                "WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v', 'm', 'p', 'f') "
+                "AND has_column_privilege('hyperchat_history', c.oid, a.attnum, p)")}
+            return made, held
+    scripts = ScriptDirectory.from_config(cfg)
+    controls = scripts.get_revision("0156").module
+    old_held = {(t, c, "SELECT") for t, cols in controls.OLD_COLUMNS.items() for c in cols}
+    records = {source[0] for source in controls.OLD_SOURCES}
+
+    def read_by_the_history() -> set:
+        """The earlier sources that the installed function reads, by its own text."""
+        with _owner() as conn:
+            text = conn.execute("SELECT prosrc FROM pg_proc WHERE oid = "
+                                "'public.admin_closed_history(timestamptz, timestamptz)'::regprocedure").fetchone()[0]
+        return {t for t in records if f"FROM public.{t} " in text}
+    try:
+        command.downgrade(cfg, "0155")
+        before, old_reader = functions(), reader()
+        assert old_reader[1] == old_held
+        assert old_reader[0][0] == hashlib.md5(controls.OLD_CLOSED_SQL.split("$$")[1].encode()).hexdigest()
+        assert read_by_the_history() == records
+        with _owner() as conn:
+            assert conn.execute(tables).fetchall() == [] and conn.execute(action).fetchone()[0] is False
+        command.upgrade(cfg, "0156")
+        after, new_reader = functions(), reader()
+        assert read_by_the_history() == records  # every earlier kind of row is still in the text that adds the switch
+        assert new_reader[1] - old_held == {("ledger_settlement_sync_switches", c, "SELECT") for c in (
+            "provider", "enabled", "changed_by", "changed_at")} and old_held < new_reader[1]
+        assert new_reader[0][1] == old_reader[0][1].replace("creator_id uuid)", "creator_id uuid, proof text)")
+        assert new_reader[0][2:] == old_reader[0][2:] == (  # owner, who may run it, settings; CREATE taken back
+            "hyperchat_history", "{hyperchat_app=X/hyperchat_history}", ["search_path=pg_catalog, pg_temp"], True, "s", False)
+        new = {"ledger_settlement_sync_switch_set", "ledger_settlement_sync_config_report"}
+        changed = {"ledger_settlement_sync_start", "ledger_settlement_sync_apply", "ledger_settlement_sync_report",
+                   "ledger_settlement_sync_request", "ledger_settlement_sync_check_stale",
+                   "ledger_settlement_sync_overview"}
+        assert set(after) == set(before) | new
+        assert {k for k in before if after[k] != before[k]} == changed
+        assert after["ledger_settlement_sync_apply"][0] == _verifier_pin("0156", "ledger_settlement_sync_apply")
+        stale = "ledger_settlement_sync_check_stale"  # its EXECUTE moves to the role the worker logs in as
+        body, owner, acl, *rest = before[stale]
+        assert "hyperchat_worker=" in acl and "hyperchat_app=" not in acl
+        expected = before | {stale: (body, owner, acl.replace("hyperchat_worker=", "hyperchat_app="), *rest)}
+        # otherwise body only: owner, ACL, config, definer, volatility
+        assert all(after[k][1:] == expected[k][1:] for k in changed)
+        with _owner() as conn:
+            assert [r[0] for r in conn.execute(tables)] == ["ledger_settlement_sync_config_reports",
+                                                           "ledger_settlement_sync_switches"]
+            assert conn.execute("SELECT count(*) FROM public.ledger_settlement_sync_switches").fetchone()[0] == 0
+            assert conn.execute(action).fetchone()[0] is True
+            conn.execute("INSERT INTO public.ledger_settlement_sync_switches (provider, enabled, reason, changed_by, "
+                         "grant_id) VALUES ('razorpay', true, 'migtest0156 switch', gen_random_uuid(), gen_random_uuid())")
+        with pytest.raises(Exception, match="downgrade of 0156 refused"):
+            command.downgrade(cfg, "0155")
+        assert reader() == new_reader  # refused: nothing changed
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.ledger_settlement_sync_switches DISABLE TRIGGER "
+                         "ledger_settlement_sync_switches_append_only")
+            conn.execute("DELETE FROM public.ledger_settlement_sync_switches WHERE reason = 'migtest0156 switch'")
+            conn.execute("ALTER TABLE public.ledger_settlement_sync_switches ENABLE TRIGGER "
+                         "ledger_settlement_sync_switches_append_only")
+        command.downgrade(cfg, "0155")
+        assert functions() == before and reader() == old_reader and read_by_the_history() == records
+        with _owner() as conn:
+            assert conn.execute(tables).fetchall() == [] and conn.execute(action).fetchone()[0] is False
+    finally:  # a failed clean-up must not leave later tests on 0155
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def _rights_0156() -> tuple:
+    """Everything 0156 changes around the administrators' history: every function of the schema with its rights and settings,
+    the columns hyperchat_history may use, who may create in the schema, the tables, and the step-up actions."""
+    with _owner() as conn:
+        return tuple(conn.execute(sql).fetchall() for sql in (
+            "SELECT oid::regprocedure::text, md5(prosrc), pg_get_function_result(oid), pg_get_userbyid(proowner)::text, "
+            "proacl::text, proconfig, prosecdef, provolatile::text FROM pg_proc WHERE pronamespace = 'public'::regnamespace "
+            "ORDER BY 1",
+            "SELECT c.relname::text, a.attname::text, p FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 "
+            "AND NOT a.attisdropped CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) p WHERE "
+            "c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v', 'm', 'p', 'f') AND "
+            "has_column_privilege('hyperchat_history', c.oid, a.attnum, p) ORDER BY 1, 2, 3",
+            "SELECT rolname::text FROM pg_roles WHERE has_schema_privilege(oid, 'public', 'CREATE') ORDER BY 1",
+            "SELECT relname::text FROM pg_class WHERE relnamespace = 'public'::regnamespace ORDER BY 1",
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'stepup_challenges_action_check'"))
+
+
+@pytest.mark.parametrize("fails", ["after the grant", "in the function", "before the revoke"])
+@pytest.mark.parametrize("way", ["upgrade", "downgrade"])
+def test_0156_lends_create_for_its_own_statements_and_an_error_leaves_nothing(monkeypatch, way, fails):
+    """An error while hyperchat_history holds CREATE undoes the whole migration, in both directions: the version, the right,
+    the function and every other right are as before."""
+    from alembic import op
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    start, target = ("0155", "0156") if way == "upgrade" else ("0156", "0155")
+    grant, revoke = (f"{x} hyperchat_history" for x in ("GRANT CREATE ON SCHEMA public TO", "REVOKE CREATE ON SCHEMA public FROM"))
+    real, held = op.execute, []
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, start)
+        before = _rights_0156()
+        assert ("hyperchat_history",) not in before[2]
+
+        def execute(sql, *args, **kw):
+            made = held and "CREATE FUNCTION public.admin_closed_history" in str(sql)
+            if (made and fails == "in the function") or (sql == revoke and fails == "before the revoke"):
+                real("SELECT 1 / 0")
+            real(sql, *args, **kw)
+            if sql == grant:
+                held.append(op.get_bind().exec_driver_sql(
+                    "SELECT has_schema_privilege('hyperchat_history', 'public', 'CREATE')").scalar())
+                if fails == "after the grant":
+                    real("SELECT 1 / 0")
+        monkeypatch.setattr(op, "execute", execute)
+        with pytest.raises(Exception, match="division by zero"):
+            getattr(command, way)(cfg, target)
+        assert held == [True]  # it failed while the right was there
+        assert (_version(), _rights_0156()) == (start, before)
+    finally:
+        monkeypatch.setattr(op, "execute", real)
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+@pytest.mark.parametrize("way", ["upgrade", "downgrade"])
+def test_0156_stops_in_both_directions_when_the_history_can_still_create(monkeypatch, way):
+    """PUBLIC holds the right as well: taking it back from hyperchat_history gives no error and changes nothing for it."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    start, target = ("0155", "0156") if way == "upgrade" else ("0156", "0155")
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, start)
+        with _owner() as conn:
+            conn.execute("GRANT CREATE ON SCHEMA public TO PUBLIC")
+        before = _rights_0156()
+        with pytest.raises(Exception, match="0156 stopped: hyperchat_history still holds CREATE on the schema public"):
+            getattr(command, way)(cfg, target)
+        assert (_version(), _rights_0156()) == (start, before)
+        with _owner() as conn:
+            conn.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+        getattr(command, way)(cfg, target)  # without it the same step goes through
+        assert _version() == target and ("hyperchat_history",) not in _rights_0156()[2]
+    finally:
+        with _owner() as conn:
+            conn.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
         command.upgrade(cfg, "head")
     assert _version() == HEAD

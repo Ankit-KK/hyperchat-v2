@@ -329,7 +329,7 @@ class Settings(BaseSettings):
     # write. Unset = no switch away from Stripe, and no card country.
     stripe_readonly_key: SecretStr | None = None
     # A5 / migration 0099 (app.ledger.settlement_sync, its own unit and role hyperchat_settle): settlement credentials,
-    # used for reads only. Unset (default) = the sync refuses to run and contacts nobody. The Stripe key must be a
+    # used for reads only. Unset (default) = the sync refuses to run and contacts no provider. The Stripe key must be a
     # restricted key (rk_) with read access to payouts and balance transactions only. A Razorpay key CANNOT be scoped
     # read-only: the client only sends GETs, but the key itself could write, so it is a dedicated key stored only in
     # the sync unit's environment file (owner input).

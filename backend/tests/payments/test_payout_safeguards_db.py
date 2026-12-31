@@ -14,11 +14,12 @@ from tests.agency.test_agency_payout_countries_db import _forget_countries  # no
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
 from tests.agency.test_payee_list_entry_db import listed
 from tests.integration import db, fixture_db, requires_db
-from tests.payments.safeguard_standin import AGENCY, MARK, PAYOUT, installed, pinned, safeguards_present, standin_sql
+from tests.payments.safeguard_standin import (
+    AGENCY, MARK, PAYOUT, installed, pinned, safeguards_present, standin_sql)
 from tests.payments.test_ledger_db import ROLES, _paid_in, as_role
 from tests.payments.test_ledger_payout_db import drop_alerts  # noqa: F401 (the fixture)
 from tests.payments.test_payout_batches_db import _admin_session, _approve, _batch, _creator, _digest, _events, \
-    _export, _post_with, api, forget_approvers, gate_open, record_approver  # noqa: F401 (api, gate_open: fixtures)
+    _export, _post_with, api, confirmed, forget_approvers, gate_open, record_approver  # noqa: F401 (the fixtures)
 from tests.payments.test_reversals_b_db import ISSUE, _ago, _issue, _now
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
@@ -223,7 +224,16 @@ READERS = {"ledger_payout_approval_policy": {
                "ledger_payout_config_guard", "ledger_payout_export_batch", "ledger_payout_manifest_build",
                "ledger_payout_walk_prepare",
                # 0124: the recorded approver is also the account that records settlement evidence
-               "ledger_settlement_owner_grant", "ledger_settlement_owner_guard", "ledger_settlement_transfer_check"},
+               "ledger_settlement_owner_grant", "ledger_settlement_owner_guard", "ledger_settlement_transfer_check",
+               "ledger_adjustments_guard",  # 0150: and a creator's reserves and adjustments
+               "report_correct",  # 0151: the same account corrects a report
+               # 0157: only this account may record a reversal by hand; the function reads who it is, nothing else
+               "payment_owner_reversal_record",
+               # 0156: and the only account that may switch a provider's settlement sync
+               "ledger_settlement_sync_switch_set"},
+           # 0150: counts the exports and takes their checksums for the comparison after a restore; only the owner may run it
+           # 0151: sums of the period's exported payouts
+           "ledger_payout_exports": {"ledger_owner_records_state", "report_build_platform"},
            "ledger_payout_manifests": {"ledger_payout_export_batch"},
            "payment_payout_clearances": {"payment_payout_clearance_check"},
            "agency_finance_switches": {"agency_finance_switch_on", "agency_payment_safeguard_guard"},
@@ -231,7 +241,9 @@ READERS = {"ledger_payout_approval_policy": {
                                        "agency_invoices_guard",
                                        # 0138: an invoice with a payment record is never invalidated, nor offered for
                                        # payment; the list looks for the triggers that keep those records
-                                       "agency_invoice_decide", "agency_invoices_payable", AGENCY}}
+                                       "agency_invoice_decide", "agency_invoices_payable", AGENCY,
+                                       # 0151: sums of the period's payments to agencies
+                                       "report_build_agency", "report_build_platform"}}
 # {function that inserts, or calls one that does: the runtime roles that may execute it}
 REACH = {"ledger_payout_manifest_build": {"hyperchat_app"}, "ledger_payout_export_batch": {"hyperchat_app"},
          "payment_payout_clearance_issue": {"hyperchat_ledger"}, "agency_invoice_payment_write": set(),

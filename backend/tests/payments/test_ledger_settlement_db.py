@@ -25,6 +25,7 @@ from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_db import LEDGER, ROLES, _check, _paid_in, _post, as_role
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
 from tests.payments.test_payout_batches_db import forget_approvers, record_approver
+from tests.stepup.session_recheck import CASES, Op
 from tests.stepup.test_stepup_db import enrolled, grant, verifier  # noqa: F401 (verifier: the fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
@@ -39,7 +40,7 @@ DELETE_ORDER = ("ledger_settlement_reconciliations", "ledger_settlement_document
 TRANSFER_TABLES = ("ledger_settlement_transfers", "ledger_settlement_transfer_payouts",  # 0124, closed (gate P-14)
                    "ledger_settlement_transfer_deductions", "ledger_settlement_transfer_retentions",
                    "ledger_settlement_retention_classes", "ledger_settlement_documents")
-SYNCED = ("ledger_settlement_discrepancies", "ledger_settlement_sync_runs")
+SYNCED = ("ledger_settlement_discrepancies", "ledger_settlement_sync_runs", "ledger_settlement_sync_switches")
 TABLES = tuple(dict.fromkeys((*DELETE_ORDER, *TRANSFER_TABLES, "ledger_settlement_policy")))
 APP_FUNCTIONS = {"public.ledger_settlement_import(text, text, text, bigint, text, text, jsonb)",
                  "public.ledger_settlement_preview(uuid, text, text, jsonb)",
@@ -94,15 +95,24 @@ def _when(hours_ago: float = 1) -> str:
 
 def _line(ref: str, pid: str | None, gross: int, *, kind: str = "payment", settlement: str = "setl_TEST1",
           currency: str = "INR", fee: int = 0, tax: int = 0, utr: str | None = "UTRTEST1", settled=True, on_hold=False,
-          status: str | None = None, when: str | None = None, **extra) -> dict:
+          status: str | None = None, when: str | None = None, fee_reported: bool = True, tax_reported: bool = True,
+          **extra) -> dict:
     """A parsed row. By default the line is SETTLED an hour ago and not on hold; pass settled=False/None for a pending one,
     on_hold=None for a hold nobody stated (0122: not ready, except for a rupee donation through Razorpay)."""
     when = when or _when()
     return {"settlement_ref": settlement, "utr": utr, "line_ref": ref, "kind": kind, "provider_payment_id": pid,
             "currency": currency, "gross_minor": gross, "fee_minor": fee, "tax_minor": tax,
-            "net_minor": gross - fee - tax, "customer_facing_minor": None, "customer_facing_currency": None,
+            "net_minor": gross - fee - tax, "fee_reported": fee_reported, "tax_reported": tax_reported,
+            "customer_facing_minor": None, "customer_facing_currency": None,
             "exchange_rate": None, "occurred_at": when, "settled": settled, "on_hold": on_hold,
             "provider_status": status, "available_on": None, "settled_at": when if settled else None, **extra}
+
+
+def _switch_on(conn, provider: str) -> None:
+    """0156: a sync stores nothing for a provider that is off. A database before 0156 has no switch (test_settlement_history)."""
+    if conn.execute("SELECT to_regclass('public.ledger_settlement_sync_switches') IS NOT NULL").fetchone()[0]:
+        conn.execute("INSERT INTO public.ledger_settlement_sync_switches (provider, enabled, reason, changed_by, grant_id) "
+                     "VALUES (%s, true, 'test: the owner switched it', gen_random_uuid(), gen_random_uuid())", (provider,))
 
 
 def _synced(rows: list[dict], *, provider="razorpay", status: str | None = "processed", reported: int | None = None,
@@ -111,6 +121,7 @@ def _synced(rows: list[dict], *, provider="razorpay", status: str | None = "proc
     receipt of its net."""
     ref, net = rows[0]["settlement_ref"], sum(r["net_minor"] for r in rows)
     with fixture_db() as conn:
+        _switch_on(conn, provider)
         run = conn.execute("INSERT INTO public.ledger_settlement_sync_runs (run_id, provider, event, trigger, "
                            "interval_hours, fetch_from) VALUES (gen_random_uuid(), %s, 'started', 'schedule', 1, now()) "
                            "RETURNING run_id", (provider,)).fetchone()[0]
@@ -705,9 +716,11 @@ def _sync(row: dict, *more: dict) -> str:
             owner.execute("ALTER TABLE public.ledger_settlement_sync_runs DISABLE TRIGGER USER")
             owner.execute("DELETE FROM public.ledger_settlement_sync_runs")
             owner.execute("ALTER TABLE public.ledger_settlement_sync_runs ENABLE TRIGGER USER")
-        run = conn.execute("SELECT public.ledger_settlement_sync_start('razorpay', 1, 7, 3)").fetchone()[0]["run_id"]
+            _switch_on(owner, "razorpay")
+        started = conn.execute("SELECT public.ledger_settlement_sync_start('razorpay', 1, 7, 3)").fetchone()[0]
+        assert "run_id" in started, started
         return conn.execute("SELECT public.ledger_settlement_sync_apply(%s, %s, 'processed', %s, 'INR', %s, %s)",
-                            (run, row["settlement_ref"], row["utr"], sum(r["net_minor"] for r in rows), Jsonb(rows))
+                            (started["run_id"], row["settlement_ref"], row["utr"], sum(r["net_minor"] for r in rows), Jsonb(rows))
                             ).fetchone()[0]["result"]
 
 
@@ -828,6 +841,19 @@ def test_a_file_still_updates_a_line_only_files_have_reported(importer):
 
 
 # ── dry run, batch list ────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("case", CASES)
+def test_the_session_of_the_approval_is_checked_again_right_before_the_import(importer, verifier, case):  # noqa: F811
+    _, pid = _inr_donation(_creator())
+    rows, sha = [_line(_ref("pay_"), pid, 10000)], secrets.token_hex(32)
+    g = grant(verifier, importer.uid, importer.sid, importer.auth, {
+        "action": ACTION, "target": f"settlement-file:{sha}", "params": {"provider": "razorpay", "rows": "1", "sha256": sha,
+                                                               "amount_unit": "minor"}})
+    CASES[case](Op(g["grant_id"], lambda conn: conn.execute(
+        "SELECT public.ledger_settlement_import('razorpay', 'TEST-ONLY.csv', %s, 1000, 'razorpay-recon-1', 'minor', %s)",
+        (sha, Jsonb(rows))).fetchone()[0]["result"], lambda: sum(_count(t) for t in DELETE_ORDER), "imported",
+        "already_imported", disabled="owner_inactive", lock="pg_advisory_xact_lock(1936025708, 0)"))
+
 
 def test_the_preview_classifies_but_writes_nothing_not_even_a_batch_row(importer):
     sid = _creator()
@@ -1184,6 +1210,8 @@ def test_an_import_and_a_receipt_change_no_ledger_entry_payout_rule_instruction_
 # 0098 (A1): the only readers outside the family, by exact signature. They write FX settlement records only (and a
 # difference's fx entry and alert); test_ledger_fx_settlement_db pins that they touch no payout table, rule or function.
 FX_SETTLEMENT_READERS = ("ledger_fx_settle(uuid)", "ledger_fx_settle_pending(integer)")
+# 0155: the admin's read-only view of a settlement's lines; it returns them and writes or authorizes nothing
+ADMIN_SETTLEMENT_READERS = ("ledger_admin_settlement_lines(uuid, text, text, integer, integer)",)
 # 0122 (owner Q-133, Q-135): a BLOCK (the evidence no longer agrees with the record: the account is held) and what a
 # refund really cost HyperChat. Neither authorizes a payout; test_ledger_fx_shares_db pins what each does.
 FINAL_RATE_READERS = ("ledger_fx_evidence_state(uuid)", "ledger_fx_refund_settle(uuid)",
@@ -1198,7 +1226,8 @@ def test_no_function_outside_the_settlement_family_reads_the_settlement_tables()
     this guard in the same reviewed change. 0098 (A1) did so for its two FX settlement writers only: they record the
     actual settlement rate and authorize nothing. 0122 adds a block and the cost of a refund. 0114 adds the administrators' history: it answers when and by whom
     something was recorded, has no column for an amount or a reference, and no database function may use it, so no
-    payout decision can rest on it. Any other reader still fails here."""
+    payout decision can rest on it. 0155 adds the admin's read of the lines, which only returns them. Any other
+    reader still fails here."""
     with fixture_db() as conn:
         readers = conn.execute("SELECT p.proname || '(' || oidvectortypes(p.proargtypes) || ')' FROM pg_proc p "
                                "WHERE p.pronamespace = 'public'::regnamespace "
@@ -1209,9 +1238,10 @@ def test_no_function_outside_the_settlement_family_reads_the_settlement_tables()
         history = conn.execute("SELECT pg_get_function_result(%s::regprocedure), provolatile::text, (SELECT count(*) "
                                "FROM pg_proc WHERE prosrc ~* 'admin_closed_history') FROM pg_proc WHERE oid = "
                                "%s::regprocedure", (f"public.{HISTORY_READER}",) * 2).fetchone()
-    assert sorted(r[0] for r in readers) == sorted((*FX_SETTLEMENT_READERS, *FINAL_RATE_READERS, HISTORY_READER))
+    assert sorted(r[0] for r in readers) == sorted((*FX_SETTLEMENT_READERS, *FINAL_RATE_READERS,
+                                                    *ADMIN_SETTLEMENT_READERS, HISTORY_READER))
     assert history == ("TABLE(created_at timestamp with time zone, action text, actor_user_id uuid, actor_type text, "
-                       "creator_id uuid)", "s", 0)
+                       "creator_id uuid, proof text)", "s", 0)  # 0156: proof is a fixed code
 
 
 def test_checker_l8_catches_a_match_that_names_no_real_recognition(importer):

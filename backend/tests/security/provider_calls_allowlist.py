@@ -137,6 +137,14 @@ READS = {
     "backend/app/payments/razorpay.py::RazorpayClient.captured_payments": (
         ["GET /v1/payments"], "the captured payments of a period"),
     "backend/app/payments/razorpay.py::RazorpayClient.probe": (["GET /v1/payments"], "are the credentials valid"),
+    "backend/app/payments/razorpay.py::ReadOnlyRazorpayClient.refunds": (["GET /v1/refunds"], "the refunds of a period"),
+    "backend/app/payments/razorpay.py::ReadOnlyRazorpayClient.disputes": (["GET /v1/disputes"], "the disputes of a period"),
+    "backend/app/payments/razorpay.py::ReadOnlyRazorpayClient.dated_payment": (
+        ["GET /v1/payments/{}"], "one payment and the answer's time, for the owner's record"),
+    "backend/app/payments/razorpay.py::ReadOnlyRazorpayClient.dated_refunds": (
+        ["GET /v1/payments/{}/refunds"], "the refunds of one payment, for the owner's record"),
+    "backend/app/payments/razorpay.py::ReadOnlyRazorpayClient.dated_dispute": (
+        ["GET /v1/disputes/{}"], "one dispute, for the owner's record"),
     "backend/app/payments/stripe.py::StripeClient.list_created": (
         ["GET /v1/checkout/sessions", "GET /v1/disputes", "GET /v1/refunds"], "one of three lists for a period"),
     "backend/app/payments/stripe.py::StripeClient.retrieve_raw": (
@@ -145,6 +153,16 @@ READS = {
         ["GET /v1/checkout/sessions/{}"], "the state of a payment page"),
     "backend/app/payments/stripe.py::StripeClient.payment_intent_status": (
         ["GET /v1/payment_intents/{}"], "the state of a payment"),
+    "backend/app/payments/stripe.py::ReadOnlyStripeClient.dated_session": (
+        ["GET /v1/checkout/sessions/{}"], "one payment page and the answer's time, for the owner's record"),
+    "backend/app/payments/stripe.py::ReadOnlyStripeClient.dated_intent": (
+        ["GET /v1/payment_intents/{}"], "one payment, for the owner's record"),
+    "backend/app/payments/stripe.py::ReadOnlyStripeClient.dated_charge": (
+        ["GET /v1/charges/{}"], "one charge, for the owner's record"),
+    "backend/app/payments/stripe.py::ReadOnlyStripeClient.dated_refunds": (
+        ["GET /v1/refunds"], "the refunds of one payment, for the owner's record"),
+    "backend/app/payments/stripe.py::ReadOnlyStripeClient.dated_disputes": (
+        ["GET /v1/disputes"], "the disputes of one payment, for the owner's record"),
     "backend/app/payments/stripe.py::StaticCountry.country": ([], "asks nobody: the configured country"),
     "backend/app/payments/stripe.py::CloudflareCountry.country": ([], "asks nobody: the country of the request"),
     "backend/app/ledger/settlement_sync_clients.py::RazorpaySettlementClient.settlements": (
@@ -225,6 +243,8 @@ KEYS = {
     ("backend/app/payments/accounts.py", "client"): "the health check of an account",
     ("backend/app/payments/accounts.py", "secret"): "builds the accounts from the settings",
     ("backend/app/payments/attempts.py", "secret"): "the public key id for the donor's page; the secret is not used",
+    ("backend/app/payments/lost_reversals.py", "client"): "the owner's record; only the two read-only clients",
+    ("backend/app/payments/lost_reversals.py", "secret"): "the account of a payment, and the read-only Stripe key's name",
     ("backend/app/payments/razorpay.py", "accounts"): "the account whose key a request uses",
     ("backend/app/payments/razorpay.py", "secret"): "signs in at Razorpay; checks signatures",
     ("backend/app/payments/reconcile.py", "secret"): "the account of a donation, to read its order",

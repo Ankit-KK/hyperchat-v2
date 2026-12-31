@@ -1,5 +1,5 @@
 """The admin audit log (18.11): one read-only list over the history tables hyperchat_app can read, and, for the closed
-ones, what 0114's admin_closed_history() returns: a time, an action code and who.
+ones, what admin_closed_history() (0114, 0156) returns: a time, an action code, who and, for the sync switch, the proof.
 
 Every arm names the same columns, so a new table column never appears by itself. Never selected: notes and reasons (free
 text; only whether one exists), names, email addresses, KYC results and provider payment ids. What no history table
@@ -36,6 +36,7 @@ _HAS_NOTE = "t.note IS NOT NULL"
 _AFFILIATION = "JOIN public.agency_affiliations f ON f.id = t.affiliation_id"
 _AUTO_ACTIVATED = "EXISTS (SELECT 1 FROM public.onboarding_activations o WHERE o.status_event_id = t.id)"
 _ACTIVE = "CASE t.{}_active WHEN true THEN 'active' WHEN false THEN 'inactive' END"
+_SYNC_SWITCH = "t.action ~ '^settlement_sync_switch_'"  # 0156: the code ends in the new state
 _RESOLVED = "t.context->>'kind' = 'captured_without_donation_resolved'"
 
 _ARMS = (
@@ -116,6 +117,8 @@ _ARMS = (
     # the payment id stays out. CASE: an actor filter may be evaluated before WHERE, on other kinds' contexts
     _arm("payments", "system_alerts", action="'capture_resolved'", subject="'payment'", subject_id="NULL::uuid",
          actor_id=f"(CASE WHEN {_RESOLVED} THEN t.context->>'actor_user_id' END)::uuid", where=_RESOLVED),
+    _arm("payments", "payment_owner_reversal_records", action="'reversal_recorded'", subject="'donation'",  # 0157
+         subject_id="t.donation_id", at="t.recorded_at", actor_id="t.actor_user_id", note="true"),
     # 0114. `agency` is the second id the subject filter also matches: the linked creator, the new or the previous owner
     _arm("accounts", "admin_account_events", action="t.action", subject="COALESCE(t.subject_type, 'platform')",
          subject_id="t.subject_id", actor_id="t.actor_user_id", agency="t.related_id",
@@ -126,7 +129,10 @@ _ARMS = (
     # an application's invitation is already in `applications`; never the address
     _arm("accounts", "user_invites", action="'invitation_sent'", subject="'invitation'", subject_id="t.id",
          actor_id="t.invited_by", agency="t.streamer_id", after="t.role", where="t.signup_id IS NULL"),
-    _arm("operations", "admin_closed_history(%(since)s, %(until)s)", action="t.action", row_id="''",
+    _arm("operations", "admin_closed_history(%(since)s, %(until)s)", row_id="''", proof="t.proof",
+         action=f"CASE WHEN {_SYNC_SWITCH} THEN regexp_replace(t.action, '_(on|off)$', '') ELSE t.action END",
+         after=f"CASE WHEN {_SYNC_SWITCH} THEN substring(t.action FROM '_(on|off)$') END",
+         note=_SYNC_SWITCH,  # a switch always has a reason (its table's CHECK)
          subject="CASE WHEN t.creator_id IS NULL THEN 'platform' ELSE 'creator' END", subject_id="t.creator_id",
          actor_id="t.actor_user_id", actor="WHEN true THEN t.actor_type"),
 )
@@ -151,7 +157,7 @@ async def search(connection_factory, *, since: datetime, until: datetime, area: 
         total = (await cur.fetchone())["n"]
         order = "ORDER BY {0}.created_at DESC, {0}.area, {0}.action, {0}.row_id"
         await cur.execute(f"SELECT {', '.join('p.' + f for f in FIELDS)}, CASE WHEN p.actor_type = 'account' THEN "
-                          "COALESCE(p.proof, public.admin_record_proof(p.source, p.row_id)) END AS proof "
+                          "COALESCE(p.proof, public.admin_record_proof(p.source, p.row_id)) WHEN p.actor_type = 'operator' THEN p.proof END AS proof "
                           f"FROM (SELECT e.* {source} {order.format('e')} LIMIT %(limit)s OFFSET %(offset)s) p "
                           f"{order.format('p')}", params)
         return await cur.fetchall(), total

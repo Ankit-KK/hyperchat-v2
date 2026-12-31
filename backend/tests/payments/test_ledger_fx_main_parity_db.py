@@ -11,9 +11,10 @@ import importlib.util
 import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
+from alembic import op
 from psycopg.types.json import Jsonb
 
 from tests import integration
@@ -21,12 +22,14 @@ from tests.agency.test_agency_commission_accrual_db import seed_rate
 from tests.agency.test_agency_commission_rates_db import affiliation
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
 from tests.integration import fixture_db, requires_db
+from tests.migrations_once import migration_files
+from tests.payments.safeguard_standin import restore_confirmed
 from tests.payments.test_accounting_db import _apply, _evidence
 from tests.payments.test_ledger_db import _paid_in, _refund
 from tests.payments.test_ledger_fx_settlement_db import _clean_fx, _limit, _rzp_usd  # noqa: F401
 from tests.payments.test_ledger_settlement_db import _clean, _line, _ref, _synced, importer  # noqa: F401
 from tests.payments.test_ledger_stripe_db import _stripe_paid
-from tests.payments.test_payout_batches_db import _creator, gate_open  # noqa: F401 (gate_open: autouse)
+from tests.payments.test_payout_batches_db import _creator, confirmed, gate_open  # noqa: F401 (both fixtures: autouse)
 from tests.payments.test_reversals_b_db import _monitor_ran
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (importer's fixture)
 
@@ -34,6 +37,8 @@ pytestmark = [requires_db, pytest.mark.usefixtures("own_database", "env", "accou
 VERSIONS = Path(__file__).resolve().parents[3] / "database/migrations/versions"
 # facts of the run, not figures: they differ between any two runs of the same version
 VOLATILE = {"id", "as_of", "recorded_at", "posted_at", "computed_at", "txid", "instruction_id"}
+# 0155: a row says whether the report gave the fee and the tax; the functions before it know no such fields
+REPORTED = {"fee_reported", "tax_reported"}
 
 
 @pytest.fixture
@@ -43,7 +48,8 @@ def own_database(verify_db):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(integration, "TARGET", f"{verify_db}:{integration.target()[1]}")
         _monitor_ran()  # gate_open ran before this, in the shared database
-        yield patch.undo
+        with restore_confirmed():  # and so did `confirmed`: a confirmation counts for its own database only
+            yield patch.undo
 
 
 def _before_0122(conn) -> None:
@@ -56,12 +62,22 @@ def _before_0122(conn) -> None:
     conn.execute("UPDATE public.ledger_settlement_receipts SET source = 'owner_entry', actor_user_id = NULL, grant_id = NULL")
     conn.execute(receipts + "ENABLE TRIGGER USER, " + ", ".join(
         f"ADD CONSTRAINT {name} {text.removesuffix(' NOT VALID')} NOT VALID" for name, text in checks))
-    for path in sorted((p for p in VERSIONS.glob("[0-9]*.py") if p.name >= "0122"), reverse=True):
-        spec = importlib.util.spec_from_file_location("parity_" + path.stem, path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        module.op = SimpleNamespace(execute=lambda sql: conn.execute(str(sql).replace("\\:", ":")))
-        module.downgrade()
+    # 0150's refuses while a confirmation exists: the fixture's is not a fact of the comparison
+    confirmations = "public.ledger_payout_restore_confirmations"
+    conn.execute(f"ALTER TABLE {confirmations} DISABLE TRIGGER USER")
+    conn.execute(f"DELETE FROM {confirmations}")
+    # 0156 keeps its tables while a row exists; the rows are other tests' and _synced's, and the rollback returns them
+    # and 0157 while a Razorpay listing is recorded: gate_open's
+    for table in ("ledger_settlement_sync_switches", "ledger_settlement_sync_config_reports", "razorpay_reconciler_runs"):
+        conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER USER")
+        conn.execute(f"DELETE FROM public.{table}")
+    # on alembic's own `op`, which every file shares: a downgrade may call an earlier file's helper
+    with migration_files(), patch.object(op, "execute", lambda sql: conn.execute(str(sql).replace("\\:", ":"))):
+        for path in sorted((p for p in VERSIONS.glob("[0-9]*.py") if p.name >= "0122"), reverse=True):
+            spec = importlib.util.spec_from_file_location("parity_" + path.stem, path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            module.downgrade()
 
 
 def _plain(value):
@@ -200,6 +216,8 @@ def test_rupee_donations_through_razorpay_have_the_figures_of_before_0122_and_th
             with conn.transaction():
                 _before_0122(conn)
             assert conn.execute("SELECT to_regclass('public.ledger_fx_share_settlements')").fetchone()[0] is None
+            args = *args[:3], *([{k: v for k, v in r.items() if k not in REPORTED} for r in rows]
+                                for rows in (file_rows, stripe_rows)), agency
             before = _figures(conn, *args, same)
         finally:
             own_database()
@@ -207,6 +225,8 @@ def test_rupee_donations_through_razorpay_have_the_figures_of_before_0122_and_th
     for name in creators:
         for row in now["instruction", name]:  # 0123's own column: no earlier revision has it to compare with
             assert row.pop("donations_recorded") is True, name
+            assert row.pop("calculated_at", None) is not None or row["outcome"] == "blocked", name  # 0150's own two
+            assert row.pop("reserve_left_inr_paise") in (0, None), name
     refs = {paid[name][1] for name in same}
     compared = {k for k in now if k[0] != "preview" and k[1] in same | {"rupee", "clean", "partnered"} or k[1] in refs
                 or k in ("reconciliation", "margins", "closed")}

@@ -404,11 +404,14 @@ def drop_synthetic_payment_evidence() -> None:
         resolved = owner.execute("SELECT to_regclass('public.payment_evidence_mismatch_resolutions')").fetchone()[0]
         # 0085 (W4 C): Stripe charge snapshots (append-only, RESTRICT on the webhook events and donations)
         snaps = owner.execute("SELECT to_regclass('public.stripe_charge_snapshots')").fetchone()[0]
+        # 0157 (Q92-G5): the owner's records (append-only, RESTRICT on donations)
+        owner_records = owner.execute("SELECT to_regclass('public.payment_owner_reversal_records')").fetchone()[0]
         guards = EVIDENCE_GUARDS + ((("payment_integrity_pending", "payment_integrity_pending_guard"),)
                                     if pending else ()) + (((
                                         "payment_evidence_mismatch_resolutions",
                                         "payment_evidence_mismatch_resolutions_guard"),) if resolved else ()) + (
-            (("stripe_charge_snapshots", "stripe_charge_snapshots_guard"),) if snaps else ())
+            (("stripe_charge_snapshots", "stripe_charge_snapshots_guard"),) if snaps else ()) + (
+            (("payment_owner_reversal_records", "payment_owner_reversal_records_guard"),) if owner_records else ())
         with owner.transaction():
             for table, guard in guards:
                 owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {guard}")
@@ -422,6 +425,9 @@ def drop_synthetic_payment_evidence() -> None:
             if resolved:
                 owner.execute(f"DELETE FROM public.payment_evidence_mismatch_resolutions WHERE webhook_event_id IN "
                               f"{synthetic_events}", params)
+            if owner_records:
+                owner.execute(f"DELETE FROM public.payment_owner_reversal_records WHERE donation_id IN "
+                              f"{SYNTHETIC_DONATIONS}", params)
             if snaps:
                 owner.execute(f"DELETE FROM public.stripe_charge_snapshots WHERE webhook_event_id IN {synthetic_events} "
                               f"OR donation_id IN {SYNTHETIC_DONATIONS}", params)
@@ -453,6 +459,10 @@ def cleanup_synthetic_agencies(owner) -> None:
         owner.execute("DELETE FROM public.agency_profile_events WHERE agency_id = ANY(%s)", (agencies,))
         owner.execute("ALTER TABLE public.agency_profile_events ENABLE TRIGGER agency_profile_events_append_only")
         owner.execute("DELETE FROM public.agency_profiles WHERE agency_id = ANY(%s)", (agencies,))
+    if owner.execute("SELECT to_regclass('public.report_versions')").fetchone()[0] is not None:  # 0151
+        owner.execute("ALTER TABLE public.report_versions DISABLE TRIGGER report_versions_append_only")
+        owner.execute("DELETE FROM public.report_versions WHERE agency_id = ANY(%s)", (agencies,))
+        owner.execute("ALTER TABLE public.report_versions ENABLE TRIGGER report_versions_append_only")
     if owner.execute("SELECT to_regclass('public.agency_for_cause_holds')").fetchone()[0] is not None:
         for table, where in (  # 0080: append-only for every role; releases and decisions name holds and events
                 ("agency_commission_hold_lift_items", "lift_id IN (SELECT id FROM "
@@ -619,8 +629,12 @@ def cleanup_synthetic_rows() -> None:
                 of_creators = ("instruction_id IN (SELECT id FROM public.ledger_payout_instructions "
                                f"WHERE streamer_id IN {creators})")
                 for table, where in (("ledger_payout_instruction_donations", of_creators),  # 0123
+                                     ("ledger_payout_instruction_shares", of_creators),  # 0150
+                                     ("ledger_reinstatement_notes", f"streamer_id IN {creators}"),  # before its marks
+                                     ("ledger_reinstatement_marks", f"streamer_id IN {creators}"),
                                      ("ledger_payout_instruction_voids", of_creators),
                                      ("ledger_payout_instructions", f"streamer_id IN {creators}"),
+                                     ("ledger_creator_reserve_events", f"streamer_id IN {creators}"),  # 0150
                                      ("ledger_adjustments", f"streamer_id IN {creators}")):
                     if not owner.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{table}",)).fetchone()[0]:
                         continue

@@ -26,8 +26,8 @@ from tests import integration
 from tests.integration import PG_HOST, db, fixture_db, requires_db, set_accounting, target
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_fx_settlement_db import _alerts, _rzp_usd
-from tests.payments.test_ledger_settlement_db import (_asking_instead, _inr_donation, _line, _matches, _receipt_rows, _recon,
-                                                      _state, _synced)
+from tests.payments.test_ledger_settlement_db import (_asking_instead, _inr_donation, _line as _line_now, _matches,
+                                                      _receipt_rows, _recon, _state, _synced)
 from tests.payments.test_ledger_payout_db import _build, _now
 from tests.payments.test_payout_batches_db import _close, _creator as _payee, _earn, _lines as _payout_lines, _voided, \
     record_approver
@@ -148,14 +148,21 @@ def _with_passkey(who: tuple, action: str, purpose: str, params: dict, call, unl
         return call(conn)
 
 
+class _Answer(dict):
+    """The import's answer. A value it does not hold fails with the whole answer, so that a refusal names itself."""
+
+    def __missing__(self, key):
+        raise AssertionError(f"no {key} in the import's answer: {dict(self)}")
+
+
 def _import(who: tuple, rows: list[dict], *, provider: str = "razorpay", unit_signed: bool, sha: str | None = None,
             unlimited: bool = False) -> dict:
     """Before 0124 (unit_signed=False) the passkey names three values, since then the unit of the amounts too."""
     sha = sha or secrets.token_hex(32)
     params = {"provider": provider, "rows": str(len(rows)), "sha256": sha, **({"amount_unit": "minor"} if unit_signed else {})}
-    return _with_passkey(who, "ledger.settlement.import", f"settlement-file:{sha}", params, lambda conn: conn.execute(
+    return _with_passkey(who, "ledger.settlement.import", f"settlement-file:{sha}", params, lambda conn: _Answer(conn.execute(
         "SELECT public.ledger_settlement_import(%s, 'TEST-ONLY-history.csv', %s, 1000, %s, 'minor', %s)",
-        (provider, sha, f"{provider}-recon-1", Jsonb(rows))).fetchone()[0], unlimited)
+        (provider, sha, f"{provider}-recon-1", Jsonb(rows))).fetchone()[0]), unlimited)
 
 
 def _old_receipt(settlement: str | None, reference: str | None, amount: int, *, supersedes: int | None = None,
@@ -200,6 +207,11 @@ def _class(who: tuple, row: dict) -> str:
 
 
 # ── the history ─────────────────────────────────────────────────────────────────
+
+def _line(*args, **kw) -> dict:
+    """A row as 0121 to 0124 know it: without the two fields 0155 adds."""
+    return {k: v for k, v in _line_now(*args, **kw).items() if k not in ("fee_reported", "tax_reported")}
+
 
 def _row(name: str, pid: str | None, gross: int = 10000, *, of: str | None = None, **kw) -> dict:
     return _line(f"line_{name}", pid, gross, settlement=f"setl_HIST{of or name}", utr=f"UTRHIST{of or name}",

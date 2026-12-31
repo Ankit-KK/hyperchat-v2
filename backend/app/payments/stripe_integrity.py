@@ -100,6 +100,13 @@ def balance_counts(value) -> tuple[int | None, int | None]:
     return neg, pos
 
 
+def deducted(dispute: dict) -> int | None:
+    """What a listed dispute has taken from the balance, by 0071's rule: its amount while more entries withdraw than
+    reinstate, else 0; None when the entries are not readable."""
+    withdrawals, reinstatements = balance_counts(dispute.get("balance_transactions"))
+    return None if withdrawals is None else dispute["amount"] if withdrawals > reinstatements else 0
+
+
 def parse(payload) -> Evidence | None:
     """The evidence of one signed Stripe refund or dispute event, or None when it is not one or names no usable
     reference or PaymentIntent (the definer records such an event as no_order, as Razorpay's parser does)."""
