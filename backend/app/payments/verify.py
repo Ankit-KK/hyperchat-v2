@@ -3595,7 +3595,7 @@ HEAD_DELTAS = {
               "payment_owner_reversal_record": "133febd66e441c2eb88444ca477efcda",
               "payment_payout_gate": "91229a0eea7510c721508bc721e3adf2",
               "payment_razorpay_coverage": "f95ce4312cde8022b323129754fc6383",
-              "payment_razorpay_reconciler_record": "fe62dadb17fd2b1c48048ec747c879a6",
+              "payment_razorpay_reconciler_record": "b44b3d52e2fa453237e246292d664702",
               "payment_evidence_fp": "2bd5a42cc5a7b3341efe6fc8393565dd"},
         definers=frozenset({"payment_razorpay_coverage", "payment_razorpay_reconciler_record",
                             "payment_owner_reversal_record"}),

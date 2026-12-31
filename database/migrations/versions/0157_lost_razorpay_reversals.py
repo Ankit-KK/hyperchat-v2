@@ -174,6 +174,21 @@ def _rz_unmatched(f: str) -> str:
                                     AND c.provider_event_at > ls.seen_at)"""
 
 
+def _rz_ended_since_told(f: str) -> str:
+    """0153's rule for Razorpay: evidence in finding `f`'s state was recorded after its last alert, so it ended, maybe
+    between two runs. Signed events and the owner's records both count.
+    shortcut: as 0153's, a row that never became current counts too (one alert too many), and one whose transaction began
+    before the alerting run's and committed after its read does not"""
+    return f"""EXISTS (SELECT 1 FROM public.{ROWS} e
+                  WHERE e.provider = 'razorpay' AND e.provider_ref = {f}.provider_ref AND e.kind = {f}.kind
+                    AND e.status = {f}.provider_status AND e.phase IS NOT DISTINCT FROM {f}.phase
+                    AND e.currency = {f}.currency AND e.amount_paise = {f}.amount
+                    AND e.amount_deducted_paise IS NOT DISTINCT FROM {_listed_deducted(f)}
+                    AND e.recorded_at > (SELECT max(a.created_at) FROM public.system_alerts a
+                                         WHERE a.context ->> 'kind' = 'stripe_reconciliation_unmatched'
+                                           AND a.context ->> 'key' = {f}.id::text))"""
+
+
 RECORD_BEFORE = _M128.RECORD_NEW
 RECORD_NEW = _once(RECORD_BEFORE, """provider_status,
                                                            amount, currency)
@@ -356,6 +371,15 @@ BEGIN
     -- 30 days kept, but never the latest watermark or the latest complete "again" listing
     DELETE FROM public.{RUNS} m WHERE m.finished_at < v_now - interval '30 days'
         AND m.id <> ALL (ARRAY(SELECT max(x.id) FROM public.{RUNS} x WHERE x.ok GROUP BY x.again));
+    -- 0153's way: `alerted` holds the ids already told and drops one that no longer stands or has ended since. Only
+    -- Razorpay's: this rule would end a Stripe finding that Stripe's still counts
+    UPDATE public.{LAST_SEEN} held
+    SET alerted = ARRAY(SELECT f.id FROM public.{FINDINGS} f
+                        WHERE f.id = ANY (held.alerted) AND {_rz_unmatched("f")}
+                          AND NOT {_rz_ended_since_told("f")})
+    WHERE EXISTS (SELECT 1 FROM public.{FINDINGS} f
+                  WHERE f.id = ANY (held.alerted) AND f.provider = 'razorpay'
+                    AND (NOT ({_rz_unmatched("f")}) OR {_rz_ended_since_told("f")}));
     IF v_again THEN  -- the same monitor run listed the new ones moments ago: the next run alerts
         RETURN 0;
     END IF;
@@ -365,9 +389,8 @@ BEGIN
              FROM public.{FINDINGS} f JOIN public.donations d ON d.provider_payment_id = f.provider_payment_id
              WHERE f.provider = 'razorpay' AND f.first_seen_at <= v_last AND f.first_seen_at < v_now
                AND {V2_RAZORPAY_PAID} AND {_rz_unmatched("f")}
-               AND NOT EXISTS (SELECT 1 FROM public.system_alerts a
-                               WHERE a.context ->> 'kind' = 'stripe_reconciliation_unmatched'
-                                 AND a.context ->> 'key' = f.id::text)
+               AND NOT EXISTS (SELECT 1 FROM public.{LAST_SEEN} ls
+                               WHERE ls.provider_ref = f.provider_ref AND f.id = ANY (ls.alerted))
     LOOP
         INSERT INTO public.system_alerts (source, severity, message, context)
         VALUES ('{_M84.SOURCE}', 'critical', 'reconciliation_unmatched',
@@ -375,6 +398,7 @@ BEGIN
                     'evidence_kind', r.kind, 'provider_ref', r.provider_ref, 'payment_id', r.provider_payment_id,
                     'provider_status', r.provider_status, 'amount', r.amount, 'currency', r.currency,
                     'donation_id', r.donation_id::text, 'kind', 'stripe_reconciliation_unmatched', 'key', r.id::text));
+        UPDATE public.{LAST_SEEN} SET alerted = array_append(alerted, r.id) WHERE provider_ref = r.provider_ref;
         v_alerted := v_alerted + 1;
     END LOOP;
     RETURN v_alerted;
