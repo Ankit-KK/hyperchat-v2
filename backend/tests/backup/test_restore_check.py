@@ -334,6 +334,7 @@ def test_a_real_set_restores_at_the_head_with_its_security_invariants(real_set, 
     assert out["kyc_witness"] == "consistent" and "ok" not in out
     assert out["live_operation_approved"] is False  # never approved by this tool
     assert out["live_operation_blockers"] == ["sessions_revoke_required", "obs_links_revoke_required",
+                                              "emailed_links_end_required",
                                               "authority_reapply_required", "stepup_state_unconfirmed",
                                               "transcription_restart_required", "external_reconciliation_required",
                                               "owner_approval_required"]

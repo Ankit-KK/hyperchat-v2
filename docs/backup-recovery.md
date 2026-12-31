@@ -142,7 +142,7 @@ DEV moved to PostgreSQL 17, so a DEV host keeps the 15 binaries while any 15 set
   - `missing`: the database has KYC history but no usable witness was given.
 - **`live_operation_approved`:** always `false`. The tool never approves resuming live operation, never acknowledges
   a restore and never installs or replaces a witness. `live_operation_blockers` lists what remains, e.g.
-  `kyc_witness_inconsistent`, `sessions_revoke_required`, `obs_links_revoke_required`, `authority_reapply_required`, `stepup_state_unconfirmed`
+  `kyc_witness_inconsistent`, `sessions_revoke_required`, `obs_links_revoke_required`, `emailed_links_end_required`, `authority_reapply_required`, `stepup_state_unconfirmed`
   (or `stepup_enforcement_behind`), `transcription_restart_required`, `external_reconciliation_required`, `owner_approval_required`.
 
 **Exit codes:** 0 structurally valid with the witness consistent / not applicable; 3 structurally valid but the
@@ -392,7 +392,7 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 | Agency payment corrections (a correction recorded after the backup is gone: the invoice reads approved again with its reference voided, so it could be PAID TWICE) | `agency_invoice_payment_corrected` events after the backup (they name the invoice) | in the same first-action window and before any agency payment: after the original payment and its void are re-applied, record the correction again: `POST /api/v1/admin/agency-invoices/{id}/payment/correct` with `corrects_payment_id` (the id the re-applied void answered), the reference the correction carried and a reason (from the incident record; say that it was re-applied after a restore). The reference stays bound to its invoice in any restored state, live or voided, so no other invoice can take it meanwhile |
 | Agency payment voids (a voided payment is live again; the invoice reads paid; its reference is live again, so no other invoice can take it) | `agency_invoice_payment_voided` events (they name the invoice) | void each again: `POST /api/v1/admin/agency-invoices/{id}/payment/void` with the recorded reason, before any correction of it and in the same first-action window (a void needs both payment switches on, as the payment does) |
 | Agency verification revocations (a revoked verification is current again; approvals and payments would pass) | `agency_verification_revoked` events (they name the agency) | revoke each again: `POST /api/v1/admin/agencies/{id}/verification` with `action=revoke` and the recorded reason (needs an administrator's passkey in every state, 0133) |
-| Stored emails (migration 0112: the set may say `waiting` for an activation or Partner application email that was sent after it) | nothing to re-apply | **before the worker starts, as the owner:** `SELECT public.email_delivery_restart();` It marks what is open as `unknown` and starts anew, so nobody gets an email twice. Also before going forward again after a rollback to a release without 0112 |
+| Stored emails (migration 0112: the set may say `waiting` for an activation or Partner application email that was sent after it) | nothing to re-apply | **before the worker starts, as the owner:** `SELECT public.email_delivery_restart();` It marks what is open as `unknown` and starts anew, so nobody gets an email twice. Also before going forward again after a rollback to a release without 0112. After a restore, `restore-services.sh start` refuses until it was done, and shows the whole command |
 | Moderator removals | `moderator_removed` events | review each creator's moderators with the creator |
 | Owner transfers | `creator_owner_transferred` events | transfer again from the owner's records |
 | Creator suspensions | `creator_status_changed` events; witness lines once its history started | suspend again |
@@ -655,7 +655,8 @@ the script's record: the databases are closed, opened and renamed by hand, as in
 
 - **After `give-up`** open the old database under its own name, then `start` with its oid. The restored one stays closed until it is deleted.
 - **After `original`** a person has decided, not the record. So the three steps (sessions, OBS links, emailed links) are run on that database as after a
-  restore, and `start` demands them: everybody signs in again and creators make new OBS links.
+  restore, and the stored emails are started anew, after this choice (`start` shows the command). `start` demands all of it: everybody
+  signs in again and creators make new OBS links.
 - **If the restored database was already open,** going back loses what came in since then. The command says since when. Before the approval, give the owner:
   - what is only in the restored database since that time, counted there by hand: donations, refunds, sign-ups, payouts and ledger entries;
   - the payments, refunds and disputes since the time of the set from Razorpay's and Stripe's own records, compared with both databases. The owner decides each one that is missing.

@@ -246,7 +246,8 @@ elif name == "sudo":
         inside = m["inside"].get(oid, {})
         code = 2 if inside is None else 0
         print("" if inside is None else json.dumps({"oid": oid, "tables": tables, "sessions": oid + 1, "rows": ["users"],
-                                                      "version": m["version"], **inside}, indent=1))
+                                                      "version": m["version"], "emails": "<table>\n\n<row>\n  <start_at>%d.000000</start_at>\n</row>\n\n</table>\n"
+                                                      % m["emails"].get(oid, 1), **inside}, indent=1))
     elif "system_identifier" not in args[-1]:  # who is connected
         print("\n".join(f"hyperchat_{'app' if '-api' in u else 'stepup'} {m['opens']}" for u in names))
     else:
@@ -332,7 +333,7 @@ class Host:
                 "[Service]\nEnvironmentFile=/etc/hyperchat/api.env\nExecStart=/venv/bin/uvicorn app.main:app \\\n    --host 127.0.0.1 --port 8000 --workers 2\nRestart=always\n")
         now = self.now()
         self.model = {"units": units, "faults": [], "log": [], "journal": [[now - 60, f"Started {self.u}-api.service."]],
-                      "oldest": now - 3600, "database": "ok", "databases": {name: [OID, -1]}, "opens": OID, "steps": {}, "inside": {}, "version": said(140),
+                      "oldest": now - 3600, "database": "ok", "databases": {name: [OID, -1]}, "opens": OID, "steps": {}, "inside": {}, "emails": {}, "version": said(140),
                       "clusters": ["15 old 5432 down postgres /d /l", "17 hyperchat_dev 5433 online postgres /d /l"]}
 
     def now(self) -> float:
@@ -400,9 +401,16 @@ class Host:
         known = {n: d for n, d in self.model["databases"].items() if n != name}
         self.set(databases={**known, name: [oid, limit]} if oid else known)
 
-    def switch(self, new: str) -> int:
+    def start_emails(self, oid: int) -> None:
+        """The runbook's email_delivery_restart(): another start time than the one from the backup."""
+        emails = self.model["emails"]
+        self.set(emails={**emails, oid: emails.get(oid, 1) + 1})
+
+    def switch(self, new: str, emails: bool = True) -> int:
         """The runbook's renaming: the closed one away, the new one under the environment's name. The new one's number."""
         d = self.model["databases"]
+        if emails:
+            self.start_emails(d[new][0])
         self.set(databases={**{n: x for n, x in d.items() if n not in (self.name, new)}, "before": d[self.name], self.name: d[new]},
                  opens=d[new][0])
         return d[new][0]
@@ -732,13 +740,13 @@ def test_start_verifies_each_step_before_the_next_and_the_same_start_finishes_th
     assert h.do("start", OID + 1)[0] == 1  # another database than the running one
 
 
-def all_up(h) -> None:
+def all_up(h, oid: int = OID) -> None:
     """Started, and every unit on the list with it: the record is put away."""
-    code, out = h.do("start")
+    code, out = h.do("start", oid)
     assert code == 0, out
     for unit in re.findall(r"^  systemctl enable --now (\S+)$", out, re.M):
         assert h.systemctl("enable", unit) == h.systemctl("start", unit) == 0
-    code, out = h.do("start")
+    code, out = h.do("start", oid)
     assert code == 0 and "COMPLETE" in out and not h.databases.exists(), out
 
 
@@ -940,6 +948,23 @@ def test_a_restored_database_with_open_access_is_not_started(host, step, answer)
     assert code == 1 and f"run the step app.backup.{step}" in out and host.model["units"] == before, out
     host.set(steps={})
     assert host.do("start", new)[0] == 0
+
+
+@needs_bash
+def test_a_restored_database_is_not_started_before_its_stored_emails_were_started_anew(tmp_path):
+    host = small(tmp_path)
+    assert host.do("restore", ready(host), "new")[0] == 0
+    new, before = host.switch("new", emails=False), host.model["units"]
+    for _ in range(2):
+        code, out = host.do("start", new)
+        assert code == 1 and "were not started anew since the restore" in out and host.model["units"] == before, out
+        assert f'sudo -u postgres psql -X -p 5433 -d "{host.name}" -v ON_ERROR_STOP=1 -c "SELECT public.email_delivery_restart()"' in out
+    host.start_emails(new)
+    all_up(host, new)
+    # another stop, no restore: not asked again
+    assert host.do("stop")[0] == 0
+    code, out = host.do("start", new)
+    assert code == 0 and "original, no restore" in out, out
 
 
 @needs_bash
@@ -1153,6 +1178,7 @@ def test_a_new_server_starts_only_with_what_was_restored(host, template):
     new = host.model["databases"][host.name][0]
     host.set(opens=new)
     assert host.do("start", 16390)[0] == 1 and host.down()
+    host.start_emails(new)
     assert host.do("start", new)[0] == 0
 
 
@@ -1189,8 +1215,11 @@ def test_the_way_back_is_closed_once_the_restored_database_was_opened(host):
     code, out = host.do("give-up")
     assert code == 1 and "have opened new (16600) since 20" in out, out
     code, out = host.do("original", OID)
-    assert code == 0 and "new (16600) was open since 20" in out and "CHOSEN" in out and host.down(), out
+    assert code == 0 and "new (16600) was open since 20" in out and "stored emails were started anew after this choice" in out and host.down(), out
     host.database(host.name, OID)
+    code, out = host.do("start")
+    assert code == 1 and "were not started anew since this database was chosen" in out and host.down(), out
+    host.start_emails(OID)
     host.set(steps={"app.backup.links": 1})
     code, out = host.do("start")
     assert code == 1 and "run the step app.backup.links" in out and host.down(), out

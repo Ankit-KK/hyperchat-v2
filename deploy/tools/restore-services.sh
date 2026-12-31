@@ -398,7 +398,7 @@ right_database() {  # right_database <record> <list of units>: WHICH and why it 
   services_open "$(sed 's/^enabled //' "$2")" || return 1
   seen || { fail "$WHY"; return 1; }
   if WHICH="$(databases right "$1" "$ENV_" "$OID" "${NAMES[@]}" <<<"$ANSWER")"; then ok "$DB_NAME ($OID) is the right database, and it is open: $WHICH"
-  else fail "$WHICH"; return 1; fi
+  else fail "${WHICH//<cluster port>/$DB_PORT}"; return 1; fi
 }
 look() {  # changes nothing: what `stop` would find now
   local i list="" said
@@ -485,7 +485,7 @@ other_way() {  # give-up, or original <oid>
   [ -z "$said" ] || echo "NOTE  $said"
   ask cat "$DATABASES"
   if [ "$MODE" = give-up ]; then echo "GIVEN UP: \`start\` accepts the database that was in use at the stop again, and no other one"
-  else echo "CHOSEN: \`start\` accepts $OID, once the three steps have exited 0 on it"; fi
+  else echo "CHOSEN: \`start\` accepts $OID, once the three steps have exited 0 on it and its stored emails were started anew after this choice"; fi
   exit 0
 }
 connected_to_it() {  # 0: the API is connected to $OID and no service to another one; 1: not (yet) connected; 2: another one

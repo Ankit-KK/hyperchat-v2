@@ -36,12 +36,23 @@ def said(*numbers) -> str:
     return f'<table xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n\n{rows}</table>\n'
 
 
-def db(name, oid, *, closed=False, belongs=True, connected=(), lost=(), tables=None, rows=("users",), sessions=None, read=True, at=140):
-    """One database and what is in it: by default one in use, with every table."""
+def started(*times) -> str:
+    """email_delivery_state.start_at as PostgreSQL prints it."""
+    return said(*times).replace("version_num", "start_at")
+
+
+BACKUP, ANEW = "1766700000.123456", "1766800000.654321"  # when the stored emails were started
+
+
+def db(name, oid, *, closed=False, belongs=True, connected=(), lost=(), tables=None, rows=("users",), sessions=None, read=True, at=140,
+       emails=None):
+    """One database and what is in it: by default one in use, with every table. The stored emails are started anew before a
+    start, so by default only an open one with the environment's name shows the later time."""
+    emails = emails or (started(ANEW if name == "live" and not closed else BACKUP) if at >= 112 else None)
     tables = [t for t in TABLES if t.removeprefix("public.") not in lost] if tables is None else tables
     return {"name": LIVE_NAME if name == "live" else name, "oid": oid, "belongs": belongs, "closed": closed, "connected": list(connected),
             "in": {"oid": oid, "tables": tables, "sessions": (sessions or oid + 1) if "public.sessions" in tables else None,
-                   "rows": list(rows), "version": said(f"{at:04}")} if read else None}
+                   "rows": list(rows), "version": said(f"{at:04}"), "emails": emails} if read else None}
 
 
 def seen(*databases, server="7"):
@@ -169,7 +180,7 @@ def test_after_a_second_restore_only_the_last_one_is_right(was_open):
     first = rule.opened(restored()) if was_open else restored()
     closed = seen(db("before", OLD, closed=True), db("live", NEW, closed=True))
     record = rule.begin(first, closed, "newer")
-    assert record["original"] == facts(NEW if was_open else OLD)
+    assert record["original"] == (facts(NEW) if was_open else {**facts(OLD), "emails": ANEW})  # an opened one is not asked again
     record = finished(record, plus(closed, db("newer", SECOND)), "newer")
     now = seen(db("before", OLD, closed=True), db("before2", NEW, closed=True), db("live", SECOND))
     assert right(record, now, SECOND) == "restored"
@@ -181,7 +192,8 @@ def test_another_server_is_never_the_right_one():
     # the damaged server was replaced by a new, empty one
     record = rule.begin(stopped(), seen(server="8"), LIVE_NAME)
     new = seen(db("live", OLD), server="8")  # numbers start again: the same as the old one's
-    assert right(finished(record, new, LIVE_NAME), new, OLD) == "restored"
+    old = seen(db("live", OLD, emails=started(BACKUP)), server="8")
+    assert right(finished(record, old, LIVE_NAME), new, OLD) == "restored"
 
 
 def test_a_list_that_was_not_written_at_the_first_stop():
@@ -233,7 +245,8 @@ def test_what_a_stop_writes_down(case):
     answer, api, state, why = STOPS[case]
     record = stopped(answer, api=api)
     assert record["state"] == state and re.search(why, record["why"]), record
-    assert record["original"] == (facts(OLD, *(["email_deliveries"] if case.startswith("an older") else [])) if state == "known" else None)
+    known = {**facts(OLD, *(["email_deliveries"] if case.startswith("an older") else [])), "emails": ANEW}
+    assert record["original"] == (known if state == "known" else None)
     if state != "known":
         for d in answer["databases"]:
             with pytest.raises(rule.No, match="only `restore`" if state == "new" else "NOT KNOWN"):
@@ -423,6 +436,92 @@ def test_giving_up_leads_back_only_while_the_restored_one_was_never_opened():
             rule.give_up(restored(state), both)
     with pytest.raises(rule.No, match="another PostgreSQL server"):
         rule.give_up(record, {**both, "server": "8"})
+
+
+NOT_ANEW = "were not started anew since the restore[.] Run: sudo -u postgres psql .* -d .hyperchat_dev. .*SELECT public.email_delivery_restart"
+
+
+def switched(**live):
+    return seen(db("before", OLD, closed=True), db("live", NEW, **live))
+
+
+def test_after_a_restore_the_stored_emails_must_have_been_started_anew():
+    record = restored()
+    assert record["restore"]["emails"] == BACKUP
+    refuses(record, switched(emails=started(BACKUP)), NEW, why=NOT_ANEW)
+    assert right(record, switched(), NEW) == "restored"
+    # opened, and stopped again before the start was complete: the same record, and it is not asked again
+    assert right(rule.opened(record), switched(), NEW) == "restored"
+    # started, and a new stop: no restore since then, so what waits may go on waiting
+    later = again(record, switched(connected=[APP]))
+    assert right(later, switched(), NEW) == "original"
+    # another restore after that: asked again
+    closed = seen(db("before", OLD, closed=True), db("live", NEW, closed=True))
+    second = finished(rule.begin(later, closed, "newer"), plus(closed, db("newer", SECOND)), "newer")
+    gone = db("before", OLD, closed=True), db("before2", NEW, closed=True)
+    refuses(second, seen(*gone, db("live", SECOND, emails=started(BACKUP))), SECOND, why=NOT_ANEW)
+    assert right(second, seen(*gone, db("live", SECOND)), SECOND) == "restored"
+
+
+def test_a_database_that_was_never_restored_is_not_asked_for_its_emails():
+    same = seen(db("live", OLD, emails=started(ANEW)))
+    assert right(stopped(), same, OLD) == "original"
+    # nor after the restore was given up, whether the services had opened an earlier one or none
+    both = seen(db("live", OLD, closed=True), db("new", NEW, closed=True))
+    assert right(rule.give_up(restored(), both), plus(same, db("new", NEW, closed=True)), OLD) == "original"
+    closed = seen(db("before", OLD, closed=True), db("live", NEW, closed=True))
+    back = rule.give_up(rule.begin(rule.opened(restored()), closed, "newer"), closed)
+    assert right(back, switched(emails=started(BACKUP)), NEW) == "original"
+
+
+def test_a_chosen_database_needs_its_emails_started_anew_after_the_choice():
+    chosen = rule.original(stopped(LIVE, first=False), CLOSED, OLD)
+    as_chosen = seen(db("live", OLD, emails=started(BACKUP)))
+    refuses(chosen, as_chosen, OLD, why="since this database was chosen .if it was done before that, do it once more.. Run: sudo")
+    assert right(chosen, LIVE, OLD) == "chosen"
+    both = seen(db("live", OLD, closed=True), db("new", NEW, closed=True))
+    # the old one again after the restored one was opened
+    old_again = rule.original(rule.opened(restored()), both, OLD)
+    refuses(old_again, plus(as_chosen, db("new", NEW, closed=True)), OLD, why="since this database was chosen")
+    # and it still does when a restore after the choice is given up
+    back = rule.give_up(finished(rule.begin(chosen, CLOSED, "new"), both), both)
+    refuses(back, plus(as_chosen, db("new", NEW, closed=True)), OLD, why="since this database was chosen")
+
+
+@pytest.mark.parametrize("at, now, accepted", [
+    (96, 96, True), (96, 111, True),  # there are no stored emails yet
+    (96, 140, True), (111, 112, True),  # migrated since: the table is new
+    (112, 140, False), (112, 112, False),
+])
+def test_a_set_from_before_the_stored_emails_is_not_asked(at, now, accepted):
+    lost = OTHERS if at < 120 else ()
+    begun = rule.begin(stopped(), CLOSED, "new")
+    record = finished(begun, seen(db("live", OLD, closed=True), db("new", NEW, at=at, lost=lost)))
+    answer = switched(at=now, lost=lost, emails=started(BACKUP) if now >= 112 else None)
+    if accepted:
+        assert right(record, answer, NEW) == "restored"
+    else:
+        refuses(record, answer, NEW, why=NOT_ANEW)
+
+
+@pytest.mark.parametrize("emails", ["", started(), started(BACKUP, ANEW), started("infinity"), started("x"), "<table></table>"])
+def test_emails_that_cannot_be_read_are_refused(emails):
+    record = restored()
+    for at in ({}, {"at": "x"}):  # and with a migration number that cannot be read
+        answer = switched()
+        answer["inside"][NEW] = {**answer["inside"][NEW], "emails": emails, **({"version": said("x")} if at else {})}
+        refuses(record, answer, NEW, why="is missing or cannot be read[.] Tell the owner")
+        answer["inside"][NEW]["emails"] = None  # no such table
+        refuses(record, answer, NEW, why="is missing or cannot be read[.] Tell the owner")
+
+
+@pytest.mark.parametrize("version", [112, 140, None])
+def test_a_record_without_the_emails_of_the_restore_is_refused(version):
+    """Written by an older version of the script, or they could not be read then."""
+    record = restored()
+    for known in ({"emails": None}, {}):
+        restore = {**{k: v for k, v in record["restore"].items() if k != "emails"}, "version": version, **known}
+        refuses({**record, "restore": restore}, SWITCHED, NEW, why="the record does not say how the stored emails .* Only `restore` leads on")
 
 
 def test_a_person_may_name_the_database_only_when_nothing_else_knows_it():
@@ -768,6 +867,69 @@ def test_after_a_downgrade_in_postgresql_the_list_of_that_version_counts(server)
 
 
 @requires_db
+def test_postgresql_says_when_the_stored_emails_were_started(server):
+    def now():
+        answer = server.answer()
+        return rule.emails(answer["inside"][answer["databases"][0]["oid"]])
+    server.do(MAKE, server.a)
+    assert now() is None  # no such table
+    server.do("CREATE TABLE public.email_delivery_state (id int)", server.a)
+    assert now() is None  # a table of another form, and the question is still answered
+    server.do("DROP TABLE public.email_delivery_state; CREATE TABLE public.email_delivery_state (start_at timestamptz)", server.a)
+    assert now() is None
+    server.do("INSERT INTO public.email_delivery_state VALUES ('2026-12-26 00:00:00.000001+00')", server.a)
+    first = now()
+    assert first == "1798243200.000001"
+    server.do(f"ALTER DATABASE \"{server.a}\" SET timezone = 'Asia/Kolkata'")
+    assert now() == first
+    server.do("UPDATE public.email_delivery_state SET start_at = start_at + interval '1 microsecond'", server.a)
+    assert now() not in (None, first)
+    server.do("INSERT INTO public.email_delivery_state VALUES (now())", server.a)
+    assert now() is None
+
+
+@requires_db
+@pytest.mark.parametrize("waiting", [True, False])
+def test_the_real_restart_after_a_real_restore_is_what_start_waits_for(waiting, tmp_path):
+    """A migrated database, dumped and restored; with an email that waits, and with none: that makes no difference."""
+    from tests.backup.test_restore_check import _pg_bin, _server_major
+    from tests.backup.test_restore_links import disposable
+    major = _server_major()
+    tools = _pg_bin(major)
+    if tools is None:
+        pytest.skip(f"no PostgreSQL {major} binaries matching the test server")  # ci_guard.py knows this text
+    how = ["-h", PG_HOST, "-p", str(target()[1]), "-U", os.environ.get("PGUSER", "postgres")]
+    dump = str(tmp_path / "set.dump")
+
+    def inside(conn):
+        return conn.execute(rule.INSIDE).fetchone()[0]
+
+    def asked(want, conn):
+        rule.emails_started_anew(want, inside(conn), {"name": "x", "oid": want["oid"]}, False)
+    with disposable("head") as source, disposable() as copy:
+        with psycopg.connect(source[1], autocommit=True) as conn:
+            if waiting:
+                conn.execute("INSERT INTO public.email_deliveries (kind, subject_id, status_shown, as_of) "
+                             "VALUES ('application_received', gen_random_uuid(), 'submitted', now())")
+            before = rule.emails(inside(conn))
+        subprocess.run([str(tools / "pg_dump"), "-Fc", *how, "-f", dump, source[0]], check=True, timeout=120)
+        subprocess.run([str(tools / "pg_restore"), "--exit-on-error", "--single-transaction", *how, "-d", copy[0], dump], check=True, timeout=120)
+        with psycopg.connect(copy[1], autocommit=True) as conn:
+            answer = inside(conn)
+            want = rule.facts({"server": "7", "inside": {answer["oid"]: answer}}, answer["oid"])
+            assert want["emails"] == before is not None and want["version"] >= rule.EMAILS_SINCE
+            for _ in range(2):  # asking changes nothing
+                with pytest.raises(rule.No, match="not started anew since the restore"):
+                    asked(want, conn)
+            assert conn.execute("SELECT public.email_delivery_restart()").fetchone()[0] == int(waiting)
+            asked(want, conn)
+            conn.execute("INSERT INTO public.email_deliveries (kind, subject_id, status_shown, as_of) "
+                         "VALUES ('application_received', gen_random_uuid(), 'submitted', now())")
+            asked(want, conn)  # an email that waits since then is in nobody's way
+            assert conn.execute("SELECT count(*) FROM public.email_deliveries WHERE state = 'waiting'").fetchone()[0] == 1
+
+
+@requires_db
 def test_postgresql_shows_where_the_api_is_connected(server):
     server.do(MAKE, server.a)
     server.do(f'CREATE DATABASE "{server.b}"')
@@ -799,15 +961,19 @@ def test_postgresql_answers_the_question_and_a_rename_changes_nothing(server):
     record = rule.begin(record, answer(), b)
     server.do(f'CREATE DATABASE "{b}"')
     record = rule.made(record, answer(), b)
-    server.do(MAKE + "; CREATE TABLE public.more (id int)", b)
+    server.do(MAKE + "; CREATE TABLE public.more (id int); CREATE TABLE public.email_delivery_state (start_at timestamptz); "
+              "INSERT INTO public.email_delivery_state VALUES ('2026-12-26 00:00:00+00')", b)
     record = rule.finish(record, answer(), b, "set", "ab")
     new = record["restore"]["oid"]
     with pytest.raises(rule.No, match="settings name"):
         rule.right(record, answer(), "dev", new, [a])
     server.do(f'ALTER DATABASE "{a}" RENAME TO "{a}_old"')
     server.do(f'ALTER DATABASE "{b}" RENAME TO "{a}"')
+    with pytest.raises(rule.No, match="not started anew since the restore"):
+        rule.right(record, answer(), "dev", new, [a])
+    server.do("UPDATE public.email_delivery_state SET start_at = start_at + interval '1 microsecond'", a)
     assert rule.right(record, answer(), "dev", new, [a]).startswith("restored")
-    for table in ("donations", "more"):  # one that the rule always wants, and one that only the record knows
+    for table in ("donations", "more", "email_delivery_state"):  # one that the rule always wants, and two that the record knows
         server.do(f"ALTER TABLE public.{table} RENAME TO away", a)
         with pytest.raises(rule.No, match=table):
             rule.right(record, answer(), "dev", new, [a])
