@@ -20,7 +20,8 @@ invariant violation (0 otherwise). A poster that has not caught up yet is report
   L6  no entry for an imported legacy donation (PAY15-D8: its history is the cutover opening balance).
   L7  (0083, NEW-L1) every non-INR Stripe recognition has exactly one provisional FX record, explaining its gross and
       amount_inr at the donation's own rate snapshot; no other donation has one, and no record lacks its recognition.
-      Final shares (0122) stand on exactly their donation's settlement record.
+      Final shares (0122) stand on exactly their donation's settlement record. A settlement record (0098) states its
+      own recognition's currency, amount and provisional INR, and its one fx entry is its difference (none when zero).
   L8  (0094, settlement records) every settlement match that names a ledger entry names the real gross recognition of the
       donation it says, in the line's provider and for the line's payment id. Findings list match ids, not donations.
 """
@@ -36,7 +37,7 @@ from psycopg.rows import dict_row
 
 from app.payments.figures import REVERSED_INR
 
-CHECKER_VERSION = "L1.6"
+CHECKER_VERSION = "L1.7"
 ROLE = "hyperchat_readonly"
 MAX_LISTED = 100  # donation ids listed per finding (the count is always complete)
 
@@ -139,11 +140,25 @@ SETTLEMENT_ORPHANS = """
                         AND e.provider_payment_id = l.provider_payment_id)
 """
 
-# provisional FX records whose donation the ledger never recognized (L7)
+# L7, per donation once: provisional FX records the ledger never recognized; settlement records (0098) that do not state
+# their own recognition, or whose difference is not their entry; and settlement entries without their record
 FX_ORPHANS = """
     SELECT f.donation_id::text AS donation_id FROM public.ledger_fx_provisional f
     WHERE NOT EXISTS (SELECT 1 FROM public.ledger_entries l
                       WHERE l.donation_id = f.donation_id AND l.entry_kind = 'gross_recognized')
+    UNION
+    SELECT f.donation_id::text FROM public.ledger_fx_settlements f
+    WHERE NOT EXISTS (SELECT 1 FROM public.ledger_entries l
+                      WHERE l.id = f.gross_entry_id AND l.entry_kind = 'gross_recognized'
+                        AND (l.donation_id, l.provider, l.currency, l.amount_minor, l.amount_inr_paise)
+                            = (f.donation_id, f.provider, f.currency, f.amount_minor, f.provisional_inr_paise))
+       OR f.difference_paise <> (SELECT COALESCE(sum(l.amount_inr_paise), 0) FROM public.ledger_entries l
+                                 WHERE l.donation_id = f.donation_id AND l.entry_kind = 'fx_settlement_adjustment')
+    UNION
+    SELECT l.donation_id::text FROM public.ledger_entries l
+    WHERE l.entry_kind = 'fx_settlement_adjustment'
+      AND NOT EXISTS (SELECT 1 FROM public.ledger_fx_settlements f
+                      WHERE f.id = l.source_version AND f.donation_id = l.donation_id)
 """
 
 # 0122 (Q-133), per final donation: `missing` when a processed refund's real cost has no evidence recorded yet (reported,

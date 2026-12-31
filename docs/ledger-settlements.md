@@ -190,9 +190,10 @@ when charge and settlement currencies differ is not stated. It is frozen against
 any non-draft use**; until then a result is evidence for review, not for any decision.
 - Razorpay (`razorpay-recon-1`): required `entity_id`, `type` (`payment`, `refund`, `adjustment`, `transfer`), `settlement_id`,
   `currency`, `credit`, `debit`, `amount`; optional `fee`, `tax`, `settlement_utr`, `payment_id`, `settled_at`, `created_at`,
-  `settled`, `on_hold` (a file without the `on_hold` column leaves the hold unknown, so its lines of foreign donations are `pending`, 0122). Per the documented sample, `credit` is **net** of fee and tax (97100 = 100000 - 2900) and `debit` gross
-  of them, so for payments and refunds **gross is `amount`** and the file is refused if `credit` is not `amount - fee - tax`
-  (payment) or `debit` not `amount + fee + tax` (refund). Transfers and adjustments are never compared: their signed
+  `settled`, `on_hold` (a file without the `on_hold` column leaves the hold unknown, so its lines of foreign donations are `pending`, 0122). Per the documented sample, `credit` is **net** of the fee (97100 = 100000 - 2900, tax 0) and `debit` gross
+  of it, so for payments and refunds **gross is `amount`** and the file is refused if `credit` is not `amount - fee - tax`
+  (payment) or `debit` not `amount + fee + tax` (refund). The `tax` is part of the provisional
+  mapping: it is confirmed with a real row that has one. Transfers and adjustments are never compared: their signed
   credit/debit is the net and the gross is derived (the sample's own figures for them do not add up). `settled` is the column
   if present, else **inferred from a non-empty `settled_at`** (provisional). A refund must name its payment.
 - Stripe (`stripe-itemised-1`): `automatic_payout_id`, `balance_transaction_id`, `reporting_category`, `currency`, `gross`,

@@ -158,3 +158,14 @@ def test_blank_lines_are_skipped_and_a_blank_fee_is_zero():
     data = (RZP_HEADER + "\n" + "pay_1,payment,0,100,100,INR,,,setl_1,,,\n\n").encode()
     row = si.parse_report("razorpay", data, "minor").rows[0]
     assert (row["fee_minor"], row["tax_minor"], row["net_minor"], row["gross_minor"]) == (0, 0, 100, 100)
+
+
+@pytest.mark.parametrize("line, column", [
+    ("pay_1,payment,0,97640,100000,INR,2360,360,setl_1,,,", "credit"),
+    ("rfnd_1,refund,100296,0,100000,INR,296,46,setl_1,,pay_1,", "debit")])
+def test_a_row_whose_sums_do_not_fit_the_mapping_refuses_the_whole_file(line, column):
+    """Invented figures. Nothing of the file is taken, also not its good rows, and no other reading is guessed."""
+    good = "pay_2,payment,0,97640,100000,INR,2000,360,setl_1,,,"
+    assert si.parse_report("razorpay", rzp(good), "minor").rows[0]["net_minor"] == 97640
+    error = refused("razorpay", rzp(good, line))
+    assert error.code == "bad_row" and column in error.detail and "97640" not in str(error)
