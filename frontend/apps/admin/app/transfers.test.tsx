@@ -318,6 +318,48 @@ describe("the go-ahead does not stay on screen", () => {
   });
 });
 
+/** The success notice stays on the page: it must not carry what only a current "ok" or "wait" may show. */
+describe("after signing, a later answer leaves no remark and no end time on the page", () => {
+  const anywhere = () => document.body.textContent!.match(/HC0123|Valid until/);
+  const sign1 = async () => {
+    checked = { result: "not_cleared", sign };
+    routes["POST /api/v1/admin/agency-invoices/inv1/clearance"] = () => {
+      checked = okFor(3_600_000);
+      return answer((checked as ReturnType<typeof okFor>).clearance, 201);
+    };
+    await press("Check the clearance…");
+    await press("Clear one transfer…");
+    await act(async () => {
+      if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText(/bank's remark field: HC0123\. Valid until/)).toBeTruthy();
+  };
+
+  it.each([
+    ["a refusal", () => answer({ ...okFor(3_600_000), result: "payment_recorded" })],
+    ["an error", () => answer({ error: "Down" }, 500)],
+  ])("when Check again answers with %s", async (_, later) => {
+    await show();
+    await sign1();
+    routes["GET /api/v1/admin/agency-invoices/inv1/clearance"] = later;
+    await press(/^Check (the clearance|again)/);
+    expect(anywhere()).toBeNull();
+  });
+
+  it("when the clearance ends while the page is open", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    try {
+      render(<Invoices ctx={draft} />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      await sign1();
+      await act(() => vi.advanceTimersByTimeAsync(3_600_000));
+      expect(anywhere()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("files chosen while other fields are being filled", () => {
   it("keeps what was typed and removed during the fingerprinting", async () => {
     await show();

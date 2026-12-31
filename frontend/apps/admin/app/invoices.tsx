@@ -60,7 +60,7 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
   const agencies = useList(ctx, () => partners.allAgencies(), []);
   const reports = useList(ctx, () => transfers.exceptions(), []);
   const names = Object.fromEntries((agencies.data?.agencies ?? []).map((a) => [a.id, a.name]));
-  const { busy, note, run } = useRun(ctx, () => {
+  const { busy, note, run, forget } = useRun(ctx, () => {
     list.reread();
     negative.reread();
     reports.reread();
@@ -119,6 +119,7 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
             guard={guard}
             sent={sent}
             run={run}
+            forget={forget}
             ctx={ctx}
           />
         ))}
@@ -158,6 +159,7 @@ function InvoiceRow({
   guard,
   sent,
   run,
+  forget,
   ctx,
 }: {
   invoice: AgencyInvoice;
@@ -166,6 +168,7 @@ function InvoiceRow({
   guard: Guard;
   sent: number;
   run: ReturnType<typeof useRun>["run"];
+  forget: () => void;
   ctx: Ctx;
 }) {
   const rid = useId();
@@ -279,7 +282,16 @@ function InvoiceRow({
       )}
       <TransferSummary invoice={i} />
       {i.state === "approved" && (
-        <ClearancePanel invoice={i} who={who} ctx={ctx} busy={busy} guard={guard} run={run} sent={sent} />
+        <ClearancePanel
+          invoice={i}
+          who={who}
+          ctx={ctx}
+          busy={busy}
+          guard={guard}
+          run={run}
+          forget={forget}
+          sent={sent}
+        />
       )}
       <PaymentPanel
         invoice={i}

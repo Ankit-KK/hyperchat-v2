@@ -84,7 +84,8 @@ export function ClearancePanel({
   guard,
   run,
   sent,
-}: Shared & { invoice: AgencyInvoice; who: string; sent: number }) {
+  forget,
+}: Shared & { invoice: AgencyInvoice; who: string; sent: number; forget: () => void }) {
   const [seen, setSeen] = useState<{ check: ClearanceCheck; payee: Payee | null } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [over, setOver] = useState(false);
@@ -122,7 +123,15 @@ export function ClearancePanel({
   const c = check?.clearance;
   return (
     <div className="space-y-1">
-      <Button size="sm" variant="secondary" disabled={busy} onClick={() => void look()}>
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={busy}
+        onClick={() => {
+          forget(); // the notice of an earlier signing must not stand beside the new answer
+          void look();
+        }}
+      >
         {seen ? "Check again (right before the transfer)" : "Check the clearance…"}
       </Button>
       {problem && <Alert tone="error">{problem}</Alert>}
@@ -173,6 +182,7 @@ export function ClearancePanel({
                     ),
                   (d) =>
                     `Put this text in the bank's remark field: ${d.bank_remark}. Valid until ${indianText(d.valid_until)}, Indian time.`,
+                  (d) => d.valid_until,
                 ).then(() => void look());
               }}
             >
