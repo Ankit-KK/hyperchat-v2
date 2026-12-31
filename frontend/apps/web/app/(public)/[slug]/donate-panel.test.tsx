@@ -488,12 +488,11 @@ function expectNoAddress(body: Record<string, unknown>) {
 }
 
 describe("sounds", () => {
-  const BASE = "https://acct.r2.cloudflarestorage.com/media";
   const lib = (name: string) => ({
     id: name,
     sound_id: `id-${name}`,
     display_name: name,
-    audio_url: `${BASE}/hypersounds/${name}.mp3`,
+    audio_url: "stored",
     thumb_url: null,
   });
   const soundCreator = {
@@ -538,7 +537,7 @@ describe("sounds", () => {
             sound_id: "id-own",
             buyable: false,
             display_name: "My laugh",
-            audio_url: `${BASE}/soundboards/tsukii/own.mp3`,
+            audio_url: "stored",
             thumb_url: null,
           },
         ],

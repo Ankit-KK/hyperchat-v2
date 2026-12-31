@@ -49,7 +49,7 @@ class UploadRequest(_Model):
 
 
 class PlayRequest(_Model):
-    """Anonymous preview: one sound, by its sound_id or (until every page sends that) by the URL a list returned."""
+    """Anonymous preview: one sound, by its sound_id or (until every page sends that) by the URL lists used to return."""
     sound_id: str | None = Field(default=None, min_length=1, max_length=64)
     sound_url: str | None = Field(default=None, min_length=1, max_length=1000)
 
@@ -61,7 +61,7 @@ class PlayRequest(_Model):
 
 
 class BoardPlayRequest(_Model):
-    """Creator preview: one slot of their own board, by its id or (as above) by its audio_url."""
+    """Creator preview: one slot of their own board, by its id or (as above) by its URL."""
     slot_id: str | None = Field(default=None, min_length=1, max_length=64)
     sound_url: str | None = Field(default=None, min_length=1, max_length=1000)
 
@@ -112,7 +112,7 @@ class Slot(_Model):
     swappable_index: int | None
     last_swapped_at: datetime | None
     display_name: str
-    audio_url: str
+    audio_url: Literal["stored"] | None  # is there a sound; never its address. To play it: POST .../soundboard/play
     audio_duration_s: float
     image_url: str
     image_type: str
@@ -165,10 +165,10 @@ class SlotResult(_Model):
 
 
 class Hypersound(_Model):
-    id: str
+    id: str | None  # the same value as sound_id
     sound_id: str | None  # what checkout and a preview take (app.security.media_ids)
     display_name: str
-    audio_url: str
+    audio_url: Literal["stored"]  # for pages opened before sound_id existed: never an address
     thumb_url: str | None
 
 

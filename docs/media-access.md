@@ -23,7 +23,8 @@ setting is a fixed prefix and need not resolve. **Do not change it** on an envir
 | Silent file | `GET /obs/silence.mp3` (served by the API; generated, not from R2) | none: 4 KB of silence | never expires |
 
 The creator's donation list, the moderation queue and result and the admin donation list say only that a file exists
-(`has_voice`, `has_tts`, `has_hypersound`, `has_media`); other lists still carry the identifier. One request gets one item. Anonymous previews are limited per IP
+(`has_voice`, `has_tts`, `has_hypersound`, `has_media`). The sound lists, the creator's board and the upload answers
+name a file by its identifier (below); their old address fields hold only the word `stored`. One request gets one item. Anonymous previews are limited per IP
 (30/min, 200/day, 30 different sounds/hour). Each creator also has a shared budget (600/10 min); once it is used up,
 each IP still gets 5 previews per 10 min for that creator, so a few busy addresses cannot switch previews off for
 everyone (viewers behind one shared address share those 5). A signed URL is a bearer URL: until it expires
@@ -49,12 +50,15 @@ and then runs every check it runs for a URL. The donation always stores the serv
 | `upload_id` | `<ms>.<32 hex random>.<ext>`; the key's random part is an HMAC of it with the creator and the folder | checkout, for that creator and that kind of file |
 | slot `id` | the database id | the creator's own preview, on their own board |
 
-- **Secret:** `HYPERCHAT_UPLOAD_GRANT_SECRET`. Without it `sound_id` is null and identifiers are refused; URLs still work.
+- **Secret:** `HYPERCHAT_UPLOAD_GRANT_SECRET`. Without it `sound_id` is null and identifiers are refused, and
+  since release 3a no answer carries a URL to use instead: set it before 3a is deployed.
   Changing it ends the identifiers in open pages (reload), never a donation already made.
 - **Encoding:** every hashed field is written with its byte length, so two different inputs never give the same message.
-- **Release 1 sends and accepts both forms.** Release 2: the pages send identifiers. Release 3a: answers stop carrying
-  URLs. Release 3b: URLs are refused as input. 3a and 3b each need the owner's approval. Going back: the pages first, then
-  the API (an older API refuses the new fields).
+- **Releases:** 1, both forms sent and accepted; 2, the pages send identifiers; 3a (this one), the lists and upload
+  answers carry the word `stored` where the URL was, and URLs are still accepted; 3b, URLs are refused as input. 3a and
+  3b each need the owner's approval. Going back: the pages first, then the API (an older API refuses the new fields).
+- **A page left open since before release 2** can still buy a sound from a list it had already read. A file it uploads
+  under 3a comes back without a URL, so its checkout is refused before an order exists; reloading the page helps.
 - **Limits that stay:** an `upload_id` is valid for 23 hours, for one creator and one kind of file, and is not tied to a
   single donation (the URL is not either); tying it needs a table and its own approval. A library file must never be
   overwritten with another sound under the same name: its `sound_id` would not change.

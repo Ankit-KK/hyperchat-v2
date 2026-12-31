@@ -223,7 +223,7 @@ def test_board_seeds_platform_defaults_once_and_resolves_fields(sb):
     assert first | {"id": None, "last_swapped_at": None} == {
         "id": None, "source": "platform", "is_visible": True, "order_index": 0, "is_locked": True,
         "swappable_index": None, "last_swapped_at": None, "display_name": "Plat 0",
-        "audio_url": f"{LEGACY}/hypersounds/p0.mp3", "audio_duration_s": 2.5,
+        "audio_url": "stored", "audio_duration_s": 2.5,
         "image_url": f"{LEGACY}/hypersound-thumbs/p0.png", "image_type": "png", "default_order_index": 0}
     assert [s["swappable_index"] for s in b["active"]] == [None, 2, 3]  # resolved through the platform slot
     assert b["budget"] == {"swaps_used": 0, "swaps_limit": 15, "window_days": 7, "next_budget_slot_frees_at": None,
@@ -396,7 +396,7 @@ def test_create_custom_sound(sb):
     assert slot | {"id": None, "image_url": None} == {
         "id": None, "source": "custom", "is_visible": False, "order_index": None, "is_locked": False,
         "swappable_index": None, "last_swapped_at": None, "display_name": "Horn",
-        "audio_url": f"{BASE}/{served['audio_key']}", "audio_duration_s": 3.0,
+        "audio_url": "stored", "audio_duration_s": 3.0,
         "image_url": None, "image_type": "png", "default_order_index": None}
     # NV-7: the slot serves sealed copies; the ticket objects are gone, so reusing a ticket finds nothing
     assert all(served[k] != keys[k] and keys[k] not in sb.store.objects for k in keys)
@@ -604,15 +604,15 @@ def test_replace_audio_and_image(sb):
     assert sb.patch(f"{S}/{slug}/soundboard/slots/{slot}/image", headers=h, json={"image_key": new_image}).status_code == 200
     new_image = stored(slug, slot)["image_key"]
     custom = next(s for s in board(sb, slug)["hidden"] if s["id"] == slot)
-    assert (custom["audio_url"], custom["image_type"]) == (f"{BASE}/{new_audio}", "gif")
+    assert (custom["audio_url"], custom["image_type"]) == ("stored", "gif")
     assert custom["audio_duration_s"] == pytest.approx(6.0, abs=0.03)
     assert keys["image_key"] not in sb.store.objects
     # an unlocked platform sound gets an override; its platform hypersound is never deleted
     override = upload(sb, h, slug, "audio", m.mp3(1))
     assert sb.patch(f"{S}/{slug}/soundboard/slots/{plat}/audio", headers=h, json={"audio_key": override}).status_code == 200
-    url = next(s for s in board(sb, slug)["active"] if s["id"] == plat)["audio_url"]
-    assert url.startswith(f"{BASE}/soundboards/{slug}/") and url != f"{BASE}/{override}"  # a sealed copy (NV-7)
-    assert url.removeprefix(f"{BASE}/") in sb.store.objects and override not in sb.store.objects
+    sealed = stored(slug, plat)["audio_key"]
+    assert sealed.startswith(f"soundboards/{slug}/") and sealed != override  # a sealed copy (NV-7)
+    assert sealed in sb.store.objects and override not in sb.store.objects
     in_use = sb.patch(f"{S}/{slug}/soundboard/slots/{plat}/image", headers=h, json={"image_key": new_image})
     assert (in_use.status_code, in_use.json()) == (422, {"error": "This upload was already used"})
     assert new_image in sb.store.objects

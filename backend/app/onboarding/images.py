@@ -232,6 +232,11 @@ def validated_url(pointer: str | None, ready_url: str | None) -> bool:
     return bool(pointer) and pointer == ready_url
 
 
+def shown_variant(store: ObjectStore | None, variant: dict) -> dict:
+    """A stored variant as an answer shows it: its size and a signed link, never its key."""
+    return {**{k: variant[k] for k in ("width", "height", "bytes")}, "url": image_url(store, variant["url"])}
+
+
 class CreatorImageService:
     """Routes -> process -> R2 -> pointer + record. `conn` is the API's pooled connection factory (hyperchat_app)."""
 
@@ -267,8 +272,7 @@ class CreatorImageService:
             primary = rec["variants"][0]["url"] if rec else None
             ok = validated_url(pointer, primary)
             out[kind] = {"url": image_url(self.store, pointer), "validated": ok,  # validity compares identifiers
-                         "variants": [{**v, "url": image_url(self.store, v["url"])} for v in rec["variants"]]
-                         if ok else [],
+                         "variants": [shown_variant(self.store, v) for v in rec["variants"]] if ok else [],
                          "quality_warning": rec["quality_warning"] if ok else None,
                          "uploaded_at": rec["created_at"].isoformat() if ok else None}
         return out
@@ -289,8 +293,7 @@ class CreatorImageService:
         return {
             "kind": kind, "url": image_url(store, variants[0]["url"]), "quality_warning": processed.quality_warning,
             "source": {"width": processed.source_width, "height": processed.source_height},
-            "variants": [{**{k: v[k] for k in ("width", "height", "bytes")}, "url": image_url(store, v["url"])}
-                         for v in variants],
+            "variants": [shown_variant(store, v) for v in variants],
         }
 
     async def _store(self, store: ObjectStore, streamer_id: str, kind: str, processed: Processed,

@@ -54,8 +54,8 @@ def test_voice_upload_burns_the_grant_in_request_nonces(client, uploads_env):
     make_streamer("authtest-up-voice")
     g = grant(client, uploads_env, "authtest-up-voice")
     r = upload(client, "authtest-up-voice", "voice", b.recording(5), "audio/webm", g)
-    assert r.status_code == 201 and r.json()["voice_message_url"].startswith(
-        "https://media.example.test/voice-messages/authtest-up-voice_")
+    assert r.status_code == 201 and r.json()["voice_message_url"] == "stored"
+    assert [k.startswith("voice-messages/authtest-up-voice_") for k in client.store.objects] == [True]
     with db() as conn:
         expires = conn.execute("SELECT expires_at FROM public.request_nonces WHERE nonce = %s",
                                (f"upload:{uploads_env[-1]}",)).fetchone()[0]

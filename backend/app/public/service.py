@@ -177,6 +177,7 @@ class PublicService:
             key = keys.get(item["audio_url"])
             sound_id = library.ids.sound_id(key) if library is not None and key else None
             return {**item, "sound_id": sound_id, "buyable": sound_id is not None and item["audio_url"] in sold,
+                    "audio_url": "stored",  # the address stays here
                     "thumb_url": image_url(self.store, item["thumb_url"])}
 
         return Soundboard(sounds=[sound(item) for item in soundboard.merge(platform, own)]), available is not None

@@ -7,14 +7,13 @@ cached in-process for CACHE_SECONDS; URLs use the configured public base. Nothin
 import asyncio
 import re
 import time
-from urllib.parse import unquote
+from typing import NamedTuple
 
 from pydantic import SecretStr
 
 from app.core.errors import ApiError
 from app.public import soundboard
 from app.security.media_ids import MediaIds
-from app.soundboard.models import Hypersound, Hypersounds
 from app.storage.r2 import ObjectStore, StorageError
 
 SOUNDS, THUMBS = "hypersounds/", "hypersound-thumbs/"
@@ -24,12 +23,21 @@ BOARD_WAIT, BOARD_RETRY = 2, 5  # seconds: the public board's wait for R2, and i
 UNAVAILABLE = "Sound library unavailable"
 
 
+class LibrarySound(NamedTuple):
+    """One sound as the server knows it. An answer (app.routers.soundboard) carries neither key nor url."""
+    key: str
+    sound_id: str | None
+    display_name: str
+    url: str
+    thumb_url: str | None
+
+
 def display_name(stem: str) -> str:
     """'air-horn_2' -> 'Air Horn 2' (legacy seed-platform-soundboard naming)."""
     return re.sub(r"\b\w", lambda m: m.group(0).upper(), re.sub(r"[-_]+", " ", stem.lower())).strip()
 
 
-def build(sound_keys: list[str], thumb_keys: list[str], public_url, sound_id=lambda key: None) -> list[Hypersound]:
+def build(sound_keys: list[str], thumb_keys: list[str], public_url, sound_id=lambda key: None) -> list[LibrarySound]:
     thumbs: dict[str, tuple[int, str]] = {}
     for key in thumb_keys:
         name = key[len(THUMBS):]
@@ -47,9 +55,9 @@ def build(sound_keys: list[str], thumb_keys: list[str], public_url, sound_id=lam
             continue
         stem = name[:-4]
         thumb = thumbs.get(stem.lower())
-        sounds.append(Hypersound(id=stem, sound_id=sound_id(key), audio_url=public_url(key),
-                                 display_name=display_name(stem.rsplit("/", 1)[-1]) or stem,
-                                 thumb_url=public_url(thumb[1]) if thumb else None))
+        sounds.append(LibrarySound(key=key, sound_id=sound_id(key), url=public_url(key),
+                                   display_name=display_name(stem.rsplit("/", 1)[-1]) or stem,
+                                   thumb_url=public_url(thumb[1]) if thumb else None))
     return sounds
 
 
@@ -57,12 +65,12 @@ class HypersoundLibrary:
     def __init__(self, store: ObjectStore | None, id_secret: SecretStr | None = None, clock=time.monotonic) -> None:
         self.store, self._clock = store, clock
         self.ids = MediaIds(id_secret)
-        self._cached: tuple[float, Hypersounds] | None = None
+        self._cached: tuple[float, list[LibrarySound]] | None = None
         self._lock = asyncio.Lock()
         self._listing: asyncio.Task | None = None  # for_board's
         self._board_pause = float("-inf")
 
-    async def sounds(self) -> Hypersounds:
+    async def sounds(self) -> list[LibrarySound]:
         if self.store is None:
             raise ApiError(503, UNAVAILABLE, "storage_not_configured")
         if self._cached and self._cached[0] > self._clock():
@@ -75,16 +83,13 @@ class HypersoundLibrary:
                 thumb_keys = await self.store.list_keys(THUMBS)
             except StorageError:
                 raise ApiError(502, UNAVAILABLE, "library_list_failed") from None  # failures are not cached
-            result = Hypersounds(sounds=build(sound_keys, thumb_keys, self.store.public_url,
-                                              self.ids.sound_id))
+            result = build(sound_keys, thumb_keys, self.store.public_url, self.ids.sound_id)
             self._cached = (self._clock() + CACHE_SECONDS, result)
             return result
 
     async def by_url(self) -> dict[str, str]:
         """{URL: object key} of every library sound."""
-        sounds = (await self.sounds()).sounds
-        base = self.store.public_url("")
-        return {s.audio_url: unquote(s.audio_url.removeprefix(base)) for s in sounds}
+        return {s.url: s.key for s in await self.sounds()}
 
     async def for_board(self) -> dict[str, str] | None:
         """by_url() for the public board, which must answer without R2: None when the listing fails or takes longer than

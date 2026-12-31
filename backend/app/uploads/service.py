@@ -234,7 +234,7 @@ class UploadService:
             raise ApiError(403, used.error or "Upload grant already used", "grant_replayed")
 
     async def _put(self, ticket: UploadTicket, key: str, data: bytes, content_type: str,
-                   metadata: dict[str, str] | None = None) -> str:
+                   metadata: dict[str, str] | None = None) -> None:
         try:
             await self.store.put_object(key, data, content_type=content_type, metadata=metadata)
         except StorageError as exc:
@@ -244,7 +244,6 @@ class UploadService:
         security_event("upload_stored", level=logging.INFO, reason=ticket.kind, streamer_slug=ticket.creator.slug,
                        count=len(data))
         await self._report_usage(ticket, len(data))
-        return self.store.public_url(key)
 
     async def store_voice(self, ticket: UploadTicket, data: bytes) -> dict:
         if not data:
@@ -252,9 +251,9 @@ class UploadService:
         info = await asyncio.to_thread(validate_voice, data, ticket.max_seconds)
         await self._burn_grant(ticket)
         upload_id, key = self._ids.new_upload("voice", ticket.creator.slug, self._now_ms(), "webm")
-        url = await self._put(ticket, key, data, "audio/webm",
-                              metadata={"duration-ms": str(round(info.duration_s * 1000))})
-        return {"upload_id": upload_id, "voice_message_url": url}
+        await self._put(ticket, key, data, "audio/webm",
+                        metadata={"duration-ms": str(round(info.duration_s * 1000))})
+        return {"upload_id": upload_id, "voice_message_url": "stored"}  # never the address
 
     async def store_media(self, ticket: UploadTicket, data: bytes) -> dict:
         if not data:
@@ -262,5 +261,5 @@ class UploadService:
         kind = validate_image(data, ticket.image)
         await self._burn_grant(ticket)
         upload_id, key = self._ids.new_upload("media", ticket.creator.slug, self._now_ms(), kind.ext)
-        url = await self._put(ticket, key, data, kind.mime)
-        return {"upload_id": upload_id, "media_url": url, "media_type": kind.media_type}
+        await self._put(ticket, key, data, kind.mime)
+        return {"upload_id": upload_id, "media_url": "stored", "media_type": kind.media_type}

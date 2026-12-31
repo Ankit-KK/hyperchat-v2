@@ -77,7 +77,7 @@ Checks, in order:
 8. **Attachments by identifier or URL** (`media-access.md`): `voice_upload_id`, `media_upload_id` and `sound_id` lead to
    the same checks as the URLs below, and the donation stores the server's own URL. An identifier together with a URL,
    even of the same file, is two attachments (400).
-   - **Voice and media**: uploaded less than 23 hours ago (`voice_expired` / `media_expired`, checked again just before the donation is written), and exactly a URL issued by `docs/uploads-api.md` for **this creator** in this environment's bucket (`<public base>/voice-messages/<slug>_…webm`, `<public base>/donation-media/<slug>_….<ext>`).
+   - **Voice and media**: uploaded less than 23 hours ago (`voice_expired` / `media_expired`, checked again just before the donation is written), and exactly the URL of a file uploaded (`docs/uploads-api.md`) for **this creator** in this environment's bucket (`<public base>/voice-messages/<slug>_…webm`, `<public base>/donation-media/<slug>_….<ext>`).
      - Anything else is refused: other host, other creator, query, fragment, encoded or relative paths.
      - The object must exist (an R2 HEAD, metadata only).
      - **Voice** duration (stored at upload) must fit the voice tier for the amount.

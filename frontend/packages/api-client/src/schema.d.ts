@@ -4868,7 +4868,7 @@ export interface components {
         };
         /**
          * BoardPlayRequest
-         * @description Creator preview: one slot of their own board, by its id or (as above) by its audio_url.
+         * @description Creator preview: one slot of their own board, by its id or (as above) by its URL.
          */
         BoardPlayRequest: {
             /** Slot Id */
@@ -5347,12 +5347,15 @@ export interface components {
         };
         /** Hypersound */
         Hypersound: {
-            /** Audio Url */
-            audio_url: string;
+            /**
+             * Audio Url
+             * @constant
+             */
+            audio_url: "stored";
             /** Display Name */
             display_name: string;
             /** Id */
-            id: string;
+            id: string | null;
             /** Sound Id */
             sound_id: string | null;
             /** Thumb Url */
@@ -5614,7 +5617,7 @@ export interface components {
         };
         /**
          * PlayRequest
-         * @description Anonymous preview: one sound, by its sound_id or (until every page sends that) by the URL a list returned.
+         * @description Anonymous preview: one sound, by its sound_id or (until every page sends that) by the URL lists used to return.
          */
         PlayRequest: {
             /** Sound Id */
@@ -6050,7 +6053,7 @@ export interface components {
             /** Audio Duration S */
             audio_duration_s: number;
             /** Audio Url */
-            audio_url: string;
+            audio_url: "stored" | null;
             /** Default Order Index */
             default_order_index: number | null;
             /** Display Name */
@@ -6111,8 +6114,11 @@ export interface components {
         };
         /** Sound */
         Sound: {
-            /** Audio Url */
-            audio_url: string;
+            /**
+             * Audio Url
+             * @constant
+             */
+            audio_url: "stored";
             /** Buyable */
             buyable: boolean;
             /** Display Name */

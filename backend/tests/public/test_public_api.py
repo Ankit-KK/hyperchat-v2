@@ -203,7 +203,7 @@ def test_soundboard_disabled_and_custom_sounds(app):
     assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=60"
     sounds = [s for s in r.json()["sounds"] if s["id"] in (a, c) or s["display_name"].startswith("Custom")]
     assert [s["id"] for s in sounds] == [c, a]
-    assert sounds[0] == {"id": c, "display_name": "Custom 3", "audio_url": "https://cdn.example.test/c3.mp3",
+    assert sounds[0] == {"id": c, "display_name": "Custom 3", "audio_url": "stored",
                          "thumb_url": "https://cdn.example.test/c3.gif", "sound_id": None, "buyable": False}
 
 
@@ -220,7 +220,7 @@ def test_soundboard_platform_defaults_and_overrides(strict_scratch_db, app):
         o = _slot(conn, "authtest-sbp", source="platform", platform_slot_id=p[2], is_visible=True, order_index=0,
                   display_name="Renamed")
     sounds = app.get(f"{P}/authtest-sbp/soundboard").json()["sounds"]
-    mine = [s for s in sounds if s["audio_url"].startswith("https://cdn.example.test/p")]
+    mine = [s for s in sounds if s["id"] in (o, *p)]
     assert [(s["id"], s["display_name"]) for s in mine] == [(o, "Renamed"), (p[0], "Plat 0")]
 
 
