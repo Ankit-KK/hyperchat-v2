@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Discord text for hyperchat-maint-alert@.service (the host maintenance interlock, deploy/maint/README.md).
+# The details (kind, instance, host, at, text) come from /run/hyperchat-maint/alert/<instance>, written by
+# hyperchat-maint-jobwrap or hyperchat-maint-drain and handed over as the credential detail.txt. Delivery is the same as
+# the off-site and pgcheck alerts (curl --config from the notify.curl credential, never in argv); those notifiers are not
+# touched. Every message text is built in render() and nowhere else.
+#
+#   hyperchat-maint-notify [INSTANCE]            send (uses $CREDENTIALS_DIRECTORY/notify.curl and detail.txt; INSTANCE, %i
+#                                                from the unit, names the job when no detail file could be written, as
+#                                                from inside hyperchat-pgbackup's sandbox)
+#   hyperchat-maint-notify --dry-run [FILE]      print the message for a detail file (or a sample), send nothing
+#   hyperchat-maint-notify --dry-run-all         print one sample message per kind, send nothing
+set -u
+export LC_ALL=C
+
+title() {  # title KIND -> the fixed heading per kind
+  case $1 in
+    waiting) echo "job DELAYED by maintenance" ;;
+    overdue) echo "job OVERDUE: maintenance has held the lock over 3 h" ;;
+    exhausted) echo "job NOT RUN, lock held for the whole wait" ;;
+    stopped) echo "job NOT RUN, stopped while waiting" ;;
+    failed) echo "job NOT RUN, waiting for the lock failed" ;;
+    notrun) echo "job NOT RUN before the reboot, start it by hand" ;;
+    boot-unverified) echo "could NOT verify whether a job was skipped by the reboot" ;;
+    missing-lock) echo "lock file missing, job ran unguarded" ;;
+    refused) echo "job NOT run, lock file unsafe" ;;
+    paused) echo "financial jobs LEFT PAUSED" ;;
+    paused-lost) echo "paused financial jobs came BACK AT BOOT" ;;
+    resumed) echo "financial jobs resumed" ;;
+    test) echo "TEST alert, nothing happened" ;;
+    *) echo "notice" ;;
+  esac
+}
+render() {  # render FILE: the one place where message text is built
+  local f=$1 kind inst host at text env=""
+  kind=$(sed -n 's/^kind=//p' "$f" | head -1); inst=$(sed -n 's/^instance=//p' "$f" | head -1)
+  host=$(sed -n 's/^host=//p' "$f" | head -1); at=$(sed -n 's/^at=//p' "$f" | head -1)
+  text=$(sed -n 's/^text=//p' "$f" | head -1)
+  if [ -z "$kind" ]; then
+    kind=unknown; inst=${INSTANCE:-}
+    case $inst in *:*) kind=${inst%%:*}; inst=${inst#*:} ;; esac   # KIND:UNIT, see hcm_alert
+    text="${inst:-an unnamed unit} (no further details: its sandbox cannot write /run/hyperchat-maint/alert), see journalctl -u ${inst:-the unit} and hyperchat-maint-lock status"
+  fi
+  case $inst in *-dev-*|*dev*) env="[DEV] " ;; *prod*) env="[PRODUCTION] " ;; esac
+  printf '%s' "${env}[maintenance interlock] $(title "$kind"): ${text:-no text} (${at:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}, ${host:-$(hostname)})" \
+    | tr -cd 'A-Za-z0-9 ._:@=()/,+[]-'  # safe characters only, so the JSON needs no escaping
+}
+sample() {  # sample KIND -> a detail file's content
+  printf 'kind=%s\ninstance=hyperchat-dev-pgbackup.service\nhost=dev-host\nat=2026-12-14T02:06:00Z\ntext=%s\n' "$1" \
+    "hyperchat-dev-pgbackup.service has waited 1800s for the host maintenance lock (pid=4242 reason=library restart); it keeps waiting, up to 10800s, and is not skipped"
+}
+
+INSTANCE=""
+case ${1:-} in
+  --dry-run)
+    if [ -n "${2:-}" ]; then render "$2"; else tmp=$(mktemp); sample waiting >"$tmp"; render "$tmp"; rm -f "$tmp"; fi; echo; exit 0 ;;
+  --dry-run-all)
+    tmp=$(mktemp); for k in waiting overdue exhausted stopped failed notrun boot-unverified missing-lock refused paused paused-lost resumed test unknown; do sample "$k" >"$tmp"; render "$tmp"; echo; done
+    rm -f "$tmp"; exit 0 ;;
+  "") ;;
+  -*) echo "usage: hyperchat-maint-notify [INSTANCE | --dry-run [FILE] | --dry-run-all]" >&2; exit 2 ;;
+  *) INSTANCE=$(printf %s "$1" | tr -cd 'A-Za-z0-9._@:-') ;;
+esac
+
+CD=${CREDENTIALS_DIRECTORY:-}; [ -d "$CD" ] || { echo "no credentials directory"; exit 2; }
+conf() { [ -s "$CD/$1" ] && ! grep -qx '# not configured' "$CD/$1"; }
+text=$(render "$CD/detail.txt")
+echo "message: $text"
+conf notify.curl || { echo "notify not configured (nothing sent)"; exit 1; }
+if curl -q --silent --show-error --fail --max-time 20 --retry 2 --retry-delay 5 --proto =https --proto-redir =https \
+     --config "$CD/notify.curl" -H 'Content-Type: application/json' --data-binary "{\"text\": \"$text\"}" >/dev/null; then
+  echo "alert sent"
+else echo "alert NOT sent"; exit 1; fi

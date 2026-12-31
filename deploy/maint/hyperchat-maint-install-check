@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# hyperchat-maint-install-check: read-only verification of the host maintenance interlock on a host (deploy/maint/README.md).
+#
+#   hyperchat-maint-install-check [--repo DIR]
+#
+# Prints one PASS/FAIL/INFO line per item and exits 1 when anything FAILs. It changes nothing. Run it BEFORE installing
+# the drop-ins with --repo pointing at a checkout (it compares every shipped drop-in's wrapped command with the host
+# unit's own ExecStart: a drop-in that would wrap a different command is a FAIL), and AFTER installing without --repo
+# (it checks the installed files, modes, group, tmpfiles result, the alert unit, unattended-upgrades' shutdown and
+# reboot switches, and runs systemd-analyze verify on every wrapped unit).
+set -uo pipefail
+export LC_ALL=C
+REPO=""
+case ${1:-} in --repo) REPO=${2:-}; [ -d "$REPO/deploy/maint/dropins" ] || { echo "no deploy/maint/dropins under $REPO"; exit 2; } ;; "") ;; *) echo "usage: hyperchat-maint-install-check [--repo DIR]"; exit 2 ;; esac
+RC=0
+pass() { echo "PASS $*"; }
+fail() { echo "FAIL $*"; RC=1; }
+info() { echo "INFO $*"; }
+have_unit() { [ "$(systemctl show -p LoadState --value "$1" 2>/dev/null)" = loaded ]; }
+# base_execstart UNIT: the ExecStart line(s) of the unit file itself, before any drop-in (systemctl cat prints the
+# fragment first, then every drop-in under its own "# /path" header)
+base_execstart() {
+  systemctl cat "$1" 2>/dev/null | awk 'NR>1 && /^# \// {exit} /^ExecStart=/ {sub(/^ExecStart=/, ""); print}'
+}
+wrapped_tail() { sed -n 's/^ExecStart=\/usr\/local\/sbin\/hyperchat-maint-jobwrap .* -- //p' "$1" | tail -1; }
+check_mode() { # check_mode PATH EXPECTED_"owner group mode"
+  local got; got=$(stat -c '%U %G %a' "$1" 2>/dev/null) || { fail "$1 missing"; return; }
+  [ "$got" = "$2" ] && pass "$1 is $got" || fail "$1 is $got, expected $2"
+}
+
+echo "== drop-ins vs the host's units"
+if [ -n "$REPO" ]; then src="$REPO/deploy/maint/dropins"; else src=/etc/systemd/system; fi
+found=0
+for d in "$src"/*.service.d; do
+  [ -d "$d" ] || continue
+  f="$d/50-hyperchat-maint.conf"; [ -f "$f" ] || continue
+  u=$(basename "$d" .d); found=$((found + 1))
+  if ! have_unit "$u"; then info "$u: not installed on this host (drop-in not applicable here)"; continue; fi
+  base=$(base_execstart "$u"); tail=$(wrapped_tail "$f")
+  if [ -z "$tail" ]; then fail "$u: drop-in has no wrapped ExecStart"; continue; fi
+  if [ "$(printf '%s\n' "$base" | tail -1)" = "$tail" ]; then pass "$u: drop-in wraps the unit's own ExecStart"
+  else fail "$u: drop-in wraps '$tail' but the unit's ExecStart is '$base'"; fi
+  usr=$(systemctl show -p User --value "$u" 2>/dev/null)
+  if [ -n "$usr" ] && [ "$usr" != root ]; then
+    grep -q -- '--class user' "$f" && pass "$u: runs as $usr, uses the jobs lock" || fail "$u: runs as $usr but the drop-in does not use --class user"
+    # membership in /etc/group is not needed: the drop-in gives the running unit the group, provided the group exists
+    if [ -n "$REPO" ]; then g=$(sed -n 's/^SupplementaryGroups=//p' "$f"); else g=$(systemctl show -p SupplementaryGroups --value "$u" 2>/dev/null); fi
+    case " $g " in *" hyperchat-maint "*) pass "$u: gets group hyperchat-maint (SupplementaryGroups=)" ;; *) fail "$u: runs as $usr without SupplementaryGroups=hyperchat-maint: it cannot open the jobs lock" ;; esac
+  fi
+  if [ -z "$REPO" ]; then
+    if vout=$(systemd-analyze verify --recursive-errors=no "$u" 2>&1); then pass "$u: systemd-analyze verify"; else fail "$u: systemd-analyze verify: $(head -1 <<<"$vout")"; fi
+  fi
+done
+[ "$found" -gt 0 ] || fail "no drop-ins found under $src"
+
+echo "== pgbackup (lock inside the script; the S0-6 monitor pins the unit)"
+pg=/usr/local/sbin/hyperchat-pgbackup; [ -n "$REPO" ] && pg="$REPO/deploy/backup/hyperchat-pgbackup.sh"
+if grep -q 'exec "$_wrap" --unit "$_unit" --wait forever --alert-every 30m' "$pg" 2>/dev/null; then pass "$pg re-runs itself through the wrapper"; else fail "$pg has no interlock block"; fi
+for u in hyperchat-dev-pgbackup.service hyperchat-pgbackup.service; do
+  [ -e "/etc/systemd/system/$u.d/50-hyperchat-maint.conf" ] && fail "$u must have NO interlock drop-in (monitor pins DropInPaths)"
+done
+[ -e /usr/local/sbin/hyperchat-dev-backup-monitor ] && info "S0-6 monitor present: its SCRIPT_SHA pin must equal sha256 of /usr/local/sbin/hyperchat-pgbackup ($(sha256sum /usr/local/sbin/hyperchat-pgbackup 2>/dev/null | cut -c1-16)...)"
+
+echo "== files"
+for s in hyperchat-maint-lock hyperchat-maint-jobwrap hyperchat-maint-drain hyperchat-maint-notify hyperchat-maint-install-check; do
+  [ -x "/usr/local/sbin/$s" ] && pass "/usr/local/sbin/$s installed" || { [ -n "$REPO" ] && info "/usr/local/sbin/$s not installed yet" || fail "/usr/local/sbin/$s missing or not executable"; }
+done
+[ -r /usr/local/lib/hyperchat-maint/hyperchat-maint-common.sh ] && pass "library installed" || { [ -n "$REPO" ] && info "library not installed yet" || fail "/usr/local/lib/hyperchat-maint/hyperchat-maint-common.sh missing"; }
+[ -f /etc/tmpfiles.d/hyperchat-maint.conf ] && pass "tmpfiles.d/hyperchat-maint.conf installed" || { [ -n "$REPO" ] && info "tmpfiles.d not installed yet" || fail "/etc/tmpfiles.d/hyperchat-maint.conf missing"; }
+have_unit hyperchat-maint-alert@.service 2>/dev/null || systemctl cat hyperchat-maint-alert@.service >/dev/null 2>&1 && pass "hyperchat-maint-alert@.service installed" || { [ -n "$REPO" ] && info "alert unit not installed yet" || fail "hyperchat-maint-alert@.service missing"; }
+if systemctl cat hyperchat-maint-boot-check.service >/dev/null 2>&1; then
+  [ "$(systemctl is-enabled hyperchat-maint-boot-check.service 2>/dev/null)" = enabled ] && pass "hyperchat-maint-boot-check.service installed and enabled" || fail "hyperchat-maint-boot-check.service installed but not enabled"
+else { [ -n "$REPO" ] && info "boot-check unit not installed yet" || fail "hyperchat-maint-boot-check.service missing"; }; fi
+if getent group hyperchat-maint >/dev/null; then pass "group hyperchat-maint exists (members: $(getent group hyperchat-maint | cut -d: -f4))"; else { [ -n "$REPO" ] && info "group hyperchat-maint not created yet" || fail "group hyperchat-maint missing"; }; fi
+[ "$(stat -f -c %T /run/lock 2>/dev/null)" = tmpfs ] && pass "/run/lock is tmpfs" || fail "/run/lock is not tmpfs ($(stat -f -c %T /run/lock 2>/dev/null))"
+if [ -z "$REPO" ]; then
+  check_mode /run/lock/hyperchat-maint.lock "root root 600"
+  check_mode /run/lock/hyperchat-maint-jobs.lock "root hyperchat-maint 640"
+  check_mode /run/hyperchat-maint "root root 755"
+  check_mode /run/hyperchat-maint/allow "root root 755"
+  check_mode /run/hyperchat-maint/alert "root root 755"
+  check_mode /var/lib/hyperchat-maint "root root 700"
+  [ -L /run/lock/hyperchat-maint.lock ] && fail "/run/lock/hyperchat-maint.lock is a symlink"
+  /usr/local/sbin/hyperchat-maint-lock status --quiet >/dev/null 2>&1; case $? in 0) pass "both locks free now" ;; 1) info "a lock is held right now (a job or a maintenance is running)" ;; *) fail "hyperchat-maint-lock status --quiet failed" ;; esac
+fi
+
+echo "== unattended-upgrades and needrestart"
+if command -v apt-config >/dev/null; then
+  for k in Unattended-Upgrade::InstallOnShutdown Unattended-Upgrade::Automatic-Reboot; do
+    v=$(apt-config dump 2>/dev/null | sed -n "s/^$k \"\(.*\)\";$/\1/p")
+    case ${v:-false} in false|0|no|"") pass "$k is off (${v:-unset})" ;; *) fail "$k is '$v': the shutdown/reboot path of unattended-upgrades bypasses the interlock; it must be false" ;; esac
+  done
+else info "apt-config not found; unattended-upgrades switches not checked"; fi
+[ -f /etc/needrestart/conf.d/hyperchat-postgresql.conf ] && pass "needrestart never restarts postgresql@* (PG-MAINTENANCE-POLICY file present)" || info "needrestart PostgreSQL override not present (DEV has it since 2026-12-09)"
+if systemctl list-timers --all --no-pager 2>/dev/null | grep -q 'apt-daily-upgrade'; then info "apt-daily-upgrade timer: $(systemctl show -p NextElapseUSecRealtime --value apt-daily-upgrade.timer 2>/dev/null)"; fi
+
+[ "$RC" = 0 ] && echo "RESULT PASS" || echo "RESULT FAIL"
+exit $RC
