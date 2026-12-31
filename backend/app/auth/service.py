@@ -19,6 +19,7 @@ from app.auth.repository import (
     InviteConflict,
     InviteCreatorClaimed,
     InviteNotApplicable,
+    InviteUsernameTaken,
     Session,
     User,
 )
@@ -444,6 +445,9 @@ class AuthService:
             accepted = await self.repo.accept_invite(token or "", password_hash, username, row)
         except InviteConflict:
             raise AuthError(409, "This account already exists. Please sign in.", "account_exists") from None
+        except InviteUsernameTaken:
+            raise AuthError(409, "This username is already taken. Please choose another one or leave it empty.",
+                            "username_taken") from None
         except InviteAccountDisabled:  # same answer as a disabled account's Google sign-in; nothing was changed
             security_event("invite_rejected", reason="account_disabled", client_ip=ip)
             raise AuthError(403, "This account is disabled", "account_disabled") from None
