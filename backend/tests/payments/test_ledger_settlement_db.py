@@ -1121,7 +1121,8 @@ def test_a_missing_receipt_is_late_only_after_the_grace_and_a_status_never_a_pay
     _, pid = _inr_donation(sid)
     recent, old = _ref("setl_"), _ref("setl_")
     importer([_line(_ref("pay_"), pid, 10000, settlement=recent)])
-    importer([_line(_ref("pay_"), pid, 10000, settlement=old, when="2026-11-01T10:00:00Z")])
+    month_ago = f"{datetime.now(UTC) - timedelta(days=30):%Y-%m-%dT%H:%M:%SZ}"  # past the grace, under 60 days
+    importer([_line(_ref("pay_"), pid, 10000, settlement=old, when=month_ago)])
     assert _recon("razorpay", recent)[0][1] == "no_receipt" and _recon("razorpay", old)[0][1] == "late"
     with fixture_db() as conn:  # the grace is the owner's row: 60 days is more than this settlement's age
         conn.execute("UPDATE public.ledger_settlement_policy SET receipt_grace_days = 60")
