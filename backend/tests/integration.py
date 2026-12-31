@@ -492,9 +492,18 @@ def cleanup_synthetic_agencies(owner) -> None:
             if owner.execute("SELECT to_regclass('public.agency_invoice_payments')").fetchone()[0] is not None:
                 owner.execute("DELETE FROM public.agency_invoice_payment_references WHERE invoice_id IN "
                               "(SELECT id FROM public.agency_invoices WHERE agency_id = ANY(%s))", (agencies,))  # derived
+                invoices = "invoice_id IN (SELECT id FROM public.agency_invoices WHERE agency_id = ANY(%s))"
                 for table, where in (("agency_invoice_payment_voids", "payment_id IN (SELECT id FROM "
                                       "public.agency_invoice_payments WHERE agency_id = ANY(%s))"),
-                                     ("agency_invoice_payments", "agency_id = ANY(%s)")):  # 0106: append-only
+                                     ("agency_invoice_payments", "agency_id = ANY(%s)"),  # 0106: append-only
+                                     ("agency_transfer_exception_resolutions", "exception_id IN (SELECT id FROM "  # 9144
+                                      f"public.agency_transfer_exceptions WHERE {invoices})"),
+                                     ("agency_transfer_exceptions", invoices),
+                                     ("agency_invoice_clearance_ends", "clearance_id IN (SELECT id FROM "
+                                      f"public.agency_invoice_clearances WHERE {invoices})"),
+                                     ("agency_invoice_clearances", invoices)):
+                    if owner.execute("SELECT to_regclass(%s)", (f"public.{table}",)).fetchone()[0] is None:
+                        continue
                     owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
                     owner.execute(f"DELETE FROM public.{table} WHERE {where}", (agencies,))
                     owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")

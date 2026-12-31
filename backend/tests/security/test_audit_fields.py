@@ -6,10 +6,12 @@ import json
 import logging
 import re
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
 from app.core.logging import JsonFormatter
+from app.routers.agency_transfers import ResolutionIn
 from app.security.audit import security_event
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -21,7 +23,7 @@ SHA = "ab" * 32
 SAMPLE = {
     **dict.fromkeys(("user_id", "target_user_id", "previous_user_id", "streamer_id", "signup_id", "invite_id",
                      "agency_id", "agency_account_id", "affiliation_id", "application_id", "case_id", "invitation_id",
-                     "invoice_id", "rate_id", "threshold_id", "termination_request_id"), UUID),
+                     "invoice_id", "rate_id", "threshold_id", "termination_request_id", "exception_id"), UUID),
     "reason": "for_cause", "status": "active", "path": "/api/v1/x", "method": "POST", "client_ip": "192.0.2.1",
     "streamer_slug": "some-creator", "partner_slug": "some-partner", "account": "primary", "order_id": "order_TEST1",
     "count": 2, "batch_id": 7, "delivery": 1, "rows": 120, "sha256": SHA, "payment_id": "pay_TEST1", "imported": False,
@@ -51,6 +53,9 @@ RECOVERY = {
     "agency_invoice_paid": {"invoice_id"},
     "agency_invoice_payment_voided": {"invoice_id"},
     "agency_invoice_payment_corrected": {"invoice_id"},
+    "agency_transfer_cleared": {"invoice_id"},
+    "agency_transfer_reported": {"invoice_id", "exception_id"},
+    "agency_transfer_decided": {"invoice_id", "exception_id", "action"},
     "agency_invoice_threshold_set": {"agency_id", "threshold_id"},
     "agency_verification_revoked": {"agency_id"},
     "payout_batch_rejected": {"batch_id"},
@@ -143,7 +148,7 @@ SENSITIVE = ("donor@example.invalid", "ABCDE1234F", "HDFC0001234", "123456789012
              "Asha Kumar", "asha", "a free text note", "eyJhbGciOi.TEST.ONLY", "rzp_live_TESTONLY", "whsec_TESTONLY",
              "pi_TEST1_secret_TESTONLY", "", ["x"], {"a": 1})
 CHECKED = ("agency_id", "agency_account_id", "affiliation_id", "application_id", "case_id", "invitation_id",
-           "invoice_id", "rate_id", "threshold_id", "termination_request_id", "batch_id", "delivery", "rows", "sha256",
+           "invoice_id", "rate_id", "threshold_id", "termination_request_id", "exception_id", "batch_id", "delivery", "rows", "sha256",
            "payment_id", "imported",
            "action", "decision", "provider", "result", "agency_redemption")
 
@@ -155,6 +160,13 @@ def test_a_sensitive_value_never_passes_under_an_allowed_name(name):
         assert name not in line, value
         assert line["refused_fields"] == [name] and line["user_id"] == UUID  # the loss itself is visible, by name only
         assert value in ("", "asha") or str(value) not in json.dumps(line, ensure_ascii=False)
+
+
+def test_each_decision_the_owner_can_take_on_a_transfer_reaches_the_log():
+    """After a restore the log line says which decision to repeat. The names are the route's own."""
+    outcomes = get_args(ResolutionIn.model_fields["outcome"].annotation)
+    assert len(outcomes) == 2
+    assert [emitted("agency_transfer_decided", action=o).get("action") for o in outcomes] == list(outcomes)
 
 
 def test_numbers_are_numbers_and_unknown_names_are_still_dropped():

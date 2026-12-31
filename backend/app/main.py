@@ -57,6 +57,7 @@ from app.routers import (
     agency,
     agency_invitations,
     agency_invoices,
+    agency_transfers,
     agency_portal,
     agency_profile,
     agency_termination,
@@ -347,6 +348,7 @@ def create_app() -> FastAPI:
     app.include_router(agency_invoices.portal_invoices_router)
     app.include_router(agency_invoices.admin_invoices_router)
     app.include_router(agency_invoices.admin_agency_invoicing_router)
+    app.include_router(agency_transfers.admin_transfers_router)
     app.include_router(admin_payouts_router)  # 0090: shadow payout batches
     app.include_router(ledger_settlements.router)
     app.include_router(ledger_settlement_sync.router)

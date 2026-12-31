@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 
 from tests.agency.test_agency_commission_rates_db import affiliation, ceiling
 from tests.agency.test_agency_invoicing_db import store  # noqa: F401
+from tests.agency.test_agency_payments_db import EVIDENCE as TRANSFER, EVIDENCE_SQL
 from tests.agency.test_agency_payments_db import _forget_switches, payments_switch  # noqa: F401
 from tests.agency.test_agency_payments_db import approved as approved_invoice
 from tests.agency.test_agency_payout_countries_db import _forget_countries, country, relocate  # noqa: F401
@@ -60,6 +61,9 @@ COLUMNS = {
     "ledger_settlement_batches.imported_by": FROM_GRANT, "ledger_settlement_sync_requests.requested_by": FROM_GRANT,
     "agency_commission_releases.actor_user_id": FROM_GRANT, "ledger_settlement_receipts.actor_user_id": FROM_GRANT,
     "ledger_settlement_transfers.actor_user_id": FROM_GRANT,
+    "agency_invoice_clearances.cleared_by": FROM_GRANT,  # 9144: the recorded owner's grant, as is a decision
+    "agency_transfer_exception_resolutions.actor_user_id": FROM_GRANT,
+    "agency_transfer_exceptions.actor_user_id": "its insert guard compares the administrator with the claimed grant",
     "ledger_settlement_retention_classes.actor_user_id": "nothing writes it: no function, and its insert guard knows no "
                                                          "passkey action for it (0124, gate P-14)",
     "admin_account_events.actor_user_id": "its writer takes the claimed grant's administrator, or without a grant the "
@@ -93,7 +97,7 @@ FUNCTIONS = {
     "agency_invoice_payment_write": "agency_invoice_events",
     "agency_invoice_payment_record": "agency_invoice_payment_write",
     "agency_invoice_payment_correct": "agency_invoice_payment_write",
-    "agency_invoice_payment_void": "agency_invoice_events",
+    "agency_invoice_payment_void": "agency_invoice_events", "agency_transfer_report": GRANT_USER,  # 9144
     "kyc_change_creator_status": "creator_status_events", "kyc_clear_payout_hold": "kyc_payout_holds",
     "kyc_record_provider_status": "kyc_events", "kyc_apply_refresh": "kyc_record_provider_status",
     "kyc_enforcement_log": "kyc_enforcement_events", "kyc_restrict_creator": "kyc_enforcement_log",
@@ -108,7 +112,7 @@ FUNCTIONS = {
 }
 UNGUARDED_FUNCTIONS = {
     "agency_owner_invite_withdraw": "records no name: withdraws only the administrator's own invitation",
-    "admin_session_present": "reads only",
+    "admin_session_present": "reads only", "agency_transfer_exceptions_list": "reads only",
     "ledger_admin_entries": "reads only", "ledger_admin_fx": "reads only", "ledger_admin_summary": "reads only",
     "ledger_settlement_transfer_preview": "reads only",
     "ledger_settlement_preview": "reads only", "ledger_admin_creator_rates": "reads only",
@@ -329,16 +333,19 @@ def test_a_grant_of_one_administrator_never_records_another(portal, store, ident
     check("agency.affiliation.terminate", f"agency-affiliation:{joining}", {"cause": "creator_request"},
           "SELECT public.agency_termination_request_decide(%s, %s, 'approve', 'x')", lambda who: (requests[1], who),
           "agency_termination_requests")
-    target, paid = f"agency-invoice:{owed}", {"method": "bank_transfer", "reference": "ACTOR-UTR-1"}
+    today = date.today()
+    target, paid = f"agency-invoice:{owed}", {
+        "method": "bank_transfer", "reference": "ACTOR-UTR-1", "paid_on": today.isoformat(), "transferred_at": None,
+        "documents": [{k: v for k, v in d.items() if k != "name"} for d in TRANSFER["documents"]]}
     payment = check("agency.invoice.pay", target, paid,
                     "SELECT * FROM public.agency_invoice_payment_record(%s, %s, %s, 'bank_transfer', 'ACTOR-UTR-1', NULL, "
-                    "NULL)", lambda who: (owed, who, date.today()), "agency_invoice_events")[1]
+                    f"NULL, {EVIDENCE_SQL})", lambda who: (owed, who, today), "agency_invoice_events")[1]
     check("agency.invoice.payment.void", target, {"action": "void"},
           "SELECT * FROM public.agency_invoice_payment_void(%s, %s, 'x')", lambda who: (owed, who),
           "agency_invoice_events")
     check("agency.invoice.payment.correct", target, {**paid, "corrects": str(payment)},
           "SELECT * FROM public.agency_invoice_payment_correct(%s, %s, %s, %s, 'bank_transfer', 'ACTOR-UTR-1', 'x', NULL, "
-          "NULL)", lambda who: (owed, who, payment, date.today()), "agency_invoice_events")
+          f"NULL, {EVIDENCE_SQL})", lambda who: (owed, who, payment, today), "agency_invoice_events")
 
     user = make_user("actor-hold" + DOMAIN)
     with fixture_db() as conn:

@@ -178,7 +178,8 @@ def fee(changed):
 def agency_payment(w):
     w.admin()
     return w.client.post(f"/api/v1/admin/agency-invoices/{ID}/payment", json={
-        "paid_on": "2026-01-01", "method": "wire", "reference": "ABC123"})
+        "paid_on": "2026-01-01", "method": "wire", "reference": "ABC123", "transferred_at": None,
+        "documents": [{"kind": "bank_receipt", "sha256": "a" * 64, "name": "receipt.pdf"}]})
 
 
 def waited(path):

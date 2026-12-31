@@ -38,12 +38,13 @@ def _number(v) -> bool:  # at most 8 digits: never a bank account, card or phone
 _CHECKED = {
     **dict.fromkeys(("affiliation_id", "agency_account_id", "agency_id", "application_id", "case_id", "invitation_id",
                      "invoice_id", "rate_id", "threshold_id",
-                     "termination_request_id"), _text(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")),
+                     "termination_request_id", "exception_id"), _text(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")),
     **dict.fromkeys(("batch_id", "delivery", "rows"), _number),
     "payment_id": _text(r"(pay|pi)_[A-Za-z0-9]{1,64}"),  # no second underscore: a Stripe client secret has one
     "sha256": _text(r"[0-9a-f]{64}"),  # an invite token has this shape too: the test pins which events may pass it
     "imported": lambda v: isinstance(v, bool),
-    "action": _codes("review", "approve", "reject", "invalidate"),  # an agency invoice decision
+    "action": _codes("review", "approve", "reject", "invalidate",  # an agency invoice decision
+                     "confirmed", "not_this_invoice"),  # and the owner's on a reported transfer
     "decision": _codes("same_person", "different_people"),  # an identity match (0082)
     "provider": _codes("razorpay", "stripe", "all"),
     "result": _codes("exported", "redelivered", "set", "kept", "not_unconfirmed"),  # payout export; agency link (0078)

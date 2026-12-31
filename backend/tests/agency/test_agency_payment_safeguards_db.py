@@ -41,7 +41,7 @@ HAD_PAYMENT = "This invoice had a payment, so it cannot be invalidated, even aft
 DIRECT = "UPDATE public.agency_invoices SET state = 'invalidated', decision_reason = 'x' WHERE id = %s RETURNING state"
 LIST, ENTRY = "public.agency_payment_safeguards_missing()", "voided_payment_kept"
 _VERSIONS = pathlib.Path(__file__).parents[3] / "database/migrations/versions"
-_PATH = next(_VERSIONS.glob("*_agency_payment_safeguards.py"))
+_PATH = next(_VERSIONS.glob("*_agency_transfer_clearance.py"))  # the newest texts of 0138's four functions, and 0138's
 _SPEC = importlib.util.spec_from_file_location("_kept_migration", _PATH)
 M = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(M)

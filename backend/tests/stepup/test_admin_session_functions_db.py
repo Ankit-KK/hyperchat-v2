@@ -10,6 +10,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from tests.agency.test_agency_payments_db import EVIDENCE_SQL
 from tests.agency.test_agency_portal_db import approved_agency, invite, portal  # noqa: F401
 from tests.integration import DOMAIN, acting_admin, db, fixture_db, live_session, make_user, requires_db
 from tests.stepup import session_read_check
@@ -47,9 +48,10 @@ CALLS = {
     "agency_invoice_decide": ("SELECT * FROM public.agency_invoice_decide(%s, %s, 'review', NULL)",
                               lambda a: (NONE, a), "not_found"),
     "agency_invoice_payment_record": ("SELECT * FROM public.agency_invoice_payment_record(%s, %s, current_date, "
-                                      "'bank_transfer', 'REF-1', NULL, NULL)", lambda a: (NONE, a), "not_found"),
+                                      "'bank_transfer', 'REF-1', NULL, NULL, " + EVIDENCE_SQL + ")", lambda a: (NONE, a), "not_found"),
     "agency_invoice_payment_correct": ("SELECT * FROM public.agency_invoice_payment_correct(%s, %s, %s, current_date, "
-                                       "'bank_transfer', 'REF-1', 'x', NULL, NULL)", lambda a: (NONE, a, NONE), "not_found"),
+                                       "'bank_transfer', 'REF-1', 'x', NULL, NULL, " + EVIDENCE_SQL + ")",
+                                       lambda a: (NONE, a, NONE), "not_found"),
     "agency_invoice_payment_void": ("SELECT * FROM public.agency_invoice_payment_void(%s, %s, 'x')",
                                     lambda a: (NONE, a), "not_found"),
     "ledger_creator_rate_set": ("SELECT * FROM public.ledger_creator_rate_set(%s, 1000, NULL, 'a reason long enough', %s)",
@@ -57,6 +59,7 @@ CALLS = {
     "ledger_admin_creator_rates": ("SELECT * FROM public.ledger_admin_creator_rates(%s, %s, 1, 0)",
                                    lambda a: (a, NONE), "not_found"),
     "ledger_admin_fx": ("SELECT * FROM public.ledger_admin_fx(%s, NULL, 1)", lambda a: (a,), "ok"),
+    "agency_transfer_exceptions_list": ("SELECT public.agency_transfer_exceptions_list(%s) ->> 'result'", lambda a: (a,), "ok"),
     "creator_classify": ("SELECT public.creator_classify(ARRAY[%s::uuid], %s, 'real', 'x')", lambda a: (NONE, a), "not_found"),
     "kyc_clear_payout_hold": ("SELECT public.kyc_clear_payout_hold(%s, %s, 'x')", lambda a: (NONE, a), "not_open"),
     "kyc_apply_refresh": ("SELECT public.kyc_apply_refresh(%s, 'In Review', '{}', clock_timestamp(), %s)",
@@ -130,8 +133,8 @@ def test_an_administrator_withdraws_their_own_invitation_only_while_signed_in(po
 
 
 @pytest.mark.parametrize("case", session_read_check.CASES)
-@pytest.mark.parametrize("name", ("ledger_admin_creator_rates", "ledger_admin_fx"))
-def test_the_two_reads_check_the_session_as_it_is_now(name, case):
+@pytest.mark.parametrize("name", ("ledger_admin_creator_rates", "ledger_admin_fx", "agency_transfer_exceptions_list"))
+def test_the_reads_check_the_session_as_it_is_now(name, case):
     """Also for a statement or a cursor that began before the session ended (0122's admin_session_present)."""
     sql, args, passed = CALLS[name]
 
@@ -172,7 +175,8 @@ def test_every_function_that_takes_an_administrators_name_asks_for_a_session_or_
     only = {name for name, (names, text, stable, _) in found.items() if asks(names, text, stable)
             and "public.sessions" not in text}
     assert only == {"kyc_revoke_grace", "ledger_admin_creator_rates", "ledger_admin_fx", "ledger_admin_entries",
-                    "ledger_admin_summary", "ledger_settlement_preview", "ledger_settlement_transfer_preview"}
+                    "ledger_admin_summary", "ledger_settlement_preview", "ledger_settlement_transfer_preview",
+                    "agency_transfer_exceptions_list"}
     for name in only:
         names, text, stable, _ = found[name]
         question = f"public.admin_session_{'present' if stable else 'hold'}"

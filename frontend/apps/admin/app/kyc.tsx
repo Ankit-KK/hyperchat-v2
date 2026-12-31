@@ -32,7 +32,7 @@ import { useGuard } from "./approval";
  * are always asked first; clearing a payout hold is kyc.payout_hold.clear (a passkey once enforcement is active).
  * A restriction is never sent twice: the API adds a new one on every call, and only the operator can lift it.
  */
-type Note = { tone: "info" | "error"; text: ReactNode } | null;
+type Note = { tone: "info" | "error"; text: ReactNode; until?: string } | null;
 const BLOCK: Record<string, string> = {
   not_found: "not found",
   not_active: "not live",
@@ -125,7 +125,19 @@ type Guard = ReturnType<typeof useGuard>["guard"];
 export function useRun(ctx: Ctx, reread: () => void) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
-  async function run<T>(send: () => Promise<ApiResult<T>>, done: (data: T) => string) {
+  const until = note?.until;
+  // a notice that names a time to act by goes with it (the bank's minute must still fit, as the server counts it);
+  // the clock is read every second: a single long timer would stop while the PC sleeps
+  useEffect(() => {
+    if (!until) return;
+    const timer = setInterval(() => Date.now() >= Date.parse(until) - 60_000 && setNote(null), 1_000);
+    return () => clearInterval(timer);
+  }, [until]);
+  async function run<T>(
+    send: () => Promise<ApiResult<T>>,
+    done: (data: T) => string,
+    ends?: (data: T) => string,
+  ) {
     if (busy) return false;
     setBusy(true);
     setNote(null);
@@ -138,13 +150,13 @@ export function useRun(ctx: Ctx, reread: () => void) {
     }
     reread();
     if (o.kind === "done" && r.ok) {
-      setNote({ tone: "info", text: done(r.data) });
+      setNote({ tone: "info", text: done(r.data), until: ends?.(r.data) });
       return true;
     }
     setNote({ tone: "error", text: o.kind === "done" ? "Unexpected answer." : o.text });
     return false;
   }
-  return { busy, note, run };
+  return { busy, note, run, forget: () => setNote(null) };
 }
 
 function EnforcementView({ ctx, asked }: { ctx: Ctx; asked: number }) {

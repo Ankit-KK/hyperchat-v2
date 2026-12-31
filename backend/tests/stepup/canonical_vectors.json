@@ -76,6 +76,36 @@
       "params_hash": "1f92d8cb3bc9094310735b7254cf1696fdd787e1bfc9f513b8ce781aea41cbcf",
       "challenge_b64url": "I9B6Fx1Y6Hn7i79-gsSbovb0nUxNnE1n0v6nwS4SQ2o",
       "session_ref": "bf2b999a250f4d2da5424c2f087fe5ca0386bd33227064f762d63e1b86ffbf27"
+    },
+    {
+      "name": "a list of objects",
+      "action": "agency.invoice.pay",
+      "target": "agency-invoice:3f2b9a10-0c1d-4e5f-9a8b-7c6d5e4f3a2b",
+      "params": {
+        "method": "bank_transfer",
+        "reference": "UTR0001",
+        "paid_on": "2027-01-02",
+        "transferred_at": null,
+        "documents": [
+          {
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "kind": "bank_receipt"
+          },
+          {
+            "kind": "other",
+            "sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+          }
+        ]
+      },
+      "rp_id": "hyperchat.space",
+      "admin": "6f1c2d3e-4a5b-4c6d-8e7f-001122334455",
+      "session_id": "0a0b0c0d-1e1f-4a2b-8c3d-445566778899",
+      "now": 1800000000,
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "canonical": "{\"action\":\"agency.invoice.pay\",\"admin\":\"6f1c2d3e-4a5b-4c6d-8e7f-001122334455\",\"expires_at\":1800000180,\"issued_at\":1800000000,\"nonce\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"params\":{\"documents\":[{\"kind\":\"bank_receipt\",\"sha256\":\"abababababababababababababababababababababababababababababababab\"},{\"kind\":\"other\",\"sha256\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"}],\"method\":\"bank_transfer\",\"paid_on\":\"2027-01-02\",\"reference\":\"UTR0001\",\"transferred_at\":null},\"params_hash\":\"885118113098b12f042e94fc7610239a40a4a795b83e531e26f57c20ef862a41\",\"purpose\":\"action\",\"rp_id\":\"hyperchat.space\",\"session\":\"bf2b999a250f4d2da5424c2f087fe5ca0386bd33227064f762d63e1b86ffbf27\",\"target\":\"agency-invoice:3f2b9a10-0c1d-4e5f-9a8b-7c6d5e4f3a2b\",\"v\":1}",
+      "params_hash": "885118113098b12f042e94fc7610239a40a4a795b83e531e26f57c20ef862a41",
+      "challenge_b64url": "DonJANyjY-ZlrZbuvUTP-UWuVKiEQBu7xDinx1RzV-0",
+      "session_ref": "bf2b999a250f4d2da5424c2f087fe5ca0386bd33227064f762d63e1b86ffbf27"
     }
   ]
 }

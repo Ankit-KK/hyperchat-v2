@@ -97,6 +97,12 @@ ACTIONS = {
     "agency.invoice.pay": "action",
     "agency.invoice.payment.void": "action",
     "agency.invoice.payment.correct": "action",
+    # migration 9144 (SR-A2-2): the recorded owner clears an agency transfer before the money leaves, releases an unused
+    # clearance or decides on an exception; an admin writes down a transfer that happened (no money moves)
+    "agency.invoice.clear": "action",
+    "agency.invoice.clearance.release": "action",
+    "agency.transfer.report": "action",
+    "agency.transfer.exception.resolve": "action",
     # migration 0108: an admin marks an agency real or test (public statistics only; no money moves)
     "agency.classify": "action",
     # migration 0110: an admin marks a list of creators real or test (public statistics only; no money moves)

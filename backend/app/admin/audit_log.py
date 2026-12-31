@@ -89,7 +89,8 @@ _ARMS = (
          note="t.decision_note IS NOT NULL", join=_AFFILIATION, where="t.state IN ('approved', 'refused')"),
     _arm("agencies", "agency_invoice_events", action="'invoice_' || t.action", subject="'invoice'",
          subject_id="t.invoice_id", actor_id="t.actor_user_id", agency="i.agency_id", before="t.from_state",
-         after="t.to_state", note=_HAS_NOTE, actor="WHEN t.actor_account_id IS NOT NULL THEN 'agency'",
+         after="t.to_state", note=_HAS_NOTE, actor="WHEN t.actor_account_id IS NOT NULL THEN 'agency' "
+         "WHEN t.action IN ('clearance_changed', 'clearance_expired') THEN 'automatic'",  # 9144: the clock or a change
          join="JOIN public.agency_invoices i ON i.id = t.invoice_id"),
     _arm("agencies", "agency_invoice_thresholds", action="'invoice_threshold_set'", subject="'agency'",
          subject_id="t.agency_id", actor_id="t.set_by", agency="t.agency_id", note="t.reason IS NOT NULL"),

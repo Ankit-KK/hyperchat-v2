@@ -79,6 +79,11 @@ ROUTES = {
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment"): "agency.invoice.pay",  # 0106
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/void"): "agency.invoice.payment.void",  # 0106
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/correct"): "agency.invoice.payment.correct",  # 0106
+    # 9144: these need their passkey in draft too; the first, second and fourth only from the recorded owner
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/clearance"): "agency.invoice.clear",
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/clearance/release"): "agency.invoice.clearance.release",
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/transfer-report"): "agency.transfer.report",
+    ("POST", "/api/v1/admin/agency-transfer-exceptions/{exception_id}/resolution"): "agency.transfer.exception.resolve",
     ("POST", "/api/v1/admin/applications/{signup_id}/reject"): "application.reject",  # 0136, in draft too
     ("POST", "/api/v1/admin/agency-applications/{application_id}/reject"): "agency.application.reject",  # 0136, same
     ("PUT", "/api/v1/dashboard/streamers/{streamer}/name"): "creator.rename",  # 0136, same; only for an administrator

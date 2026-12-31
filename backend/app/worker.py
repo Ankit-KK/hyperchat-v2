@@ -14,7 +14,8 @@ rates are no longer fetched here: since migration 0065 (F-1) only hyperchat_rate
 their own unit (python -m app.public.exchange_rates, deploy/systemd/hyperchat-rates.*).
 With HYPERCHAT_FRONTEND_REVALIDATE_URL and _SECRET set, a sixth loop asks the Next.js app to revalidate the pages of
 creators that changed (G7, app.public.revalidate). A last loop asks the
-database hourly whether the rates are stale (exchange_rates_check_stale, 0065), so a stopped rates unit is noticed.
+database hourly whether the rates are stale (exchange_rates_check_stale, 0065), so a stopped rates unit is noticed; two more
+do the same for settlement syncs (0099) and write down ended clearances of agency transfers (app.agency.clearance_ends).
 Paid providers are only constructed when HYPERCHAT_AUDIO_PROVIDERS_ENABLED=true and their key is set (D7);
 otherwise donation audio resolves to the silent fallback and transcription jobs fail as unavailable.
 SIGTERM/SIGINT stop it gracefully (see app.jobs.runner). Logs carry names and reason codes only.
@@ -27,6 +28,7 @@ import signal
 import httpx
 
 from app.admin.applications import ApplicationRepository
+from app.agency.clearance_ends import ends_watch
 from app.alerts import AlertNotifier, Alerts
 from app.audio.handlers import DonationAudioHandler, VoiceTranscriptionHandler
 from app.audio.providers import ElevenLabsProvider, MiniMaxProvider, SarvamProvider
@@ -201,7 +203,8 @@ async def run(settings: Settings, stop: asyncio.Event | None = None) -> int:
                 *([inviter.run(stop)] if inviter else []), *([activator.run(stop)] if activator else []),
                 *([revalidator.run(stop)] if revalidator else []),
                 stale_watch(db.connection, stop),  # migration 0065: the database alerts stale rates itself
-                settlement_stale_watch(db.connection, stop))  # migration 0099 (A5): stale settlement syncs
+                settlement_stale_watch(db.connection, stop),  # migration 0099 (A5): stale settlement syncs
+                ends_watch(db.connection, stop))  # 9144: ended clearances of agency transfers, for the audit
         finally:
             if inviter is not None:
                 await inviter.sender.aclose()

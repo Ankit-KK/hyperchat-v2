@@ -119,6 +119,18 @@ EXPECTED_TABLES = {
     "ledger_held_moves", "ledger_payout_instruction_donations", "ledger_held_funds_switch",  # 0123 (held funds)
     "ledger_settlement_transfers", "ledger_settlement_transfer_payouts", "ledger_settlement_transfer_retentions",  # 0124
     "ledger_settlement_retention_classes", "ledger_settlement_documents", "ledger_settlement_transfer_deductions",
+    "agency_invoice_clearances", "agency_invoice_clearance_ends",  # 9144 (the owner's clearance of an agency transfer)
+    "agency_transfer_exceptions", "agency_transfer_exception_resolutions",  # 9144
+}
+
+
+CLEARANCE_9144 = {  # what the API's role may execute
+    "agency_invoice_clear(uuid)", "agency_invoice_clearance_release(uuid,jsonb)", "agency_invoice_clearance_check(uuid)",
+    "agency_clearance_ends_note()", "agency_transfer_report(uuid,jsonb)",
+    "agency_transfer_exception_resolve(uuid,jsonb)", "agency_transfer_exceptions_list(uuid)",
+    "agency_invoice_transfer_summary(uuid)",
+    "agency_invoice_payment_record(uuid,uuid,date,text,text,text,text,timestamp with time zone,jsonb)",
+    "agency_invoice_payment_correct(uuid,uuid,uuid,date,text,text,text,text,text,timestamp with time zone,jsonb)",
 }
 
 
@@ -1003,6 +1015,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_invoice_payments", "agency_invoice_payment_voids", "agency_invoice_payment_references",
                 "agency_invoice_payment_record(uuid,uuid,date,text,text,text,text)",
                 "agency_invoice_payment_correct(uuid,uuid,uuid,date,text,text,text,text,text)",
+                # 9144 (the owner's clearance): readonly SELECT on four tables, app's EXECUTE on ten functions, two of them
+                # the record and the correction with the transfer's evidence; the self-check pins them exactly
+                *CLEARANCE_9144, "agency_invoice_clearances", "agency_invoice_clearance_ends",
+                "agency_transfer_exceptions", "agency_transfer_exception_resolutions",
                 "agency_invoice_payment_void(uuid,uuid,text)", "agency_invoices_payable(timestamp with time zone)",
                 # 0107 (ALERT-1): the delivery role's EXECUTE on the batch pair, app and readonly on the counts;
                 # test_0107 pins the round trip
@@ -10012,12 +10028,14 @@ def test_0138_changes_exactly_five_function_texts_and_its_downgrade_restores_the
     assert _version() == HEAD
 
 
-def test_0138_keeps_every_record_and_balance_and_stops_at_an_invoice_already_freed(monkeypatch):
+def test_0138_keeps_every_record_and_balance_and_stops_at_an_invoice_already_freed(monkeypatch, request):
     """Its own statements, down and up again, on an approved invoice whose payment was voided; then the same with an
     invoice that was invalidated after its payment. One transaction, rolled back: nothing stays."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
+    request.addfinalizer(lambda: command.upgrade(cfg, "head"))
+    command.downgrade(cfg, "0138")  # its own texts and tables: 9144 replaces the four functions and adds columns
     module, statements = ScriptDirectory.from_config(cfg).get_revision("0138").module, []
     monkeypatch.setattr(module, "op", types.SimpleNamespace(execute=statements.append))
     module.downgrade()
@@ -10069,6 +10087,105 @@ def test_0138_keeps_every_record_and_balance_and_stops_at_an_invoice_already_fre
         invoice("mig-0138-b", "invalidated")
         with pytest.raises(psycopg.errors.RaiseException, match="0138 stopped: 1 invalidated"), conn.transaction():
             conn.execute(statements[len(module.OLD_SQL)])
+
+
+# ── 9144: the owner's clearance before an agency transfer ──
+def test_9144_changes_exactly_what_it_lists_and_its_downgrade_restores_everything(monkeypatch):
+    """(What it refuses: backend/tests/agency/test_agency_transfer_clearance_db.py.)"""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("9144").down_revision
+    try:
+        command.downgrade(cfg, base)
+        before = _whole_schema()
+        command.upgrade(cfg, "9144")
+        after = _whole_schema()
+        lost = {k: before[k] - after[k] for k in before}
+        gone = {"agency_invoice_payment_record(uuid,uuid,date,text,text,text,text)", WRITE_0137,
+                "agency_invoice_payment_correct(uuid,uuid,uuid,date,text,text,text,text,text)"}
+        assert {f[0] for f in lost["functions"]} == gone | {
+            "agency_invoice_decide(uuid,uuid,text,text)", "agency_invoice_payment_void(uuid,uuid,text)",
+            "agency_invoices_guard()", "agency_invoices_payable(timestamp with time zone)", LIST_0137,
+            "agency_invoice_payment_reference_claim()", "stepup_grant_proves(text,text,text,jsonb)"}
+        assert lost["execute"] == {("hyperchat_app", f) for f in gone - {WRITE_0137}}
+        assert {k[:2] for k in lost["constraints"]} == {
+            ("agency_invoice_events", "agency_invoice_events_action_check"),
+            ("agency_invoice_events", "agency_invoice_events_check"),
+            ("stepup_challenges", "stepup_challenges_action_check")}
+        assert {c[:2] for c in lost["shape"]} == {("agency_invoice_payment_references", "first_payment_id")}
+        assert not any(lost[k] for k in ("tables", "columns", "sequences", "grants", "triggers", "indexes"))
+        new = {k: after[k] - before[k] for k in before}
+        tables = {"agency_invoice_clearances", "agency_invoice_clearance_ends", "agency_transfer_exceptions",
+                  "agency_transfer_exception_resolutions"}
+        assert new["tables"] == {("hyperchat_readonly", t, "SELECT") for t in tables} and not new["sequences"]
+        assert new["execute"] == {("hyperchat_app", f) for f in CLEARANCE_9144}
+        assert {t[0] for t in new["triggers"]} == tables | {"agency_invoice_payments"}
+        command.downgrade(cfg, base)
+        assert _whole_schema() == before
+        command.upgrade(cfg, "9144")
+        assert _whole_schema() == after
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_9144_stops_instead_of_losing_or_overlooking_a_payment(monkeypatch):
+    """Its two stops, on made-up rows in one transaction that is rolled back: up with a payment or the switch on, down with
+    an exception or a payment."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    module, statements = ScriptDirectory.from_config(cfg).get_revision("9144").module, []
+    monkeypatch.setattr(module, "op", types.SimpleNamespace(execute=statements.append))
+    module.upgrade()
+    up = statements[0]
+    statements.clear()
+    module.downgrade()
+    down = statements[0]
+
+    def stopped(conn, sql: str) -> bool:
+        try:
+            with conn.transaction():
+                conn.execute(sql)
+        except psycopg.errors.RaiseException as exc:
+            assert "of 9144 stopped" in str(exc)
+            return True
+        return False
+
+    with _owner() as conn, conn.transaction(force_rollback=True):
+        assert (stopped(conn, up), stopped(conn, down)) == (False, False)
+        with conn.transaction(force_rollback=True):
+            conn.execute("ALTER TABLE public.agency_finance_switches DISABLE TRIGGER USER")
+            conn.execute("INSERT INTO public.agency_finance_switches (switch, enabled, evidence, reason) "
+                         "VALUES ('payments', true, '{\"fixture\": true}', 'test')")
+            assert (stopped(conn, up), stopped(conn, down)) == (True, False)
+        boss = conn.execute("INSERT INTO public.users (email, role) VALUES ('migtest9144@example.invalid', 'admin') "
+                            "RETURNING id").fetchone()[0]
+        agency = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Mig 9144', 'IN') RETURNING id"
+                              ).fetchone()[0]
+        account = conn.execute("INSERT INTO public.agency_accounts (agency_id, email, password_hash) VALUES "
+                               "(%s, 'migtest9144@example.invalid', %s) RETURNING id", (agency, "h" * 40)).fetchone()[0]
+        invoice = conn.execute(
+            "INSERT INTO public.agency_invoices (agency_id, submitted_by, currency, amount_minor, invoice_number, "
+            "invoice_date, legal_name, billing_address, document_id, document_sha256, document_size, state, "
+            "idempotency_key, request_hash) VALUES (%s, %s, 'INR', 3000, 'mig-9144', current_date, 'x', 'x', "
+            "gen_random_uuid(), %s, 1, 'approved', 'mig-9144', %s) RETURNING id",
+            (agency, account, "9" * 64, "a" * 64)).fetchone()[0]
+        documents = '[{"kind": "other", "sha256": "' + "ab" * 32 + '", "name": "TEST-ONLY.pdf"}]'
+        exception = conn.execute(
+            "INSERT INTO public.agency_transfer_exceptions (invoice_id, currency, amount_minor, reference, reference_key, "
+            "paid_on, documents, \"authorization\", failed_checks, reason, reason_salt, reason_sha256, actor_user_id) "
+            "VALUES (%s, 'INR', 3000, 'MIG-1', 'MIG-1', current_date, %s, 'none', '{not_signed}', 'x', repeat('a', 32), "
+            "encode(sha256(convert_to(repeat('a', 32) || ':x', 'UTF8')), 'hex'), %s) RETURNING id",
+            (invoice, documents, boss)).fetchone()[0]
+        assert (stopped(conn, up), stopped(conn, down)) == (False, True)
+        conn.execute("ALTER TABLE public.agency_invoice_payments DISABLE TRIGGER agency_invoice_payments_safeguard")
+        conn.execute(
+            "INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, method, "
+            "reference, recorded_by, documents, exception_id, failed_checks) VALUES (%s, %s, 'INR', 3000, current_date, "
+            "'wire', 'MIG-1', %s, %s, %s, '{not_signed}')", (invoice, agency, boss, documents, exception))
+        assert (stopped(conn, up), stopped(conn, down)) == (True, True)
 
 
 # ── 0134: passkeys for refund confirmations and captured-payment resolutions ──

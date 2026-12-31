@@ -648,25 +648,26 @@ The upgrade to 0123 stops while the switch is on.
 passkey for exactly its row. If it is in the list, verify the agency concerned again or revoke its verification.
 `voided_payment_kept` is absent only while 0138's four functions have exactly its texts and the triggers behind them are on.
 
-- `POST /api/v1/admin/agency-invoices/{id}/payment` `{paid_on, method, reference, note?, payout_line_ref?}` (201;
-  step-up `agency.invoice.pay` on `agency-invoice:{id}` with `{method, reference}`) moves `approved` to `paid` for the
+- `POST /api/v1/admin/agency-invoices/{id}/payment` `{paid_on, transferred_at, method, reference, documents, note?,
+  payout_line_ref?}` (201; step-up `agency.invoice.pay` on `agency-invoice:{id}` with `{method, reference, paid_on,
+  transferred_at, documents}`) moves `approved` to `paid` for the
   invoice's **full** amount and currency (OD-P7: never partial).
   - The route answers 503 while `HYPERCHAT_AGENCY_PAYMENTS_ENABLED` is false (the default). The database refuses on
     its own while its `payments` switch record (0105) is off.
   - It refuses (409 unless noted) when:
     - the payments switch is off (`payments_disabled`);
     - the invoice is not approved (`invalid_state`);
-    - 0080 holds the agency's funds (`agency_suspended`, `for_cause_hold`);
-    - the portal is `none` (`agency_closed`);
-    - the agency is not verified (`agency_unverified`);
-    - the country or the currency is not enabled (`country_not_enabled`, `currency_not_enabled`);
-    - the available balance is negative (`negative_balance`, OD-L3: review first);
+    - a reported transfer of this invoice is open or says something else (`transfer_reported`, `report_differs`,
+      `reference_conflict`, `already_paid`, `invoice_not_approved`; next section);
     - the reference was recorded before: held by a live payment of any invoice, in any method (`reference_in_use`:
       one transfer pays one invoice) or recorded for ANOTHER invoice, voided or not (`reference_other_invoice`).
       References are compared case-insensitively and stored as typed;
     - the invoice has a voided payment (`correction_required`): its next record is a correction, below;
     - a field is invalid (400 `bad_request`): `paid_on` is in the future or before the invoice date, or the method is
       unknown.
+  - A hold, a closed or unverified agency, a country or currency that is not enabled and a negative balance no longer
+    refuse the record: the transfer has happened. They are written into its exception (next section), and they still keep
+    the invoice out of `agency_invoices_payable` and refuse a clearance (9144, owner 2026-12-30).
   - A `restricted` agency (closed not for cause) may be paid (OD-P5, owner 2026-12-05).
 - `POST .../payment/void` `{reason}` (step-up `agency.invoice.payment.void` on `agency-invoice:{id}` with
   `{action: void}`) moves `paid` back to `approved`. It needs the payments switch, as the payment does
@@ -683,9 +684,9 @@ passkey for exactly its row. If it is in the list, verify the agency concerned a
   - A void is re-applied after a whole-database restore (docs/backup-recovery.md).
 - The admin invoice list gives each invoice `voided_payment` (`id`, `reference`, `method`, `paid_on`) or null: the
   voided payment no later record corrected, whose `id` a correction names. The agency list does not have it.
-- `POST .../payment/correct` `{corrects_payment_id, correction_reason, paid_on, method, reference, note?}` (201; step-up
-  `agency.invoice.payment.correct` on `agency-invoice:{id}` with `{method, reference, corrects}`, so a plain payment
-  grant cannot be used) records a NEW payment that replaces the newest voided payment of the same invoice. It carries
+- `POST .../payment/correct` `{corrects_payment_id, correction_reason, paid_on, transferred_at, method, reference,
+  documents, note?}` (201; step-up `agency.invoice.payment.correct` on `agency-invoice:{id}` with `{method, reference,
+  paid_on, transferred_at, documents, corrects}`, so a plain payment grant cannot be used) records a NEW payment that replaces the newest voided payment of the same invoice. It carries
   either that payment's own reference (a wrong date: the bank transfer was never reversed, so its reference stays
   usable) or a reference never recorded before (a mistyped reference). A reason is required. It never initiates a bank
   transfer.
@@ -705,8 +706,8 @@ passkey for exactly its row. If it is in the list, verify the agency concerned a
 - The portal and admin invoice lists show a paid invoice's `payment` (`paid_on`, `method`, `reference`).
 - `agency_invoices_payable(as_of)` is read-only. Only `hyperchat_ledger` (NOLOGIN) may run it and nothing calls it.
   - It lists approved invoices that never had a payment record, where: the payments switch is on, there is no funds
-    hold, the portal is `full` or `restricted`, the agency is verified, the country and currency are enabled, and the
-    balance is `>= 0`.
+    hold, the portal is `full` or `restricted`, the agency is verified, the country and currency are enabled, the
+    balance is `>= 0`, and no clearance, reported transfer or reference conflict of the invoice is open (9144, below).
 - Agency payments are never combined with creator payout batches: no code here reads or writes the payout batch or
   export tables (0090, 0097). `payout_line_ref` is optional free text that nothing reads.
 - Locks, in 0080's order: the agencies row FOR SHARE, then 0074's per-agency lock, then the invoice row, then a lock
@@ -715,3 +716,45 @@ passkey for exactly its row. If it is in the list, verify the agency concerned a
 - A payment recorded after a backup is lost in a restore and must be recorded again as the first action after the
   restore (the payment switches on only for that), before any agency payment or payout batch
   (docs/backup-recovery.md).
+
+## The owner's clearance before an agency transfer (migration 9144, draft)
+
+Owner decisions of 2026-12-30. Nothing here moves money. Agency payments stay closed; `check_before_transfer` stays in the
+list of missing safeguards.
+
+- **Clearance.** `POST /api/v1/admin/agency-invoices/{id}/clearance` (201), only the recorded owner account, with a passkey
+  in every state. It lets one transfer of this invoice, amount and verified bank details leave within 24 hours. It ends at
+  once when the bank details or the recorded owner change, also if the old values return. 503 while
+  `HYPERCHAT_AGENCY_PAYMENTS_ENABLED` is false.
+- **The last look.** `GET` on the same path, right before the click at the bank: `result` is `ok` only while the whole
+  present minute lies inside a clearance. In its first minute the answer is `wait`: wait for the next full minute before you
+  make the transfer. Once a payment has been recorded for the invoice, also one voided since, the answer is
+  `payment_recorded`: a void does not say that the money came back.
+- **Release.** `POST .../clearance/release` answers 409 `waiting_time_not_set` until the owner has set how far the bank
+  statement must reach past the end. An ended clearance blocks a new one until then.
+- **Every record of a transfer** (payment, correction, report) names `paid_on` (the Indian day), `transferred_at` (seconds
+  since 1970, a whole minute, cut off and never rounded; null when the bank shows only the day) and `documents` (1 to 20 of
+  `{kind, sha256, name}`; the files stay with the owner).
+- **Authorized** has three values, set by the database when the record is made and never changed: `shown` (the transfer's
+  minute lies wholly inside a clearance, no other transfer of the invoice is recorded or reported, and the record was made
+  with a passkey), `not_shown` (the evidence cannot show it) and `none`. Only `shown` counts as authorized. The time is what
+  the administrator read in the bank's evidence.
+- **Exceptions.** A payment that is not `shown`, or that failed a check, is recorded together with an exception that names
+  what failed. Every agency payment, every void and every exception raises an alert in the same transaction
+  (docs/alerting.md).
+- **Reports.** `POST .../transfer-report` `{currency, amount_minor, paid_on, transferred_at, reference, reason, documents,
+  corrects?}` (201) writes down a transfer that is not a payment yet, or that must not become one: a second transfer for a
+  paid invoice, one for an invoice that is not approved, a reference also reported elsewhere. Any administrator with a
+  passkey, also while agency payments are closed. It changes no paid amount. Another amount or currency than the invoice's
+  is refused (`amount_differs`) until the owner has decided how to record it.
+  - A reported transfer keeps its invoice from being cleared, invalidated or paid with another reference. One reference on
+    two invoices blocks both until the owner has decided.
+  - `corrects` (the report's id, a random UUID) replaces the newest report; the old one stays. A correction lifts no block
+    and never improves the value. The same holds when a reference comes back that the owner decided was not this invoice's.
+- **Decisions.** `GET /api/v1/admin/agency-transfer-exceptions` lists every exception, undecided ones first: at most
+  1000, and `more: true` says that the list was cut.
+  `POST /api/v1/admin/agency-transfer-exceptions/{id}/resolution` `{outcome: confirmed | not_this_invoice, reason,
+  documents}` (201), only the recorded owner with a passkey. "Not authorized" stays visible either way.
+  - `not_this_invoice` says only that the reported transfer was another one's. If the invoice has a clearance, that stays
+    open and keeps blocking: the cleared transfer may still be on its way. Without a clearance the invoice is free again.
+- The worker writes each end of a clearance once an hour (`agency_clearance_ends_note`). The end itself does not wait for it.
