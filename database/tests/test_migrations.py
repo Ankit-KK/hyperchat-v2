@@ -10118,3 +10118,35 @@ def test_0134_round_trip_restores_both_writers_and_refuses_while_an_approved_rec
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+# ── 0149: the replay and event functions apply the rules for reversed donations and repeated replays themselves ──
+REPLAY_RULES = ("public.donation_audio_replay(uuid, uuid, uuid, text)", "public.realtime_emit(uuid, text, uuid, jsonb)")
+REPLAY_RULE_PINS_54 = ["e81609626e8ff018d956da48b93bcd9c", "03e08368bf4b78672e5e6db8087640b7"]  # HEAD_DELTAS["0054"]
+
+
+def _replay_rules_0149() -> list:
+    """Per function: everything but the body (owner, rights, settings, signature), and the body's md5."""
+    with _owner() as conn:
+        return [conn.execute("SELECT ARRAY[proowner::regrole::text, proacl::text, proconfig::text, prosecdef::text, "
+                             "provolatile::text, pg_get_function_arguments(oid), prorettype::regtype::text], md5(prosrc) "
+                             "FROM pg_proc WHERE oid = %s::regprocedure", (fn,)).fetchone() for fn in REPLAY_RULES]
+
+
+def test_0149_round_trip_changes_two_bodies_and_nothing_else():
+    """The upgrade changes the two bodies only; the downgrade gives 0054's back, byte for byte."""
+    cfg = _cfg()
+    base = ScriptDirectory.from_config(cfg).get_revision("0149").down_revision
+    try:
+        command.downgrade(cfg, base)
+        before = _replay_rules_0149()
+        command.upgrade(cfg, "0149")
+        after = _replay_rules_0149()
+        command.downgrade(cfg, base)
+        assert _replay_rules_0149() == before
+    finally:
+        command.upgrade(cfg, "head")
+    assert [body for _, body in before] == REPLAY_RULE_PINS_54
+    assert [rest for rest, _ in after] == [rest for rest, _ in before]
+    assert all(a[1] != b[1] for a, b in zip(after, before, strict=True))
+    assert _version() == HEAD
