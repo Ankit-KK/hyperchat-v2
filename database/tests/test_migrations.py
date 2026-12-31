@@ -121,6 +121,7 @@ EXPECTED_TABLES = {
     "ledger_reinstatement_marks", "ledger_reinstatement_notes",
     "ledger_settlement_transfers", "ledger_settlement_transfer_payouts", "ledger_settlement_transfer_retentions",  # 0124
     "ledger_settlement_retention_classes", "ledger_settlement_documents", "ledger_settlement_transfer_deductions",
+    "report_settings", "report_versions",  # 0151 (monthly reports)
 }
 
 
@@ -1078,7 +1079,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_payout_restore_confirm(text,text,bigint,bigint,bigint,bigint,text,text,text)",
                 "ledger_creator_reserves_list(uuid,uuid,integer,integer)",
                 "ledger_creator_adjustments_list(uuid,uuid,integer,integer)", "ledger_payout_restore_state(uuid)",
-                "ledger_creator_reserve_own(uuid)")
+                "ledger_creator_reserve_own(uuid)",
+                # 0151 (monthly reports): readonly SELECT on the two tables; the ledger role's two timer doors and
+                # the app's six definers; the migration's self-check pins them exactly
+                "report_settings", "report_versions", "report_generate_month(text,uuid,date)", "report_due(timestamp with time zone)",
+                "report_request_range(uuid,text,uuid,date,date)", "report_correct(uuid,text)", "report_admin_list(uuid,text,uuid,integer,integer)", "report_admin_get(uuid,uuid)", "agency_statement_list(uuid,integer,integer)", "agency_statement_get(uuid,uuid)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -10576,6 +10581,85 @@ def test_the_count_before_0123_says_ok_for_an_empty_database_and_stop_for_a_row_
                     conn.execute(f"INSERT INTO public.{table} {row}")
                 assert stopped(conn) == lines, table
                 raise psycopg.Rollback
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── monthly reports and agency statements (migration 0151) ──
+MONTHLY_REPORTS = "0151"
+
+
+def _reports_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM pg_class WHERE relname IN ('report_settings', 'report_versions')"
+                             ).fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND "
+                             "(proname LIKE 'report\\_%' OR proname LIKE 'agency\\_statement\\_%')").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%report.correct%' FROM pg_constraint WHERE "
+                             "conname = 'stepup_challenges_action_check'").fetchone()[0])
+
+
+def test_monthly_reports_round_trip_ships_switched_off(monkeypatch):
+    """Head-agnostic: down to its base and back; no setting row ships, so reports are off."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(MONTHLY_REPORTS).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _reports_state() == (0, 0, False)
+        command.upgrade(cfg, MONTHLY_REPORTS)
+        assert _reports_state() == (2, 20, True)
+        with _owner() as conn:
+            assert conn.execute("SELECT count(*) FROM public.report_settings").fetchone()[0] == 0
+            assert conn.execute("SELECT public.report_enabled()").fetchone()[0] is False
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── a reserved number without a change (migration 0152, Q-138) ──
+RESERVED_NUMBER = "0152"
+# every row of these catalogs, the statistics of pg_class apart: autovacuum writes those at any time
+CATALOGS = ("pg_attrdef", "pg_attribute", "pg_auth_members", "pg_constraint", "pg_db_role_setting", "pg_default_acl",
+            "pg_depend", "pg_description", "pg_event_trigger", "pg_extension", "pg_index", "pg_namespace", "pg_policy",
+            "pg_proc", "pg_rewrite", "pg_roles", "pg_sequence", "pg_sequences", "pg_trigger", "pg_type")
+
+
+def _everything(conn) -> dict:
+    """A digest of every catalog above and of every row of every table in public, the version row apart."""
+    rows = "SELECT count(*), md5(string_agg(t::text, chr(10) ORDER BY t::text)) FROM {} t"
+    tables = [r[0] for r in conn.execute(
+        "SELECT format('public.%I', relname) FROM pg_class WHERE relnamespace = 'public'::regnamespace "
+        "AND relkind IN ('r', 'p') AND relname <> 'alembic_version' ORDER BY 1").fetchall()]
+    assert tables
+    out = {t: conn.execute(rows.format(t)).fetchone() for t in [f"pg_catalog.{c}" for c in CATALOGS] + tables}
+    out["pg_class"] = conn.execute(
+        "SELECT count(*), md5(string_agg(r, chr(10) ORDER BY r)) FROM (SELECT (to_jsonb(c) - ARRAY['relpages', "
+        "'reltuples', 'relallvisible', 'relfrozenxid', 'relminmxid'])::text AS r FROM pg_class c) q").fetchone()
+    return out
+
+
+def test_the_reserved_number_changes_nothing_but_the_version_both_ways(monkeypatch):
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(RESERVED_NUMBER).down_revision
+    try:
+        command.downgrade(cfg, base)
+        with _owner() as conn:
+            first = _everything(conn)
+            for change in ("GRANT SELECT ON public.donations TO PUBLIC",  # the comparison does see a right and a row
+                           "INSERT INTO public.report_settings (enabled) VALUES (true)"):
+                with conn.transaction(force_rollback=True):
+                    conn.execute(change)
+                    assert _everything(conn) != first, change
+            before = _everything(conn)  # again: a rolled back row still moves its sequence
+        for go, version in ((command.upgrade, RESERVED_NUMBER), (command.downgrade, base)):
+            go(cfg, version)
+            with _owner() as conn:
+                assert _version() == version and _everything(conn) == before
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD

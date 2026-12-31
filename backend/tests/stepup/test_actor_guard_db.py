@@ -70,6 +70,8 @@ COLUMNS = {
     "ledger_payout_restore_confirmations.actor_user_id": FROM_GRANT,
     "payment_refund_confirmations.actor_user_id": FROM_GRANT,  # 0134
     "stepup_actor_records.actor_user_id": "the proof itself",
+    "report_versions.actor_user_id": "a correction takes the administrator from the claimed grant (report_correct); a "
+                                     "range request needs no passkey (information only) and the timer names none",
     "moderation_actions.actor_user_id": NOT_ADMIN, "moderation_actions.moderator_id": NOT_ADMIN,
     "donations.approved_by_moderator_id": NOT_ADMIN, "banned_donors.banned_by_moderator_id": NOT_ADMIN,
     "banned_donors.unbanned_by_user_id": NOT_ADMIN, "moderator_notifications.moderator_id": NOT_ADMIN,
@@ -106,6 +108,7 @@ FUNCTIONS = {
     "kyc_identity_match_resolve": GRANT_USER, "agency_classify": GRANT_USER, "creator_classify": GRANT_USER,
     "agency_commission_release": GRANT_USER,
     "payment_refund_confirm": GRANT_USER, "payment_capture_resolve": GRANT_USER,  # 0134
+    "report_correct": GRANT_USER,  # 0151: the actor is the claimed grant's administrator, never an argument
 }
 UNGUARDED_FUNCTIONS = {
     "agency_owner_invite_withdraw": "records no name: withdraws only the administrator's own invitation",
@@ -119,6 +122,12 @@ UNGUARDED_FUNCTIONS = {
     "ledger_creator_reinstatements_list": "reads only",
     "admin_session_hold": "records nothing: the check before a write (0135); no runtime role may execute it",
     "donation_audio_replay": "a creator or moderator replays an alert; no passkey action, records only a label",
+    "report_actor_ok": "reads only: whether the named account is an active administrator with a live session",
+    "report_generate_core": "internal: only the month and range entry points call it; they decide the actor, and a named "
+                            "administrator's session is checked again and held here before the insert",
+    "report_admin_list": "reads only", "report_admin_get": "reads only",
+    "report_request_range": "an information-only range report needs no passkey; it records the named administrator, "
+                            "and the report is the record (report_versions.actor_user_id)",
 }
 FIND_COLUMNS = """
     SELECT c.relname || '.' || a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid

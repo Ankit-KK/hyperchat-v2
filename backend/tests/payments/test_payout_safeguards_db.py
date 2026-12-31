@@ -225,9 +225,11 @@ READERS = {"ledger_payout_approval_policy": {
                "ledger_payout_walk_prepare",
                # 0124: the recorded approver is also the account that records settlement evidence
                "ledger_settlement_owner_grant", "ledger_settlement_owner_guard", "ledger_settlement_transfer_check",
-               "ledger_adjustments_guard"},  # 0150: and a creator's reserves and adjustments
+               "ledger_adjustments_guard",  # 0150: and a creator's reserves and adjustments
+               "report_correct"},  # 0151: the same account corrects a report
            # 0150: counts the exports and takes their checksums for the comparison after a restore; only the owner may run it
-           "ledger_payout_exports": {"ledger_owner_records_state"},
+           # 0151: sums of the period's exported payouts
+           "ledger_payout_exports": {"ledger_owner_records_state", "report_build_platform"},
            "ledger_payout_manifests": {"ledger_payout_export_batch"},
            "payment_payout_clearances": {"payment_payout_clearance_check"},
            "agency_finance_switches": {"agency_finance_switch_on", "agency_payment_safeguard_guard"},
@@ -235,7 +237,9 @@ READERS = {"ledger_payout_approval_policy": {
                                        "agency_invoices_guard",
                                        # 0138: an invoice with a payment record is never invalidated, nor offered for
                                        # payment; the list looks for the triggers that keep those records
-                                       "agency_invoice_decide", "agency_invoices_payable", AGENCY}}
+                                       "agency_invoice_decide", "agency_invoices_payable", AGENCY,
+                                       # 0151: sums of the period's payments to agencies
+                                       "report_build_agency", "report_build_platform"}}
 # {function that inserts, or calls one that does: the runtime roles that may execute it}
 REACH = {"ledger_payout_manifest_build": {"hyperchat_app"}, "ledger_payout_export_batch": {"hyperchat_app"},
          "payment_payout_clearance_issue": {"hyperchat_ledger"}, "agency_invoice_payment_write": set(),

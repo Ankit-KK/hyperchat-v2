@@ -1,6 +1,8 @@
 """P1 of the payment-authenticity plan (verifier 6a-2.10): the head-aware HEAD_DELTAS keys (design P0 §3, tests §8
 items 1-8). No head and no migration: the snapshot proves every existing head's expectations, derived baselines and
 I10 verdicts are unchanged, and fixture-only heads (9997-0061, never registered) exercise each new key."""
+
+import ast
 import importlib.util
 import json
 import re
@@ -2120,6 +2122,25 @@ def test_the_fee_hardening_head_re_pins_the_rate_definer_and_adds_one_reader_onl
     assert found(at(FEE_HEAD), FEE_HEAD) == []
 
 
+REPORTS_HEAD = "0151"  # monthly reports and agency statements (Q-13)
+FIXTURE_REPORTS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{REPORTS_HEAD}.json"))
+                             .read_text(encoding="utf-8"))
+
+
+def test_the_monthly_reports_head_moves_no_payment_expectation():
+    """Head 0151 (reports, information only): none of its objects is a PAY-15 payment object; its expectations are the
+    preceding head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(REPORTS_HEAD))
+    assert list(FIXTURE_REPORTS["heads"]) == [REPORTS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_REPORTS["heads"][REPORTS_HEAD]
+    assert snap == FIXTURE_REPORTS["snapshots"][FIXTURE_REPORTS["heads"][REPORTS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, REPORTS_HEAD) == FIXTURE_REPORTS["behaviours"][
+        FIXTURE_REPORTS["behaviour_heads"][REPORTS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(REPORTS_HEAD) - 1]))
+    assert found(at(REPORTS_HEAD), REPORTS_HEAD) == []
+
+
 COUNTRIES_HEAD = "0103"  # Partner Program international agency support
 FIXTURE_COUNTRIES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{COUNTRIES_HEAD}.json")).read_text(
     encoding="utf-8"))
@@ -3087,3 +3108,34 @@ def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_eve
     assert set(before["triggers"]) <= set(snap["triggers"])
     assert all(snap["runtime_rights"][t] == [] for t in tables) and snap["roles"] == before["roles"]
     assert found(at(RESERVES_HEAD), RESERVES_HEAD) == []
+
+
+RESERVED_HEAD = "0152"  # a number without a change (Q-138)
+FIXTURE_RESERVED = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{RESERVED_HEAD}.json"))
+                              .read_text(encoding="utf-8"))
+
+
+def test_the_reserved_number_moves_no_payment_expectation():
+    """Its expectations are the preceding head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(RESERVED_HEAD))
+    assert list(FIXTURE_RESERVED["heads"]) == [RESERVED_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_RESERVED["heads"][RESERVED_HEAD]
+    assert snap == FIXTURE_RESERVED["snapshots"][FIXTURE_RESERVED["heads"][RESERVED_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, RESERVED_HEAD) == FIXTURE_RESERVED["behaviours"][
+        FIXTURE_RESERVED["behaviour_heads"][RESERVED_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(RESERVED_HEAD) - 1]))
+    assert found(at(RESERVED_HEAD), RESERVED_HEAD) == []
+
+
+def test_the_reserved_number_has_no_statement_to_run():
+    """Read as text: four version names and two functions that only pass, so nothing can be added to it unseen."""
+    (path,) = (Path(__file__).parents[3] / "database" / "migrations" / "versions").glob(f"{RESERVED_HEAD}_*.py")
+    doc, *body = ast.parse(path.read_text(encoding="utf-8")).body
+    assert isinstance(doc, ast.Expr) and isinstance(doc.value, ast.Constant)
+    names, functions = body[:4], body[4:]
+    assert {n.targets[0].id: n.value.value for n in names} == {
+        "revision": RESERVED_HEAD, "down_revision": list(verify.HEAD_DELTAS)[list(verify.HEAD_DELTAS).index(RESERVED_HEAD) - 1],
+        "branch_labels": None, "depends_on": None}
+    assert [f.name for f in functions] == ["upgrade", "downgrade"]
+    assert all([type(s) for s in f.body] == [ast.Pass] and not f.decorator_list for f in functions)

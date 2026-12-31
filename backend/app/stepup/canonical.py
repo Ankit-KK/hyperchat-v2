@@ -114,6 +114,8 @@ ACTIONS = {
     # migration 0134 (Q-111): an administrator confirms a queued refund, or resolves a captured payment (no money moves)
     "payment.refund.confirm": "action",
     "payment.capture.resolve": "action",
+    # migration 0151 (Q-13): the owner corrects a financial report (a new version; nothing is rewritten)
+    "report.correct": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")
