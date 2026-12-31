@@ -223,7 +223,9 @@ READERS = {"ledger_payout_approval_policy": {
                "ledger_payout_config_guard", "ledger_payout_export_batch", "ledger_payout_manifest_build",
                "ledger_payout_walk_prepare",
                # 0124: the recorded approver is also the account that records settlement evidence
-               "ledger_settlement_owner_grant", "ledger_settlement_owner_guard", "ledger_settlement_transfer_check"},
+               "ledger_settlement_owner_grant", "ledger_settlement_owner_guard", "ledger_settlement_transfer_check",
+               # 0141: shows the administrators the approval windows of the policy in force
+               "ledger_admin_payout_windows"},
            "ledger_payout_manifests": {"ledger_payout_export_batch"},
            "payment_payout_clearances": {"payment_payout_clearance_check"},
            "agency_finance_switches": {"agency_finance_switch_on", "agency_payment_safeguard_guard"},

@@ -46,6 +46,7 @@ FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_
              "public.ledger_creator_rates_guard()": set(),
              "public.ledger_creator_rate_set(uuid, integer, timestamp with time zone, text, uuid)": {"hyperchat_app"},
              "public.ledger_admin_creator_rates(uuid, uuid, integer, integer)": {"hyperchat_app"},  # 0102
+             "public.ledger_admin_payout_windows(uuid, bigint[])": {"hyperchat_app"},  # 0141
              # 0072 (L2): the commission reversal seam and the refusing seams, owner-only
              "public.ledger_reversal_state(uuid)": set(),
              "public.ledger_holdback_apply(uuid, bigint)": set(),
