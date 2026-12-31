@@ -1,4 +1,4 @@
-"""Migration 0130 on PostgreSQL: whether the provider reported each settlement fee and tax, the admin read of a
+"""Migration 0155 on PostgreSQL: whether the provider reported each settlement fee and tax, the admin read of a
 settlement's lines (fees, tax, provider and HyperChat holds, totals per currency), and discrepancy currencies.
 
 Owner conditions (2026-12-20, Option A) these tests hold: an explicit zero, a missing value and a historical value are
@@ -17,6 +17,7 @@ from tests.payments.settlement_sync_fakes import FakeProvider, load
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_creator_fee_read_db import _not_signed_in_administrators, _signed_in_admin
 from tests.payments.test_ledger_settlement_db import _inr_donation, _line, _ref, _when, importer  # noqa: F401
+from tests.payments.test_reversals_b_db import _monitor_ran, _resolve_mismatches
 from tests.payments.test_settlement_sync_db import _age_runs, _clean, _rows, _small_pages, _sync  # noqa: F401
 from tests.stepup import session_read_check
 from tests.stepup.test_stepup_db import verifier  # noqa: F401 (the fixture)
@@ -170,6 +171,8 @@ def test_a_total_is_given_only_when_every_line_reported_the_value(importer):  # 
 # ── holds, labelled by source; nothing is released ───────────────────────────────────────────────────────────────────
 
 def test_provider_and_hyperchat_holds_are_labelled_and_a_missing_reason_is_said(importer):  # noqa: F811
+    _resolve_mismatches()  # an open payout gate, whatever another suite left
+    _monitor_ran()
     sid = _creator()
     _, pid = _inr_donation(sid)
     held, free, silent = _ref("pay_"), _ref("pay_"), _ref("pay_")
@@ -183,8 +186,8 @@ def test_provider_and_hyperchat_holds_are_labelled_and_a_missing_reason_is_said(
     assert lines[free]["hyperchat_hold"] == {"source": "hyperchat", "status": "no_linked_donation", "reasons": None}
     linked = lines[held]["hyperchat_hold"]
     assert linked["source"] == "hyperchat" and isinstance(linked["reasons"], list) and linked["donation_id"]
-    assert linked["status"] == ("held" if linked["reasons"] else "not_held")
-    assert all(r["source"] == "hyperchat" for r in linked["reasons"])
+    # approved, no agency; the other cases: test_ledger_settlement_holds_db.py
+    assert (linked["status"], linked["reasons"]) == ("not_held", [])
     gate = _read("razorpay", "setl_TEST1")[1]["payout_gate"]
     assert gate["source"] == "hyperchat" and isinstance(gate["ok"], bool)
 
@@ -238,7 +241,7 @@ def test_a_discrepancy_amount_carries_its_currency_and_a_count_never_does():
     assert [r[3:] for r in conflict] == [(None, None, "count", "not_applicable")] and conflict[0][2] == 1
 
 
-def test_a_discrepancy_stored_before_0130_says_its_currency_is_unknown():
+def test_a_discrepancy_stored_before_0155_says_its_currency_is_unknown():
     with fixture_db() as conn:
         conn.execute("INSERT INTO public.ledger_settlement_discrepancies (provider, settlement_ref, code, reported_minor, "
                      "computed_minor) VALUES ('razorpay', 'setl_TESTOLD01', 'total_mismatch', 10, 11)")

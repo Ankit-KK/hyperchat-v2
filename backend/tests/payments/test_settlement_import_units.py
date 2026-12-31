@@ -2,6 +2,10 @@
 PROVISIONAL, so these fixtures follow the documented fields and sample arithmetic; a real export or API response replaces
 them when the mapping is frozen."""
 
+import difflib
+import importlib.util
+from pathlib import Path
+
 import pytest
 
 from app.ledger import settlement_import as si
@@ -160,7 +164,7 @@ def test_blank_lines_are_skipped_and_a_blank_fee_is_zero():
     assert (row["fee_minor"], row["tax_minor"], row["net_minor"], row["gross_minor"]) == (0, 0, 100, 100)
 
 
-# ── 0130: whether the provider reported each fee and tax ───────────────────────────────────────────────────────────
+# ── 0155: whether the provider reported each fee and tax ───────────────────────────────────────────────────────────
 
 def test_an_explicit_zero_is_reported_and_a_blank_cell_is_not():
     rows = si.parse_report("razorpay", rzp("pay_1,payment,0,100,100,INR,0,0,setl_1,,,",
@@ -188,3 +192,27 @@ def test_stripe_tax_is_never_reported_and_its_fee_is_only_when_given():
 def test_a_malformed_fee_refuses_the_file_and_is_never_read_as_blank(fee):
     assert refused("razorpay", rzp(f"pay_1,payment,0,100,100,INR,{fee},0,setl_1,,,")).code == "bad_row"
     assert refused("stripe", st(f"po_1,txn_1,charge,usd,100,{fee},100,pi_X1,2026-12-01 10:00:00,,,")).code == "bad_row"
+
+
+def test_the_import_of_0155_is_0124s_with_the_two_flags_and_the_isolation_check_only():
+    """So the recorded owner's approval and the rule that a file changes no state the provider's API has read are still
+    0124's, word for word; the downgrade restores that text."""
+    def migration(name: str):
+        path = Path(__file__).resolve().parents[3] / "database" / "migrations" / "versions" / name
+        spec = importlib.util.spec_from_file_location(f"_{name[:4]}", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    owner, evidence = migration("0124_settlement_owner_records.py"), migration("0155_ledger_settlement_evidence_reads.py")
+    assert evidence.OLD_IMPORT == owner.IMPORT_SQL
+    changed = [line for line in difflib.ndiff(owner.IMPORT_SQL.splitlines(), evidence.IMPORT.splitlines())
+               if line[0] in "+-"]
+    removed, added = ([line[2:].strip() for line in changed if line[0] == sign] for sign in "-+")
+    assert removed == ["exchange_rate, occurred_at)", "(x.e ->> 'occurred_at')::timestamptz"]
+    assert added == [*(line.strip() for line in evidence.READ_COMMITTED.splitlines()),
+                     "exchange_rate, occurred_at, fee_reported, tax_reported)",
+                     "(x.e ->> 'occurred_at')::timestamptz, (x.e ->> 'fee_reported')::boolean, "
+                     "(x.e ->> 'tax_reported')::boolean"]
+    for kept in ("public.ledger_settlement_owner_grant(", owner.FILE_IS_OLDER):
+        assert evidence.IMPORT.count(kept) == 1
+    assert "stepup_authorize(" not in evidence.IMPORT  # only the owner's check asks for the approval

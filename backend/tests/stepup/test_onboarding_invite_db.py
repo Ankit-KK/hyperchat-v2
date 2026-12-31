@@ -5,7 +5,7 @@ of writing an application invitation keeps 0027's rule. Synthetic rows only (DOM
 import psycopg
 import psycopg.rows
 
-from tests.integration import DOMAIN, db, fixture_db, make_user, requires_db
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_user, requires_db
 from tests.stepup.test_stepup_db import CONSUME, verifier  # noqa: F401  (verifier: the fixture)
 from tests.stepup.test_stepup_enforcement_db import (  # noqa: F401  (active, mode: fixtures)
     API_ROLES,
@@ -61,7 +61,7 @@ def events(sid: str) -> list[tuple]:
 
 def test_the_function_issues_and_resends_an_approved_applications_invitation_in_both_states(mode):
     sid, cid = application("S3-Inv-Ok")  # mixed case: the invitation carries the application's address exactly
-    admin = make_user("s3-inv-ok-boss" + DOMAIN, role="admin")
+    admin = acting_admin().user.id
     first = issue(sid, ttl=30)  # automatic; a longer configured TTL is capped at 7 days (Q4)
     assert (first["o_result"], first["o_email"], first["o_replaced"]) == ("ok", "S3-Inv-Ok" + DOMAIN, 0)
     assert invites(sid) == [(str(first["o_invite_id"]), "S3-Inv-Ok" + DOMAIN, "streamer", cid, None, False, True)]
@@ -78,14 +78,14 @@ def test_the_function_issues_and_resends_an_approved_applications_invitation_in_
 
 
 def test_refusals_change_nothing(mode):
-    admin, user = make_user("s3-inv-ref-boss" + DOMAIN, role="admin"), make_user("s3-inv-ref-user" + DOMAIN)
+    admin, user = acting_admin().user.id, make_user("s3-inv-ref-user" + DOMAIN)
     unapproved, _ = application("s3-inv-unapproved", approve=False)
     assert issue(unapproved)["o_result"] == "not_approved"
     assert issue(unapproved, actor=admin, automatic=False)["o_result"] == "not_approved"
     sid, cid = application("s3-inv-ref")
     assert issue("3f2b9a10-0c1d-4e5f-9a8b-7c6d5e4f3a2b")["o_result"] == "not_found"
     assert issue(sid, actor=admin)["o_result"] == "not_authorized"  # an automatic call names no actor
-    for actor in (None, user):  # a manual call names an active administrator
+    for actor in (None, user):  # a manual call names an administrator who is signed in
         assert issue(sid, actor=actor, automatic=False)["o_result"] == "not_authorized"
     assert issue(sid, token="not-a-sha256")["o_result"] == "bad_request"
     assert invites(sid) == [] and invites(unapproved) == [] and events(sid) == []

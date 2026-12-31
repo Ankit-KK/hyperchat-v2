@@ -19,6 +19,15 @@ describe("agency host only", () => {
 });
 
 describe("agency headers", () => {
+  it("allows pictures from the page itself and data: addresses only (the agency's logo is one)", () => {
+    const csp = agencyHeaders("n", "https://api.quicktestspace.site", {
+      dev: false,
+      https: true,
+      upload: null,
+    })["Content-Security-Policy"];
+    expect(csp?.split(";").map((rule) => rule.trim())).toContain("img-src 'self' data:");
+  });
+
   it("allows the API, and the invoice store only when configured", () => {
     const csp = (upload: string | null) =>
       agencyHeaders("n", "https://api.quicktestspace.site", { dev: false, https: true, upload })[

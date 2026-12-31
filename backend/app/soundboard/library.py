@@ -9,14 +9,18 @@ import re
 import time
 from urllib.parse import unquote
 
+from pydantic import SecretStr
+
 from app.core.errors import ApiError
 from app.public import soundboard
+from app.security.media_ids import MediaIds
 from app.soundboard.models import Hypersound, Hypersounds
 from app.storage.r2 import ObjectStore, StorageError
 
 SOUNDS, THUMBS = "hypersounds/", "hypersound-thumbs/"
 THUMB_PRIORITY = {"gif": 0, "jpg": 1, "jpeg": 2, "png": 3}
 CACHE_SECONDS = 60
+BOARD_WAIT, BOARD_RETRY = 2, 5  # seconds: the public board's wait for R2, and its pause after a failure
 UNAVAILABLE = "Sound library unavailable"
 
 
@@ -25,7 +29,7 @@ def display_name(stem: str) -> str:
     return re.sub(r"\b\w", lambda m: m.group(0).upper(), re.sub(r"[-_]+", " ", stem.lower())).strip()
 
 
-def build(sound_keys: list[str], thumb_keys: list[str], public_url) -> list[Hypersound]:
+def build(sound_keys: list[str], thumb_keys: list[str], public_url, sound_id=lambda key: None) -> list[Hypersound]:
     thumbs: dict[str, tuple[int, str]] = {}
     for key in thumb_keys:
         name = key[len(THUMBS):]
@@ -43,16 +47,20 @@ def build(sound_keys: list[str], thumb_keys: list[str], public_url) -> list[Hype
             continue
         stem = name[:-4]
         thumb = thumbs.get(stem.lower())
-        sounds.append(Hypersound(id=stem, display_name=display_name(stem.rsplit("/", 1)[-1]) or stem,
-                                 audio_url=public_url(key), thumb_url=public_url(thumb[1]) if thumb else None))
+        sounds.append(Hypersound(id=stem, sound_id=sound_id(key), audio_url=public_url(key),
+                                 display_name=display_name(stem.rsplit("/", 1)[-1]) or stem,
+                                 thumb_url=public_url(thumb[1]) if thumb else None))
     return sounds
 
 
 class HypersoundLibrary:
-    def __init__(self, store: ObjectStore | None, clock=time.monotonic) -> None:
+    def __init__(self, store: ObjectStore | None, id_secret: SecretStr | None = None, clock=time.monotonic) -> None:
         self.store, self._clock = store, clock
+        self.ids = MediaIds(id_secret)
         self._cached: tuple[float, Hypersounds] | None = None
         self._lock = asyncio.Lock()
+        self._listing: asyncio.Task | None = None  # for_board's
+        self._board_pause = float("-inf")
 
     async def sounds(self) -> Hypersounds:
         if self.store is None:
@@ -67,19 +75,49 @@ class HypersoundLibrary:
                 thumb_keys = await self.store.list_keys(THUMBS)
             except StorageError:
                 raise ApiError(502, UNAVAILABLE, "library_list_failed") from None  # failures are not cached
-            result = Hypersounds(sounds=build(sound_keys, thumb_keys, self.store.public_url))
+            result = Hypersounds(sounds=build(sound_keys, thumb_keys, self.store.public_url,
+                                              self.ids.sound_id))
             self._cached = (self._clock() + CACHE_SECONDS, result)
             return result
+
+    async def by_url(self) -> dict[str, str]:
+        """{URL: object key} of every library sound."""
+        sounds = (await self.sounds()).sounds
+        base = self.store.public_url("")
+        return {s.audio_url: unquote(s.audio_url.removeprefix(base)) for s in sounds}
+
+    async def for_board(self) -> dict[str, str] | None:
+        """by_url() for the public board, which must answer without R2: None when the listing fails or takes longer than
+        BOARD_WAIT, and at once for BOARD_RETRY seconds after that. All readers share one listing; it is never
+        cancelled (its thread would stay busy, and retries would pile up) and fills the cache when it ends."""
+        if self._cached and self._cached[0] > self._clock():
+            return await self.by_url()
+        if self._board_pause > self._clock():
+            return None
+        if self._listing is None or self._listing.done():
+            self._listing = asyncio.create_task(self.by_url())
+            self._listing.add_done_callback(lambda t: t.cancelled() or t.exception())  # it may fail with nobody waiting
+        listing = self._listing
+        await asyncio.wait({listing}, timeout=BOARD_WAIT)
+        if listing.done():
+            try:
+                return listing.result()
+            except ApiError:
+                pass
+        self._board_pause = self._clock() + BOARD_RETRY
+        return None
 
 
 async def buyable_sounds(creator: dict, library: "HypersoundLibrary", repo) -> dict[str, str]:
     """{URL a donor may send: object key} for one creator whose HyperSounds are on. Checkout and anonymous previews
     both use this, so what can be heard is exactly what can be bought."""
-    sounds = (await library.sounds()).sounds
-    base = library.store.public_url("")
-    # only library objects, because OBS plays nothing else (app.obs.media)
-    allowed = {s.audio_url: unquote(s.audio_url.removeprefix(base)) for s in sounds}
+    allowed = await library.by_url()  # only library objects, because OBS plays nothing else (app.obs.media)
     if creator["soundboard_enabled"]:  # usable board (as the public board): only what it shows
         platform, own = await repo.soundboard_slots(creator["streamer_slug"])
         allowed = soundboard.sellable(allowed, platform, own)
     return allowed
+
+
+def named_sound(allowed: dict[str, str], ids: MediaIds, *, sound_id: str | None, sound_url: str | None) -> str | None:
+    """The object key a request names among `allowed` (buyable_sounds), or None."""
+    return ids.find_sound(sound_id, allowed.values()) if sound_id else allowed.get(sound_url)

@@ -15,10 +15,10 @@ from app.core.errors import ApiError
 from app.soundboard.models import (
     AudioReplace,
     Board,
+    BoardPlayRequest,
     ChangesApplied,
     Hypersounds,
     ImageReplace,
-    PlayRequest,
     PlayUrl,
     Restored,
     SlotCreated,
@@ -53,9 +53,9 @@ def _playback(request: Request):
 
 
 @soundboard_router.post("/play", response_model=PlayUrl)
-async def play_own_sound(body: PlayRequest, request: Request,
+async def play_own_sound(body: BoardPlayRequest, request: Request,
                          access: StreamerAccess = Depends(require_streamer_access)) -> PlayUrl:
-    return PlayUrl(**await _playback(request).creator_preview(access, body.sound_url))
+    return PlayUrl(**await _playback(request).creator_preview(access, body))
 
 
 @soundboard_router.get("", response_model=Board)

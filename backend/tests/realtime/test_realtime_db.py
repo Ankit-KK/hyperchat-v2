@@ -381,10 +381,30 @@ def test_publisher_end_to_end(only):
                                             (own("private-authtest-p9-e2e-leaderboard", token), "leaderboard-updated")]
     dashboard, goal, board = (d for _, _, d in sent)
     assert dashboard["donation"]["id"] == did and dashboard["donation"]["message"] == MESSAGE
+    assert dashboard["donation"]["has_media"] is False and dashboard["donation"]["has_voice"] is False
     assert dashboard["action"] == "approve" and goal["progress_inr"] == 100.0 and goal["target_amount_inr"] == 1000.0
     assert board["top_donor"] == {"name": "Ravi", "total_amount": 100.0}
     assert MESSAGE not in json.dumps(goal) and MESSAGE not in json.dumps(board) and sid not in json.dumps(sent)
     assert [r[4] for r in outbox_rows(sid)] == ["published"] * 3
+
+
+def test_a_published_picture_donation_carries_no_storage_address(only):
+    """SRP-RAW-URLS: the dashboard learns that there is a picture, never where it is stored."""
+    owner = make_user("e2e-picture" + DOMAIN)
+    sid = make_streamer("authtest-p9-picture", user_id=owner)
+    session_row(owner)
+    did = make_donation(sid, 100, payment="success", moderation="pending", name="Ravi")  # no message (0046)
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.donations SET media_url = 'https://media.example.test/donation-media/x.png' "
+                     "WHERE id = %s", (did,))
+    run(DashboardRepository(factory()).moderate(sid, did, "approve", actor_user_id=None, actor_label="D", notes=None))
+    sent = []
+    p = publisher(lambda request: sent.append(request.content) or httpx.Response(200, json={}))
+    for _ in range(5):
+        run(p.run_once())
+    updated = [json.loads(b["data"]) for b in map(json.loads, sent) if b["name"] == "donation-updated"]
+    assert [(d["donation"]["id"], d["donation"]["has_media"]) for d in updated] == [(did, True)]
+    assert not any(b"media.example.test" in body or b"donation-media" in body for body in sent)
 
 
 def test_publisher_transient_failure_then_success(only):
@@ -853,3 +873,29 @@ def test_dashboard_delivery_needs_the_accounts_legal_records(only):
     accept_legal(owner)
     assert dashboard_publish(p, sid, sent) == sorted([dashboard_channel_name(slug, o1),
                                                     dashboard_channel_name(slug, ln)])
+
+
+def test_no_realtime_route_returns_media(rt):
+    """SRP-RAW-URLS: the exact answer of every realtime route, for a creator whose donation has every kind of stored
+    file. A new route fails here until it is added."""
+    from app.routers import realtime
+
+    assert {(m, r.path) for router in (realtime.router, realtime.dashboard_router) for r in router.routes
+            for m in r.methods} == {("POST", AUTH), ("GET", "/api/v1/realtime/config"),
+                                    ("GET", "/api/v1/dashboard/streamers/{streamer}/realtime")}
+    slug = "authtest-p9-nomedia"
+    sid, h = session(rt, slug, "nomedia" + DOMAIN)
+    did = make_donation(sid, 100, payment="success", moderation="approved")
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.donations SET voice_message_url = %(u)s, tts_audio_url = %(u)s, hypersound_url = "
+                     "%(u)s, media_url = %(u)s WHERE id = %(id)s", {"u": "https://media.example.test/x/y", "id": did})
+    channel = dash(rt.cookies, slug)
+    base = {"key": APP.key, "cluster": "ap2", "auth_endpoint": AUTH}
+    assert rt.get("/api/v1/realtime/config", params={"streamer": slug}).json() == base
+    assert rt.get(f"/api/v1/dashboard/streamers/{slug}/realtime").json() == {**base, "channel": channel}
+    assert auth(rt, channel, h).json() == {"auth": expected("1234.5678", channel)}
+    token = obs_token(sid)
+    rt.cookies.clear()  # one credential at a time
+    for suffix in ("alerts", "audio", "settings", "leaderboard"):
+        channel = own(f"private-{slug}-{suffix}", token)
+        assert auth(rt, channel, {"x-obs-token": token}).json() == {"auth": expected("1234.5678", channel)}

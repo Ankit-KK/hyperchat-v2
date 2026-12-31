@@ -1,4 +1,4 @@
-"""Creator fee read (migration 0129) on PostgreSQL: the fee in force uses the poster's own rule (0067), the default is
+"""Creator fee read (migration 0154) on PostgreSQL: the fee in force uses the poster's own rule (0067), the default is
 returned as the default with no invented start, scheduled changes come soonest first from the same database time, the
 fee changes are reported inactive (L-FEE-2 has no record), and only a signed-in active administrator reads it. Synthetic
 accounts; real passkey ceremonies where a rate is set through its definer."""
@@ -36,15 +36,20 @@ def _signed_in_admin() -> str:
     return _session(_admin())
 
 
+def _never_signed_in() -> str:
+    """An active administrator without any sign-in (test_ledger_db's _admin has a live one)."""
+    return make_user(f"fee-read-never-{uuid.uuid4().hex[:8]}{DOMAIN}", role="admin")
+
+
 def _not_signed_in_administrators() -> dict:
     """Every account the reader refuses, by what is wrong with it."""
     switched_off, demoted = _signed_in_admin(), _signed_in_admin()
     with fixture_db() as conn:
         conn.execute("UPDATE public.users SET is_active = false WHERE id = %s", (switched_off,))
         conn.execute("UPDATE public.users SET role = 'user' WHERE id = %s", (demoted,))
-    return {"never signed in": _admin(), "idle expired": _session(_admin(), idle="-1 minute"),
-            "absolutely expired": _session(_admin(), absolute="-1 minute"),
-            "revoked": _session(_admin(), revoked=True), "disabled": switched_off, "role removed": demoted,
+    return {"never signed in": _never_signed_in(), "idle expired": _session(_never_signed_in(), idle="-1 minute"),
+            "absolutely expired": _session(_never_signed_in(), absolute="-1 minute"),
+            "revoked": _session(_never_signed_in(), revoked=True), "disabled": switched_off, "role removed": demoted,
             "not an administrator": _session(_admin(role="user")), "unknown": str(uuid.uuid4()), "nobody": None}
 
 

@@ -57,6 +57,7 @@ The copy never promises a refund or a timeline, and never claims "not charged" o
 Request (unknown fields are refused, e.g. `media_type`, `is_hyperemote`, `upload_token`):
 ```json
 {"name": "Ravi", "amount": 100, "currency": "INR", "message": "optional",
+ "voice_upload_id": null, "sound_id": null, "media_upload_id": null,
  "voice_message_url": null, "hypersound_url": null, "media_url": null,
  "ai_kind": null, "ai_prompt": null}
 ```
@@ -73,7 +74,9 @@ Checks, in order:
 5. **Attachments**: at most one of voice / hypersound / media / an AI request (D8; `ai_kind` `sfx` or `music`, migration 0047). `ai_prompt` without `ai_kind` is 400 `ai_kind_required`.
 6. **Minimum**: the one the pricing page shows (`GET …/{slug}/pricing`) for the donation's kind (text, voice, hypersound, media, AI sound effect, AI music), in the donor's currency. The text floor is ₹40 (D3); the AI floors are ₹50 (sound effect) and ₹150 (music), raised by the creator's own minimum.
 7. **Message**: sanitised like the name, cut to 500 characters. Its length must fit the creator's `message_char_tiers` tier for the amount in INR. **Only a text donation carries one** (owner 2026-11-28, migration 0046): with a voice message, media or a HyperSound a message is 400 `Only a text donation carries a message`; one that sanitises to nothing is no message (stored NULL). The database's `donations_attachment_without_message` CHECK refuses such a row too.
-8. **Attachment URLs**:
+8. **Attachments by identifier or URL** (`media-access.md`): `voice_upload_id`, `media_upload_id` and `sound_id` lead to
+   the same checks as the URLs below, and the donation stores the server's own URL. An identifier together with a URL,
+   even of the same file, is two attachments (400).
    - **Voice and media**: uploaded less than 23 hours ago (`voice_expired` / `media_expired`, checked again just before the donation is written), and exactly a URL issued by `docs/uploads-api.md` for **this creator** in this environment's bucket (`<public base>/voice-messages/<slug>_…webm`, `<public base>/donation-media/<slug>_….<ext>`).
      - Anything else is refused: other host, other creator, query, fragment, encoded or relative paths.
      - The object must exist (an R2 HEAD, metadata only).
@@ -152,13 +155,31 @@ intent's advisory lock) and refuses a Stripe attempt for an India-routed or unkn
   `public.payment_refund_queue` (`queued` → `operator_confirmed` → `refunded` / `refund_partial` only from signed
   refund evidence, OD-S01-2; `evidence_overdue` 7 days after confirmation without it). For Stripe the operator asks
   the partner (P-5): no refund API call exists. `operator_confirmed` comes only from
-  `POST /api/v1/admin/payments/refund-queue/{payment_id}/confirm` (admin session + CSRF; `pay_` or `pi_` id; body
+  `POST /api/v1/admin/payments/refund-queue/{payment_id}/confirm` (admin session + CSRF + passkey; `pay_` or `pi_` id; body
   `reason` and `reference`: a Razorpay `rfnd_` id, or for Stripe a `re_` id or the partner's reference). It writes one
   append-only `payment_refund_confirmations` row (who, when, why, provider, reference) through the
-  `payment_refund_confirm` definer, which re-checks an active admin and that the payment is still `queued`; the queue
+  `payment_refund_confirm` definer, which takes the administrator from the approval, re-checks that they are active and
+  that the payment is still `queued`; the queue
   shows `operator_confirmed_by` and `refund_reference`. A payment already resolved through the older
   captured-without-donation resolve route (`pay_` only) shows `resolved` with that resolution's reason, actor and
   refund id, and cannot be confirmed again (409).
+- **Passkeys for both records (Q-111, migration 0134)**: confirming a refund and resolving a captured payment need an
+  approval of exactly that case, while step-up enforcement is `draft` too. Without one the answer is 403
+  `step_up_required` with the action, target and parameters to approve.
+  - The approval covers the provider, its account, the payment, order and donation, the alert, the captured amount and
+    currency, the amount already refunded by signed evidence, and the outcome with its reference and reason. The database
+    compares them with its own rows. An unknown value is bound as `null`: show "not known", never 0.
+  - Both lists (`refund-queue`, `captured-without-donation`) show every value of the case that the approval binds, so a
+    screen can refuse to offer an approval whose values differ from what it shows.
+  - Right before the record is written, after every other lock, the database locks the administrator's row and the row of
+    the session the approval was given in, and checks both again: active administrator, session not revoked and not
+    expired by the clock. Another live session of the same administrator does not count. If not: `not_authorized`.
+    A sign-out at the same time either comes first, and the call is refused, or waits until the record is stored. This change does not claim
+    complete protection against concurrent changes; the documented limits are in the internal design record.
+  - A refused call leaves the approval usable. A signed refund that arrives in between makes it stale.
+  - A payment whose refund is confirmed can no longer be resolved as well (409). It leaves the captured-payment list and
+    stays in the refund queue until the signed refund arrives.
+  - Confirmations from before 0134 have no `grant_id`: the administrator named there was not proven by a passkey.
   Operators list the queue with `GET /api/v1/admin/payments/refund-queue` (admin session, `no-store`; B5): oldest
   first, `state` = `open` (default: `queued`, `operator_confirmed` and `refund_partial`, so a confirmed refund stays
   listed until signed evidence arrives), one state, or `all`; `limit` 1-200, `offset`. The API role has SELECT on
@@ -285,7 +306,7 @@ credited at most once.
 
 **How it verifies each order:**
 - With the order's **own** account keys, it calls `GET /orders/{id}/payments`, the call the status poll makes. Nothing from a client is used.
-- **`verified`:** exactly one captured payment that pays exactly this order (order id, `captured`, exact subunit amount, currency). Reported: check the webhook delivery log, resend it from the Razorpay dashboard, and only then recover (§6a).
+- **`verified`:** exactly one captured payment that pays exactly this order (order id, `captured`, exact subunit amount, currency). Reported: follow `docs/operations/lost-payment-webhooks.md` (delivery log, replay through Razorpay support, and only then recover, §6a).
 - **`no_capture`:** none, `created`, `authorized`, `failed` or `refunded`. Nothing changes; an order is never failed or expired here.
 - **`multiple`** (more than one capture) and **`mismatch`:** reported and logged (`payment_reconcile_exception`), never applied, never refunded.
 - **`inconclusive`:** the account is not configured here. Reported.
@@ -336,9 +357,11 @@ auto-approved). It also writes one `payment_recovered` operator alert, the off-h
 `critical` above the threshold. The credit event's actor is `hyperchat_payrecovery`.
 
 Exit codes:
-- `0`: recovered or already paid;
+- `0`: recovered, or a webhook completed it while the command ran (`already_paid`);
 - `1`: refused by the database;
-- `2`: stopped in the tool, with nothing written.
+- `2`: stopped in the tool, with nothing written. A second run after a success stops here (`payment_status_success`).
+
+When to use it, and what to do for lost refunds and disputes: `docs/operations/lost-payment-webhooks.md`.
 
 ## 7. Dispute and provider-refund evidence (C1, migration 0029)
 **Record only.** Provider-initiated disputes (chargebacks) and refunds made at Razorpay are stored as evidence.
@@ -787,6 +810,34 @@ Shadow only: nothing here pays or settles (P-8).
     one. It answers `{"disabled": 0}` until the owner runs `ledger_set_fx_shares(true, limit in basis points, operator,
     approval reference, reason)`; it cannot be switched on without a limit, and switching off keeps the last one. No program
     calls it yet.
+- **Rejected donations (Q-25, Q-132, migration 0123):**
+  - *Payable needs approval.* `ledger_payout_figures` withholds (`o_held`) every donation that is not `approved` or
+    `auto_approved`, by its status at that moment and without a switch. The retained platform share leaves a rejected
+    donation out. Approval releases nothing else: holds, disputes, settlement and reserves act as before.
+  - *Already paid out.* A donation counts as paid when an unvoided instruction included it and that batch was exported.
+    Rejected after that, nothing moves by itself and the next payout is not lowered; the ledger check lists it under
+    `held_funds.paid_out_before_rejection` for the owner. A rejection between the build and the export refuses the batch
+    (`balance_changed`) at approval, manifest and export, also when other earnings cover the amount: every donation the
+    batch includes must still be payable. The payout build records what each instruction includes
+    (`ledger_payout_instruction_donations`). An instruction built before 0123 has no record: once exported, it counts if
+    it could have included the donation; a batch with one that is not exported yet is refused.
+  - *Held account.* `ledger_held_sync(donation)` (owner-only definer) moves what is left of a rejected donation out of the
+    creator's and the platform's shares into the component `held`, and reverses its commission, by added `held_move`
+    entries (signed). An approval moves it back. It always posts the difference to the target, so refunds, lost disputes
+    and the final exchange rate change the held money, and each status change moves it once. `pending` moves nothing.
+    Results: `moved_to_held`, `adjusted`, `moved_back`, `unchanged`, `pending`, `already_paid`, `before_start`,
+    `pay15_hold`, `reversal_pending`, `not_recognized`.
+  - *No function releases or uses the held money.* That needs the accountant and the owner's own approval.
+  - *Reports.* The ledger check has the total on its own line (`held_funds.held_inr_paise`) and the invariant L9 (every
+    move balances, nothing negative is held, a rejected donation keeps nothing in its shares after its newest move). The
+    administrators' ledger totals show `held_move` / `held` on their own lines.
+  - *Commission.* None is accrued on a donation that is not approved, and an accrued one is blocked
+    (`donation_not_approved`) until the donation is approved and its money is back.
+  - *Activation:* `hyperchat_ledger_poster` may run `ledger_held_pending_gated(max)` only. It answers `{"disabled": 0}`
+    until the owner runs `ledger_set_held_funds(true, operator, approval reference, reason)`. No program calls it yet.
+    Donations booked before the first switch-on are listed (`held_funds.not_moved`), never moved. The payout figures
+    do not wait for the walker to withhold a donation. The one difference with the walker on: a donation approved again is
+    payable only after its money was moved back.
 - **L-FX-1:** `ledger_fx_unsettled(streamer, as_of)` (owner-only) lists the provisional conversions that no settlement
   record explains yet: since 0098, every recognized non-INR donation on either gateway, and since 0122 every
   Stripe donation, without a record (a bare fx entry explains nothing). They block those donations' payouts: `ledger_payout_figures` does so since 0122, by the final-share

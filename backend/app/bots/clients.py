@@ -53,14 +53,22 @@ def _classify(platform: str, response: httpx.Response) -> None:
     raise Permanent(f"{platform}_rejected")
 
 
+class Unreadable(Retryable):
+    """The platform accepted the request (2xx), but its answer cannot be read."""
+
+
 async def _send(platform: str, transport, method: str, url: str, **kwargs) -> httpx.Response:
+    error = Retryable
     try:
-        async with httpx.AsyncClient(transport=transport, timeout=TIMEOUT, follow_redirects=False) as client:
-            response = await client.request(method, url, **kwargs)
+        async with (httpx.AsyncClient(transport=transport, timeout=TIMEOUT, follow_redirects=False) as client,
+                    client.stream(method, url, **kwargs) as response):
+            if response.is_success:  # accepted, whatever happens to the body
+                error = Unreadable
+            await response.aread()
     except httpx.TimeoutException:
-        raise Retryable(f"{platform}_timeout") from None
+        raise error(f"{platform}_timeout") from None
     except httpx.HTTPError:
-        raise Retryable(f"{platform}_network") from None
+        raise error(f"{platform}_network") from None
     _classify(platform, response)
     return response
 
@@ -118,10 +126,15 @@ class DiscordClient:
         try:
             return response.json() if response.content else {}
         except ValueError:
-            raise Retryable("discord_malformed") from None
+            raise Unreadable("discord_malformed") from None
 
     async def create_message(self, channel_id: str, payload: dict) -> str:
-        return str((await self.call("POST", f"/channels/{int(channel_id)}/messages", payload)).get("id", ""))
+        """The message id; "" when Discord accepted the message but its answer cannot be read (never sent again)."""
+        try:
+            message = await self.call("POST", f"/channels/{int(channel_id)}/messages", payload)
+        except Unreadable:
+            return ""
+        return str(message.get("id") or "") if isinstance(message, dict) else ""
 
     async def open_dm(self, user_id: str) -> str:
         return str((await self.call("POST", "/users/@me/channels", {"recipient_id": str(int(user_id))})).get("id", ""))
