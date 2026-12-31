@@ -2,6 +2,7 @@
 S8 quarantine marker and the single restore-and-verify path. Moved byte-for-byte from test_verify_db.py so the unit
 tests (test_verify_rev7_units.py) can import them without the database test module. No behaviour change."""
 import os
+import re
 
 import pytest
 
@@ -211,3 +212,39 @@ def restore_and_verify(before, restore, *, connect, read_state, ident, quarantin
             detail += f"\n(the quarantine marker could not be written: {werr!r})"
         exit_(f"S8: DB-X restoration failed or unverifiable; exclusive cluster port {ident.get('port')} sysid "
               f"{ident.get('sysid')} is QUARANTINED ({marker}). Original error:\n{detail}", returncode=3)
+
+
+# ── the administrator reads' own check, taken out or weakened (owner decision 2026-12-23) ─────────────────────────
+ADMIN_READS = ("ledger_admin_summary", "ledger_admin_entries")
+SESSION_READS = (*ADMIN_READS, "ledger_settlement_preview")  # they ask admin_session_present (0122)
+_ADMIN_CHECK = "IF NOT public.admin_session_present(p_actor) THEN"
+_IN_THE_READ = """IF NOT EXISTS (SELECT 1 FROM public.sessions live JOIN public.users person ON person.id = live.user_id
+                       WHERE person.id = p_actor AND person.role = 'admin' AND person.is_active
+                         AND live.revoked_at IS NULL AND live.idle_expires_at > clock_timestamp()
+                         AND live.absolute_expires_at > clock_timestamp()) THEN"""
+WEAKER_ADMIN_CHECKS = {
+    "removed": "IF false THEN",
+    "active only": "IF NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active) THEN",
+    "in the read": _IN_THE_READ,  # the same check, but as of the statement or the cursor: the read is STABLE
+    "transaction time": _IN_THE_READ.replace("clock_timestamp()", "now()"),
+}
+# admin_session_present itself, weakened: (what is replaced, by what) in its CREATE FUNCTION text
+WEAKER_SESSION_CHECKS = {
+    "removed": (r"RETURN EXISTS \(.*?\);", "RETURN true;"),
+    "active only": (r"public\.sessions live JOIN public\.users person ON person\.id = live\.user_id(.*?) AND "
+                    r"person\.is_active\s.*?\);", r"public.users person\1 AND person.is_active);"),
+    "transaction time": (r"clock_timestamp\(\)", "now()"),
+    "any isolation level": (r"IF current_setting.*?END IF;", ""),
+}
+
+
+def weaken_admin_check(sql: str, how: str) -> str:
+    """The function's text with its one administrator check replaced; everything else stays byte for byte."""
+    assert sql.count(_ADMIN_CHECK) == 1, sql.count(_ADMIN_CHECK)
+    return sql.replace(_ADMIN_CHECK, WEAKER_ADMIN_CHECKS[how])
+
+
+def weaken_session_check(sql: str, how: str) -> str:
+    out, n = re.subn(*WEAKER_SESSION_CHECKS[how], sql, flags=re.S)
+    assert n == (2 if how == "transaction time" else 1), n
+    return out

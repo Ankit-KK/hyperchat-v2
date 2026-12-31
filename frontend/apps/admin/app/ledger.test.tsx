@@ -143,7 +143,9 @@ describe("ledger (shadow)", () => {
     expect(screen.getByText("Creator block: gate closed (1)")).toBeTruthy();
     expect(screen.getByText("Donation block: chargeback open (2)")).toBeTruthy();
     expect(
-      screen.getByText(/would exclude this creator: the creator has a foreign-currency donation/),
+      screen.getByText(
+        /would exclude this creator: a foreign-currency donation of the creator does not match/,
+      ),
     ).toBeTruthy();
     expect(ledgerPaths()).toEqual(["/api/v1/admin/ledger/creators/s1/summary"]);
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });

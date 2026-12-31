@@ -9,7 +9,7 @@ const calls: { name: string; args: unknown[] }[] = [];
 let answers: Record<string, () => Result>;
 vi.mock("../lib/api", () => ({
   agency: Object.fromEntries(
-    ["creators", "agreements"].map((name) => [
+    ["creators", "agreements", "terminationRequests"].map((name) => [
       name,
       async (...args: unknown[]) => {
         calls.push({ name, args });
@@ -46,6 +46,7 @@ beforeEach(() => {
   answers = {
     creators: () => ok({ total: 1, creators: [creator()] }),
     agreements: () => ok({ total: 1, agreements: [agreement()] }),
+    terminationRequests: () => ok({ requests: [] }),
   };
 });
 afterEach(cleanup);

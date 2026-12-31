@@ -251,10 +251,7 @@ def _session_state(data: dict, session_id: str) -> SessionState:
 # Q-106 condition 1: the reading processes hold a restricted rk_ key with read rights only (set in the Dashboard: the
 # prefix proves restricted, not read-only), and their client also sends nothing but a GET of these paths.
 READ_ONLY_PATHS = tuple(re.compile(p) for p in (
-    r"/(checkout/sessions|refunds|disputes)(\?[A-Za-z0-9_%=&.\[\]-]*)?", r"/checkout/sessions/cs_[A-Za-z0-9_]{1,250}",
-    r"/payment_intents/pi_[A-Za-z0-9_]{1,250}", r"/charges/(ch|py)_[A-Za-z0-9_]{1,250}",
-    r"/refunds/(re|pyr)_[A-Za-z0-9_]{1,250}", r"/disputes/(du|dp)_[A-Za-z0-9_]{1,250}",
-    r"/(charges|refunds)\?[A-Za-z0-9_%=&.\[\]-]*",
+    r"/(checkout/sessions|refunds|disputes)\?[A-Za-z0-9_%=&]+", r"/checkout/sessions/cs_[A-Za-z0-9_]{1,250}",
 ))
 
 

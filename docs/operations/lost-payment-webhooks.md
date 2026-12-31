@@ -77,7 +77,7 @@ Continue only when steps 2 and 3 are done.
 Use `stripe_reconciler_resolutions` only for a finding that the owner has checked to be harmless, never to finish a
 real refund or dispute. Only the database owner can write it, once per finding.
 
-## What the Stripe monitor compares (needs migration 0128)
+## What the Stripe monitor compares (needs migration 0153)
 - Each run lists the new refunds and disputes, and again the refunds created in the last 50 days and the disputes of the
   last 180 days. If a listing fails, the run fails.
 - A listed refund or dispute agrees only when the current signed evidence of its id is in exactly that state (same

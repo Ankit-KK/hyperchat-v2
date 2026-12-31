@@ -7,7 +7,7 @@ import type { ApiResult } from "@hyperchat/api-client";
  * nothing here may add one.
  */
 export type AgencyState = { status: string; portal_access?: string };
-export type Section = "overview" | "creators" | "agreements" | "invitations" | "invoices";
+export type Section = "overview" | "creators" | "agreements" | "invitations" | "invoices" | "profile";
 
 export type PortalView = {
   sections: Section[];
@@ -30,7 +30,9 @@ export function portalView(agency: AgencyState): PortalView {
   const restricted = agency.portal_access !== undefined && agency.portal_access !== "full";
   const active = agency.status === "active";
   return {
-    sections: restricted ? ["invoices"] : ["overview", "creators", "agreements", "invitations", "invoices"],
+    sections: restricted
+      ? ["invoices"]
+      : ["overview", "creators", "agreements", "invitations", "invoices", "profile"],
     canInvite: active && !restricted,
     canSubmit: active || restricted,
     notice: restricted ? RESTRICTED_NOTICE : agency.status === "suspended" ? SUSPENDED_NOTICE : null,

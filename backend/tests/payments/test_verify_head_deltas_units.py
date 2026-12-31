@@ -2,6 +2,8 @@
 items 1-8). No head and no migration: the snapshot proves every existing head's expectations, derived baselines and
 I10 verdicts are unchanged, and fixture-only heads (9997-0061, never registered) exercise each new key."""
 
+import ast
+import importlib.util
 import json
 import re
 from pathlib import Path
@@ -10,11 +12,14 @@ import pytest
 
 from app.payments import verify
 from app.payments.verify import OWNER, OWNER_ONLY, _delta, _fn, head_expectations, i10_problems
+from tests.payments import receipt_standin
 from tests.payments import verify_head_snapshot as snapshot
 from tests.payments.test_verify_rev7_units import (
-    ROLES_SQL, FakeConn, FakeCursor, _head_inputs, _privilege_targets, acl_value_problems, registry_problems, run,
-    schema_usage_problems,
+    ROLES_SQL, VERSIONS_DIR, FakeConn, FakeCursor, _head_inputs, _privilege_targets, _RecordingOp, _statement_objects,
+    acl_value_problems, registry_problems, run, schema_usage_problems,
 )
+from tests.payments.verify_helpers import ADMIN_READS, SESSION_READS, WEAKER_ADMIN_CHECKS, WEAKER_SESSION_CHECKS, \
+    weaken_admin_check, weaken_session_check
 
 FIXTURE = json.loads((Path(__file__).with_name("verify_head_snapshot_0034_0051.json")).read_text(encoding="utf-8"))
 SNAPSHOT_HEADS = [f"{i:04d}" for i in range(34, 52)]  # generated from 6a-2.10 (c1e49a9); 0034-0050 = the 6a-2.9 digests
@@ -839,7 +844,9 @@ def test_load_reads_the_union_and_row_security_refuses_only_within_the_database_
         assert r["status"] != "refused", r.get("reason")
         union = verify.all_heads()
         assert params[verify.CAT_TABLE_ACL]["rels"] == list(union.rights_relations) and SECRETS in union.rights_relations
-        assert params[verify.CAT_TRIGGERS]["rels"] == list(union.trigger_relations)
+        assert params[verify.CAT_TRIGGERS]["rels"] == [
+            *union.trigger_relations, "agency_finance_switches", "agency_invoice_payment_voids",
+            "agency_invoice_payments"]  # 0123: in scope for their triggers only
         assert params[verify.CAT_RULES]["rels"] == list(union.read_relations)  # 6a-2.11: the widest scope
         assert params[verify.CAT_FUNCTIONS]["names"] == sorted(union.functions) and HMAC in union.functions
     assert SECRETS in params[verify.CAT_RELATIONS]["rels"]
@@ -1853,17 +1860,22 @@ FIXTURE_LEDGER_READS = json.loads((Path(__file__).with_name(f"verify_head_snapsh
                                   .read_text(encoding="utf-8"))
 
 
-def test_the_admin_ledger_reads_head_moves_no_payment_expectation():
-    """Head 0093 (read-only definers over the shadow ledger, EXECUTE hyperchat_app): no table, grant, trigger or
-    payment object changes, so its expectations are the viewer terms head's (0092) exactly; pinned by its fixture."""
+def test_the_admin_ledger_reads_head_adds_only_its_two_pinned_readers():
+    """Head 0093 (read-only definers over the shadow ledger, EXECUTE hyperchat_app): the summary and the entries are
+    pinned; every other expectation is the viewer terms head's (0092) exactly; pinned by its fixture."""
     snap = snapshot.canonical(after_fields(LEDGER_READS_HEAD))
     assert list(FIXTURE_LEDGER_READS["heads"]) == [LEDGER_READS_HEAD]
     assert snapshot.digest(snap) == FIXTURE_LEDGER_READS["heads"][LEDGER_READS_HEAD]
     assert snap == FIXTURE_LEDGER_READS["snapshots"][FIXTURE_LEDGER_READS["heads"][LEDGER_READS_HEAD]]
     assert snapshot.behaviour(i10_problems, snap, LEDGER_READS_HEAD) == FIXTURE_LEDGER_READS["behaviours"][
         FIXTURE_LEDGER_READS["behaviour_heads"][LEDGER_READS_HEAD]]
-    assert snap == snapshot.canonical(after_fields(TERMS_HEAD))
     assert found(at(LEDGER_READS_HEAD), LEDGER_READS_HEAD) == []
+    before, reads = snapshot.canonical(after_fields(TERMS_HEAD)), set(ADMIN_READS)
+    assert not reads & set(before["functions"]) and reads <= set(snap["definers"])
+    assert {n: snap["fn_acls"][n] for n in reads} == {n: ["hyperchat_app"] for n in reads}
+    for k in ("functions", "pins", "fn_acls"):
+        snap[k] = {n: x for n, x in snap[k].items() if n not in reads}
+    assert {**snap, "definers": [n for n in snap["definers"] if n not in reads]} == before
 SETTLEMENT_HEAD = "0094"  # shared ledger item 5, settlement records
 FIXTURE_SETTLEMENT = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SETTLEMENT_HEAD}.json"))
                                 .read_text(encoding="utf-8"))
@@ -2039,9 +2051,9 @@ FIXTURE_REASONS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{R
                              .read_text(encoding="utf-8"))
 
 
-def test_the_payout_block_reasons_head_moves_no_payment_expectation():
-    """Head 0100 (two read-only admin readers re-rendered, same signatures and ACL): its expectations are the preceding
-    head's exactly; pinned by its fixture."""
+def test_the_payout_block_reasons_head_repins_only_the_summary():
+    """Head 0100 (two read-only admin readers re-rendered, same signatures and ACL): the summary's body is pinned again;
+    every other expectation is the preceding head's exactly; pinned by its fixture."""
     heads = list(verify.HEAD_DELTAS)
     snap = snapshot.canonical(after_fields(REASONS_HEAD))
     assert list(FIXTURE_REASONS["heads"]) == [REASONS_HEAD]
@@ -2049,7 +2061,8 @@ def test_the_payout_block_reasons_head_moves_no_payment_expectation():
     assert snap == FIXTURE_REASONS["snapshots"][FIXTURE_REASONS["heads"][REASONS_HEAD]]
     assert snapshot.behaviour(i10_problems, snap, REASONS_HEAD) == FIXTURE_REASONS["behaviours"][
         FIXTURE_REASONS["behaviour_heads"][REASONS_HEAD]]
-    assert snap == snapshot.canonical(after_fields(heads[heads.index(REASONS_HEAD) - 1]))
+    before = snapshot.canonical(after_fields(heads[heads.index(REASONS_HEAD) - 1]))
+    assert snap["pins"].pop("ledger_admin_summary") != before["pins"].pop("ledger_admin_summary") and snap == before
     assert found(at(REASONS_HEAD), REASONS_HEAD) == []
 
 
@@ -2107,6 +2120,25 @@ def test_the_fee_hardening_head_re_pins_the_rate_definer_and_adds_one_reader_onl
     assert set(snap["definers"]) - set(before["definers"]) == {reader}
     assert all(snap[k] == before[k] for k in ("triggers", "runtime_rights", "roles"))
     assert found(at(FEE_HEAD), FEE_HEAD) == []
+
+
+REPORTS_HEAD = "0151"  # monthly reports and agency statements (Q-13)
+FIXTURE_REPORTS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{REPORTS_HEAD}.json"))
+                             .read_text(encoding="utf-8"))
+
+
+def test_the_monthly_reports_head_moves_no_payment_expectation():
+    """Head 0151 (reports, information only): none of its objects is a PAY-15 payment object; its expectations are the
+    preceding head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(REPORTS_HEAD))
+    assert list(FIXTURE_REPORTS["heads"]) == [REPORTS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_REPORTS["heads"][REPORTS_HEAD]
+    assert snap == FIXTURE_REPORTS["snapshots"][FIXTURE_REPORTS["heads"][REPORTS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, REPORTS_HEAD) == FIXTURE_REPORTS["behaviours"][
+        FIXTURE_REPORTS["behaviour_heads"][REPORTS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(REPORTS_HEAD) - 1]))
+    assert found(at(REPORTS_HEAD), REPORTS_HEAD) == []
 
 
 COUNTRIES_HEAD = "0103"  # Partner Program international agency support
@@ -2431,11 +2463,24 @@ def test_a_role_may_hold_create_on_the_schema_only_between_its_own_grant_and_rev
                 [usage, f"DO $$ BEGIN {give}; END $$", take], [usage, *(s.replace(HISTORY, "hyperchat_app") for s in (give, take))]):
         assert schema_usage_problems(bad, delta), bad
     assert schema_usage_problems([give, take], verify.HEAD_DELTAS["0099"])  # a head that gives no role a function
-    # Q-89 approves it for this role and this schema only: no later head may name another function owner
-    assert {(h, r) for h, d in verify.HEAD_DELTAS.items() for r in d["owners"].values()} == {(ACCOUNT_HISTORY_HEAD, HISTORY)}
+    # Q-89 approves it for this role and this schema at 0114, the owner's approval of 2026-12-26 for this role and this
+    # function at 0150 (upgrade and downgrade): no other head may name a function owner
+    assert {(h, n, r) for h, d in verify.HEAD_DELTAS.items() for n, r in d["owners"].items()} == {
+        (ACCOUNT_HISTORY_HEAD, HISTORY_FN, HISTORY), (RESERVES_HEAD, HISTORY_FN, HISTORY)}
+    assert {p.name[:4] for p in VERSIONS_DIR.glob("*.py") if re.search(r"\bCREATE ON SCHEMA\b", p.read_text(encoding="utf-8"))
+            } == {ACCOUNT_HISTORY_HEAD, RESERVES_HEAD}
     assert schema_usage_problems([usage, give.replace("public", "zz"), take.replace("public", "zz")], delta)
     statements, _ = _head_inputs(ACCOUNT_HISTORY_HEAD)  # the migration itself
     assert [s for s in statements if "CREATE ON SCHEMA" in s] == [give, take]
+    for _, both in _both_directions(RESERVES_HEAD):  # between the two: that one function, as that role
+        assert [s for s in both if "CREATE ON SCHEMA" in s] == [give, take]
+        inside = both[both.index(give) + 1:both.index(take)]
+        rights = [s for s in statements if s.startswith(("REVOKE ALL ON FUNCTION", "GRANT EXECUTE ON FUNCTION")) and HISTORY_FN in s]
+        assert len(rights) == 2  # 0114's own two
+        assert [*inside[:2], *inside[3:]] == [
+            f"SET LOCAL ROLE {HISTORY}", f"DROP FUNCTION public.{HISTORY_FN}(timestamptz, timestamptz)", *rights,
+            "SET LOCAL ROLE hyperchat_owner"]
+        assert re.findall(r"CREATE (?:OR REPLACE )?\w+ (\S+?)\(", inside[2]) == [f"public.{HISTORY_FN}"]
 
 
 AGENCY_SESSION_HEAD = "0115"  # a revoked agency session is final
@@ -2569,14 +2614,541 @@ def test_the_obs_links_head_moves_no_payment_expectation():
     assert found(at(OBS_LINKS_HEAD), OBS_LINKS_HEAD) == []
 
 
-G6_HEAD = "0128"  # Q92-G6: the Stripe reconciler compares the listed state
+FINAL_SHARES_HEAD = "0122"  # Q-10: both shares at the evidenced final rate
+FIXTURE_FINAL_SHARES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{FINAL_SHARES_HEAD}.json"))
+                                  .read_text(encoding="utf-8"))
+FINAL_SHARES_FNS = {"admin_session_present", "ledger_fx_shares_settle", "ledger_fx_shares_settle_pending", "ledger_fx_refund_settle",
+                    "ledger_fx_evidence_state", "ledger_fx_account_holds", "ledger_set_fx_shares",
+                    "ledger_fx_shares_pending_gated"}
+FINAL_SHARES_RULES = {"ledger_settlement_confirmed", "ledger_fx_settlement_usable", "ledger_fx_line_usable",
+                      "ledger_fx_rate_state", "ledger_settlement_receipt_verified"}  # which evidence counts (Q-115): owner-only, not definers
+FINAL_SHARES_REPLACED = {"ledger_post_donation", "ledger_post_stripe_donation", "ledger_reversal_state",
+                         "agency_commission_post", "payout_blocks_in_force", "ledger_payout_figures",
+                         "ledger_payout_shadow_build", "ledger_payout_batch_close", "ledger_fx_settle",
+                         "ledger_fx_unsettled", "ledger_fx_settle_pending", "ledger_settlement_ready",
+                         "ledger_settlement_rematch", "ledger_settlement_receipt_record",
+                         "ledger_settlement_sync_apply", "ledger_settlement_preview", "ledger_admin_summary", "ledger_admin_entries"}
+
+
+def test_the_final_shares_head_adds_two_owner_only_definers_and_repins_only_the_bodies_it_replaces():
+    """Head 0122: seven owner-only definers and the poster's gated walker, five owner-only rules that are no definers, three
+    append-only tables, 0097's fence on ten more relations and the replaced bodies above; every signature, ACL and role is the preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(FINAL_SHARES_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(FINAL_SHARES_HEAD))
+    assert list(FIXTURE_FINAL_SHARES["heads"]) == [FINAL_SHARES_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_FINAL_SHARES["heads"][FINAL_SHARES_HEAD]
+    assert snap == FIXTURE_FINAL_SHARES["snapshots"][FIXTURE_FINAL_SHARES["heads"][FINAL_SHARES_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, FINAL_SHARES_HEAD) == FIXTURE_FINAL_SHARES["behaviours"][
+        FIXTURE_FINAL_SHARES["behaviour_heads"][FINAL_SHARES_HEAD]]
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == (
+        FINAL_SHARES_FNS | FINAL_SHARES_RULES | FINAL_SHARES_REPLACED)
+    assert set(snap["definers"]) - set(before["definers"]) == FINAL_SHARES_FNS
+    tables = ("ledger_fx_share_settlements", "ledger_fx_refund_settlements", "ledger_fx_shares_switch")
+    fenced = ("ledger_fx_share_settlements", "ledger_fx_settlements", "ledger_settlement_lines",
+              "ledger_settlement_matches", "ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states",
+              "ledger_settlement_line_states", "ledger_settlement_discrepancies", "ledger_settlement_receipts")
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        f"{t}.{t}_{s}" for t in tables for s in ("append_only", "append_only_truncate")} | {
+        f"{t}.{t}_payout_fence" for t in fenced}
+    assert all(snap["runtime_rights"][t] == [] for t in tables)
+    assert {n: snap["fn_acls"][n] for n in FINAL_SHARES_FNS | FINAL_SHARES_RULES if snap["fn_acls"][n]} == {
+        "ledger_fx_shares_pending_gated": ["hyperchat_ledger_poster"]}
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in FINAL_SHARES_FNS | FINAL_SHARES_RULES} == before[k], k
+    assert snap["roles"] == before["roles"]
+    assert found(at(FINAL_SHARES_HEAD), FINAL_SHARES_HEAD) == []
+
+
+@pytest.mark.parametrize("how", WEAKER_ADMIN_CHECKS)
+@pytest.mark.parametrize("name", SESSION_READS)
+def test_an_administrator_read_without_its_full_check_is_body_drift(name, how):
+    """Both texts come from the migration: its own body is the pinned one, the weakened one is flagged. No database;
+    test_verify_db alters the real function."""
+    statements, _ = _head_inputs(FINAL_SHARES_HEAD)
+    (sql,) = [s for s in statements if f"FUNCTION public.{name}(" in s]
+
+    def verdict(text):
+        cat = at(FINAL_SHARES_HEAD)
+        (row,) = [r for r in cat["functions"] if r["name"] == name]
+        row["src"] = _statement_objects([text])[0][name]
+        return found(cat, FINAL_SHARES_HEAD)
+    assert verdict(sql) == []
+    assert verdict(weaken_admin_check(sql, how)) == ["body_drift"]
+
+
+@pytest.mark.parametrize("how", WEAKER_SESSION_CHECKS)
+def test_a_weaker_session_check_of_the_reads_is_body_drift(how):
+    statements, _ = _head_inputs(FINAL_SHARES_HEAD)
+    (sql,) = [s for s in statements if "FUNCTION public.admin_session_present(" in s and "$$" in s]
+    cat = at(FINAL_SHARES_HEAD)
+    (row,) = [r for r in cat["functions"] if r["name"] == "admin_session_present"]
+    row["src"] = _statement_objects([sql])[0]["admin_session_present"]
+    assert found(cat, FINAL_SHARES_HEAD) == []
+    row["src"] = _statement_objects([weaken_session_check(sql, how)])[0]["admin_session_present"]
+    assert found(cat, FINAL_SHARES_HEAD) == ["body_drift"]
+
+
+
+@pytest.mark.parametrize("answer", ["true", "p_receipt IS NOT NULL"])
+def test_a_verified_receipt_rule_that_says_yes_is_body_drift(answer):
+    """0122's own text answers no for every receipt and is the pinned one; any other answer is reported."""
+    statements, _ = _head_inputs(FINAL_SHARES_HEAD)
+    name = receipt_standin.FUNCTION
+    (sql,) = [s for s in statements if f"CREATE FUNCTION public.{name}(" in s]
+    assert re.sub(r"--.*", "", sql.split("$$")[1]).split() == ["SELECT", "false"]
+    cat = at(FINAL_SHARES_HEAD)
+    (row,) = [r for r in cat["functions"] if r["name"] == name]
+    row["src"] = _statement_objects([sql])[0][name]
+    assert found(cat, FINAL_SHARES_HEAD) == []
+    assert sql.count("SELECT false") == 1
+    row["src"] = _statement_objects([sql.replace("SELECT false", f"SELECT {answer}")])[0][name]
+    assert found(cat, FINAL_SHARES_HEAD) == ["body_drift"]
+
+
+def test_nothing_the_product_ships_knows_the_receipt_stand_in_or_changes_the_rule():
+    """The stand-in is a test's. The application names the rule only where it is pinned and protected, and one migration
+    writes its text; the migration that brings the real verification edits this test."""
+    root = Path(__file__).resolve().parents[3]
+    texts = {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8", errors="replace")
+             for top in ("backend/app", "database", "deploy") for p in (root / top).rglob("*")
+             if p.is_file() and p.suffix != ".pyc"}
+    assert len(texts) > 200
+    for word in (receipt_standin.MARK, receipt_standin.test_only_receipts_count_as_verified.__name__, "receipt_standin",
+                 receipt_standin.standin_sql("true")):
+        assert [p for p, t in texts.items() if word in t] == [], word
+    named = {p for p, t in texts.items() if receipt_standin.FUNCTION in t}
+    assert named == {"backend/app/payments/verify.py", "backend/app/backup/protected_objects.json",
+                     "database/migrations/versions/0122_ledger_fx_final_shares.py", "database/tests/test_migrations.py"}
+
+@pytest.mark.parametrize("column, value, problem", [("provolatile", "s", "function_attr:provolatile"),
+                                                    ("prosecdef", False, "security")])
+def test_the_session_check_of_the_reads_stays_volatile_and_a_definer(column, value, problem):
+    cat = at(FINAL_SHARES_HEAD)
+    (row,) = [r for r in cat["functions"] if r["name"] == "admin_session_present"]
+    row[column] = value
+    assert found(cat, FINAL_SHARES_HEAD) == [problem]
+
+
+HELD_FUNDS_HEAD = "0123"  # Q-25, Q-132: only an approved donation is payable; a rejected one's money is held apart
+FIXTURE_HELD_FUNDS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{HELD_FUNDS_HEAD}.json"))
+                                .read_text(encoding="utf-8"))
+HELD_FUNDS_ACLS = {"ledger_payout_exported": ["hyperchat_readonly"], "ledger_payout_donations": ["hyperchat_readonly"],
+                   "ledger_held_sync": [], "ledger_set_held_funds": [],
+                   "ledger_held_pending_gated": ["hyperchat_ledger_poster"],
+                   "payout_safeguards_missing": [], "agency_payment_safeguards_missing": [], "payout_safeguard_guard": [],
+                   "agency_payment_safeguard_guard": []}
+HELD_FUNDS_REPLACED = {"ledger_payout_figures", "ledger_payout_shadow_build", "ledger_fx_shares_settle",
+                       "ledger_fx_account_holds", "agency_commission_post", "ledger_admin_entries",
+                       "ledger_payout_batch_problem"}
+# 0106's trigger functions, unchanged, compared from this head on
+HELD_FUNDS_ADOPTED = {"agency_invoice_payment_correction_guard", "agency_invoice_payment_reference_claim",
+                      "agency_invoice_payment_reference_release"}
+
+
+def test_the_held_funds_head_adds_its_functions_and_repins_only_the_bodies_it_replaces():
+    """Head 0123: two reader functions behind the payout figures, two owner-only definers and the poster's gated walker,
+    three append-only tables, the payout fence on three relations, seven replaced bodies, two lists of safeguards with
+    their guard on seven tables, and the triggers of three agency payment tables with their functions; nothing else."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(HELD_FUNDS_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(HELD_FUNDS_HEAD))
+    assert list(FIXTURE_HELD_FUNDS["heads"]) == [HELD_FUNDS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_HELD_FUNDS["heads"][HELD_FUNDS_HEAD]
+    assert snap == FIXTURE_HELD_FUNDS["snapshots"][FIXTURE_HELD_FUNDS["heads"][HELD_FUNDS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, HELD_FUNDS_HEAD) == FIXTURE_HELD_FUNDS["behaviours"][
+        FIXTURE_HELD_FUNDS["behaviour_heads"][HELD_FUNDS_HEAD]]
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == (
+        set(HELD_FUNDS_ACLS) | HELD_FUNDS_REPLACED | HELD_FUNDS_ADOPTED)
+    assert set(snap["definers"]) - set(before["definers"]) == {
+        "ledger_held_sync", "ledger_set_held_funds", "ledger_held_pending_gated"} | HELD_FUNDS_ADOPTED
+    tables = ("ledger_held_moves", "ledger_payout_instruction_donations", "ledger_held_funds_switch")
+    agency = ("agency_finance_switches", "agency_invoice_payments", "agency_invoice_payment_voids")
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        f"{t}.{t}_{s}" for t in tables + agency for s in ("append_only", "append_only_truncate")} | {
+        "agency_invoice_payments.agency_invoice_payments_correction",
+        "agency_invoice_payments.agency_invoice_payments_claim",
+        "agency_invoice_payment_voids.agency_invoice_payment_voids_release"} | {
+        f"{t}.{t}_payout_fence" for t in ("ledger_payout_instruction_donations", "ledger_payout_batch_lines",
+                                          "ledger_payout_batch_events")} | {
+        f"{t}.{t}_safeguard" for t in (
+            "ledger_payout_approval_policy", "ledger_payout_manifests", "ledger_payout_exports",
+            "ledger_payout_export_deliveries", "payment_payout_clearances", "agency_finance_switches",
+            "agency_invoice_payments")}
+    assert all(snap["runtime_rights"][t] == [] for t in tables)
+    assert {n: snap["fn_acls"][n] for n in HELD_FUNDS_ACLS} == HELD_FUNDS_ACLS
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in set(HELD_FUNDS_ACLS) | HELD_FUNDS_ADOPTED} == before[k], k
+    assert all(snap["fn_acls"][n] == [] for n in HELD_FUNDS_ADOPTED)
+    assert snap["roles"] == before["roles"]
+    assert found(at(HELD_FUNDS_HEAD), HELD_FUNDS_HEAD) == []
+
+
+OWNER_RECORDS_HEAD = "0124"  # Q-11: settlement evidence is the recorded owner's
+FIXTURE_OWNER_RECORDS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{OWNER_RECORDS_HEAD}.json"))
+                                   .read_text(encoding="utf-8"))
+
+
+def test_the_owner_records_head_opens_only_the_receipt_and_the_closed_transfer_to_the_app_and_guards_every_table():
+    """Head 0124: four new app definers (the receipt writer; the closed transfer's preview, record and list), three
+    owner-only functions, six append-only tables and an insert guard on eight; every other signature, ACL and role is the
+    preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(OWNER_RECORDS_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(OWNER_RECORDS_HEAD))
+    fixture = FIXTURE_OWNER_RECORDS
+    assert list(fixture["heads"]) == [OWNER_RECORDS_HEAD]
+    assert snapshot.digest(snap) == fixture["heads"][OWNER_RECORDS_HEAD]
+    assert snap == fixture["snapshots"][fixture["heads"][OWNER_RECORDS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, OWNER_RECORDS_HEAD) == fixture["behaviours"][
+        fixture["behaviour_heads"][OWNER_RECORDS_HEAD]]
+    new = {"ledger_settlement_owner_grant", "ledger_settlement_owner_guard", "ledger_settlement_transfer_check"}
+    app = {"ledger_settlement_receipt_record", "ledger_settlement_transfer_preview", "ledger_settlement_transfer_record",
+           "ledger_settlement_transfers_list"}
+    tables = {"ledger_settlement_transfers", "ledger_settlement_transfer_payouts", "ledger_settlement_transfer_retentions",
+              "ledger_settlement_retention_classes", "ledger_settlement_documents", "ledger_settlement_transfer_deductions"}
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == new | app | {
+        "ledger_settlement_import", "ledger_settlement_preview", "ledger_settlement_receipts_list"}
+    assert set(snap["definers"]) - set(before["definers"]) == app
+    assert all(snap["fn_acls"][n] == ["hyperchat_app"] for n in app) and all(snap["fn_acls"][n] == [] for n in new)
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in new | app} == {
+            n: v for n, v in before[k].items() if n not in app}, k
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        *(f"{t}.{t}_{suffix}" for t in tables for suffix in ("append_only", "append_only_truncate")),
+        *(f"{t}.{t}_owner_guard" for t in ("ledger_settlement_batches", "ledger_settlement_receipts", *tables))}
+    assert all(snap["runtime_rights"][t] == [] for t in tables) and snap["roles"] == before["roles"]
+    assert found(at(OWNER_RECORDS_HEAD), OWNER_RECORDS_HEAD) == []
+
+
+PAYEE_BINDING_HEAD = "0133"  # the payee verification's passkey covers what is recorded
+AGENCY_PAYMENT_LIST = "agency_payment_safeguards_missing"
+FIXTURE_PAYEE_BINDING = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PAYEE_BINDING_HEAD}.json"))
+                                   .read_text(encoding="utf-8"))
+
+
+def test_the_payee_binding_head_repins_only_the_list_of_agency_payment_safeguards():
+    """Head 0133: one pin moves, the text of 0123's list; every other expectation is the preceding head's exactly; pinned
+    by its fixture. The pin is the migration's own text, and its agency function is not a PAY-15 object."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(PAYEE_BINDING_HEAD))
+    assert list(FIXTURE_PAYEE_BINDING["heads"]) == [PAYEE_BINDING_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_PAYEE_BINDING["heads"][PAYEE_BINDING_HEAD]
+    assert snap == FIXTURE_PAYEE_BINDING["snapshots"][FIXTURE_PAYEE_BINDING["heads"][PAYEE_BINDING_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, PAYEE_BINDING_HEAD) == FIXTURE_PAYEE_BINDING["behaviours"][
+        FIXTURE_PAYEE_BINDING["behaviour_heads"][PAYEE_BINDING_HEAD]]
+    before, name = snapshot.canonical(after_fields(heads[heads.index(PAYEE_BINDING_HEAD) - 1])), AGENCY_PAYMENT_LIST
+    assert {k: v for k, v in snap.items() if k != "pins"} == {k: v for k, v in before.items() if k != "pins"}
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == {name}
+    assert set(snap["pins"]) == set(before["pins"])
+    statements, _ = _head_inputs(PAYEE_BINDING_HEAD)
+    (sql,) = [s for s in statements if f"FUNCTION public.{name}(" in s]
+    assert snap["pins"][name] == _statement_objects([sql])[0][name]
+    assert found(at(PAYEE_BINDING_HEAD), PAYEE_BINDING_HEAD) == []
+
+
+RECORDS_HEAD = "0135"  # audit records only as the API's own transaction made them
+FIXTURE_RECORDS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{RECORDS_HEAD}.json"))
+                             .read_text(encoding="utf-8"))
+
+
+def test_the_audit_record_rights_head_adds_only_the_session_check():
+    """Head 0135: administrators' records and accounts, none a PAY-15 payment object. Its expectations are the preceding
+    head's and admin_session_hold, which nobody may run; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(RECORDS_HEAD))
+    assert list(FIXTURE_RECORDS["heads"]) == [RECORDS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_RECORDS["heads"][RECORDS_HEAD]
+    assert snap == FIXTURE_RECORDS["snapshots"][FIXTURE_RECORDS["heads"][RECORDS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, RECORDS_HEAD) == FIXTURE_RECORDS["behaviours"][
+        FIXTURE_RECORDS["behaviour_heads"][RECORDS_HEAD]]
+    before = snapshot.canonical(after_fields(heads[heads.index(RECORDS_HEAD) - 1]))
+    hold = "admin_session_hold"
+    assert {k for k in snap if snap[k] != before[k]} == {"functions", "pins", "definers", "fn_acls"}
+    assert set(snap["definers"]) - set(before["definers"]) == {hold} and snap["fn_acls"][hold] == []
+    for part in ("functions", "pins", "fn_acls"):
+        assert {n: v for n, v in snap[part].items() if n != hold} == before[part]
+    assert found(at(RECORDS_HEAD), RECORDS_HEAD) == []
+
+
+@pytest.mark.parametrize("change", [{"src": "0" * 32}, {"prosecdef": False}])
+def test_a_weaker_session_check_is_reported(change):
+    """Any other text of admin_session_hold, at its own head and at the newest."""
+    for head in (RECORDS_HEAD, verify.EXPECTED_HEADS[-1]):
+        cat = at(head)
+        (row,) = [f for f in cat["functions"] if f["name"] == "admin_session_hold"]
+        row.update(change)
+        assert found(cat, head) == ["body_drift" if "src" in change else "security"]
+
+
+DECISIONS_HEAD = "0136"  # a passkey for rejections and administrators' renames
+FIXTURE_DECISIONS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{DECISIONS_HEAD}.json"))
+                               .read_text(encoding="utf-8"))
+
+
+def test_the_decision_passkeys_head_moves_no_payment_expectation():
+    """Head 0136: applications and creators' names, none a PAY-15 payment object; its expectations are the preceding
+    head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(DECISIONS_HEAD))
+    assert list(FIXTURE_DECISIONS["heads"]) == [DECISIONS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_DECISIONS["heads"][DECISIONS_HEAD]
+    assert snap == FIXTURE_DECISIONS["snapshots"][FIXTURE_DECISIONS["heads"][DECISIONS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, DECISIONS_HEAD) == FIXTURE_DECISIONS["behaviours"][
+        FIXTURE_DECISIONS["behaviour_heads"][DECISIONS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(DECISIONS_HEAD) - 1]))
+    assert found(at(DECISIONS_HEAD), DECISIONS_HEAD) == []
+
+
+SESSIONS_HEAD = "0137"  # an administrator's name only while they are signed in
+FIXTURE_SESSIONS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SESSIONS_HEAD}.json"))
+                              .read_text(encoding="utf-8"))
+
+
+def test_the_administrator_sessions_head_re_pins_three_bodies_and_nothing_else():
+    """Head 0137: 24 bodies ask for a signed-in administrator, two of them pinned here, and the list of agency payment
+    safeguards expects the new text of a third; every other expectation is the preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(SESSIONS_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(SESSIONS_HEAD))
+    assert list(FIXTURE_SESSIONS["heads"]) == [SESSIONS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_SESSIONS["heads"][SESSIONS_HEAD]
+    assert snap == FIXTURE_SESSIONS["snapshots"][FIXTURE_SESSIONS["heads"][SESSIONS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, SESSIONS_HEAD) == FIXTURE_SESSIONS["behaviours"][
+        FIXTURE_SESSIONS["behaviour_heads"][SESSIONS_HEAD]]
+    assert {k for k in snap if snap[k] != before[k]} == {"pins"} and set(snap["pins"]) == set(before["pins"])
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"][n]} == {
+        "ledger_creator_rate_set", "ledger_admin_creator_rates", AGENCY_PAYMENT_LIST}
+    assert found(at(SESSIONS_HEAD), SESSIONS_HEAD) == []
+
+
+AGENCY_PAYMENTS_HEAD = "0138"  # an agency invoice that had a payment keeps its amount
+FIXTURE_AGENCY_PAYMENTS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{AGENCY_PAYMENTS_HEAD}.json"))
+                                     .read_text(encoding="utf-8"))
+
+
+def test_the_agency_payment_safeguards_head_repins_only_the_list_of_agency_payment_safeguards():
+    """Head 0138: agency invoices and their hand-made records, none a PAY-15 payment object. One pin moves, the
+    migration's own text of 0123's list; every other expectation is the preceding head's; pinned by its fixture."""
+    head, fixture = AGENCY_PAYMENTS_HEAD, FIXTURE_AGENCY_PAYMENTS
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(head))
+    assert list(fixture["heads"]) == [head]
+    assert snapshot.digest(snap) == fixture["heads"][head] and snap == fixture["snapshots"][fixture["heads"][head]]
+    assert snapshot.behaviour(i10_problems, snap, head) == fixture["behaviours"][fixture["behaviour_heads"][head]]
+    before, name = snapshot.canonical(after_fields(heads[heads.index(head) - 1])), AGENCY_PAYMENT_LIST
+    statements, _ = _head_inputs(head)
+    (sql,) = [s for s in statements if f"FUNCTION public.{name}(" in s]
+    assert before["pins"][name] != _statement_objects([sql])[0][name]
+    assert snap == {**before, "pins": {**before["pins"], name: _statement_objects([sql])[0][name]}}
+    assert found(at(head), head) == []
+
+
+REGISTRATION_HEAD, AUTHORIZATION_HEAD = "0139", "0140"  # six functions pinned as they are; then their corrections
+FIXTURE_AUTHORIZATION = {h: json.loads((Path(__file__).with_name(f"verify_head_snapshot_{h}.json")).read_text(
+    encoding="utf-8")) for h in (REGISTRATION_HEAD, AUTHORIZATION_HEAD)}
+AUTHORIZATION = {"stepup_consume", "stepup_session_aal", "stepup_guard_challenges", "stepup_approve_credential",
+                 "admin_account_record", "auth_guard_sessions"}
+
+
+def test_the_registration_head_adopts_six_functions_and_the_next_one_changes_only_their_pins():
+    heads, snaps = list(verify.HEAD_DELTAS), {}
+    for head in (REGISTRATION_HEAD, AUTHORIZATION_HEAD):
+        fixture, snap = FIXTURE_AUTHORIZATION[head], snapshot.canonical(after_fields(head))
+        assert list(fixture["heads"]) == [head]
+        assert snapshot.digest(snap) == fixture["heads"][head]
+        assert snap == fixture["snapshots"][fixture["heads"][head]]
+        assert snapshot.behaviour(i10_problems, snap, head) == fixture["behaviours"][fixture["behaviour_heads"][head]]
+        assert found(at(head), head) == []
+        snaps[head] = snap
+    before = snapshot.canonical(after_fields(heads[heads.index(REGISTRATION_HEAD) - 1]))
+    registered, corrected = snaps[REGISTRATION_HEAD], snaps[AUTHORIZATION_HEAD]
+    for part in ("functions", "pins", "fn_acls"):
+        assert set(registered[part]) - set(before[part]) == AUTHORIZATION
+        assert {n: v for n, v in registered[part].items() if n not in AUTHORIZATION} == before[part]
+    assert {k for k in corrected if corrected[k] != registered[k]} == {"pins"}
+    assert {n for n in corrected["pins"] if corrected["pins"][n] != registered["pins"].get(n)} == AUTHORIZATION
+
+
+@pytest.mark.parametrize("name", sorted(AUTHORIZATION))
+@pytest.mark.parametrize("change", ["src", "prosecdef"])
+def test_a_weaker_authorization_function_is_reported(name, change):
+    """Any other text or security mode of the six: when they are registered, when they are corrected and at the newest
+    head. Neither head takes the other's text."""
+    for head in (REGISTRATION_HEAD, AUTHORIZATION_HEAD, verify.EXPECTED_HEADS[-1]):
+        cat = at(head)
+        (row,) = [f for f in cat["functions"] if f["name"] == name]
+        other = head_expectations(AUTHORIZATION_HEAD if head == REGISTRATION_HEAD else REGISTRATION_HEAD).pins[name]
+        row[change] = other if change == "src" else not row["prosecdef"]
+        assert found(cat, head) == ["body_drift" if change == "src" else "security"]
+
+
+APPROVAL_SESSION_HEAD = "0134"
+FIXTURE_APPROVAL_SESSION = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{APPROVAL_SESSION_HEAD}.json"))
+                                      .read_text(encoding="utf-8"))
+
+
+def test_the_approval_session_head_is_its_generated_snapshot():
+    """Head 0134: what the verifier expects there is exactly the committed snapshot, and it accepts that catalog."""
+    snap = snapshot.canonical(after_fields(APPROVAL_SESSION_HEAD))
+    assert list(FIXTURE_APPROVAL_SESSION["heads"]) == [APPROVAL_SESSION_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_APPROVAL_SESSION["heads"][APPROVAL_SESSION_HEAD]
+    assert snap == FIXTURE_APPROVAL_SESSION["snapshots"][FIXTURE_APPROVAL_SESSION["heads"][APPROVAL_SESSION_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, APPROVAL_SESSION_HEAD) == FIXTURE_APPROVAL_SESSION["behaviours"][
+        FIXTURE_APPROVAL_SESSION["behaviour_heads"][APPROVAL_SESSION_HEAD]]
+    assert found(at(APPROVAL_SESSION_HEAD), APPROVAL_SESSION_HEAD) == []
+
+
+RESERVES_HEAD = "0150"  # creator reserves, owner-approved adjustments, one confirmation after a restore
+FIXTURE_RESERVES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{RESERVES_HEAD}.json"))
+                              .read_text(encoding="utf-8"))
+
+
+def _both_directions(head):
+    (path,) = VERSIONS_DIR.glob(f"{head}_*.py")
+    for way in ("upgrade", "downgrade"):
+        spec = importlib.util.spec_from_file_location("_both" + head, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.op = op = _RecordingOp()
+        getattr(module, way)()
+        yield module, op.statements
+
+
+def test_0150_locks_every_table_it_changes_before_it_asks_and_checks_create_last():
+    """Both directions: one lock order, each table in the strongest mode at once, then the question. A table that is only
+    referenced or indexed by the upgrade is locked by that statement, in its strongest mode too."""
+    orders = []
+    for module, statements in _both_directions(RESERVES_HEAD):
+        locks = [s for s in statements if s.startswith("LOCK TABLE")]
+        assert statements[:len(locks)] == locks and "RAISE EXCEPTION" in statements[len(locks)]
+        assert statements[-1] == module.CREATE_GONE_SQL and "hyperchat_history" in statements[-1]
+        mode = {t: re.search(r"IN (.+) MODE$", s).group(1) for s in locks for t in re.findall(r"public\.\w+", s)}
+        order, upgrade = list(mode), len(locks) == 2
+        sql = ";\n".join(s for s in statements if "$$" not in s)
+        full = set(re.findall(r"(?:ALTER TABLE|DROP TRIGGER \w+ ON) (public\.\w+)", sql))
+        full |= {t for s in re.findall(r"DROP TABLE ([^;]+)", sql) for t in re.findall(r"public\.\w+", s)}
+        triggered = set(re.findall(r"CREATE TRIGGER \w+ [A-Z ]+ ON (public\.\w+)", sql))
+        new = set(module.NEW_TABLES) if upgrade else set()
+        assert full - new <= {t for t in mode if mode[t] == "ACCESS EXCLUSIVE"}
+        assert triggered - new <= {t for t in mode if mode[t] in ("SHARE ROW EXCLUSIVE", "EXCLUSIVE", "ACCESS EXCLUSIVE")}
+        asked = set(re.findall(r"(?:FROM|JOIN) (public\.\w+)", statements[len(locks)]))
+        assert asked and asked <= set(mode)
+        orders.append(order)
+    assert orders[1][:len(orders[0])] == orders[0]
+
+
+def test_0150_creates_the_history_function_again_as_its_owner_with_0114s_rights():
+    """Both directions: never replaced (PostgreSQL asks for EXECUTE then, which its owner does not hold), dropped without
+    CASCADE, and 0114's REVOKE and GRANT again before the role is left. No other right is lent than CREATE."""
+    (path,) = VERSIONS_DIR.glob("0114_*.py")
+    spec = importlib.util.spec_from_file_location("_history0114", path)
+    first = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(first)
+    first.op = _RecordingOp()
+    first._create_closed()
+    lent = first.op.statements.index("GRANT CREATE ON SCHEMA public TO hyperchat_history")
+    grant, role, _, *rest = first.op.statements[lent:]
+    for (module, statements), body in zip(_both_directions(RESERVES_HEAD), (None, first.CLOSED_SQL), strict=True):
+        at = statements.index(grant)
+        assert statements[at:at + 4 + len(rest)] == [
+            grant, role, f"DROP FUNCTION {first.CLOSED}", body or module.HISTORY_SQL, *rest]
+        assert statements.count(grant) == statements.count(role) == 1
+        assert not [s for s in statements if "CREATE OR REPLACE FUNCTION public.admin_closed_history" in s]
+
+
+def test_the_reserves_head_opens_only_the_owner_records_to_the_app_and_holds_every_payout_table():
+    """Head 0150: ten app definers, three reader functions, eighteen owner-only ones, five append-only tables, thirteen replaced
+    bodies and one trigger on each of the ten tables that wait for the confirmation; every other signature, ACL and role is
+    0124's, except the history reader's columns of the three owner records."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(RESERVES_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(RESERVES_HEAD))
+    fixture = FIXTURE_RESERVES
+    assert list(fixture["heads"]) == [RESERVES_HEAD]
+    assert snapshot.digest(snap) == fixture["heads"][RESERVES_HEAD]
+    assert snap == fixture["snapshots"][fixture["heads"][RESERVES_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, RESERVES_HEAD) == fixture["behaviours"][
+        fixture["behaviour_heads"][RESERVES_HEAD]]
+    app = {"ledger_shadow_adjustment_record", "ledger_creator_reserve_record", "ledger_payout_restore_confirm",
+           "ledger_creator_reserves_list", "ledger_creator_adjustments_list", "ledger_payout_restore_state",
+           "ledger_creator_reserve_own", "ledger_creator_reinstatements_list", "ledger_creator_reserve_preview",
+           "ledger_payout_batch_stopped"}
+    read = {"ledger_donation_arrived", "ledger_creator_reserve_steps", "ledger_payout_shares"}
+    closed = {"ledger_owner_records_state", "ledger_payout_restore_confirmed", "ledger_payout_restore_guard",
+              "ledger_creator_exported_batches", "ledger_creator_facts", "ledger_standing_rejections",
+              "ledger_not_counting", "ledger_creator_debts", "ledger_reinstatements_due", "ledger_reinstatements_missing",
+              "ledger_reinstatement_unmarked", "ledger_reinstatement_record", "ledger_debt_problem", "ledger_payout_open",
+              "ledger_payout_stop", "ledger_creator_money", "ledger_write_offs_open", "payout_blocks_of"}
+    owner = {"ledger_creator_reserve_events", "ledger_payout_restore_confirmations"}
+    calculated = {"ledger_payout_instruction_shares", "ledger_reinstatement_marks", "ledger_reinstatement_notes"}
+    tables = owner | calculated
+    held = {"ledger_payout_batches", "ledger_payout_instruction_voids", "ledger_payout_batch_events",
+            "ledger_payout_manifests", "ledger_payout_exports", "ledger_payout_export_deliveries",
+            "payment_payout_clearances", *calculated}
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == app | read | closed | {
+        "ledger_payout_walk_prepare", "ledger_payout_shadow_build", "ledger_payout_exported",
+        "ledger_payout_batch_payment_block", "ledger_payout_batch_reject",
+        "ledger_adjustments_guard", "ledger_payout_figures", "ledger_payout_batch_problem", "ledger_payout_batch_close",
+        "payout_blocks_in_force", "admin_closed_history",
+        "payment_payout_block_rows", "payment_evidence_fp"}
+    assert set(snap["definers"]) - set(before["definers"]) == app | {"payout_blocks_of"}
+    assert set(before["definers"]) <= set(snap["definers"])
+    for names, roles in ((app, ["hyperchat_app"]), (read, ["hyperchat_readonly"]), (closed, [])):
+        assert all(snap["fn_acls"][n] == roles for n in names), names
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in app | read | closed} == {
+            n: v for n, v in before[k].items() if n not in app}, k
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        *(f"{t}.{t}_{suffix}" for t in tables for suffix in ("append_only", "append_only_truncate")),
+        *(f"{t}.{t}_owner_guard" for t in owner),
+        *(f"{t}.{t}_payout_fence" for t in ("ledger_creator_reserve_events", "ledger_payout_instruction_shares",
+                                            "payment_recovery_events")),
+        *(f"{t}.{t}_unconfirmed" for t in held)}
+    assert set(before["triggers"]) <= set(snap["triggers"])
+    assert all(snap["runtime_rights"][t] == [] for t in tables) and snap["roles"] == before["roles"]
+    assert found(at(RESERVES_HEAD), RESERVES_HEAD) == []
+
+
+RESERVED_HEAD = "0152"  # a number without a change (Q-138)
+FIXTURE_RESERVED = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{RESERVED_HEAD}.json"))
+                              .read_text(encoding="utf-8"))
+
+
+def test_the_reserved_number_moves_no_payment_expectation():
+    """Its expectations are the preceding head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(RESERVED_HEAD))
+    assert list(FIXTURE_RESERVED["heads"]) == [RESERVED_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_RESERVED["heads"][RESERVED_HEAD]
+    assert snap == FIXTURE_RESERVED["snapshots"][FIXTURE_RESERVED["heads"][RESERVED_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, RESERVED_HEAD) == FIXTURE_RESERVED["behaviours"][
+        FIXTURE_RESERVED["behaviour_heads"][RESERVED_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(RESERVED_HEAD) - 1]))
+    assert found(at(RESERVED_HEAD), RESERVED_HEAD) == []
+
+
+def test_the_reserved_number_has_no_statement_to_run():
+    """Read as text: four version names and two functions that only pass, so nothing can be added to it unseen."""
+    (path,) = (Path(__file__).parents[3] / "database" / "migrations" / "versions").glob(f"{RESERVED_HEAD}_*.py")
+    doc, *body = ast.parse(path.read_text(encoding="utf-8")).body
+    assert isinstance(doc, ast.Expr) and isinstance(doc.value, ast.Constant)
+    names, functions = body[:4], body[4:]
+    assert {n.targets[0].id: n.value.value for n in names} == {
+        "revision": RESERVED_HEAD, "down_revision": list(verify.HEAD_DELTAS)[list(verify.HEAD_DELTAS).index(RESERVED_HEAD) - 1],
+        "branch_labels": None, "depends_on": None}
+    assert [f.name for f in functions] == ["upgrade", "downgrade"]
+    assert all([type(s) for s in f.body] == [ast.Pass] and not f.decorator_list for f in functions)
+
+
+G6_HEAD = "0153"  # Q92-G6: the Stripe reconciler compares the listed state
 FIXTURE_G6 = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{G6_HEAD}.json")).read_text(encoding="utf-8"))
 G6_FNS = {"payment_reconciler_record": "3ce3edc48159aa51e67db37ebf9828d7",
-          "payment_payout_block_rows": "aa83a4bdbe16c10131a5f59b15ccb8fd"}
+          "payment_payout_block_rows": "ff017d3b0d1115c88594e8ae660f1b67"}
 
 
 def test_the_reconciler_state_head_repins_two_definers_and_adds_one_readonly_table_and_changes_nothing_else():
-    """Head 0128: the two 0088 bodies re-pinned (signatures, definers and EXECUTE unchanged), one table with
+    """Head 0153: the two 0088 bodies re-pinned (signatures, definers and EXECUTE unchanged), one table with
     hyperchat_readonly SELECT and no runtime right; every other expectation is the preceding head's."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(G6_HEAD) - 1]))

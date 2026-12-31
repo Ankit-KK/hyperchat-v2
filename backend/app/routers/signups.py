@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.dependencies import client_ip
 from app.auth.email import render
+from app.auth.service import AuthError
 from app.auth.tokens import email_throttle_key, new_hex_token, sha256_hex
 from app.core.errors import ApiError
 from app.public.signups import SignupRepository, SignupRequest
@@ -161,8 +162,8 @@ async def create_signup(body: SignupRequest, request: Request, background: Backg
         if agreement is None:
             raise AGENCY_UNAVAILABLE
         if not body.accept_agreement or (body.agreement_version, body.agreement_sha256) != agreement:
-            raise ApiError(400, "Accept the current creator agreement to apply through this invitation",
-                           "agreement_not_accepted")
+            raise AuthError(400, "Accept the current creator agreement to apply through this invitation",
+                            "agreement_not_accepted", code="agreement_not_accepted")
     try:
         pending = await repo.add(body)  # new, repeated or already confirmed: the same answer (no enumeration)
     except psycopg.Error:

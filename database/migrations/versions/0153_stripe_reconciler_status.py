@@ -1,8 +1,8 @@
-"""Migration 0128: the Stripe reconciler compares a refund's or dispute's STATUS with the current signed evidence of the
+"""Migration 0153: the Stripe reconciler compares a refund's or dispute's STATUS with the current signed evidence of the
 same id, and judges a finding by what Stripe shows now.
 
-Revision ID: 0128
-Revises: 0121  (temporary: 0127 is the real parent)
+Revision ID: 0153
+Revises: 0152
 
 What it does:
 * stripe_reconciler_last_seen (new): per refund or dispute id, the state Stripe showed at its latest listing (status,
@@ -25,15 +25,15 @@ import types
 
 from alembic import op
 
-revision = "0128"
-down_revision = "0121"
+revision = "0153"
+down_revision = "0152"
 branch_labels = None
 depends_on = None
 
 
 def _sibling(name: str) -> types.ModuleType:
     (path,) = pathlib.Path(__file__).parent.glob(f"{name}_*.py")
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name}_for_0128", path)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name}_for_0153", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -44,12 +44,12 @@ def _once(text: str, old: str, new: str) -> str:
     return text.replace(old, new, 1)
 
 
-_M71, _M88, _M97 = _sibling("0071"), _sibling("0088"), _sibling("0097")
+_M71, _M88, _M97, _M150 = _sibling("0071"), _sibling("0088"), _sibling("0097"), _sibling("0150")
 RECORD = _M88.RECORD
 BLOCK_ROWS = _M88.BLOCK_ROWS
-# the bodies this revision replaces, as registered at head 0088 (app.payments.verify HEAD_DELTAS "0088")
+# the bodies this revision replaces, as registered at heads 0088 and 0150 (app.payments.verify HEAD_DELTAS)
 PINS_BEFORE = {"payment_reconciler_record": "2627169aad48fd26c7841c19c3072f5c",
-               "payment_payout_block_rows": "4f371dd7fe8a03f61d1cf232468d4202"}
+               "payment_payout_block_rows": "5991ae2d378a70a2f7f5c333a9dd821c"}
 
 
 def _mapped(kind: str, status: str) -> tuple[str, str]:
@@ -99,7 +99,7 @@ RECORD_NEW = _once(RECORD_BEFORE, _LISTED_0088, f"""INSERT INTO public.stripe_re
 RECORD_NEW = _once(RECORD_NEW, "a listed fact signed evidence already covers is no finding",
                    "Stripe's latest state; a listed state the current signed evidence is in is no finding (Q92-G6)")
 RECORD_NEW = _once(RECORD_NEW, _M88._unmatched("f"), _unmatched("f"))
-BLOCK_ROWS_BEFORE = _M88.BLOCK_ROWS_NEW
+BLOCK_ROWS_BEFORE = _M150.BLOCK_ROWS_SQL
 BLOCK_ROWS_NEW = _once(BLOCK_ROWS_BEFORE, _M88._unmatched("rf"), _unmatched("rf"))
 BLOCK_ROWS_NEW = _once(BLOCK_ROWS_NEW,
                        "-- W8 (D1): the reconciler listed a refund or dispute no signed evidence of the same id covers",
@@ -118,7 +118,7 @@ LAST_SEEN_SQL = f"""
     )
 """
 _ROLES_SPEC = importlib.util.spec_from_file_location(
-    "_hyperchat_runtime_roles_for_0128", pathlib.Path(__file__).parent.parent / "runtime_roles.py")
+    "_hyperchat_runtime_roles_for_0153", pathlib.Path(__file__).parent.parent / "runtime_roles.py")
 _ROLES = importlib.util.module_from_spec(_ROLES_SPEC)
 _ROLES_SPEC.loader.exec_module(_ROLES)
 EVERYONE = _ROLES.everyone()  # every runtime role of today, as 0101: 0007's default privileges cover them all
@@ -154,7 +154,7 @@ def _definers_intact(label: str) -> None:
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
-    _pins_are(PINS_BEFORE, "0128 stopped")
+    _pins_are(PINS_BEFORE, "0153 stopped")
     op.execute(LAST_SEEN_SQL)
     op.execute(f"REVOKE ALL ON public.stripe_reconciler_last_seen FROM {EVERYONE}")
     op.execute("GRANT SELECT ON public.stripe_reconciler_last_seen TO hyperchat_readonly")
@@ -163,7 +163,7 @@ def upgrade() -> None:
                f"TRUNCATE ON public.stripe_reconciler_last_seen FOR EACH STATEMENT EXECUTE FUNCTION {_M97.FENCE_FN}")
     op.execute(RECORD_NEW)
     op.execute(BLOCK_ROWS_NEW)
-    _definers_intact("0128 stopped")
+    _definers_intact("0153 stopped")
 
 
 def downgrade() -> None:
@@ -171,12 +171,12 @@ def downgrade() -> None:
     op.execute("""
         DO $$ BEGIN
             IF EXISTS (SELECT 1 FROM public.stripe_reconciler_last_seen) THEN
-                RAISE EXCEPTION 'downgrade of 0128 stopped: Stripe listings are recorded (nothing was changed)';
+                RAISE EXCEPTION 'downgrade of 0153 stopped: Stripe listings are recorded (nothing was changed)';
             END IF;
         END $$
     """)
     op.execute(RECORD_BEFORE)
     op.execute(BLOCK_ROWS_BEFORE)
     op.execute("DROP TABLE public.stripe_reconciler_last_seen")
-    _pins_are(PINS_BEFORE, "downgrade of 0128 stopped")
-    _definers_intact("downgrade of 0128 stopped")
+    _pins_are(PINS_BEFORE, "downgrade of 0153 stopped")
+    _definers_intact("downgrade of 0153 stopped")

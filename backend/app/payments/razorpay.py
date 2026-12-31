@@ -190,10 +190,7 @@ class RazorpayClient:
 # client that sends nothing but a GET of these exact paths. Anchored, ids in Razorpay's
 # formats: no other method, path, query-in-path or encoded segment ever reaches the network.
 READ_ONLY_PATHS = tuple(re.compile(p) for p in (
-    r"/payments", r"/payments/pay_[A-Za-z0-9]{1,40}", r"/payments/pay_[A-Za-z0-9]{1,40}/refunds",
-    r"/orders/order_[A-Za-z0-9]{1,40}", r"/orders/order_[A-Za-z0-9]{1,40}/payments",
-    r"/refunds", r"/refunds/rfnd_[A-Za-z0-9]{1,40}",
-    r"/disputes", r"/disputes/disp_[A-Za-z0-9]{1,40}",
+    r"/payments", r"/orders/order_[A-Za-z0-9]{1,40}/payments",
 ))
 
 

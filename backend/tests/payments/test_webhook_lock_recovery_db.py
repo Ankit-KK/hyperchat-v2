@@ -3,7 +3,7 @@ retries or by the reconciliation paths, with no missing and no duplicate ledger 
 real webhook routes, receive definers, PAY-15, the monitors, the recovery tools and the ledger poster. Synthetic data;
 no provider is ever called. A "redelivery" is the same event id and body (Stripe signs each attempt with a new time).
 
-A test whose last check needs migration 0128 or 0132 ends with needs_later_migration(): everything before it must
+A test whose last check needs migration 0153 or 0157 ends with needs_later_migration(): everything before it must
 pass, and once the check holds the test passes by itself. The measure is always the same: what the provider holds for
 the donation equals what the ledger holds, or a payout block or an alert says why not."""
 
@@ -51,8 +51,8 @@ WATCHED = (EVENTS, "payment_integrity_events", "payment_integrity_pending", "str
 
 
 def needs_later_migration() -> None:
-    """An expected failure: the last check of this test is completed by migration 0128 or 0132."""
-    pytest.xfail("completed by migration 0128 or 0132")
+    """An expected failure: the last check of this test is completed by migration 0153 or 0157."""
+    pytest.xfail("completed by migration 0153 or 0157")
 
 
 # ── the two providers behind one interface ─────────────────────────────────────────────────────────────────────────
@@ -608,7 +608,7 @@ def test_a_stripe_refund_that_changes_its_status_later(stripe_only):
         assert p.monitor(o, refunds=[(o, ref, "failed")])["error"] is None
     post_twice(p, o)
     assert in_ledger(o) == PAID - REFUND != o.held
-    # 0128: the listed status is compared with the current evidence
+    # 0153: the listed status is compared with the current evidence
     assert reasons(o) == ["reconciler_unmatched"]
     assert [a for a in alerts_for(ref, o.pid) if a != "payment_refund_succeeded"] == ["stripe_reconciliation_unmatched"]
     redeliver(p, delivery, "integrity_recorded")

@@ -14,7 +14,7 @@ Each run:
      evidence of the same id covers (payment_reconciler_record: a finding blocks its donation's payout at once and is
      alerted when it is still unmatched at the next run). The span starts at the database's contiguous watermark (or
      the first paid V2 Stripe donation) minus OVERLAP and covers at most SPAN, up to THRESHOLD ago (D2). Q92-G6
-     (0128): it also lists again the refunds created in the AGAIN window before the span, and the disputes in theirs,
+     (0153): it also lists again the refunds created in the AGAIN window before the span, and the disputes in theirs,
      so a later change of an older object (a refund that fails after it succeeded, a dispute that is lost) whose
      event was lost is compared with the evidence too. The again listing is not coverage; a failure of it fails the
      run all the same;

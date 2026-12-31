@@ -1,10 +1,10 @@
-"""Q-106 condition 3: every reader of the payment evidence is classified for the owner's record (0128, Q92-G5).
+"""Q-106 condition 3: every reader of the payment evidence is classified for the owner's record (0153, Q92-G5).
 
 The owner's record is kept in its own append-only table, so each reader of the signed evidence says how it treats an
 owner record:
 
-  view  reads only payment_integrity_current; it sees an owner record once the view does (0128 changes the view).
-  yes   reads payment_integrity_events itself and MUST also read the owner's records (0128 changes it, with a test).
+  view  reads only payment_integrity_current; it sees an owner record once the view does (0153 changes the view).
+  yes   reads payment_integrity_events itself and MUST also read the owner's records (0153 changes it, with a test).
   no    must NOT count an owner record, for the reason given.
 
 The list is derived from the database catalog at head, never from a grep of the migrations: a function whose source
@@ -22,7 +22,7 @@ from tests.integration import fixture_db, requires_db
 EVIDENCE = re.compile(r"payment_integrity_(events|current)")
 
 # Functions by name (all overloads), views by name: the 12 database readers at head (CI, 2026-12-19). Reasons in plain
-# words; "yes" ones are changed by 0128. Readers reached only through these (the accounting, the 0085 missing-refund
+# words; "yes" ones are changed by 0153. Readers reached only through these (the accounting, the 0085 missing-refund
 # check, the payout_blocks view) need no entry of their own: they see what these see.
 READERS = {
     # the current state itself
@@ -35,6 +35,8 @@ READERS = {
     "donation_accounting_core": ("view", "the accounting reads the current state"),
     "payment_refund_queue": ("view", "the refund queue reads the current state"),
     "payment_accounting_resolve_both": ("view", "the H-BOTH release re-derives the reversal from the current state"),
+    "ledger_fx_refund_settle": ("view", "0122: a refund's real cost; contradictory evidence records nothing"),
+    "ledger_fx_shares_settle_pending": ("view", "0122: finds the refunds whose real cost is not recorded yet"),
     # direct readers that must count owner records
     "payment_evidence_fp": ("yes", "the evidence fingerprint must change when an owner record is added, or the "
                                    "accounting is never re-evaluated"),
@@ -55,6 +57,7 @@ PYTHON_READERS = {
     "payments/verify.py": ("no", "the verifier checks the signed table's structure and rights, not the state"),
     "payments/accounting_ops.py": ("view", "the accounting plan reads the current state"),
     "payments/figures.py": ("view", "dispute_open reads the current state"),
+    "ledger/check.py": ("view", "0122: names a processed refund whose real cost is not recorded"),
     "payments/accounting.py": ("no", "prose only"),
     "payments/integrity.py": ("no", "prose only"),
     "cli.py": ("no", "prose only (the report reads through repository.py)"),

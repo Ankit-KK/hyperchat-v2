@@ -8,6 +8,7 @@ import { payoutNotice } from "../lib/payouts";
 import { ForgotPassword } from "./forgot-password";
 import { Invitations } from "./invitations";
 import { Invoices } from "./invoices";
+import { Profile } from "./profile";
 import { Agreements, Creators } from "./roster";
 import { AuthFrame, Field, Submit, message, refusal, text, useRead, type Outcome } from "./ui";
 
@@ -23,6 +24,7 @@ const TABS: Record<Section, string> = {
   agreements: "Agreements",
   invitations: "Creator invitations",
   invoices: "Invoices",
+  profile: "Profile",
 };
 
 /** Signed in or not decides everything on the page; the API is asked (GET /agency/auth/session), never assumed. */
@@ -91,6 +93,7 @@ export function Portal() {
       {shown === "creators" && <Creators signedOut={signedOut} />}
       {shown === "agreements" && <Agreements signedOut={signedOut} />}
       {shown === "invitations" && <Invitations canInvite={view.canInvite} signedOut={signedOut} />}
+      {shown === "profile" && <Profile signedOut={signedOut} />}
       {shown === "invoices" && <Invoices active={view.canSubmit} signedOut={signedOut} />}
     </Frame>
   );
@@ -217,8 +220,8 @@ function Overview({ signedOut }: { signedOut: () => void }) {
         </section>
       )}
       <Alert>
-        Counts only. The portal never shows a creator&apos;s identity, donations or earnings, and no
-        partnership can become active until HyperChat&apos;s identity check is built.
+        Counts only. The portal shows creators&apos; display names under Creators and Agreements, and never
+        their identity documents or donations.
       </Alert>
     </div>
   );

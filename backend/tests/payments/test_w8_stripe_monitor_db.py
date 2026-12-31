@@ -250,7 +250,7 @@ def test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_covering_ev
     assert sorted(a[1]["provider_ref"] for a in _alerts("stripe_reconciliation_unmatched")) == sorted([r1, r2])
     send(sapp, "refund.updated", refund(pi, r1, "succeeded", amount=2000))  # same id, but covers less: no release
     assert "reconciler_unmatched" in _blocks(did)
-    # Q92-G6 (0128): r1's signed events now disagree on the amount, so 0071's view marks its evidence conflicting
+    # Q92-G6 (0153): r1's signed events now disagree on the amount, so 0071's view marks its evidence conflicting
     # (H-CONFLICT). Conflicting evidence never agrees with a listing: r1 stays a finding for the owner.
     send(sapp, "refund.updated", refund(pi, r1, "succeeded"))
     assert "reconciler_unmatched" in _blocks(did)
@@ -269,7 +269,7 @@ def test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_covering_ev
 
 
 def test_w8_an_older_refund_that_failed_after_it_succeeded_is_listed_again_and_found(sapp):
-    """Q92-G6 (0128): a refund created weeks before the coverage span is listed again; a state the signed evidence of
+    """Q92-G6 (0153): a refund created weeks before the coverage span is listed again; a state the signed evidence of
     its id is not in (failed, its event lost, after a signed succeeded) is a finding until the evidence agrees."""
     did, pi, _ = paid(sapp, "authtest-w8-again")
     now = int(time.time())
@@ -378,6 +378,7 @@ def test_w8_an_attempt_pending_past_its_expiry_without_a_signed_outcome_is_alert
 # ── the clearance (required since 0085: a Stripe clearance is possible once the Stripe gate can open) ────────────
 
 def test_w8_a_clearance_issued_before_a_reconciliation_mismatch_fails_its_check(sapp):
+    from tests.payments.safeguard_standin import PAYOUT, safeguards_present
     from tests.payments.test_reversals_b_db import CHECK, ISSUE, _resolve_mismatches
     from tests.payments.test_ledger_db import as_role
     _resolve_mismatches()
@@ -385,7 +386,7 @@ def test_w8_a_clearance_issued_before_a_reconciliation_mismatch_fails_its_check(
     _reversal_ran()
     _run(FakeStripe())
     assert _gate() == (True, [])
-    with as_role("hyperchat_ledger") as conn:
+    with safeguards_present(PAYOUT), as_role("hyperchat_ledger") as conn:
         cid, _, _, sha, csv = conn.execute(ISSUE, (datetime.now(UTC) - timedelta(hours=1), datetime.now(UTC),
                                                    "1 hour")).fetchone()
         assert did in csv and conn.execute(CHECK, (cid, sha)).fetchone() == (True, [])

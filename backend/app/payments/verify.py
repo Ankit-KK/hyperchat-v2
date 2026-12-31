@@ -274,7 +274,7 @@ RECONCILER_FINDINGS = ("SELECT f.kind, f.provider_ref, f.provider_payment_id, f.
                        "EXISTS (SELECT 1 FROM "
                        "public.stripe_reconciler_resolutions r WHERE r.finding_id = f.id) AS resolved "
                        "FROM public.stripe_reconciler_findings f ORDER BY f.id")
-# 0128 (Q92-G6): what Stripe showed at its latest listing of each refund and dispute
+# 0153 (Q92-G6): what Stripe showed at its latest listing of each refund and dispute
 RECONCILER_LAST_SEEN = ("SELECT provider_ref, provider_status, amount, currency "
                         "FROM public.stripe_reconciler_last_seen ORDER BY provider_ref")
 ADOPTION_GAPS = ("SELECT p.webhook_event_id::text AS webhook_event_id, p.provider_payment_id, d.id::text AS donation_id "
@@ -1432,7 +1432,14 @@ _HISTORY_PAYMENT = {
 }
 HISTORY_COLUMNS = {**_HISTORY_PAYMENT, "kyc_identity_match_resolutions": ("created_at", "reviewer_user_id"),
                    "onboarding_settings_events": ("auto_activation", "created_at"), "stepup_events": ("at", "event")}
+# 0150: read by the same function; each of its rows names an administrator
+_HISTORY_OWNER_RECORDS = {
+    "ledger_creator_reserve_events": ("actor_user_id", "recorded_at", "streamer_id"),
+    "ledger_adjustments": ("actor_user_id", "recorded_at", "streamer_id"),
+    "ledger_payout_restore_confirmations": ("actor_user_id", "confirmed_at"),
+}
 _HISTORY_ARGS = "p_since timestamp with time zone, p_until timestamp with time zone"
+
 
 # 0054 (P5): the state columns the runtime roles may UPDATE, the monitor's donations columns, the new definers
 _P5_RUNTIME = ("hyperchat_app", "hyperchat_worker")
@@ -1458,6 +1465,11 @@ _BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledg
                  "ledger_payout_batch_events", "ledger_payout_manifests")  # 0090
 _EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")  # 0097
 _RESERVE_TABLES = ("ledger_platform_reserve_limits", "ledger_platform_reserve_movements")  # 0101
+_OWNER_RECORD_TABLES = ("ledger_settlement_transfers", "ledger_settlement_transfer_payouts",  # 0124
+                        "ledger_settlement_transfer_retentions", "ledger_settlement_retention_classes",
+                        "ledger_settlement_documents", "ledger_settlement_transfer_deductions")
+_DEBT_RECORD_TABLES = ("ledger_payout_instruction_shares", "ledger_reinstatement_marks", "ledger_reinstatement_notes")
+_RESERVE_STEP_TABLES = ("ledger_creator_reserve_events", "ledger_payout_restore_confirmations")  # 0150
 _PAYOUT_EXPORT_PINS = {  # md5(prosrc), read on PG17 (CI is PG17 only); the replaced 0090 functions (every payout action
     # now takes the payout lock through ledger_payout_lock; the close applies 0084's blocks, LB-0090), the W4 check, the
     # export, and the L2 fence's lock helper and trigger function; reject is owner-only (owner decision 12-13)
@@ -2372,10 +2384,22 @@ HEAD_DELTAS = {
                   ("donation_intents_viewer_terms_guard", "BEFORE", "ROW", frozenset({"INSERT", "UPDATE"}))},
         fn_acls={"donation_intents_viewer_terms_guard": frozenset()},
     ),
-    "0093": no_payment_delta("admin ledger reads (read only): three STABLE SECURITY DEFINER readers over the shadow "
-                             "ledger (summary with the payout blocks in force and 0090's exclusion, entries, FX "
-                             "records), each refusing a non-admin actor, EXECUTE hyperchat_app only; no table, grant, "
-                             "trigger or role changes, no write, and no existing ledger or payment object is replaced"),
+    "0093": _delta(
+        "admin ledger reads (read only): three STABLE SECURITY DEFINER readers over the shadow "
+        "ledger (summary with the payout blocks in force and 0090's exclusion, entries, FX "
+        "records), each refusing a non-admin actor, EXECUTE hyperchat_app only; no table, grant, "
+        "trigger or role changes, no write, and no existing ledger or payment object is replaced. The summary and the "
+        "entries are pinned, their administrator check included (owner decision 2026-12-23)",
+        functions={"ledger_admin_summary": _fn("p_actor uuid, p_streamer uuid", "record", "plpgsql", _SPT_ONLY,
+                                               volatile="s"),
+                   "ledger_admin_entries": _fn("p_actor uuid, p_streamer uuid, p_kind text, p_from timestamp with time "
+                                               "zone, p_to timestamp with time zone, p_limit integer, p_offset integer",
+                                               "record", "plpgsql", _SPT_ONLY, volatile="s")},
+        pins={"ledger_admin_summary": "3a1e63c77382da4f73d30608ccf273de",  # md5(prosrc) of the rendered bodies
+              "ledger_admin_entries": "aef55b327eed8709ca236875f9b264bd"},
+        definers=frozenset({"ledger_admin_summary", "ledger_admin_entries"}),
+        fn_acls={n: frozenset({"hyperchat_app"}) for n in ("ledger_admin_summary", "ledger_admin_entries")},
+    ),
     "0094": _delta(
         "shared ledger item 5 PR 1, settlement records (migration 0094; coordinator-approved design r2 2026-12-09): "
         "SHADOW EVIDENCE ONLY. Eight append-only owner-owned tables (0067's ledger_entries_append_only, the owner too) and "
@@ -2631,10 +2655,14 @@ HEAD_DELTAS = {
         roles={"hyperchat_settle": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_settle"}),
     ),
-    "0100": no_payment_delta("two of 0093's read-only admin readers re-rendered (same signatures and ACL, EXECUTE "
-                             "hyperchat_app only): ledger_admin_summary names the batch close's own exclusion (0097's "
-                             "text) and 0084's gate per provider, and both readers take 0098's settlement record as the "
-                             "settled marker; no table, grant, trigger or role changes and no write"),
+    "0100": _delta(
+        "two of 0093's read-only admin readers re-rendered (same signatures and ACL, EXECUTE "
+        "hyperchat_app only): ledger_admin_summary names the batch close's own exclusion (0097's "
+        "text) and 0084's gate per provider, and both readers take 0098's settlement record as the "
+        "settled marker; no table, grant, trigger or role changes and no write",
+        pins={"ledger_admin_summary": "832f8fdea60f673c7af8a4fbbb29df13"},  # md5(prosrc) of the rendered body
+        fn_acls={"ledger_admin_summary": frozenset({"hyperchat_app"})},
+    ),
     "0101": _delta(
         "platform reserve records (row 7.8, 0101 on 0100; owner decision A8 C 2026-12-13): RECORDS ONLY. Two append-only "
         "owner-owned tables (0067's ledger_entries_append_only, the owner too; hyperchat_readonly SELECT only; the "
@@ -2827,8 +2855,524 @@ HEAD_DELTAS = {
                              "obs_link_restore_checks which database's links were verified, and a trigger on "
                              "streamers ends every link on an owner change. No PAY-15 payment "
                              "object, role or grant on one changes"),
-    "0128": _delta(
-        "Q92-G6 (0128): the Stripe reconciler compares the listed STATE of a refund or "
+    "0122": _delta(
+        "final exchange rate for both shares (Q-10, Q-133 to Q-135; reserved by the owner 2026-12-20): three append-only "
+        "owner-owned tables (0067's ledger_entries_append_only; hyperchat_readonly SELECT on the two records, nobody on "
+        "the switch; the verifier reads none of their rows) and definers only the owner may execute, except the gated "
+        "walker (EXECUTE hyperchat_ledger_poster only: {\"disabled\": 0} until the owner's switch is on). They add "
+        "fx_final_share entries that move the creator's, the platform's and an accrued commission's INR to 0098's "
+        "evidenced rate, and HyperChat's own fx_refund_difference. Both posters reverse later refunds at that rate; the "
+        "seam and the commission poster (now capped by the recorded ceiling) read it; the payout figures withhold the "
+        "foreign donation that is not final; payout_blocks_in_force holds the whole account while a foreign donation is "
+        "not reconciled, and the batch close excludes a creator for that instead of for any foreign donation. An INR donation "
+        "paid through Stripe counts as foreign in all of it (Q-115; 0098's settle and list too). The shadow build "
+        "alerts for PAY-15 holds only. 0097's "
+        "payout fence joins the ten tables they read. Same signatures, owners and ACLs. Settlement evidence counts only "
+        "when it is complete and consistent (Q-115): five owner-only rules (no definers; the one that says whether a bank "
+        "receipt is verified answers no for every receipt), read by 0094's ready, rematch, "
+        "receipt record and preview and by 0098's settle and walker, whose bodies are replaced, as is 0099's sync apply; the switch row carries the owner's "
+        "limit for the rate. The three administrator reads replaced here ask admin_session_present, which nobody may "
+        "run and which is VOLATILE so that a STABLE read sees the sessions as they are now.",
+        functions={"admin_session_present": _fn("p_actor uuid", "boolean", "plpgsql", _SPT_ONLY),
+                   "ledger_fx_shares_settle": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
+                   "ledger_fx_shares_settle_pending": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_fx_refund_settle": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
+                   "ledger_fx_evidence_state": _fn("p_donation uuid", "text", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_fx_account_holds": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_set_fx_shares": _fn("p_on boolean, p_max_rate_change_bp integer, p_operator text, "
+                                               "p_approval_reference text, p_reason text", "boolean", "plpgsql",
+                                               _SPT_ONLY),
+                   "ledger_settlement_confirmed": _fn("p_settlement bigint", "boolean", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_settlement_receipt_verified": _fn("p_receipt bigint", "boolean", "sql", _SPT_ONLY,
+                                                             volatile="s"),
+                   "ledger_fx_settlement_usable": _fn("p_settlement bigint", "boolean", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_fx_line_usable": _fn("p_line bigint", "boolean", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_fx_rate_state": _fn("p_expected bigint, p_actual bigint", "text", "sql", _SPT_ONLY,
+                                               volatile="s"),
+                   "ledger_fx_shares_pending_gated": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
+        pins={"admin_session_present": "71d25a9f4dce00ae1156e194ba974c49",
+              "ledger_fx_shares_settle": "7e659a02b6c1395892da0583066216be",  # md5(prosrc), PostgreSQL 17
+              "ledger_fx_shares_settle_pending": "7178f2259dee8bc6f97c53250c8cab84",
+              "ledger_fx_refund_settle": "b4d380f4888326e5d830e8c5e4fdcb04",
+              "ledger_fx_evidence_state": "435538b1d297c8dbbbe52a00c206fa2f",
+              "ledger_fx_account_holds": "24bc3f5b2eb69c7308a8b2e63c0142a3",
+              "ledger_set_fx_shares": "ff544a386ddc6f8c8783e339572ac608",
+              "ledger_fx_shares_pending_gated": "de0ad97622fb9ae39d739bdbd27a4aab",
+              "ledger_settlement_confirmed": "558d3f5a55f6969b3ead5dc7be49ee7e",
+              "ledger_settlement_receipt_verified": "ad050583cbed71a40ce7b7aab54337d0",
+              "ledger_fx_settlement_usable": "7ede29b94f5931f3f61c269af209bfe9",
+              "ledger_fx_line_usable": "0385e6a24170ee53d4ffe95a873f2050",
+              "ledger_fx_rate_state": "b186784c714dfa14943bdcd6511e7f09",
+              "ledger_post_donation": "46e58a110844d70cda54e1fd2bdb282a",  # from here on: replaced bodies
+              "ledger_post_stripe_donation": "46764557ca71d2bc326652aad4ca4b63",
+              "ledger_reversal_state": "e5553f2cdaa62f0d0eba9188670fb91b",
+              "agency_commission_post": "6a43b3ee5bb6c6ec47a3a1b0316c02d8",
+              "ledger_payout_figures": "82cbe2ad1ded506c31c112e54f903e7e",
+              "ledger_payout_shadow_build": "c7db2286529273283f3546c158e7d406",
+              "ledger_fx_settle": "680d94874e62ac9edb233afb78f81a28",
+              "ledger_fx_unsettled": "f7faf11fda24ce64452493daf2f6fb39",
+              "payout_blocks_in_force": "bc2f19fef1a4bc62510320f33201ccc5",
+              "ledger_payout_batch_close": "bc9be829744512186617b8b609d164f2",
+              "ledger_fx_settle_pending": "781cfacfde515fce2cb59cbee20af41b",
+              "ledger_settlement_ready": "1a97917abecfe782f260adb3aed75bfd",
+              "ledger_settlement_rematch": "900cd4405ce65c2cb38dae231d9da08a",
+              "ledger_settlement_receipt_record": "f159658258acb3e5fcee08a85c299422",
+              "ledger_settlement_sync_apply": "e998315733546cf88eab2dac8c15a636",
+              "ledger_settlement_preview": "be36c04536873fd48b9544e7229c3e81",
+              "ledger_admin_summary": "49bdfd88b808bb807b606ba29babc2f3",
+              "ledger_admin_entries": "a6bce77b25c170f8c8573d9d55307c24"},
+        triggers={**{(t, f"{t}_{suffix}"): spec
+                     for t in ("ledger_fx_share_settlements", "ledger_fx_refund_settlements", "ledger_fx_shares_switch")
+                     for suffix, spec in (
+                         ("append_only", ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"}))),
+                         ("append_only_truncate", ("ledger_entries_append_only", "BEFORE", "STATEMENT",
+                                                   frozenset({"TRUNCATE"}))))},
+                  **{(t, f"{t}_payout_fence"): ("payout_source_fence", "AFTER", "STATEMENT",
+                                                frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))
+                     for t in ("ledger_fx_share_settlements", "ledger_fx_settlements", "ledger_settlement_lines",
+                               "ledger_settlement_matches", "ledger_settlement_batches", "ledger_settlements",
+                               "ledger_settlement_states", "ledger_settlement_line_states",
+                               "ledger_settlement_discrepancies", "ledger_settlement_receipts")}},
+        definers=frozenset({"admin_session_present", "ledger_fx_shares_settle", "ledger_fx_shares_settle_pending",
+                            "ledger_fx_refund_settle",
+                            "ledger_fx_evidence_state", "ledger_fx_account_holds", "ledger_set_fx_shares",
+                            "ledger_fx_shares_pending_gated"}),
+        fn_acls={"admin_session_present": frozenset(), "ledger_fx_shares_settle": frozenset(), "ledger_fx_shares_settle_pending": frozenset(),
+                 "ledger_fx_refund_settle": frozenset(), "ledger_fx_evidence_state": frozenset(),
+                 "ledger_fx_account_holds": frozenset(), "ledger_set_fx_shares": frozenset(),
+                 "ledger_settlement_confirmed": frozenset(), "ledger_settlement_receipt_verified": frozenset(),
+                 "ledger_fx_settlement_usable": frozenset(),
+                 "ledger_fx_line_usable": frozenset(), "ledger_fx_rate_state": frozenset(),
+                 "ledger_fx_shares_pending_gated": frozenset({"hyperchat_ledger_poster"})},
+        relations={"ledger_fx_share_settlements": {"data": False}, "ledger_fx_refund_settlements": {"data": False},
+                   "ledger_fx_shares_switch": {"data": False}},
+        table_acls={"ledger_fx_share_settlements": {"hyperchat_readonly": ("SELECT",)},
+                    "ledger_fx_refund_settlements": {"hyperchat_readonly": ("SELECT",)},
+                    "ledger_fx_shares_switch": OWNER_ONLY},
+        runtime_rights={"ledger_fx_share_settlements": frozenset(), "ledger_fx_refund_settlements": frozenset(),
+                        "ledger_fx_shares_switch": frozenset()},
+    ),
+    "0123": _delta(
+        "held funds of rejected donations (Q-25, Q-132; reserved by the owner 2026-12-20): three append-only owner-owned "
+        "tables (0067's ledger_entries_append_only; hyperchat_readonly SELECT on the moves and on what a payout "
+        "instruction included, nobody on the switch; the verifier reads none of their rows). The payout figures withhold "
+        "every donation that is not approved, by status and without a switch, through two new caller's-rights functions "
+        "hyperchat_readonly may execute with them; the shadow build records what it includes. ledger_held_sync (owner "
+        "only) moves a rejected donation's shares to the held account and back by added held_move entries; the poster's "
+        "gated walker over it is off until the owner's switch. The final-share settlement, the account hold and the "
+        "commission poster are replaced to leave held money and unapproved donations out; the administrators' entry list knows "
+        "the new kind and keeps 0122's session check. No function releases held "
+        "money. 0097's payout fence joins three tables. Same signatures, owners and ACLs of every replaced function. Two "
+        "owner-only lists name the safeguards creator payouts and agency payments still need; a trigger before INSERT on "
+        "seven tables refuses the row while its list is not empty. ledger_payout_batch_problem also asks whether every "
+        "donation a batch includes is payable now. Every trigger of three agency payment tables (0105, 0106) is compared "
+        "from this head on, with 0106's three trigger functions.",
+        functions={"ledger_payout_exported": _fn("p_donation uuid, p_as_of timestamp with time zone", "boolean", "sql",
+                                             _SPT_ONLY, volatile="s"),
+                   "ledger_payout_donations": _fn("p_streamer uuid, p_as_of timestamp with time zone", "record", "sql",
+                                                  _SPT_ONLY, volatile="s"),
+                   "ledger_held_sync": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
+                   "ledger_set_held_funds": _fn("p_on boolean, p_operator text, p_approval_reference text, "
+                                                "p_reason text", "boolean", "plpgsql", _SPT_ONLY),
+                   "ledger_held_pending_gated": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY),
+                   "payout_safeguards_missing": _fn("", "text[]", "sql", _SPT_ONLY, volatile="s"),
+                   "agency_payment_safeguards_missing": _fn("", "text[]", "sql", _SPT_ONLY, volatile="s"),
+                   "payout_safeguard_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "agency_payment_safeguard_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        adopted={n: {"expect": _fn("", "trigger", "plpgsql", _SPT), "pin": pin, "acl": frozenset()} for n, pin in (
+            ("agency_invoice_payment_correction_guard", "1667810fa297c93d2fe23f8ca208a672"),
+            ("agency_invoice_payment_reference_claim", "cd4e0706e46b1c664a2166d2f6072004"),
+            ("agency_invoice_payment_reference_release", "cea6b44d44353d89a7987e868245e2d0"))},
+        pins={"ledger_payout_exported": "6d5c303aa50675fac5561f27907843b7",  # md5(prosrc), PostgreSQL 17
+              "ledger_payout_donations": "4077ff9673f7212daa80074ec74ed129",
+              "ledger_held_sync": "5549c106e93cfb716cdccc7471ed2785",
+              "ledger_set_held_funds": "f668633f6a13b0028d7f06b35da54cb9",
+              "ledger_held_pending_gated": "eda67229b88d59bf56545e7c4bffe9b4",
+              "payout_safeguards_missing": "3ec3696ae9f5fcdfe85d23337fd578de",
+              "agency_payment_safeguards_missing": "18d3311ef8e6e6d0c65702e81f35135c",
+              "payout_safeguard_guard": "1f8c2c924f7ea38e9107dda3b978cd7d",
+              "agency_payment_safeguard_guard": "f2bc0d87f17c6b85f0548d7fc055deb5",
+              "ledger_payout_figures": "5b0ab3e6395877a6f1220136d83752ac",  # from here on: replaced bodies
+              "ledger_payout_shadow_build": "f7d335327104159e1311481c9fa125e3",
+              "ledger_payout_batch_problem": "1280e9fb8e2e3f9c621c1af7f2f4acf2",
+              "ledger_fx_shares_settle": "ba9f0d98edd55734d3e00ead7700e2d9",
+              "ledger_fx_account_holds": "77b6ad5635a5b2dd383a530b24b59962",
+              "agency_commission_post": "f2aa601bbaf903b362a9cf47f34ca95a",
+              "ledger_admin_entries": "580199c0981e5fef88769a84da63a334"},
+        triggers={**{(t, f"{t}_{suffix}"): spec
+                     for t in ("ledger_held_moves", "ledger_payout_instruction_donations", "ledger_held_funds_switch",
+                               "agency_finance_switches", "agency_invoice_payments", "agency_invoice_payment_voids")
+                     for suffix, spec in (
+                         ("append_only", ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"}))),
+                         ("append_only_truncate", ("ledger_entries_append_only", "BEFORE", "STATEMENT",
+                                                   frozenset({"TRUNCATE"}))))},
+                  ("agency_invoice_payments", "agency_invoice_payments_correction"):
+                  ("agency_invoice_payment_correction_guard", "BEFORE", "ROW", frozenset({"INSERT"})),
+                  ("agency_invoice_payments", "agency_invoice_payments_claim"):
+                  ("agency_invoice_payment_reference_claim", "AFTER", "ROW", frozenset({"INSERT"})),
+                  ("agency_invoice_payment_voids", "agency_invoice_payment_voids_release"):
+                  ("agency_invoice_payment_reference_release", "AFTER", "ROW", frozenset({"INSERT"})),
+                  **{(t, f"{t}_payout_fence"): ("payout_source_fence", "AFTER", "STATEMENT",
+                                                frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))
+                     for t in ("ledger_payout_instruction_donations", "ledger_payout_batch_lines",
+                               "ledger_payout_batch_events")},
+                  **{(t, f"{t}_safeguard"): (guard, "BEFORE", "ROW", frozenset({"INSERT"}))
+                     for guard, tables in (
+                         ("payout_safeguard_guard", ("ledger_payout_approval_policy", "ledger_payout_manifests",
+                                                     "ledger_payout_exports", "ledger_payout_export_deliveries",
+                                                     "payment_payout_clearances")),
+                         ("agency_payment_safeguard_guard", ("agency_finance_switches", "agency_invoice_payments")))
+                     for t in tables}},
+        definers=frozenset({"ledger_held_sync", "ledger_set_held_funds", "ledger_held_pending_gated",
+                            "agency_invoice_payment_correction_guard", "agency_invoice_payment_reference_claim",
+                            "agency_invoice_payment_reference_release"}),
+        fn_acls={"ledger_payout_exported": frozenset({"hyperchat_readonly"}),
+                 "ledger_payout_donations": frozenset({"hyperchat_readonly"}),
+                 "ledger_held_sync": frozenset(), "ledger_set_held_funds": frozenset(),
+                 "ledger_held_pending_gated": frozenset({"hyperchat_ledger_poster"}),
+                 "payout_safeguards_missing": frozenset(), "agency_payment_safeguards_missing": frozenset(),
+                 "payout_safeguard_guard": frozenset(), "agency_payment_safeguard_guard": frozenset()},
+        relations={"ledger_held_moves": {"data": False}, "ledger_payout_instruction_donations": {"data": False},
+                   "ledger_held_funds_switch": {"data": False}},
+        table_acls={"ledger_held_moves": {"hyperchat_readonly": ("SELECT",)},
+                    "ledger_payout_instruction_donations": {"hyperchat_readonly": ("SELECT",)},
+                    "ledger_held_funds_switch": OWNER_ONLY},
+        runtime_rights={"ledger_held_moves": frozenset(), "ledger_payout_instruction_donations": frozenset(),
+                        "ledger_held_funds_switch": frozenset()},
+    ),
+    "0124": _delta(
+        "settlement evidence is the recorded owner's, with a passkey (item 8.5, Q-11, owner 2026-12-16): shadow "
+        "evidence only, no ledger entry, payout figure or payment object changes. ledger_settlement_receipt_record is "
+        "now a hyperchat_app definer with a documents argument; it and the file import take the recorded owner's "
+        "step-up grant through ledger_settlement_owner_grant (owner-only), which holds the grant's own live session until "
+        "the transaction ends and needs READ COMMITTED. The record of an international transfer "
+        "(gate P-14) is closed: ledger_settlement_transfers has a CHECK (false) and every other transfer table needs a "
+        "row of it; the app gets its preview, record and list. The six new tables are append-only and owner-owned "
+        "(hyperchat_readonly SELECT; the verifier reads none of their rows). ledger_settlement_owner_guard refuses a "
+        "file batch, receipt, transfer or document without that grant, the database owner's too. "
+        "ledger_settlement_reconcile, the sync and every FX function are unchanged.",
+        functions={"ledger_settlement_receipt_record": _fn(
+                       "p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, "
+                       "p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint, "
+                       "p_documents jsonb", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_owner_grant": _fn(
+                       "p_action text, p_target text, p_params jsonb, p_anchor text, OUT o_result text, "
+                       "OUT o_grant uuid, OUT o_actor uuid", "record", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_owner_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_transfer_check": _fn("p jsonb", "text", "plpgsql", _SPT_ONLY, "s"),
+                   "ledger_settlement_transfer_preview": _fn("p_actor uuid, p_transfer jsonb", "jsonb", "plpgsql",
+                                                             _SPT_ONLY, "s"),
+                   "ledger_settlement_transfer_record": _fn("p_transfer jsonb", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_transfers_list": _fn("", "record", "sql", _SPT_ONLY, "s")},
+        pins={"ledger_settlement_import": "0c8f04fd7476b38cf9ca3a938a003f22",  # md5(prosrc)
+              "ledger_settlement_preview": "29d695bfe0abe02ba947d2d5cb730927",
+              "ledger_settlement_receipt_record": "3ab6f0c366d319cd5d4c1ee718e49039",
+              "ledger_settlement_receipts_list": "1821b8864e594e8f1fe144777f8d3337",
+              "ledger_settlement_owner_grant": "de35111d773580188bc6e66d3fc6abd2",
+              "ledger_settlement_owner_guard": "c315e197975c24dbcabdd6f7df51227d",
+              "ledger_settlement_transfer_check": "267d8c99e3a01ebfc1d05404e95f28f5",
+              "ledger_settlement_transfer_preview": "9f70ce9538c216f4e20dd0e89a4fa42c",
+              "ledger_settlement_transfer_record": "846f35b38672502d905e65af4aae5f86",
+              "ledger_settlement_transfers_list": "21445f5c93db25a92d9cb0ac7a2383ed"},
+        triggers={**{(t, f"{t}_{suffix}"): spec for t in _OWNER_RECORD_TABLES for suffix, spec in (
+                      ("append_only", ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"}))),
+                      ("append_only_truncate", ("ledger_entries_append_only", "BEFORE", "STATEMENT",
+                                                frozenset({"TRUNCATE"}))))},
+                  **{(t, f"{t}_owner_guard"): ("ledger_settlement_owner_guard", "BEFORE", "ROW", frozenset({"INSERT"}))
+                     for t in ("ledger_settlement_batches", "ledger_settlement_receipts", *_OWNER_RECORD_TABLES)}},
+        definers=frozenset({"ledger_settlement_receipt_record", "ledger_settlement_transfer_preview",
+                            "ledger_settlement_transfer_record", "ledger_settlement_transfers_list"}),
+        fn_acls={"ledger_settlement_receipt_record": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_receipts_list": frozenset({"hyperchat_app"}),  # recreated, same grant
+                 "ledger_settlement_transfer_preview": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_transfer_record": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_transfers_list": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_owner_grant": frozenset(), "ledger_settlement_owner_guard": frozenset(),
+                 "ledger_settlement_transfer_check": frozenset()},
+        relations={t: {"data": False} for t in _OWNER_RECORD_TABLES},
+        table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _OWNER_RECORD_TABLES},
+        runtime_rights={t: frozenset() for t in _OWNER_RECORD_TABLES},
+    ),
+    "0133": _delta("the passkey for an agency's payee verification covers exactly the row recorded and is needed in every "
+                   "enforcement state: the body of 0104's agency_verification_record changes (not compared here). 0123's list "
+                   "of the safeguards agency payments still need leaves out payee_verification_bound only while that text and "
+                   "0117's trigger are installed and every verification that counts was approved for its row; the other four "
+                   "entries stay. No other PAY-15 payment object, role or grant changes",
+                   pins={"agency_payment_safeguards_missing": "602752dca34b5e126c6aed1488218036"}),
+    "0134": _delta(
+        "passkeys for confirming a refund and resolving a captured payment (Q-111, SR-C1-8): payment_refund_confirm loses "
+        "its administrator argument and takes the administrator from the step-up grant; the new payment_capture_resolve "
+        "(EXECUTE app only) is the one writer of a resolution, and system_alert_record no longer accepts that kind; "
+        "payment_refund_confirmations keeps the grant, the payment_refund_queue view shows the account.",
+        functions={"payment_refund_confirm": _fn("p_payment_id text, p_reason text, p_reference text", "record", "plpgsql",
+                                                 _SPT_ONLY),
+                   "payment_capture_resolve": _fn("p_payment_id text, p_resolution text, p_refund_id text", "record",
+                                                  "plpgsql", _SPT_ONLY)},
+        pins={"payment_refund_confirm": "ce71e7fce00b9ad64cb4b62940f23e9d",
+              "payment_capture_resolve": "1b6afdc8b80970b19658439caff43d27",
+              "system_alert_record": "e6d2a8051529b006d341415b202e934c"},
+        definers=frozenset({"payment_refund_confirm", "payment_capture_resolve"}),
+        fn_acls={"payment_refund_confirm": frozenset({"hyperchat_app"}),
+                 "payment_capture_resolve": frozenset({"hyperchat_app"})},
+    ),
+    "0135": _delta(
+        "audit records only as the API's own transaction made them: narrower writes for "
+        "hyperchat_app, hyperchat_auth and hyperchat_worker on application_events, creator_status_events, "
+        "streamer_name_changes, streamers (DELETE) and users (id), their guards, stepup_actor_records.xact, and four "
+        "administrator columns without a foreign key. admin_session_hold, which no runtime role may run, is pinned: "
+        "every check of a signed-in administrator before a write goes through it. No PAY-15 payment object, role or "
+        "grant on one changes.",
+        functions={"admin_session_hold": _fn("p_actor uuid", "boolean", "plpgsql", _SPT_ONLY)},
+        pins={"admin_session_hold": "b42cc529771a013093710d1621e9e082"},  # md5(prosrc) of the rendered body
+        definers=frozenset({"admin_session_hold"}),
+        fn_acls={"admin_session_hold": frozenset()},
+    ),
+    "0136": no_payment_delta("a passkey for rejecting a creator's or an agency's application and for an administrator's "
+                             "rename, a creator's name only with its record, and which records a passkey "
+                             "proves. No PAY-15 payment object, role or grant on one changes"),
+    "0137": _delta(
+        "every function that takes an administrator's name asks for one who is signed in (0137, owner 2026-12-23): 24 "
+        "bodies change by that question, asked again before a write (admin_session_hold, 0135), and by their refusal of a "
+        "stricter isolation level (same signatures, definers and ACLs), two of them pinned here: "
+        "ledger_creator_rate_set and ledger_admin_creator_rates (0102's). 0122 has the check of the ledger's entry list, "
+        "summary and settlement preview. A trigger asks the same of an invitation (user_invites is not in TRIGGER_RELS). "
+        "agency_payment_safeguards_missing expects the new text of agency_verification_record, one of the 24. "
+        "No table, table grant, role, rate row, ledger entry or rule changes.",
+        pins={"agency_payment_safeguards_missing": "8b71340b0b1b9d028e6695aa4bb5bb18",
+              "ledger_creator_rate_set": "9967ba7b80cfb48426d1884ea9ee2a49",  # re-pinned; md5(prosrc) of the rendered bodies
+              "ledger_admin_creator_rates": "418742c24baf988c54c3525c8fe7eea3"},
+    ),
+    "0138": _delta(
+        "agency invoices and their hand-made payment records (0138, SR-A2-1, SR-A2-4): four functions re-rendered with "
+        "the same signatures and grants, none a PAY-15 payment object. agency_payment_safeguards_missing leaves out "
+        "voided_payment_kept while those four texts and three triggers are in place. No role or grant changes.",
+        pins={"agency_payment_safeguards_missing": "6a65f6cd344a58ccae7cdb41fe77756f"}),
+    "0139": _delta(
+        "six existing functions that decide whether an approval, its passkey or its session is valid are pinned as they "
+        "are (0139, owner 2026-12-23), because 0140 changes them. The migration only restates the rights they have: no "
+        "body, owner, setting, right, table or row changes.",
+        adopted={
+            "stepup_consume": {
+                "expect": _fn("p_grant uuid, p_user uuid, p_session uuid, p_action text, p_target text, "
+                              "p_params_hash text", "text", "plpgsql", _SPT),
+                "pin": "416c9b810bcd3d84366ab78aaa6fb674",
+                "acl": frozenset({"hyperchat_app", "hyperchat_auth", "hyperchat_lifecycle"})},
+            "stepup_session_aal": {
+                "expect": _fn("p_session uuid", "smallint", "sql", _SPT, volatile="s"),
+                "pin": "11266f3ea4b5b1a43be1138044b17ef7",
+                "acl": frozenset({"hyperchat_stepup", "hyperchat_app", "hyperchat_auth", "hyperchat_lifecycle"})},
+            "stepup_guard_challenges": {"expect": _fn("", "trigger", "plpgsql", _SP),
+                                        "pin": "32f499f3c5f1b622676e6d1fa05bb5e1", "acl": frozenset()},
+            "stepup_approve_credential": {
+                "expect": _fn("p_email text, p_fingerprint text, p_operator text, p_verified_by text", "text", "plpgsql",
+                              _SP),
+                "pin": "0a138f5a8a82456bfd321d905e3f3616", "acl": frozenset()},
+            "admin_account_record": {
+                "expect": _fn("p_action text, p_user uuid, p_session uuid, p_subject uuid, p_related uuid, "
+                              "p_fields text[], p_old_role text, p_new_role text, p_old_active boolean, "
+                              "p_new_active boolean, p_sessions integer", "uuid", "plpgsql", _SPT_ONLY),
+                "pin": "a3c7c024010f759c20cad06585635d72",
+                "acl": frozenset({"hyperchat_app", "hyperchat_auth"})},
+            "auth_guard_sessions": {"expect": _fn("", "trigger", "plpgsql", _SP),
+                                    "pin": "a2ad2afe7a8afcff674a9a2511d5af1c", "acl": frozenset()}},
+        definers=frozenset({"stepup_consume", "stepup_session_aal", "admin_account_record"}),
+    ),
+    "0140": _delta(
+        "an approval, its passkey and its session stay valid until the protected action is finished (0140, owner "
+        "2026-12-23). The six functions of 0139 are re-pinned (same signatures, definers and ACLs): stepup_consume and "
+        "admin_account_record hold what they checked and need READ COMMITTED, these and three more compare an expiry with "
+        "the real clock, stepup_approve_credential locks the account first. Three functions outside I10's scope (creator "
+        "status, restriction, onboarding invitation) also lock the account first. No payment object, table, right, amount "
+        "or accounting time changes.",
+        pins={"stepup_consume": "252a909616746aaec5879f37c3920f5c",
+              "stepup_session_aal": "f5cc2c8b560ee0c587d40af1c8bd9d3f",
+              "stepup_guard_challenges": "d9d2b777e34f608654fe75e536604466",
+              "stepup_approve_credential": "c755446d8f2122f38d8fa9b6faab431f",
+              "admin_account_record": "939768d2ef95e45ecaad8524939477ea",
+              "auth_guard_sessions": "1bfbf3524817fb930e8d49a3a8b97907"},
+    ),
+    "0150": _delta(
+        "creator reserves, adjustments with the recorded owner's passkey, and one confirmation after a restore (owner "
+        "2026-12-25, draft). Five append-only owner-owned tables (hyperchat_readonly SELECT; the verifier reads none of "
+        "their rows). ledger_shadow_adjustment_record is now a hyperchat_app definer that takes the recorded owner's "
+        "step-up grant instead of an administrator's id; ledger_creator_reserve_record and "
+        "ledger_payout_restore_confirm take the same grant, and ledger_adjustments_guard refuses a row of the three "
+        "tables without it. The payout figures add up ledger_payout_shares, which gives per donation and adjustment what is settled and "
+        "held; every calculation stores them, records which rejection uncovered which debt (a note, no money), and stops a "
+        "creator whose records do not explain what is owed; a write-off that was too high stops one until the recorded owner has "
+        "decided on it with a passkey (a deduction that names it, or an amount left, which moves no money). An exported payout "
+        "counts for good. The batch check refuses, and "
+        "the batch close leaves out, a creator whose newest reserve step is another one than the instruction's. A trigger "
+        "on the payout batches, voids, events, manifests, exports, deliveries, clearances, shares, marks and notes refuses a row until the recorded "
+        "owner has confirmed the reserves, adjustments, exports and voided exported lines of this database; until then the "
+        "walk's first step expires and voids nothing, no payout is calculated and its last one closes no batch. 0097's payout fence joins the reserve "
+        "steps and "
+        "payment_recovery_events. A payout step reads the gate and the payment blocks once for all its creators (payout_blocks_of, "
+        "owner only). admin_closed_history also reads who recorded the three kinds of row and when. "
+        "payment_payout_block_rows and payment_evidence_fp read the current evidence once a call instead of once per paid "
+        "donation; their results are unchanged.",
+        functions={"ledger_shadow_adjustment_record": _fn(
+                       "p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, "
+                       "p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, "
+                       "p_covers text, p_resolves bigint", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_creator_reserve_record": _fn(
+                       "p_streamer uuid, p_kind text, p_step text, p_previous bigint, p_amount_inr_paise bigint, "
+                       "p_rate_bp integer, p_reason text, p_creator_text text, p_release_condition text, p_review_on date, "
+                       "p_evidence_ref text, p_evidence_sha256 text, p_recorded_at timestamp with time zone", "jsonb", "plpgsql",
+                       _SPT_ONLY),
+                   "ledger_payout_restore_confirm": _fn(
+                       "p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, "
+                       "p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, "
+                       "p_evidence_sha256 text", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_creator_reserves_list": _fn(
+                       "p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer", "record", "plpgsql", _SPT_ONLY,
+                       "s"),
+                   "ledger_creator_adjustments_list": _fn(
+                       "p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer", "record", "plpgsql", _SPT_ONLY,
+                       "s"),
+                   "ledger_payout_restore_state": _fn("p_actor uuid", "record", "plpgsql", _SPT_ONLY, "s"),
+                   "ledger_creator_reserve_own": _fn("p_streamer uuid", "jsonb", "sql", _SPT_ONLY, "s"),
+                   "ledger_donation_arrived": _fn("p_donation uuid", "timestamp with time zone", "sql", _SPT_ONLY, "s"),
+                   "ledger_creator_reserve_steps": _fn("p_streamer uuid", "jsonb", "sql", _SPT_ONLY, "s"),
+                   "ledger_owner_records_state": _fn(
+                       "OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, "
+                       "OUT o_exported_voids bigint, OUT o_fingerprint text",
+                       "record", "sql", _SPT_ONLY, "s"),
+                   "ledger_payout_restore_confirmed": _fn("", "boolean", "sql", _SPT_ONLY, "s"),
+                   "ledger_payout_restore_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "ledger_creator_exported_batches": _fn("p_streamer uuid, p_until timestamp with time zone", "jsonb",
+                                                          "sql", _SPT_ONLY, "s"),
+                   "ledger_payout_shares": _fn(
+                       "p_streamer uuid, p_as_of timestamp with time zone, p_without bigint, p_amount bigint", "record", "sql",
+                       _SPT_ONLY, "s"),
+                   "ledger_creator_facts": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY, "s"),
+                   "ledger_standing_rejections": _fn("p_streamer uuid", "uuid[]", "sql", _SPT_ONLY, "s"),
+                   "ledger_not_counting": _fn("p_streamer uuid, p_at timestamp with time zone", "uuid[]", "sql", _SPT_ONLY,
+                                              "s"),
+                   "ledger_creator_debts": _fn(
+                       "p_streamer uuid, p_at timestamp with time zone, p_gone uuid[], p_skip bigint, p_marked boolean, "
+                       "p_today boolean", "record", "sql", _SPT_ONLY, "s"),
+                   "ledger_reinstatements_due": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY, "s"),
+                   "ledger_reinstatements_missing": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY, "s"),
+                   "ledger_reinstatement_unmarked": _fn("p_streamer uuid", "boolean", "sql", _SPT_ONLY, "s"),
+                   "ledger_reinstatement_record": _fn("p_streamer uuid", "void", "plpgsql", _SPT_ONLY),
+                   "ledger_write_offs_open": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY, "s"),
+                   "ledger_debt_problem": _fn("p_streamer uuid", "text", "plpgsql", _SPT_ONLY, "s"),
+                   "ledger_payout_open": _fn("p_streamer uuid", "boolean", "sql", _SPT_ONLY, "s"),
+                   "ledger_payout_stop": _fn("p_streamer uuid", "text", "plpgsql", _SPT_ONLY, "s"),
+                   "ledger_payout_batch_stopped": _fn("p_batch bigint", "boolean", "sql", _SPT_ONLY, "s"),
+                   "ledger_creator_money": _fn("p_streamer uuid, p_amount bigint", "jsonb", "sql", _SPT_ONLY, "s"),
+                   "ledger_creator_reserve_preview": _fn("p_actor uuid, p_streamer uuid, p_amount bigint", "record",
+                                                         "plpgsql", _SPT_ONLY, "s"),
+                   "ledger_creator_reinstatements_list": _fn(
+                       "p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer", "record", "plpgsql", _SPT_ONLY,
+                       "s"),
+                   "payout_blocks_of": _fn("p_streamers uuid[], p_as_of timestamp with time zone", "record", "plpgsql",
+                                           (*_SPT_ONLY, "jit=off"), "s")},
+        pins={"ledger_shadow_adjustment_record": "ebdc24664a668b98cb800d4d9e6d80a5",  # md5(prosrc)
+              "ledger_creator_reserve_record": "a277deced3411bb932ec79c485d89eff",
+              "ledger_payout_restore_confirm": "6c9abd597afd50e0a448b94dcfdac2b3",
+              "ledger_creator_reserves_list": "322310f16ed2b790841ba48074852c91",
+              "ledger_creator_adjustments_list": "fc1bd4d4cfc449c18d7b569e95ea991d",
+              "ledger_payout_restore_state": "a2c4c6c1697a396f88e92d541e492336",
+              "ledger_creator_reserve_own": "fb67cf68a85590c1c40fd8fc7d362292",
+              "ledger_donation_arrived": "a9d54c9571cb1d90b579ece06aa36548",
+              "ledger_creator_reserve_steps": "4620e01879a7917e5ea38447f082ecb4",
+              "ledger_owner_records_state": "10100d5c58990a02bc27c371065b208e",
+              "ledger_payout_restore_confirmed": "120677e96b259cc90d7fc5ae3a3e4638",
+              "ledger_payout_restore_guard": "79465085cf3ced6f7ab98c149551d7a4",
+              "ledger_creator_exported_batches": "18bce798e591509dc5cc5c42aa39bddb",
+              "ledger_payout_shares": "980fe1128ceff3962a4d1ed2074c270f",
+              "ledger_creator_facts": "4bd936e02249b40d6e45e15a9171f7cb",
+              "ledger_standing_rejections": "92bc7f62800e399f34082c2e59191319",
+              "ledger_not_counting": "3cfd4838d64e29a140b90005aaed9cef",
+              "ledger_creator_debts": "6ed90c5a04bd1afd14e06a7f24409910",
+              "ledger_reinstatements_due": "8a610ee9c1e91926d57c40f90803b868",
+              "ledger_reinstatements_missing": "24ab31e56ae1f4c8bda31ca91b17cad3",
+              "ledger_reinstatement_unmarked": "5ece905921c5911b5f3bc9d96095301b",
+              "ledger_reinstatement_record": "8e5d56f3897f22e736826a32f2d52ecf",
+              "ledger_write_offs_open": "326bfa174e436532dfbcd04fb9de5b40",
+              "ledger_debt_problem": "38bb6b5d3dc797d936281039ca535174",
+              "ledger_payout_open": "6145a7ee1c0fbe74098ea12e04af8211",
+              "ledger_payout_stop": "3d9c4f7ad79222a23e9a30e97d62f22a",
+              "ledger_payout_batch_stopped": "1855ad1e6b00181dc8054d5fec4f168d",
+              "ledger_creator_money": "ee61e058e1ff60bbc55d1fadb7a28137",
+              "ledger_creator_reserve_preview": "ea9be82e793a3871015a743b7f6a2abf",
+              "ledger_creator_reinstatements_list": "6be029c456d08a8e97eb64fcdddb2254",
+              "payout_blocks_of": "bd860e166f2ecb21a6b4f7af6d5b9514",
+              # the same rows and fingerprints, the current evidence read once a call
+              "payment_payout_block_rows": "5991ae2d378a70a2f7f5c333a9dd821c",
+              "payment_evidence_fp": "1caa9aa70ab95d1857ffd5764bb2aa3f",
+              "ledger_adjustments_guard": "b6f3367cdaecc3a788902fddffe1a539",  # from here on: replaced bodies
+              "ledger_payout_figures": "a23d1a673df235ce2fac1000cc901195",
+              "ledger_payout_batch_problem": "9eebe372f5c676702127280d15f0588a",
+              "ledger_payout_batch_close": "3cd76be6ddc934f1dade92d0c2bc8a04",
+              "ledger_payout_walk_prepare": "bfe8b31731b4576c8a7b56994226b1f1",
+              "ledger_payout_exported": "4efb8333ad8df4814576455e486ea506",
+              "ledger_payout_shadow_build": "b04d333fd4839a45d8b966fbfe2b5504",
+              "ledger_payout_batch_payment_block": "cb8f5b553ea9a11417e309fae6150e21",
+              "payout_blocks_in_force": "a611c56208bb7d6e555de089c21e8c80",
+              "ledger_payout_batch_reject": "9656eeef9adffae9cc776aa1e41f46b6",
+              "admin_closed_history": "bd27ba6890f9a0782ebed13353b61d87"},
+        triggers={**{(t, f"{t}_{suffix}"): spec for t in _RESERVE_STEP_TABLES for suffix, spec in (
+                      ("append_only", ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"}))),
+                      ("append_only_truncate", ("ledger_entries_append_only", "BEFORE", "STATEMENT",
+                                                frozenset({"TRUNCATE"}))),
+                      ("owner_guard", ("ledger_adjustments_guard", "BEFORE", "ROW", frozenset({"INSERT"}))))},
+                  **{(t, f"{t}_{suffix}"): spec for t in _DEBT_RECORD_TABLES for suffix, spec in (
+                      ("append_only", ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"}))),
+                      ("append_only_truncate", ("ledger_entries_append_only", "BEFORE", "STATEMENT",
+                                                frozenset({"TRUNCATE"}))))},
+                  **{(t, f"{t}_payout_fence"): ("payout_source_fence", "AFTER", "STATEMENT",
+                                                frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))
+                     for t in ("ledger_creator_reserve_events", "ledger_payout_instruction_shares",
+                               "payment_recovery_events")},
+                  **{(t, f"{t}_unconfirmed"): ("ledger_payout_restore_guard", "BEFORE", "ROW", frozenset({"INSERT"}))
+                     for t in ("ledger_payout_batches", "ledger_payout_instruction_voids", "ledger_payout_batch_events",
+                               "ledger_payout_manifests", "ledger_payout_exports", "ledger_payout_export_deliveries",
+                               "payment_payout_clearances", *_DEBT_RECORD_TABLES)}},
+        definers=frozenset({"ledger_shadow_adjustment_record", "ledger_creator_reserve_record",
+                            "ledger_payout_restore_confirm", "ledger_creator_reserves_list",
+                            "ledger_creator_adjustments_list", "ledger_payout_restore_state",
+                            "ledger_creator_reserve_own", "ledger_creator_reserve_preview",
+                            "ledger_creator_reinstatements_list", "ledger_payout_batch_stopped", "payout_blocks_of"}),
+        fn_acls={**{n: frozenset({"hyperchat_app"}) for n in (
+                     "ledger_shadow_adjustment_record", "ledger_creator_reserve_record", "ledger_payout_restore_confirm",
+                     "ledger_creator_reserves_list", "ledger_creator_adjustments_list", "ledger_payout_restore_state",
+                     "ledger_creator_reserve_own", "ledger_creator_reserve_preview", "ledger_creator_reinstatements_list",
+                     "ledger_payout_batch_stopped", "admin_closed_history")},  # the last: as in 0114, created again
+                 # the figures run with their caller's rights
+                 **{n: frozenset({"hyperchat_readonly"}) for n in ("ledger_donation_arrived",
+                                                                   "ledger_creator_reserve_steps",
+                                                                   "ledger_payout_shares")},
+                 **{n: frozenset() for n in ("ledger_owner_records_state", "ledger_payout_restore_confirmed",
+                                             "ledger_payout_restore_guard", "ledger_creator_exported_batches",
+                                             "ledger_creator_facts", "ledger_standing_rejections", "ledger_not_counting",
+                                             "ledger_creator_debts", "ledger_reinstatements_due",
+                                             "ledger_reinstatements_missing", "ledger_reinstatement_unmarked",
+                                             "ledger_reinstatement_record", "ledger_write_offs_open",
+                                             "ledger_debt_problem", "ledger_payout_open",
+                                             "ledger_payout_stop", "ledger_creator_money", "payout_blocks_of")}},
+        relations={t: {"data": False} for t in (*_RESERVE_STEP_TABLES, *_DEBT_RECORD_TABLES)},
+        table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in (*_RESERVE_STEP_TABLES, *_DEBT_RECORD_TABLES,
+                                                                  "ledger_adjustments")},  # the last: unchanged
+        column_acls={rel: frozenset((c, "hyperchat_history", "SELECT") for c in cols)
+                     for rel, cols in _HISTORY_OWNER_RECORDS.items()},
+        owners={"admin_closed_history": "hyperchat_history"},  # unchanged; that role drops it and creates it again
+        runtime_rights={t: frozenset() for t in (*_RESERVE_STEP_TABLES, *_DEBT_RECORD_TABLES)},
+        holdings={"hyperchat_history": frozenset({
+            ("function", f"public.admin_closed_history({_HISTORY_ARGS})", "", "OWNER"), ("schema", "public", "", "USAGE"),
+            *(("column", f"public.{rel}", c, "SELECT")
+              for rel, cols in {**HISTORY_COLUMNS, **_HISTORY_OWNER_RECORDS}.items() for c in cols)})},
+    ),
+    "0151": no_payment_delta("monthly reports and agency statements (Q-13): report_settings and report_versions "
+                             "(append-only; readonly SELECT only), information-only definers for hyperchat_app and "
+                             "hyperchat_ledger that read the ledger and write only report rows and two alert kinds. "
+                             "No PAY-15 payment object, role or grant on one changes"),
+    "0152": no_payment_delta("a reserved number without any change (Q-138): the payout result import stays postponed "
+                             "(Q-26) and is not implemented"),
+    "0153": _delta(
+        "Q92-G6 (0153): the Stripe reconciler compares the listed STATE of a refund or "
         "dispute with the current signed evidence of its id (exact match; a status 0071 does not know is always a "
         "finding) and keeps Stripe's latest listed state per id in stripe_reconciler_last_seen (owner-owned, written "
         "only by payment_reconciler_record, hyperchat_readonly SELECT; 0097's payout fence trigger, since the block "
@@ -2836,8 +3380,8 @@ HEAD_DELTAS = {
         "resolution, the evidence does not agree and Stripe still shows it. payment_reconciler_record and "
         "payment_payout_block_rows are re-rendered from 0088 with only that test changed (same signatures, owner, "
         "SECURITY DEFINER, search path and EXECUTE). I20's replica applies the same rule from this head on.",
-        pins={"payment_reconciler_record": "3ce3edc48159aa51e67db37ebf9828d7",  # md5(prosrc), computed from 0128
-              "payment_payout_block_rows": "aa83a4bdbe16c10131a5f59b15ccb8fd"},
+        pins={"payment_reconciler_record": "3ce3edc48159aa51e67db37ebf9828d7",  # md5(prosrc), computed from 0153
+              "payment_payout_block_rows": "ff017d3b0d1115c88594e8ae660f1b67"},
         relations={"stripe_reconciler_last_seen": {"data": True}},
         table_acls={"stripe_reconciler_last_seen": {"hyperchat_readonly": ("SELECT",)}},
         runtime_rights={"stripe_reconciler_last_seen": frozenset()},
@@ -2985,6 +3529,8 @@ def all_heads() -> Expectations:
 
 
 FN_NAMES_ALL = tuple(sorted(all_heads().functions))
+# tables of another area that are in scope for their triggers only (0123): each is compared, and any other is unexpected
+PINNED_TRIGGER_ONLY = frozenset(rel for rel, _ in all_heads().triggers) - frozenset(all_heads().trigger_relations)
 
 
 # ── §6A baseline values (OD-5, owner 2026-11-17): the 0034 values reconciled A = B = C on PG 15.20 / 17.12 (A5a-R2) ──
@@ -3335,8 +3881,10 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
         for entry in sorted(want - held[name]):
             flag("role", name, "role_holding_missing:" + ":".join((name, *entry)))
 
-    # §5.5 triggers: exact binding; any other trigger on these relations is unexpected
-    live = {(t["rel"], t["name"]): t for t in each(cat["triggers"])}
+    # §5.5 triggers: exact binding; any other trigger on these relations is unexpected. A PINNED_TRIGGER_ONLY table is out
+    # of scope before the head that registers its triggers
+    later = PINNED_TRIGGER_ONLY - {rel for rel, _ in trigger_pins}
+    live = {(t["rel"], t["name"]): t for t in each(cat["triggers"]) if t["rel"] not in later}
     for key, (fn, timing, level, events) in sorted(trigger_pins.items()):
         t, entity = live.get(key), ".".join(key)
         if t is None:
@@ -3455,8 +4003,8 @@ class Verifier:
         at_0088 = head in HEAD_DELTAS and head >= "0088"
         self.blocks_at = at_0088  # I20 reads the view in its phase, after I10 (a broken definer would abort here)
         self.findings_rows = q(RECONCILER_FINDINGS) if at_0088 else []  # I20's 8th reason (0088)
-        self.last_seen = ({r["provider_ref"]: r for r in each(q(RECONCILER_LAST_SEEN))}  # 0128: that reason's new rule
-                          if head in HEAD_DELTAS and head >= "0128" else None)
+        self.last_seen = ({r["provider_ref"]: r for r in each(q(RECONCILER_LAST_SEEN))}  # 0153: that reason's new rule
+                          if head in HEAD_DELTAS and head >= "0153" else None)
         self.alert_gaps = q(ALERT_GAPS) if at_0088 else []  # I21
         self.adoption_gaps = q(ADOPTION_GAPS) if at_0088 else []  # I22
         self.events_by_ref = defaultdict(list)
@@ -3491,7 +4039,7 @@ class Verifier:
             "function_rights": q(CAT_FUNCTION_RIGHTS, names), "schema_create": q(CAT_SCHEMA_CREATE),
             "function_acl": q(CAT_FUNCTION_ACL, names), "schema_acl": q(CAT_SCHEMA_ACL),
             "table_acl": q(CAT_TABLE_ACL, rels), "column_acl": q(CAT_COLUMN_ACL, rels),
-            "triggers": q(CAT_TRIGGERS, {"rels": list(union.trigger_relations)}),
+            "triggers": q(CAT_TRIGGERS, {"rels": [*union.trigger_relations, *sorted(PINNED_TRIGGER_ONLY)]}),
             "rules": q(CAT_RULES, {"rels": list(union.read_relations)}),
             "functions": q(CAT_FUNCTIONS, names), "holdings": q(CAT_HOLDINGS, {"roles": sorted(union.holdings)}),
         }
@@ -3728,7 +4276,7 @@ class Verifier:
             return any(e["amount_paise"] is not None and e["amount_paise"] >= f["amount"]
                        and e["currency"] == f["currency"] for e in signed.get(f["provider_ref"], ()))
 
-        def agrees(f):  # 0128 (_agrees): the current evidence of the id, attributed or not, is exactly the listed state
+        def agrees(f):  # 0153 (_agrees): the current evidence of the id, attributed or not, is exactly the listed state
             events = self.events_by_ref.get(f["provider_ref"], ())
             if not events or any(e["provider"] != "stripe" for e in self.budget.each(events)):
                 return False
@@ -3742,7 +4290,7 @@ class Verifier:
                     and not _conflicting(e for e in self.budget.each(events) if _rank_key(e)[:2] == top))
 
         def stands(f):
-            if last_seen is None:  # before 0128
+            if last_seen is None:  # before 0153
                 return not f["resolved"] and not covered(f)
             seen = last_seen.get(f["provider_ref"])
             return (not f["resolved"] and not agrees(f)

@@ -242,9 +242,11 @@ id, order id, amount and account, once per payment.
    - `GET /api/v1/admin/payments/integrity`, and the `payment-integrity-report` CLI's exit 1, report every unresolved
      one.
 2. **Refund each one by hand** in the Razorpay dashboard: Payments → the payment id → Refund, full amount.
+   - **Check the payment at the provider before you refund it.** For a Stripe payment, ask first whether the partner has
+     already been asked.
    - V2 never refunds automatically.
    - Then record it with `POST /api/v1/admin/payments/captured-without-donation/{payment_id}/resolve` and
-     `{"reason": "refunded", "refund_id": "rfnd_…"}`.
+     `{"reason": "refunded", "refund_id": "rfnd_…"}`. The administrator needs a passkey for this (0134).
    - Use `not_charged` (the payment failed or was voided) or `duplicate` only when the dashboard shows that.
    - The resolution is an append-only, audited row with the admin's id.
 3. **Sweep once, at the end of the window.** A webhook can be missed (for example while the Razorpay webhook URL still
