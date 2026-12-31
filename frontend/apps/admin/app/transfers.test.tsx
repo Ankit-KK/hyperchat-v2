@@ -266,8 +266,39 @@ describe("the go-ahead does not stay on screen", () => {
     expect(goAhead()).toBeNull();
   });
 
+  it("after the agency's verification is revoked further down the page", async () => {
+    checked = okFor(3_600_000);
+    routes["POST /api/v1/admin/agencies/g1/verification"] = () => answer({ error: "Not now" }, 409);
+    await show();
+    await press("Check the clearance…");
+    expect(goAhead()).toBeTruthy();
+    type("Agency", "g1");
+    await screen.findByRole("button", { name: "Revoke the verification…" });
+    type("Reason (required to revoke)", "Account closed");
+    await press("Revoke the verification…");
+    expect(await screen.findByText("Not now")).toBeTruthy();
+    expect(goAhead()).toBeNull();
+  });
+
+  it("after the PC slept past the clearance", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    try {
+      checked = okFor(3_600_000);
+      render(<Invoices ctx={draft} />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      await press("Check the clearance…");
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(goAhead()).toBeTruthy();
+      vi.setSystemTime(Date.now() + 7_200_000); // the clock moves, the timers did not run
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      expect(goAhead()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("once the bank's minute no longer fits in the clearance", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     try {
       checked = okFor(120_000);
       render(<Invoices ctx={draft} />);

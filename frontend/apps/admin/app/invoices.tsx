@@ -42,7 +42,17 @@ const STATES: [string, string][] = [
 ];
 
 export function Invoices({ ctx }: { ctx: Ctx }) {
-  const { guard, panel, cancel } = useGuard(ctx);
+  const { guard: send, panel, cancel } = useGuard(ctx);
+  // counts every use of the guard, at the start and at the end: a clearance answer on screen may then be old
+  const [sent, setSent] = useState(0);
+  const guard: Guard = async (...args) => {
+    setSent((n) => n + 1);
+    try {
+      return await send(...args);
+    } finally {
+      setSent((n) => n + 1);
+    }
+  };
   const [state, setState] = useState("submitted");
   const [offset, setOffset] = useState(0);
   const list = useList(ctx, () => invoices.list(state, offset), [state], offset);
@@ -107,6 +117,7 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
             agency={names[i.agency_id] ?? i.agency_id}
             busy={busy}
             guard={guard}
+            sent={sent}
             run={run}
             ctx={ctx}
           />
@@ -144,6 +155,7 @@ function InvoiceRow({
   agency,
   busy,
   guard,
+  sent,
   run,
   ctx,
 }: {
@@ -151,6 +163,7 @@ function InvoiceRow({
   agency: string;
   busy: boolean;
   guard: Guard;
+  sent: number;
   run: ReturnType<typeof useRun>["run"];
   ctx: Ctx;
 }) {
@@ -265,7 +278,7 @@ function InvoiceRow({
       )}
       <TransferSummary invoice={i} />
       {i.state === "approved" && (
-        <ClearancePanel invoice={i} who={who} ctx={ctx} busy={busy} guard={guard} run={run} />
+        <ClearancePanel invoice={i} who={who} ctx={ctx} busy={busy} guard={guard} run={run} sent={sent} />
       )}
       <PaymentPanel
         invoice={i}

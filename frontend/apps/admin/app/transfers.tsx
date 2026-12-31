@@ -83,19 +83,24 @@ export function ClearancePanel({
   busy,
   guard,
   run,
-}: Shared & { invoice: AgencyInvoice; who: string }) {
+  sent,
+}: Shared & { invoice: AgencyInvoice; who: string; sent: number }) {
   const [seen, setSeen] = useState<{ check: ClearanceCheck; payee: Payee | null } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   // anything sent from this page may change the answer: the old one goes
-  if (busy && seen) setSeen(null);
+  const [at, setAt] = useState(sent);
+  if (at !== sent) {
+    setAt(sent);
+    setSeen(null);
+  }
   const ends = seen?.check.clearance?.ends_at;
   useEffect(() => {
     if (!ends) return;
     // the bank's minute must still fit, as the server counts it
-    const left = Math.max(0, Date.parse(ends) - 60_000 - Date.now());
-    const timer = setTimeout(() => setOver(true), Math.min(left, 2 ** 31 - 1)); // the longest a timer holds
-    return () => clearTimeout(timer);
+    // the clock is read every second: a single long timer would stop while the PC sleeps
+    const timer = setInterval(() => Date.now() >= Date.parse(ends) - 60_000 && setOver(true), 1_000);
+    return () => clearInterval(timer);
   }, [ends]);
   async function look() {
     setProblem(null);
