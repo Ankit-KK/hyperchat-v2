@@ -12,6 +12,8 @@ import { browserApi } from "../../../lib/browser-api";
 export type CreatorRef = { id: string; slug: string; name: string };
 export type MyCreators = { is_admin: boolean; streamers: CreatorRef[] };
 
+/** How the signed-in account may open this creator (backend/app/authz/access.py). */
+export type AccessVia = "owner" | "linked" | "admin";
 export type ChecklistRow = { condition: string; state: string; detail: string | null; blocking: boolean };
 export type Checklist = {
   streamer_id: string;
@@ -396,6 +398,10 @@ export const creatorApi = watched({
         socket_id: socketId,
         channel_name: channel,
       } as never),
+    ),
+  access: async (streamer: string) =>
+    cast<{ access: AccessVia }>(
+      await browserApi.get("/api/v1/streamers/{streamer}/access", { params: { streamer } }),
     ),
   images: async (streamer: string) =>
     cast<Record<ImageKind, CurrentImage>>(

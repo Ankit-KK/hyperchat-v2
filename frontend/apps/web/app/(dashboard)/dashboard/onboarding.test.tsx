@@ -17,7 +17,7 @@ const ENDING = vi.hoisted(() => ["termination", "requestTermination", "withdrawT
 vi.mock("./creator-api", () => ({
   creatorApi: Object.fromEntries(
     [
-      ...["creators", "onboarding", "kyc", "acknowledgePan", "startKyc", "agency", "obsTokens"],
+      ...["creators", "onboarding", "access", "kyc", "acknowledgePan", "startKyc", "agency", "obsTokens"],
       ...ENDING,
     ].map((name) => [
       name,
@@ -46,10 +46,10 @@ const wrap = (node: ReactNode, home: string | null = HOME) => (
   <PublicOriginProvider value={home}>{node}</PublicOriginProvider>
 );
 const names = () => calls.map((c) => c.name);
-const row = (condition: string, state = "ok", blocking = false) => ({
+const row = (condition: string, state = "ok", blocking = false, detail: string | null = null) => ({
   condition,
   state,
-  detail: null,
+  detail,
   blocking,
 });
 const checklist = (id: string, status = "pending") => ({
@@ -61,8 +61,8 @@ const checklist = (id: string, status = "pending") => ({
   ready_for_activation: false,
   conditions: [
     row("application_approved"),
-    row("kyc_approved", "missing", true),
-    row("background", "set", true),
+    row("kyc_approved", "missing", true, "owner_kyc_required"),
+    row("background", "set", true, "validation_not_recorded"),
   ],
 });
 const kyc = (over: object = {}) => ({
@@ -85,6 +85,7 @@ beforeEach(() => {
   answers = {
     creators: () => ok({ is_admin: false, streamers: [{ id: "c1", slug: "tsukii", name: "Tsukii" }] }),
     onboarding: () => ok({ creators: [checklist("c1")] }),
+    access: () => ok({ access: "owner" }),
     kyc: () => ok(kyc()),
     agency: () => ok({ partnership: null }),
     acknowledgePan: () => ok({}),
@@ -167,6 +168,161 @@ describe("the creator home", () => {
     await home();
     expect(screen.queryByText(/Only a creator's owner/)).toBeNull();
     expect(screen.queryByRole("region", { name: /Set up/ })).toBeNull();
+  });
+});
+
+describe("whose turn a setup step is", () => {
+  const YOURS = "Your step";
+  const OWNERS = "The owner's step";
+  const OURS = "Only HyperChat can do this";
+  const SUPPORT = "Contact support";
+  const PART = "Part of the identity check";
+  const AGAIN = "Uploaded, upload again to validate";
+  /** Shows one row to this account and returns it. */
+  async function one(step: ReturnType<typeof row>, access: string | null = "owner") {
+    answers.onboarding = () => ok({ creators: [{ ...checklist("c1"), conditions: [step] }] });
+    answers.access = () => (access ? ok({ access }) : fail(503, "no"));
+    await home();
+    return within(within(screen.getByRole("region", { name: "Set up Tsukii" })).getByRole("listitem"));
+  }
+
+  // Every state and detail that backend/app/onboarding/checklist.py can answer for a step that is not done.
+  it.each([
+    ["application_approved", "missing", "submitted", OURS, OURS],
+    ["application_approved", "missing", "legacy_unreviewed", OURS, OURS],
+    ["application_approved", "missing", "no_application", OURS, OURS],
+    ["application_approved", "missing", "rejected", SUPPORT, SUPPORT],
+    ["invitation_accepted", "missing", "pending", "Not accepted yet", "Not accepted yet"],
+    ["invitation_accepted", "missing", "expired", OURS, OURS],
+    ["invitation_accepted", "missing", "revoked", OURS, OURS],
+    ["invitation_accepted", "missing", "no_invitation", OURS, OURS],
+    ["ownership_confirmed", "missing", "owner_not_invitee", OURS, OURS],
+    ["ownership_confirmed", "missing", "owner_inactive", SUPPORT, SUPPORT],
+    ["ownership_confirmed", "missing", "no_owner", SUPPORT, SUPPORT],
+    ["kyc_approved", "missing", "owner_kyc_required", YOURS, OWNERS],
+    ["kyc_approved", "missing", "no_owner", SUPPORT, SUPPORT],
+    ["pan_policy", "missing", "kyc_not_approved", PART, PART],
+    ["pan_policy", "missing", "pan_evidence_not_recorded", SUPPORT, SUPPORT],
+    ["profile_picture", "missing", null, YOURS, YOURS],
+    ["profile_picture", "missing", "legacy_path", YOURS, YOURS],
+    ["profile_picture", "set", "validation_not_recorded", AGAIN, AGAIN],
+    ["background", "missing", null, YOURS, YOURS],
+    ["background", "missing", "legacy_path", YOURS, YOURS],
+    ["background", "set", "validation_not_recorded", AGAIN, AGAIN],
+    ["no_restriction", "blocked", "open_restriction", SUPPORT, SUPPORT],
+    ["razorpay_account", "missing", "account_not_configured", OURS, OURS],
+    ["lifecycle_eligible", "blocked", "restricted", SUPPORT, SUPPORT],
+    ["lifecycle_eligible", "blocked", "no_owner", SUPPORT, SUPPORT],
+    ["lifecycle_eligible", "blocked", "kyc_required", PART, PART],
+    ["legal_accepted", "missing", "legal_acceptance_required", YOURS, OWNERS],
+    ["legal_accepted", "missing", "no_owner", SUPPORT, SUPPORT],
+  ])("%s / %s / %s", async (condition, state, detail, owner, linked) => {
+    for (const [access, text] of [
+      ["owner", owner],
+      ["linked", linked],
+    ] as const) {
+      const step = await one(row(condition, state, true, detail), access);
+      expect(step.getByText(text)).toBeTruthy();
+      if (detail) expect(document.body.textContent).not.toContain(detail);
+      cleanup();
+      calls.length = 0;
+    }
+  });
+
+  it.each([
+    ["razorpay_account", "missing", "something_new"],
+    ["razorpay_account", "missing", null],
+    ["kyc_approved", "missing", null],
+    ["profile_picture", "set", null],
+    ["lifecycle_eligible", "blocked", "not_found"],
+    ["kyc_approved", "a_new_state", "owner_kyc_required"],
+    ["a_new_condition", "missing", "no_owner"],
+  ])(
+    "says only that the step is open when it does not know more: %s / %s / %s",
+    async (condition, state, detail) => {
+      const step = await one(row(condition, state, true, detail));
+      expect(step.getByText("Open")).toBeTruthy();
+      expect(step.queryByText(/Your step|HyperChat|support/)).toBeNull();
+      expect(document.body.textContent).not.toMatch(/a_new|something_new|not_found/);
+    },
+  );
+
+  it.each([["admin"], [null]])(
+    "names the owner when the account's own part is not known (%s)",
+    async (access) => {
+      const step = await one(row("kyc_approved", "missing", true, "owner_kyc_required"), access);
+      expect(step.getByText(OWNERS)).toBeTruthy();
+      expect(step.queryByRole("link")).toBeNull();
+    },
+  );
+
+  it.each([
+    ["in_review", "owner", "Being reviewed"],
+    ["in_review", "linked", OWNERS], // the answer is about the linked account's own check, not the owner's
+    ["declined", "owner", YOURS],
+  ])(
+    "does not ask the owner for an identity check that is being reviewed (%s, %s)",
+    async (state, access, text) => {
+      answers.kyc = () => ok(kyc({ state }));
+      const step = await one(row("kyc_approved", "missing", true, "owner_kyc_required"), access);
+      expect(step.getByText(text)).toBeTruthy();
+    },
+  );
+
+  it("keeps the words for a step that is done", async () => {
+    expect(
+      (await one(row("pan_policy", "payout_hold", false, "non_pan_kyc"))).getByText("Done, payouts on hold"),
+    ).toBeTruthy();
+    cleanup();
+    calls.length = 0;
+    expect((await one(row("pan_policy", "ok", false, "hold_cleared"))).getByText("Done")).toBeTruthy();
+  });
+
+  it("marks only a finished step as finished, whatever does not block", async () => {
+    answers.onboarding = () =>
+      ok({
+        creators: [
+          {
+            ...checklist("c1"),
+            conditions: [
+              row("application_approved"),
+              row("pan_policy", "missing", false, "kyc_not_approved"),
+            ],
+          },
+        ],
+      });
+    await home();
+    const [done, open] = within(screen.getByRole("region", { name: "Set up Tsukii" })).getAllByRole(
+      "listitem",
+    );
+    expect(done!.querySelector("svg")).toBeTruthy();
+    expect(open!.querySelector("svg")).toBeNull();
+  });
+
+  it("leads the owner to the identity check and to the pictures, and a linked account to the pictures only", async () => {
+    await home();
+    const setup = within(screen.getByRole("region", { name: "Set up Tsukii" }));
+    const target = setup.getByRole("link", { name: "Go to the identity check" }).getAttribute("href")!;
+    expect(document.querySelector(target)?.textContent).toBe("Identity verification");
+    fireEvent.click(setup.getByRole("button", { name: "Open Images" }));
+    expect(screen.getByText("images of Tsukii")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Images" }));
+    cleanup();
+    calls.length = 0;
+    answers.access = () => ok({ access: "linked" });
+    await home();
+    expect(screen.queryByRole("link", { name: "Go to the identity check" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open Images" })).toBeTruthy();
+  });
+
+  it("asks for the account's part of the shown creator only, and not once that creator is live", async () => {
+    await home();
+    expect(calls.filter((c) => c.name === "access").map((c) => c.args)).toEqual([["c1"]]);
+    cleanup();
+    calls.length = 0;
+    answers.onboarding = () => ok({ creators: [checklist("c1", "active")] });
+    await home();
+    expect(names()).not.toContain("access");
   });
 });
 
@@ -402,7 +558,9 @@ describe("identity verification", () => {
   it("shows the API's refusal and the state, with no start when the review is running", async () => {
     answers.kyc = () => ok(kyc({ state: "in_review", can_start: false }));
     await home();
-    expect(screen.getByText(/Being reviewed/)).toBeTruthy();
+    expect(
+      within(screen.getByRole("region", { name: "Identity verification" })).getByText(/Being reviewed/),
+    ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Verify my identity" })).toBeNull();
   });
 
