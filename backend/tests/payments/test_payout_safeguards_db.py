@@ -240,7 +240,9 @@ READERS = {"ledger_payout_approval_policy": {
                                        # 9144: whether a transfer is already a payment
                                        "agency_invoice_clear", "agency_transfer_exception_resolve",
                                        "agency_transfer_exceptions_list", "agency_transfer_problems",
-                                       "agency_transfer_report", "agency_transfers_pending"}}
+                                       "agency_transfer_report", "agency_transfers_pending",
+                                       # 9144: the last look, reads only: payment_recorded
+                                       "agency_invoice_clearance_check"}}
 # {function that inserts, or calls one that does: the runtime roles that may execute it}
 REACH = {"ledger_payout_manifest_build": {"hyperchat_app"}, "ledger_payout_export_batch": {"hyperchat_app"},
          "payment_payout_clearance_issue": {"hyperchat_ledger"}, "agency_invoice_payment_write": set(),
