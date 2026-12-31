@@ -63,11 +63,15 @@ OLDER = {
     # closed tables: only that it happened
     ("POST", "/payments/refund-queue/{payment_id}/confirm"): "admin_closed_history",
     ("POST", "/ledger/settlements/import"): "admin_closed_history",
+    ("POST", "/ledger/settlements/receipts"): "admin_closed_history",
     ("POST", "/ledger/creators/{streamer_id}/fee-rates"): "admin_closed_history",
     ("POST", "/ledger/settlements/sync"): "admin_closed_history",
+    ("POST", "/ledger/creators/{streamer_id}/reserves"): "admin_closed_history",
+    ("POST", "/ledger/creators/{streamer_id}/adjustments"): "admin_closed_history",
+    ("POST", "/payouts/restore-confirmation"): "admin_closed_history",
     ("POST", "/kyc/identity-matches/{case_id}/resolve"): "admin_closed_history",
 }
-# 9021: reports are stored in report_versions with who asked, who corrected and why; the admin list reads only what
+# 0151: reports are stored in report_versions with who asked, who corrected and why; the admin list reads only what
 # hyperchat_app may select, and that table is closed to it. The reports list (report_admin_list) is their history.
 UNLISTED = {
     ("POST", "/reports"): "report_versions records the administrator and the time; read through report_admin_list",
@@ -75,6 +79,8 @@ UNLISTED = {
 }
 # Q-44: the payout steps stay out until the owner has a sign-in of their own
 LEFT_OUT = {("POST", f"/payouts/batches/{{batch_id}}/{step}") for step in ("approve", "reject", "manifest", "export")}
+# 0124: closed (gate P-14). The database refuses every transfer, so there is nothing to show; what opens it adds its place
+LEFT_OUT |= {("POST", "/ledger/settlements/transfers")}
 
 
 def test_every_changing_admin_route_has_its_place_in_the_history(admin_routes):  # noqa: F811

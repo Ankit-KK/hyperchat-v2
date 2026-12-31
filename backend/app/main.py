@@ -71,6 +71,7 @@ from app.routers import (
     health,
     ledger_fee_rates,
     ledger_settlement_sync,
+    ledger_creator_reserves,
     ledger_settlements,
     kyc,
     mfa,
@@ -127,7 +128,7 @@ async def lifespan(app: FastAPI):
             await require_hardening(app.state.db.connection)
         store = build_object_store(settings)  # None until every R2 variable is set and valid
         app.state.invoice_store = build_invoice_store(settings)  # the private agency invoice store (0074) or None: 503
-        app.state.hypersounds = HypersoundLibrary(store)
+        app.state.hypersounds = HypersoundLibrary(store, settings.upload_grant_secret)
         payment_accounts = PaymentAccounts.from_settings(settings)
         if app.state.db.enabled:
             # Sign-in and the agency portal wait for a connection of their own small pools as hyperchat_auth, so neither
@@ -351,6 +352,7 @@ def create_app() -> FastAPI:
     app.include_router(agency_invoices.admin_invoices_router)
     app.include_router(agency_invoices.admin_agency_invoicing_router)
     app.include_router(admin_payouts_router)  # 0090: shadow payout batches
+    app.include_router(ledger_creator_reserves.router)
     app.include_router(ledger_settlements.router)
     app.include_router(ledger_settlement_sync.router)
     app.include_router(ledger_fee_rates.router)

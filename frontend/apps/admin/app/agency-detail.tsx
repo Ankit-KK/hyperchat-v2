@@ -10,6 +10,7 @@ import {
   type Ctx,
   type MarginWarning,
 } from "../lib/admin";
+import { when } from "./applications";
 import type { useGuard } from "./approval";
 import type { useRun } from "./kyc";
 import { useList } from "./paging";
@@ -118,6 +119,57 @@ function netMargin(rows: AgencyMarginRow[], inr: { net_margin_paise: number; los
   if (unknown && rows.every((p) => p.cost_unknown >= p.donations))
     return `Net margin unknown: ${left}, and no donation has a known cost.`;
   return `Net margin ${major(inr.net_margin_paise, "INR")}, of which losses ${major(inr.loss_paise, "INR")} (recorded INR amounts)${unknown ? `. Partial: ${left}` : ""}.`;
+}
+
+export function AgencyProfile({ agencyId, ctx }: { agencyId: string; ctx: Ctx }) {
+  const [shown, setShown] = useState(false);
+  if (!shown)
+    return (
+      <Button size="sm" variant="secondary" onClick={() => setShown(true)}>
+        Show the agency&apos;s profile
+      </Button>
+    );
+  return <Profile agencyId={agencyId} ctx={ctx} />;
+}
+
+function Logo({ agencyId, ctx }: { agencyId: string; ctx: Ctx }) {
+  const { data, retry } = useList(ctx, () => agencyDetail.logo(agencyId), [agencyId]);
+  if (!data) return retry || <p className="text-muted-foreground">Loading the logo…</p>;
+  // eslint-disable-next-line @next/next/no-img-element -- a data: URL read with the session: nothing to optimise
+  return <img src={data} alt="The agency's logo" className="max-h-40 max-w-full rounded-md border" />;
+}
+
+/** The agency's own statements (0119), read only and shown as text: a website it typed is not made a link. */
+function Profile({ agencyId, ctx }: { agencyId: string; ctx: Ctx }) {
+  const { data, retry } = useList(ctx, () => agencyDetail.profile(agencyId), [agencyId]);
+  const p = data?.profile;
+  return (
+    <section aria-label="Agency profile" className="space-y-2">
+      <h4 className="font-semibold">Agency profile</h4>
+      {retry}
+      {data && p && (
+        <>
+          <p>
+            Contact: {p.contact.name} · {p.contact.email} · {p.contact.phone ?? "no phone"}
+          </p>
+          <p>Website: {p.website ?? "none"}</p>
+          <p>Social links: {p.social_links.length ? p.social_links.join(", ") : "none"}</p>
+          <p className="whitespace-pre-wrap">{p.description}</p>
+          <p>Logo: {p.logo ? `${p.logo.width} × ${p.logo.height} pixels` : "none"}</p>
+          {p.logo && <Logo agencyId={agencyId} ctx={ctx} />}
+          <h5 className="font-semibold">Recent changes</h5>
+          {data.changes.length === 0 && <p className="text-muted-foreground">No changes by the agency.</p>}
+          <ul className="text-muted-foreground">
+            {data.changes.map((c, i) => (
+              <li key={i}>
+                {when(c.at)}: {c.fields.join(", ").replaceAll("_", " ")}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
 }
 
 export function AgencyMargins({ agencyId, ctx }: { agencyId: string; ctx: Ctx }) {

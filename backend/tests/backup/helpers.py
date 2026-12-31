@@ -12,8 +12,8 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "deploy/backup/hyperchat-pgbackup.sh"
-needs_bash = pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash") or not shutil.which("flock"),
-                                reason="needs bash and flock (Linux)")
+NO_BASH = sys.platform == "win32" or not shutil.which("bash") or not shutil.which("flock")  # for fixtures
+needs_bash = pytest.mark.skipif(NO_BASH, reason="needs bash and flock (Linux)")
 
 PSQL = r"""#!/usr/bin/env bash
 [[ "$1" == --version ]] && { echo "psql (PostgreSQL) ${STUB_MAJOR:-17}.4"; exit 0; }

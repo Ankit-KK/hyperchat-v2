@@ -269,7 +269,7 @@ def test_only_the_public_figures_the_reports_and_administrators_read_the_mark(po
         readers = {r[0] for r in conn.execute("SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace "
                                               "AND prosrc ~ 'creator_classification_events'")}
         views = conn.execute("SELECT count(*) FROM pg_views WHERE definition ~ 'creator_classification_events'").fetchone()[0]
-    # 9021: the platform report prints real, test and unclassified figures apart (owner, 2026-12-23)
+    # 0151: the platform report prints real, test and unclassified figures apart (owner, 2026-12-23)
     assert readers == {"creator_classify", "report_build_platform"} and views == 0
     app_dir = pathlib.Path(__file__).resolve().parents[2] / "app"
     users = {p.relative_to(app_dir).as_posix() for p in app_dir.rglob("*.py")

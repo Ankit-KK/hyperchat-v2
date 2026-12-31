@@ -49,7 +49,7 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          # app.payments.service webhook: Razorpay captured (or authorized) money for an order V2 has no donation for
          # (an unknown order, or an imported legacy order, which is never applied): it must be refunded by hand
          "captured_without_donation",
-         "captured_without_donation_resolved",  # an admin marked one resolved (append-only audit row)
+         "captured_without_donation_resolved",  # an admin marked one resolved (append-only; only payment_capture_resolve, 0134)
          # app.admin.service: an admin removed or changed authority (D11 email recovery, role, deactivation, link).
          # The Discord copy is the off-host record docs/backup-recovery.md re-applies from after a restore.
          "authority_changed",
@@ -100,7 +100,10 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          # migration 0113, written only by agency_commission_release as the owner, in the release's own transaction
          # (source admin; agency id, release id and count): one row per release, outside the hourly limit
          "agency_commission_released",
-         # migration 9021 (Q-13), written only by the report definers as the owner (source reports; the period
+         # migration 0133, written only by agency_verification_record as the owner, in its transaction (source admin; ids
+         # and field names): an agency that was verified before was verified again
+         "agency_payee_changed",
+         # migration 0151 (Q-13), written only by the report definers as the owner (source reports; the period
          # and ids only): a report that does not reconcile with the ledger, or whose opening differs from the
          # previous month's stored closing; nothing was stored
          "report_not_reconciled", "report_opening_mismatch")
@@ -114,10 +117,9 @@ DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_
                  "payment_payout_gate_closed", "payment_reconciliation_mismatch", "payment_early_fraud_warning",
                  "stripe_reconciliation_unmatched", "stripe_expiry_unsignaled", "fx_settlement_conflict",
                  "settlement_sync_failed", "settlement_sync_stale", "settlement_discrepancy",
-                 "agency_commission_released",
+                 "agency_commission_released", "agency_payee_changed",
                  "report_not_reconciled", "report_opening_mismatch")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
-RESOLVE_REASONS = ("refunded", "not_charged", "duplicate")
 # record()'s kinds; the capture kinds have their own methods (one per payment id, a resolution only of an open one)
 RECORDED_KINDS = tuple(k for k in KINDS if k not in DB_ONLY_KINDS and k not in (CAPTURE_KIND, RESOLVED_KIND))
 # captured_without_donation is written by migration 0053's receive definer only (never through the runtime path)
@@ -125,11 +127,14 @@ _OPEN_CAPTURES = f"""
     SELECT a.id::text AS id, a.created_at, a.message AS code, a.context->>'payment_id' AS payment_id,
            a.context->>'order_id' AS order_id, a.context->>'account' AS account,
            (a.context->>'amount_paise')::bigint AS amount_paise, a.context->>'currency' AS currency,
-           a.context->>'donation_id' AS imported_donation_id, a.notified_at
-    FROM public.system_alerts a
+           a.context->>'donation_id' AS imported_donation_id, a.notified_at,
+           q.provider, q.refunded_paise::bigint AS refunded_paise  -- so the row shows all a resolution's approval binds (0134)
+    FROM public.system_alerts a JOIN public.payment_refund_queue q ON q.alert_id = a.id  -- one row per capture alert
     WHERE a.context->>'kind' = '{CAPTURE_KIND}'
       AND NOT EXISTS (SELECT 1 FROM public.system_alerts r WHERE r.context->>'kind' = '{RESOLVED_KIND}'
-                      AND r.context->>'payment_id' = a.context->>'payment_id')"""
+                      AND r.context->>'payment_id' = a.context->>'payment_id')
+      -- a confirmed refund cannot be resolved too (0134): the refund queue follows it until the signed refund arrives
+      AND q.operator_confirmed_at IS NULL"""
 MAX_ATTEMPTS = 5  # 0054's budget per alert: still passed to system_alert_claim, ignored from migration 0107 on
 REFUSED = "discord_rejected"  # a 4xx that is about the message, not the token, permission or channel
 SUMMARY_IDS = 20  # ids named in one summary message; the admin page lists every alert
@@ -165,22 +170,6 @@ class Alerts:
         # JSON-ready (the payment-integrity-report CLI prints it with json.dumps)
         return [{**r, **{k: r[k].isoformat() for k in ("created_at", "notified_at") if r[k] is not None}}
                 for r in rows]
-
-    async def resolve_capture(self, payment_id: str, *, reason: str, refund_id: str | None,
-                              actor_user_id: str) -> dict | None:
-        """An admin marks an open captured-without-donation payment resolved: one append-only resolution row (who,
-        why, the Razorpay refund id when refunded), under the same per-payment lock. None: no open alert for it."""
-        assert reason in RESOLVE_REASONS
-        context = {"payment_id": payment_id, "reason": reason, "actor_user_id": actor_user_id,
-                   **({"refund_id": refund_id} if refund_id else {})}
-        resolution_id = await self._write(RESOLVED_KIND, "payments", reason, context)  # None: no open capture
-        if resolution_id is None:
-            return None
-        async with self._conn() as conn, conn.cursor() as cur:
-            await cur.execute("SELECT created_at FROM public.system_alerts WHERE id = %s", (resolution_id,))
-            resolved_at = (await cur.fetchone())[0]
-        return {"payment_id": payment_id, "reason": reason, "refund_id": refund_id, "resolution_id": resolution_id,
-                "resolved_at": resolved_at}
 
     async def job_failed(self, job, reason: str) -> None:
         """Worker hook (app.jobs.runner on_failure): a job finished 'failed' (attempts exhausted or a permanent error)."""
@@ -333,7 +322,7 @@ class AlertNotifier:
         self.alerts, self.discord, self.channel_id, self.app_env = alerts, discord, channel_id, app_env
         self.interval, self.batch, self.pace = interval, batch, pace  # pace: seconds between two messages
         self.scan = scan  # the worker scans holds (and delivers nothing); app.alert_delivery delivers only
-        self.held: dict[str, str] | None = None  # creator -> hold status at the last scan (None: not scanned yet)
+        self.held: dict[str, str | None] | None = None  # creator on hold -> its alerted status (None: not scanned yet)
         self.stopping: asyncio.Event | None = None
 
     @property
@@ -342,18 +331,19 @@ class AlertNotifier:
 
     async def scan_holds(self) -> int:
         """Alert each creator that went on hold, or whose hold reason changed, since the last scan. On the first scan
-        after a start, a hold whose
-        latest alert already carries the same code is not alerted again."""
+        after a start, a hold whose latest alert already carries the same code is not alerted again. A hold counts as
+        alerted only once its row is written: one over the hourly rate, or after a failed write, is tried again."""
         rows = await self.alerts.holds()
+        held = {r["streamer_id"]: r["alerted"] for r in rows} if self.held is None else self.held
+        self.held = {r["streamer_id"]: held.get(r["streamer_id"]) for r in rows}  # a cleared hold is forgotten
         new = 0
         for row in rows:
-            last = self.held.get(row["streamer_id"]) if self.held is not None else row["alerted"]
-            seen = last == row["status"]  # the same hold with the same reason: already alerted
-            if not seen:
-                await self.alerts.record(kind="payment_on_hold", source="payments", code=row["status"],
-                                         streamer_id=row["streamer_id"])
+            if self.held[row["streamer_id"]] == row["status"]:  # the same hold with the same reason: already alerted
+                continue
+            if await self.alerts.record(kind="payment_on_hold", source="payments", code=row["status"],
+                                        streamer_id=row["streamer_id"]) is not None:
+                self.held[row["streamer_id"]] = row["status"]
                 new += 1
-        self.held = {r["streamer_id"]: r["status"] for r in rows}
         return new
 
     async def _send(self, payload: dict) -> None:

@@ -1,7 +1,7 @@
 """Monthly financial reports and agency statements (features 7.9 and 12.6; owner decisions A10, A12, Q-13, 2026-12-16).
 
-Revision ID: 9021  (placeholder, number at merge: MIGRATION-OWNERSHIP-REGISTER row 0126)
-Revises: 0121  (main's head today; it follows 0125 at merge, when it is renumbered)
+Revision ID: 0151
+Revises: 0150
 
 INFORMATION ONLY. Nothing here moves, approves, exports or pays money, and no report is an invoice.
 
@@ -20,10 +20,20 @@ What is stored, and how (Q-13)
   reason of 10-500 characters. The older versions stay and stay readable. The same figures again create nothing.
 * A report that does not reconcile with the ledger is NOT stored: the code 'not_reconciled' is returned and an alert is
   written (source reports, kind report_not_reconciled).
-* Single amounts carry their status: final, provisional (non-INR until the final rate exists), exported (a payout line
+* Single amounts carry their status: final, provisional (a foreign donation, and a rupee one paid through Stripe: Q-115,
+  0122; the rows booked at the recorded rate stay so, the change to the final rate has rows of its own), exported (a payout line
   in an export file: never "paid"), recorded (an agency payment an administrator wrote down by hand, 0106: HyperChat's
   record, not the bank's confirmation), as_of (a position read at generation time) or unavailable. A source that is not
-  on main yet is listed as unavailable with what it waits for, never as 0.
+  on main yet is listed as unavailable with what it waits for, never as 0. The final rate (0122) and the held account
+  (0123) ship switched off: until the first switch-on, record or move before the period's end they are unavailable too.
+* fx_settlement_adjustment (0098) is a memo of the rate change that fx_final_share (0122) books in the shares: its note
+  says not to add both.
+* The final rate and held money (0122, 0123): a donation is settled when its shares are final (its record in
+  ledger_fx_share_settlements), not when 0098 recorded a rate. Money moved to the held account leaves the creator's, the
+  platform's and the TDS shares and stands in `held`, so a donation's gross equals the four together. More checks
+  compare the held money and each share's change to the final rate with their own records, per donation, and want an
+  accrual for every commission entry. Rejected donations whose
+  money is still in the shares are counted apart (as_of: the moderation status is read when the version is made).
 
 Objects
 * report_settings    no row = off. The database owner writes it by hand; no runtime role can.
@@ -65,6 +75,10 @@ Real, test and unclassified accounts (owner decision 2026-12-23), platform repor
   written. No ledger record is changed.
 * An agency's own statement never shows or reads a mark.
 
+An agency's opening and closing include what the final rate and rejected donations moved, each on a line of its own. The
+commission_position and invoicing_position lines are 0080's and 0074's own figures: a rejected donation's commission stands
+there as on_hold_donation_not_approved, also after its money was moved.
+
 Agency statements never carry creator earnings, viewer data, fee_bp, applied_bp, streamer or donation ids. They list the
 affiliated creators with their AGREED rate (names only) and show commission only as agency totals.
 
@@ -76,8 +90,8 @@ import pathlib
 
 from alembic import op
 
-revision = "9021"
-down_revision = "0121"
+revision = "0151"
+down_revision = "0150"
 branch_labels = None
 depends_on = None
 
@@ -116,13 +130,17 @@ MAX_DAYS = 366
 FORMAT = "report-1"
 SOURCE = "reports"
 
-# what a report cannot show yet: the section and the migration it waits for (never zero, never paid)
+# what a report cannot show yet: the section and what it waits for, in words (never zero, never paid)
 PLATFORM_WAITS = (
-    ("provider_fees", "0124"), ("international_transfer_expenses", "0124"), ("fx_adjustments_final", "0122"),
-    ("held_funds_rejected_donations", "0123"), ("creator_reserves", "0125"),
-    ("creator_payouts_paid", "the payout result import"), ("outstanding_creator_liabilities", "0125"),
-    ("outstanding_agency_liabilities", "0125"), ("unreconciled_transactions", "0124"),
-    ("net_platform_earnings", "0124"),
+    # never a migration number: a stored report outlives the plan
+    ("provider_fees", "a record of the fees of the payment providers"),
+    ("international_transfer_expenses", "a record of the transfer expenses"),
+    ("creator_reserves", "a record of the reserves per creator"),
+    ("creator_payouts_paid", "the payout result import"),
+    ("outstanding_creator_liabilities", "a record of what is owed to creators"),
+    ("outstanding_agency_liabilities", "a record of what is owed to agencies"),
+    ("unreconciled_transactions", "a record of transactions without a match"),
+    ("net_platform_earnings", "the fees and expenses above"),
 )
 
 NEW_TABLES = ("report_settings", "report_versions")
@@ -224,7 +242,9 @@ HELPERS_SQL = r"""
         SELECT (p_day::timestamp AT TIME ZONE 'UTC') - interval '5 hours 30 minutes'
     $$;
     -- administrators only: active, still an administrator, and signed in now (a live session of that same account).
-    -- The timer never comes here (it names nobody) and neither does an agency.
+    -- The timer never comes here (it names nobody) and neither does an agency. Asked only by the functions that write a
+    -- report, which are VOLATILE; the two STABLE reads ask admin_session_present (0122), or they could still answer a
+    -- session that ended while their statement ran.
     CREATE FUNCTION public.report_actor_ok(p_actor uuid) RETURNS boolean LANGUAGE sql STABLE @@DEFINER@@ AS $$
         SELECT p_actor IS NOT NULL AND EXISTS (
             SELECT 1 FROM public.sessions live JOIN public.users person ON person.id = live.user_id
@@ -270,8 +290,9 @@ HELPERS_SQL = r"""
     END $$
 """
 
-# a status for an amount: INR is final; another currency stays provisional until the final rate exists (0122)
-_STATUS = "CASE WHEN {c} = 'INR' THEN 'final' ELSE 'provisional' END"
+# 0122's CONVERTED: the INR of a foreign donation, and of every one paid through Stripe, waits for the final rate (Q-115)
+_CONVERTED = "({0}.currency <> 'INR' OR {0}.provider = 'stripe')"
+_FINAL_KINDS = "('fx_settlement_adjustment', 'fx_final_share', 'fx_refund_difference')"  # 0083 / 0098, 0122
 
 
 def _wait_lines(waits) -> str:
@@ -302,6 +323,40 @@ _PAID_LINES = r"""SELECT jsonb_build_object('section', 'agency_payments', 'key',
                 ('recorded_and_not_voided_at_period_end', paid.standing, 3)) AS k(key, minor, ord)"""
 
 
+# what the final rate and rejected donations moved, once over all accounts and once per category (alias e)
+_MOVED = {  # column -> (section, key, the entries, only the period's own)
+    "fx_in": ("fx_adjustments_final", "gross_changed_by_the_final_rate_in_period", "fx_final_share", "gross", True),
+    "fx_all": ("fx_adjustments_final", "gross_changed_by_the_final_rate_cumulative", "fx_final_share", "gross", False),
+    "rd_in": ("fx_adjustments_final", "refund_difference_in_period", "fx_refund_difference", "fx", True),
+    "rd_all": ("fx_adjustments_final", "refund_difference_cumulative", "fx_refund_difference", "fx", False),
+    "held_in": ("held_funds_rejected_donations", "moved_in_period", "held_move", "held", True),
+    "held_all": ("held_funds_rejected_donations", "held_at_period_end", "held_move", "held", False),
+}
+_MOVED_COLUMNS = ", ".join(
+    f"COALESCE(sum(e.amount_inr_paise) FILTER (WHERE e.entry_kind = '{kind}' AND e.component = '{component}'"
+    f"{' AND NOT e.opening' if period else ''}), 0)::bigint AS {name}"
+    for name, (_, _, kind, component, period) in _MOVED.items())
+_MOVED_KEYS = ", ".join(
+    f"('{section}', '{key}', COALESCE(mv.{name}, 0), av.{'held' if section.startswith('held') else 'rate'}, {n})"
+    for n, (name, (section, key, *_)) in enumerate(_MOVED.items(), 1))
+
+
+def _moved_line(whose: str, order: str) -> str:
+    return (f"jsonb_build_object('section', k.section || '/' || {whose}, 'key', k.key, 'currency', 'INR', 'status', "
+            "CASE k.section WHEN 'fx_adjustments_final' THEN 'final_settlement_adjustment' ELSE 'held' END, "
+            "'amount_minor', NULL, 'amount_inr_paise', k.inr::text, 'note', CASE k.section WHEN 'fx_adjustments_final' "
+            "THEN 'can be negative' ELSE 'kept apart from every share - a refund lowers it at the next move' END), " + order)
+
+
+_REJECTED_NOTE = ("'donations ' || count(rj.donation_id)::text || ' - of these already exported for payment ' || "
+                  "count(rj.donation_id) FILTER (WHERE rj.paid)::text || "
+                  "' - negative while a refund of held money is not moved yet - read when the report was made'")
+_NOTE_G = ("CASE g.entry_kind WHEN 'component_reversal' THEN 'reversal - subtract from the recognized row of this component' "
+           "WHEN 'fx_settlement_adjustment' THEN 'memo - fx_final_share books the same rate change, do not add both' "
+           "WHEN 'fx_final_share' THEN 'add to the recognized row of this component - can be negative' "
+           "WHEN 'held_move' THEN 'add to the recognized row of this component - negative when moved out of a share' "
+           "ELSE '' END")
+
 BUILD_PLATFORM_SQL = r"""
     CREATE FUNCTION public.report_build_platform(p_start timestamptz, p_end timestamptz) RETURNS jsonb
     LANGUAGE plpgsql STABLE @@DEFINER@@ AS $$
@@ -309,7 +364,8 @@ BUILD_PLATFORM_SQL = r"""
     BEGIN
         WITH e AS MATERIALIZED (
             SELECT l.id, l.donation_id, l.streamer_id, l.agreement_id, l.provider, l.currency::text AS currency,
-                   l.entry_kind, l.component, l.amount_minor, l.amount_inr_paise, (l.posted_at < p_start) AS opening
+                   l.entry_kind, l.component, l.amount_minor, l.amount_inr_paise, l.source_version,
+                   (l.posted_at < p_start) AS opening
             FROM public.ledger_entries l WHERE l.posted_at < p_end
         ), whose(cat, ord) AS (
             VALUES ('real_accounts', 1), ('test_accounts', 2), ('unclassified_accounts', 3),
@@ -347,13 +403,14 @@ BUILD_PLATFORM_SQL = r"""
                    COALESCE(sum(e.amount_inr_paise), 0)::bigint AS c_inr,
                    count(*) FILTER (WHERE e.opening) AS n_open
             FROM e GROUP BY e.provider, e.currency, e.entry_kind, e.component
-        ), i AS (  -- L1 per donation (not netted across donations): gross = creator + tds + platform, and in the reversal
+        ), i AS (  -- L1 per donation (not netted across donations): gross = creator + tds + platform, and in the reversal;
+                   -- 0123: what a held_move takes out of the three stands in `held`, so the first sum has it too
             SELECT COALESCE(sum(e.amount_minor) FILTER (WHERE e.entry_kind <> 'component_reversal' AND e.component = 'gross'), 0) AS gm,
                    COALESCE(sum(e.amount_minor) FILTER (WHERE e.entry_kind <> 'component_reversal'
-                                                        AND e.component IN ('creator', 'tds', 'platform')), 0) AS pm,
+                                                        AND e.component IN ('creator', 'tds', 'platform', 'held')), 0) AS pm,
                    COALESCE(sum(e.amount_inr_paise) FILTER (WHERE e.entry_kind <> 'component_reversal' AND e.component = 'gross'), 0) AS gi,
                    COALESCE(sum(e.amount_inr_paise) FILTER (WHERE e.entry_kind <> 'component_reversal'
-                                                            AND e.component IN ('creator', 'tds', 'platform')), 0) AS pinr,
+                                                            AND e.component IN ('creator', 'tds', 'platform', 'held')), 0) AS pinr,
                    COALESCE(sum(e.amount_minor) FILTER (WHERE e.entry_kind = 'component_reversal' AND e.component = 'gross'), 0) AS rgm,
                    COALESCE(sum(e.amount_minor) FILTER (WHERE e.entry_kind = 'component_reversal'
                                                         AND e.component IN ('creator', 'tds', 'platform')), 0) AS rpm,
@@ -365,24 +422,69 @@ BUILD_PLATFORM_SQL = r"""
             SELECT COALESCE((SELECT bool_and(i.gm = i.pm AND i.gi = i.pinr AND i.rgm = i.rpm AND i.rgi = i.rpinr) FROM i), true)
                   AS identity_ok
         ), dn AS (  -- an independent source (L4): each recognized gross is its donation's own amount_inr
-            SELECT COALESCE(bool_and(d.id IS NOT NULL AND q.gi = (d.amount_inr * 100)::bigint), true) AS ok
+            SELECT COALESCE(bool_and((q.gi = (d.amount_inr * 100)::bigint) IS TRUE), true) AS ok
             FROM (SELECT e.donation_id, sum(e.amount_inr_paise) AS gi FROM e
                   WHERE e.entry_kind = 'gross_recognized' GROUP BY e.donation_id) q
             LEFT JOIN public.donations d ON d.id = q.donation_id
+        ), hm AS (  -- 0123's own record of each step: the held money of a donation is what its newest record says
+            SELECT COALESCE(bool_and((q.minor = r.held_minor AND q.inr = r.held_inr_paise) IS TRUE), true)
+                   AND NOT EXISTS (SELECT 1 FROM public.ledger_held_moves m WHERE m.moved_at < p_end  -- a step without entries
+                                   AND NOT EXISTS (SELECT 1 FROM e WHERE e.donation_id = m.donation_id
+                                                   AND e.entry_kind = 'held_move' AND e.source_version = m.id)) AS ok
+            FROM (SELECT e.donation_id, max(e.source_version) AS step,
+                         COALESCE(sum(e.amount_minor) FILTER (WHERE e.component = 'held'), 0) AS minor,
+                         COALESCE(sum(e.amount_inr_paise) FILTER (WHERE e.component = 'held'), 0) AS inr
+                  FROM e WHERE e.entry_kind = 'held_move' GROUP BY e.donation_id) q
+            LEFT JOIN public.ledger_held_moves r ON r.id = q.step AND r.donation_id = q.donation_id
+        ), fr AS (  -- 0122's own record: the change of the gross and of each share to the final rate
+            SELECT COALESCE(bool_and((COALESCE(q.g, 0) = r.gross_change_paise AND COALESCE(q.c, 0) = r.creator_change_paise
+                                      AND COALESCE(q.t, 0) = r.tds_change_paise AND COALESCE(q.p, 0) = r.platform_change_paise
+                                      AND COALESCE(q.k, 0) = r.commission_change_paise) IS TRUE), true) AS ok
+            FROM (SELECT e.donation_id, sum(e.amount_inr_paise) FILTER (WHERE e.component = 'gross') AS g,
+                         sum(e.amount_inr_paise) FILTER (WHERE e.component = 'creator') AS c,
+                         sum(e.amount_inr_paise) FILTER (WHERE e.component = 'tds') AS t,
+                         sum(e.amount_inr_paise) FILTER (WHERE e.component = 'platform') AS p,
+                         sum(e.amount_inr_paise) FILTER (WHERE e.component = 'commission') AS k
+                  FROM e WHERE e.entry_kind = 'fx_final_share' GROUP BY e.donation_id) q
+            FULL JOIN (SELECT f.* FROM public.ledger_fx_share_settlements f
+                       WHERE f.settled_at < p_end) r ON r.donation_id = q.donation_id  -- a record without entries too
+        ), ca AS (  -- every commission entry has an accrual of its donation and partnership, also of an unknown one
+            SELECT NOT EXISTS (SELECT 1 FROM e WHERE e.component = 'commission'
+                               AND NOT EXISTS (SELECT 1 FROM public.agency_commission_accruals a
+                                               WHERE a.donation_id = e.donation_id
+                                                 AND a.affiliation_id = e.agreement_id)) AS ok
+        ), av AS (  -- both ship switched off: before the first switch-on, record or move there is no figure, not a 0
+            SELECT EXISTS (SELECT 1 FROM public.ledger_fx_shares_switch w WHERE w.enabled AND w.changed_at < p_end)
+                   OR EXISTS (SELECT 1 FROM public.ledger_fx_share_settlements w WHERE w.settled_at < p_end)
+                   OR EXISTS (SELECT 1 FROM e WHERE e.entry_kind IN ('fx_final_share', 'fx_refund_difference')) AS rate,
+                   EXISTS (SELECT 1 FROM public.ledger_held_funds_switch w WHERE w.enabled AND w.changed_at < p_end)
+                   OR EXISTS (SELECT 1 FROM e WHERE e.entry_kind = 'held_move') AS held
+        ), mv AS (
+            SELECT @@MOVED_E@@ FROM e
+        ), mvs AS (
+            SELECT e.cat, @@MOVED_E@@ FROM ec e GROUP BY e.cat
+        ), rj AS MATERIALIZED (  -- rejected now, its money still in the shares (0123's walker is off, or it does not move it)
+            SELECT q.*, public.ledger_payout_exported(q.donation_id, p_end) AS paid
+            FROM (SELECT ec.donation_id, ec.cat,
+                         sum(CASE ec.entry_kind WHEN 'component_reversal' THEN -ec.amount_inr_paise
+                                                ELSE ec.amount_inr_paise END)::bigint AS inr
+                  FROM ec JOIN public.donations d ON d.id = ec.donation_id AND d.moderation_status = 'rejected'
+                  WHERE ec.component IN ('creator', 'tds', 'platform') GROUP BY ec.donation_id, ec.cat) q
+            WHERE q.inr <> 0
         ), fx AS (
-            -- 0098: every recognized non-INR donation on both gateways is provisional until its settlement record exists
-            -- (the same rule as ledger_fx_unsettled); ledger_fx_provisional holds Stripe's alone
+            -- every recognized donation of 0122's CONVERTED is provisional until its shares are final (the same rule as
+            -- ledger_fx_unsettled, which reads 0098's record); ledger_fx_provisional holds Stripe's alone
             SELECT COALESCE(sum(x.amount_inr_paise) FILTER (WHERE NOT x.opening), 0)::bigint AS prov_inr,
-                   count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM public.ledger_fx_settlements s
+                   count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM public.ledger_fx_share_settlements s
                                                       WHERE s.donation_id = x.donation_id
-                                                        AND s.recorded_at < p_end)) AS unsettled
-            FROM e x WHERE x.entry_kind = 'gross_recognized' AND x.currency <> 'INR'
+                                                        AND s.settled_at < p_end)) AS unsettled
+            FROM e x WHERE x.entry_kind = 'gross_recognized' AND @@CONVERTED_X@@
         ), fxs AS (
             SELECT x.cat, COALESCE(sum(x.amount_inr_paise) FILTER (WHERE NOT x.opening), 0)::bigint AS prov_inr,
-                   count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM public.ledger_fx_settlements s
+                   count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM public.ledger_fx_share_settlements s
                                                       WHERE s.donation_id = x.donation_id
-                                                        AND s.recorded_at < p_end)) AS unsettled
-            FROM ec x WHERE x.entry_kind = 'gross_recognized' AND x.currency <> 'INR' GROUP BY x.cat
+                                                        AND s.settled_at < p_end)) AS unsettled
+            FROM ec x WHERE x.entry_kind = 'gross_recognized' AND @@CONVERTED_X@@ GROUP BY x.cat
         ), act AS (
             SELECT count(DISTINCT e.donation_id) AS n, count(DISTINCT e.streamer_id) AS who
             FROM e WHERE e.entry_kind = 'gross_recognized' AND NOT e.opening
@@ -427,9 +529,7 @@ BUILD_PLATFORM_SQL = r"""
                                             ELSE g.c_minor END)::text,
                            'amount_inr_paise', (CASE ph.phase WHEN 'opening' THEN g.o_inr WHEN 'movement' THEN g.m_inr
                                                 ELSE g.c_inr END)::text,
-                           'note', CASE WHEN g.entry_kind = 'component_reversal'
-                                        THEN 'reversal - subtract from the recognized row of this component'
-                                        ELSE '' END) AS line,
+                           'note', @@NOTE_G@@) AS line,
                        g.provider || '/' || g.currency || '/' || g.entry_kind || '/' || g.component || '/' || ph.ord AS ord
                 FROM g CROSS JOIN (VALUES ('opening', 1), ('movement', 2), ('closing', 3)) AS ph(phase, ord)
             ) l
@@ -456,6 +556,21 @@ BUILD_PLATFORM_SQL = r"""
                        'status', 'exported', 'amount_minor', NULL, 'amount_inr_paise', (SELECT cumulative FROM px)::text,
                        'note', 'exported for payment, payment is not confirmed'), 'a4'
             UNION ALL
+            SELECT @@MOVED_LINE_ALL@@
+            FROM mv CROSS JOIN av CROSS JOIN LATERAL (VALUES @@MOVED_KEYS_ALL@@) AS k(section, key, inr, shown, ord) WHERE k.shown
+            UNION ALL
+            SELECT jsonb_build_object('section', x.section, 'key', x.section, 'currency', '', 'status', 'unavailable',
+                       'amount_minor', NULL, 'amount_inr_paise', NULL, 'note', x.note), 'y' || x.section
+            FROM av CROSS JOIN LATERAL (VALUES
+                ('fx_adjustments_final', av.rate, 'not available yet - no final rate is applied'),
+                ('held_funds_rejected_donations', av.held, 'not available yet - the held account is not in use')
+                ) AS x(section, shown, note) WHERE NOT x.shown
+            UNION ALL
+            SELECT jsonb_build_object('section', 'rejected_not_in_held_account/all_accounts', 'key', 'still_in_the_shares',
+                       'currency', 'INR', 'status', 'as_of', 'amount_minor', NULL,
+                       'amount_inr_paise', COALESCE(sum(rj.inr), 0)::text, 'note', @@REJECTED_NOTE@@), 'a7'
+            FROM rj
+            UNION ALL
             @@PAID_LINES@@
             UNION ALL
             @@WAITS@@
@@ -467,9 +582,7 @@ BUILD_PLATFORM_SQL = r"""
                                                 ELSE gs.c_minor END, 0)::text,
                        'amount_inr_paise', COALESCE(CASE ph.phase WHEN 'opening' THEN gs.o_inr WHEN 'movement' THEN gs.m_inr
                                                     ELSE gs.c_inr END, 0)::text,
-                       'note', CASE WHEN g.entry_kind = 'component_reversal'
-                                    THEN 'reversal - subtract from the recognized row of this component'
-                                    ELSE '' END) AS line,
+                       'note', @@NOTE_G@@) AS line,
                    w.ord || '/1/' || g.provider || '/' || g.currency || '/' || g.entry_kind || '/' || g.component || '/'
                    || ph.ord AS ord
             FROM g CROSS JOIN (VALUES ('opening', 1), ('movement', 2), ('closing', 3)) AS ph(phase, ord) CROSS JOIN whose w
@@ -509,6 +622,15 @@ BUILD_PLATFORM_SQL = r"""
                 ('recorded_in_period', COALESCE(paids.recorded, 0), 1), ('voided_in_period', COALESCE(paids.voided, 0), 2),
                 ('recorded_and_not_voided_at_period_end', COALESCE(paids.standing, 0), 3)) AS k(key, minor, ord)
             WHERE w.ord < 4
+            UNION ALL
+            SELECT @@MOVED_LINE_CAT@@
+            FROM whose w CROSS JOIN av LEFT JOIN mvs mv ON mv.cat = w.cat
+            CROSS JOIN LATERAL (VALUES @@MOVED_KEYS_CAT@@) AS k(section, key, inr, shown, ord) WHERE k.shown AND w.ord < 4
+            UNION ALL
+            SELECT jsonb_build_object('section', 'rejected_not_in_held_account/' || w.cat, 'key', 'still_in_the_shares',
+                       'currency', 'INR', 'status', 'as_of', 'amount_minor', NULL,
+                       'amount_inr_paise', COALESCE(sum(rj.inr), 0)::text, 'note', @@REJECTED_NOTE@@), w.ord || '/7'
+            FROM whose w LEFT JOIN rj ON rj.cat = w.cat WHERE w.ord < 4 GROUP BY w.cat, w.ord
         ), adds AS (  -- the printed categories add up to every printed total, and so do the counts in the notes
             SELECT COALESCE(bool_and(s.n IS NOT NULL
                                      AND s.minor IS NOT DISTINCT FROM (z.line ->> 'amount_minor')::numeric
@@ -542,10 +664,14 @@ BUILD_PLATFORM_SQL = r"""
                                                                                             'inr', q.c_inr::text))
                           FILTER (WHERE q.c_minor <> 0 OR q.c_inr <> 0) FROM splits q), '{}'::jsonb),
             'reconciliation', jsonb_build_object(
-                'ok', (SELECT identity_ok FROM chk) AND (SELECT ok FROM dn) AND (SELECT ok FROM adds),
+                'ok', (SELECT identity_ok FROM chk) AND (SELECT ok FROM dn) AND (SELECT ok FROM adds)
+                      AND (SELECT ok FROM hm) AND (SELECT ok FROM fr) AND (SELECT ok FROM ca),
                 'checks', jsonb_build_array(
-                    jsonb_build_object('name', 'gross_equals_creator_tds_platform_per_donation',
+                    jsonb_build_object('name', 'gross_equals_creator_tds_platform_and_held_per_donation',
                                        'ok', (SELECT identity_ok FROM chk)),
+                    jsonb_build_object('name', 'held_money_equals_its_records', 'ok', (SELECT ok FROM hm)),
+                    jsonb_build_object('name', 'final_rate_changes_equal_their_records', 'ok', (SELECT ok FROM fr)),
+                    jsonb_build_object('name', 'every_commission_entry_has_its_accrual', 'ok', (SELECT ok FROM ca)),
                     jsonb_build_object('name', 'recognized_gross_equals_the_donation_amount_inr',
                                        'ok', (SELECT ok FROM dn)),
                     jsonb_build_object('name', 'real_test_and_unclassified_add_up_to_every_total',
@@ -568,40 +694,60 @@ BUILD_AGENCY_SQL = r"""
                    x.amount_inr_paise, x.state, x.hold_reason, x.ledger_entry_id, (x.posted_at < p_start) AS opening
             FROM public.agency_commission_accruals x WHERE x.agency_id = p_agency AND x.posted_at < p_end
         ), r AS MATERIALIZED (
-            SELECT l.id, l.donation_id, l.currency::text AS currency, l.amount_minor, l.amount_inr_paise,
-                   (l.posted_at < p_start) AS opening
+            -- every later commission entry of these donations: a reversal is stored positive and counts against the rest
+            SELECT l.id, l.donation_id, l.currency::text AS currency, l.entry_kind, l.amount_minor, l.amount_inr_paise,
+                   CASE l.entry_kind WHEN 'component_reversal' THEN -1 ELSE 1 END AS sign, (l.posted_at < p_start) AS opening
             FROM public.ledger_entries l
-            WHERE l.entry_kind = 'component_reversal' AND l.component = 'commission' AND l.posted_at < p_end
+            WHERE l.entry_kind <> 'agency_commission_accrued' AND l.component = 'commission' AND l.posted_at < p_end
               AND l.donation_id IN (SELECT a.donation_id FROM a)
         ), cur AS (
             SELECT c.currency FROM (SELECT a.currency FROM a UNION SELECT r.currency FROM r) c
         ), m AS (
             SELECT cur.currency,
                    COALESCE((SELECT sum(a.amount_minor) FROM a WHERE a.currency = cur.currency AND a.opening), 0)
-                     - COALESCE((SELECT sum(r.amount_minor) FROM r WHERE r.currency = cur.currency AND r.opening), 0) AS o_minor,
+                     + COALESCE((SELECT sum(r.sign * r.amount_minor) FROM r WHERE r.currency = cur.currency AND r.opening), 0) AS o_minor,
                    COALESCE((SELECT sum(a.amount_inr_paise) FROM a WHERE a.currency = cur.currency AND a.opening), 0)
-                     - COALESCE((SELECT sum(r.amount_inr_paise) FROM r WHERE r.currency = cur.currency AND r.opening), 0) AS o_inr,
+                     + COALESCE((SELECT sum(r.sign * r.amount_inr_paise) FROM r WHERE r.currency = cur.currency AND r.opening), 0) AS o_inr,
                    COALESCE((SELECT sum(a.amount_minor) FROM a WHERE a.currency = cur.currency AND NOT a.opening), 0) AS acc_minor,
                    COALESCE((SELECT sum(a.amount_inr_paise) FROM a WHERE a.currency = cur.currency AND NOT a.opening), 0) AS acc_inr,
-                   COALESCE((SELECT sum(r.amount_minor) FROM r WHERE r.currency = cur.currency AND NOT r.opening), 0) AS rev_minor,
-                   COALESCE((SELECT sum(r.amount_inr_paise) FROM r WHERE r.currency = cur.currency AND NOT r.opening), 0) AS rev_inr,
+                   COALESCE((SELECT sum(r.amount_minor) FROM r WHERE r.currency = cur.currency AND NOT r.opening
+                             AND r.entry_kind = 'component_reversal'), 0) AS rev_minor,
+                   COALESCE((SELECT sum(r.amount_inr_paise) FROM r WHERE r.currency = cur.currency AND NOT r.opening
+                             AND r.entry_kind = 'component_reversal'), 0) AS rev_inr,
+                   COALESCE((SELECT sum(r.amount_minor) FROM r WHERE r.currency = cur.currency AND NOT r.opening
+                             AND r.entry_kind = 'fx_final_share'), 0) AS fin_minor,
+                   COALESCE((SELECT sum(r.amount_inr_paise) FROM r WHERE r.currency = cur.currency AND NOT r.opening
+                             AND r.entry_kind = 'fx_final_share'), 0) AS fin_inr,
+                   COALESCE((SELECT sum(r.amount_minor) FROM r WHERE r.currency = cur.currency AND NOT r.opening
+                             AND r.entry_kind = 'held_move'), 0) AS mov_minor,
+                   COALESCE((SELECT sum(r.amount_inr_paise) FROM r WHERE r.currency = cur.currency AND NOT r.opening
+                             AND r.entry_kind = 'held_move'), 0) AS mov_inr,
+                   (SELECT count(*) FROM a JOIN public.ledger_entries g ON g.donation_id = a.donation_id  -- 0122: not final yet
+                                                                       AND g.entry_kind = 'gross_recognized'
+                    WHERE a.currency = cur.currency AND @@CONVERTED_G@@
+                      AND NOT EXISTS (SELECT 1 FROM public.ledger_fx_share_settlements s
+                                      WHERE s.donation_id = a.donation_id AND s.settled_at < p_end)) AS unsettled,
                    (SELECT count(*) FROM a WHERE a.currency = cur.currency AND a.opening)
                      + (SELECT count(*) FROM r WHERE r.currency = cur.currency AND r.opening) AS n_open,
                    COALESCE((SELECT sum(a.amount_minor) FROM a WHERE a.currency = cur.currency), 0)
-                     - COALESCE((SELECT sum(r.amount_minor) FROM r WHERE r.currency = cur.currency), 0) AS c_minor,
+                     + COALESCE((SELECT sum(r.sign * r.amount_minor) FROM r WHERE r.currency = cur.currency), 0) AS c_minor,
                    COALESCE((SELECT sum(a.amount_inr_paise) FROM a WHERE a.currency = cur.currency), 0)
-                     - COALESCE((SELECT sum(r.amount_inr_paise) FROM r WHERE r.currency = cur.currency), 0) AS c_inr
+                     + COALESCE((SELECT sum(r.sign * r.amount_inr_paise) FROM r WHERE r.currency = cur.currency), 0) AS c_inr
             FROM cur
         ), chk AS (  -- every accrual has its own ledger entry, and every commission entry of these donations an accrual
             SELECT (NOT EXISTS (SELECT 1 FROM a LEFT JOIN public.ledger_entries l ON l.id = a.ledger_entry_id
-                                WHERE l.id IS NULL OR NOT (l.amount_minor = a.amount_minor AND l.currency::text = a.currency
-                                                           AND l.amount_inr_paise = a.amount_inr_paise
-                                                           AND l.donation_id = a.donation_id AND l.component = 'commission'))
+                                WHERE (l.amount_minor = a.amount_minor AND l.currency::text = a.currency
+                                       AND l.amount_inr_paise = a.amount_inr_paise AND l.donation_id = a.donation_id
+                                       AND l.component = 'commission' AND l.entry_kind = 'agency_commission_accrued'
+                                       AND l.agreement_id = a.affiliation_id) IS NOT TRUE)  -- no entry: NULL, so it fails
                     AND NOT EXISTS (SELECT 1 FROM public.ledger_entries l
-                                    WHERE l.entry_kind = 'agency_commission_accrued' AND l.posted_at < p_end
+                                    WHERE l.component = 'commission' AND l.posted_at < p_end  -- of every kind
                                       AND l.agreement_id IN (SELECT f.id FROM public.agency_affiliations f
                                                              WHERE f.agency_id = p_agency)  -- 0073: the affiliation
-                                      AND NOT EXISTS (SELECT 1 FROM a WHERE a.ledger_entry_id = l.id))) AS ledger_ok
+                                      AND NOT EXISTS (SELECT 1 FROM a WHERE a.donation_id = l.donation_id
+                                                      AND a.affiliation_id = l.agreement_id
+                                                      AND (a.ledger_entry_id = l.id
+                                                           OR l.entry_kind <> 'agency_commission_accrued')))) AS ledger_ok
         ), pos AS (  -- the live block reason (0080, as the admin reads use it): a released hold is no longer on hold
             SELECT a.currency, CASE WHEN br.r IS NOT NULL THEN 'on_hold_' || br.r
                                     WHEN a.state = 'on_hold' THEN 'released_from_hold' ELSE a.state END AS st,
@@ -625,15 +771,22 @@ BUILD_AGENCY_SQL = r"""
         ), ls AS (
             SELECT jsonb_build_object('section', 'commission', 'key', k.key, 'currency', m.currency,
                        'status', @@STATUS_M@@, 'amount_minor', k.minor::text, 'amount_inr_paise', k.inr::text,
-                       'note', '') AS line, m.currency || '/1/' || k.ord AS ord
+                       'note', CASE k.ord WHEN 3 THEN 'subtract'
+                                          WHEN 5 THEN 'add - negative when a donation was rejected, positive when it was approved again or refunded'
+                                          WHEN 4 THEN 'add - can be negative'
+                                          WHEN 2 THEN '' ELSE 'can be negative while a refund of a rejected donation is not moved yet'
+                                          END) AS line, m.currency || '/1/' || k.ord AS ord
             FROM m CROSS JOIN LATERAL (VALUES
                 ('opening_net', m.o_minor, m.o_inr, 1), ('accrued_in_period', m.acc_minor, m.acc_inr, 2),
-                ('reversed_in_period', m.rev_minor, m.rev_inr, 3), ('closing_net', m.c_minor, m.c_inr, 4)
+                ('reversed_in_period', m.rev_minor, m.rev_inr, 3), ('changed_by_the_final_rate_in_period', m.fin_minor, m.fin_inr, 4),
+                ('moved_for_rejected_donations_in_period', m.mov_minor, m.mov_inr, 5), ('closing_net', m.c_minor, m.c_inr, 6)
             ) AS k(key, minor, inr, ord)
             UNION ALL
             SELECT jsonb_build_object('section', 'commission_position', 'key', pos.st, 'currency', pos.currency,
                        'status', 'as_of', 'amount_minor', pos.net::text, 'amount_inr_paise', NULL,
-                       'note', 'net of reversals, read when the statement was made'), pos.currency || '/2/' || pos.st
+                       'note', 'net of reversals, read when the statement was made'
+                               || CASE pos.st WHEN 'on_hold_donation_not_approved'
+                                              THEN ' - may already be taken out of closing_net' ELSE '' END), pos.currency || '/2/' || pos.st
             FROM pos
             UNION ALL
             SELECT jsonb_build_object('section', 'invoicing_position', 'key', k.key, 'currency', bal.currency,
@@ -681,14 +834,20 @@ def _paid(body: str, only: str, order: str) -> str:
 def _platform_sql() -> str:
     return _paid(_sql(BUILD_PLATFORM_SQL), "", "'a5'").replace(
         "'section', 'agency_payments', ", "'section', 'agency_payments/all_accounts', ").replace(
-        "@@STATUS_G@@", "CASE WHEN g.entry_kind = 'fx_settlement_adjustment' THEN 'final_settlement_adjustment' "
-        f"ELSE {_STATUS.format(c='g.currency')} END").replace(
+        "@@STATUS_G@@", f"CASE WHEN g.entry_kind IN {_FINAL_KINDS} THEN 'final_settlement_adjustment' "
+        f"WHEN {_CONVERTED.format('g')} THEN 'provisional' ELSE 'final' END").replace(
+        "@@CONVERTED_X@@", _CONVERTED.format("x")).replace("@@MOVED_E@@", _MOVED_COLUMNS).replace(
+        "@@MOVED_KEYS_ALL@@", _MOVED_KEYS).replace("@@MOVED_KEYS_CAT@@", _MOVED_KEYS).replace(
+        "@@MOVED_LINE_ALL@@", _moved_line("'all_accounts'", "'a6' || k.ord")).replace(
+        "@@MOVED_LINE_CAT@@", _moved_line("w.cat", "w.ord || '/6/' || k.ord")).replace(
+        "@@REJECTED_NOTE@@", _REJECTED_NOTE).replace("@@NOTE_G@@", _NOTE_G).replace(
         "@@WAITS@@", _wait_lines(PLATFORM_WAITS).replace(" AS sort_key", "").replace("AS line, w.section", "AS line, 'z' || w.section"))
 
 
 def _agency_sql() -> str:
     return _paid(_sql(BUILD_AGENCY_SQL), " AND p.agency_id = p_agency", "'~/6/'").replace(
-        "@@STATUS_M@@", _STATUS.format(c="m.currency"))
+        "@@STATUS_M@@", "CASE WHEN m.unsettled = 0 THEN 'final' ELSE 'provisional' END").replace(
+        "@@CONVERTED_G@@", _CONVERTED.format("g"))
 
 
 COMPOSE_SQL = r"""
@@ -928,7 +1087,7 @@ ACCESS_SQL = r"""
     LANGUAGE plpgsql STABLE @@DEFINER@@ AS $$
     BEGIN
         @@READ_COMMITTED@@
-        IF NOT public.report_actor_ok(p_actor) THEN
+        IF NOT public.admin_session_present(p_actor) THEN
             RETURN QUERY SELECT 'not_authorized'::text, NULL::uuid, NULL::text, NULL::uuid, NULL::date, NULL::date,
                                 NULL::integer, NULL::text, NULL::timestamptz, NULL::text, NULL::text, NULL::text; RETURN;
         END IF;
@@ -949,7 +1108,7 @@ ACCESS_SQL = r"""
     LANGUAGE plpgsql STABLE @@DEFINER@@ AS $$
     BEGIN
         @@READ_COMMITTED@@
-        IF NOT public.report_actor_ok(p_actor) THEN
+        IF NOT public.admin_session_present(p_actor) THEN
             RETURN QUERY SELECT 'not_authorized'::text, NULL::uuid, NULL::text, NULL::uuid, NULL::date, NULL::date,
                 NULL::integer, NULL::timestamptz, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text; RETURN;
         END IF;
@@ -1079,7 +1238,7 @@ SELF_CHECK_SQL = f"""
             END LOOP;
         END LOOP;
         IF cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '9021 stopped: unexpected rights: %', bad;
+            RAISE EXCEPTION '0151 stopped: unexpected rights: %', bad;
         END IF;
     END $$
 """
@@ -1115,7 +1274,7 @@ def downgrade() -> None:
         DO $$
         BEGIN
             IF EXISTS (SELECT 1 FROM public.report_versions) THEN
-                RAISE EXCEPTION 'downgrade of 9021 stopped: reports exist (they are issued documents; rollback of a '
+                RAISE EXCEPTION 'downgrade of 0151 stopped: reports exist (they are issued documents; rollback of a '
                                 'deployed report store is a restore)';
             END IF;
         END $$

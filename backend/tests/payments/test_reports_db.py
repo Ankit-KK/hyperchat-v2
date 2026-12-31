@@ -1,4 +1,4 @@
-"""Monthly financial reports and agency statements (7.9, 12.6, migration 9021; owner Q-13). Information only.
+"""Monthly financial reports and agency statements (7.9, 12.6, migration 0151; owner Q-13). Information only.
 
 Ledger rows are posted by the real walkers and then dated into the past as the schema owner (a test-only step: a report
 covers only whole days that ended more than 24 hours ago). Synthetic rows only."""
@@ -27,6 +27,7 @@ from tests.payments.test_payout_batches_db import (  # noqa: F401 (policy: the f
     _admin_session, _approve, _creator as payout_creator, _digest, _earn as payout_earn, _export, _monitor_ran, _post_with,
     _resolve_mismatches, policy)
 from tests.payments.test_payout_fence_db import _batch_of
+from tests.stepup import session_read_check
 from tests.stepup.test_mfa_api import ceremony
 from tests.stepup.test_sec_a_f_db import GRANT, api  # noqa: F401 (api: the fixture)
 
@@ -277,6 +278,16 @@ def test_a_signed_in_administrator_keeps_every_door_and_one_live_session_is_enou
     assert [direct(LIST, by.user.id)[0][0], direct(GET, by.user.id, report)[0][0]] == ["not_authorized"] * 2
 
 
+@pytest.mark.parametrize("case", session_read_check.CASES)
+@pytest.mark.parametrize("sql", (LIST, GET), ids=("list", "get"))
+def test_the_two_reads_check_the_session_as_it_is_now(portal, sql, case):  # noqa: F811
+    switch_on()
+    day = today_ist() - timedelta(days=10)
+    [(_, report, _)] = direct(RANGE, acting_admin().user.id, day, day)
+    result, more = sql.replace("*", "o_result", 1), (report,) if sql is GET else ()
+    session_read_check.CASES[case](lambda conn, who: conn.execute(result, (who, *more)).fetchone()[0])
+
+
 def test_the_timer_needs_no_session_and_can_name_no_administrator(portal):  # noqa: F811
     switch_on()
     month = _month_back(2)
@@ -494,30 +505,56 @@ def test_a_released_hold_is_not_shown_as_on_hold(portal):  # noqa: F811
         assert old_position(conn) == {"on_hold_affiliation_not_active": "200"}  # the old rule still said on hold
 
 
-def _commission_without_accrual(conn, aff: str, when: datetime) -> None:
-    conn.execute("INSERT INTO public.ledger_entries (donation_id, streamer_id, entry_kind, component, currency, "
+def _commission_without_accrual(conn, aff: str, when: datetime, kind: str = "agency_commission_accrued",
+                                version: int = 0) -> tuple:
+    return conn.execute("INSERT INTO public.ledger_entries (donation_id, streamer_id, entry_kind, component, currency, "
                  "amount_minor, amount_inr_paise, provider, account, provider_payment_id, source_version, "
                  "agreement_id, rate_bp, rule_digest, posted_at) VALUES (gen_random_uuid(), gen_random_uuid(), "
-                 "'agency_commission_accrued', 'commission', 'INR', 100, 100, 'razorpay', 'primary', "
-                 "'pay_TESTrepf6', 0, %s, 300, md5('t'), %s)", (aff, when))
+                 "%s, 'commission', 'INR', 100, 100, 'razorpay', 'primary', "
+                 "'pay_TESTreports', %s, %s, 300, md5('t'), %s) RETURNING donation_id, id",
+                 (kind, version, aff, when)).fetchone()
 
 
-def test_a_commission_entry_with_no_accrual_at_all_fails_the_agency_reconciliation(portal):  # noqa: F811
+def _reconciles(conn, agency_id: str) -> tuple[bool, bool]:
+    """(the agency's statement, the platform report's check that every commission entry has its accrual)"""
+    ok = conn.execute("SELECT (public.report_build_agency(%s, '2000-01-01', now() + interval '1 day') "
+                      "-> 'reconciliation' ->> 'ok')::boolean", (agency_id,)).fetchone()[0]
+    checks = conn.execute("SELECT public.report_build_platform('2000-01-01', now() + interval '1 day') "
+                          "-> 'reconciliation' -> 'checks'").fetchone()[0]
+    return ok, {c["name"]: c["ok"] for c in checks}["every_commission_entry_has_its_accrual"]
+
+
+@pytest.mark.parametrize("kind, version", [("agency_commission_accrued", 0), ("held_move", 1)])
+def test_a_commission_entry_with_no_accrual_at_all_fails_the_agency_reconciliation(portal, kind, version):  # noqa: F811
     from tests.agency.test_agency_invoicing_db import partner
-    _, _, agency_id, aff = partner(portal, "rep-f6")
-
-    def reconciles(conn) -> str:
-        return conn.execute("SELECT public.report_build_agency(%s, '2000-01-01', now() + interval '1 day') "
-                            "-> 'reconciliation' ->> 'ok'", (agency_id,)).fetchone()[0]
-
+    _, _, agency_id, aff = partner(portal, f"rep-noaccrual-{version}")
     old_rule = ("SELECT NOT EXISTS (SELECT 1 FROM public.ledger_entries l WHERE l.entry_kind = 'agency_commission_accrued' "
                 "AND l.donation_id IN (SELECT donation_id FROM public.agency_commission_accruals WHERE agency_id = %s) "
                 "AND NOT EXISTS (SELECT 1 FROM public.agency_commission_accruals a WHERE a.ledger_entry_id = l.id))")
     with fixture_db() as conn, conn.transaction(force_rollback=True):
-        assert reconciles(conn) == "true"
-        _commission_without_accrual(conn, aff, datetime.now(UTC))
+        assert _reconciles(conn, agency_id) == (True, True)
+        _commission_without_accrual(conn, aff, datetime.now(UTC), kind, version)
         assert conn.execute(old_rule, (agency_id,)).fetchone()[0] is True  # the old rule never saw this entry
-        assert reconciles(conn) == "false"
+        assert _reconciles(conn, agency_id) == (False, False)
+
+
+@pytest.mark.parametrize("named, kind, version, both", [
+    ("own", "agency_commission_accrued", 0, (True, True)),  # the row the poster writes
+    ("unknown", "agency_commission_accrued", 0, (False, False)),
+    ("own", "held_move", 1, (False, True)),  # the platform report compares donation and partnership only
+])
+def test_an_accrual_whose_entry_names_another_partnership_or_kind_does_not_reconcile(portal, named, kind, version, both):  # noqa: F811,E501
+    from tests.agency.test_agency_invoicing_db import partner
+    _, _, agency_id, aff = partner(portal, f"rep-named-{named}-{version}")
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        assert _reconciles(conn, agency_id) == (True, True)
+        now = datetime.now(UTC)
+        did, entry = _commission_without_accrual(conn, aff if named == "own" else str(uuid.uuid4()), now, kind, version)
+        conn.execute("INSERT INTO public.agency_commission_accruals (donation_id, affiliation_id, agency_id, streamer_id, "
+                     "currency, rate_bp, fee_bp, applied_bp, amount_minor, amount_inr_paise, state, ledger_entry_id, "
+                     "posted_at) VALUES (%s, %s, %s, gen_random_uuid(), 'INR', 300, 1100, 300, 100, 100, 'accrued', %s, %s)",
+                     (did, aff, agency_id, entry, now))
+        assert _reconciles(conn, agency_id) == both
 
 
 # ── agency payments (0106) in the reports ──────────────────────────────────────────────
@@ -696,7 +733,10 @@ def test_the_other_order_the_sign_out_waits_for_the_report_and_then_counts(porta
 
 ALL, REAL, TEST, NONE = "all_accounts", "real_accounts", "test_accounts", "unclassified_accounts"
 DIFFER = "creator_and_agency_marks_differ"
-SPLIT = ("ledger", "activity", "fx_provisional", "payouts_exported", "agency_payments")
+SPLIT = ("ledger", "activity", "fx_provisional", "payouts_exported", "agency_payments", "rejected_not_in_held_account")
+# 0122, 0123: figures from the first switch-on, record or move; before that one line "unavailable" without an amount
+SWITCHED = ("fx_adjustments_final", "held_funds_rejected_donations")
+COUNTED = ("activity", "fx_provisional", "rejected_not_in_held_account")  # the note carries counts
 GROSS, COMMISSION = "razorpay/gross_recognized/gross/closing", "razorpay/agency_commission_accrued/commission/closing"
 CHANGED = "changed_since_an_earlier_report/"
 
@@ -711,11 +751,11 @@ def figures(lines: list[dict]) -> dict:
     out = {}
     for x in lines:
         section, _, whose = x["section"].partition("/")
-        if section in SPLIT:
+        if section in SPLIT or (section in SWITCHED and x["status"] != "unavailable"):
             assert whose, x  # no figure without saying whose it is
             at = (section, whose, x["key"], x["currency"])
             assert at not in out, at
-            counts = [int(n) for n in re.findall(r"\d+", x["note"])] if section in ("activity", "fx_provisional") else []
+            counts = [int(n) for n in re.findall(r"\d+", x["note"])] if section in COUNTED else []
             out[at] = [None if x[k] is None else int(x[k]) for k in ("amount_minor", "amount_inr_paise")] + counts
         elif not x["section"].startswith(CHANGED):  # nothing else carries an amount
             assert x["amount_minor"] is None and x["amount_inr_paise"] is None, x
@@ -726,7 +766,7 @@ def assert_adds_up(lines: list[dict]) -> dict:
     """Every printed total has its categories, each once, and they add up to it."""
     found = figures(lines)
     totals = {(s, k, c): v for (s, whose, k, c), v in found.items() if whose == ALL}
-    assert {s for s, _, _ in totals} == set(SPLIT)
+    assert set(SPLIT) <= {s for s, _, _ in totals} <= set(SPLIT + SWITCHED)
     parts = 0
     for (section, key, currency), total in totals.items():
         whose = (REAL, TEST, NONE) + ((DIFFER,) if "/commission/" in key else ())

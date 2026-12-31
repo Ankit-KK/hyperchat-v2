@@ -66,7 +66,7 @@ OPEN = ("full", "restricted")  # agency_portal_access values that let an agency 
 RESTRICTED_ROUTES = frozenset({
     ("GET", "/api/v1/agency/auth/session"), ("POST", "/api/v1/agency/auth/logout"), ("GET", "/api/v1/agency/me"),
     ("GET", "/api/v1/agency/invoices"), ("POST", "/api/v1/agency/invoices/documents"),
-    # 9021 (Q-13): its statements stay readable after a closure not for cause (the database limits the periods)
+    # 0151 (Q-13): its statements stay readable after a closure not for cause (the database limits the periods)
     ("GET", "/api/v1/agency/statements"), ("GET", "/api/v1/agency/statements/{report_id}"),
     ("POST", "/api/v1/agency/invoices"), ("GET", "/api/v1/agency/invoices/{invoice_id}/document"),
 })
@@ -338,7 +338,8 @@ async def require_agency(request: Request) -> AgencyPrincipal:
     if principal.access != "full":  # OD-P5 restricted portal: an allow-list, so a new route is closed by default
         route = request.scope.get("route")
         if (request.method, getattr(route, "path", None)) not in RESTRICTED_ROUTES:
-            raise AuthError(403, "This closed agency can only view its balance and submit invoices", "agency_restricted")
+            raise AuthError(403, "This closed agency can only view its balance and submit invoices",
+                            "agency_restricted", code="agency_restricted")
     if unsafe:
         presented = request.headers.get("x-csrf-token") or ""
         if not presented or not constant_time_equal(presented, svc.csrf_token(principal.session_id)):

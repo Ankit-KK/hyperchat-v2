@@ -46,8 +46,9 @@ Admin review (admin session and CSRF, admin tier):
 
 The database owns the rules: hyperchat_app may insert only an application's own columns and read; the review
 columns, the agency and the append-only review events are written only by the SECURITY DEFINER functions
-`agency_application_approve` and `agency_application_reject` (EXECUTE hyperchat_app only). Both check for an active
-admin and lock the application, so concurrent decisions serialise; approval claims the step-up grant at its own write.
+`agency_application_approve` and `agency_application_reject` (EXECUTE hyperchat_app only). Both, like every other
+function here that takes an administrator's name, check for an administrator who is signed in (migration 0137,
+`docs/admin-audit-log.md`) and lock the application, so concurrent decisions serialise; approval claims the step-up grant at its own write.
 
 ## Agency accounts and the portal (G02)
 
@@ -110,7 +111,7 @@ append-only and keeps the administrator, the approval and the reason.
 - An agency is **not classified** until an administrator marks it: no default, no backfill.
 - The public figures (`/api/v1/metrics/*`) leave out the creators of every agency not marked `real`. A refused
   partnership excludes nobody; an ended one still does.
-- The platform financial report (migration 9021) prints real, test and unclassified figures apart: see "Platform report"
+- The platform financial report (migration 0151) prints real, test and unclassified figures apart: see "Platform report"
   below. The agency's own statement never shows or uses the mark.
 - Nothing else reads it: affiliations, commission, accruals, invoices, holds and payouts are the same for all. Only
   administrators see it, never the agency or its creators.
@@ -125,13 +126,13 @@ newest row is the value. `GET /api/v1/admin/creators` shows it and filters by it
 - A creator is **not classified** until an administrator marks it, an automatically activated one too.
 - The public figures count a creator only when it is marked `real` **and** every agency it belongs to is marked `real`.
   Neither mark sets the other. They use today's marks for all donations, also the old ones.
-- The platform financial report (migration 9021) reads it too: see "Platform report" below.
+- The platform financial report (migration 0151) reads it too: see "Platform report" below.
 - Nothing else reads it: checkout, fees, the ledger, commission, KYC, activation and payouts are the same for all. Only
   administrators see it, never the creator, its linked accounts, its agency or the public.
 - The mark follows the creator page: it stays when the owner changes.
 - With no creator marked, all five public figures are 0. Not to be used before gate P-8 is passed.
 
-### Platform report: real, test and unclassified apart (migration 9021)
+### Platform report: real, test and unclassified apart (migration 0151)
 
 - Every figure is printed for `all_accounts` and once each for `real_accounts`, `test_accounts` and
   `unclassified_accounts`. No mark means unclassified, never real. The categories must add up to `all_accounts`, or no report is stored and
@@ -141,6 +142,15 @@ newest row is the value. `GET /api/v1/admin/creators` shows it and filters by it
 - The marks are those stored when the version is made, for old donations too. A stored version never changes. If a mark
   was changed since, the next monthly report (its opening) or a corrected version (its closing) prints the amount before
   and now under `changed_since_an_earlier_report`. A custom range has no earlier report to compare with.
+- A donation is provisional until its shares are final (0122): every foreign one, and a rupee one paid through Stripe.
+  `records_not_yet_settled_at_period_end` counts those left; `fx_adjustments_final` is what the final rate changed.
+- `held_funds_rejected_donations` is the money moved out of the creator's, the platform's and the TDS shares for rejected
+  donations (0123). `rejected_not_in_held_account` counts rejected donations whose money still stands in the shares, by
+  the moderation status when the version is made.
+- 0122 and 0123 ship switched off. Until the first switch-on, record or move before the period's end their figures are
+  `unavailable`, never 0. Provider fees, creator reserves and confirmed payouts have no source yet: `unavailable` too.
+- An agency statement shows what the final rate and rejected donations changed on lines of their own, inside its opening
+  and closing (`changed_by_the_final_rate_in_period`, `moved_for_rejected_donations_in_period`).
 - The public figures are stricter: they also leave out a real creator of an agency that
   is not marked real; here that creator's donations are real money and only the commission is shown apart.
 
@@ -186,7 +196,8 @@ newest row is the value. `GET /api/v1/admin/creators` shows it and filters by it
     the checkout, is refused as `not_active_at_checkout`. While 0082 is off nothing activates, so nothing is released.
 - **For the funds work:**
   - `agency_commission_block_reason(donation)`: NULL, or `unknown_accrual` | `for_cause_hold` | `withheld` |
-    `agency_suspended` | `agency_closed` | `affiliation_not_active`. The invoice balance counts only NULL.
+    `agency_suspended` | `agency_closed` | `affiliation_not_active` | `donation_not_approved` (0123: the donation is pending or
+    rejected, or its money is still in the held account). The invoice balance counts only NULL.
   - `agency_funds_hold(agency)`: NULL | `suspended` | `for_cause_hold`.
   - `agency_portal_access(agency)`.
   - None of these replaces eligibility or the G7/G8 checks.
@@ -225,7 +236,8 @@ verification and affiliation activation" below): an affiliation becomes `active`
 `agency_affiliation_activate`, which follows 0082's requirement exactly. In one transaction, as the schema owner, it
 calls `kyc_identity_match_cases_open(<creator owner's user id>)` (the 0082 advisory lock, held to commit), reads
 `agency_identity_verdict(signup)`, and activates only on `none`. On any other answer it refuses, writes nothing else and
-**commits**, so the opened cases stay for the owner's review. 0082 ships disabled (`unavailable`), so nothing activates
+**commits**, so the opened cases stay for the owner's review. If the administrator's session ends during the identity
+check, it raises instead: nothing is written, and the route answers 403 (0137). 0082 ships disabled (`unavailable`), so nothing activates
 today, and no agency ever sees the verdict or a case.
 
 Admin: `GET /api/v1/admin/agency-affiliations?state=needs_admin_review|pending_identity|refused|all`, `GET .../{id}`
@@ -243,6 +255,8 @@ private to the owner and to administrators.
 | `GET /api/v1/agency/profile` | agency session | the owner's own profile: `organization` (name, country, status: read only), `website`, `social_links`, `description`, `contact` (`name`, `email`, `phone`), `logo` (a signed link or `null`) |
 | `PATCH /api/v1/agency/profile` | agency session + CSRF | changes only the fields sent; answers the profile and `changed` (the field names that really changed) |
 | `PUT /api/v1/agency/profile/logo` | agency session + CSRF | the request body is the image; sets or replaces the logo |
+| `GET /api/v1/agency/profile/logo` | agency session | the owner's own logo as an image (404 without one) |
+| `GET /api/v1/admin/agencies/{id}/logo` | admin | that agency's logo as an image (404 without one) |
 | `GET /api/v1/admin/agencies/{id}/profile` | admin | the same profile and the last 50 changes (when, and which fields: never a value) |
 
 - **Editable:** `website` (https only, up to 300 characters, `null` removes it), `social_links` (up to 5 https links, `[]`
@@ -261,8 +275,18 @@ private to the owner and to administrators.
   and 256 pixels at `agency-assets/<agency uuid>/logo/<sha256>.webp` in the **private media bucket** (no public URL, no
   new bucket, no new setting). The original is never stored. Every response shows a freshly signed link valid **10
   minutes** (`expires_in`); the generic picture signer never signs an agency logo. A replaced logo's objects are deleted
-  (never an object the new logo shares); a failed upload deletes what it created. Ten upload attempts per agency per day
+  (never an object the new logo shares); a failed upload deletes what it created. When the database's
+  answer is lost, the row is read again under the logo lock and only what it does not name is deleted (nothing, and a log
+  line, if it cannot be read). Ten upload attempts per agency per day
   (refused ones included). Without the media store: 503.
+- **Showing the logo:** the two `logo` reads answer the stored WebP itself (`image/webp`, `nosniff`, `private, no-store`, no `ETag`), because
+  the portal's and the admin's security policy loads no picture from the storage address. The object's key comes from the
+  agency's stored profile, never from the request, and must be under that agency's own prefix. At most 5 MB; 60 reads a
+  minute per agency and per administrator (429). Each API process reads two logos from the storage at a time, for both
+  routes together; while both reads run, the next one is answered 503 at once, whichever agency it is for (try again
+  shortly). A logo that cannot be read: 503. Every answer of the two routes, refusals included, carries
+  `Cross-Origin-Resource-Policy: same-origin`: the logo is for the portal's and the admin's own pages, which read it with
+  a CORS request.
 - **Audit:** every change writes one `agency_profile_events` row (append-only for every role): the agency, the owner
   account and the **names** of the changed fields (`website`, `social_links`, `description`, `contact_name`,
   `contact_email`, `contact_phone`, `logo`), never a value. A request that changes nothing writes nothing.
@@ -491,7 +515,8 @@ payment record and no payout instruction (OD-P7). `approved` is a reviewed claim
   submit. `GET /api/v1/agency/invoices` lists the balance and the agency's own invoices.
 - **Review** (admin, step-up `agency.invoice.decide` on `agency-invoice:{id}` with `{action}`):
   `POST /api/v1/admin/agency-invoices/{id}/decision` `{action: review | approve | reject | invalidate, reason}`.
-  `submitted -> under_review -> approved -> invalidated`; `submitted | under_review -> rejected`. Rejection and
+  `submitted -> under_review -> approved -> invalidated`; `submitted | under_review -> rejected`. An invoice that ever
+  had a payment record is never invalidated (below). Rejection and
   invalidation need a reason and release the reservation exactly once; a guard trigger allows only these transitions
   and never changes an invoice's amount, currency or document. `GET /api/v1/admin/agency-invoices?state=&limit=&offset=` lists them with the total;
   `GET /api/v1/admin/agency-invoices/negative-balances` lists agencies a reversal took below zero (computed on read, not a stored flag).
@@ -545,7 +570,21 @@ code (IFSC / SWIFT) and a bank-portal beneficiary reference. Any other field (a 
 the call.
 
 `POST /api/v1/admin/agencies/{id}/verification` `{action: verify|revoke, fields, evidence, reason}` (201; step-up
-`agency.verification.record` on `agency:{id}` with `{action}`). `verify` needs an agency that is active or
+`agency.verification.record` on `agency:{id}`, **required in `draft` too**, migration 0133). The approval of a
+`verify` covers exactly what is stored: the action, the agency's country, the ten payee fields, the reason, and
+`evidence_sha256` (the SHA-256 of the evidence's canonical JSON; the evidence itself is not in the signed text, which
+`stepup_challenges` keeps). The database reads these back from the row it stored, so any other value, agency or
+administrator is refused and nothing stays written. The function refuses to run at any isolation level but the default
+(READ COMMITTED), where what it reads after its locks is current. A `revoke` is approved in the same way for `{action, reason, evidence_sha256, verification_id}`:
+the last one is the verification it ends, so an approval never carries over to one recorded since. Field values, the reason and
+the evidence take no control characters; evidence keys are `[a-z0-9_]` and its numbers whole.
+**No long numbers.** A legal name, organisation type, address, beneficiary reference, reason or evidence with 9 digits in a
+row, or three groups of 3 to 6 digits with one space or hyphen between them, is a `bad_request` (a SHA-256 is no number). The
+API answers so before it asks for a passkey, the database again. It is a check for typing mistakes.
+`tax_id` and `registration_id` may be long: the page only asks to check them.
+A `verify` of an agency that was verified before, revoked since or not, writes the operator alert `agency_payee_changed`
+(docs/alerting.md) in the same transaction: ids and the names of the changed fields, never a value.
+`verify` needs an agency that is active or
 `restricted` (0080: closed not for cause, so it may still invoice what it earned, OD-P5; suspended and closed for cause
 are refused) whose country is enabled (0103), every field the country row requires (`required_fields`: `{field: true}` or `{field: [allowed]}`) and
 non-empty evidence. `revoke` needs a current verification and a reason; approval (and payment) stop at once.
@@ -622,6 +661,18 @@ credits; Stripe transfers) re-rendering the seam, and the owner's decision recor
 A payment record writes down what an administrator paid **by hand**. It moves no money, calls no provider, and no code
 path here sends money. Paying any agency still needs the owner's separate approval.
 
+**Closed until its safeguards are installed (0123).** `agency_payment_safeguards_missing()` names what is still required:
+`payee_verification_bound`, `voided_payment_kept` (0138), `payment_evidence`, `check_before_transfer` and
+`refund_dispute_reconciliation` (0146). While the list is not empty the database refuses (SQLSTATE `HC123`) to turn the
+`payments` switch on and to record a payment or a correction. Turning the switch off and the `eligibility` switch stay
+possible. A void needs the `payments` switch (0138), so while the list has an entry and the switch is off, no record can be
+voided either. The payment and correction routes then answer 409 `safeguards_missing`; nothing is written and the step-up
+grant stays unspent. Only the migration that brings a safeguard takes out its entry. An empty list does not authorize a payment.
+The upgrade to 0123 stops while the switch is on.
+`payee_verification_bound` is absent only while 0133 is installed and every verification that counts today was approved with a
+passkey for exactly its row. If it is in the list, verify the agency concerned again or revoke its verification.
+`voided_payment_kept` is absent only while 0138's four functions have exactly its texts and the triggers behind them are on.
+
 - `POST /api/v1/admin/agency-invoices/{id}/payment` `{paid_on, method, reference, note?, payout_line_ref?}` (201;
   step-up `agency.invoice.pay` on `agency-invoice:{id}` with `{method, reference}`) moves `approved` to `paid` for the
   invoice's **full** amount and currency (OD-P7: never partial).
@@ -643,12 +694,17 @@ path here sends money. Paying any agency still needs the owner's separate approv
       unknown.
   - A `restricted` agency (closed not for cause) may be paid (OD-P5, owner 2026-12-05).
 - `POST .../payment/void` `{reason}` (step-up `agency.invoice.payment.void` on `agency-invoice:{id}` with
-  `{action: void}`) moves `paid` back to `approved`.
+  `{action: void}`) moves `paid` back to `approved`. It needs the payments switch, as the payment does
+  (`payments_disabled`; migration 0138).
   - The payment row stays; a sibling void record marks it. Voiding does not reverse the bank transfer, and the
     record and its void are never changed.
   - After a void the invoice's next payment record is a correction (below), never a plain record: every replacement
     is linked to the voided one and carries a reason. That also covers a transfer the bank returned and a second real
     one (the reason says so).
+  - **A void does not say that the money came back** (0138, owner 2026-12-23). The invoice's amount therefore stays
+    reserved for good: the invoice cannot be invalidated (`payment_recorded`; the table's guard refuses the owner too)
+    and `agency_invoices_payable` no longer lists it. No passkey or administrator overrides this. Money that really came
+    back needs stored evidence and its own approval, which do not exist yet (tracker SR-A2-1b).
   - A void is re-applied after a whole-database restore (docs/backup-recovery.md).
 - The admin invoice list gives each invoice `voided_payment` (`id`, `reference`, `method`, `paid_on`) or null: the
   voided payment no later record corrected, whose `id` a correction names. The agency list does not have it.
@@ -673,8 +729,9 @@ path here sends money. Paying any agency still needs the owner's separate approv
 - `agency_invoice_balance` gains `paid_minor`: `available = eligible - reserved - paid`.
 - The portal and admin invoice lists show a paid invoice's `payment` (`paid_on`, `method`, `reference`).
 - `agency_invoices_payable(as_of)` is read-only. Only `hyperchat_ledger` (NOLOGIN) may run it and nothing calls it.
-  - It lists approved invoices where: the payments switch is on, there is no funds hold, the portal is `full` or
-    `restricted`, the agency is verified, the country and currency are enabled, and the balance is `>= 0`.
+  - It lists approved invoices that never had a payment record, where: the payments switch is on, there is no funds
+    hold, the portal is `full` or `restricted`, the agency is verified, the country and currency are enabled, and the
+    balance is `>= 0`.
 - Agency payments are never combined with creator payout batches: no code here reads or writes the payout batch or
   export tables (0090, 0097). `payout_line_ref` is optional free text that nothing reads.
 - Locks, in 0080's order: the agencies row FOR SHARE, then 0074's per-agency lock, then the invoice row, then a lock
