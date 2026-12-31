@@ -3380,7 +3380,7 @@ HEAD_DELTAS = {
         "resolution, the evidence does not agree and Stripe still shows it. payment_reconciler_record and "
         "payment_payout_block_rows are re-rendered from 0088 with only that test changed (same signatures, owner, "
         "SECURITY DEFINER, search path and EXECUTE). I20's replica applies the same rule from this head on.",
-        pins={"payment_reconciler_record": "3ce3edc48159aa51e67db37ebf9828d7",  # md5(prosrc), computed from 0153
+        pins={"payment_reconciler_record": "6d7921dc4c107b50e9d1a061dbf29f15",  # md5(prosrc), computed from 0153
               "payment_payout_block_rows": "ff017d3b0d1115c88594e8ae660f1b67"},
         relations={"stripe_reconciler_last_seen": {"data": True}},
         table_acls={"stripe_reconciler_last_seen": {"hyperchat_readonly": ("SELECT",)}},

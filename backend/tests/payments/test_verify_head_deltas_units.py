@@ -3143,7 +3143,7 @@ def test_the_reserved_number_has_no_statement_to_run():
 
 G6_HEAD = "0153"  # Q92-G6: the Stripe reconciler compares the listed state
 FIXTURE_G6 = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{G6_HEAD}.json")).read_text(encoding="utf-8"))
-G6_FNS = {"payment_reconciler_record": "3ce3edc48159aa51e67db37ebf9828d7",
+G6_FNS = {"payment_reconciler_record": "6d7921dc4c107b50e9d1a061dbf29f15",
           "payment_payout_block_rows": "ff017d3b0d1115c88594e8ae660f1b67"}
 
 

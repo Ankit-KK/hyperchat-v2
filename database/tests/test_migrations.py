@@ -10671,7 +10671,7 @@ def test_the_reserved_number_changes_nothing_but_the_version_both_ways(monkeypat
 # ── 0153: Q92-G6 reconciler state ──
 _G6_PINS_0088 = {"payment_reconciler_record": "2627169aad48fd26c7841c19c3072f5c",
                  "payment_payout_block_rows": "5991ae2d378a70a2f7f5c333a9dd821c"}  # 0150's: what 0153 finds and puts back
-_G6_PINS_0153 = {"payment_reconciler_record": "3ce3edc48159aa51e67db37ebf9828d7",
+_G6_PINS_0153 = {"payment_reconciler_record": "6d7921dc4c107b50e9d1a061dbf29f15",
                  "payment_payout_block_rows": "ff017d3b0d1115c88594e8ae660f1b67"}
 
 

@@ -14,6 +14,8 @@ What it does:
 * A finding stands while it has no owner resolution, the current evidence does not agree with it, and it is still
   what Stripe showed last (no last-seen row: it stands). So a finding ends when Stripe and the evidence agree again,
   and comes back if Stripe shows that state again later.
+* A finding is alerted once each time it stands, also when it ended between two runs. After the upgrade a finding
+  from before 0153 may be alerted once more.
 Changed, with the rest of each body exactly as at 0088: payment_reconciler_record and payment_payout_block_rows
 (reconciler_unmatched). The downgrade refuses while a last-seen row exists (it is the record that ends findings);
 otherwise it restores 0088's bodies.
@@ -87,6 +89,20 @@ def _unmatched(f: str) -> str:
                                    f"{f}.currency")}"""
 
 
+def _ended_since_told(f: str) -> str:
+    """Signed evidence that agrees with finding `f` was recorded after its last alert: it ended, maybe between two runs.
+    shortcut: a late event that never became current counts too (one alert too many), and one whose transaction began
+    before the alerting run's and committed after its read does not; record the end as evidence lands if either matters"""
+    phase, mapped = _mapped(f"{f}.kind", f"{f}.provider_status")
+    return f"""EXISTS (SELECT 1 FROM public.payment_integrity_events e
+                  WHERE e.provider = 'stripe' AND e.provider_ref = {f}.provider_ref AND e.kind = {f}.kind
+                    AND e.phase IS NOT DISTINCT FROM {phase} AND e.status = {mapped}
+                    AND e.currency = {f}.currency AND e.amount_paise >= {f}.amount
+                    AND e.recorded_at > (SELECT max(a.created_at) FROM public.system_alerts a
+                                         WHERE a.context ->> 'kind' = 'stripe_reconciliation_unmatched'
+                                           AND a.context ->> 'key' = {f}.id::text))"""
+
+
 _LISTED_0088 = """IF NOT EXISTS (SELECT 1 FROM public.payment_integrity_events se WHERE se.provider = 'stripe'
                        AND se.provider_ref = v_ref AND se.amount_paise >= v_amount AND se.currency = v_currency) THEN"""
 RECORD_BEFORE = _once(_M88.RECORD_SQL, "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
@@ -99,6 +115,27 @@ RECORD_NEW = _once(RECORD_BEFORE, _LISTED_0088, f"""INSERT INTO public.stripe_re
 RECORD_NEW = _once(RECORD_NEW, "a listed fact signed evidence already covers is no finding",
                    "Stripe's latest state; a listed state the current signed evidence is in is no finding (Q92-G6)")
 RECORD_NEW = _once(RECORD_NEW, _M88._unmatched("f"), _unmatched("f"))
+# a finding is alerted once each time it stands: `alerted` holds the ids already told, and drops one that no longer
+# stands or has ended since it was told. A finding from before 0153 has no entry, so it may be alerted once more.
+RECORD_NEW = _once(RECORD_NEW, """AND NOT EXISTS (SELECT 1 FROM public.system_alerts a
+                               WHERE a.context ->> 'kind' = 'stripe_reconciliation_unmatched'
+                                 AND a.context ->> 'key' = f.id::text)""",
+                   """AND NOT EXISTS (SELECT 1 FROM public.stripe_reconciler_last_seen ls
+                               WHERE ls.provider_ref = f.provider_ref AND f.id = ANY (ls.alerted))
+               AND (EXISTS (SELECT 1 FROM public.stripe_reconciler_last_seen ls WHERE ls.provider_ref = f.provider_ref)
+                    OR NOT EXISTS (SELECT 1 FROM public.system_alerts a
+                                   WHERE a.context ->> 'kind' = 'stripe_reconciliation_unmatched'
+                                     AND a.context ->> 'key' = f.id::text))""")
+RECORD_NEW = _once(RECORD_NEW, "v_alerted := v_alerted + 1;", """UPDATE public.stripe_reconciler_last_seen
+        SET alerted = array_append(alerted, r.id) WHERE provider_ref = r.provider_ref;
+        v_alerted := v_alerted + 1;""")
+RECORD_NEW = _once(RECORD_NEW, "-- alert a finding still unmatched", f"""UPDATE public.stripe_reconciler_last_seen held
+    SET alerted = ARRAY(SELECT f.id FROM public.stripe_reconciler_findings f
+                        WHERE f.id = ANY (held.alerted) AND {_unmatched("f")}
+                          AND NOT {_ended_since_told("f")})
+    WHERE EXISTS (SELECT 1 FROM public.stripe_reconciler_findings f
+                  WHERE f.id = ANY (held.alerted) AND (NOT ({_unmatched("f")}) OR {_ended_since_told("f")}));
+    -- alert a finding still unmatched""")
 BLOCK_ROWS_BEFORE = _M150.BLOCK_ROWS_SQL
 BLOCK_ROWS_NEW = _once(BLOCK_ROWS_BEFORE, _M88._unmatched("rf"), _unmatched("rf"))
 BLOCK_ROWS_NEW = _once(BLOCK_ROWS_NEW,
@@ -114,6 +151,7 @@ LAST_SEEN_SQL = f"""
         amount bigint NOT NULL CHECK (amount >= 0),
         currency text NOT NULL CHECK (currency ~ '^[A-Z]{{3}}$'),
         seen_at timestamptz NOT NULL DEFAULT now(),
+        alerted uuid[] NOT NULL DEFAULT '{{}}',
         CONSTRAINT stripe_reconciler_last_seen_kind_ref CHECK ((kind = 'dispute') = (provider_ref ~ '^(du|dp)_'))
     )
 """

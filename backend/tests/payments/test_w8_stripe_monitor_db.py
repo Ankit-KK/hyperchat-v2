@@ -8,6 +8,7 @@ import asyncio
 import copy
 import json
 import secrets
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -15,6 +16,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from app.payments.stripe import SessionState, StripeError
 from app.payments.stripe_monitor import StripeMonitor, coverage_span
@@ -320,6 +322,70 @@ def test_w8_a_changed_listing_hands_the_block_from_finding_to_finding_and_a_reso
     assert listed("failed") == ["reconciler_unmatched"]  # B shown again: its unresolved finding comes back
     assert listed("pending") == []  # C shown again: resolved, stays resolved (B ended with the listing)
     assert listed("succeeded") == []  # back in agreement with the evidence
+
+
+def test_w8_a_finding_that_ends_and_stands_again_is_alerted_again_once(sapp):
+    did, pi, _ = paid(sapp, "authtest-w8-return")
+    now = int(time.time())
+    api, rid = FakeStripe(), ref()
+    send(sapp, "refund.updated", refund(pi, rid, "succeeded"))
+
+    def alerts(status):
+        api.refunds = [_refund_obj(pi, rid, now - 3600, status=status)]
+        _run(api)
+        return len(_alerts("stripe_reconciliation_unmatched"))
+
+    assert alerts("failed") == 0  # seen, not yet alerted
+    assert alerts("failed") == 1
+    assert alerts("failed") == 1 and alerts("failed") == 1  # a finding that never ended: one alert
+    assert alerts("succeeded") == 1  # agrees with the evidence: the finding ends
+    assert alerts("failed") == 2  # it stands again: somebody is told again
+    assert _blocks(did) == ["reconciler_unmatched"]
+    assert alerts("failed") == 2 and alerts("failed") == 2  # once per time it stands
+    first, again = (a[1] for a in _alerts("stripe_reconciliation_unmatched"))
+    assert first == again  # the same finding, the same text
+
+    # two record calls at the same time, on a finding that has just come back: the second waits, one alert
+    assert alerts("succeeded") == 2
+    item = Jsonb([{"kind": "refund", "provider_ref": rid, "payment_id": pi, "status": "failed", "amount": 2500,
+                   "currency": "inr"}])
+    record, second = "SELECT public.payment_reconciler_record(%s)", []
+
+    def other():
+        with db("hyperchat_paymonitor") as conn:
+            second.append(conn.execute(record, (item,)).fetchone()[0])
+
+    with db("hyperchat_paymonitor") as conn, conn.transaction():
+        assert conn.execute(record, (item,)).fetchone()[0] == 1
+        thread = threading.Thread(target=other)
+        thread.start()
+        thread.join(1)
+        assert thread.is_alive()
+    thread.join(30)
+    assert second == [0] and len(_alerts("stripe_reconciliation_unmatched")) == 3
+
+
+def test_w8_a_finding_that_ended_between_two_runs_and_stands_again_is_alerted_again(sapp):
+    did, pi, _ = paid(sapp, "authtest-w8-between")
+    now = int(time.time())
+    api, early, rid = FakeStripe(), ref(), ref()
+
+    def alerts(*refs):
+        api.refunds = [_refund_obj(pi, r, now - 3600, status="succeeded") for r in refs]
+        _run(api)
+        return len(_alerts("stripe_reconciliation_unmatched"))
+
+    # evidence that agreed, and stopped agreeing, before the alert: one alert
+    send(sapp, "refund.updated", refund(pi, early, "succeeded"))
+    send(sapp, "refund.updated", refund(pi, early, "failed"))
+    assert [alerts(early), alerts(early), alerts(early), alerts(early)] == [0, 1, 1, 1]
+
+    assert [alerts(early, rid), alerts(early, rid)] == [1, 2]
+    send(sapp, "refund.updated", refund(pi, rid, "succeeded"))  # it agrees: the finding ends
+    send(sapp, "refund.updated", refund(pi, rid, "failed"))  # and stands again, with no run in between
+    assert alerts(early, rid) == 3
+    assert alerts(early, rid) == 3  # nothing changed since: no further alert
+    assert _blocks(did) == ["reconciler_unmatched"]
 
 
 def test_w8_a_finding_with_no_v2_donation_blocks_nothing_and_is_alerted(sapp):
