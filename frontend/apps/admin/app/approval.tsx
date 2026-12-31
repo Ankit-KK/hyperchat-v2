@@ -7,6 +7,7 @@ import { major, type Ctx } from "../lib/admin";
 import { adminApi } from "../lib/api";
 import { VERIFICATION_FIELDS } from "../lib/funds";
 import { amountText, refundedText } from "../lib/refunds";
+import { account, indianText } from "../lib/transfers";
 import { withStepUp, type Expected } from "../lib/stepup";
 
 /** 0112: collected from the decision itself and sent by the worker while onboarding email is on. */
@@ -17,6 +18,14 @@ const KIND: Record<string, string> = {
   streamer: "creator account",
   user: "plain account",
   admin: "administrator",
+};
+/** The bank details of the verification a clearance names, for the words only. */
+export type Payee = {
+  id: string;
+  legal_name: string;
+  payout_method: string;
+  account_last4: string | null;
+  bank_code: string | null;
 };
 /** The account a new owner's id was read as. */
 export type NewOwner = { id: string; email: string; role: string };
@@ -30,9 +39,20 @@ export function describe(
   { action, target, params }: StepUpAction,
   who = "this creator",
   owner?: NewOwner,
+  payee?: Payee,
 ): string {
   const p = params as Record<string, unknown>;
   const s = (key: string) => String(p[key] ?? "");
+  const money = () => major(Number(p.amount_minor), s("currency"));
+  const evidence = () =>
+    (Array.isArray(p.documents) ? (p.documents as { kind: string; sha256: string }[]) : [])
+      .map((d) => `${d.kind} (fingerprint ${d.sha256.slice(0, 12)}...)`)
+      .join("; ");
+  const time = () =>
+    p.transferred_at == null
+      ? "no time shown by the bank"
+      : `at ${indianText(Number(p.transferred_at))}, Indian time`;
+  const record = () => `on ${s("paid_on")}, ${time()}, reference '${s("reference")}'`;
   const named =
     owner && owner.id === p.user_id
       ? ` The new owner is ${owner.email} (${KIND[owner.role] ?? owner.role}).`
@@ -167,11 +187,28 @@ export function describe(
       return `${what[s("action")] ?? `"${s("action")}" the invoice ${who}.`} No money moves.`;
     }
     case "agency.invoice.pay":
-      return `Record that the invoice ${who} was paid by ${s("method")} (reference ${s("reference")}), in full. This only records a payment made by hand outside HyperChat: it moves no money and calls no payment provider.`;
+      return `Record that the invoice ${who} was paid in full by ${s("method")} ${record()}. Evidence: ${evidence()}. This only records a payment made by hand outside HyperChat: it moves no money and calls no payment provider.`;
     case "agency.invoice.payment.void":
       return `Void the recorded payment of the invoice ${who}: the invoice reads approved again. This changes the record only; any money already sent is not recalled. A new payment needs a new reference.`;
     case "agency.invoice.payment.correct":
-      return `Record again that the invoice ${who} was paid by ${s("method")} (reference ${s("reference")}), correcting the voided record. The voided record stays; this changes the record only and moves no money.`;
+      return `Record again that the invoice ${who} was paid by ${s("method")} ${record()}, correcting the voided record ${s("corrects")}. Evidence: ${evidence()}. The voided record stays; this changes the record only and moves no money.`;
+    case "agency.invoice.clear": {
+      if (!payee || payee.id !== p.payee_verification)
+        return "The bank details these values name are not the ones shown. Cancel and check again.";
+      return `Allow one transfer of ${money()} for the invoice ${s("invoice_number")} of the agency ${s("agency")}, to ${payee.legal_name}, ${payee.payout_method}, ${account(payee)} (verification ${s("payee_verification")}). It is valid for 24 hours from now. It ends earlier if the bank details or the recorded owner change. This moves no money. Make the transfer only once.`;
+    }
+    case "agency.transfer.report": {
+      const replaces = p.corrects
+        ? ` It replaces the report ${s("corrects")}, which stays in the history.`
+        : "";
+      return `Report that ${money()} left for the invoice ${who} of the agency ${s("agency")} ${record()}. Evidence: ${evidence()}. This is not a payment record, does not change the paid amount and moves no money. It blocks the invoice until the owner has decided, or until the transfer is recorded as its payment. The owner is told.${replaces} Reason: '${s("reason")}'`;
+    }
+    case "agency.transfer.exception.resolve": {
+      const about = `the transfer of ${money()}, reference '${s("reference")}', was ${p.outcome === "confirmed" ? "" : "not "}for the invoice ${s("invoice")} of the agency ${s("agency")}. Evidence: ${evidence()}. The transfer does not become authorized by this`;
+      return p.outcome === "confirmed"
+        ? `Decide that ${about}, and no money moves. If this report blocked the payment record, that block can end. Reason: '${s("reason")}'`
+        : `Decide that ${about}. An open clearance of the invoice stays open. If the invoice has no open clearance and nothing else blocks it, it can be cleared and paid again. No money moves by this. Reason: '${s("reason")}'`;
+    }
     case "agency.verification.record":
       return s("action") === "revoke"
         ? `Revoke the verification of ${who}: approving and paying its invoices stops at once. Reason: ${s("reason")}. The approval covers exactly this verification (${s("verification_id")}), this reason and the evidence recorded with it (fingerprint ${s("evidence_sha256").slice(0, 12)}…).`
@@ -219,14 +256,15 @@ export function useApproval() {
     mode: Mode;
     who?: string;
     owner?: NewOwner;
+    payee?: Payee;
   } | null>(null);
   const answer = useRef<((yes: boolean) => void) | null>(null);
   const approve = useCallback(
-    (action: StepUpAction, mode: Mode = "passkey", who?: string, owner?: NewOwner) =>
+    (action: StepUpAction, mode: Mode = "passkey", who?: string, owner?: NewOwner, payee?: Payee) =>
       new Promise<boolean>((resolve) => {
         answer.current?.(false); // an approval still open elsewhere on the page is declined, never left hanging
         answer.current = resolve;
-        setAsked({ action, mode, who, owner });
+        setAsked({ action, mode, who, owner, payee });
       }),
     [],
   );
@@ -235,6 +273,10 @@ export function useApproval() {
     answer.current = null;
     setAsked(null);
   };
+  /** A clearance whose signed verification is not the one whose bank details are shown: never asked of the passkey. */
+  const unshown =
+    asked?.action.action === "agency.invoice.clear" &&
+    asked.payee?.id !== (asked.action.params as Record<string, unknown>).payee_verification;
   const panel = asked && (
     <section
       aria-labelledby="approval-heading"
@@ -243,7 +285,7 @@ export function useApproval() {
       <h3 id="approval-heading" className="text-base font-semibold">
         {asked.mode === "passkey" ? "Approve with your passkey" : "Confirm this change"}
       </h3>
-      <p>{describe(asked.action, asked.who, asked.owner)}</p>
+      <p>{describe(asked.action, asked.who, asked.owner, asked.payee)}</p>
       {asked.mode === "draft" && (
         <p className="text-muted-foreground">
           No passkey is used yet: passkey approval is not switched on, so confirming sends it straight away.
@@ -262,7 +304,7 @@ export function useApproval() {
         ))}
       </dl>
       <div className="flex gap-2">
-        <Button size="sm" onClick={() => decide(true)}>
+        <Button size="sm" disabled={unshown} onClick={() => decide(true)}>
           {asked.mode === "passkey" ? "Approve with passkey" : "Confirm and send"}
         </Button>
         <Button size="sm" variant="secondary" onClick={() => decide(false)}>
@@ -308,7 +350,8 @@ export function useGuard(ctx: Ctx) {
       who,
       always = false,
       owner,
-    }: { passkey?: boolean; who?: string; always?: boolean; owner?: NewOwner } = {},
+      payee,
+    }: { passkey?: boolean; who?: string; always?: boolean; owner?: NewOwner; payee?: Payee } = {},
   ): Promise<ApiResult<T>> => {
     // always: a step-up the API requires even while enforcement is draft: never the draft shortcut
     if (always || (passkey && ctx.enforcement === "active"))
@@ -316,7 +359,7 @@ export function useGuard(ctx: Ctx) {
         send,
         expect,
         preview: always ? undefined : { action: expect.action, target: expect.target, params: preview },
-        approve: (a) => approve(a, "passkey", who, owner),
+        approve: (a) => approve(a, "passkey", who, owner, payee),
         api: adminApi,
         admin: ctx.admin,
         credentials: ctx.credentials,
@@ -327,6 +370,7 @@ export function useGuard(ctx: Ctx) {
         passkey ? "draft" : "confirm",
         who,
         owner,
+        payee,
       ))
         ? send(null)
         : (NOT_CONFIRMED as ApiResult<T>))();

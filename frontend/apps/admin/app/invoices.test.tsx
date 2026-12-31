@@ -21,6 +21,7 @@ vi.mock("../lib/admin", async (original) => ({
   ...(await original<typeof import("../lib/admin")>()),
   invoices: fake(["list", "negative", "decide", "document", "balance", "setThreshold"]),
   partners: fake(["allAgencies", "verification"], "partners."),
+  transfers: fake(["exceptions"], "transfers."),
 }));
 const stepUps: { expect: unknown }[] = [];
 vi.mock("../lib/stepup", () => ({
@@ -98,6 +99,7 @@ beforeEach(() => {
         ],
       }),
     setThreshold: () => ok({ balance: [], thresholds: [] }),
+    "transfers.exceptions": () => ok({ exceptions: [] }),
     "partners.allAgencies": () => ok({ agencies: [{ id: "g1", name: "Bright Talent", status: "active" }] }),
     "partners.verification": () =>
       ok({

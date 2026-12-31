@@ -4,8 +4,10 @@ import { Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState } from "react";
 import { invoices, type AgencyInvoice } from "../lib/admin";
 import { PAYMENT_METHODS, paymentBody } from "../lib/funds";
+import { indianSeconds, signedDocuments } from "../lib/transfers";
 import type { useGuard } from "./approval";
 import type { useRun } from "./kyc";
+import { EvidenceFields, evidenceBody, NO_EVIDENCE } from "./transfer-evidence";
 
 type Guard = ReturnType<typeof useGuard>["guard"];
 type Run = ReturnType<typeof useRun>["run"];
@@ -18,7 +20,7 @@ type Run = ReturnType<typeof useRun>["run"];
  * only the correction is offered, never the plain record. `run` reads the list again after any refusal, so an
  * invoice voided or corrected in another tab switches to the right form.
  */
-export function PaymentPanel({ invoice: i, who, busy, guard, run }: Props) {
+export function PaymentPanel({ invoice: i, who, busy, guard, run, passkey }: Props) {
   if (i.state === "approved")
     return (
       <RecordPayment
@@ -28,15 +30,28 @@ export function PaymentPanel({ invoice: i, who, busy, guard, run }: Props) {
         busy={busy}
         guard={guard}
         run={run}
+        passkey={passkey}
       />
     );
   if (i.state === "paid") return <PaidInvoice invoice={i} who={who} busy={busy} guard={guard} run={run} />;
   return null;
 }
 
-type Props = { invoice: AgencyInvoice; who: string; busy: boolean; guard: Guard; run: Run };
+type Props = { invoice: AgencyInvoice; who: string; busy: boolean; guard: Guard; run: Run; passkey: boolean };
 
-function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
+/**
+ * Will the database record this payment as an exception? Only a signed record with a time inside the owner's clearance
+ * and no voided payment is not one; other conditions are the server's and are not known here.
+ */
+function exceptionExpected(i: AgencyInvoice, passkey: boolean, noTime: boolean, time: string): boolean {
+  const c = i.clearance;
+  if (!c || !passkey || i.voided_payment || noTime) return true;
+  const at = indianSeconds(time);
+  if (at === null) return false; // nothing typed yet
+  return at * 1000 < Date.parse(c.valid_from) || (at + 60) * 1000 > Date.parse(c.ends_at);
+}
+
+function RecordPayment({ invoice: i, who, busy, guard, run, passkey }: Props) {
   const voided = i.voided_payment ?? null;
   const ids = { date: useId(), method: useId(), reference: useId(), note: useId(), why: useId() };
   const [why, setWhy] = useState("");
@@ -45,6 +60,7 @@ function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
   const [reference, setReference] = useState(voided?.reference ?? "");
   const [note, setNote] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
+  const [evidence, setEvidence] = useState(NO_EVIDENCE);
   return (
     <form
       method="post"
@@ -56,24 +72,33 @@ function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
         setProblem(built.ok ? null : built.text);
         if (!built.ok) return;
         if (voided && !why.trim()) return setProblem("Give the reason for the correction.");
+        const proof = evidenceBody(evidence);
+        if (!proof.ok) return setProblem(proof.text);
+        const body = { ...built.body, transferred_at: proof.transferred_at, documents: proof.documents };
+        const signed = {
+          method: body.method,
+          reference: body.reference,
+          paid_on: body.paid_on,
+          transferred_at: body.transferred_at,
+          documents: signedDocuments(body.documents),
+        };
         void run(
           () => {
-            const { method: by, reference: ref } = built.body;
             const target = `agency-invoice:${i.id}`;
             if (!voided)
               return guard(
                 { action: "agency.invoice.pay", target },
-                { method: by, reference: ref },
-                (g) => invoices.pay(i.id, built.body, g),
+                signed,
+                (g) => invoices.pay(i.id, body, g),
                 { who },
               );
             return guard(
               { action: "agency.invoice.payment.correct", target },
-              { method: by, reference: ref, corrects: voided.id },
+              { ...signed, corrects: voided.id },
               (g) =>
                 invoices.correctPayment(
                   i.id,
-                  { ...built.body, corrects_payment_id: voided.id, correction_reason: why.trim() },
+                  { ...body, corrects_payment_id: voided.id, correction_reason: why.trim() },
                   g,
                 ),
               { who },
@@ -111,6 +136,12 @@ function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
           onChange={(e) => setReference(e.target.value)}
         />
       </div>
+      <EvidenceFields value={evidence} onChange={setEvidence} />
+      {exceptionExpected(i, passkey, evidence.noTime, evidence.time) && (
+        <p className="w-full text-sm">
+          This transfer will be recorded as an exception, and the owner is told at once.
+        </p>
+      )}
       <div className="flex flex-col gap-1">
         <Label htmlFor={ids.note}>Note (optional)</Label>
         <Input id={ids.note} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
@@ -136,7 +167,7 @@ function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
   );
 }
 
-function PaidInvoice({ invoice: i, who, busy, guard, run }: Props) {
+function PaidInvoice({ invoice: i, who, busy, guard, run }: Omit<Props, "passkey">) {
   const rid = useId();
   const [reason, setReason] = useState("");
   const p = i.payment;
