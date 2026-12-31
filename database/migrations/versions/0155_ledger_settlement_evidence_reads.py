@@ -264,15 +264,20 @@ READER_SQL = f"""
             SELECT b.o_donation_id, b.o_held
             FROM (SELECT DISTINCT d.streamer_id FROM page p JOIN public.donations d ON d.id = p.donation_id) c
             CROSS JOIN LATERAL public.ledger_payout_donations(c.streamer_id, now()) b
+        ), stops AS MATERIALIZED (  -- every block of each account, asked once per creator
+            SELECT c.streamer_id AS creator, b.*
+            FROM (SELECT DISTINCT d.streamer_id FROM page p JOIN public.donations d ON d.id = p.donation_id) c
+            CROSS JOIN LATERAL public.payout_blocks_in_force(c.streamer_id, now()) b
         ), held AS (
             SELECT p.id, d.streamer_id,
                    (SELECT jsonb_agg(jsonb_build_object('source', 'hyperchat', 'scope', i.scope, 'reason', i.reason,
                                                         'since', i.since) ORDER BY i.since, i.reason)
-                      FROM public.payout_blocks_in_force(d.streamer_id, now()) i
-                     WHERE i.scope = 'creator' OR i.donation_id = p.donation_id) AS blocks,
+                      FROM stops i
+                     WHERE i.creator = d.streamer_id
+                       AND (i.scope = 'creator' OR i.donation_id = p.donation_id)) AS blocks,
                    -- a payout batch leaves the whole account out for it (0097): said, never which donation or why
-                   EXISTS (SELECT 1 FROM public.payout_blocks_in_force(d.streamer_id, now()) i
-                            WHERE i.scope = 'donation' AND i.donation_id IS DISTINCT FROM p.donation_id) AS elsewhere,
+                   EXISTS (SELECT 1 FROM stops i WHERE i.creator = d.streamer_id
+                            AND i.scope = 'donation' AND i.donation_id IS DISTINCT FROM p.donation_id) AS elsewhere,
                    -- withheld is the rule's answer, and no answer is withheld too; its parts only name the cause
                    CASE WHEN (SELECT r.o_held FROM rule r WHERE r.o_donation_id = d.id) IS NOT FALSE
                         THEN CASE WHEN (d.moderation_status NOT IN {_HELD.APPROVED}

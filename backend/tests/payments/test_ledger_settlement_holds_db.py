@@ -179,3 +179,12 @@ def test_a_stop_by_another_donation_is_shown_without_naming_it(importer):  # noq
         lines = conn.execute(READ, (_signed_in_admin(),)).fetchone()[1]["lines"]
     line = json.dumps(next(x for x in lines if x["provider_payment_id"] == pid))
     assert disputed not in line and "chargeback" not in line
+
+
+def test_a_stop_of_one_creator_is_not_shown_on_anothers_line(importer):  # noqa: F811
+    (did, pid), (disputed, other) = _one(_creator()[0]), _one(_creator()[0])
+    assert importer([_line(_ref("pay_"), pid, 10000), _line(_ref("pay_"), other, 10000)])[0]["result"] == "imported"
+    with fixture_db() as conn:
+        _dispute(conn, disputed, other)
+    assert _hold(disputed)[0] == "held"
+    assert _hold(did) == ("not_held", [])

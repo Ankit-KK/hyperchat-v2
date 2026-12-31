@@ -3417,7 +3417,7 @@ HEAD_DELTAS = {
               "ledger_settlement_import": "f3279d29aa2d6000fced49eb8b72c9d5",
               "ledger_settlement_sync_apply": "27906f920ee56562711ed4006a720d16",
               "ledger_settlement_discrepancies_list": "f6048f95ebff6143d1bb0ff4ddd8a6ac",
-              "ledger_admin_settlement_lines": "0adb5a94c8846e36613866dff18495a4"},
+              "ledger_admin_settlement_lines": "83547a3d921d727159ff035f6943630e"},
         definers=frozenset({"ledger_admin_settlement_lines"}),
         fn_acls={"ledger_admin_settlement_lines": frozenset({"hyperchat_app"}),
                  "ledger_settlement_discrepancies_list": frozenset({"hyperchat_app"})},  # re-created: re-granted, unchanged
