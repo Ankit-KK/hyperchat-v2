@@ -4,6 +4,7 @@ import { Alert } from "@hyperchat/ui";
 import { useEffect, useId, useRef, useState } from "react";
 import { FILE_INPUT, failure, type Outcome } from "../../../components/forms";
 import { creatorApi, type CreatorRef, type CurrentImage, type ImageKind } from "./creator-api";
+import { Framing, type Crop } from "./framing";
 
 /** The API's rules (backend/app/onboarding/images.py SPECS): checked here for the creator, and again there. */
 export const IMAGE_RULES: Record<ImageKind, { label: string; maxBytes: number; hint: string }> = {
@@ -11,7 +12,7 @@ export const IMAGE_RULES: Record<ImageKind, { label: string; maxBytes: number; h
   background: {
     label: "Background image",
     maxBytes: 10 * 1024 * 1024,
-    hint: "JPG, PNG or WebP, up to 10 MB, at least 1920 × 1080 pixels. It is cropped to 16:9 around the centre.",
+    hint: "JPG, PNG or WebP, up to 10 MB, at least 1920 × 1080 pixels. You choose the 16:9 part to show.",
   },
 };
 const TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -56,8 +57,7 @@ export function Images({ creator }: { creator: CreatorRef }) {
   );
 }
 
-// shortcut: no crop rectangle UI yet (the API takes crop_x/y/width/height); without one the API uses its default
-// 16:9 crop. Add a cropper if creators need to choose the framing.
+/** A profile picture is sent as soon as it is chosen; a background once its framing is. */
 function ImageSlot({
   creator,
   kind,
@@ -73,24 +73,32 @@ function ImageSlot({
   const [outcome, setOutcome] = useState<Outcome>(null);
   const [pending, setPending] = useState(false);
   const busy = useRef(false); // one upload at a time per image: the API refuses a second one anyway (409)
+  const [chosen, setChosen] = useState<{ file: File; url: string } | null>(null);
+  useEffect(() => () => void (chosen && URL.revokeObjectURL(chosen.url)), [chosen]);
   const rule = IMAGE_RULES[kind];
   const src = current.url && /^https:\/\//i.test(current.url) ? current.url : null;
 
-  async function upload(file: File | undefined, field: HTMLInputElement) {
+  function choose(file: File | undefined, field: HTMLInputElement) {
     if (!file || busy.current) return;
     const bad = imageFileProblem(kind, file);
-    if (bad) {
-      field.value = "";
-      return setOutcome({ tone: "error", text: bad });
-    }
+    field.value = ""; // the same file can be chosen again
+    setChosen(null);
+    setOutcome(bad ? { tone: "error", text: bad } : null);
+    if (bad) return;
+    if (kind === "background") setChosen({ file, url: URL.createObjectURL(file) });
+    else void upload(file);
+  }
+
+  async function upload(file: File, crop?: Crop) {
+    if (busy.current) return;
     busy.current = true;
     setPending(true);
     setOutcome(null);
-    const r = await creatorApi.uploadImage(creator.id, kind, file);
+    const r = await creatorApi.uploadImage(creator.id, kind, file, ...(crop ? [crop] : []));
     busy.current = false;
     setPending(false);
-    field.value = "";
     if (!r.ok) return setOutcome(failure(r));
+    setChosen(null);
     const warning = (r.data as { quality_warning?: boolean }).quality_warning;
     setOutcome({
       tone: "info",
@@ -130,11 +138,20 @@ function ImageSlot({
           type="file"
           accept={TYPES.join(",")}
           disabled={pending}
-          onChange={(e) => void upload(e.target.files?.[0], e.currentTarget)}
+          onChange={(e) => choose(e.target.files?.[0], e.currentTarget)}
           className={FILE_INPUT}
         />
         <p className="text-xs text-muted-foreground">{rule.hint}</p>
       </div>
+      {chosen && (
+        <Framing
+          key={chosen.url}
+          url={chosen.url}
+          pending={pending}
+          onSave={(crop) => void upload(chosen.file, crop)}
+          onCancel={() => setChosen(null)}
+        />
+      )}
       {pending && <p role="status">Uploading…</p>}
       {outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
     </section>

@@ -24,6 +24,7 @@ vi.mock("./creator-api", () => ({
 }));
 const { Interactions, kindOf } = await import("./interactions");
 const { Images } = await import("./images");
+const { framing } = await import("./framing");
 
 const creator = { id: "c1", slug: "tsukii", name: "Tsukii" };
 const names = () => calls.map((c) => c.name);
@@ -266,14 +267,14 @@ describe("images", () => {
     expect(names()).not.toContain("uploadImage");
   });
 
-  it("uploads the picture as it is, then shows the API's new state", async () => {
+  it("uploads a profile picture as it is, then shows the API's new state", async () => {
     render(<Images creator={creator} />);
     await screen.findByText("Not uploaded yet.");
     const picture = file("image/png", 100);
     await act(async () => {
-      fireEvent.change(picker(/Upload background image/), { target: { files: [picture] } });
+      fireEvent.change(picker(/Replace profile picture/), { target: { files: [picture] } });
     });
-    expect(calls.find((c) => c.name === "uploadImage")!.args).toEqual(["c1", "background", picture]);
+    expect(calls.find((c) => c.name === "uploadImage")!.args).toEqual(["c1", "profile", picture]);
     expect(screen.getByText("Saved.")).toBeTruthy();
     expect(names().filter((n) => n === "images")).toHaveLength(2);
   });
@@ -283,12 +284,146 @@ describe("images", () => {
     answers.uploadImage = () => new Promise<Result>((resolve) => (finish = resolve));
     render(<Images creator={creator} />);
     await screen.findByText("Not uploaded yet.");
-    fireEvent.change(picker(/Upload background image/), { target: { files: [file("image/png", 100)] } });
-    fireEvent.change(picker(/Upload background image/), { target: { files: [file("image/png", 100)] } });
-    await act(async () =>
-      finish(fail(422, "Background must be at least 1920x1080 pixels after cropping to 16:9")),
-    );
+    fireEvent.change(picker(/Replace profile picture/), { target: { files: [file("image/png", 100)] } });
+    fireEvent.change(picker(/Replace profile picture/), { target: { files: [file("image/png", 100)] } });
+    await act(async () => finish(fail(422, "The picture is damaged")));
     expect(names().filter((n) => n === "uploadImage")).toHaveLength(1);
-    expect(screen.getByText(/at least 1920x1080/)).toBeTruthy();
+    expect(screen.getByText("The picture is damaged")).toBeTruthy();
+  });
+
+  describe("the background's framing", () => {
+    let made: number;
+    let revoked: string[];
+    beforeEach(() => {
+      made = 0;
+      revoked = [];
+      URL.createObjectURL = () => `blob:local-${++made}`;
+      URL.revokeObjectURL = (url) => void revoked.push(url);
+    });
+    const picture = file("image/png", 100);
+    /** Chooses a picture that the browser then shows with this size. */
+    async function choose(width: number, height: number) {
+      render(<Images creator={creator} />);
+      await screen.findByText("Not uploaded yet.");
+      fireEvent.change(picker(/Upload background image/), { target: { files: [picture] } });
+      const img = screen.getByRole<HTMLImageElement>("img", { name: "Preview of your background" });
+      Object.defineProperties(img, { naturalWidth: { value: width }, naturalHeight: { value: height } });
+      fireEvent.load(img);
+      return img;
+    }
+    const slide = (name: string, value: number) =>
+      fireEvent.change(screen.getByRole("slider", { name }), { target: { value: String(value) } });
+    const save = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save background image" }));
+      });
+    const sent = () => calls.filter((c) => c.name === "uploadImage").map((c) => c.args);
+
+    it("asks for the framing first, and starts with the centre", async () => {
+      const img = await choose(4000, 3000);
+      expect(sent()).toEqual([]);
+      expect([img.style.width, img.style.left, img.style.top]).toEqual([
+        "100%",
+        "0%",
+        "-16.666666666666664%",
+      ]);
+      const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+      expect(violations).toEqual([]);
+      await save();
+      expect(sent()).toEqual([
+        ["c1", "background", picture, { crop_x: 0, crop_y: 375, crop_width: 4000, crop_height: 2250 }],
+      ]);
+      expect(screen.getByText("Saved.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Save background image" })).toBeNull();
+      expect(revoked).toEqual(["blob:local-1"]);
+    });
+
+    it("sends exactly the part that the preview shows", async () => {
+      const img = await choose(4000, 3000);
+      slide("Zoom", 100);
+      slide("Left to right", 100);
+      slide("Top to bottom", 0);
+      expect(parseFloat(img.style.width)).toBeCloseTo((4000 / 1920) * 100);
+      expect(parseFloat(img.style.left)).toBeCloseTo((-2080 / 1920) * 100);
+      expect(parseFloat(img.style.top)).toBeCloseTo(0);
+      await save();
+      expect(sent()[0]![3]).toEqual({ crop_x: 2080, crop_y: 0, crop_width: 1920, crop_height: 1080 });
+    });
+
+    it("offers only the sliders that can change something", async () => {
+      await choose(1920, 1200);
+      const disabled = (name: string) => screen.getByRole<HTMLInputElement>("slider", { name }).disabled;
+      expect([disabled("Zoom"), disabled("Left to right"), disabled("Top to bottom")]).toEqual([
+        true,
+        true,
+        false,
+      ]);
+    });
+
+    it.each([
+      [1919, 3000],
+      [3000, 1079],
+    ])("says that %i x %i is too small, and sends nothing", async (width, height) => {
+      await choose(width, height);
+      expect(screen.getByText(/This picture is too small/)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Save background image" })).toBeNull();
+      expect(sent()).toEqual([]);
+    });
+
+    it("says that a picture which the browser cannot show cannot be used", async () => {
+      const img = await choose(4000, 3000);
+      fireEvent.error(img);
+      expect(screen.getByText("This picture cannot be read. Choose another one.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Save background image" })).toBeNull();
+    });
+
+    it("keeps the framing after a refusal, so that it can be tried again", async () => {
+      answers.uploadImage = () => fail(503, "Image processing is busy. Please try again shortly.");
+      await choose(4000, 3000);
+      slide("Top to bottom", 0);
+      await save();
+      expect(screen.getByText(/processing is busy/)).toBeTruthy();
+      answers.uploadImage = () => ok({ quality_warning: false });
+      await save();
+      expect(sent().map((args) => args[3])).toEqual(
+        Array(2).fill({ crop_x: 0, crop_y: 0, crop_width: 4000, crop_height: 2250 }),
+      );
+    });
+
+    it("sends nothing after Cancel, and starts afresh with another picture", async () => {
+      await choose(4000, 3000);
+      slide("Zoom", 100);
+      fireEvent.change(picker(/Upload background image/), { target: { files: [file("image/webp", 50)] } });
+      expect(screen.getByRole("img", { name: "Preview of your background" }).getAttribute("src")).toBe(
+        "blob:local-2",
+      );
+      expect(screen.queryByRole("slider")).toBeNull(); // its size is not known yet
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("img", { name: "Preview of your background" })).toBeNull();
+      expect(sent()).toEqual([]);
+      expect(revoked).toEqual(["blob:local-1", "blob:local-2"]);
+    });
+  });
+
+  it("frames as the API does: whole pixels, 16:9, never below 1920 x 1080, never outside the picture", () => {
+    for (const [width, height] of [
+      [1920, 1080],
+      [1921, 1081],
+      [1933, 2777],
+      [5000, 1083],
+      [6323, 6323],
+    ] as const)
+      for (const zoom of [0, 1, 37, 99, 100])
+        for (const at of [0, 33, 100]) {
+          const box = framing({ width, height }, { zoom, x: at, y: at })!;
+          const { crop_x: x, crop_y: y, crop_width: w, crop_height: h } = box;
+          expect([x, y, w, h].every(Number.isInteger)).toBe(true);
+          expect(x >= 0 && y >= 0 && x + w <= width && y + h <= height).toBe(true);
+          expect(w >= 1920 && h >= 1080).toBe(true);
+          // backend/app/onboarding/images.py _background_box: the API keeps this rectangle as it is
+          const bw = Math.min(w, Math.floor((h * 16) / 9));
+          const bh = Math.floor((bw * 9) / 16);
+          expect([Math.floor((bh * 16) / 9), bh]).toEqual([w, h]);
+        }
   });
 });
