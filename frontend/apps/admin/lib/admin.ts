@@ -1343,7 +1343,9 @@ export const transfers = {
       }),
     ),
   exceptions: async () =>
-    cast<{ exceptions: TransferException[] }>(await adminApi.get("/api/v1/admin/agency-transfer-exceptions")),
+    cast<{ exceptions: TransferException[]; more: boolean }>(
+      await adminApi.get("/api/v1/admin/agency-transfer-exceptions"),
+    ),
   resolve: async (
     id: string,
     body: { outcome: "confirmed" | "not_this_invoice"; reason: string; documents: Documents },

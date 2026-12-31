@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -93,6 +93,7 @@ const report = (over: object = {}) => ({
 });
 let invoiceList: object[];
 let exceptions: object[];
+let more: boolean;
 let events: object[];
 let checked: object;
 
@@ -100,6 +101,7 @@ beforeEach(() => {
   requests.length = 0;
   invoiceList = [invoice()];
   exceptions = [];
+  more = false;
   events = [event()];
   checked = { result: "not_cleared", sign };
   routes = {
@@ -110,7 +112,7 @@ beforeEach(() => {
     "GET /api/v1/admin/agencies/g1/verification": () =>
       answer({ verified: true, events, payouts: { available: true, reason: "ok", currencies: ["INR"] } }),
     "GET /api/v1/admin/agency-invoices/inv1/clearance": () => answer(checked),
-    "GET /api/v1/admin/agency-transfer-exceptions": () => answer({ exceptions }),
+    "GET /api/v1/admin/agency-transfer-exceptions": () => answer({ exceptions, more }),
   };
 });
 afterEach(cleanup);
@@ -511,12 +513,12 @@ describe("reports and decisions", () => {
     expect(screen.getByRole("form", { name: "Report a transfer for the invoice BT-001" })).toBeTruthy();
   });
 
-  it("says that there may be more reports when the list is full", async () => {
-    exceptions = Array.from({ length: 1000 }, (_, n) =>
-      report({ id: `x${n}`, resolution: { outcome: "confirmed" } }),
-    );
+  it.each([true, false])("says that there are more reports only when the API does (%s)", async (answered) => {
+    exceptions = [report()];
+    more = answered;
     await show();
-    await waitFor(() => expect(screen.getByText("There may be more reports than shown.")).toBeTruthy());
+    await screen.findByText(/Seen on the statement/);
+    expect(screen.queryByText("There may be more reports than shown.") !== null).toBe(answered);
   });
 });
 
