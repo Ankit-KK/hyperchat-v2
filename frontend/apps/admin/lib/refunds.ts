@@ -1,5 +1,9 @@
 import { major, type Capture, type RefundRow, type Resolution } from "./admin";
 
+/** Shown above both lists of payments to refund; also in docs/operations/legacy-cutover.md. */
+export const CHECK_BEFORE_REFUND =
+  "Check the payment at the provider before you refund it. For a Stripe payment, ask first whether the partner has already been asked.";
+
 /** The refund-confirmation form (POST /admin/payments/refund-queue/{payment_id}/confirm): a reason and a reference. */
 export type Built<T> = { ok: true; body: T } | { ok: false; text: string };
 

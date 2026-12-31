@@ -54,7 +54,7 @@ class DecisionIn(BaseModel):
 
 def refusal(result: str) -> AuthError:
     status, message, code = REFUSALS.get(result, REFUSALS["bad_request"])
-    return AuthError(status, message, code)
+    return AuthError(status, message, code, code=code)  # the portal reads agency_restricted
 
 
 def iso(row: dict[str, Any]) -> dict[str, Any]:
