@@ -66,6 +66,10 @@ def _before_0122(conn) -> None:
     confirmations = "public.ledger_payout_restore_confirmations"
     conn.execute(f"ALTER TABLE {confirmations} DISABLE TRIGGER USER")
     conn.execute(f"DELETE FROM {confirmations}")
+    # 0156 keeps its tables while a row exists; the rows are other tests' and _synced's, and the rollback returns them
+    for table in ("ledger_settlement_sync_switches", "ledger_settlement_sync_config_reports"):
+        conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER USER")
+        conn.execute(f"DELETE FROM public.{table}")
     # on alembic's own `op`, which every file shares: a downgrade may call an earlier file's helper
     with migration_files(), patch.object(op, "execute", lambda sql: conn.execute(str(sql).replace("\\:", ":"))):
         for path in sorted((p for p in VERSIONS.glob("[0-9]*.py") if p.name >= "0122"), reverse=True):

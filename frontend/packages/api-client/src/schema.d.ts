@@ -1712,6 +1712,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/ledger/settlements/sync/switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch Sync */
+        post: operations["switch_sync_api_v1_admin_ledger_settlements_sync_switch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/ledger/settlements/transfers": {
         parameters: {
             query?: never;
@@ -5123,7 +5140,7 @@ export interface components {
             /** Has Note */
             has_note: boolean;
             /** Proof */
-            proof: ("passkey" | "session") | null;
+            proof: ("passkey" | "session" | "operator") | null;
             /** Subject Id */
             subject_id: string | null;
             /** Subject Type */
@@ -6634,6 +6651,18 @@ export interface components {
             swaps_limit: number;
             /** Swaps Used */
             swaps_used: number;
+        };
+        /** SwitchRequest */
+        SwitchRequest: {
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "razorpay" | "stripe";
+            /** Reason */
+            reason: string;
         };
         /** SyncRequest */
         SyncRequest: {
@@ -10017,6 +10046,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SyncRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    switch_sync_api_v1_admin_ledger_settlements_sync_switch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchRequest"];
             };
         };
         responses: {

@@ -24,16 +24,16 @@ EDGE = f"role_edge:{OWNER}->{HISTORY}"
 REFUSED = psycopg.errors.InsufficientPrivilege
 
 
-def _migration(name: str = "0114_admin_account_history"):
-    spec = importlib.util.spec_from_file_location(f"_m{name[:4]}", ROOT / f"database/migrations/versions/{name}.py")
+def _migration():
+    """The newest text of the function: 0156's (every earlier source, and the settlement sync switch)."""
+    spec = importlib.util.spec_from_file_location(
+        "_m0156", ROOT / "database/migrations/versions/0156_settlement_sync_controls.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 MIGRATION = _migration()
-RESERVES = _migration("0150_ledger_creator_reserves")  # the function's text since then, and three tables more
-CLOSED_COLUMNS = {**MIGRATION.CLOSED_COLUMNS, **RESERVES.HISTORY_COLUMNS}
 
 
 @pytest.fixture
@@ -120,6 +120,17 @@ GRANT_EDGE = f"GRANT {HISTORY} TO {OWNER} WITH "
      HOLDS + "other:default acl"),
     (f"GRANT SELECT (imported_at) ON public.ledger_settlement_batches TO {HISTORY} WITH GRANT OPTION",
      f"grant_option:column:public.ledger_settlement_batches:{HISTORY}"),
+    # 0156: the switch's reason and approval, its reports, a write, and one of its four columns taken away
+    *((f"GRANT SELECT ({c}) ON public.ledger_settlement_sync_switches TO {HISTORY}",
+       HOLDS + f"column:public.ledger_settlement_sync_switches:{c}:SELECT") for c in ("reason", "grant_id", "id")),
+    (f"GRANT SELECT ON public.ledger_settlement_sync_config_reports TO {HISTORY}",
+     HOLDS + "relation:public.ledger_settlement_sync_config_reports::SELECT"),
+    (f"GRANT INSERT ON public.ledger_settlement_sync_switches TO {HISTORY}",
+     HOLDS + "relation:public.ledger_settlement_sync_switches::INSERT"),
+    (f"REVOKE SELECT (provider) ON public.ledger_settlement_sync_switches FROM {HISTORY}",
+     f"role_holding_missing:{HISTORY}:column:public.ledger_settlement_sync_switches:provider:SELECT"),
+    ("GRANT SELECT (enabled) ON public.ledger_settlement_sync_switches TO hyperchat_app",
+     "column_acl:ledger_settlement_sync_switches"),
     (f"REVOKE SELECT (event) ON public.stepup_events FROM {HISTORY}",
      f"role_holding_missing:{HISTORY}:column:public.stepup_events:event:SELECT"),
     # the function: its owner, its header, who may run it
@@ -129,7 +140,7 @@ GRANT_EDGE = f"GRANT {HISTORY} TO {OWNER} WITH "
     (f"GRANT EXECUTE ON FUNCTION {FN} TO PUBLIC", "public_execute"),
     (f"GRANT EXECUTE ON FUNCTION {FN} TO hyperchat_worker", "function_acl:admin_closed_history("),
     (f"REVOKE EXECUTE ON FUNCTION {FN} FROM hyperchat_app", "function_acl_missing:admin_closed_history("),
-    (RESERVES.HISTORY_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION").replace("'refund_confirmed'", "'x'"),
+    (MIGRATION.CLOSED_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION").replace("'refund_confirmed'", "'x'"),
      "body_drift"),
     # an application role with a direct right on a settlement table
     ("GRANT SELECT ON public.ledger_settlement_sync_requests TO hyperchat_app",
@@ -142,12 +153,12 @@ def test_the_verifier_refuses_everything_beside_the_approved_exception(sup, chan
 
 
 def test_the_role_reads_exactly_its_columns_and_writes_nothing(sup):
-    """As the role itself, over every column of the sixteen tables, and over every relation by the catalog."""
+    """As the role itself, over every column of the tables it reads, and over every relation by the catalog."""
     columns = sup.execute("SELECT c.relname::text, a.attname::text FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
                           "WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY(%s) AND a.attnum > 0 "
-                          "AND NOT a.attisdropped", (list(CLOSED_COLUMNS),)).fetchall()
-    allowed = {(t, c) for t, cols in CLOSED_COLUMNS.items() for c in cols}
-    assert allowed < set(columns) and {t: list(c) for t, c in {**verify.HISTORY_COLUMNS, **verify._HISTORY_OWNER_RECORDS}.items()} == CLOSED_COLUMNS
+                          "AND NOT a.attisdropped", (list(MIGRATION.CLOSED_COLUMNS),)).fetchall()
+    allowed = {(t, c) for t, cols in MIGRATION.CLOSED_COLUMNS.items() for c in cols}
+    assert allowed < set(columns) and {t: list(c) for t, c in verify.HISTORY_COLUMNS_0156.items()} == MIGRATION.CLOSED_COLUMNS
     sup.execute(f"SET LOCAL ROLE {HISTORY}")
 
     def ok(sql: str) -> bool:
@@ -158,7 +169,7 @@ def test_the_role_reads_exactly_its_columns_and_writes_nothing(sup):
         except REFUSED:
             return False
     assert {(t, c) for t, c in columns if ok(f'SELECT "{c}" FROM public.{t} LIMIT 0')} == allowed
-    for table, cols in CLOSED_COLUMNS.items():
+    for table, cols in MIGRATION.CLOSED_COLUMNS.items():
         assert not any(ok(sql) for sql in (
             f"SELECT * FROM public.{table}", f"INSERT INTO public.{table} DEFAULT VALUES", f"DELETE FROM public.{table}",
             f"UPDATE public.{table} SET {cols[0]} = {cols[0]}", f"TRUNCATE public.{table}")), table
@@ -173,8 +184,8 @@ def test_the_role_reads_exactly_its_columns_and_writes_nothing(sup):
 
 def test_even_a_changed_body_cannot_read_an_amount(sup):
     """The limit is the owner's rights, not the text: the body replaced by one that returns a settlement's size."""
-    body = RESERVES.HISTORY_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
-    changed = re.sub(r"\$\$.*\$\$", "$$ SELECT b.imported_at, b.row_count::text, b.imported_by, b.label, NULL::uuid "
+    body = MIGRATION.CLOSED_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
+    changed = re.sub(r"\$\$.*\$\$", "$$ SELECT b.imported_at, b.row_count::text, b.imported_by, b.label, NULL::uuid, NULL::text "
                      "FROM public.ledger_settlement_batches b $$", body, flags=re.S)
     assert changed != body
     sup.execute("SET LOCAL ROLE hyperchat_app")
@@ -241,3 +252,73 @@ def test_a_restored_database_must_have_the_function_with_its_reader(sup):
         with sup.transaction(force_rollback=True):
             sup.execute(wrong)
             assert count() == 1, wrong
+
+
+# ── 0156: what makes proof = 'passkey' true for every switch (coordinator 2026-12-23) ──
+
+SWITCHES, WRITER = "ledger_settlement_sync_switches", "ledger_settlement_sync_switch_set"
+FROM_GRANT = "SELECT g.user_id, g.session_id INTO v_actor, v_session FROM public.stepup_grants g WHERE g.id = v_grant;"
+AUTHORIZE = "v_grant := public.stepup_authorize("
+VALUES = "VALUES (p_provider, p_enabled, p_reason, v_actor, v_grant)"
+
+
+def writer_problems(source: str) -> list[str]:
+    """The writer stores the approval it used up and that approval's user, and gives neither variable another value."""
+    text = " ".join(source.split())
+    rest = text.replace(FROM_GRANT, "", 1).replace(AUTHORIZE, "", 1)
+    into = r"\bINTO\s+(?:STRICT\s+)?[\w, ]*\b(?:v_actor|v_grant)\b"
+    return [name for name, ok in (
+        ("actor_from_grant", text.count(FROM_GRANT) == 1),
+        ("grant_from_authorize", text.count(AUTHORIZE) == 1 and "IF v_grant IS NULL THEN RETURN" in text),
+        ("other_value", not re.search(r"\b(?:v_actor|v_grant)\s*:?=", rest) and not re.search(into, rest, re.I)),
+        ("stored", text.count(f"INSERT INTO public.{SWITCHES}") == text.count(
+            f"INSERT INTO public.{SWITCHES} (provider, enabled, reason, changed_by, grant_id) {VALUES}") == 1)) if not ok]
+
+
+def passkey_rule_problems(conn) -> list[str]:
+    out = []
+    if not conn.execute("SELECT attnotnull FROM pg_attribute WHERE attrelid = %s::regclass AND attname = 'grant_id'",
+                        (f"public.{SWITCHES}",)).fetchone()[0]:
+        out.append("grant_id_nullable")
+    if not conn.execute("SELECT EXISTS (SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attname = "
+                        "'grant_id' WHERE i.indrelid = %s::regclass AND i.indisunique AND i.indisvalid AND i.indpred IS NULL "
+                        "AND i.indnkeyatts = 1 AND i.indkey[0] = a.attnum)", (f"public.{SWITCHES}",)).fetchone()[0]:
+        out.append("grant_id_not_unique")
+    writers = conn.execute("SELECT proname::text, prosrc FROM pg_proc WHERE prosrc ~* %s", (
+        rf"(insert\s+into|update|merge\s+into|copy)\s+(only\s+)?(public\.)?{SWITCHES}",)).fetchall()
+    if [w for w, _ in writers] != [WRITER]:
+        out.append("writers")
+    out += [f"writer:{p}" for name, source in writers if name == WRITER for p in writer_problems(source)]
+    roles = [r for (r,) in conn.execute(
+        "SELECT rolname::text FROM pg_roles WHERE rolname LIKE 'hyperchat\\_%%' AND rolname NOT IN (%s, 'hyperchat_migrator') "
+        "AND (has_any_column_privilege(rolname, %s, 'INSERT') OR has_any_column_privilege(rolname, %s, 'UPDATE'))",
+        (OWNER, *(f"public.{SWITCHES}",) * 2))]
+    return out + [f"role_writes:{r}" for r in roles]
+
+
+def _writer(old: str, new: str) -> str:
+    sql = MIGRATION.SWITCH_SET_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
+    assert sql.count(old) == 1, old
+    return sql.replace(old, new)
+
+
+def test_every_switch_carries_its_own_approval_and_that_approvals_user(sup):
+    assert passkey_rule_problems(sup) == []
+
+
+@pytest.mark.parametrize("change, problem", [
+    (f"ALTER TABLE public.{SWITCHES} ALTER COLUMN grant_id DROP NOT NULL", "grant_id_nullable"),
+    (f"ALTER TABLE public.{SWITCHES} DROP CONSTRAINT {SWITCHES}_grant_id_key", "grant_id_not_unique"),
+    (_writer("v_actor, v_grant)", "v_owner, v_grant)"), "writer:stored"),
+    (_writer("v_actor, v_grant)", "v_actor, gen_random_uuid())"), "writer:stored"),
+    (_writer(FROM_GRANT, "SELECT v_owner INTO v_actor;"), "writer:actor_from_grant"),
+    (_writer(FROM_GRANT, FROM_GRANT + " v_actor := gen_random_uuid();"), "writer:other_value"),
+    (_writer(FROM_GRANT, FROM_GRANT + " SELECT gen_random_uuid() INTO v_actor;"), "writer:other_value"),
+    (_writer(AUTHORIZE, "v_grant := gen_random_uuid(); PERFORM public.stepup_authorize("), "writer:grant_from_authorize"),
+    (f"CREATE FUNCTION public.zz() RETURNS void LANGUAGE sql AS $$ INSERT INTO public.{SWITCHES} (provider, enabled, reason, "
+     "changed_by, grant_id) VALUES ('stripe', true, 'a second writer', gen_random_uuid(), gen_random_uuid()) $$", "writers"),
+    (f"GRANT INSERT ON public.{SWITCHES} TO hyperchat_app", "role_writes:hyperchat_app"),
+])
+def test_removing_either_rule_is_noticed(sup, change, problem):
+    sup.execute(change)
+    assert problem in passkey_rule_problems(sup)

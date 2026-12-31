@@ -58,6 +58,7 @@ COLUMNS = {
     "ledger_payout_batch_events.actor_user_id": FROM_GRANT, "ledger_payout_manifests.actor_user_id": FROM_GRANT,
     "ledger_payout_exports.actor_user_id": FROM_GRANT, "ledger_payout_export_deliveries.actor_user_id": FROM_GRANT,
     "ledger_settlement_batches.imported_by": FROM_GRANT, "ledger_settlement_sync_requests.requested_by": FROM_GRANT,
+    "ledger_settlement_sync_switches.changed_by": FROM_GRANT,  # 0156
     "agency_commission_releases.actor_user_id": FROM_GRANT, "ledger_settlement_receipts.actor_user_id": FROM_GRANT,
     "ledger_settlement_transfers.actor_user_id": FROM_GRANT,
     "ledger_settlement_retention_classes.actor_user_id": "nothing writes it: no function, and its insert guard knows no "
@@ -105,6 +106,7 @@ FUNCTIONS = {
     "ledger_payout_manifest_build": GRANT_USER, "ledger_payout_export_batch": GRANT_USER,
     "ledger_settlement_owner_grant": GRANT_USER,  # for the file import, receipt and transfer (0124), and 0150
     "ledger_settlement_sync_request": GRANT_USER,
+    "ledger_settlement_sync_switch_set": GRANT_USER,  # 0156
     "kyc_identity_match_resolve": GRANT_USER, "agency_classify": GRANT_USER, "creator_classify": GRANT_USER,
     "agency_commission_release": GRANT_USER,
     "payment_refund_confirm": GRANT_USER, "payment_capture_resolve": GRANT_USER,  # 0134

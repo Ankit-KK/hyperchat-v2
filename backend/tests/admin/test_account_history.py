@@ -69,6 +69,7 @@ OLDER = {
     ("POST", "/ledger/creators/{streamer_id}/reserves"): "admin_closed_history",
     ("POST", "/ledger/creators/{streamer_id}/adjustments"): "admin_closed_history",
     ("POST", "/payouts/restore-confirmation"): "admin_closed_history",
+    ("POST", "/ledger/settlements/sync/switch"): "admin_closed_history",  # 0156
     ("POST", "/kyc/identity-matches/{case_id}/resolve"): "admin_closed_history",
 }
 # 0151: reports are stored in report_versions with who asked, who corrected and why; the admin list reads only what

@@ -3,6 +3,7 @@ items 1-8). No head and no migration: the snapshot proves every existing head's 
 I10 verdicts are unchanged, and fixture-only heads (9997-0061, never registered) exercise each new key."""
 
 import ast
+import hashlib
 import importlib.util
 import json
 import re
@@ -2464,11 +2465,11 @@ def test_a_role_may_hold_create_on_the_schema_only_between_its_own_grant_and_rev
         assert schema_usage_problems(bad, delta), bad
     assert schema_usage_problems([give, take], verify.HEAD_DELTAS["0099"])  # a head that gives no role a function
     # Q-89 approves it for this role and this schema at 0114, the owner's approval of 2026-12-26 for this role and this
-    # function at 0150 (upgrade and downgrade): no other head may name a function owner
+    # function at 0150 (upgrade and downgrade), the owner's of 2026-12-23 at 0156: no other head may name a function owner
     assert {(h, n, r) for h, d in verify.HEAD_DELTAS.items() for n, r in d["owners"].items()} == {
-        (ACCOUNT_HISTORY_HEAD, HISTORY_FN, HISTORY), (RESERVES_HEAD, HISTORY_FN, HISTORY)}
+        (h, HISTORY_FN, HISTORY) for h in (ACCOUNT_HISTORY_HEAD, RESERVES_HEAD, CONTROLS_HEAD)}
     assert {p.name[:4] for p in VERSIONS_DIR.glob("*.py") if re.search(r"\bCREATE ON SCHEMA\b", p.read_text(encoding="utf-8"))
-            } == {ACCOUNT_HISTORY_HEAD, RESERVES_HEAD}
+            } == {ACCOUNT_HISTORY_HEAD, RESERVES_HEAD, CONTROLS_HEAD}
     assert schema_usage_problems([usage, give.replace("public", "zz"), take.replace("public", "zz")], delta)
     statements, _ = _head_inputs(ACCOUNT_HISTORY_HEAD)  # the migration itself
     assert [s for s in statements if "CREATE ON SCHEMA" in s] == [give, take]
@@ -3224,3 +3225,78 @@ def test_the_evidence_head_re_pins_four_settlement_functions_and_adds_one_reader
     assert set(snap["definers"]) - set(before["definers"]) == {reader}
     assert all(snap[k] == before[k] for k in ("triggers", "runtime_rights", "roles"))
     assert found(at(EVIDENCE_HEAD), EVIDENCE_HEAD) == []
+
+
+CONTROLS_HEAD = "0156"  # settlement sync controls
+FIXTURE_CONTROLS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{CONTROLS_HEAD}.json")).read_text(
+    encoding="utf-8"))
+CONTROLS_TABLES = ("ledger_settlement_sync_switches", "ledger_settlement_sync_config_reports")
+
+
+def test_the_sync_controls_head_adds_the_switch_and_re_pins_the_sync_definers_only():
+    """Head 0156: two append-only tables (readonly SELECT, no runtime right), the owner's switch writer (EXECUTE
+    hyperchat_app) and the unit's configuration report (EXECUTE hyperchat_settle), both definers; start, apply, report,
+    request, stale check and overview get new bodies with their ACLs unchanged, except that the stale check's EXECUTE
+    moves from hyperchat_worker to hyperchat_app, the worker process's login. The administrators' history
+    function gets a new body and its role four more columns; nothing else changes."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(CONTROLS_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(CONTROLS_HEAD))
+    assert list(FIXTURE_CONTROLS["heads"]) == [CONTROLS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_CONTROLS["heads"][CONTROLS_HEAD]
+    assert snap == FIXTURE_CONTROLS["snapshots"][FIXTURE_CONTROLS["heads"][CONTROLS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, CONTROLS_HEAD) == FIXTURE_CONTROLS["behaviours"][
+        FIXTURE_CONTROLS["behaviour_heads"][CONTROLS_HEAD]]
+    new = {"ledger_settlement_sync_switch_set", "ledger_settlement_sync_config_report"}
+    changed = {"ledger_settlement_sync_start", "ledger_settlement_sync_apply", "ledger_settlement_sync_report",
+               "ledger_settlement_sync_request", "ledger_settlement_sync_check_stale", "ledger_settlement_sync_overview",
+               HISTORY_FN}
+    for k in ("functions", "pins", "fn_acls"):
+        assert set(snap[k]) - set(before[k]) == new, k
+        assert {n for n in before[k] if snap[k][n] != before[k][n]} == {
+            "functions": set(), "pins": changed, "fn_acls": {"ledger_settlement_sync_check_stale"}}[k], k
+    assert before["fn_acls"]["ledger_settlement_sync_check_stale"] == ["hyperchat_settle", "hyperchat_worker"]
+    assert snap["fn_acls"]["ledger_settlement_sync_check_stale"] == ["hyperchat_app", "hyperchat_settle"]
+    assert (snap["fn_acls"]["ledger_settlement_sync_switch_set"],
+            snap["fn_acls"]["ledger_settlement_sync_config_report"]) == (["hyperchat_app"], ["hyperchat_settle"])
+    assert set(snap["definers"]) - set(before["definers"]) == new
+    triggers = {f"{t}.{t}_append_only{s}" for t in CONTROLS_TABLES for s in ("", "_truncate")}
+    assert set(snap["triggers"]) - set(before["triggers"]) == triggers
+    assert {n: v for n, v in snap["triggers"].items() if n not in triggers} == before["triggers"]
+    assert all(snap["runtime_rights"][t] == [] for t in CONTROLS_TABLES)
+    columns = {("ledger_settlement_sync_switches", c, HISTORY, "SELECT") for c in ("provider", "enabled", "changed_by",
+                                                                                   "changed_at")}
+    assert {tuple(e) for e in snap["column_acl"]} - {tuple(e) for e in before["column_acl"]} == columns
+    held = [head_expectations(h).holdings[HISTORY] for h in (heads[heads.index(CONTROLS_HEAD) - 1], CONTROLS_HEAD)]
+    assert held[0] < held[1] and held[1] - held[0] == {("column", f"public.{t}", c, p) for t, c, _, p in columns}
+    for k in ("roles", "owners", "memberships", "schema_usage"):
+        assert snap[k] == before[k], k
+    assert found(at(CONTROLS_HEAD), CONTROLS_HEAD) == []
+
+
+def test_the_sync_controls_keep_every_earlier_source_of_the_history_and_put_its_text_back(monkeypatch, tmp_path):
+    """The text the migration builds on, and its downgrade runs, is the pinned one of the newest earlier head that has the
+    function; every source of it is in the new text, and the columns are the registered ones."""
+    path = next(VERSIONS_DIR.glob(f"{CONTROLS_HEAD}_*.py"))
+    spec = importlib.util.spec_from_file_location("_m0156_units", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    old = hashlib.md5(module.OLD_CLOSED_SQL.split("$$")[1].encode()).hexdigest()
+    before = [d["pins"][HISTORY_FN] for h, d in verify.HEAD_DELTAS.items() if h < CONTROLS_HEAD and HISTORY_FN in d["pins"]]
+    assert old == before[-1] and set(module.OLD_SOURCES) < set(module.CLOSED_SOURCES)
+    assert module.CLOSED_SQL.split("$$")[1].count(" UNION ALL ") == len(module.CLOSED_SOURCES) - 1
+    assert all(f"FROM public.{s[0]} t" in module.CLOSED_SQL for s in module.CLOSED_SOURCES)
+    assert {t: tuple(c) for t, c in module.CLOSED_COLUMNS.items()} == verify.HISTORY_COLUMNS_0156
+    text = path.read_text(encoding="utf-8")
+    assert text[text.index("def downgrade"):].count("_recreate_closed(OLD_CLOSED_SQL)") == 1
+    # a migration before it that adds a source is followed by itself; one after it is not; two are refused
+    later = "HISTORY_SQL = 'its text'\nHISTORY_SOURCES = (('its_table',),)\nHISTORY_COLUMNS = {'its_table': ['at']}\n"
+    monkeypatch.setattr(module, "_HERE", tmp_path)
+    (tmp_path / "0157_after.py").write_text(later, encoding="utf-8")
+    assert module._history_before()[0] == module._HISTORY.CLOSED_SQL
+    (tmp_path / "0150_before.py").write_text(later, encoding="utf-8")
+    assert module._history_before() == ("its text", (*module._HISTORY.CLOSED_SOURCES, ("its_table",)),
+                                        {**module._HISTORY.CLOSED_COLUMNS, "its_table": ["at"]})
+    (tmp_path / "0126_before.py").write_text(later, encoding="utf-8")
+    with pytest.raises(ValueError):
+        module._history_before()

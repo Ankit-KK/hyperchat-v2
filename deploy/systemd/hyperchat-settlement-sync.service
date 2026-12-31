@@ -7,7 +7,7 @@
 # Its own OS user (hyperchat-settle) and database role (hyperchat_settle, pg_ident.conf): EXECUTE on its five sync
 # definers only, no table access. Its environment file holds the database settings, HYPERCHAT_DB_USER=hyperchat_settle
 # and the provider credentials, used for reads only (deploy/settlement-sync.env.example). With no credential it
-# refuses (exit 2) and contacts nobody. Outbound HTTPS to api.razorpay.com and api.stripe.com only. SHIPS
+# refuses (exit 2) and contacts no provider. Outbound HTTPS to api.razorpay.com and api.stripe.com only. SHIPS
 # DISABLED until credentials, isolation, provider IP allow-listing and deployment are each approved
 # (deploy/README.md, "Settlement sync");
 # nothing is installed by this change. Code: its own root-owned release tree /opt/hyperchat-settle

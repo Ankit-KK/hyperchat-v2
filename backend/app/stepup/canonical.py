@@ -116,6 +116,8 @@ ACTIONS = {
     "payment.capture.resolve": "action",
     # migration 0151 (Q-13): the owner corrects a financial report (a new version; nothing is rewritten)
     "report.correct": "action",
+    # migration 0156: the owner switches a provider's settlement sync on or off (owner only; nothing is contacted here)
+    "ledger.settlement.sync.switch": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")

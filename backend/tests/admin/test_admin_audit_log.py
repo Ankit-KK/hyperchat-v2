@@ -128,6 +128,8 @@ ROWS = [
                                   changed_fields=["role", "is_active", "streamer_id"], old_role="streamer",
                                   new_role="user", old_active=True, new_active=False),
      ("account_changed", "account", False)),
+    ("admin_account_events", dict(action="google_account_linked", proof="operator", subject_type="account",
+                                  subject_id=ACCOUNT), ("google_account_linked", "operator", False)),
     ("user_invites", dict(email="leak@example.invalid", role="admin", token_hash="b" * 64, invited_by=ACTOR,
                           expires_at=NOW + timedelta(days=1)), ("invitation_sent", "account", False)),
     ("user_invites", dict(email="leak@example.invalid", role="streamer", streamer_id=CREATOR, token_hash="c" * 64,
@@ -232,9 +234,10 @@ def every_table(monkeypatch):
                 # the closed tables' function (its own rows: test_account_history_db)
                 await conn.execute("""
                     CREATE FUNCTION audit_fixture.admin_closed_history(timestamptz, timestamptz) RETURNS TABLE (
-                        created_at timestamptz, action text, actor_user_id uuid, actor_type text, creator_id uuid)
+                        created_at timestamptz, action text, actor_user_id uuid, actor_type text, creator_id uuid,
+                        proof text)
                     LANGUAGE sql AS $$ SELECT $2 - interval '1 hour', 'passkey_approved', NULL::uuid, 'operator',
-                                              NULL::uuid $$""")
+                                              NULL::uuid, NULL::text $$""")
 
                 args = {"area": None, "action": None, "actor": None, "subject": None, "limit": 200, "offset": 0}
                 return await audit_log.search(Factory, since=NOW - timedelta(days=1), until=NOW + timedelta(days=1),
@@ -253,9 +256,10 @@ def test_every_table_shows_its_events_and_never_a_name_a_note_or_a_payment_id(ev
     assert {e["area"] for e in events} == set(audit_log.AREAS)
     assert {t for t, _, _ in ROWS} == set(re.findall(r"FROM audit_fixture\.(\w+) t ", audit_log._EVENTS))
     [change] = every_table(action="account_changed")[0]
-    assert change["proof"] == "session"  # that table's own word; the rest have no record here
-    assert {e["proof"] for e in events if e["action"] != "account_changed"} == {None}
     assert (change["from_status"], change["to_status"]) == ("streamer/active", "user/inactive/creator_link_changed")
+    assert change["proof"] == "session"
+    assert {e["action"]: e["proof"] for e in events if e["proof"]} == {
+        "account_changed": "session", "google_account_linked": "operator"}
     assert every_table(subject=CREATOR, area="accounts")[1] == 1  # the linked creator finds it
 
 

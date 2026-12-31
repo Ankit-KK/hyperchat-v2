@@ -70,6 +70,7 @@ ROUTES = {
     ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/reserves"): "ledger.creator.reserve",  # 0150
     ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/adjustments"): "ledger.creator.adjustment",  # 0150
     ("POST", "/api/v1/admin/payouts/restore-confirmation"): "ledger.payout.restore_confirm",  # 0150
+    ("POST", "/api/v1/admin/ledger/settlements/sync/switch"): "ledger.settlement.sync.switch",  # 0156, owner only
     ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates"): "creator.fee_rate.set",  # 0067
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "agency.invoice_threshold.set",  # 0074
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "agency.invoice.decide",  # 0074

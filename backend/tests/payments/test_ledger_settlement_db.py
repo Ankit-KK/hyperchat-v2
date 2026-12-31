@@ -40,7 +40,7 @@ DELETE_ORDER = ("ledger_settlement_reconciliations", "ledger_settlement_document
 TRANSFER_TABLES = ("ledger_settlement_transfers", "ledger_settlement_transfer_payouts",  # 0124, closed (gate P-14)
                    "ledger_settlement_transfer_deductions", "ledger_settlement_transfer_retentions",
                    "ledger_settlement_retention_classes", "ledger_settlement_documents")
-SYNCED = ("ledger_settlement_discrepancies", "ledger_settlement_sync_runs")
+SYNCED = ("ledger_settlement_discrepancies", "ledger_settlement_sync_runs", "ledger_settlement_sync_switches")
 TABLES = tuple(dict.fromkeys((*DELETE_ORDER, *TRANSFER_TABLES, "ledger_settlement_policy")))
 APP_FUNCTIONS = {"public.ledger_settlement_import(text, text, text, bigint, text, text, jsonb)",
                  "public.ledger_settlement_preview(uuid, text, text, jsonb)",
@@ -108,12 +108,20 @@ def _line(ref: str, pid: str | None, gross: int, *, kind: str = "payment", settl
             "provider_status": status, "available_on": None, "settled_at": when if settled else None, **extra}
 
 
+def _switch_on(conn, provider: str) -> None:
+    """0156: a sync stores nothing for a provider that is off. A database before 0156 has no switch (test_settlement_history)."""
+    if conn.execute("SELECT to_regclass('public.ledger_settlement_sync_switches') IS NOT NULL").fetchone()[0]:
+        conn.execute("INSERT INTO public.ledger_settlement_sync_switches (provider, enabled, reason, changed_by, grant_id) "
+                     "VALUES (%s, true, 'test: the owner switched it', gen_random_uuid(), gen_random_uuid())", (provider,))
+
+
 def _synced(rows: list[dict], *, provider="razorpay", status: str | None = "processed", reported: int | None = None,
             receipt=True) -> dict:
     """One settlement as the settlement sync stores it (0099, its own run), and, unless receipt=False, the owner's bank
     receipt of its net."""
     ref, net = rows[0]["settlement_ref"], sum(r["net_minor"] for r in rows)
     with fixture_db() as conn:
+        _switch_on(conn, provider)
         run = conn.execute("INSERT INTO public.ledger_settlement_sync_runs (run_id, provider, event, trigger, "
                            "interval_hours, fetch_from) VALUES (gen_random_uuid(), %s, 'started', 'schedule', 1, now()) "
                            "RETURNING run_id", (provider,)).fetchone()[0]
@@ -708,9 +716,11 @@ def _sync(row: dict, *more: dict) -> str:
             owner.execute("ALTER TABLE public.ledger_settlement_sync_runs DISABLE TRIGGER USER")
             owner.execute("DELETE FROM public.ledger_settlement_sync_runs")
             owner.execute("ALTER TABLE public.ledger_settlement_sync_runs ENABLE TRIGGER USER")
-        run = conn.execute("SELECT public.ledger_settlement_sync_start('razorpay', 1, 7, 3)").fetchone()[0]["run_id"]
+            _switch_on(owner, "razorpay")
+        started = conn.execute("SELECT public.ledger_settlement_sync_start('razorpay', 1, 7, 3)").fetchone()[0]
+        assert "run_id" in started, started
         return conn.execute("SELECT public.ledger_settlement_sync_apply(%s, %s, 'processed', %s, 'INR', %s, %s)",
-                            (run, row["settlement_ref"], row["utr"], sum(r["net_minor"] for r in rows), Jsonb(rows))
+                            (started["run_id"], row["settlement_ref"], row["utr"], sum(r["net_minor"] for r in rows), Jsonb(rows))
                             ).fetchone()[0]["result"]
 
 
@@ -1231,7 +1241,7 @@ def test_no_function_outside_the_settlement_family_reads_the_settlement_tables()
     assert sorted(r[0] for r in readers) == sorted((*FX_SETTLEMENT_READERS, *FINAL_RATE_READERS,
                                                     *ADMIN_SETTLEMENT_READERS, HISTORY_READER))
     assert history == ("TABLE(created_at timestamp with time zone, action text, actor_user_id uuid, actor_type text, "
-                       "creator_id uuid)", "s", 0)
+                       "creator_id uuid, proof text)", "s", 0)  # 0156: proof is a fixed code
 
 
 def test_checker_l8_catches_a_match_that_names_no_real_recognition(importer):
