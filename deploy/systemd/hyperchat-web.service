@@ -1,6 +1,5 @@
 [Unit]
 Description=HyperChat v2 DEV website: web app (public site, auth, dashboard and overlay hosts; Next.js standalone server)
-Documentation=file:deploy/README.md
 Wants=network-online.target
 After=network-online.target
 # A crash loop stops after 5 starts in 5 minutes instead of competing with the backend for CPU.
