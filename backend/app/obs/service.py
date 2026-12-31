@@ -15,6 +15,7 @@ import uuid
 
 from app.authz.dependencies import StreamerAccess
 from app.auth.google import GoogleAuthError
+from app.auth.service import AuthError
 from app.core.errors import ApiError
 from app.obs import confirm
 from app.obs.media import SILENCE_PATH
@@ -215,8 +216,8 @@ class ObsService:
         except ReplayRateLimited:  # the database's own count (migration 0054)
             raise ApiError(429, "Too many requests", "rate_limited") from None
         except ReplayedJustNow:
-            raise ApiError(409, "This alert was replayed a moment ago. Wait a few seconds to replay it again",
-                           "replayed_just_now") from None
+            raise AuthError(409, "This alert was replayed a moment ago. Wait a few seconds to replay it again",
+                            "replayed_just_now", code="replayed_just_now") from None
         log.info("donation audio replay queued", extra={"streamer_id": access.streamer.id, "donation_id": donation_id})
         return {"result": "queued", "donation_id": donation_id}
 
@@ -264,7 +265,7 @@ class ObsService:
         by the publisher's renderer, with the same event_id (docs/obs-alert-recovery.md)."""
         await self._overlay_streamer(caller, obs_tokens, "alerts")
         event = await self.realtime.latest_alert(caller.info.streamer_id)
-        rendered = await Renderer(self.realtime, SILENCE_PATH).render(event) if event else None
+        rendered = await Renderer(self.realtime).render(event) if event else None
         return {"alert": {"event": event.event, "data": rendered.data} if isinstance(rendered, Rendered) else None}
 
     async def claim(self, caller: ObsCaller) -> ClaimResult:
@@ -315,4 +316,4 @@ class ObsService:
     def claim_body(result: ClaimResult) -> dict:
         item = result.item
         return {"donation_id": item.donation["id"], "kind": item.kind, "audio_url": item.audio_url,
-                "display": now_playing(item.donation, item.kind, item.audio_url)}
+                "display": now_playing(item.donation, item.kind)}

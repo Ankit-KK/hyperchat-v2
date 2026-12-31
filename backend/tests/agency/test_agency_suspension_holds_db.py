@@ -28,6 +28,7 @@ from tests.agency.test_agency_invoicing_db import (
 )
 from tests.agency.test_agency_portal_db import AGENCY, portal  # noqa: F401 - fixture
 from tests.integration import DOMAIN, PASSWORD, db, fixture_db, make_user, new_browser, requires_db
+from tests.payments.test_accounting_db import _creator, _paid
 
 pytestmark = requires_db
 AG = "/api/v1/admin/agencies"
@@ -91,7 +92,7 @@ def _lift(agency_id: str, basis: str, donations: list[str], count: int, net: int
 
 def _held(agency_id: str, aff: str, minor: int, reason: str) -> str:
     """TEST-ONLY: an accrual posted on hold for `reason`, marked eligible (as the future F3 writer would)."""
-    did = str(uuid.uuid4())
+    did, _ = _paid(_creator())
     with fixture_db() as conn:
         conn.execute("INSERT INTO public.agency_commission_accruals (donation_id, affiliation_id, agency_id, streamer_id, "
                      "currency, rate_bp, fee_bp, applied_bp, amount_minor, amount_inr_paise, state, hold_reason, "

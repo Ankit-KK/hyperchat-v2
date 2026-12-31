@@ -1,6 +1,7 @@
 """Admin user / invite management through the real app (scratch database, see tests/integration.py)."""
 
 import asyncio
+import uuid
 
 import pytest
 
@@ -65,6 +66,23 @@ def test_list_users_filters_and_never_exposes_hashes(app):
     assert app.get(U, params={"q": "%"}).json()["total"] == 0  # LIKE wildcards are escaped
     assert app.get(U, params={"role": "superuser"}).status_code == 400
     assert app.get(U, params={"limit": 500}).status_code == 422
+
+
+def test_one_account_is_read_by_id_by_administrators_only(app):
+    target = make_user("one-account" + DOMAIN, role="user")
+    path = f"{U}/{target}"
+    assert new_browser(app).get(path).status_code == 401
+    for role in ("streamer", "user"):
+        other = new_browser(app)
+        signed_in(other, f"one-{role}" + DOMAIN, role=role)
+        assert other.get(path).status_code == 403, role
+    headers = _admin(app)
+    want = {"id": target, "email": "one-account" + DOMAIN, "role": "user", "is_active": True}
+    assert app.get(path).json() == {"user": want}
+    assert app.patch(path, json={"is_active": False}, headers=headers).status_code == 200
+    assert app.get(path).json() == {"user": {**want, "is_active": False}}
+    unknown, invalid = app.get(f"{U}/{uuid.uuid4()}"), app.get(f"{U}/not-an-id")
+    assert unknown.status_code == invalid.status_code == 404 and unknown.json() == invalid.json()
 
 
 def test_role_change_revokes_target_sessions(app):
@@ -156,10 +174,11 @@ def test_invite_list_pages_with_a_total(app):
     _admin(app)
     L = "/api/v1/admin/invites"
     before = app.get(L).json()["total"]
+    inviter = acting_admin().user.id  # an invitation the API writes names a signed-in administrator (0137)
     with db("hyperchat_auth") as conn:  # one created_at for all three: the order must still be stable across pages
-        conn.execute("INSERT INTO public.user_invites (email, role, token_hash, expires_at) SELECT 'page' || n || %s, "
-                     "'user', md5(%s || n) || md5(n || %s), now() + interval '1 day' FROM generate_series(1, 3) n",
-                     (DOMAIN, DOMAIN, DOMAIN))
+        conn.execute("INSERT INTO public.user_invites (email, role, token_hash, invited_by, expires_at) SELECT "
+                     "'page' || n || %s, 'user', md5(%s || n) || md5(n || %s), %s, now() + interval '1 day' "
+                     "FROM generate_series(1, 3) n", (DOMAIN, DOMAIN, DOMAIN, inviter))
     everything = app.get(L, params={"limit": 200}).json()
     assert (everything["total"], everything["limit"], everything["offset"]) == (before + 3, 200, 0)
     pages = [app.get(L, params={"limit": 1, "offset": n}).json() for n in range(before + 4)]

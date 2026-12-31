@@ -1,5 +1,5 @@
 """The CI workflow (.github/workflows/ci.yml): triggers, concurrency, stable check names. Pins what the Actions-minutes
-optimization must not lose. Since 2026-12-15 the database job runs as three parts behind one unchanged check name.
+optimization must not lose. Since 2026-12-15 the database job runs in parts behind one unchanged check name.
 Six gate checks since 2026-12-09: the PostgreSQL 15 compatibility job was retired (PostgreSQL 17 is the
 only application version); PG15 stays only as installed tools for the historical backup-restore tests (see
 tests/backup/test_pg15_historical_restore.py and the integration job)."""
@@ -24,6 +24,9 @@ CHECK_NAMES = {
     "dependency-audit": "Dependency audit (pip-audit + pnpm audit)",
     "secret-scan": "Secret scan (gitleaks, full history)",
 }
+
+
+RESTORE = "tests/test_deploy_restore_services.py"
 
 
 def test_pull_requests_and_main_run_and_branch_pushes_do_not():
@@ -55,6 +58,7 @@ def test_check_names_are_stable_and_every_suite_still_runs():
     assert len(dev_only) == 1 and "ubuntu:24.04" in dev_only[0]["run"]
     # Strix run 13: setup_cluster.sh on throwaway 15 + 17 clusters, PGDG through the pinned-key installer
     pg = str(WORKFLOW["jobs"]["deploy-config"]["steps"])
+    assert "sudo env HYPERCHAT_THROWAWAY_HOST=1 bash tests/e2e/restore_start_service.sh" in pg
     assert "tests/e2e/postgres_cluster_check.sh" in pg and "HYPERCHAT_THROWAWAY_CONTAINER=1" in pg
     assert "pgdg-install.sh 15" in pg and "pgdg-install.sh 17" in pg
     audit = str(WORKFLOW["jobs"]["dependency-audit"]["steps"])  # security audit 2026-11-26
@@ -81,20 +85,42 @@ def test_the_integration_result_needs_every_part_and_fails_when_database_tests_a
 
 
 def test_the_database_parts_cover_every_test_exactly_once():
-    """The backend parts are one directory and everything but that directory, so no test is dropped or run twice."""
+    """The backend parts are one directory, one file, and everything but these two, so no test is dropped or run twice."""
     job = WORKFLOW["jobs"]["integration"]
     assert job["strategy"]["fail-fast"] is False
     assert job["strategy"]["matrix"] == {"include": [
         {"part": "database", "dir": "database"},
         {"part": "backend-payments", "dir": "backend", "tests": "tests/payments"},
-        {"part": "backend-rest", "dir": "backend", "tests": "--ignore=tests/payments"}]}
-    assert (REPO / "backend/tests/payments").is_dir()
+        {"part": "backend-rest", "dir": "backend", "tests": f"--ignore=tests/payments --ignore={RESTORE}"},
+        {"part": "backend-restore", "dir": "backend", "tests": RESTORE}]}
+    assert (REPO / "backend/tests/payments").is_dir() and (REPO / "backend" / RESTORE).is_file()
     suites = {s["working-directory"]: s for s in job["steps"] if "python -m pytest" in str(s.get("run", ""))}
     assert {d: s["if"] for d, s in suites.items()} == {d: f"matrix.dir == '{d}'" for d in ("database", "backend")}
     assert suites["database"]["run"] == "python -m pytest -q -rs --junitxml=junit.xml"
     assert suites["backend"]["run"].count("${{ matrix.tests }}") == 1
     capture = next(s for s in job["steps"] if "ci-identity-capture.sh" in str(s.get("run", "")))
     assert capture["if"] == "matrix.dir == 'backend'"
+
+
+UNIT = next(s for s in WORKFLOW["jobs"]["unit"]["steps"] if s.get("name") == "Backend")["run"]
+
+
+def test_the_two_unit_runs_cover_every_test_exactly_once():
+    runs = [line for line in UNIT.splitlines() if "python -m pytest" in line]
+    assert len(runs) == 2 and f" {RESTORE} " in runs[0] and f"--ignore={RESTORE} " in runs[1]
+    assert UNIT.count(RESTORE) == 2 and not re.search(r" -(k|m|x) |--(deselect|maxfail|co)", UNIT.replace("python -m", ""))
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="needs bash")
+@pytest.mark.parametrize("rest, restore", [(0, 0), (1, 0), (0, 1), (1, 1)])
+def test_either_unit_run_failing_fails_the_step_and_both_are_shown(tmp_path, rest, restore):
+    fake = tmp_path / "python"
+    fake.write_text(f'#!/bin/bash\ncase "$*" in *--ignore=*) echo the rest; exit {rest} ;; *) sleep 0.3; echo the restore script; exit {restore} ;; esac\n')
+    fake.chmod(0o755)
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "RUNNER_TEMP": str(tmp_path)}
+    r = subprocess.run(["bash", "-e", "-c", UNIT], env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == (rest or restore)
+    assert "the rest" in r.stdout and "the restore script" in r.stdout
 
 
 def test_the_database_job_captures_the_ci_identity_right_before_the_backend_suites():

@@ -32,7 +32,7 @@ Creator paths are `/api/v1/dashboard/streamers/{streamer}/…`.
 |---|---|---|---|
 | D-R1 | `GET …/settings` | 200 `DashboardSettings` | 401, 403, 404 |
 | D-M1 | `PATCH …/settings` | 200 `{settings, changed}` | 400 empty, 403 CSRF/access, 404, 422 |
-| D-M8 | `PUT …/name` `{name}` | 200 `{result, name, changes_remaining}` | 400 `name_rejected`, 403 CSRF/access/`owner_only`, 404, 422, 429 `name_change_limit` |
+| D-M8 | `PUT …/name` `{name}` | 200 `{result, name, changes_remaining}` | 400 `name_rejected`, 403 CSRF/access/`owner_only`, 403 `step_up_required` (an administrator: always needs a passkey), 404, 422, 429 `name_change_limit` |
 | D-R2 | `GET …/donations?limit=&cursor=` | 200 `{donations, next_cursor, has_more}` | 400 cursor, 422 limit |
 | D-R3 | `GET …/donations/stats` | 200 `DonationStats` | 401, 403, 404 |
 | D-R4 | `GET …/donations/export.csv?from=&to=` | 200 `text/csv` (attachment, streamed) | 400 range / too many rows |
@@ -44,6 +44,7 @@ Creator paths are `/api/v1/dashboard/streamers/{streamer}/…`.
 | D-M3 | `POST …/moderators` | 201 `Moderator` | 409 duplicate, 422 |
 | D-M4 | `DELETE …/moderators/{moderator_id}` | 200 `{result, moderator}` | 404 |
 | D-M7 | `PATCH …/moderators/{moderator_id}` | 200 `{result, changed, moderator}` | 403 CSRF, 404, 409 removed, 422 |
+| D-R10 | `GET …/reserves` | 200 `{reserves}`: per reserve `{kind, amount_inr_paise, rate_bp, applies_to, since, changed_at, reason, release_condition, review_on, review_overdue}`; `reason` is the text written for the creator, never the internal one (migration 0150) | 401, 403, 404 |
 | D-R9 | `GET …/agency` | 200 `{partnership}`, null without an agency; otherwise `{agency_name, status, accepted_at, terminated_at}` | 401, 403, 404 |
 | D-R7 | `GET /api/v1/me/terms` | 200 `{is_admin, complete, documents}` | 401, 503 |
 | D-M5 | `POST /api/v1/me/terms/accept` | 200 `{is_admin, complete, documents}` | 401, 403 CSRF, 404, 409, 422, 503 |
@@ -182,8 +183,15 @@ creator's slug or URL. Preserve moderation, validation and audit logging." Rules
 ## G2 donations
 - **D-R2 list:** paid (`payment_status = 'success'`) and approved or auto-approved donations, newest
   first. Fields: `donation_id, donor_name, amount, currency, amount_inr, message, message_visible,
-  voice_message_url, tts_audio_url, hypersound_url, media_url, media_type,
-  moderation_status, created_at, ai_kind, ai_prompt, ai_blocked`. Hidden messages are included (the creator moderates
+  has_voice, has_tts, has_hypersound, has_media, media_type,
+  moderation_status, created_at, ai_kind, ai_prompt, ai_blocked`. The four `has_*` booleans say that a file is stored,
+  never where; `has_hypersound` is a stored HyperSound only, an AI sound is `ai_kind`. To play or show
+  one donation's media: `POST .../donations/{id}/media` (`docs/media-access.md`). The moderation queue, the moderation
+  result and the admin list carry the same fields. The old names (`voice_message_url`, `tts_audio_url`,
+  `hypersound_url`, `media_url`) still come with them, holding only the word `stored` or `null`, never an address: a page
+  opened before `has_*` existed tests them to name the kind and offer Play and Show. They are removed in a later PR,
+  whose precondition is in the internal design record. The page
+  disables Approve when it cannot tell what is attached or a file did not open, to help the moderator. Hidden messages are included (the creator moderates
   them). `ai_kind` (`sfx` / `music`) and the donor's `ai_prompt` (migration 0047) are shown here and in the admin list,
   never on stream; `ai_blocked` is true when moderation blocked the prompt (the alert played silence) and then
   `ai_prompt` is `null`.

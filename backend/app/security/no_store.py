@@ -3,12 +3,18 @@
 A response without its own Cache-Control gets `no-store`: sign-in, administration, agency, invoices and every new route,
 errors included. Only the public read routes are left alone: they set their own short max-age, and their errors none.
 A 429 is `no-store` on every path, whatever its route says: a stored one would refuse callers who are not over a limit.
+
+The agency logo's two routes answer an image to a session. Every answer of theirs, refusals included, is for the
+platform's own pages only (Cross-Origin-Resource-Policy); those read it with a CORS request, which CORS decides.
 """
+
+import re
 
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 PUBLIC = ("/api/v1/public/", "/api/v1/metrics/")
+SESSION_IMAGE = re.compile(r"/api/v1/(agency/profile|admin/agencies/[^/]+)/logo")
 
 
 def is_private_path(path: str) -> bool:
@@ -24,6 +30,7 @@ class NoStore:
             await self.app(scope, receive, send)
             return
         private = is_private_path(scope["path"])
+        session_image = SESSION_IMAGE.fullmatch(scope["path"]) is not None
 
         async def send_no_store(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -32,6 +39,8 @@ class NoStore:
                     headers["Cache-Control"] = "no-store"
                 elif private:
                     headers.setdefault("Cache-Control", "no-store")
+                if session_image:
+                    headers["Cross-Origin-Resource-Policy"] = "same-origin"
             await send(message)
 
         await self.app(scope, receive, send_no_store)

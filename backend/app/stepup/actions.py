@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from fastapi import Depends, Request
 
 from app.auth.dependencies import CurrentUser, require_admin
+from app.auth.service import AuthError
 from app.stepup.canonical import ACTIONS, CanonicalError, canonical_json, sha256_hex
 from app.stepup.grants import Grant, StepUpRefused, StepUpRequired
 
@@ -63,19 +64,30 @@ ROUTES = {
     ("POST", "/api/v1/admin/agency-termination-requests/{request_id}/refuse"): "agency.termination_request.refuse",  # 0120
     ("POST", "/api/v1/admin/kyc/identity-matches/{case_id}/resolve"): "kyc.identity_match.resolve",  # 0082
     ("POST", "/api/v1/admin/ledger/settlements/import"): "ledger.settlement.import",  # 0094
+    ("POST", "/api/v1/admin/ledger/settlements/receipts"): "ledger.settlement.receipt",  # 0124
+    ("POST", "/api/v1/admin/ledger/settlements/transfers"): "ledger.settlement.transfer",  # 0124, closed (P-14)
     ("POST", "/api/v1/admin/ledger/settlements/sync"): "ledger.settlement.sync",  # 0099
+    ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/reserves"): "ledger.creator.reserve",  # 0150
+    ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/adjustments"): "ledger.creator.adjustment",  # 0150
+    ("POST", "/api/v1/admin/payouts/restore-confirmation"): "ledger.payout.restore_confirm",  # 0150
     ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates"): "creator.fee_rate.set",  # 0067
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "agency.invoice_threshold.set",  # 0074
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "agency.invoice.decide",  # 0074
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/approve"): "payout.batch.approve",  # 0090, shadow
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/reject"): "payout.batch.reject",
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/manifest"): "payout.manifest.export",
+    ("POST", "/api/v1/admin/reports/{report_id}/correct"): "report.correct",  # 0151
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/export"): "payout.batch.export",  # 0097, export only
     ("POST", "/api/v1/admin/agencies/{agency_id}/verification"): "agency.verification.record",  # 0104
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/activate"): "agency.affiliation.activate",  # 0104
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment"): "agency.invoice.pay",  # 0106
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/void"): "agency.invoice.payment.void",  # 0106
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/correct"): "agency.invoice.payment.correct",  # 0106
+    ("POST", "/api/v1/admin/applications/{signup_id}/reject"): "application.reject",  # 0136, in draft too
+    ("POST", "/api/v1/admin/agency-applications/{application_id}/reject"): "agency.application.reject",  # 0136, same
+    ("PUT", "/api/v1/dashboard/streamers/{streamer}/name"): "creator.rename",  # 0136, same; only for an administrator
+    ("POST", "/api/v1/admin/payments/refund-queue/{payment_id}/confirm"): "payment.refund.confirm",  # 0134
+    ("POST", "/api/v1/admin/payments/captured-without-donation/{payment_id}/resolve"): "payment.capture.resolve",  # 0134
 }
 UNBOUND = {"mfa.credential.revoke": "passkeys are revoked by the operator only (S1); no API route revokes one yet"}
 
@@ -102,6 +114,22 @@ class StepUp:
             raise StepUpRefused("malformed") from None
         return Grant(grant_id, self.user_id, self.session_id, self.action, target, params_hash)
 
+    def require(self, target: str, params: dict) -> Grant:
+        """bind() for an action that needs its passkey while enforcement is draft too."""
+        grant = self.bind(target, params)
+        if grant is None:
+            raise StepUpRequired(self.action, target, params)
+        return grant
+
+
+def signable(value: str, field: str) -> str:
+    """A text a passkey approval can carry: refused here, before anybody is asked to approve it."""
+    try:
+        canonical_json(value)
+    except CanonicalError:
+        raise AuthError(400, f"{field} must not contain control characters", f"bad_{field}") from None
+    return value
+
 
 def uid(value: str | None) -> str | None:
     """A UUID as the database renders it (lowercase, hyphenated); None for anything else (the operation refuses it)."""
@@ -117,6 +145,11 @@ def step_up(action: str):
         raise ValueError(f"not an action: {action}")
 
     async def dependency(request: Request, current: CurrentUser = Depends(require_admin)) -> StepUp:
-        state = await request.app.state.auth.repo.stepup_enforcement()
-        return StepUp(action, current.user.id, current.session.id, request.headers.get(GRANT_HEADER), state)
+        return await step_up_of(request, current, action)
     return dependency
+
+
+async def step_up_of(request: Request, current: CurrentUser, action: str) -> StepUp:
+    """The context for a route that others than administrators use too (the caller has checked who this is)."""
+    state = await request.app.state.auth.repo.stepup_enforcement()
+    return StepUp(action, current.user.id, current.session.id, request.headers.get(GRANT_HEADER), state)

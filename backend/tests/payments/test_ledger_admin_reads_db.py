@@ -15,8 +15,8 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_donation, make_streamer, make_user, new_browser, \
-    requires_db, signed_in
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, make_admin, make_donation, make_streamer, make_user, \
+    new_browser, requires_db, signed_in
 from tests.payments.receipt_standin import test_only_receipts_count_as_verified  # noqa: F401 (the fixture)
 from tests.payments.test_accounting_db import _creator as _accounting_creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_ledger_db import _paid_in, _post
@@ -26,7 +26,8 @@ from tests.payments.test_ledger_fx_settlement_db import _settle as _settle_fx
 from tests.payments.test_ledger_payout_db import BUILD
 from tests.payments.test_ledger_settlement_db import _line, _preview
 from tests.payments.test_ledger_stripe_db import _stripe_paid
-from tests.payments.test_payout_batches_db import CLOSE, _creator as _payout_creator, _earn, gate_open  # noqa: F401
+from tests.payments.test_payout_batches_db import (  # noqa: F401 (confirmed, gate_open: autouse)
+    CLOSE, _creator as _payout_creator, _earn, confirmed, gate_open)
 from tests.payments.test_payout_fence_db import _dispute
 from tests.payments.test_reversals_b_db import _monitor_ran
 from tests.payments.verify_helpers import weaken_admin_check
@@ -105,7 +106,7 @@ def _fx_record(did: str, sid: str, rate_id: int) -> None:
 def test_every_reader_refuses_a_non_admin_an_inactive_admin_and_an_unknown_actor():
     sid, _ = _seed("lr-refuse", 1)
     creator = make_user("lr-creator" + DOMAIN, role="streamer")
-    inactive = make_user("lr-inactive" + DOMAIN, role="admin", is_active=False)
+    inactive = make_admin("lr-inactive" + DOMAIN, is_active=False)
     root = acting_admin().user.id
     with db() as conn:
         for actor in (creator, inactive, str(uuid.uuid4()), None):
@@ -158,11 +159,12 @@ def test_the_replaced_reads_check_the_session_as_it_is_now(which, case):
     session_read_check.CASES[case](_reader(which))
 
 
-# The three reads with the check written into the read itself, as before admin_session_present: md5(prosrc). The summary and
-# the entry list are the texts of then; the preview is today's text (its rupee classes came later) with that check.
+# The three reads with the check written into the read itself, as before admin_session_present: md5(prosrc). The summary is
+# the text of then, the entry list that text with 0123's new kind; the preview is today's text (its rupee classes came
+# later) with that check.
 INLINE = {"summary": ("ledger_admin_summary", "94bafe381b252e5aa39350fa96f1700b"),
-          "entries": ("ledger_admin_entries", "2b328a8ba52760ae333b2d0b7ac8e508"),
-          "preview": ("ledger_settlement_preview", "b58dac103f15721acb29833f3d8f1dd9")}
+          "entries": ("ledger_admin_entries", "af83023b72ef45c352c444f6835b3d8b"),
+          "preview": ("ledger_settlement_preview", "2f37748355b745f87d868f7c262fca3d")}
 
 
 @pytest.mark.parametrize("why", session_read_check.ENDED)

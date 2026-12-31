@@ -130,16 +130,19 @@ class Verifier:
             raise StepupError(429, "rate_limited")
 
     async def _require_admin_session(self, cur, caller: Caller) -> dict:
+        # first and alone: it may wait for a change of the account, and the session is read after that. The expiry rule is
+        # stepup_consume's: at expires_at it is over, by the real clock.
+        await cur.execute("SELECT public.stepup_admin_ok(%s) AS admin", (caller.user_id,))
+        if not (await cur.fetchone())["admin"]:
+            raise StepupError(403, "not_admin")
         await cur.execute("""
-            SELECT u.email::text AS email, public.stepup_admin_ok(u.id) AS admin,
-                   (s.revoked_at IS NULL AND s.idle_expires_at > now() AND s.absolute_expires_at > now()) AS live
+            SELECT u.email::text AS email, (s.revoked_at IS NULL AND s.idle_expires_at > clock_timestamp()
+                                            AND s.absolute_expires_at > clock_timestamp()) AS live
             FROM public.users u LEFT JOIN public.sessions s ON s.id = %s AND s.user_id = u.id
             WHERE u.id = %s
         """, (caller.session_id, caller.user_id))
         row = await cur.fetchone()
-        if row is None or not row["admin"]:
-            raise StepupError(403, "not_admin")
-        if not row["live"]:
+        if row is None or not row["live"]:
             raise StepupError(403, "session_invalid")
         return row
 
@@ -176,8 +179,7 @@ class Verifier:
         except (TypeError, ValueError, AttributeError):
             raise StepupError(404, "challenge_not_found") from None
         await cur.execute("""
-            SELECT id::text, purpose, action, target, params_hash, canonical, challenge, used_at,
-                   expires_at <= now() AS expired
+            SELECT id::text, purpose, action, target, params_hash, canonical, challenge, used_at
             FROM public.stepup_challenges
             WHERE id = %s AND user_id = %s AND session_id = %s FOR UPDATE
         """, (challenge_id, caller.user_id, caller.session_id))
@@ -186,7 +188,10 @@ class Verifier:
             raise StepupError(404, "challenge_not_found")
         if row["used_at"] is not None:
             raise StepupError(409, "challenge_used")
-        if row["expired"]:
+        # a statement of its own: the one above decides before it waits for the lock
+        await cur.execute("SELECT expires_at <= clock_timestamp() AS expired FROM public.stepup_challenges WHERE id = %s",
+                          (challenge_id,))
+        if (await cur.fetchone())["expired"]:
             raise StepupError(409, "challenge_expired")
         return row
 

@@ -1,7 +1,7 @@
 """Creator fee: one read with the fee in force, since when, and the changes scheduled after it (for #418).
 
-Revision ID: 0129 (allocated by the owner 2026-12-20, round 13)
-Revises: 0122
+Revision ID: 0154
+Revises: 0153
 
 No table, role, trigger, grant on a table or stored row changes; 0102's two functions are not touched.
 
@@ -29,8 +29,8 @@ import pathlib
 
 from alembic import op
 
-revision = "0129"
-down_revision = "0122"
+revision = "0154"
+down_revision = "0153"
 branch_labels = None
 depends_on = None
 
@@ -112,7 +112,7 @@ SELF_CHECK_SQL = f"""
             bad := bad || 'hyperchat_app on public.ledger_creator_rates'::text;
         END IF;
         IF cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '0129 stopped: %', array_to_string(bad, '; ');
+            RAISE EXCEPTION '0154 stopped: %', array_to_string(bad, '; ');
         END IF;
     END $$
 """

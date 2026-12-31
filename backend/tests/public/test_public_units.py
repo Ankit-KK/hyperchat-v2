@@ -131,7 +131,7 @@ EXPECTED_FIELDS = {
     models.Pricing: {"currency", "min_text", "min_tts", "min_voice", "min_hypersound", "min_media", "tts_enabled",
                      "min_ai_sfx", "min_ai_music", "ai_sfx_seconds", "ai_music_seconds",
                      "message_char_tiers", "voice_duration_tiers"},
-    models.Sound: {"id", "display_name", "audio_url", "thumb_url"},
+    models.Sound: {"id", "sound_id", "buyable", "display_name", "audio_url", "thumb_url"},
     models.Soundboard: {"sounds"},
     models.Goal: {"active", "name", "target_amount_inr", "progress_inr", "brand_color", "goal_overlay_id"},
     models.PlatformMetrics: {"total_interactions", "total_alerts", "active_streams"},

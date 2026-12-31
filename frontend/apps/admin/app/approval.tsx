@@ -5,24 +5,65 @@ import { Button } from "@hyperchat/ui";
 import { useCallback, useRef, useState } from "react";
 import { major, type Ctx } from "../lib/admin";
 import { adminApi } from "../lib/api";
+import { VERIFICATION_FIELDS } from "../lib/funds";
+import { amountText, refundedText } from "../lib/refunds";
 import { withStepUp, type Expected } from "../lib/stepup";
+
+/** 0112: collected from the decision itself and sent by the worker while onboarding email is on. */
+const DECISION_EMAIL =
+  "The applicant is told the decision by email (once onboarding email is on), without any reason.";
+
+const KIND: Record<string, string> = {
+  streamer: "creator account",
+  user: "plain account",
+  admin: "administrator",
+};
+/** The account a new owner's id was read as. */
+export type NewOwner = { id: string; email: string; role: string };
 
 /**
  * What an approval does, in plain words, from the exact values the passkey will sign (never from the form). `who`
- * names the creator or account the caller is acting on, for the words only (the values stay the API's).
+ * names the creator or account the caller is acting on, for the words only (the values stay the API's); `owner` is
+ * named only when the approved values hold exactly its id.
  */
-export function describe({ action, params }: StepUpAction, who = "this creator"): string {
+export function describe(
+  { action, target, params }: StepUpAction,
+  who = "this creator",
+  owner?: NewOwner,
+): string {
   const p = params as Record<string, unknown>;
   const s = (key: string) => String(p[key] ?? "");
+  const named =
+    owner && owner.id === p.user_id
+      ? ` The new owner is ${owner.email} (${KIND[owner.role] ?? owner.role}).`
+      : "";
+  /** A captured payment as the API holds it (0134): null is "not known"; 0 refunded means no signed refund. */
+  const payment = () => {
+    const known = (key: string) => (p[key] == null ? "not known" : s(key));
+    return `${target.replace(/^payment:/, "")} (${amountText(p.amount_minor, p.currency)}, ${known("provider")} account ${known("account")}, order ${known("order_id")}; signed refunds so far: ${refundedText(p.refunded_minor, p.currency)})`;
+  };
   switch (action) {
     case "creator.create":
       return `Create the creator "${s("name")}" at /${s("slug")}, paid into the "${s("razorpay_account")}" payment account. It starts pending: not live and with no owner until someone activates it.`;
     case "creator.activate":
-      return `Activate ${who}: its public page goes live at once and it can take donations.`;
+      return `Activate ${who}: its public page goes live at once and it can take donations. The first time, its owner is told by email (once onboarding email is on).`;
     case "creator.reactivate":
       return `Reactivate ${who}: its public page comes back and it can take donations again.`;
     case "ledger.settlement.import":
-      return `Record the ${s("provider")} settlement file (${s("rows")} rows, SHA-256 ${s("sha256").slice(0, 12)}…) as evidence. It writes no ledger entry and moves no money.`;
+      return `Record the ${s("provider")} settlement file (${s("rows")} rows, amounts in ${s("amount_unit")} units, SHA-256 ${s("sha256").slice(0, 12)}…) as evidence. It writes no ledger entry and moves no money.`;
+    case "ledger.settlement.receipt": {
+      const amount = Number(p.amount_minor);
+      const about = `${s("provider")} (${s("stage")}), settlement ${s("settlement_ref") || "not given"}, bank reference ${s("reference") || "not given"}, received on ${s("received_on")}, account ${p.bank_last4 ? `ending ${s("bank_last4")}` : "not given"}, documents SHA-256 ${s("documents_sha256") || "none"}. Note: ${s("note") || "none"}. It writes no ledger entry and moves no money.`;
+      if (amount === 0) return `Withdraw the bank receipt ${s("supersedes")}: ${about}`;
+      return `Record a bank receipt of ${major(amount, s("currency"))}${p.supersedes ? `, replacing the receipt ${s("supersedes")}` : ""}: ${about}`;
+    }
+    case "ledger.settlement.transfer": {
+      const parts = (key: string) => (Array.isArray(p[key]) ? (p[key] as Record<string, unknown>[]) : []);
+      const list = (key: string, text: (x: Record<string, unknown>) => string) =>
+        parts(key).map(text).join("; ") || "none";
+      const known = (key: string) => (p[key] === null || p[key] === undefined ? "unknown" : s(key));
+      return `Record an international transfer of ${major(Number(p.sent_minor), s("source_currency"))}${p.supersedes ? `, replacing the transfer ${s("supersedes")}` : ""}. Payouts covered: ${list("payouts", (x) => `${String(x.payout_ref)} ${major(Number(x.covered_minor), s("source_currency"))}`)}. INR received: ${p.received_inr_paise ? major(Number(p.received_inr_paise), "INR") : "unknown"}, rate ${known("rate")}, bank reference ${known("reference")}, sent on ${known("sent_on")}, received on ${known("received_on")}. Deductions: ${list("deductions", (x) => `${String(x.reason)} ${major(Number(x.amount_minor), String(x.currency))}`)}. Kept by the partner, unclassified: ${list("retentions", (x) => major(Number(x.amount_minor), String(x.currency)))}. Documents SHA-256 ${s("documents_sha256")}. Note: ${s("note") || "none"}. It writes no ledger entry, makes nothing payable and moves no money.`;
+    }
     case "creator.fee_rate.set":
       return `Set the platform fee of ${who} to ${Number(p.fee_bp) / 100}% from ${p.effective_from ? s("effective_from") : "now"}. Only donations created from then on use it: no past donation changes and no money moves. Reason: ${s("reason")}`;
     case "kyc.identity_match.resolve":
@@ -30,24 +71,18 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
     case "creator.suspend":
       return `Suspend ${who}: its public page disappears, as if it did not exist, and it refuses new donations. Its owner keeps the dashboard, the OBS links and the history. Reason: ${s("reason")}`;
     case "creator.owner.assign":
-      return `Make the account ${s("user_id")} the owner of ${who}. Any OBS links ${who} already has stop working. If ${who} is live and that account has no approved identity verification, ${who} stops taking new donations until it has one.`;
+      return `Make the account ${s("user_id")} the owner of ${who}.${named} Any OBS links ${who} already has stop working. If ${who} is live and that account has no approved identity verification, ${who} stops taking new donations until it has one.`;
     case "creator.owner.transfer":
-      return `Move ${who} from the account ${s("expected_owner_id")} to the account ${s("user_id")}. The current owner is signed out everywhere and loses this creator's dashboard. All its OBS links stop working at once: the new owner makes new ones.`;
-    case "admin.user.change": {
-      const role: Record<string, string> = {
-        streamer: "creator account",
-        user: "plain account",
-        admin: "administrator",
-      };
+      return `Move ${who} from the account ${s("expected_owner_id")} to the account ${s("user_id")}.${named} The current owner is signed out everywhere and loses this creator's dashboard. All its OBS links stop working at once: the new owner makes new ones.`;
+    case "admin.user.change":
       return (
-        `Set ${who} to: ${role[s("role")] ?? s("role")}, ${p.is_active === false ? "DEACTIVATED" : "active"}, ` +
+        `Set ${who} to: ${KIND[s("role")] ?? s("role")}, ${p.is_active === false ? "DEACTIVATED" : "active"}, ` +
         `${p.streamer_id ? `linked to the creator ${s("streamer_id")}` : "not linked to any creator"}. ` +
         "They are signed out everywhere." +
         (p.is_active === false
           ? " A deactivated account cannot sign in, and its open password-reset links stop working."
           : "")
       );
-    }
     case "admin.user.email":
       return `Change the email of ${who} to ${s("email")}. They are signed out everywhere, their open reset and verification links stop working, their Google sign-in links are removed, and the new email is unverified. No email is sent.`;
     case "user.sessions.revoke":
@@ -60,13 +95,13 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Ask the verification provider again for ${who}'s newest result. It never approves anyone; it can record a decline or an expiry, which stops new donations to their creators and can hold their payouts.`;
     case "kyc.payout_hold.clear":
       return `Release the payout hold of ${who}: payouts held because they verified without a PAN card are no longer held, and the hold is not opened again for the same verification. Donations and the public page are not affected.`;
-    case "payments.capture.resolve": {
+    case "payment.capture.resolve": {
       const how: Record<string, string> = {
-        refunded: `Record that the payment ${who} was refunded by hand in the Razorpay dashboard (refund ${s("refund_id")}).`,
-        not_charged: `Record that the payment ${who} was never charged, with no refund id.`,
-        duplicate: `Record the payment ${who} as a duplicate, with no refund id.`,
+        refunded: `Record that the payment ${payment()} was refunded by hand in the Razorpay dashboard (refund ${s("refund_id")}).`,
+        not_charged: `Record that the payment ${payment()} was never charged, with no refund id.`,
+        duplicate: `Record the payment ${payment()} as a duplicate, with no refund id.`,
       };
-      return `${how[s("reason")] ?? `Record the payment ${who} as ${s("reason")}.`} It then leaves this list. This only records it: it never refunds anything and moves no money. Make any refund in the Razorpay dashboard first.`;
+      return `${how[s("resolution")] ?? `Record the payment ${payment()} as "${s("resolution")}".`} It then leaves this list. This only records it: it never refunds anything and moves no money. Make any refund in the Razorpay dashboard first.`;
     }
     // Partners and agencies (0062-0074): no action here pays an agency or moves money.
     case "partner_key.create":
@@ -74,25 +109,34 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
     case "partner_key.revoke":
       return `Revoke the API key ${who} for good: requests with it are refused from now on. The partner's other keys keep working.`;
     case "agency.application.approve":
-      return `Approve the agency application of "${s("organization_name")}" (contact ${s("email")}): an active agency is created. It gets no account, no commission rate and no right to invoice yet, and no email is sent.`;
+      return `Approve the agency application of "${s("organization_name")}" (contact ${s("email")}): an active agency is created. It gets no account, no commission rate and no right to invoice yet. ${DECISION_EMAIL}`;
     case "agency.application.reject":
-      return `Reject the agency application of ${who}, with the reason given. No email is sent, and they may apply again.`;
+      return `Reject the agency application of ${who} (${s("email")}). ${DECISION_EMAIL} They may apply again. Reason: ${s("reason")}`;
+    case "application.reject":
+      return `Reject the creator application of ${who} (${s("email")}). No creator is made, and the application can be reopened later. Reason: ${s("reason")}`;
+    case "creator.rename":
+      return `Rename the creator "${s("old_name")}" to "${s("name")}", shown at once on its public page. Its page address stays. Its owner has not asked for this here: the record says an administrator did it.`;
     case "agency.owner.invite":
       return `Email an owner invitation for ${who} to ${s("email")}. Any earlier open owner invitation stops working. The owner account is created only if they accept within 7 days.`;
     case "agency.suspend":
       return `Suspend ${who} (cause: ${s("cause")}). Its commission keeps being recorded but is held, it cannot submit invoices and none is approved.${p.cause === "for_cause" ? " A for-cause hold opens that only the owner's recorded decision can close." : ""}`;
     case "agency.reinstate":
       return `Reinstate ${who}: it can submit invoices again. Held commission is not released by this; the owner records that.`;
-    case "agency.close":
-      return `Close ${who} for good (cause: ${s("cause")}). It can never reopen; every partnership it has with a creator ends; its open invitations are withdrawn; everyone signed in to its portal is signed out and cannot sign in again. No money moves: invoices already submitted stay reviewable and nothing it has earned is cancelled.`;
+    case "agency.close": {
+      // agency_portal_access (0080): only these two causes leave a closed agency its restricted portal
+      const access = ["agency_request", "admin_decision"].includes(s("cause"))
+        ? "is signed out, but can sign in again to see its balance and submit invoices for what it earned, unless a for-cause hold keeps it locked out"
+        : "is signed out and cannot sign in again";
+      return `Close ${who} for good (cause: ${s("cause")}). It can never reopen; every partnership it has with a creator ends; its open invitations are withdrawn; everyone signed in to its portal ${access}. No money moves: invoices already submitted stay reviewable and nothing it has earned is cancelled.`;
+    }
     case "agency.classify":
       return p.classification === "real"
-        ? `Mark ${who} as a real agency: the public statistics count it and its creators. Nothing else changes: not its partnerships, commission, invoices or holds.`
-        : `Mark ${who} as a test agency: the public statistics leave it and its creators out. Nothing else changes: not its partnerships, commission, invoices or holds.`;
+        ? `Mark ${who} as a real agency: the public statistics count it and its creators, and financial reports made from now on show its money as real. Nothing else changes: not its partnerships, commission, invoices or holds.`
+        : `Mark ${who} as a test agency: the public statistics leave it and its creators out, and financial reports made from now on show its money apart, as test. Nothing else changes: not its partnerships, commission, invoices or holds.`;
     case "creator.classify":
       return p.classification === "real"
-        ? `Mark ${s("creators")} creator(s) as real: ${who}. The public statistics count a real creator unless it belongs to an agency that is not marked real. Nothing else changes: not its page, donations, fees, commission or payouts.`
-        : `Mark ${s("creators")} creator(s) as a test: ${who}. The public statistics leave them and all their donations out. Nothing else changes: not their pages, donations, fees, commission or payouts.`;
+        ? `Mark ${s("creators")} creator(s) as real: ${who}. The public statistics count a real creator unless it belongs to an agency that is not marked real, and financial reports made from now on show their money as real. Nothing else changes: not its page, donations, fees, commission or payouts.`
+        : `Mark ${s("creators")} creator(s) as a test: ${who}. The public statistics leave them and all their donations out, and financial reports made from now on show their money apart, as test. Nothing else changes: not their pages, donations, fees, commission or payouts.`;
     case "agency.commission.release":
       return `Release ${s("count")} held commission${p.count === 1 ? "" : "s"} of ${who}, ${major(Number(p.net_minor), s("currency"))} in total. This only lifts the hold: the agency can then count the amount toward an invoice. Nothing is paid, and a release cannot be taken back here. Reason: ${s("reason")}`;
     case "agency.affiliation.clear":
@@ -130,12 +174,18 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Record again that the invoice ${who} was paid by ${s("method")} (reference ${s("reference")}), correcting the voided record. The voided record stays; this changes the record only and moves no money.`;
     case "agency.verification.record":
       return s("action") === "revoke"
-        ? `Revoke the verification of ${who}: approving and paying its invoices stops at once.`
-        : `Record that the identity and payment details of ${who} are verified (masked details only). It lets its invoices be approved and, once agency payments are switched on, paid. It pays nothing.`;
+        ? `Revoke the verification of ${who}: approving and paying its invoices stops at once. Reason: ${s("reason")}. The approval covers exactly this verification (${s("verification_id")}), this reason and the evidence recorded with it (fingerprint ${s("evidence_sha256").slice(0, 12)}…).`
+        : `Record that ${who} is verified in ${s("country_code")} with these identity and payment details: ${VERIFICATION_FIELDS.filter(
+            ([key]) => p[key] != null,
+          )
+            .map(([key, label]) => `${label}: ${s(key)}`)
+            .join(
+              "; ",
+            )}.${p.reason == null ? "" : ` Reason: ${s("reason")}.`} The approval covers exactly these details and the evidence you entered (fingerprint ${s("evidence_sha256").slice(0, 12)}…): change anything and it must be approved again. It lets its invoices be approved and, once agency payments are switched on, paid. It pays nothing.`;
     case "agency.affiliation.activate":
       return `Activate the partnership ${who}: it becomes effective from now. No commission is earned for anything before now and no money moves. It is refused while the identity check against existing creators is unavailable or finds a match.`;
-    case "payments.refund.confirm":
-      return `Record that the refund of the duplicate payment ${who} was made (Razorpay) or asked of the partner (Stripe), reference ${s("reference")}: "${s("reason")}". The payment then reads "confirmed", not "refunded": a refund counts only with the provider's signed evidence. This only records it: it never refunds anything and moves no money.`;
+    case "payment.refund.confirm":
+      return `Record that the refund of the duplicate payment ${payment()} was ${p.provider === "stripe" ? "asked of the partner" : "made in the provider's dashboard"}, reference ${s("reference")}: "${s("reason")}". The payment then reads "confirmed", not "refunded": a refund counts only with the provider's signed evidence. It cannot be taken back here. This only records it: it never refunds anything and moves no money.`;
     case "creator.soundboard":
       return p.enabled === true
         ? `Allow ${who} to use the Custom Soundboard. Its owner still has to accept the Custom Soundboard terms.`
@@ -164,14 +214,19 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
 type Mode = "passkey" | "draft" | "confirm";
 
 export function useApproval() {
-  const [asked, setAsked] = useState<{ action: StepUpAction; mode: Mode; who?: string } | null>(null);
+  const [asked, setAsked] = useState<{
+    action: StepUpAction;
+    mode: Mode;
+    who?: string;
+    owner?: NewOwner;
+  } | null>(null);
   const answer = useRef<((yes: boolean) => void) | null>(null);
   const approve = useCallback(
-    (action: StepUpAction, mode: Mode = "passkey", who?: string) =>
+    (action: StepUpAction, mode: Mode = "passkey", who?: string, owner?: NewOwner) =>
       new Promise<boolean>((resolve) => {
         answer.current?.(false); // an approval still open elsewhere on the page is declined, never left hanging
         answer.current = resolve;
-        setAsked({ action, mode, who });
+        setAsked({ action, mode, who, owner });
       }),
     [],
   );
@@ -188,7 +243,7 @@ export function useApproval() {
       <h3 id="approval-heading" className="text-base font-semibold">
         {asked.mode === "passkey" ? "Approve with your passkey" : "Confirm this change"}
       </h3>
-      <p>{describe(asked.action, asked.who)}</p>
+      <p>{describe(asked.action, asked.who, asked.owner)}</p>
       {asked.mode === "draft" && (
         <p className="text-muted-foreground">
           No passkey is used yet: passkey approval is not switched on, so confirming sends it straight away.
@@ -236,11 +291,11 @@ const NOT_CONFIRMED = {
 };
 
 /**
- * A sensitive change. Enforcement "active": withStepUp, whose single approval shows the API's own exact values. Any
- * other state: the API never asks for a passkey, so the same plain-words confirmation is shown first, with the values
- * about to be sent (`preview`), and only a confirmation sends the request (once, no grant). `passkey: false`: a change
+ * A sensitive change. Enforcement "active": withStepUp, asked first with `preview` (the values about to be sent). Any
+ * other state: the API never asks for a passkey, so the same plain-words confirmation is shown first, with the
+ * same values, and only a confirmation sends the request (once, no grant). `passkey: false`: a change
  * no route binds to a passkey (suspend, sessions/revoke) that is still always asked first. `always`: the API asks for
- * the passkey in every enforcement state.
+ * the passkey in every enforcement state, so its first answer comes before any change and gives the exact values.
  */
 export function useGuard(ctx: Ctx) {
   const { approve, panel, cancel } = useApproval();
@@ -248,14 +303,20 @@ export function useGuard(ctx: Ctx) {
     expect: Expected & { target: string },
     preview: Record<string, unknown>,
     send: (grant: string | null) => Promise<ApiResult<T>>,
-    { passkey = true, who, always = false }: { passkey?: boolean; who?: string; always?: boolean } = {},
+    {
+      passkey = true,
+      who,
+      always = false,
+      owner,
+    }: { passkey?: boolean; who?: string; always?: boolean; owner?: NewOwner } = {},
   ): Promise<ApiResult<T>> => {
     // always: a step-up the API requires even while enforcement is draft: never the draft shortcut
     if (always || (passkey && ctx.enforcement === "active"))
       return withStepUp({
         send,
         expect,
-        approve: (a) => approve(a, "passkey", who),
+        preview: always ? undefined : { action: expect.action, target: expect.target, params: preview },
+        approve: (a) => approve(a, "passkey", who, owner),
         api: adminApi,
         admin: ctx.admin,
         credentials: ctx.credentials,
@@ -265,6 +326,7 @@ export function useGuard(ctx: Ctx) {
         { action: expect.action, target: expect.target, params: preview },
         passkey ? "draft" : "confirm",
         who,
+        owner,
       ))
         ? send(null)
         : (NOT_CONFIRMED as ApiResult<T>))();

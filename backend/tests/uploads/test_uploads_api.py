@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from app.public.service import PublicService
+from app.security.media_ids import MediaIds
 from app.security.nonce_store import InMemoryNonceStore
 from app.security.crypto import hmac_sha256_hex
 from app.security.upload_grant import GRANT_TTL_MS, issue_upload_grant
@@ -227,7 +228,7 @@ def test_voice_upload_real_recording(client, world):
     grant = get_grant(client)
     r = upload(client, "voice", REAL_VOICE, "audio/webm;codecs=opus", grant)
     assert r.status_code == 201 and r.headers["cache-control"] == "no-store"
-    assert set(r.json()) == {"voice_message_url"}
+    assert set(r.json()) == {"upload_id", "voice_message_url"}
     m = VOICE_URL.match(r.json()["voice_message_url"])
     assert m and m.group(1) == "creator-a" and int(m.group(2)) == NOW
     key = r.json()["voice_message_url"].removeprefix("https://media.example.test/")
@@ -236,6 +237,16 @@ def test_voice_upload_real_recording(client, world):
     assert 1435 <= int(stored.metadata["duration-ms"]) <= 1445 and set(stored.metadata) == {"duration-ms"}
     assert f"upload:{grant.split('.')[3]}" in world.nonces  # burned in the nonce store
     assert world.limiter.calls[-1] == ("ip:testclient", "upload:voice", 5, 60)
+
+
+def test_the_upload_id_names_the_stored_file_and_shows_nothing_of_it(client, world):
+    for kind, data, ct, field in (("voice", REAL_VOICE, "audio/webm", "voice_message_url"),
+                                  ("media", GIF, "image/gif", "media_url")):
+        out = upload(client, kind, data, ct, get_grant(client, kind=kind)).json()
+        key = MediaIds(SecretStr(GRANT_SECRET)).upload_key(out["upload_id"], "creator-a", kind)
+        assert key in world.store.objects and out[field].endswith("/" + key)
+        assert out["upload_id"].split(".")[1] not in key
+        assert not any(x in out["upload_id"] for x in ("creator", "http", "/", "voice", "media"))
 
 
 def test_voice_object_names_are_unique_random_and_server_chosen(client, world):
@@ -414,7 +425,7 @@ def test_unknown_or_inactive_creator_uploads_are_404(client):
 def test_media_upload_each_type(client, world, data, ct, ext, media_type):
     r = upload(client, "media", data, ct, get_grant(client, kind="media"))
     assert r.status_code == 201 and r.headers["cache-control"] == "no-store"
-    assert set(r.json()) == {"media_url", "media_type"} and r.json()["media_type"] == media_type
+    assert set(r.json()) == {"upload_id", "media_url", "media_type"} and r.json()["media_type"] == media_type
     m = MEDIA_URL.match(r.json()["media_url"])
     assert m and m.group(1) == "creator-a" and m.group(4) == ext
     stored = world.store.objects[r.json()["media_url"].removeprefix("https://media.example.test/")]
