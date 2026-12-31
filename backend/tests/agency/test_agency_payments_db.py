@@ -165,12 +165,16 @@ RECORD = ("SELECT o_result FROM public.agency_invoice_payment_record(%s, %s, cur
 
 
 def failed_checks(invoice: str) -> list[str]:
-    """Of its one payment, and the same on the exception that goes with it."""
+    """Of its one payment, and the same on the exception that goes with it. Never cleared, so the transfer stays
+    unauthorized and the owner is told."""
     with fixture_db() as conn:
-        (row,) = conn.execute("SELECT p.failed_checks, x.failed_checks FROM public.agency_invoice_payments p LEFT JOIN "
-                              "public.agency_transfer_exceptions x ON x.id = p.exception_id WHERE p.invoice_id = %s",
-                              (invoice,)).fetchall()
+        (row,) = conn.execute("SELECT p.failed_checks, x.failed_checks, x.\"authorization\" FROM "
+                              "public.agency_invoice_payments p LEFT JOIN public.agency_transfer_exceptions x "
+                              "ON x.id = p.exception_id WHERE p.invoice_id = %s", (invoice,)).fetchall()
+        told = conn.execute("SELECT severity FROM public.system_alerts WHERE context ->> 'invoice_id' = %s "
+                            "AND context ->> 'kind' = 'agency_transfer_exception'", (invoice,)).fetchall()
     assert row[0] == row[1]
+    assert row[2] == "none" and told == [("error",)], (row, told)
     return row[0]
 
 

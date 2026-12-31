@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 
 from tests.agency.test_agency_invoicing_db import ADMIN_INV, INV, balance, store  # noqa: F401 (store: the fixture)
 from tests.agency.test_agency_payment_safeguards_db import books, payable
+from tests.agency.test_agency_payout_countries_db import country, relocate
 from tests.agency.test_agency_payments_db import (  # noqa: F401 (_forget_switches, enabled: fixtures)
     _forget_switches,
     approved,
@@ -404,6 +405,51 @@ def test_a_clearance_is_not_given_while_payments_are_closed(enabled, store, impo
     with db() as conn:
         assert conn.execute(CHECK, (known,)).fetchone()[0]["result"] == "payments_disabled"
     assert rows("SELECT count(*) FROM public.agency_invoice_clearances WHERE invoice_id = %s", invoice)[0][0] == 0
+
+
+def fail_condition(change: str, agency: str, code: str) -> None:
+    """TEST-ONLY: from here on one payment condition of this agency fails. None of these ends a clearance already
+    given (a revoked verification is a new row and would)."""
+    if change in ("country_off", "currency_off"):
+        country(code, change == "currency_off", ("USD",) if change == "currency_off" else ())
+        return
+    if change == "moved":  # the newest verification is for the country it was in
+        relocate(agency, "XZ")
+        return
+    with fixture_db() as conn:
+        if change in ("suspended", "closed"):  # closed without a closure record: no portal access
+            conn.execute("UPDATE public.agencies SET status = %s WHERE id = %s", (change, agency))
+            return
+        affiliation = None  # a hold on the whole agency
+        if change == "negative":  # a hold on the partnership only: its commission leaves the balance
+            affiliation = conn.execute("SELECT affiliation_id FROM public.agency_commission_accruals WHERE "
+                                       "agency_id = %s LIMIT 1", (agency,)).fetchone()[0]
+        conn.execute("INSERT INTO public.agency_for_cause_holds (agency_id, affiliation_id, opened_by, note, "
+                     "recorded_by) VALUES (%s, %s, 'owner', 'test hold', 'test')", (agency, affiliation))
+
+
+@pytest.mark.parametrize("change, answer", [
+    ("suspended", "agency_suspended"),
+    ("hold", "for_cause_hold"),
+    ("closed", "agency_closed"),
+    ("moved", "agency_unverified"),
+    ("country_off", "country_not_enabled"),
+    ("currency_off", "currency_not_enabled"),
+    ("negative", "negative_balance"),
+])
+def test_a_failed_condition_is_not_cleared_and_stops_one_already_cleared(enabled, store, importer,  # noqa: F811
+                                                                         change, answer):
+    """A transfer that happened anyway is recorded, so these two are where a failed condition stops the money."""
+    _, agency, invoice = invoice_of(enabled, f"aclr-no-{change}", "XS")
+    _, known_agency, known = invoice_of(enabled, f"aclr-known-{change}", "XT")
+    cleared(importer, known)
+    fail_condition(change, agency, "XS")
+    fail_condition(change, known_agency, "XT")
+    assert clear(importer, invoice)["result"] == answer
+    assert rows("SELECT count(*) FROM public.agency_invoice_clearances WHERE invoice_id = %s", invoice)[0][0] == 0
+    assert events(invoice) == []
+    with db() as conn:
+        assert conn.execute(CHECK, (known,)).fetchone()[0]["result"] == answer
 
 
 @pytest.mark.parametrize("change", ["bank", "approver"])
