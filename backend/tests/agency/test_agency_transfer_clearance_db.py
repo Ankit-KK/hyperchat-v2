@@ -1117,8 +1117,8 @@ def test_a_list_longer_than_the_page_takes_says_so(enabled, store, importer):  #
             conn.execute(sql, (invoice,))
             conn.execute(f"ALTER TABLE {table} ENABLE TRIGGER USER")
 
-    as_owner(f"INSERT INTO {table} SELECT c.* FROM {table} x CROSS JOIN generate_series(1, 1000) CROSS JOIN LATERAL "
-             "jsonb_populate_record(x, jsonb_build_object('id', gen_random_uuid(), 'grant_id', NULL, "
+    as_owner(f"INSERT INTO {table} SELECT c.* FROM {table} x CROSS JOIN generate_series(1, 1000) g CROSS JOIN LATERAL "
+             "jsonb_populate_record(x, jsonb_build_object('id', md5(x.id::text || g::text)::uuid, 'grant_id', NULL, "
              "'failed_checks', x.failed_checks || 'not_signed'::text)) c WHERE x.invoice_id = %s")
     try:
         answer = a.get(url).json()
