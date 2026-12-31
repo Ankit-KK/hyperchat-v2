@@ -49844,10 +49844,10 @@
   }
  },
  "heads": {
-  "0156": "a8a1c151c175cd181ad9b3cc6b5ffeacd272e1b8d602ec702028c440342b266b"
+  "0156": "083d510e9b6181aa37e2f38e9f4487f9b4ee6dac30b1adcc5f13229c50d7a113"
  },
  "snapshots": {
-  "a8a1c151c175cd181ad9b3cc6b5ffeacd272e1b8d602ec702028c440342b266b": {
+  "083d510e9b6181aa37e2f38e9f4487f9b4ee6dac30b1adcc5f13229c50d7a113": {
    "column_acl": [
     [
      "donations",
@@ -53450,7 +53450,7 @@
     "ledger_admin_creator_fee": "738b5a7b58fa59d1b8d39d2217eed166",
     "ledger_admin_creator_rates": "418742c24baf988c54c3525c8fe7eea3",
     "ledger_admin_entries": "580199c0981e5fef88769a84da63a334",
-    "ledger_admin_settlement_lines": "0adb5a94c8846e36613866dff18495a4",
+    "ledger_admin_settlement_lines": "83547a3d921d727159ff035f6943630e",
     "ledger_admin_summary": "49bdfd88b808bb807b606ba29babc2f3",
     "ledger_carry_forward": "f0660f00735cbe371e692b8f8f05ca1d",
     "ledger_creator_adjustments_list": "fc1bd4d4cfc449c18d7b569e95ea991d",
