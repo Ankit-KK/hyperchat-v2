@@ -20,8 +20,12 @@ exists.
   `contact_email`, optional `website` and up to 5 `social_links` (https only), `description` (up to 2000 characters,
   line breaks allowed), and the accepted terms: `terms_version`, `terms_sha256`, `accept_terms: true`.
 - The terms must be exactly `HYPERCHAT_AGENCY_TERMS_VERSION` and `HYPERCHAT_AGENCY_TERMS_SHA256` (the SHA-256 of the
-  text the frontend shows); both are recorded with the application. While either is unset the form answers **503**:
+  text the frontend shows); both are recorded with the application. Other terms, or `accept_terms: false`, answer **400**
+  with `"code": "terms_not_accepted"`: the page reads the current terms again. While either is unset the form answers **503**:
   the programme is closed until the operator configures the owner's terms.
+- `GET /api/v1/public/legal/agency-terms` (public, no cookies, `Cache-Control: no-store`) names the terms the form
+  accepts now: `{"agency_terms": {"version": "...", "sha256": "..."}}`, or `{"agency_terms": null}` while either setting
+  is unset. It never returns the text, and it does not promise that the form is reachable.
 - One open or approved application per address. A repeat gets the same `201 {"status": "received"}` and stores
   nothing. A rejected applicant may apply again; the new application is a new row and the old one keeps its history.
 - The form creates no account and no agency.

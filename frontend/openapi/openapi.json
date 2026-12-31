@@ -651,6 +651,43 @@
         "title": "AgencySuspendIn",
         "type": "object"
       },
+      "AgencyTermsDocument": {
+        "properties": {
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "sha256"
+        ],
+        "title": "AgencyTermsDocument",
+        "type": "object"
+      },
+      "AgencyTermsStatus": {
+        "properties": {
+          "agency_terms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgencyTermsDocument"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "agency_terms"
+        ],
+        "title": "AgencyTermsStatus",
+        "type": "object"
+      },
       "AmountTier": {
         "additionalProperties": false,
         "properties": {
@@ -16883,6 +16920,28 @@
         "summary": "Hypersounds",
         "tags": [
           "public"
+        ]
+      }
+    },
+    "/api/v1/public/legal/agency-terms": {
+      "get": {
+        "description": "The Partner Program terms an application must accept now, by version and text hash (never the text); null while\napplications are closed because no terms are configured.",
+        "operationId": "agency_terms_api_v1_public_legal_agency_terms_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyTermsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Agency Terms",
+        "tags": [
+          "agency"
         ]
       }
     },

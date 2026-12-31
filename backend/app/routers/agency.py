@@ -5,7 +5,7 @@ ClipWave route accepts anything defined here.
 """
 
 import psycopg
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
@@ -28,6 +28,15 @@ NO_STORE = {"Cache-Control": "no-store"}
 class AgencyApplicationReject(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: StrictStr = Field(max_length=500)
+
+
+class AgencyTermsDocument(BaseModel):
+    version: str
+    sha256: str
+
+
+class AgencyTermsStatus(BaseModel):
+    agency_terms: AgencyTermsDocument | None  # None: applications are closed
 
 
 def _service(request: Request) -> AgencyApplicationService:
@@ -58,6 +67,18 @@ async def _guard(request: Request) -> AgencyApplicationService:
     return service
 
 
+@public_router.get("/legal/agency-terms")
+async def agency_terms(request: Request, response: Response) -> AgencyTermsStatus:
+    """The Partner Program terms an application must accept now, by version and text hash (never the text); null while
+    applications are closed because no terms are configured."""
+    settings = request.app.state.settings
+    response.headers.update(NO_STORE)
+    if not (settings.agency_terms_version and settings.agency_terms_sha256):
+        return AgencyTermsStatus(agency_terms=None)
+    return AgencyTermsStatus(agency_terms=AgencyTermsDocument(version=settings.agency_terms_version,
+                                                             sha256=settings.agency_terms_sha256))
+
+
 @public_router.post("/agency-applications", status_code=201)
 async def create_agency_application(body: AgencyApplicationRequest, request: Request, background: BackgroundTasks,
                                     service: AgencyApplicationService = Depends(_guard)):
@@ -69,7 +90,8 @@ async def create_agency_application(body: AgencyApplicationRequest, request: Req
         raise UNAVAILABLE
     if not body.accept_terms or (body.terms_version, body.terms_sha256) != (settings.agency_terms_version,
                                                                             settings.agency_terms_sha256):
-        raise ApiError(400, "Accept the current Partner Program terms to apply", "terms_not_accepted")
+        return JSONResponse({"error": "Accept the current Partner Program terms to apply", "code": "terms_not_accepted"},
+                            status_code=400, headers=NO_STORE)  # the page reads the current terms again on this code
     try:
         created = await service.repo.add(body)
     except psycopg.Error:

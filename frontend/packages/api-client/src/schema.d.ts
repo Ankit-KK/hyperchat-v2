@@ -3901,6 +3901,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/legal/agency-terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agency Terms
+         * @description The Partner Program terms an application must accept now, by version and text hash (never the text); null while
+         *     applications are closed because no terms are configured.
+         */
+        get: operations["agency_terms_api_v1_public_legal_agency_terms_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/legal/viewer-terms": {
         parameters: {
             query?: never;
@@ -4691,6 +4712,17 @@ export interface components {
             cause: "agency_request" | "admin_decision" | "for_cause";
             /** Note */
             note: string;
+        };
+        /** AgencyTermsDocument */
+        AgencyTermsDocument: {
+            /** Sha256 */
+            sha256: string;
+            /** Version */
+            version: string;
+        };
+        /** AgencyTermsStatus */
+        AgencyTermsStatus: {
+            agency_terms: components["schemas"]["AgencyTermsDocument"] | null;
         };
         /** AmountTier */
         AmountTier: {
@@ -13437,6 +13469,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Hypersounds"];
+                };
+            };
+        };
+    };
+    agency_terms_api_v1_public_legal_agency_terms_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgencyTermsStatus"];
                 };
             };
         };
