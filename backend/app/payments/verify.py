@@ -270,9 +270,13 @@ ALERT_GAPS = (
     "AND NOT EXISTS (SELECT 1 FROM public.system_alerts a WHERE a.context ->> 'kind' = "
     "'payment_evidence_unattributed' AND a.context ->> 'key' = p.webhook_event_id::text) "
     "ORDER BY 1, 2")
-RECONCILER_FINDINGS = ("SELECT f.provider_ref, f.provider_payment_id, f.amount, f.currency, EXISTS (SELECT 1 FROM "
+RECONCILER_FINDINGS = ("SELECT f.kind, f.provider_ref, f.provider_payment_id, f.provider_status, f.amount, f.currency, "
+                       "EXISTS (SELECT 1 FROM "
                        "public.stripe_reconciler_resolutions r WHERE r.finding_id = f.id) AS resolved "
                        "FROM public.stripe_reconciler_findings f ORDER BY f.id")
+# 0153 (Q92-G6): what Stripe showed at its latest listing of each refund and dispute
+RECONCILER_LAST_SEEN = ("SELECT provider_ref, provider_status, amount, currency "
+                        "FROM public.stripe_reconciler_last_seen ORDER BY provider_ref")
 ADOPTION_GAPS = ("SELECT p.webhook_event_id::text AS webhook_event_id, p.provider_payment_id, d.id::text AS donation_id "
                  "FROM public.payment_integrity_pending p JOIN public.donations d "
                  "ON d.provider_payment_id = p.provider_payment_id AND d.payment_provider = 'stripe' "
@@ -1428,7 +1432,14 @@ _HISTORY_PAYMENT = {
 }
 HISTORY_COLUMNS = {**_HISTORY_PAYMENT, "kyc_identity_match_resolutions": ("created_at", "reviewer_user_id"),
                    "onboarding_settings_events": ("auto_activation", "created_at"), "stepup_events": ("at", "event")}
+# 0150: read by the same function; each of its rows names an administrator
+_HISTORY_OWNER_RECORDS = {
+    "ledger_creator_reserve_events": ("actor_user_id", "recorded_at", "streamer_id"),
+    "ledger_adjustments": ("actor_user_id", "recorded_at", "streamer_id"),
+    "ledger_payout_restore_confirmations": ("actor_user_id", "confirmed_at"),
+}
 _HISTORY_ARGS = "p_since timestamp with time zone, p_until timestamp with time zone"
+
 
 # 0054 (P5): the state columns the runtime roles may UPDATE, the monitor's donations columns, the new definers
 _P5_RUNTIME = ("hyperchat_app", "hyperchat_worker")
@@ -1457,6 +1468,8 @@ _RESERVE_TABLES = ("ledger_platform_reserve_limits", "ledger_platform_reserve_mo
 _OWNER_RECORD_TABLES = ("ledger_settlement_transfers", "ledger_settlement_transfer_payouts",  # 0124
                         "ledger_settlement_transfer_retentions", "ledger_settlement_retention_classes",
                         "ledger_settlement_documents", "ledger_settlement_transfer_deductions")
+_DEBT_RECORD_TABLES = ("ledger_payout_instruction_shares", "ledger_reinstatement_marks", "ledger_reinstatement_notes")
+_RESERVE_STEP_TABLES = ("ledger_creator_reserve_events", "ledger_payout_restore_confirmations")  # 0150
 _PAYOUT_EXPORT_PINS = {  # md5(prosrc), read on PG17 (CI is PG17 only); the replaced 0090 functions (every payout action
     # now takes the payout lock through ledger_payout_lock; the close applies 0084's blocks, LB-0090), the W4 check, the
     # export, and the L2 fence's lock helper and trigger function; reject is owner-only (owner decision 12-13)
@@ -3178,6 +3191,203 @@ HEAD_DELTAS = {
               "admin_account_record": "939768d2ef95e45ecaad8524939477ea",
               "auth_guard_sessions": "1bfbf3524817fb930e8d49a3a8b97907"},
     ),
+    "0150": _delta(
+        "creator reserves, adjustments with the recorded owner's passkey, and one confirmation after a restore (owner "
+        "2026-12-25, draft). Five append-only owner-owned tables (hyperchat_readonly SELECT; the verifier reads none of "
+        "their rows). ledger_shadow_adjustment_record is now a hyperchat_app definer that takes the recorded owner's "
+        "step-up grant instead of an administrator's id; ledger_creator_reserve_record and "
+        "ledger_payout_restore_confirm take the same grant, and ledger_adjustments_guard refuses a row of the three "
+        "tables without it. The payout figures add up ledger_payout_shares, which gives per donation and adjustment what is settled and "
+        "held; every calculation stores them, records which rejection uncovered which debt (a note, no money), and stops a "
+        "creator whose records do not explain what is owed; a write-off that was too high stops one until the recorded owner has "
+        "decided on it with a passkey (a deduction that names it, or an amount left, which moves no money). An exported payout "
+        "counts for good. The batch check refuses, and "
+        "the batch close leaves out, a creator whose newest reserve step is another one than the instruction's. A trigger "
+        "on the payout batches, voids, events, manifests, exports, deliveries, clearances, shares, marks and notes refuses a row until the recorded "
+        "owner has confirmed the reserves, adjustments, exports and voided exported lines of this database; until then the "
+        "walk's first step expires and voids nothing, no payout is calculated and its last one closes no batch. 0097's payout fence joins the reserve "
+        "steps and "
+        "payment_recovery_events. A payout step reads the gate and the payment blocks once for all its creators (payout_blocks_of, "
+        "owner only). admin_closed_history also reads who recorded the three kinds of row and when. "
+        "payment_payout_block_rows and payment_evidence_fp read the current evidence once a call instead of once per paid "
+        "donation; their results are unchanged.",
+        functions={"ledger_shadow_adjustment_record": _fn(
+                       "p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, "
+                       "p_evidence_sha256 text, p_follows bigint, p_undoes bigint, p_recorded_at timestamp with time zone, "
+                       "p_covers text, p_resolves bigint", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_creator_reserve_record": _fn(
+                       "p_streamer uuid, p_kind text, p_step text, p_previous bigint, p_amount_inr_paise bigint, "
+                       "p_rate_bp integer, p_reason text, p_creator_text text, p_release_condition text, p_review_on date, "
+                       "p_evidence_ref text, p_evidence_sha256 text, p_recorded_at timestamp with time zone", "jsonb", "plpgsql",
+                       _SPT_ONLY),
+                   "ledger_payout_restore_confirm": _fn(
+                       "p_database text, p_fingerprint text, p_reserve_steps bigint, p_adjustments bigint, "
+                       "p_exports bigint, p_exported_voids bigint, p_reason text, p_evidence_ref text, "
+                       "p_evidence_sha256 text", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_creator_reserves_list": _fn(
+                       "p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer", "record", "plpgsql", _SPT_ONLY,
+                       "s"),
+                   "ledger_creator_adjustments_list": _fn(
+                       "p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer", "record", "plpgsql", _SPT_ONLY,
+                       "s"),
+                   "ledger_payout_restore_state": _fn("p_actor uuid", "record", "plpgsql", _SPT_ONLY, "s"),
+                   "ledger_creator_reserve_own": _fn("p_streamer uuid", "jsonb", "sql", _SPT_ONLY, "s"),
+                   "ledger_donation_arrived": _fn("p_donation uuid", "timestamp with time zone", "sql", _SPT_ONLY, "s"),
+                   "ledger_creator_reserve_steps": _fn("p_streamer uuid", "jsonb", "sql", _SPT_ONLY, "s"),
+                   "ledger_owner_records_state": _fn(
+                       "OUT o_intact boolean, OUT o_reserve_steps bigint, OUT o_adjustments bigint, OUT o_exports bigint, "
+                       "OUT o_exported_voids bigint, OUT o_fingerprint text",
+                       "record", "sql", _SPT_ONLY, "s"),
+                   "ledger_payout_restore_confirmed": _fn("", "boolean", "sql", _SPT_ONLY, "s"),
+                   "ledger_payout_restore_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "ledger_creator_exported_batches": _fn("p_streamer uuid, p_until timestamp with time zone", "jsonb",
+                                                          "sql", _SPT_ONLY, "s"),
+                   "ledger_payout_shares": _fn(
+                       "p_streamer uuid, p_as_of timestamp with time zone, p_without bigint, p_amount bigint", "record", "sql",
+                       _SPT_ONLY, "s"),
+                   "ledger_creator_facts": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY, "s"),
+                   "ledger_standing_rejections": _fn("p_streamer uuid", "uuid[]", "sql", _SPT_ONLY, "s"),
+                   "ledger_not_counting": _fn("p_streamer uuid, p_at timestamp with time zone", "uuid[]", "sql", _SPT_ONLY,
+                                              "s"),
+                   "ledger_creator_debts": _fn(
+                       "p_streamer uuid, p_at timestamp with time zone, p_gone uuid[], p_skip bigint, p_marked boolean, "
+                       "p_today boolean", "record", "sql", _SPT_ONLY, "s"),
+                   "ledger_reinstatements_due": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY, "s"),
+                   "ledger_reinstatements_missing": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY, "s"),
+                   "ledger_reinstatement_unmarked": _fn("p_streamer uuid", "boolean", "sql", _SPT_ONLY, "s"),
+                   "ledger_reinstatement_record": _fn("p_streamer uuid", "void", "plpgsql", _SPT_ONLY),
+                   "ledger_write_offs_open": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY, "s"),
+                   "ledger_debt_problem": _fn("p_streamer uuid", "text", "plpgsql", _SPT_ONLY, "s"),
+                   "ledger_payout_open": _fn("p_streamer uuid", "boolean", "sql", _SPT_ONLY, "s"),
+                   "ledger_payout_stop": _fn("p_streamer uuid", "text", "plpgsql", _SPT_ONLY, "s"),
+                   "ledger_payout_batch_stopped": _fn("p_batch bigint", "boolean", "sql", _SPT_ONLY, "s"),
+                   "ledger_creator_money": _fn("p_streamer uuid, p_amount bigint", "jsonb", "sql", _SPT_ONLY, "s"),
+                   "ledger_creator_reserve_preview": _fn("p_actor uuid, p_streamer uuid, p_amount bigint", "record",
+                                                         "plpgsql", _SPT_ONLY, "s"),
+                   "ledger_creator_reinstatements_list": _fn(
+                       "p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer", "record", "plpgsql", _SPT_ONLY,
+                       "s"),
+                   "payout_blocks_of": _fn("p_streamers uuid[], p_as_of timestamp with time zone", "record", "plpgsql",
+                                           (*_SPT_ONLY, "jit=off"), "s")},
+        pins={"ledger_shadow_adjustment_record": "ebdc24664a668b98cb800d4d9e6d80a5",  # md5(prosrc)
+              "ledger_creator_reserve_record": "a277deced3411bb932ec79c485d89eff",
+              "ledger_payout_restore_confirm": "6c9abd597afd50e0a448b94dcfdac2b3",
+              "ledger_creator_reserves_list": "322310f16ed2b790841ba48074852c91",
+              "ledger_creator_adjustments_list": "fc1bd4d4cfc449c18d7b569e95ea991d",
+              "ledger_payout_restore_state": "a2c4c6c1697a396f88e92d541e492336",
+              "ledger_creator_reserve_own": "fb67cf68a85590c1c40fd8fc7d362292",
+              "ledger_donation_arrived": "a9d54c9571cb1d90b579ece06aa36548",
+              "ledger_creator_reserve_steps": "4620e01879a7917e5ea38447f082ecb4",
+              "ledger_owner_records_state": "10100d5c58990a02bc27c371065b208e",
+              "ledger_payout_restore_confirmed": "120677e96b259cc90d7fc5ae3a3e4638",
+              "ledger_payout_restore_guard": "79465085cf3ced6f7ab98c149551d7a4",
+              "ledger_creator_exported_batches": "18bce798e591509dc5cc5c42aa39bddb",
+              "ledger_payout_shares": "980fe1128ceff3962a4d1ed2074c270f",
+              "ledger_creator_facts": "4bd936e02249b40d6e45e15a9171f7cb",
+              "ledger_standing_rejections": "92bc7f62800e399f34082c2e59191319",
+              "ledger_not_counting": "3cfd4838d64e29a140b90005aaed9cef",
+              "ledger_creator_debts": "6ed90c5a04bd1afd14e06a7f24409910",
+              "ledger_reinstatements_due": "8a610ee9c1e91926d57c40f90803b868",
+              "ledger_reinstatements_missing": "24ab31e56ae1f4c8bda31ca91b17cad3",
+              "ledger_reinstatement_unmarked": "5ece905921c5911b5f3bc9d96095301b",
+              "ledger_reinstatement_record": "8e5d56f3897f22e736826a32f2d52ecf",
+              "ledger_write_offs_open": "326bfa174e436532dfbcd04fb9de5b40",
+              "ledger_debt_problem": "38bb6b5d3dc797d936281039ca535174",
+              "ledger_payout_open": "6145a7ee1c0fbe74098ea12e04af8211",
+              "ledger_payout_stop": "3d9c4f7ad79222a23e9a30e97d62f22a",
+              "ledger_payout_batch_stopped": "1855ad1e6b00181dc8054d5fec4f168d",
+              "ledger_creator_money": "ee61e058e1ff60bbc55d1fadb7a28137",
+              "ledger_creator_reserve_preview": "ea9be82e793a3871015a743b7f6a2abf",
+              "ledger_creator_reinstatements_list": "6be029c456d08a8e97eb64fcdddb2254",
+              "payout_blocks_of": "bd860e166f2ecb21a6b4f7af6d5b9514",
+              # the same rows and fingerprints, the current evidence read once a call
+              "payment_payout_block_rows": "5991ae2d378a70a2f7f5c333a9dd821c",
+              "payment_evidence_fp": "1caa9aa70ab95d1857ffd5764bb2aa3f",
+              "ledger_adjustments_guard": "b6f3367cdaecc3a788902fddffe1a539",  # from here on: replaced bodies
+              "ledger_payout_figures": "a23d1a673df235ce2fac1000cc901195",
+              "ledger_payout_batch_problem": "9eebe372f5c676702127280d15f0588a",
+              "ledger_payout_batch_close": "3cd76be6ddc934f1dade92d0c2bc8a04",
+              "ledger_payout_walk_prepare": "bfe8b31731b4576c8a7b56994226b1f1",
+              "ledger_payout_exported": "4efb8333ad8df4814576455e486ea506",
+              "ledger_payout_shadow_build": "b04d333fd4839a45d8b966fbfe2b5504",
+              "ledger_payout_batch_payment_block": "cb8f5b553ea9a11417e309fae6150e21",
+              "payout_blocks_in_force": "a611c56208bb7d6e555de089c21e8c80",
+              "ledger_payout_batch_reject": "9656eeef9adffae9cc776aa1e41f46b6",
+              "admin_closed_history": "bd27ba6890f9a0782ebed13353b61d87"},
+        triggers={**{(t, f"{t}_{suffix}"): spec for t in _RESERVE_STEP_TABLES for suffix, spec in (
+                      ("append_only", ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"}))),
+                      ("append_only_truncate", ("ledger_entries_append_only", "BEFORE", "STATEMENT",
+                                                frozenset({"TRUNCATE"}))),
+                      ("owner_guard", ("ledger_adjustments_guard", "BEFORE", "ROW", frozenset({"INSERT"}))))},
+                  **{(t, f"{t}_{suffix}"): spec for t in _DEBT_RECORD_TABLES for suffix, spec in (
+                      ("append_only", ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"}))),
+                      ("append_only_truncate", ("ledger_entries_append_only", "BEFORE", "STATEMENT",
+                                                frozenset({"TRUNCATE"}))))},
+                  **{(t, f"{t}_payout_fence"): ("payout_source_fence", "AFTER", "STATEMENT",
+                                                frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))
+                     for t in ("ledger_creator_reserve_events", "ledger_payout_instruction_shares",
+                               "payment_recovery_events")},
+                  **{(t, f"{t}_unconfirmed"): ("ledger_payout_restore_guard", "BEFORE", "ROW", frozenset({"INSERT"}))
+                     for t in ("ledger_payout_batches", "ledger_payout_instruction_voids", "ledger_payout_batch_events",
+                               "ledger_payout_manifests", "ledger_payout_exports", "ledger_payout_export_deliveries",
+                               "payment_payout_clearances", *_DEBT_RECORD_TABLES)}},
+        definers=frozenset({"ledger_shadow_adjustment_record", "ledger_creator_reserve_record",
+                            "ledger_payout_restore_confirm", "ledger_creator_reserves_list",
+                            "ledger_creator_adjustments_list", "ledger_payout_restore_state",
+                            "ledger_creator_reserve_own", "ledger_creator_reserve_preview",
+                            "ledger_creator_reinstatements_list", "ledger_payout_batch_stopped", "payout_blocks_of"}),
+        fn_acls={**{n: frozenset({"hyperchat_app"}) for n in (
+                     "ledger_shadow_adjustment_record", "ledger_creator_reserve_record", "ledger_payout_restore_confirm",
+                     "ledger_creator_reserves_list", "ledger_creator_adjustments_list", "ledger_payout_restore_state",
+                     "ledger_creator_reserve_own", "ledger_creator_reserve_preview", "ledger_creator_reinstatements_list",
+                     "ledger_payout_batch_stopped", "admin_closed_history")},  # the last: as in 0114, created again
+                 # the figures run with their caller's rights
+                 **{n: frozenset({"hyperchat_readonly"}) for n in ("ledger_donation_arrived",
+                                                                   "ledger_creator_reserve_steps",
+                                                                   "ledger_payout_shares")},
+                 **{n: frozenset() for n in ("ledger_owner_records_state", "ledger_payout_restore_confirmed",
+                                             "ledger_payout_restore_guard", "ledger_creator_exported_batches",
+                                             "ledger_creator_facts", "ledger_standing_rejections", "ledger_not_counting",
+                                             "ledger_creator_debts", "ledger_reinstatements_due",
+                                             "ledger_reinstatements_missing", "ledger_reinstatement_unmarked",
+                                             "ledger_reinstatement_record", "ledger_write_offs_open",
+                                             "ledger_debt_problem", "ledger_payout_open",
+                                             "ledger_payout_stop", "ledger_creator_money", "payout_blocks_of")}},
+        relations={t: {"data": False} for t in (*_RESERVE_STEP_TABLES, *_DEBT_RECORD_TABLES)},
+        table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in (*_RESERVE_STEP_TABLES, *_DEBT_RECORD_TABLES,
+                                                                  "ledger_adjustments")},  # the last: unchanged
+        column_acls={rel: frozenset((c, "hyperchat_history", "SELECT") for c in cols)
+                     for rel, cols in _HISTORY_OWNER_RECORDS.items()},
+        owners={"admin_closed_history": "hyperchat_history"},  # unchanged; that role drops it and creates it again
+        runtime_rights={t: frozenset() for t in (*_RESERVE_STEP_TABLES, *_DEBT_RECORD_TABLES)},
+        holdings={"hyperchat_history": frozenset({
+            ("function", f"public.admin_closed_history({_HISTORY_ARGS})", "", "OWNER"), ("schema", "public", "", "USAGE"),
+            *(("column", f"public.{rel}", c, "SELECT")
+              for rel, cols in {**HISTORY_COLUMNS, **_HISTORY_OWNER_RECORDS}.items() for c in cols)})},
+    ),
+    "0151": no_payment_delta("monthly reports and agency statements (Q-13): report_settings and report_versions "
+                             "(append-only; readonly SELECT only), information-only definers for hyperchat_app and "
+                             "hyperchat_ledger that read the ledger and write only report rows and two alert kinds. "
+                             "No PAY-15 payment object, role or grant on one changes"),
+    "0152": no_payment_delta("a reserved number without any change (Q-138): the payout result import stays postponed "
+                             "(Q-26) and is not implemented"),
+    "0153": _delta(
+        "Q92-G6 (0153): the Stripe reconciler compares the listed STATE of a refund or "
+        "dispute with the current signed evidence of its id (exact match; a status 0071 does not know is always a "
+        "finding) and keeps Stripe's latest listed state per id in stripe_reconciler_last_seen (owner-owned, written "
+        "only by payment_reconciler_record, hyperchat_readonly SELECT; 0097's payout fence trigger, since the block "
+        "reads it). A finding stands while it has no owner "
+        "resolution, the evidence does not agree and Stripe still shows it. payment_reconciler_record and "
+        "payment_payout_block_rows are re-rendered from 0088 with only that test changed (same signatures, owner, "
+        "SECURITY DEFINER, search path and EXECUTE). I20's replica applies the same rule from this head on.",
+        pins={"payment_reconciler_record": "6d7921dc4c107b50e9d1a061dbf29f15",  # md5(prosrc), computed from 0153
+              "payment_payout_block_rows": "ff017d3b0d1115c88594e8ae660f1b67"},
+        relations={"stripe_reconciler_last_seen": {"data": True}},
+        table_acls={"stripe_reconciler_last_seen": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"stripe_reconciler_last_seen": frozenset()},
+        triggers={("stripe_reconciler_last_seen", "stripe_reconciler_last_seen_payout_fence"): (
+            "payout_source_fence", "AFTER", "STATEMENT", frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
@@ -3793,6 +4003,8 @@ class Verifier:
         at_0088 = head in HEAD_DELTAS and head >= "0088"
         self.blocks_at = at_0088  # I20 reads the view in its phase, after I10 (a broken definer would abort here)
         self.findings_rows = q(RECONCILER_FINDINGS) if at_0088 else []  # I20's 8th reason (0088)
+        self.last_seen = ({r["provider_ref"]: r for r in each(q(RECONCILER_LAST_SEEN))}  # 0153: that reason's new rule
+                          if head in HEAD_DELTAS and head >= "0153" else None)
         self.alert_gaps = q(ALERT_GAPS) if at_0088 else []  # I21
         self.adoption_gaps = q(ADOPTION_GAPS) if at_0088 else []  # I22
         self.events_by_ref = defaultdict(list)
@@ -4051,6 +4263,7 @@ class Verifier:
         {(donation, reason, amount at risk): count} for every paid V2 donation in scope."""
         out = defaultdict(int)
         snaps, findings, signed = defaultdict(list), defaultdict(list), defaultdict(list)
+        last_seen = getattr(self, "last_seen", None)
         for o in self.budget.each(getattr(self, "stripe_snaps", ())):
             snaps[o["provider_payment_id"]].append(o)
         for f in self.budget.each(getattr(self, "findings_rows", ())):
@@ -4062,6 +4275,26 @@ class Verifier:
         def covered(f):  # 0088 (D1): signed evidence of the same id covering the finding's amount and currency
             return any(e["amount_paise"] is not None and e["amount_paise"] >= f["amount"]
                        and e["currency"] == f["currency"] for e in signed.get(f["provider_ref"], ()))
+
+        def agrees(f):  # 0153 (_agrees): the current evidence of the id, attributed or not, is exactly the listed state
+            events = self.events_by_ref.get(f["provider_ref"], ())
+            if not events or any(e["provider"] != "stripe" for e in self.budget.each(events)):
+                return False
+            now = max(self.budget.each(events), key=_rank_key)
+            top = _rank_key(now)[:2]
+            listed = ((None, stripe_integrity.REFUND_STATUS.get(f["provider_status"])) if f["kind"] == "refund"
+                      else stripe_integrity.DISPUTE_STATUS.get(f["provider_status"], (None, None)))
+            return (listed[1] is not None and (now["kind"], now["phase"], now["status"]) == (f["kind"], *listed)
+                    and now["currency"] == f["currency"] and now["amount_paise"] is not None
+                    and now["amount_paise"] >= f["amount"]
+                    and not _conflicting(e for e in self.budget.each(events) if _rank_key(e)[:2] == top))
+
+        def stands(f):
+            if last_seen is None:  # before 0153
+                return not f["resolved"] and not covered(f)
+            seen = last_seen.get(f["provider_ref"])
+            return (not f["resolved"] and not agrees(f)
+                    and (seen is None or all(seen[k] == f[k] for k in ("provider_status", "amount", "currency"))))
         for did, d in self.budget.each(self.budget.sort(self.donations.items())):
             if not (d["v2"] and d["payment_status"] == "success") or not self.in_scope_donation(did):
                 continue
@@ -4087,7 +4320,7 @@ class Verifier:
                                if r["kind"] == "refund" and r["status"] in ("processed", "pending"))
                 if any(o["currency"] != d["currency"] or o["snapshot"] > evidence for o in snaps.get(pid, ())):
                     out[(did, "reconciliation_mismatch", captured)] += 1
-                if any(not f["resolved"] and not covered(f) for f in findings.get(pid, ())):
+                if any(stands(f) for f in findings.get(pid, ())):
                     out[(did, "reconciler_unmatched", captured)] += 1
         return out
 
@@ -5105,7 +5338,7 @@ def verify(conn: psycopg.Connection, *, creator: str | None = None, donation: st
 # §2.7.2: the approved data statements (exact module constants); each is read through a bounded cursor
 _APPROVED_SQL = frozenset({
     FIRST, DONATIONS, STREAMERS, TOTALS, HISTORY, REVERSALS, CURRENT, EVIDENCE, ALL_EVENTS, EVALUATIONS, STATE, EVENTS,
-    STRIPE_SNAPSHOTS, BLOCKS_VIEW, ALERT_GAPS, ADOPTION_GAPS, RECONCILER_FINDINGS,
+    STRIPE_SNAPSHOTS, BLOCKS_VIEW, ALERT_GAPS, ADOPTION_GAPS, RECONCILER_FINDINGS, RECONCILER_LAST_SEEN,
     RUNS, CUT_ROWS, REF_EVENTS, FP_SETS, EVIDENCE_CUTS, FP_CUT, FP_NOW, CAT_ROLES, CAT_MEMBERS_16, CAT_MEMBERS_15,
     CAT_DATABASE, CAT_RELATIONS, CAT_SCHEMA, CAT_TABLE_RIGHTS, CAT_TABLE_RIGHTS_17, CAT_COLUMN_RIGHTS, CAT_FUNCTION_RIGHTS,
     CAT_SCHEMA_CREATE, CAT_FUNCTION_ACL, CAT_SCHEMA_ACL, CAT_TABLE_ACL, CAT_COLUMN_ACL, CAT_TRIGGERS, CAT_RULES,

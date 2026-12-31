@@ -67,8 +67,9 @@ NO_RUNTIME = "no runtime role may execute it"
 ELSEWHERE = {
     "agency_invoice_payment_record": "agency_invoice_payment_write asks", "agency_invoice_payment_correct":
     "agency_invoice_payment_write asks", "kyc_record_provider_status": NO_RUNTIME, "kyc_enforcement_log": NO_RUNTIME,
-    "ledger_shadow_adjustment_record": NO_RUNTIME,
     "donation_audio_replay": "a creator or moderator, not an administrator",
+    "report_request_range": "report_actor_ok asks; report_generate_core asks again after its wait and holds the session "
+                            "before it stores a report; an alert about wrong figures is written without that",
 }
 
 
@@ -168,11 +169,20 @@ def test_every_function_that_takes_an_administrators_name_asks_for_a_session_or_
     assert {name for name, (names, text, stable, _) in found.items() if not asks(names, text, stable)} == set(ELSEWHERE)
     assert {name for name, why in ELSEWHERE.items() if why == NO_RUNTIME and found[name][3]} == set()
     assert set(CALLS) <= set(found)
+    # the explanation of report_request_range is true: both questions refuse, the second one right after the report's lock
+    refuses = r"NOT public\.report_actor_ok\(p_actor\) THEN\n *RETURN QUERY SELECT 'not_authorized'::text[^;]*; RETURN;"
+    assert re.search(r"^ *IF " + refuses, found["report_request_range"][1], re.M)
+    core = found["report_generate_core"][1]
+    assert core.count("pg_advisory") == 1 and re.search(
+        r"^ *PERFORM pg_advisory_xact_lock\([^;]*;\n(?: *--.*\n)* *IF p_by = 'admin' AND " + refuses, core, re.M)
     # those that ask only through a helper; any weaker form of the question is not accepted
     only = {name for name, (names, text, stable, _) in found.items() if asks(names, text, stable)
             and "public.sessions" not in text}
     assert only == {"kyc_revoke_grace", "ledger_admin_creator_rates", "ledger_admin_fx", "ledger_admin_entries",
-                    "ledger_admin_summary", "ledger_settlement_preview", "ledger_settlement_transfer_preview"}
+                    "ledger_admin_summary", "ledger_settlement_preview", "ledger_settlement_transfer_preview",
+                    "ledger_creator_reserves_list", "ledger_creator_reserve_preview", "ledger_creator_reinstatements_list",
+                    "ledger_creator_adjustments_list", "ledger_payout_restore_state",
+                    "report_admin_list", "report_admin_get"}
     for name in only:
         names, text, stable, _ = found[name]
         question = f"public.admin_session_{'present' if stable else 'hold'}"

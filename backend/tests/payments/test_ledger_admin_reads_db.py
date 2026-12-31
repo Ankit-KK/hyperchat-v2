@@ -26,7 +26,8 @@ from tests.payments.test_ledger_fx_settlement_db import _settle as _settle_fx
 from tests.payments.test_ledger_payout_db import BUILD
 from tests.payments.test_ledger_settlement_db import _line, _preview
 from tests.payments.test_ledger_stripe_db import _stripe_paid
-from tests.payments.test_payout_batches_db import CLOSE, _creator as _payout_creator, _earn, gate_open  # noqa: F401
+from tests.payments.test_payout_batches_db import (  # noqa: F401 (confirmed, gate_open: autouse)
+    CLOSE, _creator as _payout_creator, _earn, confirmed, gate_open)
 from tests.payments.test_payout_fence_db import _dispute
 from tests.payments.test_reversals_b_db import _monitor_ran
 from tests.payments.verify_helpers import weaken_admin_check

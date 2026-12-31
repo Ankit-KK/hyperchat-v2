@@ -86,6 +86,11 @@ ACTIONS = {
     "ledger.settlement.import": "action",
     "ledger.settlement.receipt": "action",
     "ledger.settlement.transfer": "action",
+    # migration 0150: the recorded owner sets, changes or releases a creator's reserve, records an adjustment, or confirms
+    # the reserves and adjustments of this database after a restore
+    "ledger.creator.reserve": "action",
+    "ledger.creator.adjustment": "action",
+    "ledger.payout.restore_confirm": "action",
     "payout.batch.export": "action",  # 0097: the neutral CSV export of a manifested batch
     # migration 0099 (A5): an admin asks for a read-only settlement sync now (the sync unit runs it; no money moves)
     "ledger.settlement.sync": "action",
@@ -109,6 +114,8 @@ ACTIONS = {
     # migration 0134 (Q-111): an administrator confirms a queued refund, or resolves a captured payment (no money moves)
     "payment.refund.confirm": "action",
     "payment.capture.resolve": "action",
+    # migration 0151 (Q-13): the owner corrects a financial report (a new version; nothing is rewritten)
+    "report.correct": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")

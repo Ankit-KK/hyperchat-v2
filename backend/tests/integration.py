@@ -453,6 +453,10 @@ def cleanup_synthetic_agencies(owner) -> None:
         owner.execute("DELETE FROM public.agency_profile_events WHERE agency_id = ANY(%s)", (agencies,))
         owner.execute("ALTER TABLE public.agency_profile_events ENABLE TRIGGER agency_profile_events_append_only")
         owner.execute("DELETE FROM public.agency_profiles WHERE agency_id = ANY(%s)", (agencies,))
+    if owner.execute("SELECT to_regclass('public.report_versions')").fetchone()[0] is not None:  # 0151
+        owner.execute("ALTER TABLE public.report_versions DISABLE TRIGGER report_versions_append_only")
+        owner.execute("DELETE FROM public.report_versions WHERE agency_id = ANY(%s)", (agencies,))
+        owner.execute("ALTER TABLE public.report_versions ENABLE TRIGGER report_versions_append_only")
     if owner.execute("SELECT to_regclass('public.agency_for_cause_holds')").fetchone()[0] is not None:
         for table, where in (  # 0080: append-only for every role; releases and decisions name holds and events
                 ("agency_commission_hold_lift_items", "lift_id IN (SELECT id FROM "
@@ -619,8 +623,12 @@ def cleanup_synthetic_rows() -> None:
                 of_creators = ("instruction_id IN (SELECT id FROM public.ledger_payout_instructions "
                                f"WHERE streamer_id IN {creators})")
                 for table, where in (("ledger_payout_instruction_donations", of_creators),  # 0123
+                                     ("ledger_payout_instruction_shares", of_creators),  # 0150
+                                     ("ledger_reinstatement_notes", f"streamer_id IN {creators}"),  # before its marks
+                                     ("ledger_reinstatement_marks", f"streamer_id IN {creators}"),
                                      ("ledger_payout_instruction_voids", of_creators),
                                      ("ledger_payout_instructions", f"streamer_id IN {creators}"),
+                                     ("ledger_creator_reserve_events", f"streamer_id IN {creators}"),  # 0150
                                      ("ledger_adjustments", f"streamer_id IN {creators}")):
                     if not owner.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{table}",)).fetchone()[0]:
                         continue
