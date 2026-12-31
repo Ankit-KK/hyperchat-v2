@@ -67,7 +67,7 @@ SWITCH = "ledger.settlement.sync.switch"
 
 
 def test_only_the_owner_switches_the_sync_and_only_with_a_grant_for_exactly_this_change(api, policy):  # noqa: F811
-    """0131 over HTTP: no grant, 403; a grant before the owner's account is recorded, 409 owner_unset and the grant
+    """0156 over HTTP: no grant, 403; a grant before the owner's account is recorded, 409 owner_unset and the grant
     stays unspent; the owner's grant for exactly this change switches it, and the status view shows it."""
     b, headers = admin_browser(api, "sync-own")
     auth = enroll(api, b, headers, "sync-own" + DOMAIN)

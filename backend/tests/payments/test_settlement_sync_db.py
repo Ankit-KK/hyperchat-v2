@@ -3,7 +3,7 @@
 a run that fails part-way keeps what it applied and the next run resumes; a total mismatch or a changed line becomes a
 discrepancy row and an alert, never a silent fix; a Stripe payout never writes a bank receipt (no India funds control);
 hyperchat_settle can do nothing but its six writers; the manual request needs a step-up grant even in draft. The
-owner's switch (0131) is on for these tests; test_settlement_sync_controls_db.py tests it.
+owner's switch (0156) is on for these tests; test_settlement_sync_controls_db.py tests it.
 
 Every row here is TEST-ONLY (provider ids ..._TEST...), removed after each test."""
 
@@ -39,7 +39,7 @@ SETTLE_FUNCTIONS = {"ledger_settlement_sync_start(text,integer,integer,integer)"
                     "ledger_settlement_sync_report(uuid,text,text)",
                     "ledger_settlement_sync_finish(uuid,boolean,text,timestamp with time zone,integer)",
                     "ledger_settlement_sync_check_stale()",
-                    "ledger_settlement_sync_config_report(text,boolean)"}  # 0131
+                    "ledger_settlement_sync_config_report(text,boolean)"}  # 0156
 ACTION = "ledger.settlement.sync"
 
 
@@ -60,7 +60,7 @@ def _switch(provider: str, enabled: bool) -> None:
 
 @pytest.fixture(autouse=True)
 def _switched_on():
-    """0131: the sync is off by default; these tests run it switched on."""
+    """0156: the sync is off by default; these tests run it switched on."""
     for provider in ("razorpay", "stripe"):
         _switch(provider, True)
 
@@ -105,7 +105,7 @@ def _rows(sql: str, args=None) -> list:
 
 
 def _age_runs(hours: float) -> None:
-    """Move every run, and the switch's history (0131), `hours` into the past."""
+    """Move every run, and the switch's history (0156), `hours` into the past."""
     with fixture_db() as conn, conn.transaction():
         for t, column in (("ledger_settlement_sync_runs", "at"), ("ledger_settlement_sync_switches", "changed_at")):
             conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER {t}_append_only")
@@ -151,7 +151,7 @@ def test_a_stripe_settlement_never_writes_a_receipt_or_india_funds_control():
     assert _rows("SELECT count(*) FROM public.ledger_settlement_matches WHERE settled_inr_paise IS NOT NULL") == [(0,)]
     with db(SETTLE) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
         conn.execute("SELECT public.ledger_settlement_receipt_record('stripe', 'hyperchat_control', 'po_TEST000000001', "
-                     "'REF1', 'USD', 2625, current_date, NULL, NULL, NULL)")
+                     "'REF1', 'USD', 2625, current_date, NULL, NULL, NULL, '[]')")
 
 
 def test_a_duplicate_fetch_is_a_no_op_and_the_next_run_waits_for_its_interval():
@@ -398,7 +398,7 @@ def test_a_manual_request_needs_a_step_up_grant_and_makes_the_next_pass_due(veri
 
 def _watch() -> int:
     """One pass of the worker's own hourly watch, logged in as the worker process is: the API's role, the default of
-    HYPERCHAT_DB_USER (app.worker opens its database with it; SR-A3-16). Returns the number of alerts it wrote."""
+    HYPERCHAT_DB_USER (app.worker opens its database with it). Returns the number of alerts it wrote."""
     alerts = "SELECT count(*) FROM public.system_alerts WHERE context->>'kind' = 'settlement_sync_stale'"
     before = _rows(alerts)[0][0]
     refused: list = []
@@ -423,7 +423,7 @@ def _watch() -> int:
 
 
 def test_staleness_alerts_only_an_enabled_provider():
-    _switch("stripe", False)  # 0131: off, so never stale, however long ago it last ran
+    _switch("stripe", False)  # 0156: off, so never stale, however long ago it last ran
     assert _watch() == 0  # just enabled
     assert _sync("razorpay", FakeProvider("razorpay")) == "succeeded"
     _age_runs(25)
@@ -471,9 +471,9 @@ def test_apply_refuses_a_closed_or_unknown_run():
 
 SYNC_EXECUTE = {  # function -> exactly the roles (PUBLIC included) that may EXECUTE it
     **{fn: {SETTLE} for fn in SETTLE_FUNCTIONS - {"ledger_settlement_sync_check_stale()"}},
-    "ledger_settlement_sync_check_stale()": {SETTLE, "hyperchat_app"},  # 0131: the worker process logs in as the API role
+    "ledger_settlement_sync_check_stale()": {SETTLE, "hyperchat_app"},  # 0156: the worker process logs in as the API role
     "ledger_settlement_sync_request(text)": {"hyperchat_app"},
-    "ledger_settlement_sync_switch_set(text,boolean,text)": {"hyperchat_app"},  # 0131: the owner's switch
+    "ledger_settlement_sync_switch_set(text,boolean,text)": {"hyperchat_app"},  # 0156: the owner's switch
     "ledger_settlement_sync_overview()": {"hyperchat_app"},
     "ledger_settlement_discrepancies_list(text)": {"hyperchat_app"},
     "ledger_settlement_sync_alert(text,text,jsonb)": set(),  # owner-only

@@ -53,12 +53,15 @@ overlays (TTS, moderation mode, ...).
 
 Every payload carries `event_id` (a UUID: consumers drop duplicates) and `v`. Never in a payload: session,
 CSRF, status or upload tokens; order, payment or provider ids; creator or user ids; emails; secrets; provider
-responses; moderator identities.
+responses; moderator identities; the address of a stored file.
 
 - `new-donation` / `donation-updated`:
   `{event_id, v, action?, previous_status?, donation: {id, name, amount, currency, message, message_visible,
-  moderation_status, voice_message_url, tts_audio_url, hypersound_url, media_url, media_type,
-  created_at}}`. `message` is `null` while the message is hidden. The donation id is the key of the dashboard
+  moderation_status, media_type, ai_kind, created_at, has_voice, has_tts, has_hypersound, has_media}}`. `message` is
+  `null` while the message is hidden. The four `has_*` fields are always booleans: a file of that kind is stored. Where
+  it is stored is never in a payload; the dashboard's media route signs it. `has_hypersound` means a stored HyperSound
+  file only and is false for an AI sound (`ai_kind` says that), unlike the payment code's internal name
+  (`payments/repository.py`, `moderation_facts`), which means a file or an AI sound. The donation id is the key of the dashboard
   moderation API.
 - `goal-progress` (public): `{event_id, v, active, name, target_amount_inr, progress_inr, brand_color,
   goal_overlay_id}`, exactly the public goal endpoint (every field but `active` is `null` while no goal is
@@ -178,8 +181,8 @@ Phase 10 adds:
 - the OBS claim endpoint: the atomic queue pop, the v2 `claim_next_audio`, which writes `audio_played_at`.
 - `audio-now-playing` on `private-{slug}-alerts`, written by the claim transaction through this outbox
   (migration: add the `alerts` channel and the event to the CHECK constraints). Proposed payload:
-  `{event_id, v, donation: {id, name, amount, currency, message (only when visible), audio_url,
-  voice_message_url, hypersound_url, media_url, media_type, created_at}}`.
+  `{event_id, v, donation: {id, name, amount, currency, message (only when visible), kind,
+  has_media, media_url (`"stored"` or `null`: docs/obs-audio.md), media_type, ai_kind, created_at}}`.
 - `vaani-celebration` (deferred from Phase 9, D4).
 - OBS-token management, replay, the overlay pages.
 

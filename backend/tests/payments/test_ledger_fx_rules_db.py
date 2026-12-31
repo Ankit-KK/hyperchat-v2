@@ -16,7 +16,7 @@ from tests.payments.test_ledger_fx_evidence_db import (INR, WHEN, _donation, _re
 from tests.payments.test_ledger_fx_settlement_db import _alerts, _clean_fx, _record  # noqa: F401 (autouse fixture)
 from tests.payments.test_ledger_fx_shares_db import (SWITCH, _blocks, _clean_shares, _final, _marker, _net,  # noqa: F401
                                                      _payable, _refund_rows, _refunded, _shares)
-from tests.payments.test_ledger_settlement_db import (_clean, _line, _receipt_call, _recon, _ref, _synced,  # noqa: F401
+from tests.payments.test_ledger_settlement_db import (_bank_receipt, _clean, _line, _recon, _ref, _synced,  # noqa: F401
                                                       importer)
 from tests.payments.test_payout_batches_db import gate_open  # noqa: F401 (autouse fixture)
 from tests.payments.test_payout_fence_db import _dispute
@@ -113,7 +113,7 @@ def test_rule_7_one_paisa_between_the_bank_and_the_settlement_is_enough(parts, s
     before = _net(did)
     _synced([_row(ref, pid)], receipt=False)
     for amount in parts:
-        assert _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=amount)["result"] == "recorded"
+        _bank_receipt(settlement_ref=ref, amount=amount)
     assert _recon("razorpay", ref)[0][1:] == (state, NET, sum(parts), sum(parts) - NET)
     if state == "matched":
         assert _final(did) == "final"
@@ -217,7 +217,7 @@ def test_rule_10_a_hold_never_ends_because_a_settlement_stopped_counting(importe
         alerted.append("refused_unresolved_evidence")
     assert _alerts(did) == alerted
 
-    assert _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=NET)["result"] == "recorded"
+    assert importer.receipt(settlement_ref=ref, reference=_ref("BANK"), amount=NET)["result"] == "recorded"
     if drop not in ("failed", "both_failed"):
         assert sorted(_blocks(sid)) == held and _final(did) == "refused_unresolved_evidence" and _record(did) is None
         assert _alerts(did) == [*alerted, "refused_unresolved_evidence"]  # a new receipt, and still no answer
@@ -226,7 +226,7 @@ def test_rule_10_a_hold_never_ends_because_a_settlement_stopped_counting(importe
 
 
 @pytest.mark.parametrize("final", [False, True], ids=["not_final", "final"])
-def test_rule_10_a_bank_credit_for_the_settlement_that_dropped_out_keeps_the_hold(final):
+def test_rule_10_a_bank_credit_for_the_settlement_that_dropped_out_keeps_the_hold(importer, final):  # noqa: F811
     """The provider says that settlement failed, the bank says its money came: contradictory evidence, not a reconciled one."""
     sid, did, pid, ref = _donation()
     _synced([_row(ref, pid)])
@@ -247,19 +247,19 @@ def test_rule_10_a_bank_credit_for_the_settlement_that_dropped_out_keeps_the_hol
         receipt, = conn.execute("SELECT id FROM public.ledger_settlement_receipts WHERE settlement_ref = %s",
                                 (second_ref,)).fetchone()
     # owner 2026-12-24: an entry of zero is typed in, it "is not independently verified bank evidence"
-    zero = _receipt_call(settlement_ref=second_ref, reference=_ref("BANK"), amount=0, supersedes=receipt)
+    zero = importer.receipt(settlement_ref=second_ref, reference=_ref("BANK"), amount=0, supersedes=receipt)
     assert zero["result"] == "recorded"
     assert _blocks(sid) == [("creator", did, "fx_unreconciled", f"settlement evidence {state}")]
     assert _final(did) == answer and (_marker(did), _net(did)) == (marker, net)
     assert _alerts(did) == ["refused_duplicate_evidence", answer, answer]
     # a verified receipt says whose money it was: that ends it
-    assert _receipt_call(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET,
+    assert importer.receipt(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET,
                          supersedes=zero["receipt_id"])["result"] == "recorded"
     assert _blocks(sid) == [] and _final(did) == ("already_final" if final else "final")
 
 
 @pytest.mark.parametrize("names", ["utr", "utr_other_case", "reference_other_case"])
-def test_rule_10_a_bank_credit_with_the_reference_of_the_failed_settlement_holds_the_account(names):
+def test_rule_10_a_bank_credit_with_the_reference_of_the_failed_settlement_holds_the_account(importer, names):  # noqa: F811
     """Its bank reference is the UTR the provider gave the failed settlement, or it names that one; in any case."""
     sid, did, pid, ref = _donation()
     _synced([_row(ref, pid)])
@@ -272,56 +272,56 @@ def test_rule_10_a_bank_credit_with_the_reference_of_the_failed_settlement_holds
     alerts = _alerts(did)
     typed = {"utr": (None, utr), "utr_other_case": (None, utr.swapcase()),
              "reference_other_case": (second.swapcase(), _ref("BANK"))}[names]
-    late = _receipt_call(settlement_ref=typed[0], reference=typed[1], amount=NET)
+    late = importer.receipt(settlement_ref=typed[0], reference=typed[1], amount=NET)
     assert _blocks(sid) == [_unresolved(did)] and _final(did) == "refused_unresolved_evidence"
     assert _alerts(did) == [*alerts, "refused_unresolved_evidence"]
-    assert _receipt_call(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET,
-                         supersedes=late["receipt_id"])["result"] == "recorded"
+    assert importer.receipt(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET,
+                            supersedes=late["receipt_id"])["result"] == "recorded"
     assert _blocks(sid) == [] and _final(did) == "final"
 
 
 @pytest.mark.parametrize("case", [str, str.swapcase], ids=["same_case", "other_case"])
-def test_a_bank_credit_with_the_utr_of_a_settlement_that_ends_in_zero_stops_it(case):
+def test_a_bank_credit_with_the_utr_of_a_settlement_that_ends_in_zero_stops_it(importer, case):  # noqa: F811
     """Also for the settlement that is left: a credit with its UTR that nobody explained is no reconciled evidence."""
     sid, did, pid, ref = _donation()
     utr = _ref("UTRTEST")
     _synced([_row(ref, pid, utr=utr)])
     assert _final(did) == "final" and _blocks(sid) == []
-    late = _receipt_call(settlement_ref=None, reference=case(utr), amount=NET)
-    _receipt_call(settlement_ref=None, amount=0, supersedes=late["receipt_id"])
+    late = importer.receipt(settlement_ref=None, reference=case(utr), amount=NET)
+    importer.receipt(settlement_ref=None, amount=0, supersedes=late["receipt_id"])
     assert _blocks(sid) == [("creator", did, "fx_unreconciled", "settlement evidence withdrawn")]
     assert _alerts(did) == ["evidence_withdrawn"]
 
 
 @pytest.mark.parametrize("case", [str, str.swapcase], ids=["same_case", "other_case"])
-def test_every_bank_credit_that_names_a_settlement_is_in_its_total(case):
+def test_every_bank_credit_that_names_a_settlement_is_in_its_total(importer, case):  # noqa: F811
     sid, did, _, ref = _settled()
-    second = _receipt_call(settlement_ref=case(ref), reference=_ref("BANK"), amount=NET)
+    second = importer.receipt(settlement_ref=case(ref), reference=_ref("BANK"), amount=NET)
     assert _blocks(sid) == [("creator", did, "fx_unreconciled", "settlement evidence withdrawn")]
     assert _alerts(did) == ["evidence_withdrawn"]
-    _receipt_call(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET, supersedes=second["receipt_id"])
+    importer.receipt(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET, supersedes=second["receipt_id"])
     assert _blocks(sid) == []
 
 
-def test_a_bank_credit_that_names_a_settlement_in_another_case_settles_nothing():
+def test_a_bank_credit_that_names_a_settlement_in_another_case_settles_nothing(importer):  # noqa: F811
     _, did, pid, ref = _donation()
     _synced([_row(ref, pid)], receipt=False)
-    wrong = _receipt_call(settlement_ref=ref.swapcase(), reference=_ref("BANK"), amount=NET)
+    wrong = importer.receipt(settlement_ref=ref.swapcase(), reference=_ref("BANK"), amount=NET)
     assert _final(did) == "awaiting_evidence"
-    _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=NET, supersedes=wrong["receipt_id"])
+    importer.receipt(settlement_ref=ref, reference=_ref("BANK"), amount=NET, supersedes=wrong["receipt_id"])
     assert _final(did) == "final"
 
 
-def test_a_second_correction_of_a_receipt_reaches_the_settlement_it_named_first():
+def test_a_second_correction_of_a_receipt_reaches_the_settlement_it_named_first(importer):  # noqa: F811
     sid, did, _, ref = _settled()
     with fixture_db() as conn:
         first, = conn.execute("SELECT id FROM public.ledger_settlement_receipts WHERE settlement_ref = %s",
                               (ref,)).fetchone()
-    moved = _receipt_call(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET, supersedes=first)
+    moved = importer.receipt(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET, supersedes=first)
     assert _alerts(did) == ["evidence_withdrawn"]
-    assert _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=NET)["result"] == "recorded"
+    assert importer.receipt(settlement_ref=ref, reference=_ref("BANK"), amount=NET)["result"] == "recorded"
     assert _blocks(sid) == []
-    _receipt_call(settlement_ref=None, amount=0, supersedes=moved["receipt_id"])
+    importer.receipt(settlement_ref=None, amount=0, supersedes=moved["receipt_id"])
     assert _blocks(sid) == [("creator", did, "fx_unreconciled", "settlement evidence withdrawn")]
     assert _alerts(did) == ["evidence_withdrawn"] * 2
 
@@ -359,34 +359,34 @@ def test_rule_10_a_settlement_on_hold_before_the_next_one_came_is_no_contradicti
 
 
 @pytest.mark.parametrize("receipt", ["before", "after", "zero"])
-def test_rule_10_a_settlement_that_failed_before_the_next_one_came_contradicts_it_if_it_had_a_bank_receipt(receipt):
+def test_rule_10_a_settlement_that_failed_before_the_next_one_came_contradicts_it_if_it_had_a_bank_receipt(importer, receipt):  # noqa: F811
     """In whichever order they came: the bank says the first one was paid, the provider says it failed and names another."""
     sid, did, pid, ref = _donation()
     utr, second = _ref("UTRTEST"), _ref("setl_TEST")
     first = [_row(ref, pid, utr=utr)]
     _synced(first, receipt=False)
     if receipt != "after":
-        newest = _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=NET)["receipt_id"]
+        newest = importer.receipt(settlement_ref=ref, reference=_ref("BANK"), amount=NET)["receipt_id"]
     if receipt == "zero":  # the entry of zero names no settlement; the receipt it corrects did
-        newest = _receipt_call(settlement_ref=None, amount=0, supersedes=newest)["receipt_id"]
+        newest = importer.receipt(settlement_ref=None, amount=0, supersedes=newest)["receipt_id"]
     _synced(first, status="failed", receipt=False)
     assert _blocks(sid) == [] and _alerts(did) == []  # one settlement alone contradicts nothing
     _synced([_row(second, pid, utr=_ref("UTRTEST"))], receipt=False)
     if receipt == "after":
         assert _blocks(sid) == [] and _alerts(did) == []
-        newest = _receipt_call(settlement_ref=ref, reference=_ref("BANK"), amount=NET)["receipt_id"]
+        newest = importer.receipt(settlement_ref=ref, reference=_ref("BANK"), amount=NET)["receipt_id"]
     assert _blocks(sid) == [_unresolved(did)] and _alerts(did) == ["refused_unresolved_evidence"]
 
-    assert _receipt_call(settlement_ref=second, reference=_ref("BANK"), amount=NET)["result"] == "recorded"
+    assert importer.receipt(settlement_ref=second, reference=_ref("BANK"), amount=NET)["result"] == "recorded"
     assert _blocks(sid) == [_unresolved(did)] and _final(did) == "refused_unresolved_evidence"
     # a correction that still carries the failed settlement's own bank reference does not end it
-    newest = _receipt_call(settlement_ref=_ref("setl_TEST"), reference=utr, amount=NET, supersedes=newest)["receipt_id"]
+    newest = importer.receipt(settlement_ref=_ref("setl_TEST"), reference=utr, amount=NET, supersedes=newest)["receipt_id"]
     assert _blocks(sid) == [_unresolved(did)] and _final(did) == "refused_unresolved_evidence"
-    _receipt_call(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET, supersedes=newest)
+    importer.receipt(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET, supersedes=newest)
     assert _blocks(sid) == [] and _final(did) == "final"
 
 
-def test_rule_10_the_next_settlement_does_not_end_the_hold_of_a_final_donation_whose_own_was_paid_and_failed():
+def test_rule_10_the_next_settlement_does_not_end_the_hold_of_a_final_donation_whose_own_was_paid_and_failed(importer):  # noqa: F811
     sid, did, pid, ref = _settled()
     _synced([_row(ref, pid)], status="failed", receipt=False)
     held = [("creator", did, "fx_unreconciled", "settlement evidence withdrawn")]
@@ -395,7 +395,7 @@ def test_rule_10_the_next_settlement_does_not_end_the_hold_of_a_final_donation_w
     assert _blocks(sid) == held and _final(did) == "evidence_withdrawn"
     with fixture_db() as conn:
         own, = conn.execute("SELECT id FROM public.ledger_settlement_receipts WHERE settlement_ref = %s", (ref,)).fetchone()
-    _receipt_call(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET, supersedes=own)
+    importer.receipt(settlement_ref=_ref("setl_TEST"), reference=_ref("BANK"), amount=NET, supersedes=own)
     assert _blocks(sid) == [] and _final(did) == "already_final"
 
 

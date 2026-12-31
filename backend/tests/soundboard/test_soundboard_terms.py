@@ -19,8 +19,9 @@ from tests.soundboard.test_soundboard_api import ROUTES, S, board, browser, call
 pytestmark = requires_db
 P = "/api/v1/public/streamers"
 OLD = "soundboard-2026-07-14"
-TERMS_REQUIRED = (403, {"error": "Accept the current Custom Soundboard terms first"})
-DISABLED = (403, {"error": "Soundboard not enabled"})
+TERMS_REQUIRED = (403, {"error": "Accept the current Custom Soundboard terms first",
+                        "code": "soundboard_terms_required"})
+DISABLED = (403, {"error": "Soundboard not enabled", "code": "soundboard_disabled"})
 
 
 def status(client, slug: str) -> dict:

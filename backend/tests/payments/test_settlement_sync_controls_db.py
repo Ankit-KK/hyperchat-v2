@@ -1,4 +1,4 @@
-"""Settlement sync controls (migration 0131) on PostgreSQL: the per-provider switch is off by default and authoritative
+"""Settlement sync controls (migration 0156) on PostgreSQL: the per-provider switch is off by default and authoritative
 (the sync process cannot start, apply or report for a provider that is off, and stops within one settlement when it is
 switched off during a run); only the owner's named account changes it, with a passkey grant, and the history is
 append-only; the overview reports the states separately. Fake providers only (no network); TEST-ONLY rows, removed
@@ -235,7 +235,7 @@ def test_the_session_of_the_approval_is_checked_again_right_before_a_sync_reques
         "already_requested"))
 
 
-# ── the administrators' history (owner 2026-12-23) ─────────────────────────────────────────────────────────────────
+# ── the administrators' history ─────────────────────────────────────────────────────────────────
 
 AUDIT = "/api/v1/admin/audit"
 

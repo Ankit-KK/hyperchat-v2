@@ -74,8 +74,7 @@ def test_a_real_change_shows_who_and_what_but_not_the_note(app):
     assert (moderation["area"], moderation["action"], moderation["actor_type"]) == ("moderation", "approve", "unknown")
     assert {k: v for k, v in suspended.items() if k != "created_at"} == {
         "area": "creators", "action": "suspend", "actor_type": "account", "actor_id": boss, "subject_type": "creator",
-        "subject_id": sid, "from_status": "active", "to_status": "suspended", "has_note": True,
-        "proof": None}
+        "subject_id": sid, "from_status": "active", "to_status": "suspended", "has_note": True, "proof": "session"}
     assert PII not in str(body)
 
     both = _get(app, actor_id=boss, action="suspend", area="creators")

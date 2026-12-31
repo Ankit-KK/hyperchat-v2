@@ -18,9 +18,10 @@ import pytest
 
 from app.ledger import check
 from app.payments.figures import REVERSAL_JOIN, REVERSED_INR
-from tests.integration import (DOMAIN, db, fixture_db, make_donation, make_user, moderate, requires_db,
+from tests.integration import (DOMAIN, db, fixture_db, live_session, make_donation, make_user, moderate, requires_db,
                                set_accounting, target)
 from tests.onboarding.conftest import set_enforcement
+from tests.payments.safeguard_standin import restore_confirmed
 from tests.payments.test_accounting_db import _apply, _creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_activation_db import _revert, _run
 from tests.stepup.test_stepup_db import present
@@ -46,10 +47,10 @@ FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_
              "public.ledger_creator_rates_guard()": set(),
              "public.ledger_creator_rate_set(uuid, integer, timestamp with time zone, text, uuid)": {"hyperchat_app"},
              "public.ledger_admin_creator_rates(uuid, uuid, integer, integer)": {"hyperchat_app"},  # 0102
-             "public.ledger_admin_creator_fee(uuid, uuid)": {"hyperchat_app"},  # 0129
-             "public.ledger_admin_settlement_lines(uuid, text, text, integer, integer)": {"hyperchat_app"},  # 0130
-             "public.ledger_settlement_sync_switch_set(text, boolean, text)": {"hyperchat_app"},  # 0131
-             "public.ledger_settlement_sync_config_report(text, boolean)": {"hyperchat_settle"},  # 0131
+             "public.ledger_admin_creator_fee(uuid, uuid)": {"hyperchat_app"},  # 0154
+             "public.ledger_admin_settlement_lines(uuid, text, text, integer, integer)": {"hyperchat_app"},  # 0155
+             "public.ledger_settlement_sync_switch_set(text, boolean, text)": {"hyperchat_app"},  # 0156
+             "public.ledger_settlement_sync_config_report(text, boolean)": {"hyperchat_settle"},  # 0156
              # 0072 (L2): the commission reversal seam and the refusing seams, owner-only
              "public.ledger_reversal_state(uuid)": set(),
              "public.ledger_holdback_apply(uuid, bigint)": set(),
@@ -64,7 +65,12 @@ FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_
              "public.ledger_settlement_confirmed(bigint)": set(), "public.ledger_fx_settlement_usable(bigint)": set(),
              "public.ledger_settlement_receipt_verified(bigint)": set(),
              "public.ledger_fx_line_usable(bigint)": set(), "public.ledger_fx_rate_state(bigint,bigint)": set(),
-             "public.ledger_fx_shares_pending_gated(integer)": {"hyperchat_ledger_poster"}}
+             "public.ledger_fx_shares_pending_gated(integer)": {"hyperchat_ledger_poster"},
+             # 0123: the held funds
+             "public.ledger_held_sync(uuid)": set(), "public.ledger_set_held_funds(boolean,text,text,text)": set(),
+             "public.ledger_held_pending_gated(integer)": {"hyperchat_ledger_poster"},
+             "public.ledger_payout_exported(uuid,timestamp with time zone)": {"hyperchat_readonly"},
+             "public.ledger_payout_donations(uuid,timestamp with time zone)": {"hyperchat_readonly"}}
 
 
 # ── fixtures ────────────────────────────────────────────────────────────────────
@@ -103,9 +109,10 @@ def _sums(did: str) -> dict:
     return out
 
 
-def _paid_in(sid: str, amount: str, amount_inr: str, currency: str, at=None) -> tuple[str, str]:
+def _paid_in(sid: str, amount: str, amount_inr: str, currency: str, at=None, name: str = "Donor") -> tuple[str, str]:
     """A paid V2 Razorpay donation in any supported currency (as _paid, which is INR only), checkout time `at`."""
-    did = make_donation(sid, Decimal(amount_inr), payment="pending", currency=currency, amount=Decimal(amount), at=at)
+    did = make_donation(sid, Decimal(amount_inr), payment="pending", currency=currency, amount=Decimal(amount), at=at,
+                        name=name)
     pid = "pay_TESTledg" + secrets.token_hex(5)
     with fixture_db() as conn:
         conn.execute("UPDATE public.donations SET payment_account = 'primary', provider_order_id = %s WHERE id = %s",
@@ -136,7 +143,10 @@ SET_RATE = "SELECT o_result, o_rate_id FROM public.ledger_creator_rate_set(%s, %
 
 
 def _admin(active: bool = True, role: str = "admin") -> str:
-    return make_user(f"ledger-{role}-{secrets.token_hex(4)}{DOMAIN}", role=role, is_active=active)
+    """Signed in, so each refusal is for the account itself."""
+    user_id = make_user(f"ledger-{role}-{secrets.token_hex(4)}{DOMAIN}", role=role, is_active=active)
+    live_session(user_id)
+    return user_id
 
 
 def fee_params(fee_bp, at, reason: str) -> dict:
@@ -930,7 +940,8 @@ def test_the_shadow_comparison_reads_open_disputes_holds_adjustments_and_instruc
     assert (rows[pid]["class"], rows[pid]["withheld"]) == ("unclassified", ["chargeback_open"])
     assert rows[other_pid]["class"] == "exact_match"
 
-    assert _build(sid)[0] == "instructed"
+    with restore_confirmed():
+        assert _build(sid)[0] == "instructed"
     assert "V2 payout instruction" in _shadow(sid, pid, other_pid)[1]["reasons"][0]
     assert _adjust(sid, "adjustment", -100, _admin())[0] == "recorded"
     assert "L-ADJ-1" in _shadow(sid, pid, other_pid)[1]["reasons"][0]

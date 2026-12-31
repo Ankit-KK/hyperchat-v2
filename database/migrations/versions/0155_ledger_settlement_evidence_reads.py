@@ -1,8 +1,8 @@
 """Settlement lines: whether the provider reported each fee and tax; an admin read of fees and holds; discrepancy
 currencies.
 
-Revision ID: 0130 (allocated by the owner 2026-12-20, round 13; Option A approved for the fee evidence)
-Revises: 0129
+Revision ID: 0155
+Revises: 0154
 
 Each settlement line says whether the provider reported its fee and its tax: a BLANK cell is stored as 0 (`blank_zero`)
 and marked as not reported, and so is Stripe's tax, because its report has no tax column. Nothing calculated
@@ -10,45 +10,51 @@ reads fee_minor or tax_minor (the matcher, FX records and reconciliation use gro
 
 * ledger_settlement_lines + fee_reported, tax_reported (boolean, nullable). Written by both line inserts from the
   parser's own record of whether the cell was present: true = reported (0 included), false = not reported (the stored
-  minor value is then 0, a CHECK says so, and no read returns it). NULL = stored before 0130: unverified, never
+  minor value is then 0, a CHECK says so, and no read returns it). NULL = stored before 0155: unverified, never
   backfilled. Lines stay immutable: a later report of the same line never changes them, so a report that omits a field
   never erases one that had it (a differing amount is still refused whole as a line_conflict, as before).
 * ledger_settlement_row_ok (0094, re-rendered): both keys are required JSON booleans, and an unreported value must be 0.
-* ledger_settlement_import (0094) and ledger_settlement_sync_apply (0099, as 0122 replaced it), re-rendered: the line insert writes the two
-  flags. sync_apply also writes the discrepancy currencies below; nothing else in its body changes.
-* ledger_settlement_import also checks the administrator and the approval's own session again directly before its first
-  write (owner 2026-12-23): user row, then session row, FOR SHARE, after the settlement lock, then a new statement asks
-  active, admin role, not revoked, neither expiry reached by the clock. A revocation at the same time is waited for and
-  seen, or waits itself. Only READ COMMITTED gives that, so another isolation level is an error. This change does not claim
-  complete protection against concurrent changes; the documented limits are in the internal design record. A refusal is
-  not_authorized, as before, and the caller rolls back.
+* ledger_settlement_import (as 0124 replaced it) and ledger_settlement_sync_apply (0099, as 0122 replaced it), re-rendered:
+  the line insert writes the two flags. sync_apply also writes the discrepancy currencies below; nothing else in its body
+  changes. The import keeps 0124's recorded owner, its passkey and that approval's own live session, checked after every
+  other lock and directly before the first write, and 0124's rule that a file changes no line state of a settlement the
+  provider's API has read. It says at its start, too, that it runs at READ COMMITTED only.
 * ledger_settlement_discrepancies + reported_currency, computed_currency (nullable), written when the row is made:
       total_mismatch          both amounts are in the settlement's currency (p_currency, checked against every line)
       unmatched, unexplained  both amounts are 0094's *_inr_paise: INR
       line_conflict           computed_minor is a COUNT of lines: no currency, ever (CHECK)
       every other code        no amount: no currency
-  Rows made before 0130 keep NULL: the list says "unknown" for an amount without a recorded currency.
+  Rows made before 0155 keep NULL: the list says "unknown" for an amount without a recorded currency.
 * ledger_settlement_discrepancies_list (0099): DROP and CREATE (new result columns), same grant (hyperchat_app):
   + reported_currency, computed_currency, amount_kind (money, count, none), currency_status (recorded, unknown,
   not_applicable).
 * ledger_admin_settlement_lines(actor, provider, settlement_ref, limit, offset): new, 0093's style (STABLE definer,
   EXECUTE hyperchat_app). Nothing is read unless p_actor is an active administrator with a live session: 0122's
-  admin_session_present (as 0129), with its limits, at READ COMMITTED only. Per line, by id: gross, net, and fee and tax each as
+  admin_session_present (as 0154), with its limits, at READ COMMITTED only. Per line, by id: gross, net, and fee and tax each as
   {minor, status}:
       reported                  the provider's value (0 included)
       not_reported_by_provider  minor null; also Stripe's tax on every line, old or new: never assumed 0
-      unverified_historical     stored before 0130: minor null; the stored value (a blank was stored as 0) is
+      unverified_historical     stored before 0155: minor null; the stored value (a blank was stored as 0) is
                                 given apart as unverified_stored_minor, never as minor
   provider_hold: the newest state that reported on_hold (a later state that omits it does not erase it), status
   on_hold / not_on_hold / not_reported_by_provider; reason always null with reason_status not_reported_by_provider
-  (neither provider gives one). hyperchat_hold: for the line's matched donation, payout_blocks_in_force(creator, now())
-  (the payout build's own predicate: this donation's blocks and the creator-wide ones) and
-  agency_commission_block_reason; no matched donation = status no_linked_donation with reasons null, never [].
+  (neither provider gives one). hyperchat_hold: for the line's matched donation, status held while one of these answers:
+      payout_blocks_in_force(creator, now())  every block of the whole account (scope creator), whichever donation caused
+                                              it and without naming that one, and this donation's own blocks;
+                                              stopped_by_another_donation when a block of another donation keeps the
+                                              account out of a payout batch: no id, no reason
+      ledger_payout_donations (0123)          its o_held, the payout figures' own rule: donation_not_approved, or
+                                              withheld_by_payout_rule for its other causes (a payment hold or an open
+                                              dispute, a final rate not recorded yet, no answer)
+      agency_commission_block_reason          scope agency_commission. Its unknown_accrual means "no accrual": silent for a
+                                              donation without agency commission, commission_record_missing when the
+                                              ledger has a commission entry
+  no matched donation = status no_linked_donation with reasons null, never [].
   Totals per currency over the whole settlement: a fee or tax total only when every line's value is reported, else
   null with the counts per status. payout_gate: payment_payout_gate() for this provider. It releases, changes and
   calls nothing that writes.
 
-The downgrade restores 0094's and 0099's bodies and list, and drops the reader and the four columns (data in them is
+The downgrade restores 0094's, 0122's and 0124's bodies and 0099's list, and drops the reader and the four columns (data in them is
 lost; no other row changes).
 """
 
@@ -57,8 +63,8 @@ import pathlib
 
 from alembic import op
 
-revision = "0130"
-down_revision = "0129"
+revision = "0155"
+down_revision = "0154"
 branch_labels = None
 depends_on = None
 
@@ -83,6 +89,8 @@ _HERE = pathlib.Path(__file__).parent
 _S = _load(_HERE / "0094_ledger_settlement_records.py")
 _SYNC = _load(_HERE / "0099_settlement_sync.py")
 _FX = _load(_HERE / "0122_ledger_fx_final_shares.py")
+_HELD = _load(_HERE / "0123_ledger_held_funds.py")
+_OWNER = _load(_HERE / "0124_settlement_owner_records.py")
 _ROLES = _load(_HERE.parent / "runtime_roles.py")
 # the reader's session check is 0122's admin_session_present; only READ COMMITTED lets it see a session ended since then
 READ_AT_READ_COMMITTED = """IF current_setting('transaction_isolation') <> 'read committed' THEN
@@ -93,8 +101,8 @@ ROLES_SQL = ", ".join(f"'{r}'" for r in (*_ROLES.ALL_RUNTIME, "public"))
 READER = "public.ledger_admin_settlement_lines(uuid, text, text, integer, integer)"
 LIST = _SYNC.DISCREPANCIES_LIST  # public.ledger_settlement_discrepancies_list(text)
 
-# Both for a function that writes on a passkey approval (owner 2026-12-23): the first at its start, the second directly
-# before its first write, after every other lock and check. The session is the approval's own, never another one of the
+# Both for a function that writes on a passkey approval (owner 2026-12-23): the first at its start (the import below), the
+# second (0156 uses it; the import has 0124's ledger_settlement_owner_grant for it) directly before its first write, after every other lock and check. The session is the approval's own, never another one of the
 # same administrator. The two share locks conflict with every revocation, role change and deactivation, and the check is
 # a statement of its own, so it reads what was committed while they were waited for. clock_timestamp(): an expiry during
 # such a wait counts too.
@@ -161,19 +169,9 @@ _COLS = "exchange_rate, occurred_at)"
 _FLAG_COLS = "exchange_rate, occurred_at, fee_reported, tax_reported)"
 _VALS = "(x.e ->> 'occurred_at')::timestamptz\n"
 _FLAG_VALS = "(x.e ->> 'occurred_at')::timestamptz, (x.e ->> 'fee_reported')::boolean, (x.e ->> 'tax_reported')::boolean\n"
-OLD_IMPORT = _replace_fn(_S.IMPORT_SQL)
+OLD_IMPORT = _OWNER.IMPORT_SQL  # 0124's text (already CREATE OR REPLACE): the owner's approval, the API's state first
 IMPORT = _once(_once(OLD_IMPORT, _COLS, _FLAG_COLS), _VALS, _FLAG_VALS)
-# ── the import checks the approval's own session again, directly before its first write ──
-IMPORT = _once(IMPORT, "v_grant uuid; v_actor uuid;", "v_grant uuid; v_actor uuid; v_session uuid;")
 IMPORT = _once(IMPORT, "    BEGIN\n", f"    BEGIN\n        {READ_COMMITTED}\n")
-IMPORT = _once(IMPORT, """SELECT g.user_id INTO v_actor FROM public.stepup_grants g WHERE g.id = v_grant;
-        IF NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = v_actor AND u.is_active AND u.role = 'admin') THEN
-            RETURN jsonb_build_object('result', 'not_authorized');  -- the caller rolls back: the grant stays unspent
-        END IF;""", "SELECT g.user_id, g.session_id INTO v_actor, v_session FROM public.stepup_grants g WHERE g.id = v_grant;")
-_FIRST_WRITE = f"        INSERT INTO public.{_S.SUBST['@BATCHES@']} (provider, label,"
-IMPORT = _once(IMPORT, _FIRST_WRITE, "        " + same_session(
-    "RETURN jsonb_build_object('result', 'not_authorized');  -- the caller rolls back: the grant stays unspent")
-    + "\n" + _FIRST_WRITE)
 
 OLD_APPLY = _FX.SYNC_SQL  # 0122's text (already CREATE OR REPLACE)
 APPLY = _once(_once(OLD_APPLY, "customer_facing_currency, exchange_rate, occurred_at)",
@@ -262,14 +260,31 @@ READER_SQL = f"""
                    (SELECT t.available_on FROM public.ledger_settlement_line_states t WHERE t.line_id = l.id
                     AND t.available_on IS NOT NULL ORDER BY t.id DESC LIMIT 1) AS available_on
             FROM lines l ORDER BY l.id LIMIT p_limit OFFSET p_offset
+        ), rule AS MATERIALIZED (  -- 0123's own answer per donation, asked once per creator
+            SELECT b.o_donation_id, b.o_held
+            FROM (SELECT DISTINCT d.streamer_id FROM page p JOIN public.donations d ON d.id = p.donation_id) c
+            CROSS JOIN LATERAL public.ledger_payout_donations(c.streamer_id, now()) b
         ), held AS (
             SELECT p.id, d.streamer_id,
                    (SELECT jsonb_agg(jsonb_build_object('source', 'hyperchat', 'scope', i.scope, 'reason', i.reason,
                                                         'since', i.since) ORDER BY i.since, i.reason)
                       FROM public.payout_blocks_in_force(d.streamer_id, now()) i
-                     WHERE i.donation_id = p.donation_id OR i.donation_id IS NULL) AS blocks,
-                   public.agency_commission_block_reason(p.donation_id) AS agency
+                     WHERE i.scope = 'creator' OR i.donation_id = p.donation_id) AS blocks,
+                   -- a payout batch leaves the whole account out for it (0097): said, never which donation or why
+                   EXISTS (SELECT 1 FROM public.payout_blocks_in_force(d.streamer_id, now()) i
+                            WHERE i.scope = 'donation' AND i.donation_id IS DISTINCT FROM p.donation_id) AS elsewhere,
+                   -- withheld is the rule's answer, and no answer is withheld too; its parts only name the cause
+                   CASE WHEN (SELECT r.o_held FROM rule r WHERE r.o_donation_id = d.id) IS NOT FALSE
+                        THEN CASE WHEN (d.moderation_status NOT IN {_HELD.APPROVED}
+                                      AND NOT public.ledger_payout_exported(d.id, now()))
+                                  OR {_HELD._STILL_HELD.format('d.id')}
+                                  THEN 'donation_not_approved' ELSE 'withheld_by_payout_rule' END END AS withheld,
+                   CASE WHEN a.reason = 'unknown_accrual'
+                        THEN CASE WHEN EXISTS (SELECT 1 FROM public.ledger_entries k WHERE k.donation_id = d.id
+                                               AND k.component = 'commission') THEN 'commission_record_missing' END
+                        ELSE a.reason END AS agency
             FROM page p JOIN public.donations d ON d.id = p.donation_id
+            CROSS JOIN LATERAL (SELECT public.agency_commission_block_reason(d.id) AS reason) a
         ), totals AS (
             SELECT jsonb_object_agg(c.currency, c.t) AS t FROM (
                 SELECT l.currency::text AS currency, jsonb_build_object(
@@ -316,8 +331,17 @@ READER_SQL = f"""
                         'source', 'hyperchat', 'status', 'no_linked_donation', 'reasons', NULL)
                     ELSE jsonb_build_object(
                         'source', 'hyperchat', 'donation_id', p.donation_id,
-                        'status', CASE WHEN h.blocks IS NOT NULL OR h.agency IS NOT NULL THEN 'held' ELSE 'not_held' END,
+                        'status', CASE WHEN COALESCE(h.withheld, h.agency) IS NOT NULL OR h.blocks IS NOT NULL OR h.elsewhere
+                                       THEN 'held' ELSE 'not_held' END,
                         'reasons', COALESCE(h.blocks, '[]'::jsonb)
+                                   || CASE WHEN h.elsewhere THEN jsonb_build_array(jsonb_build_object(
+                                                'source', 'hyperchat', 'scope', 'creator',
+                                                'reason', 'stopped_by_another_donation', 'since', NULL))
+                                           ELSE '[]'::jsonb END
+                                   || CASE WHEN h.withheld IS NULL THEN '[]'::jsonb
+                                           ELSE jsonb_build_array(jsonb_build_object(
+                                                'source', 'hyperchat', 'scope', 'donation',
+                                                'reason', h.withheld, 'since', NULL)) END
                                    || CASE WHEN h.agency IS NULL THEN '[]'::jsonb
                                            ELSE jsonb_build_array(jsonb_build_object(
                                                 'source', 'hyperchat', 'scope', 'agency_commission',
@@ -344,7 +368,7 @@ SELF_CHECK_SQL = f"""
             END IF;
         END LOOP;
         IF cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '0130 stopped: %', array_to_string(bad, '; ');
+            RAISE EXCEPTION '0155 stopped: %', array_to_string(bad, '; ');
         END IF;
     END $$
 """

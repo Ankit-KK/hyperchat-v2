@@ -1,5 +1,5 @@
 """The admin audit log (18.11): one read-only list over the history tables hyperchat_app can read, and, for the closed
-ones, what admin_closed_history() (0114, 0131) returns: a time, an action code, who and, for the sync switch, the proof.
+ones, what admin_closed_history() (0114, 0156) returns: a time, an action code, who and, for the sync switch, the proof.
 
 Every arm names the same columns, so a new table column never appears by itself. Never selected: notes and reasons (free
 text; only whether one exists), names, email addresses, KYC results and provider payment ids. What no history table
@@ -11,7 +11,7 @@ from datetime import datetime
 from psycopg.rows import dict_row
 
 FIELDS = ("created_at", "area", "action", "actor_type", "actor_id", "subject_type", "subject_id", "from_status",
-          "to_status", "has_note", "proof")
+          "to_status", "has_note")  # and `proof`, read for the page only
 AREAS = ("creators", "applications", "kyc", "moderation", "agencies", "payments", "accounts", "operations")
 
 
@@ -21,12 +21,13 @@ def _arm(area: str, table: str, *, action: str, subject: str, subject_id: str, a
          row_id: str = "t.id::text", proof: str = "NULL") -> str:
     """One table. `subject`: a SQL expression. `actor`: how a row without an account id is labelled. It defaults to
     'unknown', because before 0114 deleting an account also emptied the column: only what the row itself proves is
-    called automatic. `proof`: how the database knows who, only where the row states it."""
+    called automatic. `proof`: the row's own word on how its account was established; without it, search() asks
+    admin_record_proof() (0136)."""
     label = f"CASE WHEN {actor_id} IS NOT NULL THEN 'account' {actor} ELSE 'unknown' END"
     return (f"SELECT {row_id} AS row_id, {at} AS created_at, '{area}' AS area, {action} AS action, "
             f"{label} AS actor_type, {actor_id} AS actor_id, {subject} AS subject_type, {subject_id} AS subject_id, "
-            f"{before}::text AS from_status, {after}::text AS to_status, {note} AS has_note, {proof}::text AS proof, "
-            f"{agency} AS agency_id "
+            f"{before}::text AS from_status, {after}::text AS to_status, {note} AS has_note, {agency} AS agency_id, "
+            f"'{table.partition('(')[0]}' AS source, {proof}::text AS proof "
             f"FROM public.{table} t {join} WHERE {where}")
 
 
@@ -35,7 +36,7 @@ _HAS_NOTE = "t.note IS NOT NULL"
 _AFFILIATION = "JOIN public.agency_affiliations f ON f.id = t.affiliation_id"
 _AUTO_ACTIVATED = "EXISTS (SELECT 1 FROM public.onboarding_activations o WHERE o.status_event_id = t.id)"
 _ACTIVE = "CASE t.{}_active WHEN true THEN 'active' WHEN false THEN 'inactive' END"
-_SYNC_SWITCH = "t.action ~ '^settlement_sync_switch_'"  # 0131: the code ends in the new state
+_SYNC_SWITCH = "t.action ~ '^settlement_sync_switch_'"  # 0156: the code ends in the new state
 _RESOLVED = "t.context->>'kind' = 'captured_without_donation_resolved'"
 
 _ARMS = (
@@ -117,9 +118,9 @@ _ARMS = (
     _arm("payments", "system_alerts", action="'capture_resolved'", subject="'payment'", subject_id="NULL::uuid",
          actor_id=f"(CASE WHEN {_RESOLVED} THEN t.context->>'actor_user_id' END)::uuid", where=_RESOLVED),
     # 0114. `agency` is the second id the subject filter also matches: the linked creator, the new or the previous owner
-    _arm("accounts", "admin_account_events", action="t.action", subject="COALESCE(t.subject_type, 'platform')", proof="t.proof",
+    _arm("accounts", "admin_account_events", action="t.action", subject="COALESCE(t.subject_type, 'platform')",
          subject_id="t.subject_id", actor_id="t.actor_user_id", agency="t.related_id",
-         actor="WHEN t.proof = 'operator' THEN 'operator' WHEN true THEN 'automatic'",
+         actor="WHEN t.proof = 'operator' THEN 'operator' WHEN true THEN 'automatic'", proof="t.proof",
          before=f"NULLIF(concat_ws('/', t.old_role, {_ACTIVE.format('old')}), '')",
          after=f"NULLIF(concat_ws('/', t.new_role, {_ACTIVE.format('new')}, "
                "CASE WHEN 'streamer_id' = ANY (t.changed_fields) THEN 'creator_link_changed' END), '')"),
@@ -152,9 +153,11 @@ async def search(connection_factory, *, since: datetime, until: datetime, area: 
     async with connection_factory() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(f"SELECT count(*) AS n {source}", params)
         total = (await cur.fetchone())["n"]
-        await cur.execute(f"SELECT {', '.join('e.' + f for f in FIELDS)} {source} "
-                          "ORDER BY e.created_at DESC, e.area, e.action, e.row_id LIMIT %(limit)s OFFSET %(offset)s",
-                          params)
+        order = "ORDER BY {0}.created_at DESC, {0}.area, {0}.action, {0}.row_id"
+        await cur.execute(f"SELECT {', '.join('p.' + f for f in FIELDS)}, CASE WHEN p.actor_type = 'account' THEN "
+                          "COALESCE(p.proof, public.admin_record_proof(p.source, p.row_id)) WHEN p.actor_type = 'operator' THEN p.proof END AS proof "
+                          f"FROM (SELECT e.* {source} {order.format('e')} LIMIT %(limit)s OFFSET %(offset)s) p "
+                          f"{order.format('p')}", params)
         return await cur.fetchall(), total
 
 

@@ -1,8 +1,8 @@
 """Settlement sync controls: an authoritative per-provider switch, off by default, and the sync's states (owner round 13,
 2026-12-20; S2 plan field 4).
 
-Revision ID: 0131 (assigned 2026-12-20, MIGRATION-ASSIGNMENTS.md)
-Revises: 0130
+Revision ID: 0156
+Revises: 0155
 
 NOTHING IS ENABLED HERE. No switch row is seeded, so every provider reads as disabled and the sync process cannot start a
 run, apply a settlement or report a discrepancy until the owner records an 'enabled' row. Turning a provider on in any
@@ -30,7 +30,7 @@ Functions:
 * ledger_settlement_sync_config_report(provider, credentials_present)  NEW, SECURITY DEFINER, EXECUTE hyperchat_settle.
 * ledger_settlement_sync_start   0099's text plus the gate: a disabled provider answers 'disabled' and nothing is
                                  written (a pending manual request stays pending).
-* ledger_settlement_sync_apply   0130's text plus the gate: once the provider is disabled, the open run's next
+* ledger_settlement_sync_apply   0155's text plus the gate: once the provider is disabled, the open run's next
                                  settlement answers 'disabled' and nothing is written; the process then ends the run
                                  as failed ('switched_off'), so the switch takes effect within one settlement.
 * ledger_settlement_sync_report  0099's text plus the same gate.
@@ -39,8 +39,7 @@ Functions:
 * ledger_settlement_sync_check_stale  only an enabled provider can be stale, counted from the later of its last
                                  success and the time it was last enabled (a provider re-enabled after months is not
                                  stale at once; one enabled and never succeeding is). Its EXECUTE moves from
-                                 the worker role to hyperchat_app (SR-A3-16): the worker process logs in as the
-                                 API role, so the hourly call was refused and no alert was ever written.
+                                 the worker role to hyperchat_app, the role the worker process logs in as.
 * ledger_settlement_sync_overview  re-created with the states as separate fields (several can hold at once):
       enabled, enabled_changed_at       the switch (false and null with no row)
       credentials, credentials_reported_at   present | missing | unknown (from the unit's newest report)
@@ -51,15 +50,17 @@ Functions:
       never_run  no run was ever started
   and every earlier column unchanged.
 
-The administrators' history (owner 2026-12-23: the switch gets no exemption). 0114's admin_closed_history is dropped and
-created again with one more source, the switch table, and one more output column, proof ('passkey' for a switch, null for
-every other source: they do not state it). Same arguments, same owner (hyperchat_history), EXECUTE hyperchat_app only.
-hyperchat_history gets SELECT on four columns of the switch table (provider, enabled, changed_by, changed_at), never the
-reason, the grant or the id, and no write. 'passkey' holds for every row: grant_id is NOT NULL and UNIQUE, and the only
-writer takes changed_by from that grant (test_history_role_db).
+The administrators' history: the switch gets no exemption. For it the reader hyperchat_history holds CREATE on the
+schema inside this migration only, and from then on SELECT on four columns of the switch table. admin_closed_history is
+dropped and created again from the text the earlier migrations left, with one more source, the switch table, and one
+more output column, proof ('passkey' for a switch, null for every other source: they do not state it). Same arguments,
+same owner (hyperchat_history), EXECUTE hyperchat_app only. hyperchat_history gets SELECT on four columns of the switch
+table (provider, enabled, changed_by, changed_at), never the reason, the grant or the id, and no write. 'passkey' holds
+for every row: grant_id is NOT NULL and UNIQUE, and the only writer takes changed_by from that grant
+(test_history_role_db).
 
 The approval's own session (owner 2026-12-23): switch_set and request check the administrator and the session the passkey
-was given in again directly before their first write, with 0130's text: user row, then session row, FOR SHARE, after the
+was given in again directly before their first write, with 0155's text: user row, then session row, FOR SHARE, after the
 sync lock (switch_set; request takes none), then a new statement asks active, admin role, not revoked, neither expiry
 reached by the clock. A revocation at the same time is waited for and seen, or waits itself. Only READ COMMITTED gives
 that, so another isolation level is an error. This change does not claim
@@ -71,21 +72,23 @@ overview reads the same rows. Missing configuration or authorization refuses: no
 account, no grant.
 
 The downgrade refuses while any switch row, configuration report or switch challenge exists; otherwise it restores
-0099's (start, report, request, stale, overview) and 0130's (apply) bodies and drops the two tables and functions.
+0099's (start, report, request, stale, overview) and 0155's (apply) bodies and drops the two tables and functions.
 """
 
+import functools
 import importlib.util
 import pathlib
 import re
 
 from alembic import op
 
-revision = "0131"
-down_revision = "0130"
+revision = "0156"
+down_revision = "0155"
 branch_labels = None
 depends_on = None
 
 
+@functools.cache  # each earlier migration once: some are slow to load
 def _load(path: pathlib.Path):
     spec = importlib.util.spec_from_file_location(f"_hyperchat_{path.stem[:12]}_for_{revision}", path)
     module = importlib.util.module_from_spec(spec)
@@ -116,7 +119,7 @@ def _newest(attr: str):
 
 
 _SYNC = _load(_HERE / "0099_settlement_sync.py")
-_EVIDENCE = _load(_HERE / "0130_ledger_settlement_evidence_reads.py")
+_EVIDENCE = _load(_HERE / "0155_ledger_settlement_evidence_reads.py")
 _HISTORY = _load(_HERE / "0114_admin_account_history.py")
 _ROLES = _load(_HERE.parent / "runtime_roles.py")
 POLICY_NOW = _load(_HERE / "0090_ledger_payout_batches.py").POLICY_NOW
@@ -172,7 +175,7 @@ TABLES_SQL = f"""
     CREATE INDEX {CONFIG}_provider_idx ON public.{CONFIG} (provider, id DESC);
 """
 
-# directly before the first write of the switch and of the request: 0130's text
+# directly before the first write of the switch and of the request: 0155's text
 _SAME_SESSION = _EVIDENCE.same_session(
     "RETURN pg_catalog.jsonb_build_object('result', 'not_authorized');  -- the caller rolls back")
 SWITCH_SET_SQL = f"""
@@ -237,7 +240,7 @@ OLD_START = _replace_fn(_SYNC.START_SQL)
 START = _once(OLD_START, _START_LOCK, _START_LOCK + _GATE.replace("v_provider", "p_provider"))
 _BAD_RUN = """RETURN pg_catalog.jsonb_build_object('result', 'bad_run');
         END IF;"""
-OLD_APPLY = _EVIDENCE.APPLY  # 0130's text (already CREATE OR REPLACE)
+OLD_APPLY = _EVIDENCE.APPLY  # 0155's text (already CREATE OR REPLACE)
 APPLY = _once(OLD_APPLY, _BAD_RUN, _BAD_RUN + _GATE)
 _REPORT_CHECKED = """RETURN pg_catalog.jsonb_build_object('result', 'bad_request');
         END IF;"""
@@ -349,21 +352,37 @@ OVERVIEW_SQL = f"""
 """
 OVERVIEW = _SYNC.OVERVIEW
 
-# ── the administrators' history: 0114's function with the switch as one more source ──
+# ── the administrators' history: the text before this migration, with the switch as one more source ──
+def _history_before() -> tuple:
+    """(text, sources, {table: columns}) as the newest earlier migration leaves them: 0114's, and what a later one adds
+    under HISTORY_SOURCES, HISTORY_COLUMNS and HISTORY_SQL. The upgrade builds on this text and the downgrade puts it
+    back, so no earlier source is lost whatever the order of the migrations."""
+    later = [p for p in sorted(_HERE.glob("[0-9]*_*.py")) if p.name[:4] < revision
+             and re.search(r"^HISTORY_SOURCES = ", p.read_text(encoding="utf-8"), re.M)]
+    if not later:
+        return _HISTORY.CLOSED_SQL, _HISTORY.CLOSED_SOURCES, _HISTORY.CLOSED_COLUMNS
+    (one,) = later  # a second one must first say how the two are joined
+    module = _load(one)
+    return (module.HISTORY_SQL, (*_HISTORY.CLOSED_SOURCES, *module.HISTORY_SOURCES),
+            {**_HISTORY.CLOSED_COLUMNS, **module.HISTORY_COLUMNS})
+
+
+OLD_CLOSED_SQL, OLD_SOURCES, OLD_COLUMNS = _history_before()
+assert all(f"FROM public.{s[0]} t" in OLD_CLOSED_SQL for s in OLD_SOURCES)
 READER, CLOSED = _HISTORY.READER, _HISTORY.CLOSED
 SWITCH_SOURCE = (SWITCHES, "changed_at",
                  "'settlement_sync_switch_' || t.provider || CASE WHEN t.enabled THEN '_on' ELSE '_off' END",
                  "changed_by", "operator", None, "true")
 _SWITCH_ARM = _once(_HISTORY._closed(*SWITCH_SOURCE), f" FROM public.{SWITCHES} t ", f", 'passkey' FROM public.{SWITCHES} t ")
 SWITCH_COLUMNS = sorted(set(re.findall(r"\bt\.(\w+)", _SWITCH_ARM)))  # exactly the columns the function reads
-_HEAD, _OLD_ARMS, _TAIL = _HISTORY.CLOSED_SQL.split("$$")
+_HEAD, _OLD_ARMS, _TAIL = OLD_CLOSED_SQL.split("$$")
 CLOSED_SQL = (_once(_HEAD, "creator_id uuid)", "creator_id uuid, proof text)") + f"""$$
         SELECT h.created_at, h.action, h.actor_user_id, h.actor_type, h.creator_id, NULL::text
         FROM ({_OLD_ARMS}) h (created_at, action, actor_user_id, actor_type, creator_id)
         UNION ALL {_SWITCH_ARM}
     $$""" + _TAIL)
-CLOSED_SOURCES = (*_HISTORY.CLOSED_SOURCES, SWITCH_SOURCE)
-CLOSED_COLUMNS = {**_HISTORY.CLOSED_COLUMNS, SWITCHES: SWITCH_COLUMNS}
+CLOSED_SOURCES = (*OLD_SOURCES, SWITCH_SOURCE)
+CLOSED_COLUMNS = {**OLD_COLUMNS, SWITCHES: SWITCH_COLUMNS}
 
 
 def _recreate_closed(sql: str) -> None:
@@ -377,6 +396,15 @@ def _recreate_closed(sql: str) -> None:
     op.execute(f"GRANT EXECUTE ON FUNCTION {CLOSED} TO hyperchat_app")
     op.execute("SET LOCAL ROLE hyperchat_owner")  # what env.py set; never RESET (that is the migrator)
     op.execute(f"REVOKE CREATE ON SCHEMA public FROM {READER}")
+    # taking it back gives no error when the role still has the right another way, e.g. through PUBLIC
+    op.execute(f"""
+        DO $$
+        BEGIN
+            IF has_schema_privilege('{READER}', 'public', 'CREATE') THEN
+                RAISE EXCEPTION '0156 stopped: {READER} still holds CREATE on the schema public';
+            END IF;
+        END $$
+    """)
 
 
 SETTLE_FUNCTIONS = _SYNC.SETTLE_FUNCTIONS + (CONFIG_REPORT,)
@@ -427,7 +455,7 @@ SELF_CHECK_SQL = f"""
             bad := bad || format('{SETTLE} may EXECUTE %s', f);
         END LOOP;
         IF cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '0131 stopped: %', array_to_string(bad, '; ');
+            RAISE EXCEPTION '0156 stopped: %', array_to_string(bad, '; ');
         END IF;
     END $$
 """
@@ -476,14 +504,14 @@ def downgrade() -> None:
         DO $$
         BEGIN
             IF EXISTS (SELECT 1 FROM public.{SWITCHES}) OR EXISTS (SELECT 1 FROM public.{CONFIG}) THEN
-                RAISE EXCEPTION 'downgrade of 0131 refused: settlement sync switch or configuration records exist';
+                RAISE EXCEPTION 'downgrade of 0156 refused: settlement sync switch or configuration records exist';
             END IF;
             IF EXISTS (SELECT 1 FROM public.stepup_challenges WHERE action = '{ACTION}') THEN
-                RAISE EXCEPTION 'downgrade of 0131 stopped: step-up challenges for the sync switch exist';
+                RAISE EXCEPTION 'downgrade of 0156 stopped: step-up challenges for the sync switch exist';
             END IF;
         END $$
     """)
-    _recreate_closed(_HISTORY.CLOSED_SQL)  # 0114's text and grants
+    _recreate_closed(OLD_CLOSED_SQL)  # the grants are 0114's
     op.execute(f"REVOKE SELECT ({', '.join(SWITCH_COLUMNS)}) ON public.{SWITCHES} FROM {READER}")
     op.execute(f"DROP FUNCTION {OVERVIEW}")
     op.execute(_SYNC.OVERVIEW_SQL)

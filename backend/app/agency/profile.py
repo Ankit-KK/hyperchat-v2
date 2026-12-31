@@ -27,7 +27,7 @@ from app.agency.applications import https_link, https_links, no_control, text_li
 from app.agency.auth import AgencyPrincipal, agency_auth
 from app.auth.service import AuthError
 from app.core.errors import ApiError
-from app.onboarding.images import DECODE_SLOTS, check_declared, process, too_large
+from app.onboarding.images import DECODE_SLOTS, SPECS, check_declared, process, too_large
 from app.public.signups import EMAIL
 from app.routers.uploads import _read_body
 from app.security.audit import security_event
@@ -35,7 +35,10 @@ from app.storage.r2 import AGENCY_LOGO_SECONDS, ObjectStore, StorageError, agenc
 
 PHONE = r"^[+(]?[0-9][0-9 ()-]{3,30}[0-9]$"
 LOGO_UPLOADS = ("upload:agency-logo", 10, 24 * 3600)  # per agency per day, refused attempts included
-LOGO_KEY = "agency-assets/{agency}/logo/{sha}.webp"
+LOGO_READS = ("media:agency-logo", 60, 60)  # per agency or administrator: each one reads the store
+LOGO_READ_SLOTS = 2  # logos one process reads from the store at a time, both routes together
+LOGO_PREFIX = "agency-assets/{agency}/logo/"
+LOGO_KEY = LOGO_PREFIX + "{sha}.webp"
 _REFUSALS = {
     "not_authorized": (403, "Only the owner of an active agency can change its profile", "not_authorized"),
     "not_full": (403, "This agency's portal access does not allow profile changes", "agency_restricted"),
@@ -115,7 +118,7 @@ PROFILE_SQL = """
 
 def refusal(result: str) -> AuthError:
     status, message, code = _REFUSALS.get(result, _REFUSALS["bad_request"])
-    return AuthError(status, message, code)
+    return AuthError(status, message, code, code=code)  # the portal reads agency_restricted
 
 
 def media_store(request: Request) -> ObjectStore | None:
@@ -145,6 +148,44 @@ async def read_profile(request: Request, agency_id: str) -> dict | None:
     return profile_view(row, media_store(request)) if row else None
 
 
+async def read_logo(request: Request, agency_id: str, reader: str) -> bytes | None:
+    """The stored WebP of this agency's logo; None without a logo (or an agency). The key comes from the agency's own
+    profile row only and must be under its own prefix. `reader` is whom the read is counted against."""
+    if not await request.app.state.auth.repo.hit_rate_limit(reader, *LOGO_READS):
+        raise ApiError(429, "Too many requests. Please try again shortly.", "logo_rate_limited")
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(PROFILE_SQL, (agency_id,))
+        row = await cur.fetchone()
+    if not row or not row["logo_variants"]:
+        return None
+    key, store = row["logo_variants"][0]["key"], media_store(request)
+    try:
+        if store is None:
+            raise StorageError("not_configured")
+        if not key.startswith(LOGO_PREFIX.format(agency=agency_id)):
+            raise ValueError("not this agency's logo")
+        return await _read_in_slot(request, store, key)
+    except (StorageError, ValueError) as exc:  # the reason is secret-free and names no key
+        security_event("agency_logo_unavailable", level=logging.WARNING, agency_id=agency_id, reason=str(exc))
+        raise ApiError(503, "The logo cannot be shown right now. Please try again shortly.",
+                       "logo_unavailable") from None
+
+
+async def _read_in_slot(request: Request, store: ObjectStore, key: str) -> bytes:
+    """One storage read in one of the process's LOGO_READ_SLOTS; 503 at once when none is free. The slot belongs to the
+    read, not to the request: a cancelled request leaves its thread running, so the slot is free when the read ends
+    (done, failed or cancelled at shutdown)."""
+    slots = getattr(request.app.state, "agency_logo_reads", None)
+    if slots is None:
+        slots = request.app.state.agency_logo_reads = asyncio.Semaphore(LOGO_READ_SLOTS)
+    if slots.locked():
+        raise ApiError(503, "Too many logos are being loaded. Please try again shortly.", "logo_busy")
+    await slots.acquire()  # one is free: this does not wait
+    read = asyncio.ensure_future(store.get_agency_logo(key, max_bytes=SPECS["profile"].max_bytes))
+    read.add_done_callback(lambda _: slots.release())
+    return await asyncio.shield(read)
+
+
 async def update_profile(request: Request, principal: AgencyPrincipal, patch: dict[str, Any]) -> list[str]:
     """The names of the fields that changed (empty when nothing did)."""
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -168,6 +209,7 @@ def slots_for(request: Request) -> asyncio.Semaphore:
 
 LOCK_SQL = "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))"
 UNLOCK_SQL = "SELECT pg_advisory_unlock(hashtextextended(%s, 0))"
+SETTLE_LOCK_SQL = "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))"  # the same lock, for one transaction
 
 
 def lock_key(agency_id: str) -> str:
@@ -203,7 +245,7 @@ async def upload_logo(request: Request, principal: AgencyPrincipal) -> list[str]
                     raise ApiError(409, "Another logo upload is in progress. Please try again shortly.",
                                    "logo_upload_in_progress")
                 try:
-                    row = await _store_logo(conn, store, principal, processed, variants)
+                    row = await _store_logo(conn, request.app.state.db, store, principal, processed, variants)
                 finally:
                     try:
                         await conn.execute(UNLOCK_SQL, (lock,))
@@ -217,34 +259,66 @@ async def upload_logo(request: Request, principal: AgencyPrincipal) -> list[str]
     return [v["key"] for v in variants]
 
 
-async def _store_logo(conn, store: ObjectStore, principal: AgencyPrincipal, processed, variants: list[dict]) -> dict:
-    """The writes and deletes of one upload, under the agency's logo lock."""
+async def _live_keys(conn, agency_id: str) -> set[str]:
     async with conn.cursor() as cur:
-        await cur.execute("SELECT logo_variants FROM public.agency_profiles WHERE agency_id = %s",
-                          (principal.agency_id,))
+        await cur.execute("SELECT logo_variants FROM public.agency_profiles WHERE agency_id = %s", (agency_id,))
         found = await cur.fetchone()
-    current = {v["key"] for v in (found[0] or [])} if found else set()
+    return {v["key"] for v in (found[0] or [])} if found else set()
+
+
+async def _store_logo(conn, db, store: ObjectStore, principal: AgencyPrincipal, processed,
+                      variants: list[dict]) -> dict:
+    """The writes and deletes of one upload, under the agency's logo lock."""
+    current = await _live_keys(conn, principal.agency_id)
     created: list[str] = []
+    unanswered = False  # the database was asked to switch the logo and has not answered: it may have committed
     try:
         for variant, spec in zip(processed.variants, variants):
             await store.put_object(spec["key"], variant.data, content_type="image/webp",
                                    cache_control="private, max-age=600")
             created.append(spec["key"])
+        unanswered = True
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("SELECT * FROM public.agency_profile_logo_set(%s, %s)",
                               (principal.account_id, Jsonb(variants)))
             row = await cur.fetchone()
+        unanswered = False
         if row["o_result"] != "set":
             raise refusal(row["o_result"])
     except StorageError:
         await _discard(store, [k for k in created if k not in current], principal.agency_id)
         raise ApiError(502, "The logo could not be stored", "logo_store_failed") from None
     except BaseException:
-        await _discard(store, [k for k in created if k not in current], principal.agency_id)
+        if unanswered:
+            await _discard_unnamed(conn, db, store, current.union(created), principal.agency_id)
+        else:
+            await _discard(store, [k for k in created if k not in current], principal.agency_id)
         raise
     new_keys = [v["key"] for v in variants]
     await _discard(store, [v["key"] for v in (row["o_previous"] or []) if v["key"] not in new_keys], principal.agency_id)
     return row
+
+
+async def _discard_unnamed(conn, db, store: ObjectStore, keys: set[str], agency_id: str) -> None:
+    """After an unanswered switch: delete those of `keys` the profile row does not name now. The row counts only under
+    the logo lock: a lost connection keeps the lock while its statement can still commit. Without the lock or the row,
+    nothing is deleted."""
+    settled = False
+    try:
+        if not conn.closed:  # it still holds the lock
+            await _discard(store, sorted(keys - await _live_keys(conn, agency_id)), agency_id)
+            settled = True
+        else:
+            async with db.connection() as fresh:  # the lock and the deletes share its one transaction
+                if (await (await fresh.execute(SETTLE_LOCK_SQL, (lock_key(agency_id),))).fetchone())[0]:
+                    await _discard(store, sorted(keys - await _live_keys(fresh, agency_id)), agency_id)
+                    settled = True
+    except Exception:  # noqa: BLE001 - the upload's own error is what the caller reports
+        pass
+    finally:
+        if not settled:
+            security_event("agency_logo_cleanup_failed", level=logging.WARNING, agency_id=agency_id, count=len(keys),
+                           reason="outcome_unknown")
 
 
 async def _discard(store: ObjectStore, keys: list[str], agency_id: str) -> None:

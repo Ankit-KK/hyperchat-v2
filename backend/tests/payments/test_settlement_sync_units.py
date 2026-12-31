@@ -103,7 +103,7 @@ def test_with_no_credential_the_sync_reports_both_missing_and_contacts_no_provid
         return {"result": "recorded"}
     monkeypatch.setattr(settlement_sync.SettlementSync, "_call", record)
     assert asyncio.run(settlement_sync.run_cli(_Settings(), lambda: None)) == 2
-    # 0131: the only database calls are the two credential reports (a removed key reads missing, never present)
+    # 0156: the only database calls are the two credential reports (a removed key reads missing, never present)
     assert calls == [("ledger_settlement_sync_config_report", ("razorpay", False)),
                      ("ledger_settlement_sync_config_report", ("stripe", False))]
     assert "no settlement sync credential" in capsys.readouterr().err

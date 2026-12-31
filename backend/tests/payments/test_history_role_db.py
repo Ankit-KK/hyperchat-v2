@@ -25,9 +25,9 @@ REFUSED = psycopg.errors.InsufficientPrivilege
 
 
 def _migration():
-    """The newest text of the function: 0131's (0114's sources and the settlement sync switch)."""
+    """The newest text of the function: 0156's (every earlier source, and the settlement sync switch)."""
     spec = importlib.util.spec_from_file_location(
-        "_m0131", ROOT / "database/migrations/versions/0131_settlement_sync_controls.py")
+        "_m0156", ROOT / "database/migrations/versions/0156_settlement_sync_controls.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -65,7 +65,7 @@ def problems(conn, head: str | None = None) -> list[str]:
             "schema_create": q(verify.CAT_SCHEMA_CREATE), "function_acl": q(verify.CAT_FUNCTION_ACL, names),
             "schema_acl": q(verify.CAT_SCHEMA_ACL), "table_acl": q(verify.CAT_TABLE_ACL, rels),
             "column_acl": q(verify.CAT_COLUMN_ACL, rels),
-            "triggers": q(verify.CAT_TRIGGERS, {"rels": list(union.trigger_relations)}),
+            "triggers": q(verify.CAT_TRIGGERS, {"rels": [*union.trigger_relations, *verify.PINNED_TRIGGER_ONLY]}),
             "rules": q(verify.CAT_RULES, read), "functions": q(verify.CAT_FUNCTIONS, names),
             "holdings": q(verify.CAT_HOLDINGS, {"roles": sorted(union.holdings)})}
     return sorted(p for _, _, p, _ in verify.i10_problems(cat, 170000, head=head)[0])
@@ -120,7 +120,7 @@ GRANT_EDGE = f"GRANT {HISTORY} TO {OWNER} WITH "
      HOLDS + "other:default acl"),
     (f"GRANT SELECT (imported_at) ON public.ledger_settlement_batches TO {HISTORY} WITH GRANT OPTION",
      f"grant_option:column:public.ledger_settlement_batches:{HISTORY}"),
-    # 0131: the switch's reason and approval, its reports, a write, and one of its four columns taken away
+    # 0156: the switch's reason and approval, its reports, a write, and one of its four columns taken away
     *((f"GRANT SELECT ({c}) ON public.ledger_settlement_sync_switches TO {HISTORY}",
        HOLDS + f"column:public.ledger_settlement_sync_switches:{c}:SELECT") for c in ("reason", "grant_id", "id")),
     (f"GRANT SELECT ON public.ledger_settlement_sync_config_reports TO {HISTORY}",
@@ -153,12 +153,12 @@ def test_the_verifier_refuses_everything_beside_the_approved_exception(sup, chan
 
 
 def test_the_role_reads_exactly_its_columns_and_writes_nothing(sup):
-    """As the role itself, over every column of the fourteen tables, and over every relation by the catalog."""
+    """As the role itself, over every column of the tables it reads, and over every relation by the catalog."""
     columns = sup.execute("SELECT c.relname::text, a.attname::text FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
                           "WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY(%s) AND a.attnum > 0 "
                           "AND NOT a.attisdropped", (list(MIGRATION.CLOSED_COLUMNS),)).fetchall()
     allowed = {(t, c) for t, cols in MIGRATION.CLOSED_COLUMNS.items() for c in cols}
-    assert allowed < set(columns) and {t: list(c) for t, c in verify.HISTORY_COLUMNS_0131.items()} == MIGRATION.CLOSED_COLUMNS
+    assert allowed < set(columns) and {t: list(c) for t, c in verify.HISTORY_COLUMNS_0156.items()} == MIGRATION.CLOSED_COLUMNS
     sup.execute(f"SET LOCAL ROLE {HISTORY}")
 
     def ok(sql: str) -> bool:
@@ -254,7 +254,7 @@ def test_a_restored_database_must_have_the_function_with_its_reader(sup):
             assert count() == 1, wrong
 
 
-# ── 0131: what makes proof = 'passkey' true for every switch (coordinator 2026-12-23) ──
+# ── 0156: what makes proof = 'passkey' true for every switch (coordinator 2026-12-23) ──
 
 SWITCHES, WRITER = "ledger_settlement_sync_switches", "ledger_settlement_sync_switch_set"
 FROM_GRANT = "SELECT g.user_id, g.session_id INTO v_actor, v_session FROM public.stepup_grants g WHERE g.id = v_grant;"

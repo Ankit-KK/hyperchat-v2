@@ -204,7 +204,7 @@ def test_soundboard_disabled_and_custom_sounds(app):
     sounds = [s for s in r.json()["sounds"] if s["id"] in (a, c) or s["display_name"].startswith("Custom")]
     assert [s["id"] for s in sounds] == [c, a]
     assert sounds[0] == {"id": c, "display_name": "Custom 3", "audio_url": "https://cdn.example.test/c3.mp3",
-                         "thumb_url": "https://cdn.example.test/c3.gif"}
+                         "thumb_url": "https://cdn.example.test/c3.gif", "sound_id": None, "buyable": False}
 
 
 def test_soundboard_platform_defaults_and_overrides(strict_scratch_db, app):

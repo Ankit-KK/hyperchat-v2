@@ -9,9 +9,12 @@ import psycopg
 import pytest
 
 from app.admin.applications import ApplicationRepository
+from app.admin.service import CHANGE_WAITED
 from app.cli import connection_factory
 from app.core.config import Settings
+from app.stepup.actions import StepUp
 from tests.integration import (
+    acting_admin,
     fixture_db,
     DOMAIN,
     ORIGIN,
@@ -23,6 +26,7 @@ from tests.integration import (
     requires_db,
     signed_in,
 )
+from tests.stepup.test_stepup_db import may_reject, with_passkey
 
 pytestmark = requires_db
 AP = "/api/v1/admin/applications"
@@ -203,7 +207,7 @@ def test_reject_reopen_and_notes(app):
     headers = _admin(app)
     sid = _apply(app, "apps-rr")
     assert app.post(f"{AP}/{sid}/reject", json={"reason": "  "}, headers=headers).status_code == 400
-    r = app.post(f"{AP}/{sid}/reject", json={"reason": "Incomplete  channel"}, headers=headers)
+    r = with_passkey(app, "POST", f"{AP}/{sid}/reject", json={"reason": "Incomplete  channel"}, headers=headers)
     assert r.status_code == 200 and r.json()["application"]["rejection_reason"] == "Incomplete channel"
     assert _approve(app, headers, sid, "authtest-apps-rr").status_code == 409  # rejected: reopen first
     assert app.post(f"{AP}/{sid}/reject", json={"reason": "x"}, headers=headers).status_code == 409
@@ -228,7 +232,7 @@ def test_concurrent_approvals_create_exactly_one_creator(env):
 
     async def scenario():
         apps = ApplicationRepository(connection_factory(Settings()))
-        admin = make_user("apps-race-boss" + DOMAIN, role="admin")
+        admin = acting_admin().user.id
         with fixture_db() as conn:
             sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
                                "('R', %s, '+91 90000 00009') RETURNING id::text", ("apps-race" + DOMAIN,)).fetchone()[0]
@@ -248,16 +252,18 @@ def test_concurrent_approvals_create_exactly_one_creator(env):
 def test_concurrent_approve_and_reject_serialize(env):
     async def scenario():
         apps = ApplicationRepository(connection_factory(Settings()))
-        admin = make_user("apps-ar-boss" + DOMAIN, role="admin")
-        with fixture_db() as conn:
-            sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
-                               "('R', %s, '+91 90000 00008') RETURNING id::text", ("apps-ar" + DOMAIN,)).fetchone()[0]
         fields = {"streamer_slug": "authtest-apps-ar", "streamer_name": "R", "razorpay_account": "primary",
                   "custom_page_path": "/authtest-apps-ar"}
-        out = await asyncio.gather(apps.approve(sid, admin, fields, ()), apps.reject(sid, admin, "no"))
-        return sid, out
+        out = await asyncio.gather(apps.approve(sid, admin, fields, ()), apps.reject(sid, admin, "no", stepup))
+        return out
 
-    sid, out = asyncio.run(scenario())
+    admin = make_user("apps-ar-boss" + DOMAIN, role="admin")
+    with fixture_db() as conn:
+        sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
+                           "('R', %s, '+91 90000 00008') RETURNING id::text", ("apps-ar" + DOMAIN,)).fetchone()[0]
+    _, (grant_id, _, session, *_) = may_reject(admin, sid, "no")
+    stepup = StepUp("application.reject", admin, session, grant_id, "draft")
+    out = asyncio.run(scenario())
     assert sorted(r[0] for r in out) == ["not_reviewable", "ok"]  # one decision wins, the other is refused
     status = _app_row(sid)[0]
     assert (status == "approved") == (out[0][0] == "ok") and len(_events(sid)) == 1
@@ -395,7 +401,7 @@ def test_existing_applications_are_legacy_unreviewed_by_status_filter(app):
 
 
 def test_database_constraints_keep_states_consistent(env):
-    with db() as conn:
+    with fixture_db() as conn:  # the owner too: an API role is refused before the constraint (0027, 0135)
         sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('C', %s, "
                            "'+91 90000 00006') RETURNING id::text", ("apps-cons" + DOMAIN,)).fetchone()[0]
         for sql in ("UPDATE public.user_signups SET review_status = 'approved' WHERE id = %s",
@@ -438,7 +444,7 @@ def test_an_application_invite_can_never_lose_its_binding(app):
 def test_review_history_cannot_be_erased_by_deleting_the_application(app):
     headers = _admin(app)
     reviewed = _apply(app, "apps-hist")
-    assert app.post(f"{AP}/{reviewed}/reject", json={"reason": "spam"}, headers=headers).status_code == 200
+    assert with_passkey(app, "POST", f"{AP}/{reviewed}/reject", json={"reason": "spam"}, headers=headers).status_code == 200
     app.post(f"{AP}/{reviewed}/notes", json={"note": "keep"}, headers=headers)
     unreviewed = _apply(app, "apps-fresh")
     with db() as conn:  # the API's own role
@@ -458,3 +464,41 @@ def test_ordinary_invites_are_unaffected_by_the_binding_rules(app):
         conn.execute("DELETE FROM public.user_invites WHERE id = %s", (r.json()["invite_id"],))
     r = app.post("/api/v1/auth/invites", json={"email": "apps-ordinary2" + DOMAIN}, headers=headers)
     assert _accept(app, app.app_state.auth.sender.last_token()).status_code == 200
+
+
+@pytest.mark.parametrize("what", ["approve", "reject", "reopen", "note", "invite", "withdraw", "new invitation"])
+def test_a_decision_that_waits_too_long_changes_nothing_and_says_so(monkeypatch, request, what):
+    monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=1500")  # 15 seconds for the API's roles (roles.sql)
+    app = request.getfixturevalue("app")
+    headers, email, plain = _admin(app, "apps-waits-boss"), "apps-waits" + DOMAIN, "apps-waits-plain" + DOMAIN
+    sid = _apply(app, "apps-waits")
+    if what == "reopen":
+        assert with_passkey(app, "POST", f"{AP}/{sid}/reject", json={"reason": "x"}, headers=headers).status_code == 200
+    if what in ("invite", "withdraw"):
+        assert _approve(app, headers, sid, "authtest-apps-waits").status_code == 200
+    invite = app.post(f"{AP}/{sid}/invite", headers=headers).json()["invite_id"] if what == "withdraw" else None
+    path, body = {
+        "approve": (f"{AP}/{sid}/approve", {"slug": "authtest-apps-waits", "name": "Asha", **NEW}),
+        "reject": (f"{AP}/{sid}/reject", {"reason": "x"}), "reopen": (f"{AP}/{sid}/reopen", {}),
+        "note": (f"{AP}/{sid}/notes", {"note": "x"}), "invite": (f"{AP}/{sid}/invite", None),
+        "withdraw": (f"/api/v1/admin/invites/{invite}/revoke", None),
+        "new invitation": ("/api/v1/auth/invites", {"email": plain})}[what]
+    lock = {"withdraw": ("SELECT 1 FROM public.user_invites WHERE id = %s FOR UPDATE", invite),
+            "new invitation": ("SELECT 1 FROM public.users WHERE email = %s FOR UPDATE", "apps-waits-boss" + DOMAIN),
+            }.get(what, ("SELECT 1 FROM public.user_signups WHERE id = %s FOR UPDATE", sid))
+
+    def state():
+        with fixture_db() as conn:
+            return (_app_row(sid), _events(sid), conn.execute(
+                "SELECT (SELECT count(*) FROM public.streamers WHERE streamer_slug = 'authtest-apps-waits'), (SELECT "
+                "array_agg((id, revoked_at)::text ORDER BY id) FROM public.user_invites WHERE email IN (%s, %s)), "
+                "(SELECT count(*) FROM public.admin_account_events)", (email, plain)).fetchone())
+    before, mails = state(), len(app.app_state.auth.sender.sent)
+    with fixture_db() as holder, holder.transaction():
+        assert holder.execute(lock[0], (lock[1],)).rowcount == 1
+        r = with_passkey(app, "POST", path, json=body, headers=headers)
+        assert (r.status_code, r.json()) == (503, {"error": CHANGE_WAITED, "code": "change_busy"}), r.text
+    assert state() == before and len(app.app_state.auth.sender.sent) == mails
+    r = with_passkey(app, "POST", path, json=body, headers=headers)
+    assert r.status_code in (200, 201), r.text
+    assert state() != before

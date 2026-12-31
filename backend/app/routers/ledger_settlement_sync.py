@@ -4,13 +4,13 @@
        Step-up ledger.settlement.sync on settlement-sync:{provider}, required even in draft (0082's rule). It only
        RECORDS a request; the sync unit (python -m app.ledger.settlement_sync, hyperchat_settle) picks it up on its next
        pass (within 15 minutes) and runs a READ-ONLY sync. Nothing is paid, refunded, settled or transferred.
-  POST /api/v1/admin/ledger/settlements/sync/switch   {"provider", "enabled", "reason"} (migration 0131)
+  POST /api/v1/admin/ledger/settlements/sync/switch   {"provider", "enabled", "reason"} (migration 0156)
        Step-up ledger.settlement.sync.switch on settlement-sync-switch:{provider}, required even in draft. OWNER ONLY:
        the database takes the grant's user and refuses anyone but the owner's named account (0090's approval policy).
        The switch is authoritative: the sync unit cannot start, apply or report for a provider that is off. Off by
        default; the history is append-only.
   GET  /api/v1/admin/ledger/settlements/sync   per provider: last success, watermark, last run, outcome and error code,
-       stale, request pending, discrepancies in 30 days, and (0131) the switch, the credentials the unit last reported
+       stale, request pending, discrepancies in 30 days, and (0156) the switch, the credentials the unit last reported
        (present, missing or unknown), running, failed and never_run; and the newest discrepancies (at most 1000).
 """
 

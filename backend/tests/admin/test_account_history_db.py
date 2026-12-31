@@ -49,7 +49,7 @@ def _load(path: Path):
 
 ROLES = _load(MIGRATIONS / "runtime_roles.py")
 MIGRATION = _load(MIGRATIONS / "versions" / "0114_admin_account_history.py")
-NEWEST = _load(MIGRATIONS / "versions" / "0131_settlement_sync_controls.py")  # admin_closed_history's text
+NEWEST = _load(MIGRATIONS / "versions" / "0156_settlement_sync_controls.py")  # admin_closed_history's text
 
 
 def records(*subjects: str, columns=COLUMNS) -> list[tuple]:
@@ -249,7 +249,9 @@ def test_a_caller_the_database_cannot_vouch_for_changes_nothing(env, kind):
                    lambda: repo.set_soundboard_eligibility(by, free, True),
                    lambda: partners.create_key(by, "authtest-histk", uuid.uuid4().hex * 2, "hc_authtest"),
                    lambda: partners.revoke_key(by, key)):
-        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="live session of an active administrator"):
+        # 0135: ending a KYC grace refuses first when the account is no signed-in administrator
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="live session of an active administrator"
+                           "|KYC restriction names an administrator who is signed in"):
             asyncio.run(change())
         assert state() == before
 
@@ -350,7 +352,8 @@ PLANTED = [
                                        format_version="razorpay-v1", amount_unit="minor", row_count=1, imported_by=ACTOR,
                                        grant_id=X, imported_at=NOW), ("settlement_imported", ACTOR, "account", None)),
     ("ledger_settlement_receipts", dict(id=1, provider="razorpay", stage="bank_credit", settlement_ref="MARKED", currency="INR",
-                                        amount_minor=987654, received_on="2026-12-01", source="owner_entry", note=MARK,
+                                        amount_minor=987654, received_on="2026-12-01", source="owner_passkey", note=MARK,
+                                        reference="MARKED", actor_user_id=ACTOR, grant_id=X,
                                         entered_by=MARK, entered_at=NOW),
      ("settlement_receipt_recorded", None, "operator", None)),
     ("ledger_settlement_sync_requests", dict(id=1, provider="razorpay", requested_by=ACTOR, grant_id=X, requested_at=NOW),
@@ -365,6 +368,19 @@ PLANTED = [
     ("ledger_creator_rates", dict(id=1, streamer_id=CREATOR, fee_bp=987, tds_bp=1, effective_from=NOW, previous_fee_bp=1,
                                   previous_tds_bp=1, actor_user_id=ACTOR, actor_email=MARK, reason=MARK, recorded_at=NOW),
      ("creator_fee_changed", ACTOR, "account", CREATOR)),
+    ("ledger_creator_reserve_events", dict(id=1, entry_no=1, streamer_id=CREATOR, kind="rate", step="imposed", rate_bp=987,
+                                           reason=MARK, creator_text=MARK, release_condition=MARK, review_on="2026-12-31",
+                                           evidence_ref=MARK, evidence_sha256="a" * 64, actor_user_id=ACTOR, grant_id=X,
+                                           recorded_at=NOW), ("creator_reserve_recorded", ACTOR, "account", CREATOR)),
+    ("ledger_adjustments", dict(id=1, streamer_id=CREATOR, kind="adjustment", amount_inr_paise=987, reason=MARK,
+                                evidence_ref=MARK, evidence_sha256="a" * 64, actor_user_id=ACTOR, actor_email=MARK,
+                                grant_id=X, entry_no=1, recorded_at=NOW),
+     ("creator_adjustment_recorded", ACTOR, "account", CREATOR)),
+    ("ledger_payout_restore_confirmations", dict(id=1, database_identity=MARK, fingerprint_sha256="a" * 64, reserve_steps=987,
+                                                 adjustments=987, exports=987, exported_voids=987, reason=MARK, evidence_ref=MARK,
+                                                 evidence_sha256="a" * 64,
+                                                 actor_user_id=ACTOR, grant_id=X, confirmed_at=NOW),
+     ("payout_restore_confirmed", ACTOR, "account", None)),
     ("payment_recovery_events", dict(id=1, order_id="MARKED", operator=MARK, reason=MARK, enhanced_review=False,
                                      result="refused", refusal="marked", created_at=NOW),
      ("payment_recovery_run", None, "operator", None)),

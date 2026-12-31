@@ -19,6 +19,7 @@ from app.dashboard import csv_export
 from app.dashboard.models import (
     BannedDonorList,
     CreatorAgency,
+    CreatorReserves,
     DashboardSettings,
     DisplayNameResult,
     DisplayNameUpdate,
@@ -43,6 +44,7 @@ from app.dashboard.service import DashboardService
 from app.legal import access as legal
 from app.soundboard.models import DonationMedia
 from app.onboarding import checklist
+from app.stepup.actions import step_up_of
 
 dashboard_router = APIRouter(prefix="/api/v1/dashboard/streamers/{streamer}", tags=["dashboard"])
 me_router = APIRouter(prefix="/api/v1/me", tags=["dashboard"])
@@ -72,7 +74,10 @@ async def update_settings(body: SettingsPatch, request: Request,
 @dashboard_router.put("/name", response_model=DisplayNameResult)
 async def change_display_name(body: DisplayNameUpdate, request: Request,
                               access: StreamerAccess = Depends(require_streamer_access)) -> DisplayNameResult:
-    return await _service(request).change_display_name(access, body.name)
+    """The owner renames without a passkey. An administrator needs an approval of exactly the old and the new name, in
+    draft too: without one the answer is 403 step_up_required with what to approve."""
+    stepup = await step_up_of(request, access.current, "creator.rename") if access.via == "admin" else None
+    return await _service(request).change_display_name(access, body.name, stepup)
 
 
 # ── G2 donations ────────────────────────────────────────────────────────────────
@@ -117,6 +122,14 @@ async def creator_agency(request: Request,
                          access: StreamerAccess = Depends(require_streamer_access)) -> CreatorAgency:
     """The creator's own agency and the partnership's status and dates; never a commission figure or a reason."""
     return await _service(request).agency(access)
+
+
+@dashboard_router.get("/reserves", response_model=CreatorReserves)
+async def creator_reserves(request: Request,
+                           access: StreamerAccess = Depends(require_streamer_access)) -> CreatorReserves:
+    """What HyperChat holds back of the creator's earnings: the amount or rate, what it applies to, the reason, when it
+    ends and the review date. Empty without one."""
+    return await _service(request).reserves(access)
 
 
 # ── G3 moderation ───────────────────────────────────────────────────────────────

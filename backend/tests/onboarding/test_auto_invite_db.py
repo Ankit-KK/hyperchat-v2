@@ -4,14 +4,14 @@ synthetic rows only."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
+import psycopg
 import pytest
 
 from app.admin.applications import ApplicationService
 from app.auth.tokens import sha256_hex
 from app.onboarding.auto_invite import MAX_ATTEMPTS
-from tests.integration import db, fixture_db, make_user, requires_db
+from tests.integration import acting_admin, db, fixture_db, make_user, requires_db
 from tests.onboarding.conftest import FakeSender, age_events, alerts, events, invites, set_enforcement
 
 pytestmark = requires_db
@@ -104,7 +104,7 @@ def test_a_claimed_creator_is_skipped(approved, inviter):
 
 def test_a_manual_invitation_takes_over_and_old_approvals_are_left_alone(approved, inviter, repo):
     manual, _, _ = approved("auto-manual")
-    admin = make_user("auto-manual-boss@authtest.invalid", role="admin")
+    admin = acting_admin().user.id
     assert asyncio.run(repo.issue_invite(manual, admin, "0" * 64, 7))[0] == "ok"
     with db() as conn:  # the admin revoked it: the system must not re-invite behind the admin's back
         conn.execute("UPDATE public.user_invites SET revoked_at = now() WHERE signup_id = %s", (manual,))
@@ -113,6 +113,20 @@ def test_a_manual_invitation_takes_over_and_old_approvals_are_left_alone(approve
     later = datetime.now(UTC) + timedelta(days=8)  # a worker enabled more than 7 days after these approvals
     assert asyncio.run(inviter(sender, started_at=later).run_once()) == []
     assert asyncio.run(inviter(sender).run_once()) == [(candidate, "sent")]  # the manual one is the admin's
+
+
+def test_a_stopped_wait_records_nothing_and_the_next_pass_invites(monkeypatch, request):
+    monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=1500")  # 15 seconds for the lifecycle role (roles.sql)
+    sid, _, email = request.getfixturevalue("approved")("auto-waits")
+    sender = FakeSender()
+    loop = request.getfixturevalue("inviter")(sender)
+    with fixture_db() as holder:
+        with holder.transaction():  # as an administrator who is deciding on this application holds it
+            assert holder.execute("SELECT 1 FROM public.user_signups WHERE id = %s FOR UPDATE", (sid,)).rowcount == 1
+            with pytest.raises(psycopg.errors.QueryCanceled):
+                asyncio.run(loop.run_once())
+    assert events(sid) == [("approve", events(sid)[0][1], None)] and invites(sid) == [] and sender.attempts == 0
+    assert asyncio.run(loop.run_once()) == [(sid, "sent")] and [m.to for m in sender.sent] == [email]
 
 
 def test_two_workers_never_invite_the_same_application_twice(approved, inviter):
@@ -153,7 +167,7 @@ def test_a_manual_resend_needs_no_grant_and_its_link_claims_the_creator_in_both_
 
     sid, cid, email = approved(f"auto-q3-{state}")
     svc = ApplicationService(repo, admin=app.app_state.admin, auth=app.app_state.auth)
-    admin = SimpleNamespace(id=make_user(f"auto-q3-{state}-boss@authtest.invalid", role="admin"))
+    admin = acting_admin().user
     set_enforcement(state)
     try:
         asyncio.run(svc.invite(admin, sid, None))

@@ -12,7 +12,7 @@ and a settlement the database neither stored nor reported makes the run a failur
 It never initiates a payment, refund, settlement, payout or transfer, and never records a bank receipt: a Stripe payout
 into the US partner's bank establishes no HyperChat India funds control (A4's manual record governs that).
 
-Migration 0131: the owner's per-provider switch in the database is authoritative. A provider switched off answers
+Migration 0156: the owner's per-provider switch in the database is authoritative. A provider switched off answers
 'disabled' at start (nothing is read from the provider) and, if switched off during a run, at its next settlement (the
 run then ends as failed with 'switched_off'). Each pass also reports which credentials the unit has, so the admin
 overview can say present, missing or unknown.
@@ -50,6 +50,9 @@ class SettlementSync:
             await cur.execute(sql, args)
             return (await cur.fetchone())[0]
 
+    async def report_credentials(self, provider: str, present: bool) -> None:
+        await self._call("SELECT public.ledger_settlement_sync_config_report(%s, %s)", (provider, present))
+
     async def _apply(self, run: str, s: ProviderSettlement) -> str:
         refusal, rows = s.refusal, None
         if refusal is None:
@@ -68,7 +71,7 @@ class SettlementSync:
         start = await self._call("SELECT public.ledger_settlement_sync_start(%s, %s, %s, %s)",
                                  (provider, interval_hours, lookback_days, SYNC_OVERLAP_DAYS[provider]))
         if start["result"] != "started":
-            return start["result"]  # not_due, or disabled (0131: the owner's switch is off, nothing was contacted)
+            return start["result"]  # not_due, or disabled (0156: the owner's switch is off, nothing was contacted)
         run, until = start["run_id"], self._now()
         since = datetime.fromisoformat(start["fetch_from"])
         results: dict[str, int] = {}
@@ -77,7 +80,7 @@ class SettlementSync:
             async for settlement in client.settlements(since, until):
                 result = await self._apply(run, settlement)
                 results[result] = results.get(result, 0) + 1
-                if result == "disabled":  # switched off during the run (0131): stop reading, end the run as failed
+                if result == "disabled":  # switched off during the run (0156): stop reading, end the run as failed
                     code = "switched_off"
                     break
                 if result not in ACCOUNTED:  # the rest still apply; the run fails, alerts and is read again
@@ -99,7 +102,7 @@ class SettlementSync:
 
 async def stale_watch(connection_factory, stop: asyncio.Event, every_seconds: float = 3600) -> None:
     """The worker's hourly watchdog (as 0065's rates): the database alerts settlement_sync_stale once a day for a
-    provider switched on (0131) with no success within its window since its last success or switching-on, so a
+    provider switched on (0156) with no success within its window since its last success or switching-on, so a
     stopped sync unit is noticed too. A provider switched off is never stale."""
     while not stop.is_set():
         try:
@@ -126,10 +129,10 @@ async def run_cli(settings, connection_factory=None) -> int:
         from app.cli import connection_factory as factory
         connection_factory = factory(settings)
     sync = SettlementSync(connection_factory)
-    # 0131: the database cannot see this environment, so the unit says which credentials it has, also when it has none
+    # 0156: the database cannot see this environment, so the unit says which credentials it has, also when it has none
     # (a removed key then reads 'missing', never a stale 'present')
     for provider in ("razorpay", "stripe"):
-        await sync._call("SELECT public.ledger_settlement_sync_config_report(%s, %s)", (provider, provider in clients))
+        await sync.report_credentials(provider, provider in clients)
     if not clients:
         print("refused: no settlement sync credential is set (HYPERCHAT_SETTLEMENT_SYNC_*); no provider was contacted",
               file=sys.stderr)

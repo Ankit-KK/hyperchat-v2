@@ -8,6 +8,7 @@ import asyncio
 import copy
 import json
 import secrets
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -15,6 +16,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from app.payments.stripe import SessionState, StripeError
 from app.payments.stripe_monitor import StripeMonitor, coverage_span
@@ -250,18 +252,140 @@ def test_w8_a_finding_blocks_at_once_alerts_at_the_next_run_and_only_covering_ev
     assert sorted(a[1]["provider_ref"] for a in _alerts("stripe_reconciliation_unmatched")) == sorted([r1, r2])
     send(sapp, "refund.updated", refund(pi, r1, "succeeded", amount=2000))  # same id, but covers less: no release
     assert "reconciler_unmatched" in _blocks(did)
-    send(sapp, "refund.updated", refund(pi, r1, "succeeded"))  # same id, amount and currency: r1 released
+    # Q92-G6 (0153): r1's signed events now disagree on the amount, so 0071's view marks its evidence conflicting
+    # (H-CONFLICT). Conflicting evidence never agrees with a listing: r1 stays a finding for the owner.
+    send(sapp, "refund.updated", refund(pi, r1, "succeeded"))
+    assert "reconciler_unmatched" in _blocks(did)
+    send(sapp, "refund.updated", refund(pi, r2, "succeeded", amount=1000))  # same id, amount and currency: r2 released
     with fixture_db() as conn:
         (fid,) = conn.execute("SELECT id FROM public.stripe_reconciler_findings WHERE provider_ref = %s",
-                              (r2,)).fetchone()
-        assert "reconciler_unmatched" in _blocks(did)  # r2 still stands
+                              (r1,)).fetchone()
+        assert "reconciler_unmatched" in _blocks(did)  # r1 still stands
         conn.execute("INSERT INTO public.stripe_reconciler_resolutions (finding_id, reason) VALUES (%s, "
-                     "'test: the refund was cancelled at Stripe before it moved money')", (fid,))
+                     "'test: the owner checked the refund at Stripe: one refund of the full amount')", (fid,))
     assert "reconciler_unmatched" not in _blocks(did)
     for role in ("hyperchat_paymonitor", "hyperchat_app"):
         with pytest.raises(psycopg.errors.InsufficientPrivilege), db(role) as conn:
             conn.execute("INSERT INTO public.stripe_reconciler_resolutions (finding_id, reason) VALUES (%s, %s)",
                          (fid, "a runtime role resolving its own block"))
+
+
+def test_w8_an_older_refund_that_failed_after_it_succeeded_is_listed_again_and_found(sapp):
+    """Q92-G6 (0153): a refund created weeks before the coverage span is listed again; a state the signed evidence of
+    its id is not in (failed, its event lost, after a signed succeeded) is a finding until the evidence agrees."""
+    did, pi, _ = paid(sapp, "authtest-w8-again")
+    now = int(time.time())
+    api = FakeStripe()
+    rid = ref()
+    send(sapp, "refund.updated", refund(pi, rid, "succeeded"))
+    api.refunds = [_refund_obj(pi, rid, now - 20 * 86400, status="failed")]
+    _run(api)
+    assert any(k == "refunds" and gte <= now - 20 * 86400 <= lte for k, gte, lte in api.listed)
+    assert _blocks(did) == ["reconciler_unmatched"]
+    send(sapp, "refund.updated", refund(pi, rid, "failed"))  # the lost event, resent: Stripe and evidence agree
+    assert "reconciler_unmatched" not in _blocks(did)
+    api.refunds = [_refund_obj(pi, rid, now - 20 * 86400, status="succeeded")]  # an older state listed again
+    _run(api)
+    assert _blocks(did) == ["reconciler_unmatched"]  # exact match: never "covered" by an earlier signed state
+    api.refunds = [_refund_obj(pi, rid, now - 70 * 86400, status="failed")]
+    _run(api)  # outside both windows: not listed, so Stripe's last shown state still stands
+    assert _blocks(did) == ["reconciler_unmatched"]
+    assert not any(k == "refunds" and gte <= now - 70 * 86400 <= lte for k, gte, lte in api.listed)
+
+
+def test_w8_a_changed_listing_hands_the_block_from_finding_to_finding_and_a_resolution_stays(sapp):
+    """Q92-G6, S2 review 2026-12-21: when Stripe's listing of one refund moves between states the evidence is not in,
+    the old finding stops and the new one blocks in the same run (the payout is never open in between); a finding
+    comes back when Stripe shows its state again, and one the owner resolved stays resolved."""
+    did, pi, _ = paid(sapp, "authtest-w8-moves")
+    now = int(time.time())
+    api, rid = FakeStripe(), ref()
+    send(sapp, "refund.updated", refund(pi, rid, "succeeded"))
+
+    def listed(status):
+        api.refunds = [_refund_obj(pi, rid, now - 3600, status=status)]
+        _run(api)
+        return [r for r in _blocks(did) if r == "reconciler_unmatched"]  # a processed refund may add its own
+
+    def finding(status):
+        with fixture_db() as conn:
+            return conn.execute("SELECT id FROM public.stripe_reconciler_findings WHERE provider_ref = %s AND "
+                                "provider_status = %s", (rid, status)).fetchone()[0]
+
+    assert listed("succeeded") == []  # A: agrees with the evidence
+    assert listed("failed") == ["reconciler_unmatched"]  # B: no failed evidence
+    assert listed("pending") == ["reconciler_unmatched"]  # C: B's finding ends, C's blocks in the same run
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.stripe_reconciler_resolutions (finding_id, reason) VALUES (%s, "
+                     "'test: checked at Stripe')", (finding("pending"),))
+    assert "reconciler_unmatched" not in _blocks(did)  # so B's finding no longer stood: only C's did
+    assert listed("failed") == ["reconciler_unmatched"]  # B shown again: its unresolved finding comes back
+    assert listed("pending") == []  # C shown again: resolved, stays resolved (B ended with the listing)
+    assert listed("succeeded") == []  # back in agreement with the evidence
+
+
+def test_w8_a_finding_that_ends_and_stands_again_is_alerted_again_once(sapp):
+    did, pi, _ = paid(sapp, "authtest-w8-return")
+    now = int(time.time())
+    api, rid = FakeStripe(), ref()
+    send(sapp, "refund.updated", refund(pi, rid, "succeeded"))
+
+    def alerts(status):
+        api.refunds = [_refund_obj(pi, rid, now - 3600, status=status)]
+        _run(api)
+        return len(_alerts("stripe_reconciliation_unmatched"))
+
+    assert alerts("failed") == 0  # seen, not yet alerted
+    assert alerts("failed") == 1
+    assert alerts("failed") == 1 and alerts("failed") == 1  # a finding that never ended: one alert
+    assert alerts("succeeded") == 1  # agrees with the evidence: the finding ends
+    assert alerts("failed") == 2  # it stands again: somebody is told again
+    assert _blocks(did) == ["reconciler_unmatched"]
+    assert alerts("failed") == 2 and alerts("failed") == 2  # once per time it stands
+    first, again = (a[1] for a in _alerts("stripe_reconciliation_unmatched"))
+    assert first == again  # the same finding, the same text
+
+    # two record calls at the same time, on a finding that has just come back: the second waits, one alert
+    assert alerts("succeeded") == 2
+    item = Jsonb([{"kind": "refund", "provider_ref": rid, "payment_id": pi, "status": "failed", "amount": 2500,
+                   "currency": "inr"}])
+    record, second = "SELECT public.payment_reconciler_record(%s)", []
+
+    def other():
+        with db("hyperchat_paymonitor") as conn:
+            second.append(conn.execute(record, (item,)).fetchone()[0])
+
+    with db("hyperchat_paymonitor") as conn, conn.transaction():
+        assert conn.execute(record, (item,)).fetchone()[0] == 1
+        thread = threading.Thread(target=other)
+        thread.start()
+        thread.join(1)
+        assert thread.is_alive()
+    thread.join(30)
+    assert second == [0] and len(_alerts("stripe_reconciliation_unmatched")) == 3
+
+
+def test_w8_a_finding_that_ended_between_two_runs_and_stands_again_is_alerted_again(sapp):
+    did, pi, _ = paid(sapp, "authtest-w8-between")
+    now = int(time.time())
+    api, early, rid = FakeStripe(), ref(), ref()
+
+    def alerts(*refs):
+        api.refunds = [_refund_obj(pi, r, now - 3600, status="succeeded") for r in refs]
+        _run(api)
+        return len(_alerts("stripe_reconciliation_unmatched"))
+
+    # evidence that agreed, and stopped agreeing, before the alert: one alert
+    send(sapp, "refund.updated", refund(pi, early, "succeeded"))
+    send(sapp, "refund.updated", refund(pi, early, "failed"))
+    assert [alerts(early), alerts(early), alerts(early), alerts(early)] == [0, 1, 1, 1]
+
+    assert [alerts(early, rid), alerts(early, rid)] == [1, 2]
+    send(sapp, "refund.updated", refund(pi, rid, "succeeded"))  # it agrees: the finding ends
+    send(sapp, "refund.updated", refund(pi, rid, "failed"))  # and stands again, with no run in between
+    assert alerts(early, rid) == 3
+    assert alerts(early, rid) == 3  # nothing changed since: no further alert
+    assert _blocks(did) == ["reconciler_unmatched"]
 
 
 def test_w8_a_finding_with_no_v2_donation_blocks_nothing_and_is_alerted(sapp):
@@ -320,6 +444,7 @@ def test_w8_an_attempt_pending_past_its_expiry_without_a_signed_outcome_is_alert
 # ── the clearance (required since 0085: a Stripe clearance is possible once the Stripe gate can open) ────────────
 
 def test_w8_a_clearance_issued_before_a_reconciliation_mismatch_fails_its_check(sapp):
+    from tests.payments.safeguard_standin import PAYOUT, safeguards_present
     from tests.payments.test_reversals_b_db import CHECK, ISSUE, _resolve_mismatches
     from tests.payments.test_ledger_db import as_role
     _resolve_mismatches()
@@ -327,7 +452,7 @@ def test_w8_a_clearance_issued_before_a_reconciliation_mismatch_fails_its_check(
     _reversal_ran()
     _run(FakeStripe())
     assert _gate() == (True, [])
-    with as_role("hyperchat_ledger") as conn:
+    with safeguards_present(PAYOUT), as_role("hyperchat_ledger") as conn:
         cid, _, _, sha, csv = conn.execute(ISSUE, (datetime.now(UTC) - timedelta(hours=1), datetime.now(UTC),
                                                    "1 hour")).fetchone()
         assert did in csv and conn.execute(CHECK, (cid, sha)).fetchone() == (True, [])

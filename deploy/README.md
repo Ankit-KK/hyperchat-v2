@@ -271,7 +271,7 @@ systemd/hyperchat[-prod]-invscan.{service,timer}  agency invoice PDF scanner as 
                                 0077 (D2); deploy/invscan.env.example, deploy/invoice-scan/; not installed yet).
 systemd/hyperchat[-prod]-ledger-poster.{service,timer}  ledger poster (shadow), a bounded pass every 15 min as
                                 hyperchat_ledger_poster, no network (deploy/ledger-poster.env.example; off by default; not
-                                installed yet). Create its user and /opt tree before the next release-trees switch:
+                                installed yet). `release-trees.sh` ignores its tree until /opt/<tree> exists:
                                 docs/operations/ledger-poster.md
                                 Both run from their own release tree, never the API's ("Process release trees")
 nginx/00-catchall.conf          drops unknown hostnames / bare-IP requests
@@ -326,6 +326,9 @@ user (or anything running as it) connect to production and forge `X-Forwarded-Fo
 and root can connect; `app.core.proxy` takes the right-most `X-Forwarded-For` hop from a socket peer, and a socket peer
 without the header is a local deploy check. No OS user but nginx may be in group www-data (`check_isolation.sh`).
 
+- **Stopping the API:** `systemctl stop` of the service alone does not keep it down: the socket still listens and the next
+  request starts it again. Stop both: `systemctl stop hyperchat-api.socket hyperchat-api.service` (production:
+  `hyperchat-prod-api.*`). For a database restore follow `docs/backup-recovery.md`, which also disables and locks them.
 - **Local health check (root):** `curl -fsS --unix-socket /run/hyperchat-api.sock http://localhost/health`
   (production: `/run/hyperchat-prod-api.sock`). There is no `127.0.0.1:8000` / `:8001` any more.
 - **Switching a host:** `deploy/tools/api-socket-install.sh <dev|prod>` (owner-run, with its own approval; DEV first)
@@ -368,7 +371,8 @@ without the header is a local deploy check. No OS user but nginx may be in group
      installed, and step 3 copied `<commit>` intact into both process trees);
    - after migrating and switching the release: `systemctl enable --now hyperchat[-prod]-alert-delivery`, then
      `bash deploy/tools/check-alert-delivery.sh post <dev|prod>` must pass (it also refuses unless the API, alert
-     delivery and the payment monitor run the same, intact release). A FAIL means no alert reaches anyone: fix
+     delivery and the payment monitor run the same, intact release, and unless the running process has passed its
+     start check). A FAIL means it is not shown that alerts reach anyone: fix
      it, or roll back both the release and the migration (`alembic downgrade 0053`), before the window closes.
    Details and the payment monitor: `docs/operations/launch-gate-0054.md`.
 
@@ -523,7 +527,9 @@ DEV alert delivery posts as its own payment-alert bot, never the API's bot. Its 
 - **The process refuses to start (exit 2, a reason code in the journal, never the value) when:**
   - the credential is missing, not a regular file, empty, more than one line or not token-shaped;
   - an environment token is set beside it (`credential_and_env_token`);
-  - Discord says the token belongs to another bot (`wrong_bot`), or that check cannot complete after 3 tries.
+  - Discord says the token belongs to another bot (`wrong_bot`) or refuses it (`bot_check_rejected`).
+
+  While Discord cannot be reached, the process stays up, sends nothing and asks again (`docs/alerting.md`).
 - **Checks:** `check-alert-delivery.sh pre dev <commit>` requires the file to be `root:root 0600` and no environment
   token once the drop-in is installed. `check_isolation.sh dev` audits the file's owner and mode and the path to it,
   and that `hyperchat-alerts` cannot read it.
@@ -591,7 +597,7 @@ are never edited: record their fingerprints first (`sha256sum /etc/hyperchat/api
 /etc/nginx/sites-available/api.quicktestspace.site /etc/nginx/snippets/hyperchat-public-limit*.conf
 /etc/systemd/system/hyperchat-*.service /etc/postgresql/15/restoretest/*.conf`) and compare at the end.
 
-1. **DNS [YOU]** — `api.hyperchat.space A 129.121.132.159` (DNS only, no proxy; no AAAA: the VPS has
+1. **DNS [YOU]** — `api.hyperchat.space A <server IPv4>` (DNS only, no proxy; no AAAA: the VPS has
    no global IPv6). Check: `getent hosts api.hyperchat.space`.
 2. **User and directories [APPROVAL]** —
    `useradd --system --home-dir /opt/hyperchat-prod --no-create-home --shell /usr/sbin/nologin hyperchat-prod`;
@@ -856,7 +862,7 @@ of these is separately approved by the owner (owner requirement 2026-12-14):
    Stripe restricted key too where Stripe offers it) to the production host's egress address only. No key is placed
    on the host before its allow-list is in force.
 4. **Deployment.** The install and enable steps below.
-5. **The owner's switch (migration 0131).** Each provider is off until the owner switches it on
+5. **The owner's switch (migration 0156).** Each provider is off until the owner switches it on
    (`POST /api/v1/admin/ledger/settlements/sync/switch`, the owner's account and passkey only). While it is off the
    unit's pass answers `disabled` for that provider and reads nothing from it, whatever the env file holds.
 
@@ -878,7 +884,7 @@ the service; remove the keys from the env file and revoke them at the provider.
 The synced records are append-only evidence and stay.
 
 ## Administrators' history reader (migration 0114; not deployed)
-`admin_closed_history()` belongs to `hyperchat_history`: NOLOGIN, SELECT on the 21 columns it reads (25 from 0131 on),
+`admin_closed_history()` belongs to `hyperchat_history`: NOLOGIN, SELECT on the 21 columns it reads (25 from 0156 on),
 nothing else. To create it, a migration must act as that role, so `roles.sql` grants one more membership (owner decision Q-87):
 `hyperchat_history` to `hyperchat_owner`, `INHERIT FALSE, SET TRUE, ADMIN FALSE`. The payment verifier requires it from
 0114 on and refuses it before. No runtime role can become the reader; `hyperchat_migrator` (root only) can, through

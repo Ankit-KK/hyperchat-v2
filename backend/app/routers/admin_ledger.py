@@ -1,4 +1,4 @@
-"""Read-only admin views over the SHADOW ledger (migrations 0093, 0102, 0129 and 0130).
+"""Read-only admin views over the SHADOW ledger (migrations 0093, 0102, 0154 and 0155).
 
 GET only: no CSRF, no step-up, no write path. Every answer is `Cache-Control: no-store` and says mode "shadow": nothing
 here pays anyone. Each route runs one SECURITY DEFINER reader as hyperchat_app (the app role holds no table privilege on
@@ -19,7 +19,7 @@ from app.auth.service import AuthError
 
 LedgerKind = Literal["gross_recognized", "platform_allocation", "creator_entitlement", "tds_withheld",
                      "agency_commission_accrued", "component_reversal", "fx_settlement_adjustment",
-                     "fx_final_share", "fx_refund_difference"]
+                     "fx_final_share", "fx_refund_difference", "held_move"]
 
 _REFUSALS = {
     "not_authorized": (403, "Only an active administrator can read the ledger"),
@@ -83,7 +83,7 @@ async def creator_fee_rates(streamer_id: str, request: Request, limit: int = Que
 
 @router.get("/creators/{streamer_id}/fee")
 async def creator_fee(streamer_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
-    """A creator's platform fee now (0129), in basis points: the fee in force and since when (current_source "default"
+    """A creator's platform fee now (0154), in basis points: the fee in force and since when (current_source "default"
     with no start when no rate is recorded), the changes scheduled after it (soonest first, at most 50, with their
     total), all read at one database time `as_of`. changes_active is false: owner condition L-FEE-2 has no record yet,
     so a screen shows the fee and offers no change."""
@@ -95,11 +95,14 @@ async def creator_fee(streamer_id: str, request: Request, current: CurrentUser =
 async def settlement_lines(provider: Literal["razorpay", "stripe"], settlement_ref: str, request: Request,
                            limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
                            current: CurrentUser = Depends(require_admin)) -> dict:
-    """One settlement's lines (0130), by line, with the totals per currency over all of them. Fee and tax each carry a
+    """One settlement's lines (0155), by line, with the totals per currency over all of them. Fee and tax each carry a
     status: reported (0 included), not_reported_by_provider (amount null; Stripe's tax always) or unverified_historical
-    (stored before 0130: amount null, the stored value apart as unverified_stored_minor). A total is given only when
+    (stored before 0155: amount null, the stored value apart as unverified_stored_minor). A total is given only when
     every line's value is reported. Each line's provider hold and
-    HyperChat hold are labelled by source; neither provider gives a hold reason. Read only: nothing is released."""
+    HyperChat hold are labelled by source; neither provider gives a hold reason. A HyperChat hold is held while it has a
+    reason: a payout block, stopped_by_another_donation (a block of another donation of this creator, not named),
+    donation_not_approved or withheld_by_payout_rule (the payout figures' own rule), or an agency commission reason,
+    commission_record_missing included. Read only: nothing is released."""
     return await _read(request, "SELECT o_result, o_data FROM public.ledger_admin_settlement_lines(%s, %s, %s, %s, %s)",
                        (current.user.id, provider, settlement_ref, limit, offset), _SETTLEMENT_REFUSALS)
 

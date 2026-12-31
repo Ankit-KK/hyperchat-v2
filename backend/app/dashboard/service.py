@@ -11,6 +11,7 @@ from app.dashboard import validation as v
 from app.dashboard.models import (
     AgencyPartnership,
     CreatorAgency,
+    CreatorReserves,
     DashboardSettings,
     DisplayNameResult,
     DonationItem,
@@ -27,6 +28,7 @@ from app.dashboard.models import (
 from app.dashboard.moderation import APPROVED_STATUSES, ModerationService
 from app.dashboard.repository import DashboardRepository, DuplicateModerator
 from app.security.audit import security_event
+from app.stepup.actions import StepUp
 
 
 def streamer_gone() -> ApiError:
@@ -59,7 +61,8 @@ class DashboardService:
                            streamer_id=access.streamer.id, reason=",".join(changed))
         return SettingsUpdate(settings=DashboardSettings(**row), changed=changed)
 
-    async def change_display_name(self, access: StreamerAccess, name: str) -> DisplayNameResult:
+    async def change_display_name(self, access: StreamerAccess, name: str,
+                                  stepup: StepUp | None = None) -> DisplayNameResult:
         """T19 (D-M2a): the owner or an admin renames the creator; the slug never changes. A linked account is
         refused (D-M2a names the owner and admins only). The name is screened like donor text at checkout."""
         if access.via == "linked":
@@ -68,7 +71,7 @@ class DashboardService:
             raise ApiError(400, "This display name is not allowed", "name_rejected")
         found = await self.repo.change_name(access.streamer.id, name, actor_user_id=access.current.user.id,
                                             via=access.via, max_changes=v.NAME_CHANGES_MAX,
-                                            window_days=v.NAME_CHANGE_WINDOW.days)
+                                            window_days=v.NAME_CHANGE_WINDOW.days, stepup=stepup)
         if found is None:
             raise streamer_gone()
         result, remaining = found
@@ -91,6 +94,9 @@ class DashboardService:
     async def agency(self, access: StreamerAccess) -> CreatorAgency:
         row = await self.repo.agency_partnership(access.streamer.id)
         return CreatorAgency(partnership=AgencyPartnership(**row) if row else None)
+
+    async def reserves(self, access: StreamerAccess) -> CreatorReserves:
+        return CreatorReserves(reserves=await self.repo.reserves(access.streamer.id))
 
     async def donation_stats(self, access: StreamerAccess) -> DonationStats:
         """Revenue over every paid donation (any moderation status), bucketed by IST day and month."""
