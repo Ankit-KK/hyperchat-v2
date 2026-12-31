@@ -134,7 +134,7 @@ def void(owner, invoice: str) -> str:  # noqa: F811
     return paid
 
 
-def resolve(owner, exception: str, outcome: str, *, who=None, between=None, **signed) -> dict:  # noqa: F811
+def resolve(owner, exception: str, outcome: str, /, *, who=None, between=None, **signed) -> dict:  # noqa: F811
     invoice, currency, amount, reference = rows(
         "SELECT invoice_id::text, currency, amount_minor, reference FROM public.agency_transfer_exceptions "
         "WHERE id = %s", exception)[0]
