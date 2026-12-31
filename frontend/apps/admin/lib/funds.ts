@@ -20,7 +20,7 @@ export function paymentBody(input: {
   method: string;
   reference: string;
   note: string;
-}): Built<PaymentBody> {
+}): Built<Omit<PaymentBody, "transferred_at" | "documents">> {
   const reference = input.reference.trim();
   const note = input.note.trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.paid_on))

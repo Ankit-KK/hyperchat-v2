@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -88,6 +89,7 @@ beforeEach(() => {
       answer({ id: "inv1", state: "paid", payment_id: "p1" }, 201),
     "POST /api/v1/admin/agency-invoices/inv1/payment/void": () =>
       answer({ id: "inv1", state: "approved", payment_id: "p1" }),
+    "GET /api/v1/admin/agency-transfer-exceptions": () => answer({ exceptions: [] }),
   };
 });
 afterEach(cleanup);
@@ -99,12 +101,26 @@ const confirm = () =>
 const type = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const opened = async () => screen.findByRole("form", { name: "Record a payment of the invoice BT-001" });
+/** The bank evidence a payment record needs: no time shown, one file. */
+const proof = async () => {
+  const form = await opened();
+  fireEvent.click(within(form).getByLabelText("The evidence shows no time"));
+  fireEvent.change(within(form).getByLabelText("Evidence files"), {
+    target: { files: [new File(["paid"], "receipt.pdf")] },
+  });
+  await within(form).findByText("receipt.pdf");
+};
+const PROOF = {
+  transferred_at: null,
+  documents: [{ kind: "bank_receipt", sha256: createHash("sha256").update("paid").digest("hex") }],
+};
 
 describe("recording an agency payment", () => {
   it("sends the exact record after a confirmation, says it moves no money, and reads the list again", async () => {
     render(<Invoices ctx={draft} />);
     await opened();
     type("Paid on", "2026-12-09");
+    await proof();
     type("Paid by", "wire");
     type("Bank reference", "  UTR-123  ");
     type("Note (optional)", "December batch");
@@ -113,7 +129,7 @@ describe("recording an agency payment", () => {
     });
     expect(
       screen.getByText(
-        /paid by wire \(reference UTR-123\), in full. This only records a payment made by hand/,
+        /paid in full by wire on 2026-12-09, no time shown by the bank, reference 'UTR-123'. Evidence: bank_receipt/,
       ),
     ).toBeTruthy();
     expect(posts()).toEqual([]); // nothing is sent before the confirmation
@@ -141,6 +157,7 @@ describe("recording an agency payment", () => {
     });
     expect(screen.getByRole("alert").textContent).toBe("Choose the date the payment was made.");
     type("Paid on", "2026-12-09");
+    await proof();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Record the payment…" }));
     });
@@ -158,6 +175,7 @@ describe("recording an agency payment", () => {
     render(<Invoices ctx={draft} />);
     await opened();
     type("Paid on", "2026-12-09");
+    await proof();
     type("Bank reference", "UTR-9");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Record the payment…" }));
@@ -221,6 +239,7 @@ describe("recording an agency payment", () => {
     expect((screen.getByLabelText("Bank reference") as HTMLInputElement).value).toBe("R1");
     expect((screen.getByLabelText("Paid by") as HTMLSelectElement).value).toBe("wire");
     type("Paid on", "2026-12-10");
+    await proof();
     const send = () =>
       act(async () => fireEvent.click(screen.getByRole("button", { name: "Record the correction…" })));
     await send();
@@ -236,7 +255,7 @@ describe("recording an agency payment", () => {
           step_up: {
             action: "agency.invoice.payment.correct",
             target: "agency-invoice:inv1",
-            params: { method: "wire", reference: "R1", corrects: "p1" },
+            params: { method: "wire", reference: "R1", paid_on: "2026-12-10", ...PROOF, corrects: "p1" },
           },
         },
         403,
@@ -250,7 +269,7 @@ describe("recording an agency payment", () => {
     requests.splice(requests.indexOf(posts()[1]!), 1);
     rerender(<Invoices ctx={draft} />);
     await send();
-    expect(screen.getByText(/correcting the voided record/)).toBeTruthy();
+    expect(screen.getByText(/correcting the voided record p1/)).toBeTruthy();
     await confirm();
     expect(posts()).toHaveLength(2);
     expect(posts()[1]).toMatchObject({
@@ -286,6 +305,7 @@ describe("recording an agency payment", () => {
       render(<Invoices ctx={draft} />);
       await opened();
       type("Paid on", "2026-12-10");
+      await proof();
       type("Bank reference", "R2");
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "Record the payment…" })));
       await confirm();
@@ -345,7 +365,12 @@ describe("recording an agency payment", () => {
   });
 
   it.each([
-    ["pay", "agency.invoice.pay", "agency-invoice:inv1", { method: "bank_transfer", reference: "UTR-1" }],
+    [
+      "pay",
+      "agency.invoice.pay",
+      "agency-invoice:inv1",
+      { method: "bank_transfer", reference: "UTR-1", paid_on: "2026-12-09", ...PROOF },
+    ],
     ["void", "agency.invoice.payment.void", "agency-invoice:inv1", { action: "void" }],
   ])(
     "asks to approve exactly the %s action, and refuses a different one",
@@ -369,6 +394,7 @@ describe("recording an agency payment", () => {
       if (which === "pay") {
         await opened();
         type("Paid on", "2026-12-09");
+        await proof();
         type("Bank reference", "UTR-1");
         await act(async () => fireEvent.click(screen.getByRole("button", { name: "Record the payment…" })));
       } else {

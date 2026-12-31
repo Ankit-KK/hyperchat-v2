@@ -1,0 +1,343 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import axe from "axe-core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { indianSeconds, signedDocuments } from "../lib/transfers";
+
+/** Agency transfers (clearance, evidence, reports, decisions), with only the network mocked. */
+type Answer = { status: number; body: unknown };
+const requests: { method: string; path: string; body: unknown; headers: Headers }[] = [];
+let routes: Record<string, () => Answer>;
+const answer = (body: unknown, status = 200): Answer => ({ status, body });
+vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+  const url = new URL(String(input));
+  const method = init?.method ?? "GET";
+  requests.push({
+    method,
+    path: url.pathname + url.search,
+    body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    headers: new Headers(init?.headers),
+  });
+  const route = routes[`${method} ${url.pathname}`];
+  const { status, body } = route ? route() : answer({ error: `no route ${method} ${url.pathname}` }, 404);
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+});
+
+const { Invoices } = await import("./invoices");
+const { describe: words } = await import("./approval");
+
+const active = { admin: "u1", enforcement: "active", recheck: vi.fn() };
+const draft = { ...active, enforcement: "draft" };
+const posts = () => requests.filter((r) => r.method === "POST");
+const SHA = "a".repeat(64);
+const invoice = (over: object = {}) => ({
+  id: "inv1",
+  currency: "INR",
+  amount_minor: 1250050,
+  invoice_number: "BT-001",
+  invoice_date: "2026-12-01",
+  state: "approved",
+  document_state: "clean",
+  decision_reason: null,
+  decided_at: null,
+  created_at: "2026-12-02T10:00:00Z",
+  agency_id: "g1",
+  legal_name: "Bright Talent LLP",
+  tax_id: null,
+  billing_address: "Bengaluru",
+  scan: null,
+  payment: null,
+  voided_payment: null,
+  clearance: null,
+  exception: null,
+  ...over,
+});
+const sign = {
+  invoice_number: "BT-001",
+  agency: "g1",
+  amount_minor: 1250050,
+  currency: "INR",
+  payee_verification: "v2",
+};
+const event = (over: object = {}) => ({
+  id: "v2",
+  action: "verified",
+  legal_name: "Bright Talent LLP",
+  payout_method: "bank_transfer",
+  account_last4: null,
+  bank_code: "HDFC0001",
+  ...over,
+});
+const report = (over: object = {}) => ({
+  id: "x1",
+  invoice_id: "inv1",
+  agency_id: "g1",
+  currency: "INR",
+  amount_minor: 1250050,
+  reference: "UTR9",
+  paid_on: "2026-12-09",
+  transferred_at: null,
+  documents: [{ kind: "bank_receipt", sha256: SHA, name: "receipt.pdf" }],
+  authorization: "none",
+  failed_checks: ["not_cleared"],
+  other_invoice_ids: [],
+  corrects: null,
+  corrected_by: null,
+  payment_id: null,
+  reason: "Seen on the statement",
+  actor_user_id: "u1",
+  recorded_at: "2026-12-10T10:00:00+00:00",
+  resolution: null,
+  ...over,
+});
+let invoiceList: object[];
+let exceptions: object[];
+let events: object[];
+let checked: object;
+
+beforeEach(() => {
+  requests.length = 0;
+  invoiceList = [invoice()];
+  exceptions = [];
+  events = [event()];
+  checked = { result: "not_cleared", sign };
+  routes = {
+    "GET /api/v1/admin/agency-invoices": () => answer({ invoices: invoiceList, total: invoiceList.length }),
+    "GET /api/v1/admin/agency-invoices/negative-balances": () => answer({ agencies: [] }),
+    "GET /api/v1/admin/agencies": () =>
+      answer({ agencies: [{ id: "g1", name: "Bright Talent", status: "active", country_code: "IN" }] }),
+    "GET /api/v1/admin/agencies/g1/verification": () =>
+      answer({ verified: true, events, payouts: { available: true, reason: "ok", currencies: ["INR"] } }),
+    "GET /api/v1/admin/agency-invoices/inv1/clearance": () => answer(checked),
+    "GET /api/v1/admin/agency-transfer-exceptions": () => answer({ exceptions }),
+  };
+});
+afterEach(cleanup);
+
+const show = async (ctx = draft) => {
+  render(<Invoices ctx={ctx} />);
+  await screen.findByText("BT-001");
+};
+const press = (name: string | RegExp) =>
+  act(async () => fireEvent.click(screen.getByRole("button", { name })));
+const type = (label: string, value: string, scope: HTMLElement = document.body) =>
+  fireEvent.change(within(scope).getByLabelText(label), { target: { value } });
+/** Choose files and wait until their fingerprints are computed and listed. */
+const attach = async (scope: HTMLElement, ...files: File[]) => {
+  fireEvent.change(within(scope).getByLabelText("Evidence files"), { target: { files } });
+  await within(scope).findByText(files[0]!.name);
+};
+const receipt = () => new File(["paid"], "receipt.pdf");
+
+describe("transfer evidence", () => {
+  it("reads the typed time as Indian time, whatever the computer's zone", () => {
+    expect(indianSeconds("2027-01-02T05:30")).toBe(Date.UTC(2027, 0, 2, 0, 0) / 1000);
+    expect(indianSeconds("")).toBeNull();
+  });
+  it("signs the documents without their names, sorted by kind and then fingerprint", () => {
+    const d = (kind: string, sha256: string) => ({ kind, sha256, name: "n" });
+    expect(signedDocuments([d("other", "b"), d("fira", "c"), d("other", "a")])).toEqual([
+      { kind: "fira", sha256: "c" },
+      { kind: "other", sha256: "a" },
+      { kind: "other", sha256: "b" },
+    ]);
+  });
+
+  it("sends the time and the documents with a payment, and drops a file chosen twice", async () => {
+    routes["POST /api/v1/admin/agency-invoices/inv1/payment"] = () =>
+      answer({ id: "inv1", state: "paid", payment_id: "p1" }, 201);
+    await show();
+    const form = screen.getByRole("form", { name: "Record a payment of the invoice BT-001" });
+    expect(within(form).getByText(/will be recorded as an exception/)).toBeTruthy();
+    type("Paid on", "2026-12-09", form);
+    type("Bank reference", "UTR-1", form);
+    type("Time shown by the bank (Indian time)", "2026-12-09T14:05", form);
+    await attach(form, receipt(), new File(["paid"], "copy.pdf"));
+    await press("Record the payment…");
+    expect(screen.getByText(/reference 'UTR-1'. Evidence: bank_receipt \(fingerprint/)).toBeTruthy();
+    await press("Confirm and send");
+    const body = posts()[0]!.body as { documents: object[] };
+    expect(posts()[0]).toMatchObject({ body: { transferred_at: Date.UTC(2026, 11, 9, 8, 35) / 1000 } });
+    expect(body.documents).toEqual([
+      { kind: "bank_receipt", sha256: expect.stringMatching(/^[0-9a-f]{64}$/), name: "receipt.pdf" },
+    ]);
+  });
+
+  it("asks for the time or the tick, and for a file, before anything is sent", async () => {
+    await show();
+    const form = screen.getByRole("form", { name: "Record a payment of the invoice BT-001" });
+    type("Paid on", "2026-12-09", form);
+    type("Bank reference", "UTR-1", form);
+    await press("Record the payment…");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Give the time the bank's evidence shows, or tick that it shows none.",
+    );
+    fireEvent.click(within(form).getByLabelText("The evidence shows no time"));
+    await press("Record the payment…");
+    expect(screen.getByRole("alert").textContent).toBe("Choose at least one evidence file.");
+    expect(posts()).toEqual([]);
+  });
+});
+
+describe("clearance", () => {
+  it("shows the bank details of the signed verification and asks for the passkey in draft too", async () => {
+    routes["POST /api/v1/admin/agency-invoices/inv1/clearance"] = () =>
+      answer(
+        {
+          error: "Approve it",
+          reason: "step_up_required",
+          step_up: { action: "agency.invoice.clear", target: "agency-invoice:inv1", params: sign },
+        },
+        403,
+      );
+    await show();
+    await press("Check the clearance…");
+    expect(await screen.findByText(/Do not make the transfer\./)).toBeTruthy();
+    expect(screen.getByText(/no account digits recorded, bank code HDFC0001/)).toBeTruthy();
+    await press("Clear one transfer…");
+    expect(
+      await screen.findByText(
+        /Allow one transfer of 12500.50 INR for the invoice BT-001 of the agency g1, to Bright Talent LLP, bank_transfer, no account digits recorded, bank code HDFC0001 \(verification v2\)/,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeTruthy();
+    expect(document.body.textContent).not.toContain("null");
+  });
+
+  it.each([
+    ["revoked", { action: "revoked" }],
+    ["without a name", { legal_name: null }],
+    ["another one", { id: "v1" }],
+  ])("has no clearance button when the signed verification is %s", async (_, over) => {
+    events = [event(over)];
+    await show();
+    await press("Check the clearance…");
+    expect(await screen.findByText(/bank details on record cannot be shown/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear one transfer…" })).toBeNull();
+  });
+
+  it("says to make the transfer only once when the last look is ok", async () => {
+    checked = {
+      result: "ok",
+      sign,
+      clearance: {
+        valid_until: "2099-01-01T00:00:00+00:00",
+        ends_at: "2099-01-01T00:00:00+00:00",
+        bank_remark: "HC0123456789",
+      },
+    };
+    await show();
+    await press("Check the clearance…");
+    expect(await screen.findByText(/Make it only once/)).toBeTruthy();
+    expect(screen.getByText(/bank's remark field: HC0123456789/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear one transfer…" })).toBeNull();
+  });
+
+  it("shows on an invoice its clearance and, paid or not, its exception", async () => {
+    invoiceList = [
+      invoice({
+        clearance: { ends_at: "2000-01-01T00:00:00+00:00", end: "changed" },
+      }),
+      invoice({
+        id: "inv2",
+        invoice_number: "BT-002",
+        state: "paid",
+        clearance: { ends_at: "2000-01-01T00:00:00+00:00", end: "expired" },
+        exception: { id: "x1", authorization: "none", failed_checks: ["not_cleared"], outcome: null },
+      }),
+    ];
+    await show();
+    expect(screen.getByText(/bank details or the recorded owner changed. No transfer/)).toBeTruthy();
+    const paid = screen.getByText("BT-002").closest("li")!;
+    expect(within(paid).getByText(/Not authorized/)).toBeTruthy();
+    expect(within(paid).getByText(/Exception: the owner must decide/)).toBeTruthy();
+    expect(within(paid).queryByText(/clearance ended/)).toBeNull();
+  });
+});
+
+describe("reports and decisions", () => {
+  it("reports a transfer with the passkey and shows the server's refusal as it comes", async () => {
+    routes["POST /api/v1/admin/agency-invoices/inv1/transfer-report"] = () =>
+      answer({ error: "The amount or currency is not the invoice's.", code: "amount_differs" }, 409);
+    await show();
+    fireEvent.click(screen.getByText("Report a transfer that happened…"));
+    const form = screen.getByRole("form", { name: "Report a transfer for the invoice BT-001" });
+    type("Amount", "99", form);
+    type("Day of the transfer", "2026-12-09", form);
+    type("Bank reference", "UTR9", form);
+    type("Reason (one line)", "Seen on the statement", form);
+    fireEvent.click(within(form).getByLabelText("The evidence shows no time"));
+    await attach(form, receipt());
+    await press("Report the transfer…");
+    expect((await screen.findByText(/not the invoice's/)).textContent).toContain("amount or currency");
+    expect(posts()[0]).toMatchObject({
+      path: "/api/v1/admin/agency-invoices/inv1/transfer-report",
+      body: { currency: "INR", amount_minor: 9900, transferred_at: null, reference: "UTR9" },
+    });
+  });
+
+  it("lists a report and, for a decision against it, always warns that the invoice can be paid again", async () => {
+    exceptions = [report()];
+    checked = { result: "not_cleared", sign, clearance: { ends_at: "2099-01-01T00:00:00+00:00" } };
+    routes["POST /api/v1/admin/agency-transfer-exceptions/x1/resolution"] = () =>
+      answer({ error: "Only the recorded owner account can do this", code: "not_owner" }, 403);
+    await show();
+    expect(await screen.findByText(/No clearance by the owner/)).toBeTruthy();
+    expect(screen.getByText(/receipt.pdf/)).toBeTruthy();
+    await press("Decide…");
+    const form = screen.getByRole("form", { name: "Decide on the report UTR9" });
+    type("Your decision", "not_this_invoice", form);
+    expect(within(form).getByText(/it can be cleared and paid again/)).toBeTruthy();
+    expect(await within(form).findByText(/clearance of this invoice stays open/)).toBeTruthy();
+    expect(within(form).getByText(/does not make the transfer authorized/)).toBeTruthy();
+    type("Reason (one line)", "Another invoice", form);
+    await attach(form, receipt());
+    await press("Record the decision…");
+    expect(await screen.findByText("Only the recorded owner account can do this")).toBeTruthy();
+    const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+    expect(violations).toEqual([]);
+  });
+
+  it("says that there may be more reports when the list is full", async () => {
+    exceptions = Array.from({ length: 1000 }, (_, n) =>
+      report({ id: `x${n}`, resolution: { outcome: "confirmed" } }),
+    );
+    await show();
+    await waitFor(() => expect(screen.getByText("There may be more reports than shown.")).toBeTruthy());
+  });
+});
+
+describe("passkey sentences", () => {
+  const documents = [{ kind: "fira", sha256: "c".repeat(64) }];
+  const base = {
+    invoice: "i9",
+    agency: "g1",
+    amount_minor: 500,
+    currency: "INR",
+    reference: "R1",
+    documents,
+    reason: "why",
+  };
+  const say = (action: string, params: object) =>
+    words({ action, target: "t", params: params as Record<string, unknown> }, "BT-001 of Bright");
+  it("names the values of a report, with the typed text in quotation marks and the reason last", () => {
+    const text = say("agency.transfer.report", {
+      ...base,
+      paid_on: "2026-12-09",
+      transferred_at: null,
+      corrects: "x0",
+    });
+    expect(text).toContain("left for the invoice BT-001 of Bright of the agency g1");
+    expect(text).toContain("no time shown by the bank, reference 'R1'");
+    expect(text).toContain("It replaces the report x0");
+    expect(text.endsWith("Reason: 'why'")).toBe(true);
+  });
+  it("warns in the decision against an invoice that it can be paid again", () => {
+    const text = say("agency.transfer.exception.resolve", { ...base, outcome: "not_this_invoice" });
+    expect(text).toContain("was not for the invoice i9");
+    expect(text).toContain("it can be cleared and paid again");
+    expect(say("agency.transfer.exception.resolve", { ...base, outcome: "confirmed" })).toContain(
+      "that block can end",
+    );
+  });
+});

@@ -9,6 +9,7 @@ import {
   outcomeOf,
   partners,
   readProblem,
+  transfers,
   type AgencyInvoice,
   type Ctx,
   type Decision,
@@ -19,6 +20,7 @@ import { useGuard } from "./approval";
 import { AgencyVerification } from "./agency-verification";
 import { PaymentPanel } from "./invoice-payment";
 import { useRun } from "./kyc";
+import { ClearancePanel, ReportForm, TransferReports, TransferSummary } from "./transfers";
 import { Pager, useList } from "./paging";
 
 /**
@@ -46,10 +48,12 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
   const list = useList(ctx, () => invoices.list(state, offset), [state], offset);
   const negative = useList(ctx, () => invoices.negative(), []);
   const agencies = useList(ctx, () => partners.allAgencies(), []);
+  const reports = useList(ctx, () => transfers.exceptions(), []);
   const names = Object.fromEntries((agencies.data?.agencies ?? []).map((a) => [a.id, a.name]));
   const { busy, note, run } = useRun(ctx, () => {
     list.reread();
     negative.reread();
+    reports.reread();
   });
   const sid = useId();
   return (
@@ -119,6 +123,10 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
           }}
         />
       )}
+      {reports.retry}
+      {reports.data && (
+        <TransferReports rows={reports.data.exceptions} ctx={ctx} busy={busy} guard={guard} run={run} />
+      )}
       <Thresholds ctx={ctx} guard={guard} cancel={cancel} agencies={agencies.data?.agencies ?? []} />
     </section>
   );
@@ -142,6 +150,7 @@ function InvoiceRow({
   const rid = useId();
   const [reason, setReason] = useState("");
   const [download, setDownload] = useState<string | null>(null);
+  const [reporting, setReporting] = useState(false);
   const who = `${i.invoice_number} of ${agency} (${major(i.amount_minor, i.currency)})`;
   const decide = (action: Decision) => {
     const r = reason.trim() || null;
@@ -247,7 +256,32 @@ function InvoiceRow({
           back.
         </p>
       )}
+      <TransferSummary invoice={i} />
+      {i.state === "approved" && (
+        <ClearancePanel invoice={i} who={who} ctx={ctx} busy={busy} guard={guard} run={run} />
+      )}
       <PaymentPanel invoice={i} who={who} busy={busy} guard={guard} run={run} />
+      <details>
+        <summary className="cursor-pointer" onClick={() => setReporting(true)}>
+          Report a transfer that happened…
+        </summary>
+        {reporting && (
+          <ReportForm
+            invoice={{
+              id: i.id,
+              agency_id: i.agency_id,
+              currency: i.currency,
+              amount_minor: i.amount_minor,
+              number: i.invoice_number,
+            }}
+            who={who}
+            ctx={ctx}
+            busy={busy}
+            guard={guard}
+            run={run}
+          />
+        )}
+      </details>
       {i.state === "submitted" && i.document_state !== "clean" && (
         <p className="text-xs text-muted-foreground">
           The review can start once the document has passed its scan.

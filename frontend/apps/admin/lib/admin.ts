@@ -1,6 +1,7 @@
 "use client";
 
 import type { ApiResult, components } from "@hyperchat/api-client";
+import type { DocumentKind } from "./transfers";
 import { adminApi } from "./api";
 import { grantHeaders } from "./stepup";
 
@@ -1209,6 +1210,58 @@ export type AgencyInvoice = {
   payment?: PaymentRecord | null;
   /** 0106: the newest voided payment not yet corrected, else null. The next record of the invoice must correct it. */
   voided_payment?: (PaymentRecord & { id: string }) | null;
+  /** The owner's clearance for one transfer, and the newest reported transfer without a full proof. */
+  clearance?: {
+    valid_from: string;
+    valid_until: string;
+    ends_at: string;
+    end: string | null;
+    bank_remark: string;
+  } | null;
+  exception?: { id: string; authorization: string; failed_checks: string[]; outcome: string | null } | null;
+};
+export type ClearanceCheck = {
+  result: string;
+  sign: {
+    invoice_number: string;
+    agency: string;
+    amount_minor: number;
+    currency: string;
+    payee_verification: string | null;
+  };
+  clearance?: { valid_from: string; valid_until: string; ends_at: string; bank_remark: string } | null;
+};
+export type TransferException = {
+  id: string;
+  invoice_id: string;
+  agency_id: string;
+  currency: string;
+  amount_minor: number;
+  reference: string;
+  paid_on: string;
+  transferred_at: number | null;
+  documents: { kind: string; sha256: string; name: string }[];
+  authorization: string;
+  failed_checks: string[];
+  other_invoice_ids: string[];
+  corrects: string | null;
+  corrected_by: string | null;
+  payment_id: string | null;
+  reason: string | null;
+  actor_user_id: string;
+  recorded_at: string;
+  resolution: { outcome: string; reason: string | null } | null;
+};
+type Documents = { kind: DocumentKind; sha256: string; name: string }[];
+export type ReportBody = {
+  currency: string;
+  amount_minor: number;
+  paid_on: string;
+  transferred_at: number | null;
+  reference: string;
+  reason: string;
+  documents: Documents;
+  corrects?: string;
 };
 export type PaymentRecord = { paid_on: string; method: string; reference: string };
 export type PaymentBody = {
@@ -1216,6 +1269,8 @@ export type PaymentBody = {
   method: "bank_transfer" | "wire" | "other";
   reference: string;
   note: string | null;
+  transferred_at: number | null;
+  documents: Documents;
 };
 export type InvoiceBalance = {
   balance: {
@@ -1264,6 +1319,42 @@ export type VerificationBody = {
   fields: Record<string, string>;
   evidence: Record<string, string>;
   reason: string | null;
+};
+
+export const transfers = {
+  check: async (id: string) =>
+    cast<ClearanceCheck>(
+      await adminApi.get("/api/v1/admin/agency-invoices/{invoice_id}/clearance", {
+        params: { invoice_id: id },
+      }),
+    ),
+  clear: async (id: string, grant: string | null) =>
+    cast<{ id: string; valid_until: string; bank_remark: string }>(
+      await adminApi.post("/api/v1/admin/agency-invoices/{invoice_id}/clearance", undefined, {
+        params: { invoice_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  report: async (id: string, body: ReportBody, grant: string | null) =>
+    cast<{ id: string }>(
+      await adminApi.post("/api/v1/admin/agency-invoices/{invoice_id}/transfer-report", body, {
+        params: { invoice_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  exceptions: async () =>
+    cast<{ exceptions: TransferException[] }>(await adminApi.get("/api/v1/admin/agency-transfer-exceptions")),
+  resolve: async (
+    id: string,
+    body: { outcome: "confirmed" | "not_this_invoice"; reason: string; documents: Documents },
+    grant: string | null,
+  ) =>
+    cast<{ id: string }>(
+      await adminApi.post("/api/v1/admin/agency-transfer-exceptions/{exception_id}/resolution", body, {
+        params: { exception_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
 };
 
 export const invoices = {

@@ -4,8 +4,10 @@ import { Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState } from "react";
 import { invoices, type AgencyInvoice } from "../lib/admin";
 import { PAYMENT_METHODS, paymentBody } from "../lib/funds";
+import { signedDocuments, stillValid } from "../lib/transfers";
 import type { useGuard } from "./approval";
 import type { useRun } from "./kyc";
+import { EvidenceFields, evidenceBody, NO_EVIDENCE } from "./transfer-evidence";
 
 type Guard = ReturnType<typeof useGuard>["guard"];
 type Run = ReturnType<typeof useRun>["run"];
@@ -45,6 +47,7 @@ function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
   const [reference, setReference] = useState(voided?.reference ?? "");
   const [note, setNote] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
+  const [evidence, setEvidence] = useState(NO_EVIDENCE);
   return (
     <form
       method="post"
@@ -56,24 +59,33 @@ function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
         setProblem(built.ok ? null : built.text);
         if (!built.ok) return;
         if (voided && !why.trim()) return setProblem("Give the reason for the correction.");
+        const proof = evidenceBody(evidence);
+        if (!proof.ok) return setProblem(proof.text);
+        const body = { ...built.body, transferred_at: proof.transferred_at, documents: proof.documents };
+        const signed = {
+          method: body.method,
+          reference: body.reference,
+          paid_on: body.paid_on,
+          transferred_at: body.transferred_at,
+          documents: signedDocuments(body.documents),
+        };
         void run(
           () => {
-            const { method: by, reference: ref } = built.body;
             const target = `agency-invoice:${i.id}`;
             if (!voided)
               return guard(
                 { action: "agency.invoice.pay", target },
-                { method: by, reference: ref },
-                (g) => invoices.pay(i.id, built.body, g),
+                signed,
+                (g) => invoices.pay(i.id, body, g),
                 { who },
               );
             return guard(
               { action: "agency.invoice.payment.correct", target },
-              { method: by, reference: ref, corrects: voided.id },
+              { ...signed, corrects: voided.id },
               (g) =>
                 invoices.correctPayment(
                   i.id,
-                  { ...built.body, corrects_payment_id: voided.id, correction_reason: why.trim() },
+                  { ...body, corrects_payment_id: voided.id, correction_reason: why.trim() },
                   g,
                 ),
               { who },
@@ -111,6 +123,12 @@ function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
           onChange={(e) => setReference(e.target.value)}
         />
       </div>
+      <EvidenceFields value={evidence} onChange={setEvidence} />
+      {!stillValid(i.clearance) && (
+        <p className="w-full text-sm">
+          This transfer will be recorded as an exception, and the owner is told at once.
+        </p>
+      )}
       <div className="flex flex-col gap-1">
         <Label htmlFor={ids.note}>Note (optional)</Label>
         <Input id={ids.note} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
