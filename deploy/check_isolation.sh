@@ -14,8 +14,8 @@
 # itself listens only on its systemd socket, root:www-data 0660, and no HyperChat user is in group www-data (NV5-2);
 # alert delivery and the payment monitor (0054, RG-1) each run from their own root-owned tree in their own group only.
 # A systemd credential of alert delivery (its LoadCredential= drop-in) is a root:root 0600 file its user cannot read.
-# DEV only: the DEV website's apps (web, admin, agency), once installed, each run from their own root-owned tree in
-# hyperchat-frontend.slice, read no backend file, socket or database, and their env files name only their settings.
+# The website's apps (web, admin, agency), once installed, each run from their own root-owned tree in
+# hyperchat[-prod]-frontend.slice, read no backend file, socket or database, and their env files name only their settings.
 #
 # HYPERCHAT_CHECK_PREFIX / _OWNER / _ROOTGROUP / _GROUP / _VGROUP / _PGROUP / _MOUNTINFO exist only for tests/test_deploy_isolation.py (a fake
 # root owned by the test user; there, symlinks must be relative: an absolute one leaves the fake root and fails).
@@ -441,6 +441,7 @@ for PROC in "alerts alert-delivery alert-delivery.env paymonitor paymonitor.env 
     check "${PUNIT#"$P"} owned by $OWNER, not writable by group/other" find "$PUNIT" \( ! -user "$OWNER" -o -perm /0022 \) -print
     WANT="$PU $PU $PAPP/current/backend $PAPP/current/venv/bin/python -m app.$MODULE $PENV"
     GOT="$(unit_value "$PUNIT" User) $(unit_value "$PUNIT" Group) $(unit_value "$PUNIT" WorkingDirectory) $(unit_value "$PUNIT" ExecStart) $(unit_value "$PUNIT" EnvironmentFile)"
+    GOT="${GOT/python -B -m /python -m }"  # -B (write no bytecode) is allowed
     [ "$GOT" = "$WANT" ] && ok "$SVC-$UNITNAME runs as $PU from $PAPP" || fail "$SVC-$UNITNAME unit: '$GOT' (want '$WANT')"
     check "$SVC-$UNITNAME has no supplementary group" supplementary_groups "$PUNIT"
   else
@@ -481,8 +482,8 @@ for PROC in "alerts alert-delivery alert-delivery.env paymonitor paymonitor.env 
   fi
 done
 
-# 9. The DEV website (deploy/README.md "DEV website on Oracle"), DEV only: web, admin and agency each run as their own
-#    user from their own root-owned tree (audited like the API's code), in hyperchat-frontend.slice, with an env file
+# 9. The website (deploy/README.md "DEV website on Oracle", "Production website"): web, admin and agency each run as their own
+#    user from their own root-owned tree (audited like the API's code), in $SVC-frontend.slice, with an env file
 #    naming only that app's settings, no database mapping, and a unit that hides every backend path. On the server the
 #    user is in its own group only, has no login shell, and cannot read api.env or reach the API socket.
 #    Skipped while neither the unit nor the tree of an app is installed.
@@ -496,7 +497,7 @@ frontend_env_extra() {  # frontend_env_extra FILE APP: settings the app may not 
 frontend_unit_hides() {  # frontend_unit_hides UNIT: backend paths missing from its InaccessiblePaths
   local want hidden
   hidden="$(sed -e ':a' -e '/\\$/N; s/\\\n//; ta' "$1" | sed -n 's/^InaccessiblePaths=//p' | tr ' ' '\n' | sed 's/^-//')"
-  for want in /etc/hyperchat /opt/hyperchat /run/hyperchat-api.sock /run/hyperchat-stepup.sock /run/postgresql \
+  for want in "$ETC" "$APP" "/run/$SVC-api.sock" "/run/$VSVC.sock" /run/postgresql \
               /var/lib/postgresql /var/backups; do
     grep -qxF "$want" <<<"$hidden" || echo "$1 does not hide $want"
   done
@@ -509,53 +510,51 @@ frontend_reach() {  # frontend_reach USER TREE: backend files and sockets USER c
   for path in "$ETC/api.env" "$APP/current/backend/RELEASE"; do
     ! runuser -u "$u" -- /usr/bin/test -r "$path" || echo "$u can read $path"
   done
-  ! runuser -u "$u" -- /usr/bin/test -w /run/hyperchat-api.sock || echo "$u can connect to /run/hyperchat-api.sock"
+  ! runuser -u "$u" -- /usr/bin/test -w "/run/$SVC-api.sock" || echo "$u can connect to /run/$SVC-api.sock"
   return 0
 }
-if [ "$1" = dev ]; then
-  SLICE="$P/etc/systemd/system/hyperchat-frontend.slice"
-  for FAPP in web admin agency; do
-    FU="hyperchat-$FAPP"; FTREE="/opt/$FU"; FUNIT="$P/etc/systemd/system/$FU.service"; FENV="/etc/$FU/$FAPP.env"
-    if [ ! -f "$FUNIT" ] && [ ! -e "$P$FTREE" ]; then ok "$FU not installed (skipped)"; continue; fi
-    audit_code "$FTREE"
-    if [ -f "$FUNIT" ]; then
-      check "${FUNIT#"$P"} owned by $OWNER, not writable by group/other" find "$FUNIT" \( ! -user "$OWNER" -o -perm /0022 \) -print
-      WANT="$FU $FU hyperchat-frontend.slice $FTREE/current/apps/$FAPP"
-      GOT="$(unit_value "$FUNIT" User) $(unit_value "$FUNIT" Group) $(unit_value "$FUNIT" Slice) $(unit_value "$FUNIT" WorkingDirectory)"
-      [ "$GOT" = "$WANT" ] && ok "$FU runs as $FU in hyperchat-frontend.slice from $FTREE" || fail "$FU unit: '$GOT' (want '$WANT')"
-      OOM="$(unit_value "$FUNIT" OOMScoreAdjust)"
-      [ "${OOM:-0}" -gt 0 ] 2>/dev/null && ok "$FU is ended before the backend under memory pressure (OOMScoreAdjust $OOM)" \
-        || fail "$FU OOMScoreAdjust '${OOM:-unset}' (want > 0)"
-      check "$FU has no supplementary group" supplementary_groups "$FUNIT"
-      check "$FU hides the backend's files, sockets and database" frontend_unit_hides "$FUNIT"
-    else
-      fail "${FUNIT#"$P"} missing"
-    fi
-    if [ -f "$P$FENV" ]; then
-      MODE="$(stat -c '%U:%G %a' "$P$FENV")"
-      case "$MODE" in "$OWNER:${HYPERCHAT_CHECK_FGROUP:-$FU} 640" | "$OWNER:$OWNER 600") ok "$FAPP.env is $MODE" ;; *) fail "$FENV is $MODE (want $OWNER:$FU 640)" ;; esac
-      check "$FAPP.env names only $FAPP's settings (no database setting or backend secret)" frontend_env_extra "$P$FENV" "$FAPP"
-    else
-      ok "$FENV absent (optional)"
-    fi
-    check "pg_ident never maps $FU" awk -v u="$FU" '$1 == "hyperchat" && $2 == u' "$IDENT"
-    if [ -z "$P" ]; then
-      SHELL_="$(getent passwd "$FU" | cut -d: -f7)"
-      case "$SHELL_" in
-        /usr/sbin/nologin | /sbin/nologin | /bin/false | /usr/bin/false) ok "$FU has no login shell" ;;
-        *) fail "$FU login shell is '${SHELL_:-no such user}'" ;;
-      esac
-      check "$FU is in its own group only" own_group_only "$FU"
-      check "$FU cannot read api.env or the API release, or reach the API socket" frontend_reach "$FU" "$FTREE"
-    fi
-  done
-  if [ -f "$SLICE" ]; then
-    for key in MemoryMax MemorySwapMax CPUQuota CPUWeight TasksMax; do
-      [ -n "$(unit_value "$SLICE" "$key")" ] && ok "hyperchat-frontend.slice sets $key" || fail "hyperchat-frontend.slice has no $key"
-    done
-  elif [ -e "$P/etc/systemd/system/hyperchat-web.service" ] || [ -e "$P/opt/hyperchat-web" ]; then
-    fail "hyperchat-frontend.slice missing while a website app is installed"
+SLICE="$P/etc/systemd/system/$SVC-frontend.slice"
+for FAPP in web admin agency; do
+  FU="$SVC-$FAPP"; FTREE="/opt/$FU"; FUNIT="$P/etc/systemd/system/$FU.service"; FENV="/etc/$FU/$FAPP.env"
+  if [ ! -f "$FUNIT" ] && [ ! -e "$P$FTREE" ]; then ok "$FU not installed (skipped)"; continue; fi
+  audit_code "$FTREE"
+  if [ -f "$FUNIT" ]; then
+    check "${FUNIT#"$P"} owned by $OWNER, not writable by group/other" find "$FUNIT" \( ! -user "$OWNER" -o -perm /0022 \) -print
+    WANT="$FU $FU $SVC-frontend.slice $FTREE/current/apps/$FAPP"
+    GOT="$(unit_value "$FUNIT" User) $(unit_value "$FUNIT" Group) $(unit_value "$FUNIT" Slice) $(unit_value "$FUNIT" WorkingDirectory)"
+    [ "$GOT" = "$WANT" ] && ok "$FU runs as $FU in $SVC-frontend.slice from $FTREE" || fail "$FU unit: '$GOT' (want '$WANT')"
+    OOM="$(unit_value "$FUNIT" OOMScoreAdjust)"
+    [ "${OOM:-0}" -gt 0 ] 2>/dev/null && ok "$FU is ended before the backend under memory pressure (OOMScoreAdjust $OOM)" \
+      || fail "$FU OOMScoreAdjust '${OOM:-unset}' (want > 0)"
+    check "$FU has no supplementary group" supplementary_groups "$FUNIT"
+    check "$FU hides the backend's files, sockets and database" frontend_unit_hides "$FUNIT"
+  else
+    fail "${FUNIT#"$P"} missing"
   fi
+  if [ -f "$P$FENV" ]; then
+    MODE="$(stat -c '%U:%G %a' "$P$FENV")"
+    case "$MODE" in "$OWNER:${HYPERCHAT_CHECK_FGROUP:-$FU} 640" | "$OWNER:$OWNER 600") ok "$FAPP.env is $MODE" ;; *) fail "$FENV is $MODE (want $OWNER:$FU 640)" ;; esac
+    check "$FAPP.env names only $FAPP's settings (no database setting or backend secret)" frontend_env_extra "$P$FENV" "$FAPP"
+  else
+    ok "$FENV absent (optional)"
+  fi
+  check "pg_ident never maps $FU" awk -v u="$FU" '$1 == "hyperchat" && $2 == u' "$IDENT"
+  if [ -z "$P" ]; then
+    SHELL_="$(getent passwd "$FU" | cut -d: -f7)"
+    case "$SHELL_" in
+      /usr/sbin/nologin | /sbin/nologin | /bin/false | /usr/bin/false) ok "$FU has no login shell" ;;
+      *) fail "$FU login shell is '${SHELL_:-no such user}'" ;;
+    esac
+    check "$FU is in its own group only" own_group_only "$FU"
+    check "$FU cannot read api.env or the API release, or reach the API socket" frontend_reach "$FU" "$FTREE"
+  fi
+done
+if [ -f "$SLICE" ]; then
+  for key in MemoryMax MemorySwapMax CPUQuota CPUWeight TasksMax; do
+    [ -n "$(unit_value "$SLICE" "$key")" ] && ok "$SVC-frontend.slice sets $key" || fail "$SVC-frontend.slice has no $key"
+  done
+elif [ -e "$P/etc/systemd/system/$SVC-web.service" ] || [ -e "$P/opt/$SVC-web" ]; then
+  fail "$SVC-frontend.slice missing while a website app is installed"
 fi
 
 exit "$FAILED"

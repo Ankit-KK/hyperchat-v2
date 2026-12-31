@@ -26,7 +26,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "deploy/tools/restore-services.sh"
 UNITS_DIR = ROOT / "deploy/systemd"
-NO_DATABASE = {"hyperchat-web", "hyperchat-admin", "hyperchat-agency"}  # Node processes that only call the API
+NO_DATABASE = {f"{u}-{app}" for u in ("hyperchat", "hyperchat-prod") for app in ("web", "admin", "agency")}  # Node: API calls only
 # The tests that kill `start` or `restore` before a command take larger steps in CI only, for its running time: each try is
 # several runs of the script. Before a change of either is accepted, run them once with HYPERCHAT_TEST_EVERY_COMMAND=1.
 EVERY = os.environ.get("HYPERCHAT_TEST_EVERY_COMMAND") == "1"
