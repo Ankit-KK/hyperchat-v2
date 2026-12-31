@@ -66,6 +66,9 @@ OLDER = {
     ("POST", "/ledger/settlements/receipts"): "admin_closed_history",
     ("POST", "/ledger/creators/{streamer_id}/fee-rates"): "admin_closed_history",
     ("POST", "/ledger/settlements/sync"): "admin_closed_history",
+    ("POST", "/ledger/creators/{streamer_id}/reserves"): "admin_closed_history",
+    ("POST", "/ledger/creators/{streamer_id}/adjustments"): "admin_closed_history",
+    ("POST", "/payouts/restore-confirmation"): "admin_closed_history",
     ("POST", "/kyc/identity-matches/{case_id}/resolve"): "admin_closed_history",
 }
 # Q-44: the payout steps stay out until the owner has a sign-in of their own

@@ -67,7 +67,6 @@ NO_RUNTIME = "no runtime role may execute it"
 ELSEWHERE = {
     "agency_invoice_payment_record": "agency_invoice_payment_write asks", "agency_invoice_payment_correct":
     "agency_invoice_payment_write asks", "kyc_record_provider_status": NO_RUNTIME, "kyc_enforcement_log": NO_RUNTIME,
-    "ledger_shadow_adjustment_record": NO_RUNTIME,
     "donation_audio_replay": "a creator or moderator, not an administrator",
 }
 
@@ -172,7 +171,9 @@ def test_every_function_that_takes_an_administrators_name_asks_for_a_session_or_
     only = {name for name, (names, text, stable, _) in found.items() if asks(names, text, stable)
             and "public.sessions" not in text}
     assert only == {"kyc_revoke_grace", "ledger_admin_creator_rates", "ledger_admin_fx", "ledger_admin_entries",
-                    "ledger_admin_summary", "ledger_settlement_preview", "ledger_settlement_transfer_preview"}
+                    "ledger_admin_summary", "ledger_settlement_preview", "ledger_settlement_transfer_preview",
+                    "ledger_creator_reserves_list", "ledger_creator_reserve_preview", "ledger_creator_reinstatements_list",
+                    "ledger_creator_adjustments_list", "ledger_payout_restore_state"}
     for name in only:
         names, text, stable, _ = found[name]
         question = f"public.admin_session_{'present' if stable else 'hold'}"
