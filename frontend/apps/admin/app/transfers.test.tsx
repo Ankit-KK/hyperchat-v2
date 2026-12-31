@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { indianSeconds, signedDocuments } from "../lib/transfers";
 
@@ -128,6 +129,14 @@ const attach = async (scope: HTMLElement, ...files: File[]) => {
   await within(scope).findByText(files[0]!.name);
 };
 const receipt = () => new File(["paid"], "receipt.pdf");
+const sent = {
+  amount_minor: 1250050,
+  currency: "INR",
+  reference: "UTR9",
+  documents: [{ kind: "bank_receipt", sha256: createHash("sha256").update("paid").digest("hex") }],
+};
+const asks = (action: string, target: string, params: object) =>
+  answer({ error: "Approve it", reason: "step_up_required", step_up: { action, target, params } }, 403);
 
 describe("transfer evidence", () => {
   it("reads the typed time as Indian time, whatever the computer's zone", () => {
@@ -179,6 +188,40 @@ describe("transfer evidence", () => {
   });
 });
 
+describe("the exception warning on a payment form", () => {
+  const cleared = invoice({
+    clearance: {
+      valid_from: "2026-12-09T08:00:00+00:00",
+      ends_at: "2026-12-10T08:00:00+00:00",
+      end: "expired",
+    },
+  });
+  const warned = () => screen.queryByText(/will be recorded as an exception/) !== null;
+  const open = async (ctx: typeof draft) => {
+    invoiceList = [cleared];
+    await show(ctx);
+    return screen.getByRole("form", { name: "Record a payment of the invoice BT-001" });
+  };
+  it.each([
+    ["inside the clearance", "2026-12-09T14:05", false],
+    ["before it", "2026-12-09T09:00", true],
+    ["after it", "2026-12-11T09:00", true],
+  ])("follows the typed time: %s", async (_, time, expected) => {
+    const form = await open(active);
+    type("Time shown by the bank (Indian time)", time, form);
+    expect(warned()).toBe(expected);
+  });
+  it("warns when the evidence shows no time, and in draft, where nothing is signed", async () => {
+    const form = await open(active);
+    fireEvent.click(within(form).getByLabelText("The evidence shows no time"));
+    expect(warned()).toBe(true);
+    cleanup();
+    const second = await open(draft);
+    type("Time shown by the bank (Indian time)", "2026-12-09T14:05", second);
+    expect(warned()).toBe(true);
+  });
+});
+
 describe("clearance", () => {
   it("shows the bank details of the signed verification and asks for the passkey in draft too", async () => {
     routes["POST /api/v1/admin/agency-invoices/inv1/clearance"] = () =>
@@ -214,6 +257,18 @@ describe("clearance", () => {
     await press("Check the clearance…");
     expect(await screen.findByText(/bank details on record cannot be shown/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Clear one transfer…" })).toBeNull();
+  });
+
+  it("does not let the passkey be used when the values name another verification", async () => {
+    routes["POST /api/v1/admin/agency-invoices/inv1/clearance"] = () =>
+      asks("agency.invoice.clear", "agency-invoice:inv1", { ...sign, payee_verification: "v3" });
+    await show();
+    await press("Check the clearance…");
+    await press("Clear one transfer…");
+    expect(await screen.findByText(/are not the ones shown/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Approve with passkey" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
   });
 
   it("says to make the transfer only once when the last look is ok", async () => {
@@ -256,7 +311,7 @@ describe("clearance", () => {
 });
 
 describe("reports and decisions", () => {
-  it("reports a transfer with the passkey and shows the server's refusal as it comes", async () => {
+  it("sends a report and shows the server's refusal as it comes", async () => {
     routes["POST /api/v1/admin/agency-invoices/inv1/transfer-report"] = () =>
       answer({ error: "The amount or currency is not the invoice's.", code: "amount_differs" }, 409);
     await show();
@@ -296,6 +351,53 @@ describe("reports and decisions", () => {
     expect(await screen.findByText("Only the recorded owner account can do this")).toBeTruthy();
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
     expect(violations).toEqual([]);
+  });
+
+  it("asks for the passkey for a report and for a decision while enforcement is draft", async () => {
+    routes["POST /api/v1/admin/agency-invoices/inv1/transfer-report"] = () =>
+      asks("agency.transfer.report", "agency-invoice:inv1", {
+        ...sent,
+        agency: "g1",
+        paid_on: "2026-12-09",
+        transferred_at: null,
+        reason: "Seen",
+        corrects: null,
+      });
+    routes["POST /api/v1/admin/agency-transfer-exceptions/x1/resolution"] = () =>
+      asks("agency.transfer.exception.resolve", "agency-transfer-exception:x1", {
+        ...sent,
+        invoice: "inv1",
+        agency: "g1",
+        outcome: "not_this_invoice",
+        reason: "Another",
+      });
+    exceptions = [report()];
+    await show();
+    fireEvent.click(screen.getByText("Report a transfer that happened…"));
+    const form = screen.getByRole("form", { name: "Report a transfer for the invoice BT-001" });
+    type("Day of the transfer", "2026-12-09", form);
+    type("Bank reference", "UTR9", form);
+    type("Reason (one line)", "Seen", form);
+    fireEvent.click(within(form).getByLabelText("The evidence shows no time"));
+    await attach(form, receipt());
+    await press("Report the transfer…");
+    expect(await screen.findByText(/left for the invoice BT-001 of Bright Talent/)).toBeTruthy();
+    await press("Cancel");
+    await press("Decide…");
+    const decision = screen.getByRole("form", { name: "Decide on the report UTR9" });
+    type("Your decision", "not_this_invoice", decision);
+    type("Reason (one line)", "Another", decision);
+    await attach(decision, receipt());
+    await press("Record the decision…");
+    expect(await screen.findByText(/No money moves by this/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeTruthy();
+  });
+
+  it("names the invoice by its number when a listed report is corrected", async () => {
+    exceptions = [report()];
+    await show();
+    await press("Correct this report…");
+    expect(screen.getByRole("form", { name: "Report a transfer for the invoice BT-001" })).toBeTruthy();
   });
 
   it("says that there may be more reports when the list is full", async () => {

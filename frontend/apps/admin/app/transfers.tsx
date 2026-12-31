@@ -388,7 +388,7 @@ function DecisionForm({ row, ctx, busy, guard, run }: Shared & { row: TransferEx
   );
 }
 
-function Report({ row, ...shared }: Shared & { row: TransferException }) {
+function Report({ row, number, ...shared }: Shared & { row: TransferException; number: string }) {
   const [open, setOpen] = useState<"decide" | "correct" | null>(null);
   const undecided = !row.resolution && !row.corrected_by;
   return (
@@ -448,13 +448,13 @@ function Report({ row, ...shared }: Shared & { row: TransferException }) {
         <ReportForm
           {...shared}
           corrects={row.id}
-          who={`${row.invoice_id}`}
+          who={number}
           invoice={{
             id: row.invoice_id,
             agency_id: row.agency_id,
             currency: row.currency,
             amount_minor: row.amount_minor,
-            number: row.reference,
+            number,
           }}
         />
       )}
@@ -462,7 +462,11 @@ function Report({ row, ...shared }: Shared & { row: TransferException }) {
   );
 }
 
-export function TransferReports({ rows, ...shared }: Shared & { rows: TransferException[] }) {
+export function TransferReports({
+  rows,
+  numbers,
+  ...shared
+}: Shared & { rows: TransferException[]; numbers: Record<string, string> }) {
   return (
     <section aria-labelledby="transfers-heading" className="space-y-2">
       <h3 id="transfers-heading" className="font-semibold">
@@ -472,7 +476,7 @@ export function TransferReports({ rows, ...shared }: Shared & { rows: TransferEx
       {rows.length >= 1000 && <p>There may be more reports than shown.</p>}
       <ul className="space-y-3">
         {rows.map((row) => (
-          <Report key={row.id} row={row} {...shared} />
+          <Report key={row.id} row={row} number={numbers[row.invoice_id] ?? row.invoice_id} {...shared} />
         ))}
       </ul>
     </section>

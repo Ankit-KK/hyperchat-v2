@@ -1210,7 +1210,7 @@ export type AgencyInvoice = {
   payment?: PaymentRecord | null;
   /** 0106: the newest voided payment not yet corrected, else null. The next record of the invoice must correct it. */
   voided_payment?: (PaymentRecord & { id: string }) | null;
-  /** The owner's clearance for one transfer, and the newest reported transfer without a full proof. */
+  /** The owner's clearance for one transfer, and the newest reported transfer. */
   clearance?: {
     valid_from: string;
     valid_until: string;

@@ -273,6 +273,10 @@ export function useApproval() {
     answer.current = null;
     setAsked(null);
   };
+  /** A clearance whose signed verification is not the one whose bank details are shown: never asked of the passkey. */
+  const unshown =
+    asked?.action.action === "agency.invoice.clear" &&
+    asked.payee?.id !== (asked.action.params as Record<string, unknown>).payee_verification;
   const panel = asked && (
     <section
       aria-labelledby="approval-heading"
@@ -300,7 +304,7 @@ export function useApproval() {
         ))}
       </dl>
       <div className="flex gap-2">
-        <Button size="sm" onClick={() => decide(true)}>
+        <Button size="sm" disabled={unshown} onClick={() => decide(true)}>
           {asked.mode === "passkey" ? "Approve with passkey" : "Confirm and send"}
         </Button>
         <Button size="sm" variant="secondary" onClick={() => decide(false)}>

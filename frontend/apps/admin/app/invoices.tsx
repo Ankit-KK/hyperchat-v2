@@ -125,7 +125,14 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
       )}
       {reports.retry}
       {reports.data && (
-        <TransferReports rows={reports.data.exceptions} ctx={ctx} busy={busy} guard={guard} run={run} />
+        <TransferReports
+          rows={reports.data.exceptions}
+          numbers={Object.fromEntries((list.data?.invoices ?? []).map((i) => [i.id, i.invoice_number]))}
+          ctx={ctx}
+          busy={busy}
+          guard={guard}
+          run={run}
+        />
       )}
       <Thresholds ctx={ctx} guard={guard} cancel={cancel} agencies={agencies.data?.agencies ?? []} />
     </section>
@@ -260,7 +267,14 @@ function InvoiceRow({
       {i.state === "approved" && (
         <ClearancePanel invoice={i} who={who} ctx={ctx} busy={busy} guard={guard} run={run} />
       )}
-      <PaymentPanel invoice={i} who={who} busy={busy} guard={guard} run={run} />
+      <PaymentPanel
+        invoice={i}
+        who={who}
+        busy={busy}
+        guard={guard}
+        run={run}
+        passkey={ctx.enforcement === "active"}
+      />
       <details>
         <summary className="cursor-pointer" onClick={() => setReporting(true)}>
           Report a transfer that happened…

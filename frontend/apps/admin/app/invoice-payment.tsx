@@ -4,7 +4,7 @@ import { Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState } from "react";
 import { invoices, type AgencyInvoice } from "../lib/admin";
 import { PAYMENT_METHODS, paymentBody } from "../lib/funds";
-import { signedDocuments, stillValid } from "../lib/transfers";
+import { indianSeconds, signedDocuments } from "../lib/transfers";
 import type { useGuard } from "./approval";
 import type { useRun } from "./kyc";
 import { EvidenceFields, evidenceBody, NO_EVIDENCE } from "./transfer-evidence";
@@ -20,7 +20,7 @@ type Run = ReturnType<typeof useRun>["run"];
  * only the correction is offered, never the plain record. `run` reads the list again after any refusal, so an
  * invoice voided or corrected in another tab switches to the right form.
  */
-export function PaymentPanel({ invoice: i, who, busy, guard, run }: Props) {
+export function PaymentPanel({ invoice: i, who, busy, guard, run, passkey }: Props) {
   if (i.state === "approved")
     return (
       <RecordPayment
@@ -30,15 +30,28 @@ export function PaymentPanel({ invoice: i, who, busy, guard, run }: Props) {
         busy={busy}
         guard={guard}
         run={run}
+        passkey={passkey}
       />
     );
   if (i.state === "paid") return <PaidInvoice invoice={i} who={who} busy={busy} guard={guard} run={run} />;
   return null;
 }
 
-type Props = { invoice: AgencyInvoice; who: string; busy: boolean; guard: Guard; run: Run };
+type Props = { invoice: AgencyInvoice; who: string; busy: boolean; guard: Guard; run: Run; passkey: boolean };
 
-function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
+/**
+ * Will the database record this payment as an exception? Only a signed record with a time inside the owner's clearance
+ * and no voided payment is not one; other conditions are the server's and are not known here.
+ */
+function exceptionExpected(i: AgencyInvoice, passkey: boolean, noTime: boolean, time: string): boolean {
+  const c = i.clearance;
+  if (!c || !passkey || i.voided_payment || noTime) return true;
+  const at = indianSeconds(time);
+  if (at === null) return false; // nothing typed yet
+  return at * 1000 < Date.parse(c.valid_from) || (at + 60) * 1000 > Date.parse(c.ends_at);
+}
+
+function RecordPayment({ invoice: i, who, busy, guard, run, passkey }: Props) {
   const voided = i.voided_payment ?? null;
   const ids = { date: useId(), method: useId(), reference: useId(), note: useId(), why: useId() };
   const [why, setWhy] = useState("");
@@ -124,7 +137,7 @@ function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
         />
       </div>
       <EvidenceFields value={evidence} onChange={setEvidence} />
-      {!stillValid(i.clearance) && (
+      {exceptionExpected(i, passkey, evidence.noTime, evidence.time) && (
         <p className="w-full text-sm">
           This transfer will be recorded as an exception, and the owner is told at once.
         </p>
@@ -154,7 +167,7 @@ function RecordPayment({ invoice: i, who, busy, guard, run }: Props) {
   );
 }
 
-function PaidInvoice({ invoice: i, who, busy, guard, run }: Props) {
+function PaidInvoice({ invoice: i, who, busy, guard, run }: Omit<Props, "passkey">) {
   const rid = useId();
   const [reason, setReason] = useState("");
   const p = i.payment;
