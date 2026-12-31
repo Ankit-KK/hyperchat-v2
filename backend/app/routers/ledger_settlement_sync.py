@@ -77,7 +77,9 @@ async def sync_status(request: Request, provider: Literal["razorpay", "stripe"] 
         providers = await cur.fetchall()
         await cur.execute("SELECT o_id AS id, o_provider AS provider, o_settlement_ref AS settlement_ref, "
                           "o_line_ref AS line_ref, o_code AS code, o_reported_minor AS reported_minor, "
-                          "o_computed_minor AS computed_minor, o_detected_at AS detected_at "
+                          "o_computed_minor AS computed_minor, o_detected_at AS detected_at, "
+                          "o_reported_currency AS reported_currency, o_computed_currency AS computed_currency, "
+                          "o_amount_kind AS amount_kind, o_currency_status AS currency_status "
                           "FROM public.ledger_settlement_discrepancies_list(%s)", (provider,))
         discrepancies = await cur.fetchall()
     return JSONResponse(jsonable_encoder({"providers": providers, "discrepancies": discrepancies}), headers=NO_STORE)

@@ -1088,7 +1088,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0153 (Q92-G6): readonly SELECT on its table, written only by payment_reconciler_record; test_0153
                 "stripe_reconciler_last_seen",
                 # 0154 (creator fee read): EXECUTE hyperchat_app; test_0154 pins it
-                "ledger_admin_creator_fee(uuid,uuid)")
+                "ledger_admin_creator_fee(uuid,uuid)",
+                # 0155 (settlement lines read): EXECUTE hyperchat_app; test_0155 pins it
+                "ledger_admin_settlement_lines(uuid,text,text,integer,integer)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -9347,6 +9349,100 @@ def test_0122_re_evaluates_the_matches_stored_before_it_and_the_downgrade_restor
     assert _version() == HEAD
 
 
+# ── 0155: settlement fee and tax evidence, the settlement lines read, discrepancy currencies ──
+def _verifier_pin(head: str, function: str) -> str:
+    """The body md5 the payment verifier expects of a function that migration `head` replaces."""
+    sys.path.insert(0, str(DATABASE.parent / "backend"))
+    try:
+        from app.payments import verify
+    finally:
+        sys.path.pop(0)
+    return verify.HEAD_DELTAS[head]["pins"][function]
+
+
+def test_0155_round_trip_adds_nullable_evidence_never_backfills_and_restores_every_body(monkeypatch):
+    """0155 adds four nullable columns, re-renders row_ok, import and sync_apply, re-creates the discrepancy list with
+    the same ACL and adds the admin reader. A line and a discrepancy stored before it keep every value and read NULL
+    (no backfill); the downgrade restores the four bodies exactly and drops only what it added. (The behaviour:
+    backend/tests/payments/test_ledger_settlement_evidence_db.py.) Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    names = ("('ledger_settlement_row_ok', 'ledger_settlement_import', 'ledger_settlement_sync_apply', "
+             "'ledger_settlement_discrepancies_list', 'ledger_admin_settlement_lines')")
+    query = ("SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile "
+             f"FROM pg_proc WHERE proname IN {names} AND pronamespace = 'public'::regnamespace")
+    columns = ("SELECT table_name || '.' || column_name FROM information_schema.columns WHERE table_schema = 'public' "
+               "AND column_name IN ('fee_reported', 'tax_reported', 'reported_currency', 'computed_currency')")
+    line = "SELECT to_jsonb(l) FROM public.ledger_settlement_lines l WHERE l.line_ref = 'MIGTEST0155'"
+    flaw = "SELECT to_jsonb(d) FROM public.ledger_settlement_discrepancies d WHERE d.settlement_ref = 'MIGTEST0155'"
+
+    def functions() -> dict:
+        with _owner() as conn:
+            return {r[0]: r[1:] for r in conn.execute(query)}
+    try:
+        command.downgrade(cfg, "0154")
+        before = functions()
+        assert set(before) == {"ledger_settlement_row_ok", "ledger_settlement_import", "ledger_settlement_sync_apply",
+                               "ledger_settlement_discrepancies_list"}
+        with _owner() as conn, conn.transaction():
+            assert conn.execute(columns).fetchall() == []
+            # one raw file batch: 0124's owner guard, which this test is not about, is off for this row
+            conn.execute("ALTER TABLE public.ledger_settlement_batches DISABLE TRIGGER "
+                         "ledger_settlement_batches_owner_guard")
+            batch = conn.execute(
+                "INSERT INTO public.ledger_settlement_batches (provider, label, sha256, size_bytes, format_version, "
+                "amount_unit, row_count, imported_by, grant_id) VALUES ('razorpay', 'migtest0155.csv', repeat('d', 64), "
+                "10, 'razorpay-recon-1', 'minor', 1, gen_random_uuid(), gen_random_uuid()) RETURNING id").fetchone()[0]
+            conn.execute("ALTER TABLE public.ledger_settlement_batches ENABLE TRIGGER "
+                         "ledger_settlement_batches_owner_guard")
+            setl = conn.execute("INSERT INTO public.ledger_settlements (provider, provider_ref, first_batch_id) "
+                                "VALUES ('razorpay', 'MIGTEST0155', %s) RETURNING id", (batch,)).fetchone()[0]
+            conn.execute("INSERT INTO public.ledger_settlement_lines (settlement_id, batch_id, line_ref, kind, "
+                         "provider_payment_id, currency, gross_minor, fee_minor, tax_minor, net_minor) VALUES (%s, %s, "
+                         "'MIGTEST0155', 'payment', 'pay_MIGTEST0155', 'INR', 1000, 0, 0, 1000)", (setl, batch))
+            conn.execute("INSERT INTO public.ledger_settlement_discrepancies (provider, settlement_ref, code, "
+                         "reported_minor, computed_minor) VALUES ('razorpay', 'MIGTEST0155', 'total_mismatch', 10, 11)")
+            stored = (conn.execute(line).fetchone()[0], conn.execute(flaw).fetchone()[0])
+        command.upgrade(cfg, "0155")
+        after = functions()
+        assert set(after) == set(before) | {"ledger_admin_settlement_lines"}
+        assert all(after[k][0] != before[k][0] and after[k][1:] == before[k][1:] for k in before)  # body only
+        for name in ("ledger_settlement_sync_apply", "ledger_settlement_import"):
+            assert after[name][0] == _verifier_pin("0155", name)
+        assert before["ledger_settlement_import"][0] == _verifier_pin("0124", "ledger_settlement_import")
+        reader = after["ledger_admin_settlement_lines"]
+        assert reader[1:5] == (before["ledger_settlement_discrepancies_list"][1:4] + (True,)) and reader[5] == "s"
+        with _owner() as conn:
+            assert sorted(r[0] for r in conn.execute(columns)) == [
+                "ledger_settlement_discrepancies.computed_currency", "ledger_settlement_discrepancies.reported_currency",
+                "ledger_settlement_lines.fee_reported", "ledger_settlement_lines.tax_reported"]
+            now_line, now_flaw = conn.execute(line).fetchone()[0], conn.execute(flaw).fetchone()[0]
+        assert now_line == {**stored[0], "fee_reported": None, "tax_reported": None}  # no backfill, nothing rewritten
+        assert now_flaw == {**stored[1], "reported_currency": None, "computed_currency": None}
+        command.downgrade(cfg, "0154")
+        assert functions() == before
+        with _owner() as conn:
+            assert conn.execute(columns).fetchall() == []
+            assert (conn.execute(line).fetchone()[0], conn.execute(flaw).fetchone()[0]) == stored
+    finally:
+        try:
+            with _owner() as conn, conn.transaction():
+                for t in ("ledger_settlement_discrepancies", "ledger_settlement_lines", "ledger_settlements",
+                          "ledger_settlement_batches"):
+                    conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER {t}_append_only")
+                conn.execute("DELETE FROM public.ledger_settlement_discrepancies WHERE settlement_ref = 'MIGTEST0155'")
+                conn.execute("DELETE FROM public.ledger_settlement_lines WHERE line_ref = 'MIGTEST0155'")
+                conn.execute("DELETE FROM public.ledger_settlements WHERE provider_ref = 'MIGTEST0155'")
+                conn.execute("DELETE FROM public.ledger_settlement_batches WHERE label = 'migtest0155.csv'")
+                for t in ("ledger_settlement_discrepancies", "ledger_settlement_lines", "ledger_settlements",
+                          "ledger_settlement_batches"):
+                    conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER {t}_append_only")
+        finally:  # a failed clean-up must not leave later tests on 0154
+            command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
 # ── 0123: held funds of rejected donations ──
 _REPLACED_0123 = ("agency_commission_block_reason", "agency_commission_margins", "agency_commission_post",
                   "ledger_admin_entries", "ledger_fx_account_holds", "ledger_fx_shares_settle",
@@ -9526,6 +9622,8 @@ def test_0124_round_trip_keeps_old_receipts_and_refuses_while_an_owners_receipt_
         with _owner() as conn:
             assert conn.execute("SELECT to_jsonb(b) FROM public.ledger_settlement_batches b "
                                 "WHERE label = 'migtest0124.csv'").fetchone() == batch
+        command.upgrade(cfg, "0124")  # compared here: a later migration changes some of these bodies again
+        assert _owner_records_0124() == after
     finally:
         with _owner() as conn, conn.transaction():
             conn.execute("ALTER TABLE public.ledger_settlement_receipts DISABLE TRIGGER USER")
@@ -9535,7 +9633,7 @@ def test_0124_round_trip_keeps_old_receipts_and_refuses_while_an_owners_receipt_
             conn.execute("DELETE FROM public.ledger_settlement_batches WHERE label = 'migtest0124.csv'")
             conn.execute("ALTER TABLE public.ledger_settlement_batches ENABLE TRIGGER USER")
         command.upgrade(cfg, "head")
-    assert _version() == HEAD and _owner_records_0124() == after
+    assert _version() == HEAD
 
 
 # ── The payee verification's passkey covers exactly what is recorded (migration 0133) ──

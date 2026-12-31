@@ -116,7 +116,7 @@ UNGUARDED_FUNCTIONS = {
     "ledger_admin_entries": "reads only", "ledger_admin_fx": "reads only", "ledger_admin_summary": "reads only",
     "ledger_settlement_transfer_preview": "reads only",
     "ledger_settlement_preview": "reads only", "ledger_admin_creator_rates": "reads only",
-    "ledger_admin_creator_fee": "reads only",
+    "ledger_admin_creator_fee": "reads only", "ledger_admin_settlement_lines": "reads only",
     "ledger_creator_rate_set": COLUMNS["ledger_creator_rates.actor_user_id"],
     "ledger_creator_reserves_list": "reads only", "ledger_creator_adjustments_list": "reads only",  # 0150
     "ledger_payout_restore_state": "reads only", "ledger_creator_reserve_preview": "reads only",

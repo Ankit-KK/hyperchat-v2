@@ -3400,6 +3400,28 @@ HEAD_DELTAS = {
         definers=frozenset({"ledger_admin_creator_fee"}),
         fn_acls={"ledger_admin_creator_fee": frozenset({"hyperchat_app"})},
     ),
+    "0155": _delta(
+        "settlement fee and tax evidence (0155 on 0154; allocated by the owner 2026-12-20, round 13, Option A): two "
+        "nullable flags per settlement line say whether the provider reported its fee and its tax (NULL = stored "
+        "before 0155, never backfilled), and two nullable currencies per discrepancy, written when it is made. "
+        "ledger_settlement_row_ok, ledger_settlement_import and ledger_settlement_sync_apply are re-rendered (same "
+        "signatures, definers and ACLs) to require and store the flags and the currencies; "
+        "ledger_settlement_discrepancies_list is re-created with four more result columns (same signature and ACL); "
+        "ledger_admin_settlement_lines is a new read-only definer (an active admin with a live session, asked of 0122's "
+        "admin_session_present; EXECUTE hyperchat_app). No "
+        "trigger, role, table grant, stored row, ledger entry, payout block or calculation changes.",
+        functions={"ledger_admin_settlement_lines": _fn(
+            "p_actor uuid, p_provider text, p_ref text, p_limit integer, p_offset integer", "record", "plpgsql",
+            _SPT_ONLY, volatile="s")},
+        pins={"ledger_settlement_row_ok": "485aafd529f887259877541a66bf4642",  # re-pinned; md5(prosrc), PostgreSQL 17
+              "ledger_settlement_import": "f3279d29aa2d6000fced49eb8b72c9d5",
+              "ledger_settlement_sync_apply": "27906f920ee56562711ed4006a720d16",
+              "ledger_settlement_discrepancies_list": "f6048f95ebff6143d1bb0ff4ddd8a6ac",
+              "ledger_admin_settlement_lines": "83547a3d921d727159ff035f6943630e"},
+        definers=frozenset({"ledger_admin_settlement_lines"}),
+        fn_acls={"ledger_admin_settlement_lines": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_discrepancies_list": frozenset({"hyperchat_app"})},  # re-created: re-granted, unchanged
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
