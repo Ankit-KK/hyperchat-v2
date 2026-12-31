@@ -108,7 +108,9 @@ The donation is re-read when the job runs. If it is gone, unpaid, no longer appr
 - **GET:** `{"status": "none"|"queued"|"running"|"completed"|"failed", "transcript": …|null}`.
 - **The job:**
   - Reads only that donation's own Phase 6 voice object: validated key, size-capped read (5 MB) from this environment's bucket. Never a URL from the request.
-  - Sends it to Sarvam `speech-to-text-translate` (`saaras:v3`, mode `transcribe`).
+  - Sends it to Sarvam `POST /speech-to-text` (`saaras:v4`, mode `transcribe`: the text stays in the spoken language, which Sarvam detects). WebM and Opus are supported.
+  - Sarvam takes at most **30 seconds** of audio per request. A creator's own tiers end at 30 seconds (the database checks it) and a payment accepts 0.1 seconds more; the built-in tiers end at 15. `platform_voice_tiers` has no such check: none of its rows may be above 30. What Sarvam does with the last tenth of a second is not documented; a refusal (400) fails the job without a retry. Before transcription is switched on, read that table and try a 30-second recording.
+  - Read in Sarvam's public documentation on 2026-12-29, never called: prices are per second of audio, from 0.49 INR per minute without GST; 150 requests per minute on the smallest plan. No size limit is documented.
   - Stores the transcript once in `donation_transcripts`. It is never re-run per dashboard view.
 - **Why a reversal and the write cannot miss each other:** every function that applies or undoes a reversal locks the donation row (`FOR UPDATE`). Storing first takes `FOR SHARE` on the same row, then inserts in a new statement that checks the reversal, in one `READ COMMITTED` transaction. So the reversal is either committed and seen, or it waits until the transcript is stored.
 - **At most 3 requests and 3 provider calls per donation, for good** (owner decision 2026-12-15). The calls count over all requests and all automatic retries, so a 429 uses one of them.

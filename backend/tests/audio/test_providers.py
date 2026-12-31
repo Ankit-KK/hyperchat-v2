@@ -194,19 +194,36 @@ def test_sarvam_multipart_request_and_transcript():
     assert run(s.transcribe(b"webm-bytes")) == "namaste bhai"
     (req,) = rec.requests
     body = req.content
-    assert str(req.url) == "https://api.sarvam.ai/speech-to-text-translate" and req.headers["api-subscription-key"] == KEY
-    assert b'name="model"' in body and b"saaras:v3" in body and b'name="mode"' in body and b"transcribe" in body
+    assert req.method == "POST" and str(req.url) == "https://api.sarvam.ai/speech-to-text"
+    assert req.headers["api-subscription-key"] == KEY
+    assert b'name="model"\r\n\r\nsaaras:v4\r\n' in body
+    assert b'name="mode"\r\n\r\ntranscribe\r\n' in body  # the spoken language; "translate" would give English
     assert b'filename="audio.webm"' in body and b"webm-bytes" in body
 
 
-@pytest.mark.parametrize("payload, expected", [({"text": "a"}, "a"), ({"result": "b"}, "b"), ({"transcript": "x" * 6000}, "x" * 5000)])
-def test_sarvam_response_fields(payload, expected):
-    s = SarvamProvider(KEY, transport=httpx.MockTransport(lambda r: httpx.Response(200, json=payload)))
+@pytest.mark.parametrize("transcript, expected", [("x" * 6000, "x" * 5000), ("", "")])  # "": nothing was said
+def test_sarvam_reads_the_documented_answer(transcript, expected):
+    answer = {"request_id": "made-up", "transcript": transcript, "language_code": None, "language_probability": None}
+    s = SarvamProvider(KEY, transport=httpx.MockTransport(lambda r: httpx.Response(200, json=answer)))
     assert run(s.transcribe(b"v")) == expected
 
 
-@pytest.mark.parametrize("response", [httpx.Response(200, json={"nope": 1}), httpx.Response(200, content=b"<html>"),
-                                      httpx.Response(200, json=["x"])])
+@pytest.mark.parametrize("status, code, expected", [
+    (400, "invalid_request_error", ("Permanent", "provider_rejected")),  # also a recording the provider finds too long
+    (402, "insufficient_quota_error", ("Permanent", "provider_quota")),
+    (403, "invalid_api_key_error", ("Permanent", "provider_auth")),
+    (429, "rate_limit_exceeded_error", ("Retryable", "provider_rate_limited")),
+    (500, "internal_server_error", ("Retryable", "provider_unavailable")),
+    (503, "model_overloaded", ("Retryable", "provider_unavailable"))])
+def test_sarvam_documented_errors(status, code, expected):
+    body = {"error": {"message": "made-up", "code": code}, "request_id": "made-up"}
+    s = SarvamProvider(KEY, transport=httpx.MockTransport(lambda r: httpx.Response(status, json=body)))
+    assert error_of(s.transcribe(b"v")) == expected
+
+
+@pytest.mark.parametrize("response", [httpx.Response(200, json={"text": "not the documented field"}),
+                                      httpx.Response(200, json={"transcript": None}),
+                                      httpx.Response(200, content=b"<html>"), httpx.Response(200, json=["x"])])
 def test_sarvam_malformed(response):
     s = SarvamProvider(KEY, transport=httpx.MockTransport(lambda r: response))
     assert error_of(s.transcribe(b"v")) == ("Retryable", "bad_response")
