@@ -25,7 +25,8 @@
   },
   "pnpm": {
     "overrides": {
-      "cross-spawn": "7.1.2"
+      "cross-spawn": "7.1.2",
+      "js-yaml@<4.3.3": "4.3.3"
     }
   }
 }
