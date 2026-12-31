@@ -222,6 +222,86 @@ describe("the exception warning on a payment form", () => {
   });
 });
 
+/** An "ok" answer with a clearance that ends so many milliseconds from now. */
+const okFor = (ms: number) => {
+  const ends_at = new Date(Date.now() + ms).toISOString();
+  return {
+    result: "ok",
+    sign,
+    clearance: {
+      valid_from: "2026-12-09T08:00:00+00:00",
+      valid_until: ends_at,
+      ends_at,
+      bank_remark: "HC0123",
+    },
+  };
+};
+const goAhead = () => screen.queryByText(/The transfer may be made now/);
+
+describe("the go-ahead does not stay on screen", () => {
+  it("after a second check that fails", async () => {
+    checked = okFor(3_600_000);
+    await show();
+    await press("Check the clearance…");
+    expect(goAhead()).toBeTruthy();
+    routes["GET /api/v1/admin/agency-invoices/inv1/clearance"] = () => answer({ error: "Down" }, 500);
+    await press("Check again (right before the transfer)");
+    expect(goAhead()).toBeNull();
+  });
+
+  it("after a transfer is reported for the invoice", async () => {
+    checked = okFor(3_600_000);
+    routes["POST /api/v1/admin/agency-invoices/inv1/transfer-report"] = () => answer({ id: "x2" }, 201);
+    await show();
+    await press("Check the clearance…");
+    fireEvent.click(screen.getByText("Report a transfer that happened…"));
+    const form = screen.getByRole("form", { name: "Report a transfer for the invoice BT-001" });
+    type("Day of the transfer", "2026-12-09", form);
+    type("Bank reference", "UTR9", form);
+    type("Reason (one line)", "Seen", form);
+    fireEvent.click(within(form).getByLabelText("The evidence shows no time"));
+    await attach(form, receipt());
+    await press("Report the transfer…");
+    expect(await screen.findByText(/Transfer reported/)).toBeTruthy();
+    expect(goAhead()).toBeNull();
+  });
+
+  it("once the bank's minute no longer fits in the clearance", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      checked = okFor(120_000);
+      render(<Invoices ctx={draft} />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      await press("Check the clearance…");
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(goAhead()).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(61_000));
+      expect(goAhead()).toBeNull();
+      expect(screen.getByText(/Do not make the transfer\. The clearance ended/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("files chosen while other fields are being filled", () => {
+  it("keeps what was typed and removed during the fingerprinting", async () => {
+    await show();
+    const form = screen.getByRole("form", { name: "Record a payment of the invoice BT-001" });
+    await attach(form, receipt());
+    fireEvent.change(within(form).getByLabelText("Evidence files"), {
+      target: { files: [new File(["second"], "second.pdf")] },
+    });
+    type("Time shown by the bank (Indian time)", "2026-12-09T14:05", form);
+    fireEvent.click(within(form).getByRole("button", { name: "Remove receipt.pdf" }));
+    await within(form).findByText("second.pdf");
+    expect(within(form).queryByText("receipt.pdf")).toBeNull();
+    expect(
+      (within(form).getByLabelText("Time shown by the bank (Indian time)") as HTMLInputElement).value,
+    ).toBe("2026-12-09T14:05");
+  });
+});
+
 describe("clearance", () => {
   it("shows the bank details of the signed verification and asks for the passkey in draft too", async () => {
     routes["POST /api/v1/admin/agency-invoices/inv1/clearance"] = () =>

@@ -1,7 +1,7 @@
 "use client";
 
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   decimalsOf,
   major,
@@ -86,8 +86,21 @@ export function ClearancePanel({
 }: Shared & { invoice: AgencyInvoice; who: string }) {
   const [seen, setSeen] = useState<{ check: ClearanceCheck; payee: Payee | null } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [over, setOver] = useState(false);
+  // anything sent from this page may change the answer: the old one goes
+  if (busy && seen) setSeen(null);
+  const ends = seen?.check.clearance?.ends_at;
+  useEffect(() => {
+    if (!ends) return;
+    // the bank's minute must still fit, as the server counts it
+    const left = Math.max(0, Date.parse(ends) - 60_000 - Date.now());
+    const timer = setTimeout(() => setOver(true), Math.min(left, 2 ** 31 - 1)); // the longest a timer holds
+    return () => clearTimeout(timer);
+  }, [ends]);
   async function look() {
     setProblem(null);
+    setSeen(null);
+    setOver(false);
     const r = await transfers.check(i.id);
     const o = outcomeOf(r);
     if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
@@ -110,7 +123,7 @@ export function ClearancePanel({
       {problem && <Alert tone="error">{problem}</Alert>}
       {check && (
         <div aria-live="polite" className="space-y-1">
-          {check.result === "ok" ? (
+          {check.result === "ok" && !over ? (
             <p>
               The transfer may be made now.{" "}
               <strong>Make it only once. If it was already made, do not make it again: record it.</strong>
@@ -118,7 +131,12 @@ export function ClearancePanel({
           ) : check.result === "wait" ? (
             <p>Wait for the next full minute before you make the transfer.</p>
           ) : (
-            <p>Do not make the transfer. {CHECK_REASONS[check.result] ?? check.result}</p>
+            <p>
+              Do not make the transfer.{" "}
+              {over && check.result === "ok"
+                ? CHECK_REASONS.clearance_expired
+                : (CHECK_REASONS[check.result] ?? check.result)}
+            </p>
           )}
           <p>
             {check.sign.invoice_number} · agency {check.sign.agency} ·{" "}
@@ -316,7 +334,9 @@ function DecisionForm({ row, ctx, busy, guard, run }: Shared & { row: TransferEx
             ? "Give the reason (up to 500 characters)."
             : documents.length === 0
               ? "Choose at least one evidence file."
-              : null;
+              : documents.length > 20
+                ? "At most 20 files."
+                : null;
         setProblem(text);
         if (text || !outcome) return;
         const body = { outcome, reason: reason.trim(), documents };

@@ -1,7 +1,7 @@
 "use client";
 
 import { Button, Input, Label } from "@hyperchat/ui";
-import { useId, useState } from "react";
+import { useId, useState, type Dispatch, type SetStateAction } from "react";
 import { fileSha256 } from "../lib/settlements";
 import { DOCUMENT_KINDS, indianSeconds, type DocumentKind, type EvidenceDocument } from "../lib/transfers";
 
@@ -11,25 +11,26 @@ export function DocumentFields({
   onChange,
 }: {
   documents: EvidenceDocument[];
-  onChange: (next: EvidenceDocument[]) => void;
+  onChange: Dispatch<SetStateAction<EvidenceDocument[]>>;
 }) {
   const id = useId();
   const [problem, setProblem] = useState<string | null>(null);
   async function add(files: File[]) {
-    const next = [...documents];
+    const read: EvidenceDocument[] = [];
     let refused: string | null = null;
     for (const file of files) {
-      if (file.name.length > 255 || /[\p{Cc}/\\]/u.test(file.name)) {
+      if (file.name.length > 255 || /[\p{Cc}/\\]/u.test(file.name))
         refused = "A file name is not usable (up to 255 characters, no slashes).";
-        continue;
-      }
-      const sha256 = await fileSha256(file);
-      if (next.some((d) => d.sha256 === sha256)) continue; // the same file twice is refused by the API
-      if (next.length === 20) refused = "At most 20 files.";
-      else next.push({ kind: "bank_receipt", sha256, name: file.name });
+      else read.push({ kind: "bank_receipt", sha256: await fileSha256(file), name: file.name });
     }
     setProblem(refused);
-    onChange(next);
+    // from the current list: it may have changed while the files were read
+    onChange((current) =>
+      read.reduce(
+        (all, d) => (all.some((x) => x.sha256 === d.sha256) ? all : [...all, d]), // the API refuses a copy
+        current,
+      ),
+    );
   }
   return (
     <div className="w-full space-y-1">
@@ -79,6 +80,11 @@ export function DocumentFields({
           </li>
         ))}
       </ul>
+      {documents.length > 20 && (
+        <p role="alert" className="text-sm text-destructive">
+          At most 20 files.
+        </p>
+      )}
       {problem && (
         <p role="alert" className="text-sm text-destructive">
           {problem}
@@ -98,10 +104,17 @@ export function evidenceBody(
   if (!e.noTime && at === null)
     return { ok: false, text: "Give the time the bank's evidence shows, or tick that it shows none." };
   if (e.documents.length === 0) return { ok: false, text: "Choose at least one evidence file." };
+  if (e.documents.length > 20) return { ok: false, text: "At most 20 files." };
   return { ok: true, transferred_at: at, documents: e.documents };
 }
 
-export function EvidenceFields({ value, onChange }: { value: Evidence; onChange: (next: Evidence) => void }) {
+export function EvidenceFields({
+  value,
+  onChange,
+}: {
+  value: Evidence;
+  onChange: Dispatch<SetStateAction<Evidence>>;
+}) {
   const ids = { time: useId(), none: useId() };
   return (
     <>
@@ -129,7 +142,9 @@ export function EvidenceFields({ value, onChange }: { value: Evidence; onChange:
       </div>
       <DocumentFields
         documents={value.documents}
-        onChange={(documents) => onChange({ ...value, documents })}
+        onChange={(next) =>
+          onChange((v) => ({ ...v, documents: typeof next === "function" ? next(v.documents) : next }))
+        }
       />
     </>
   );
