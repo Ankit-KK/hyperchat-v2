@@ -185,7 +185,7 @@ http {
     server { listen 127.0.0.1:$FSTUB; access_log off;
              add_header X-Robots-Tag "index, follow"; add_header X-Content-Type-Options nosniff;
              add_header Strict-Transport-Security "max-age=1";
-             return 200 "authorization=[\$http_authorization]\n"; }
+             return 200 "authorization=[\$http_authorization]\nxff=\$http_x_forwarded_for\n"; }
     include $T/fe-confd.conf;
     include $T/fe-sites.conf;
 }
@@ -316,6 +316,32 @@ for CFHOST in $CF_SITES; do
     grep -q "^$VIEWER " "$T/logs/cf-access.log" || { echo "FAIL $CFHOST: the access log does not show the viewer"; fail=1; }
     rm -f "$T"/logs/cf-*
 done
+
+# The website hosts with their one Cloudflare include turned on (hyperchat-frontend-server.conf).
+sed -i "s|^# include .*/hyperchat-cloudflare-origin.conf;|include $T/cf/origin.conf;|" "$T/snipfe/hyperchat-frontend-server.conf"
+grep -q "^include $T/cf/origin.conf;" "$T/snipfe/hyperchat-frontend-server.conf" || bad_fe "no Cloudflare include to turn on"
+ngx -t -q -c "$T/fe.conf" && ngx -c "$T/fe.conf"; sleep 0.3
+fe_cf() {  # $1 = host, $2 = source address, $3 = the visitor, $4... = curl args -> response
+    local host="$1" src="$2" visitor="$3"; shift 3
+    fe "$host" /x --interface "$src" -u tester:testpass -H "CF-Connecting-IP: $visitor" "$@"
+}
+for host in quicktestspace.site www.quicktestspace.site auth.quicktestspace.site dashboard.quicktestspace.site \
+        overlay.quicktestspace.site admin.quicktestspace.site partners.quicktestspace.site; do
+    r="$(fe_cf "$host" 127.0.0.3 "$VIEWER" "${OURS[@]}")"
+    if [ "$host" = www.quicktestspace.site ]; then [ "$(status <<<"$r")" = 308 ]
+    else [ "$(status <<<"$r")" = 200 ] && grep -q "^xff=$VIEWER$" <<<"$r"; fi \
+        && ok_fe "Cloudflare on, $host: served through our zone, for the visitor's address" || bad_fe "Cloudflare on, $host: $r"
+    got="$(fe_cf "$host" 127.0.0.3 "$VIEWER" | status) $(fe_cf "$host" 127.0.0.3 "$VIEWER" "${OTHERS[@]}" | status)"
+    got="$got $(fe_cf "$host" 127.0.0.2 "$VIEWER" | status)"
+    [ "$got" = "403 400 403" ] && ok_fe "Cloudflare on, $host: refused without our certificate" \
+        || bad_fe "Cloudflare on, $host: no certificate, another one, straight to the origin: got $got, want 403 400 403"
+done
+used="$(curl -sk -o /dev/null -w '%{http_code}\n' --interface 127.0.0.3 "${OURS[@]}" -H "CF-Connecting-IP: $VIEWER" \
+    --resolve "overlay.quicktestspace.site:$F443:127.0.0.1" "https://overlay.quicktestspace.site:$F443/?n=[1-200]")"
+r="$(fe_cf overlay.quicktestspace.site 127.0.0.3 "$OTHER" "${OURS[@]}" | status)"
+grep -q '^429$' <<<"$used" && [ "$r" = 200 ] && ok_fe "Cloudflare on: one visitor's page limit does not touch another visitor" \
+    || bad_fe "Cloudflare on: the second visitor got $r, the first $(sort <<<"$used" | uniq -c | xargs)"
+ngx -c "$T/fe.conf" -s quit 2>/dev/null || true; sleep 0.3
 
 # HYPERCHAT_NGINX_DEV_ONLY=1: DEV's own host (Ubuntu 24.04, nginx 1.24) has no production file, and 1.24 lacks the
 # production vhost's "http2 on;": only the rate-limit zones and the DEV/catch-all syntax above run there.
