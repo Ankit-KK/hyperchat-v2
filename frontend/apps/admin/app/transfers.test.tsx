@@ -311,6 +311,7 @@ describe("the go-ahead does not stay on screen", () => {
       await act(() => vi.advanceTimersByTimeAsync(61_000));
       expect(goAhead()).toBeNull();
       expect(screen.getByText(/Do not make the transfer\. The clearance ended/)).toBeTruthy();
+      expect(screen.queryByText(/remark field|Valid until/)).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -366,6 +367,21 @@ describe("clearance", () => {
     await press("Check the clearance…");
     expect(await screen.findByText(/Do not make the transfer\. A payment was already recorded/)).toBeTruthy();
   });
+
+  it.each([
+    ["payment_recorded", false],
+    ["clearance_changed", false],
+    ["wait", true],
+  ])(
+    "shows the remark text of an open clearance only when a transfer may follow: %s",
+    async (result, shown) => {
+      checked = { ...okFor(3_600_000), result };
+      await show();
+      await press("Check the clearance…");
+      expect(await screen.findByText(/BT-001 · agency/)).toBeTruthy();
+      expect(screen.queryByText(/remark field: HC0123\. Valid until/) !== null).toBe(shown);
+    },
+  );
 
   it.each([
     ["revoked", { action: "revoked" }],

@@ -148,7 +148,8 @@ export function ClearancePanel({
             {major(check.sign.amount_minor, check.sign.currency)}
             {seen.payee && ` · ${seen.payee.legal_name}, ${seen.payee.payout_method}, ${account(seen.payee)}`}
           </p>
-          {c && stillValid(c) && (
+          {/* under a refusal, a remark and an end time would read as a go-ahead */}
+          {c && stillValid(c) && (check.result === "wait" || (check.result === "ok" && !over)) && (
             <p>
               Put this text in the bank&apos;s remark field: {c.bank_remark}. Valid until{" "}
               {indianText(c.valid_until)}, Indian time.
