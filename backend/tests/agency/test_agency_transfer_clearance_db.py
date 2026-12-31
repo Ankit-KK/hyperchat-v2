@@ -1102,3 +1102,26 @@ def test_the_administrators_see_everything_and_the_agency_nothing(enabled, store
     own = b.get(INV, headers=AGENCY_SITE).text
     assert not any(word in own for word in ("clearance", "exception", "UTR-LIST", t["reason"]))
     assert b.get(url).status_code in (401, 403)
+
+
+def test_a_list_longer_than_the_page_takes_says_so(enabled, store, importer):  # noqa: F811
+    _, _, _, invoice, a, _ = approved(enabled, "aclr-more", "XY")
+    assert report(importer, invoice, transfer(invoice, "UTR-MORE", now()))["result"] == "reported"
+    url = "/api/v1/admin/agency-transfer-exceptions"
+    assert a.get(url).json()["more"] is False
+    table = "public.agency_transfer_exceptions"
+
+    def as_owner(sql: str) -> None:  # TEST-ONLY: copies of one report, past every trigger
+        with fixture_db() as conn, conn.transaction():
+            conn.execute(f"ALTER TABLE {table} DISABLE TRIGGER USER")
+            conn.execute(sql, (invoice,))
+            conn.execute(f"ALTER TABLE {table} ENABLE TRIGGER USER")
+
+    as_owner(f"INSERT INTO {table} SELECT c.* FROM {table} x CROSS JOIN generate_series(1, 1000) CROSS JOIN LATERAL "
+             "jsonb_populate_record(x, jsonb_build_object('id', gen_random_uuid(), 'grant_id', NULL, "
+             "'failed_checks', x.failed_checks || 'not_signed'::text)) c WHERE x.invoice_id = %s")
+    try:
+        answer = a.get(url).json()
+        assert (len(answer["exceptions"]), answer["more"]) == (1000, True)
+    finally:
+        as_owner(f"DELETE FROM {table} WHERE invoice_id = %s AND grant_id IS NULL")

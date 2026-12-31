@@ -833,7 +833,7 @@ LIST_SQL = f"""
                 FROM {EXCEPTIONS} x JOIN public.agency_invoices i ON i.id = x.invoice_id
                 LEFT JOIN {EXCEPTIONS} n ON n.corrects = x.id LEFT JOIN {PAID} p ON p.exception_id = x.id
                 LEFT JOIN {RESOLUTIONS} d ON d.exception_id = x.id
-                ORDER BY is_open DESC, x.recorded_at DESC, x.id LIMIT 1000) w), '[]'::jsonb));
+                ORDER BY is_open DESC, x.recorded_at DESC, x.id LIMIT 1001) w), '[]'::jsonb));  -- one more than shown
     END $$
 """
 

@@ -167,6 +167,7 @@ async def report_transfer(invoice_id: str, body: ReportIn, request: Request,
 
 
 _LIST = "SELECT public.agency_transfer_exceptions_list(%s)"
+_SHOWN = 1000
 
 
 async def _exceptions(request: Request, current: CurrentUser) -> list[dict]:
@@ -178,7 +179,9 @@ async def _exceptions(request: Request, current: CurrentUser) -> list[dict]:
 
 @admin_transfers_router.get("/agency-transfer-exceptions")
 async def list_transfer_exceptions(request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
-    return {"exceptions": await _exceptions(request, current)}
+    found = await _exceptions(request, current)
+    # the function answers one row more than the page takes, so that a cut list says so
+    return {"exceptions": found[:_SHOWN], "more": len(found) > _SHOWN}
 
 
 @admin_transfers_router.post("/agency-transfer-exceptions/{exception_id}/resolution", status_code=201)

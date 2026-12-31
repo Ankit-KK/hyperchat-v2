@@ -128,3 +128,15 @@ def test_every_refusal_of_the_new_functions_has_a_message():
                  "currency_not_enabled", "negative_balance"}
     assert answered <= set(transfers._REFUSALS), answered - set(transfers._REFUSALS)
     assert {"clearance_open", "transfer_reported", "reference_conflict"} <= set(routes._DECIDE_REFUSALS)
+
+
+@pytest.mark.parametrize("found, shown, more", ((0, 0, False), (1000, 1000, False), (1001, 1000, True)))
+def test_the_list_of_exceptions_says_when_it_was_cut(monkeypatch, found, shown, more):
+    """The function answers one row more than the page is given."""
+    rows = [{"id": str(n)} for n in range(found)]
+
+    async def stand_in(*_):
+        return rows
+
+    monkeypatch.setattr(transfers, "_exceptions", stand_in)
+    assert asyncio.run(transfers.list_transfer_exceptions(None, None)) == {"exceptions": rows[:shown], "more": more}
