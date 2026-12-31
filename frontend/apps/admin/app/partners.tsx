@@ -5,6 +5,7 @@ import { useId, useState, type FormEvent } from "react";
 import {
   major,
   partners,
+  oneLine,
   type Affiliation,
   type AffiliationDetail,
   type Agency,
@@ -19,10 +20,11 @@ import {
 } from "../lib/admin";
 import { sha256Hex } from "../lib/canonical";
 import { when } from "./applications";
-import { AgencyMargins, AgencyStatus, MarginWarnings } from "./agency-detail";
+import { AgencyMargins, AgencyProfile, AgencyStatus, MarginWarnings } from "./agency-detail";
 import { SecretLink, useGuard } from "./approval";
 import { useRun } from "./kyc";
 import { Pager, useList } from "./paging";
+import { TerminationRequests } from "./termination-requests";
 
 /**
  * Partners and agencies (phase 5g), against main's routes only: partner API keys, agency applications, agencies
@@ -32,7 +34,7 @@ import { Pager, useList } from "./paging";
  * Not built: the commission-rate list's above_domestic_break_even, and the fee, cost, break-even and margin fields
  * PR #316 (0081) brings instead; whatever waits for the unmerged agency PRs #287, #299 and #303.
  */
-type View = "keys" | "applications" | "agencies" | "partnerships";
+type View = "keys" | "applications" | "agencies" | "partnerships" | "endings";
 type Guard = ReturnType<typeof useGuard>["guard"];
 
 export function Partners({ ctx }: { ctx: Ctx }) {
@@ -53,6 +55,7 @@ export function Partners({ ctx }: { ctx: Ctx }) {
             ["applications", "Agency applications"],
             ["agencies", "Agencies"],
             ["partnerships", "Partnerships"],
+            ["endings", "Requests to end one"],
             ["keys", "Partner API keys"],
           ] as const
         ).map(([key, label]) => (
@@ -73,6 +76,7 @@ export function Partners({ ctx }: { ctx: Ctx }) {
       {view === "applications" && <Applications ctx={ctx} guard={guard} cancel={cancel} />}
       {view === "agencies" && <Agencies ctx={ctx} guard={guard} cancel={cancel} />}
       {view === "partnerships" && <Partnerships ctx={ctx} guard={guard} cancel={cancel} />}
+      {view === "endings" && <TerminationRequests ctx={ctx} guard={guard} cancel={cancel} />}
     </section>
   );
 }
@@ -331,15 +335,19 @@ function ApplicationView({
                 className="flex flex-wrap items-end gap-2"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const r = reason.trim();
+                  const r = oneLine(reason);
                   if (!r) return;
                   void run(
                     () =>
                       guard(
-                        { action: "agency.application.reject", target: `agency-application:${a.id}` },
+                        {
+                          action: "agency.application.reject",
+                          target: `agency-application:${a.id}`,
+                          params: { reason: r },
+                        },
                         { reason: r },
-                        () => partners.reject(a.id, r),
-                        { passkey: false, who: `"${a.organization_name}"` },
+                        (g) => partners.reject(a.id, r, g),
+                        { who: `"${a.organization_name}"`, always: true },
                       ),
                     () => "Rejected.",
                   ).then((ok) => ok && setReason(""));
@@ -516,6 +524,7 @@ function AgencyPanel({
           ))}
       </div>
       <AgencyStatus agency={a} guard={guard} busy={busy} run={run} who={who} />
+      <AgencyProfile agencyId={a.id} ctx={ctx} />
       <AgencyMargins agencyId={a.id} ctx={ctx} />
       {a.status !== "closed" && (
         <form
@@ -585,7 +594,7 @@ function Held({ agency: a, ctx }: { agency: Agency; ctx: Ctx }) {
   const { data, reread, retry } = useList(ctx, () => partners.held(a.id), [a.id]);
   const { busy, note, run } = useRun(ctx, reread);
   // a release always needs a passkey, also while enforcement is draft
-  const { guard, panel } = useGuard({ ...ctx, enforcement: "active" });
+  const { guard, panel } = useGuard(ctx);
   const id = useId();
   const [reason, setReason] = useState("");
   const groups = new Map<string, HeldCommission[]>();
@@ -607,7 +616,7 @@ function Held({ agency: a, ctx }: { agency: Agency; ctx: Ctx }) {
           { action: "agency.commission.release", target: `agency:${a.id}` },
           {},
           (g) => partners.release(a.id, body, g),
-          { who: `the agency "${a.name}"` },
+          { who: `the agency "${a.name}"`, always: true },
         );
       },
       (d) => `Released ${major(d.net_minor, d.currency)}. Nothing was paid.`,

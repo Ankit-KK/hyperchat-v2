@@ -22,7 +22,7 @@ from app.payments.accounts import PaymentAccounts
 from app.payments.reconcile import Reconciler
 from app.payments.repository import PaymentRepository
 from tests import test_launch_hardening_0054_db as monitors
-from tests.integration import DOMAIN, db, fixture_db, make_streamer, make_user, requires_db
+from tests.integration import db, fixture_db, make_streamer, requires_db
 from tests.jobs.test_jobs_db import factory
 from tests.payments import test_payments_db as rz
 from tests.payments import test_recover_db as rz_recovery
@@ -34,7 +34,7 @@ from tests.payments.lost_reversals_tools import Owner, razorpay_objects, stripe_
 from tests.payments.stripe_integrity_corpus import event as stripe_event
 from tests.payments.stripe_integrity_corpus import raw as stripe_raw
 from tests.payments.test_accounting_db import _paid as _v1_paid
-from tests.payments.test_ledger_db import _assert_mirrors_pay15, _check, _entries, _sums
+from tests.payments.test_ledger_db import _admin, _assert_mirrors_pay15, _check, _entries, _sums
 from tests.payments.test_ledger_stripe_switch_db import _pass, switched_on
 from tests.payments.test_payments_db import client, rz_env  # noqa: F401 (fixtures)
 from tests.payments.test_payout_batches_db import _admin_session, policy  # noqa: F401 (policy: fixture)
@@ -102,24 +102,26 @@ class Razorpay:
             "x-razorpay-signature": sign(rz.secret(self.client, "PRIMARY_WEBHOOK_SECRET"), body),
             "x-razorpay-event-id": event_id, "content-type": "application/json"})
 
-    def monitor(self, *orders, refunds=(), disputes=(), created: int = 1800, fail=None, amount=REFUND) -> dict:
+    def monitor(self, *orders, refunds=(), disputes=(), created: int = 1800, fail=None, amount=REFUND,
+                deducted=PAID) -> dict:
         """The scheduled monitor: Razorpay lists the payments (a partly refunded payment stays 'captured') and the
         (order, ref, status) refunds and disputes, all created `created` seconds ago."""
         api, at = monitors.FakeRazorpay([o.payment for o in orders]), int(time.time()) - created
-        api.refunds = [(at, {"kind": "refund", "provider_ref": r, "payment_id": o.pid, "phase": None, "amount": amount,
-                             "status": {"succeeded": "processed"}.get(s, s), "currency": "INR"}) for o, r, s in refunds]
-        api.disputes = [(at, {"kind": "dispute", "provider_ref": r, "payment_id": o.pid, "phase": "chargeback",
-                              "amount": PAID, "status": s, "currency": "INR", "deducted": PAID if s == "lost" else 0})
-                        for o, r, s in disputes]
+        api.reversals["refunds"] = [
+            (at, {"kind": "refund", "provider_ref": r, "payment_id": o.pid, "phase": None, "amount": amount,
+                  "status": {"succeeded": "processed"}.get(s, s), "currency": "INR"}) for o, r, s in refunds]
+        api.reversals["disputes"] = [
+            (at, {"kind": "dispute", "provider_ref": r, "payment_id": o.pid, "phase": "chargeback", "amount": PAID,
+                  "status": s, "currency": "INR", "deducted": deducted if s == "lost" else 0}) for o, r, s in disputes]
         api.reversal_error = fail
         self.calls = api.calls
         return asyncio.run(monitors.monitor(api).run_once())
 
-    def objects(self, o, refunds=(), disputes=(), *, amount=REFUND, **over) -> dict:
+    def objects(self, o, refunds=(), disputes=(), *, amount=REFUND, deducted=PAID, **over) -> dict:
         """What GET answers about o's payment (Q92-G5), for the same (order, ref, status) lists as monitor()."""
         return razorpay_objects(o.pid, o.session, [(r, {"succeeded": "processed"}.get(s, s), amount) for _, r, s in
                                                    refunds],
-                                [(r, s, PAID, PAID if s == "lost" else 0) for _, r, s in disputes], **over)
+                                [(r, s, PAID, deducted if s == "lost" else 0) for _, r, s in disputes], **over)
 
     def recover(self, o) -> tuple:
         code, printed = rz_recovery.recover_cli(self.client, o.order_id, [o.order_id])
@@ -536,7 +538,7 @@ def test_a_capture_that_is_never_redelivered_is_alerted_once_recovered_and_a_lat
 
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
 def test_a_refund_or_dispute_completed_by_the_operators_resend(provider, kind):
-    """The reconciler lists it, blocks the payout at once and alerts at its next run (Razorpay: 0132). The event
+    """The reconciler lists it, blocks the payout at once and alerts at its next run (Razorpay: 0157). The event
     itself corrects the ledger, so the test ends with the operator's resend."""
     p = provider
     o, ref = paid(p), p.ref(kind)
@@ -796,7 +798,7 @@ def test_a_stripe_refund_that_changes_its_status_later(stripe_only):
         assert p.monitor(o, refunds=[(o, ref, "failed")])["error"] is None
     post_twice(p, o)
     assert in_ledger(o) == PAID - REFUND != o.held
-    # 0128: the listed status is compared with the current evidence
+    # 0153: the listed status is compared with the current evidence
     assert reasons(o) == ["reconciler_unmatched"]
     assert [a for a in alerts_for(ref, o.pid) if a != "payment_refund_succeeded"] == ["stripe_reconciliation_unmatched"]
     redeliver(p, delivery, "integrity_recorded")
@@ -809,7 +811,7 @@ def test_a_stripe_refund_that_changes_its_status_later(stripe_only):
 
 
 def test_the_owners_release_of_a_stripe_finding(stripe_only):
-    """stripe_reconciler_resolutions ends no finding that Stripe's latest listing still shows (Q92-G5, 0132): the money
+    """stripe_reconciler_resolutions ends no finding that Stripe's latest listing still shows (Q92-G5, 0157): the money
     has moved, and only evidence may say so."""
     p = stripe_only
     o, ref = paid(p), p.ref("refund")
@@ -830,7 +832,7 @@ def test_the_owners_release_of_a_stripe_finding(stripe_only):
 
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
 def test_a_refund_or_dispute_recorded_without_its_event(provider, kind, owner):
-    """Q92-G5 (0132): the owner reviews what the provider shows, approves exactly that with a passkey, and the ledger
+    """Q92-G5 (0157): the owner reviews what the provider shows, approves exactly that with a passkey, and the ledger
     follows as if the event had come. The event, delivered after all, changes nothing."""
     p = provider
     o, ref = paid(p), p.ref(kind)
@@ -880,7 +882,7 @@ def test_a_lost_dispute_whose_signed_deduction_is_not_the_providers_blocks_and_c
 
 def owner_sees(o) -> tuple[set, set]:
     """The reasons where the owner looks: the payout build's predicate and the admin ledger summary."""
-    root = make_user(f"lr-f1-root-{secrets.token_hex(4)}{DOMAIN}", role="admin")
+    root = _admin()  # signed in: 0122's summary answers nobody else
     with fixture_db() as conn:
         in_force = {r[0] for r in conn.execute("SELECT reason FROM public.payout_blocks_in_force(%s, now()) WHERE "
                                                "donation_id = %s", (o.sid, o.did)).fetchall()}
@@ -897,7 +899,7 @@ def test_a_stripe_dispute_whose_signed_withdrawal_is_missing_is_found_and_an_unk
     assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 0
     p.monitor(o, disputes=[(o, ref, "lost")])  # alerted at the next run, if it still stands
     assert alerts_for(ref, o.pid).count("stripe_reconciliation_unmatched") == 1
-    with fixture_db() as conn:  # as last listed before 0132, whose rows have no deduction
+    with fixture_db() as conn:  # as last listed before 0157, whose rows have no deduction
         conn.execute("UPDATE public.stripe_reconciler_last_seen SET deducted = NULL WHERE provider_ref = %s", (ref,))
     assert "reconciler_unmatched" not in reasons(o) and "accounting_hold" in reasons(o)
     # S2: the same finding standing again only because of the deduction is not alerted twice, so it must show where

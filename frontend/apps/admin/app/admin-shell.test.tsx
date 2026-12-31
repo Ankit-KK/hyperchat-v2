@@ -10,11 +10,12 @@ const signedOut: Result = {
   error: { kind: "unauthorized", status: 401, error: "Not signed in", code: null },
 };
 const calls: string[] = [];
-let answers: Record<string, () => Result>;
+let answers: Record<string, () => Result | Promise<Result>>;
 vi.mock("../lib/api", () => ({
   adminApi: {
     session: async () => (calls.push("session"), answers.session!()),
     login: async () => (calls.push("login"), answers.login!()),
+    logout: async () => (calls.push("logout"), answers.logout!()),
     get: async (path: string) => (calls.push(`GET ${path}`), answers[`GET ${path}`]!()),
     post: async (path: string) => (calls.push(`POST ${path}`), answers[`POST ${path}`]!()),
   },
@@ -51,7 +52,7 @@ beforeEach(() => {
     session: () => ok(admin),
     login: () => ok(admin),
     "GET /api/v1/auth/mfa/status": () => status(),
-    "POST /api/v1/auth/logout": () => ok({ success: true }),
+    logout: () => ok({ success: true }),
     "GET /api/v1/auth/mfa/credentials": () => ok({ credentials: [] }),
   };
 });
@@ -121,6 +122,9 @@ describe("admin shell", () => {
     await screen.findByText(/is not an administrator account/);
     expect(home()).toBeNull();
     expect(calls).not.toContain("GET /api/v1/auth/mfa/status");
+    // the API refuses a sign-out from this site for such an account; signing in as an administrator works
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeTruthy();
   });
 
   it("signs out and shows the sign-in form", async () => {
@@ -132,7 +136,71 @@ describe("admin shell", () => {
     });
     expect(screen.getByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(home()).toBeNull();
-    expect(calls).toContain("POST /api/v1/auth/logout");
+    expect(calls).toContain("logout");
+  });
+
+  it("keeps the administration open and says so when the API could not sign out", async () => {
+    // the API's 503 while another action of the same person is unfinished: the session is still live
+    const text =
+      "You are still signed in, because another action of yours had not finished. Please try again in a moment.";
+    answers.logout = () => ({ ok: false, error: { kind: "http", status: 503, error: text, code: null } });
+    render(<AdminShell />);
+    await screen.findByRole("heading", { name: "Administration" });
+    const before = calls.filter((c) => c === "session").length;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    });
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(home()).toBeTruthy();
+    expect(calls.filter((c) => c === "session")).toHaveLength(before);
+
+    answers.logout = () => ok({ success: true });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    });
+    await act(async () => {
+      fireEvent.submit(screen.getByRole("button", { name: "Sign in" }).closest("form")!);
+    });
+    expect(await screen.findByRole("heading", { name: "Administration" })).toBeTruthy();
+    expect(screen.queryByText(text)).toBeNull(); // the old message is gone after signing in again
+  });
+
+  it.each([
+    ["no answer", { kind: "timeout", error: "No answer within 20000 ms" }],
+    ["a 502 on the way", { kind: "http", status: 502, error: "Bad gateway", code: null }],
+    [
+      "a success that cannot be read",
+      { kind: "http", status: 200, error: "The API answered with an unreadable body", code: null },
+    ],
+  ])("closes and reads the session again after %s: the sign-out may have happened", async (_name, error) => {
+    answers.logout = () => ({ ok: false, error });
+    render(<AdminShell />);
+    await screen.findByRole("heading", { name: "Administration" });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    });
+    expect(home()).toBeNull();
+    answers.session = () => signedOut;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    });
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeTruthy();
+  });
+
+  it("sends one sign-out while the first is unanswered", async () => {
+    let finish!: (r: Result) => void;
+    answers.logout = () => new Promise<Result>((resolve) => (finish = resolve));
+    render(<AdminShell />);
+    await screen.findByRole("heading", { name: "Administration" });
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Sign out" });
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(calls.filter((c) => c === "logout")).toHaveLength(1);
+    await act(async () => finish(ok({ success: true })));
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeTruthy();
   });
 });
 

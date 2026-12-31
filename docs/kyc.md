@@ -18,7 +18,7 @@ Every creator's **owner** verifies their identity with Didit. A verification bel
 |---|---|
 | `kyc_receive_webhook(canonical_body, signature, x_timestamp)` | Verifies the Didit signature **in the database** and applies only what the signed body says. **The only path to Approved.** |
 | `kyc_create_session(user, session, workflow, version, environment)` | Stores a session: always `Not Started`, and only for this database's configured workflow and environment. Applies early webhooks. |
-| `kyc_apply_refresh(session, status, checks, asked_at, actor)` | Records an admin refresh. Didit's decision endpoint isn't signed, so this **never approves**. |
+| `kyc_apply_refresh(session, status, checks, asked_at, actor)` | Records an admin refresh; `actor` must be an administrator who is signed in (migration 0137). Didit's decision endpoint isn't signed, so this **never approves**. |
 | `kyc_purge_webhook_receipts(dry_run)` | The 90-day cleanup. |
 
 **What this protects against:**
@@ -173,7 +173,7 @@ in Didit's `document_subtype`. `document_type` is a human label ("Tax Card"), so
 **Lifting a hold: an administrator, for now** (owner decision 2026-11-27, option C: "Admin resolves for now").
 - **The route.** `POST /api/v1/admin/users/{id}/kyc/payout-hold/clear` with `{reason}` (1-500 characters).
 - **Step-up.** It is the action `kyc.payout_hold.clear` on `user:<id>` with `{hold_id}`. 0041 adds it to the action CHECK, and the database claims the grant at its own write. In `draft` the usual no-grant path applies.
-- **The database decides.** `kyc_clear_payout_hold` checks an active administrator and a reason, and records who, when and why on the hold row (`cleared_reason 'admin'`, `cleared_by`, `clear_note`). No API role can clear a hold on its own.
+- **The database decides.** `kyc_clear_payout_hold` checks an administrator who is signed in (migration 0137) and a reason, and records who, when and why on the hold row (`cleared_reason 'admin'`, `cleared_by`, `clear_note`). No API role can clear a hold on its own.
 - **It stays cleared.** A hold an administrator cleared is not re-opened for the same approving session. A later non-PAN approval opens a new one.
 - **Answers.** 409 when there is no open hold.
 - **The UI.** The admin dashboard screen comes later (frontend Phase 3).

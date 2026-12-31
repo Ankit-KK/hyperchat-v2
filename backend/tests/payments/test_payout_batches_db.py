@@ -16,9 +16,11 @@ import pytest
 from app.core.logging import JsonFormatter
 from app.payments.payouts import walk
 from tests.integration import DOMAIN, fixture_db, make_streamer, make_user, requires_db, db
+from tests.payments.safeguard_standin import PAYOUT, safeguards_present
 from tests.payments.test_accounting_db import _paid
 from tests.payments.test_ledger_db import LEDGER, ROLES, _paid_in, _post, _refund, as_role
-from tests.payments.test_ledger_payout_db import _adjust, _admin, _build, _now, drop_alerts  # noqa: F401
+from tests.payments.test_ledger_payout_db import (  # noqa: F401 (confirmed, drop_alerts: the fixtures)
+    _adjust, _admin, _build, _export_event, _now, confirmed, drop_alerts)
 from tests.payments.test_reversals_b_db import _evidence_at, _monitor_ran, _resolve_mismatches
 from tests.stepup.test_mfa_api import ceremony, enroll
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
@@ -44,16 +46,28 @@ def gate_open():
     _monitor_ran()
 
 
+def _account(sid: str, status: str = "verified") -> None:
+    """The creator's payout account in that verification status; a creator without an owner account gets one."""
+    with fixture_db() as conn:
+        uid, = conn.execute("SELECT user_id::text FROM public.streamers WHERE id = %s", (sid,)).fetchone()
+    if uid is None:
+        uid = make_user(f"payout-b-{secrets.token_hex(4)}{DOMAIN}")
+        with fixture_db() as conn:
+            conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s", (uid, sid))
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.payout_accounts (user_id, streamer_id, account_holder_name, bank_name, "
+                     "ifsc_code, account_number_encrypted, account_number_last4, account_type, "
+                     "verification_status) SELECT %s, %s, 'Test Holder', 'Test Bank', 'TEST0000001', "
+                     "'enc:v1:test', '4321', 'savings', %s WHERE NOT EXISTS (SELECT 1 FROM public.payout_accounts "
+                     "WHERE streamer_id = %s)", (uid, sid, status, sid))
+
+
 def _creator(account: str | None = "verified") -> tuple[str, str]:
     """An active creator with an owner account and, unless None, a payout account in that verification status."""
     uid = make_user(f"payout-b-{secrets.token_hex(4)}{DOMAIN}")
     sid = make_streamer(f"authtest-payb-{secrets.token_hex(4)}", user_id=uid)
     if account is not None:
-        with fixture_db() as conn:
-            conn.execute("INSERT INTO public.payout_accounts (user_id, streamer_id, account_holder_name, bank_name, "
-                         "ifsc_code, account_number_encrypted, account_number_last4, account_type, "
-                         "verification_status) VALUES (%s, %s, 'Test Holder', 'Test Bank', 'TEST0000001', "
-                         "'enc:v1:test', '4321', 'savings', %s)", (uid, sid, account))
+        _account(sid, account)
     return sid, uid
 
 
@@ -91,22 +105,29 @@ def _digest(batch: int) -> str:
         return conn.execute("SELECT line_digest FROM public.ledger_payout_batches WHERE id = %s", (batch,)).fetchone()[0]
 
 
-@pytest.fixture
-def policy():
-    """Record the owner-only approver in force from now, as the schema owner does after deploy (each test inserts its
-    own fixture owner: nothing is seeded); removed afterwards."""
-    def insert(owner: str, expiry: str = "3 days"):
-        with fixture_db() as conn:
-            conn.execute("INSERT INTO public.ledger_payout_approval_policy (approver_user_id, batch_expiry, "
-                         "effective_from, reason) VALUES (%s, %s::interval, clock_timestamp(), "
-                         "'test: a payout approval policy')", (owner, expiry))
-    yield insert
+def record_approver(owner: str, expiry: str = "3 days") -> None:
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.ledger_payout_approval_policy (approver_user_id, batch_expiry, "
+                     "effective_from, reason) VALUES (%s, %s::interval, clock_timestamp(), "
+                     "'test: a payout approval policy')", (owner, expiry))
+
+
+def forget_approvers() -> None:
     with fixture_db() as conn, conn.transaction():
         conn.execute("ALTER TABLE public.ledger_payout_approval_policy DISABLE TRIGGER "
                      "ledger_payout_approval_policy_append_only")
         conn.execute("DELETE FROM public.ledger_payout_approval_policy WHERE reason = 'test: a payout approval policy'")
         conn.execute("ALTER TABLE public.ledger_payout_approval_policy ENABLE TRIGGER "
                      "ledger_payout_approval_policy_append_only")
+
+
+@pytest.fixture
+def policy():
+    """Record the owner-only approver in force from now, as the schema owner does after deploy (each test inserts its
+    own fixture owner: nothing is seeded); removed afterwards. The payout safeguards count as installed meanwhile."""
+    with safeguards_present(PAYOUT):
+        yield record_approver
+    forget_approvers()
 
 
 # ── grants and configuration ────────────────────────────────────────────────────
@@ -170,6 +191,8 @@ def test_close_excludes_a_creator_without_a_verified_account_and_keeps_the_amoun
                              pending[0]: (8900, "account_unverified", "4321")}
     assert (_voided(paid[0]), _voided(missing[0]), _voided(pending[0])) == (0, 1, 1)
     assert _close(as_of) == ("not_after_latest", None)  # periods only move forward
+    assert _build(paid[0]) == ("earlier_payout_open", None)  # its batch is still open
+    _export_event(batch)
     later = _now()  # the excluded amount was voided, so it is owed again; the included one counts as instructed
     assert _build(missing[0], later)[0] == "instructed" and _build(paid[0], later)[0] == "nothing_payable"
 
@@ -237,15 +260,17 @@ def test_prepare_voids_an_unbatched_instruction_of_an_earlier_period():
     assert _build(sid, later)[0] == "instructed"  # owed again in the new period
 
 
-def test_close_excludes_a_creator_with_foreign_currency_earnings_l_fx_1():
-    """L-FX-1: unexplained FX blocks payouts; until FX is reconciled, such a creator is excluded and stays owed."""
+def test_close_pays_a_creator_without_their_foreign_earnings_until_the_final_rate_l_fx_1():
+    """L-FX-1 since 0122: the figures withhold the foreign donation itself; the creator's other money is paid."""
     sid, _ = _creator()
     did, _ = _paid_in(sid, "1.00", "89.07", "USD")
     assert _post(did) == "recognized"
+    assert _build(sid, _now())[0] == "nothing_payable"  # never an unevidenced rupee figure
+    _earn(sid)
     as_of = _now()
     assert _build(sid, as_of)[0] == "instructed"
     _, batch = _close(as_of)
-    assert _lines(batch)[sid][1] == "fx_unreconciled" and _voided(sid) == 1
+    assert _lines(batch)[sid][:2] == (8900, None) and _voided(sid) == 0
 
 
 # ── approval, rejection, manifest (through the API, with real passkey grants) ──
@@ -650,6 +675,19 @@ def test_the_batch_check_has_one_overload_and_answers_per_purpose(policy):
         assert (ask(batch, "approve"), ask(batch, "manifest")) == (None, None)  # as before
         assert ask(batch, "export") == "not_manifested" and ask(batch, "bogus") == "bad_request"
         assert ask(-1, "approve") == "not_found"
+
+
+def test_a_batch_whose_every_line_is_excluded_has_nothing_to_pay(policy):
+    sid, _ = _creator(None)  # no payout account
+    _earn(sid)
+    as_of = _now()
+    assert _build(sid, as_of)[0] == "instructed"
+    _, batch = _close(as_of)
+    policy(_admin())
+    assert _lines(batch)[sid][1] == "account_missing"
+    with fixture_db() as conn:
+        assert conn.execute("SELECT public.ledger_payout_batch_problem(%s, 'approve')",
+                            (batch,)).fetchone()[0] == "nothing_to_pay"
 
 
 def test_nothing_in_the_payout_path_can_pay_or_execute():

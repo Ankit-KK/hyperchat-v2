@@ -24,6 +24,9 @@ from psycopg.rows import dict_row
 
 from app.payments import accounting, operator, verify
 from tests.integration import PG_HOST, requires_db, target
+from tests.payments.receipt_standin import standin_sql
+from tests.payments.verify_helpers import SESSION_READS, WEAKER_ADMIN_CHECKS, WEAKER_SESSION_CHECKS, \
+    weaken_admin_check, weaken_session_check
 
 pytestmark = [requires_db, pytest.mark.skipif(not os.environ.get("HYPERCHAT_TEST_VERIFY_ADMIN"),
                                               reason="HYPERCHAT_TEST_VERIFY_ADMIN not set")]
@@ -843,6 +846,55 @@ def test_i10_a_redefined_function_body_is_drift(vdb):
                   "p_reason text, p_ref text, p_scope jsonb) RETURNS bigint LANGUAGE sql SECURITY DEFINER "
                   "SET search_path = pg_catalog, public AS $f$" + src + " $f$")
     assert found(vdb.verify(), "I10", problem="body_drift")
+
+
+@pytest.mark.parametrize("how", WEAKER_ADMIN_CHECKS)
+@pytest.mark.parametrize("name", SESSION_READS)
+def test_i10_an_administrator_read_without_its_full_check_is_drift(vdb, name, how):
+    """The migrated function is clean; the same function with its administrator check removed or weakened is not."""
+    def drifted():
+        return [f["entity_id"] for f in found(vdb.verify(), "I10", problem="body_drift")]
+    assert drifted() == []
+    with vdb.owner() as c:
+        (definition,) = c.execute("SELECT pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.pronamespace = "
+                                  "'public'::regnamespace AND p.proname = %s", (name,)).fetchone()
+        c.execute(weaken_admin_check(definition, how))
+    assert drifted() == [name]
+
+
+@pytest.mark.parametrize("how", [*WEAKER_SESSION_CHECKS, "STABLE", "SECURITY INVOKER", "GRANT"])
+def test_i10_a_weaker_session_check_of_the_reads_is_found(vdb, how):
+    """admin_session_present as migrated is clean; weakened, relabelled or opened to a runtime role it is not."""
+    def problems():
+        return [f["detail"]["problem"] for f in found(vdb.verify(), "I10") if f["entity_id"] == "admin_session_present"]
+    assert problems() == []
+    with vdb.owner() as c:
+        if how in WEAKER_SESSION_CHECKS:
+            (definition,) = c.execute(
+                "SELECT pg_get_functiondef('public.admin_session_present(uuid)'::regprocedure)").fetchone()
+            c.execute(weaken_session_check(definition, how))
+        elif how == "GRANT":
+            c.execute("GRANT EXECUTE ON FUNCTION public.admin_session_present(uuid) TO hyperchat_app")
+        else:
+            c.execute(f"ALTER FUNCTION public.admin_session_present(uuid) {how}")
+    assert problems() == {"STABLE": ["function_attr:provolatile"], "SECURITY INVOKER": ["security"],
+                          "GRANT": ["function_acl:admin_session_present(p_actor uuid):hyperchat_app:EXECUTE"]
+                          }.get(how, ["body_drift"])
+
+
+@pytest.mark.parametrize("how, problem", [("yes", "body_drift"), ("SECURITY DEFINER", "security"),
+    ("GRANT", "function_acl:ledger_settlement_receipt_verified(p_receipt bigint):hyperchat_app:EXECUTE")])
+def test_i10_a_changed_verified_receipt_rule_is_found(vdb, how, problem):
+    """0122: no receipt is verified yet. A text that says yes, or a role that may ask, is reported."""
+    def problems():
+        return [f["detail"]["problem"] for f in found(vdb.verify(), "I10")
+                if f["entity_id"] == "ledger_settlement_receipt_verified"]
+    assert problems() == []
+    with vdb.owner() as c:
+        c.execute({"yes": standin_sql("true"),
+                   "GRANT": "GRANT EXECUTE ON FUNCTION public.ledger_settlement_receipt_verified(bigint) TO hyperchat_app"
+                   }.get(how, f"ALTER FUNCTION public.ledger_settlement_receipt_verified(bigint) {how}"))
+    assert problems() == [problem]
 
 
 @pytest.mark.parametrize("rel, rule, ddl", [
@@ -3332,7 +3384,7 @@ def _stripe_evidence(vdb, did, pi, kind, ref, raw_status, amount=2500, *, deduct
 
 
 def _owner_record(vdb, did, pid, ref, status, at, amount=1000) -> None:
-    """An owner's record as payment_owner_reversal_record writes it (0132; fixture as the owner), shown at second `at`."""
+    """An owner's record as payment_owner_reversal_record writes it (0157; fixture as the owner), shown at second `at`."""
     with vdb.owner() as c:
         c.execute("WITH f AS (INSERT INTO public.stripe_reconciler_findings (provider, account, mode, kind, provider_ref, "
                   "provider_payment_id, provider_status, amount, currency) VALUES ('razorpay', 'primary', 'test', 'refund', "
@@ -3345,7 +3397,7 @@ def _owner_record(vdb, did, pid, ref, status, at, amount=1000) -> None:
                   {"did": did, "pid": pid, "ref": ref, "status": status, "at": at, "amount": amount})
 
 
-def test_0132_the_verifier_replays_which_owner_records_and_signed_events_count(vdb):
+def test_0157_the_verifier_replays_which_owner_records_and_signed_events_count(vdb):
     """payment_evidence_rows, the verifier's SQL replica of it and its Python rule agree, reference by reference."""
     vdb.go("active", "apply")
     sid = vdb.creator()
@@ -3551,8 +3603,8 @@ def test_i20_the_blocks_view_equals_its_replica_for_every_reason_and_a_drift_is_
     assert f["entity_id"] == rows[1]
 
 
-def test_i20_follows_the_listed_state_rule_of_0128_in_both_directions(vdb):
-    """0128: Stripe lists a state the evidence is not in, and a finding that Stripe no longer shows. View and replica agree
+def test_i20_follows_the_listed_state_rule_of_0153_in_both_directions(vdb):
+    """0153: Stripe lists a state the evidence is not in, and a finding that Stripe no longer shows. View and replica agree
     on both."""
     vdb.go("active", "apply")
     sid = vdb.creator()
@@ -3597,7 +3649,7 @@ def test_i20_follows_the_listed_state_rule_of_0128_in_both_directions(vdb):
 
 
 def test_i20_follows_the_razorpay_reconciler_rule(vdb):
-    """Q92-G4 (0132): no evidence, another amount, the same state, and an event Razorpay made after the listing."""
+    """Q92-G4 (0157): no evidence, another amount, the same state, and an event Razorpay made after the listing."""
     vdb.go("active", "apply")
     sid = vdb.creator()
 
@@ -3618,6 +3670,12 @@ def test_i20_follows_the_razorpay_reconciler_rule(vdb):
             vdb.evidence(did, pid, "refund", ref, evidence, 2500, at=earlier + (7200 if name == "newer" else 0))
         list_state(ref, pid, listed[0], listed[1])
         want[did] = blocks
+    for status, at in (("processed", 0), ("failed", 7200)):  # the refund's evidence belongs to no donation
+        did, pid = vdb.donation(sid)
+        ref = "rfnd_" + secrets.token_hex(6)
+        vdb.evidence(None, pid, "refund", ref, "processed", 2500, at=earlier + at)
+        list_state(ref, pid, status, 2500)
+        want[did] = True
     did, pid = vdb.donation(sid)  # a dispute of another phase
     ref = "disp_" + secrets.token_hex(6)
     vdb.evidence(did, pid, "dispute", ref, "open", at=earlier)

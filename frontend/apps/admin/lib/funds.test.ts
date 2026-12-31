@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { outcomeOf } from "./admin";
-import { payoutText, paymentBody, verificationBody } from "./funds";
+import { longNumberHint, payoutText, paymentBody, verificationApproval, verificationBody } from "./funds";
 
 describe("a payment record's body", () => {
   const input = { paid_on: "2026-12-09", method: "bank_transfer", reference: " UTR-1 ", note: " " };
@@ -40,6 +40,14 @@ describe("a verification body", () => {
       },
     });
   });
+  it("asks for a second look at a long tax or registration number only", () => {
+    expect(longNumberHint({ tax_id: "29ABCDE1234F1Z5", registration_id: "AAA-1234" })).toBeNull();
+    expect(longNumberHint({ beneficiary_ref: "123456789012" })).toBeNull(); // the API refuses that one
+    expect(longNumberHint({ tax_id: "123456789012", registration_id: "1234 5678 9012" })).toBe(
+      "Long number in: Registration id, Tax id. Check that it is not a bank account number.",
+    );
+  });
+
   it("needs evidence to verify and a reason to revoke", () => {
     expect(verificationBody({ action: "verify", fields: {}, evidence: " ", reason: "" }).ok).toBe(false);
     expect(verificationBody({ action: "revoke", fields: {}, evidence: "", reason: " " }).ok).toBe(false);
@@ -78,5 +86,20 @@ describe("a switched-off payment record", () => {
     expect(outcomeOf(off)).toEqual({ kind: "refused", text: "Agency payment records are switched off" });
     const other = { ok: false, error: { kind: "http", status: 503, error: "down", code: null } } as const;
     expect(outcomeOf(other).kind).toBe("unsure");
+  });
+});
+
+describe("what the passkey of a verification covers", () => {
+  it("hashes the evidence as the API does (same constant in backend test_payee_approval_binding_units.py)", async () => {
+    const built = verificationBody({
+      action: "verify",
+      fields: {},
+      evidence: 'Zertifikat "ä" \\ 日本 😀',
+      reason: "",
+    });
+    if (!built.ok) throw new Error(built.text);
+    expect((await verificationApproval(built.body, null)).evidence_sha256).toBe(
+      "a3fcb9a3b1348b09f7437ab46a7bf04258b22330eb6680d7a1a9a6ea228c899a",
+    );
   });
 });

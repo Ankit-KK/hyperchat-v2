@@ -197,25 +197,6 @@ class RazorpayClient:
                 return captured
         raise RazorpayError("page_cap")
 
-    async def reversals(self, account: RazorpayAccount, kind: str, from_ts: int, to_ts: int, *, page_size: int = 100,
-                        max_pages: int = 20) -> list[dict]:
-        """GET /refunds or /disputes (`kind`) created in [from_ts, to_ts], page by page as captured_payments, each as a
-        payment_razorpay_reconciler_record item (Q92-G4). Read-only. Any object that is not understood is
-        RazorpayError("bad_response"), more than max_pages full pages "page_cap": never silently cut.
-        shortcut: 2,000 objects per listing; raise max_pages when 50 days hold more refunds than that."""
-        found = {}
-        for page in range(max_pages):
-            items = (await self._request(account, "GET", f"/{kind}", params={
-                "from": from_ts, "to": to_ts, "count": page_size, "skip": page * page_size})).get("items")
-            if not isinstance(items, list):
-                raise RazorpayError("bad_response")
-            for item in items:
-                parsed = parse_reversal(kind, item)
-                found[parsed["provider_ref"]] = parsed  # an object listed twice while the pages moved
-            if len(items) < page_size:
-                return list(found.values())
-        raise RazorpayError("page_cap")
-
     async def probe(self, account: RazorpayAccount) -> str:
         """Credential health (legacy probeRazorpayCredentials): "ok", "invalid_key" or "network_error"."""
         try:
@@ -227,13 +208,36 @@ class RazorpayClient:
 
 # Q-106 condition 1: the reading processes (the payment monitor, the reversal monitor and the owner's record) use a
 # client that sends nothing but a GET of these exact paths. Anchored, ids in Razorpay's
-# formats: no other method, path, query-in-path or encoded segment ever reaches the network.
+# formats: no other method, path, query-in-path or encoded segment ever reaches the network. Only what is read below.
 READ_ONLY_PATHS = tuple(re.compile(p) for p in (
-    r"/payments", r"/payments/pay_[A-Za-z0-9]{1,40}", r"/payments/pay_[A-Za-z0-9]{1,40}/refunds",
-    r"/orders/order_[A-Za-z0-9]{1,40}", r"/orders/order_[A-Za-z0-9]{1,40}/payments",
-    r"/refunds", r"/refunds/rfnd_[A-Za-z0-9]{1,40}",
-    r"/disputes", r"/disputes/disp_[A-Za-z0-9]{1,40}",
+    r"/payments", r"/orders/order_[A-Za-z0-9]{1,40}/payments",
+    r"/payments/pay_[A-Za-z0-9]{1,40}", r"/payments/pay_[A-Za-z0-9]{1,40}/refunds",
+    r"/refunds", r"/disputes", r"/disputes/disp_[A-Za-z0-9]{1,40}",
 ))
+
+
+async def _reversal_pages(get, kind: str, from_ts: int, to_ts: int, page_size: int, max_pages: int) -> list[dict]:
+    """Every refund or dispute (`kind`) created in [from_ts, to_ts], page by page as captured_payments, each as a
+    payment_razorpay_reconciler_record item (Q92-G4). Any object that is not understood is
+    RazorpayError("bad_response"), more than max_pages full pages "page_cap": never silently cut.
+    shortcut: 2,000 objects per listing; raise max_pages when 50 days hold more refunds than that."""
+    found = {}
+    for page in range(max_pages):
+        items = (await get({"from": from_ts, "to": to_ts, "count": page_size, "skip": page * page_size})).get("items")
+        if not isinstance(items, list):
+            raise RazorpayError("bad_response")
+        for item in items:
+            parsed = parse_reversal(kind, item)
+            found[parsed["provider_ref"]] = parsed  # an object listed twice while the pages moved
+        if len(items) < page_size:
+            return list(found.values())
+    raise RazorpayError("page_cap")
+
+
+def _dated(answer: tuple[dict, httpx.Response]) -> tuple[dict, str | None]:
+    """(the data, the answer's Date header). Never the response: it holds the request with the account's key."""
+    data, response = answer
+    return data, response.headers.get("date")
 
 
 class ReadOnlyRazorpayClient(RazorpayClient):
@@ -245,6 +249,40 @@ class ReadOnlyRazorpayClient(RazorpayClient):
         if method != "GET" or json is not None or not any(p.fullmatch(path or "") for p in READ_ONLY_PATHS):
             raise RazorpayError("refused")
         return await super()._exchange(account, method, path, params=params)
+
+    async def refunds(self, account: RazorpayAccount, from_ts: int, to_ts: int, *, page_size: int = 100,
+                      max_pages: int = 20) -> list[dict]:
+        """GET /refunds created in a period."""
+        return await _reversal_pages(lambda page: self._request(account, "GET", "/refunds", params=page), "refunds",
+                                     from_ts, to_ts, page_size, max_pages)
+
+    async def disputes(self, account: RazorpayAccount, from_ts: int, to_ts: int, *, page_size: int = 100,
+                       max_pages: int = 20) -> list[dict]:
+        """GET /disputes created in a period."""
+        return await _reversal_pages(lambda page: self._request(account, "GET", "/disputes", params=page), "disputes",
+                                     from_ts, to_ts, page_size, max_pages)
+
+    # for the owner's record (app.payments.lost_reversals): one request each, with the time of its answer
+    async def dated_payment(self, account: RazorpayAccount, payment_id: str) -> tuple[dict, str | None]:
+        """GET /payments/{id}."""
+        if not PAYMENT_ID.match(payment_id or ""):
+            raise RazorpayError("not_found")
+        return _dated(await self._exchange(account, "GET", f"/payments/{payment_id}"))
+
+    async def dated_refunds(self, account: RazorpayAccount, payment_id: str, count: int) -> tuple[dict, str | None]:
+        """GET /payments/{id}/refunds: the first `count` refunds of one payment."""
+        if not PAYMENT_ID.match(payment_id or ""):
+            raise RazorpayError("not_found")
+        return _dated(await self._exchange(account, "GET", f"/payments/{payment_id}/refunds", params={"count": count}))
+
+    async def dated_dispute(self, account: RazorpayAccount, dispute_id: str) -> tuple[dict, str | None]:
+        """GET /disputes/{id}: exactly the dispute asked for."""
+        if not DISPUTE_ID.match(dispute_id or ""):
+            raise RazorpayError("not_found")
+        data, date = _dated(await self._exchange(account, "GET", f"/disputes/{dispute_id}"))
+        if data.get("id") != dispute_id:
+            raise RazorpayError("bad_response")
+        return data, date
 
 
 def _no_constant(name: str):

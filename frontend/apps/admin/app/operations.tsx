@@ -21,6 +21,7 @@ import {
   type SystemAlert,
 } from "../lib/admin";
 import { plain } from "../lib/text";
+import { amountText, captureApproval, CHECK_BEFORE_REFUND, refundedText } from "../lib/refunds";
 import { Retry, when } from "./applications";
 import { Ledger } from "./ledger";
 import { Pager, useList } from "./paging";
@@ -29,7 +30,7 @@ import { useGuard } from "./approval";
 
 /**
  * Operations and payments (phase 5f): donations, jobs, alerts, payment health and integrity are read only. The one
- * change is recording how a captured payment without a donation was settled; it is always asked first and only
+ * change is recording how a captured payment without a donation was settled; it always takes the passkey and only
  * records (the refund itself is made by hand in the Razorpay dashboard: the API never refunds). Confirming a queued
  * refund is the Refunds view (the queue list, B5/0089). Donor names and messages appear on screen only, never
  * in a URL, a log or browser storage; stored media addresses are private and never loaded.
@@ -153,15 +154,18 @@ function Donations({ ctx }: { ctx: Ctx }) {
           {data.donations.map((d: AdminDonation) => (
             <li key={d.donation_id} className="space-y-1 px-3 py-2">
               <p>
-                <span className="font-medium">{plain(d.donor_name)}</span> · {d.amount} {d.currency} (net ₹
-                {d.net_inr}) to /{d.streamer_slug} · {d.moderation_status}
+                <span className="font-medium">{plain(d.donor_name)}</span> · {d.amount} {d.currency} (₹
+                {d.net_inr} after refunds) to /{d.streamer_slug} · {d.moderation_status}
                 {d.reversal_flag ? ` · ${d.reversal_flag}` : ""}
               </p>
               <p className="text-muted-foreground">
                 {when(d.created_at)}
-                {d.voice_message_url ? " · voice message" : ""}
-                {d.hypersound_url ? " · HyperSound" : ""}
-                {d.media_url ? " · picture" : ""}
+                {(d.has_voice ?? d.voice_message_url) ? " · voice message" : ""}
+                {(d.has_hypersound ?? d.hypersound_url) ? " · HyperSound" : ""}
+                {(d.has_media ?? d.media_url) ? " · picture" : ""}
+                {d.has_media === undefined && d.media_url === undefined
+                  ? " · attachments unknown: reload the page"
+                  : ""}
                 {d.ai_kind ? ` · AI ${d.ai_kind}` : ""}
                 {d.message && d.message_visible
                   ? ` · "${plain(d.message)}"`
@@ -407,6 +411,13 @@ const ACTOR: Record<AuditEvent["actor_type"], string> = {
   automatic: "automatic",
   unknown: "not recorded",
 };
+/** How the account was established. "Session" is what HyperChat's server said; only a passkey proves who it was. */
+const PROOF = {
+  passkey: "proved by passkey",
+  session: "named by the server, no passkey",
+  operator: "recorded by the operator",
+  unknown: "no proof recorded",
+};
 const words = (code: string) => code.replaceAll("_", " ");
 const NO_FILTERS: AuditFilters = { area: "", subject: "", from: "", to: "" };
 
@@ -492,6 +503,7 @@ function Audit({ ctx }: { ctx: Ctx }) {
               </p>
               <p className="break-all text-muted-foreground">
                 {words(e.subject_type)} {e.subject_id ?? ""} · by {ACTOR[e.actor_type]} {e.actor_id ?? ""}
+                {e.actor_type === "account" && ` · ${PROOF[e.proof ?? "unknown"]}`}
                 {e.has_note ? " · has a note" : ""}
               </p>
             </li>
@@ -526,11 +538,12 @@ function Payments({ ctx }: { ctx: Ctx }) {
     if (busy) return false;
     setBusy(true);
     setNote(null);
+    const params = captureApproval(c, body);
     const r = await guard(
-      { action: "payments.capture.resolve", target: `payment:${c.payment_id}` },
-      body,
-      () => ops.resolve(c.payment_id, body),
-      { passkey: false, who: `${c.payment_id} (${money(c.amount_paise, c.currency)})` },
+      { action: "payment.capture.resolve", target: `payment:${c.payment_id}`, params },
+      params,
+      (g) => ops.resolve(c.payment_id, body, g),
+      { always: true },
     );
     setBusy(false);
     const o = outcomeOf(r);
@@ -604,9 +617,10 @@ function Payments({ ctx }: { ctx: Ctx }) {
             </h3>
             <p className="text-muted-foreground">
               Money Razorpay captured for an order HyperChat has no donation for. Refund it by hand in the
-              Razorpay dashboard, then record it here; recording never refunds anything. Duplicate captures
-              waiting for a refund are in the Refunds view.
+              Razorpay dashboard, then record it here with your passkey; recording never refunds anything.
+              Duplicate captures waiting for a refund are in the Refunds view.
             </p>
+            <Alert>{CHECK_BEFORE_REFUND}</Alert>
             <ul className="space-y-3">
               {data.captured_without_donation.map((c) => (
                 <CaptureRow
@@ -641,8 +655,13 @@ function CaptureRow({
   return (
     <li className="space-y-2 rounded-md border border-border p-3">
       <p>
-        <span className="font-mono text-xs">{c.payment_id}</span> · {money(c.amount_paise, c.currency)} ·{" "}
-        {c.account} · {c.code} · {when(c.created_at)}
+        <span className="font-mono text-xs">{c.payment_id}</span> · {amountText(c.amount_paise, c.currency)} ·{" "}
+        {c.code} · {when(c.created_at)}
+      </p>
+      <p className="text-muted-foreground">
+        {c.provider} account {c.account ?? "not known"} · order {c.order_id ?? "not known"} · donation{" "}
+        {c.imported_donation_id ?? "none recorded"} · signed refunds so far:{" "}
+        {refundedText(c.refunded_paise, c.currency)}
       </p>
       {stripe ? (
         <p className="text-muted-foreground">A Stripe payment cannot be recorded here.</p>

@@ -251,11 +251,15 @@ def _session_state(data: dict, session_id: str) -> SessionState:
 # Q-106 condition 1: the reading processes hold a restricted rk_ key with read rights only (set in the Dashboard: the
 # prefix proves restricted, not read-only), and their client also sends nothing but a GET of these paths.
 READ_ONLY_PATHS = tuple(re.compile(p) for p in (
-    r"/(checkout/sessions|refunds|disputes)(\?[A-Za-z0-9_%=&.\[\]-]*)?", r"/checkout/sessions/cs_[A-Za-z0-9_]{1,250}",
+    r"/(checkout/sessions|refunds|disputes)\?[A-Za-z0-9_%=&]+", r"/checkout/sessions/cs_[A-Za-z0-9_]{1,250}",
     r"/payment_intents/pi_[A-Za-z0-9_]{1,250}", r"/charges/(ch|py)_[A-Za-z0-9_]{1,250}",
-    r"/refunds/(re|pyr)_[A-Za-z0-9_]{1,250}", r"/disputes/(du|dp)_[A-Za-z0-9_]{1,250}",
-    r"/(charges|refunds)\?[A-Za-z0-9_%=&.\[\]-]*",
 ))
+
+
+def _dated(answer: tuple[dict, httpx.Response]) -> tuple[dict, str | None]:
+    """(the data, the answer's Date header). Never the response: it holds the request with the key."""
+    data, response = answer
+    return data, response.headers.get("date")
 
 
 class ReadOnlyStripeClient(StripeClient):
@@ -268,6 +272,29 @@ class ReadOnlyStripeClient(StripeClient):
                 or not any(p.fullmatch(path or "") for p in READ_ONLY_PATHS)):
             raise StripeError("refused")
         return await super()._call(method, path, None, headers, raw=raw)
+
+    # for the owner's record (app.payments.lost_reversals): one request each, with the time of its answer
+    async def dated_session(self, session_id: str) -> tuple[dict, str | None]:
+        """GET /checkout/sessions/{id}."""
+        return _dated(await self._call("GET", f"/checkout/sessions/{_safe(SESSION_ID, session_id)}", raw=True))
+
+    async def dated_intent(self, payment_intent: str) -> tuple[dict, str | None]:
+        """GET /payment_intents/{id}."""
+        return _dated(await self._call("GET", f"/payment_intents/{_safe(PAYMENT_INTENT, payment_intent)}", raw=True))
+
+    async def dated_charge(self, charge_id: str) -> tuple[dict, str | None]:
+        """GET /charges/{id}."""
+        return _dated(await self._call("GET", f"/charges/{_safe(CHARGE_ID, charge_id)}", raw=True))
+
+    async def dated_refunds(self, payment_intent: str, limit: int) -> tuple[dict, str | None]:
+        """GET /refunds: the first `limit` refunds of one payment."""
+        return _dated(await self._call(
+            "GET", f"/refunds?payment_intent={_safe(PAYMENT_INTENT, payment_intent)}&limit={int(limit)}", raw=True))
+
+    async def dated_disputes(self, payment_intent: str, limit: int) -> tuple[dict, str | None]:
+        """GET /disputes: the first `limit` disputes of one payment."""
+        return _dated(await self._call(
+            "GET", f"/disputes?payment_intent={_safe(PAYMENT_INTENT, payment_intent)}&limit={int(limit)}", raw=True))
 
 
 def expected_mode(app_env: str) -> str:

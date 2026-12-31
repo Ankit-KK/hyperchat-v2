@@ -40,16 +40,24 @@ def merge(platform_slots: list[dict], streamer_slots: list[dict]) -> list[dict]:
     return [item for _, _, item in items]
 
 
+def own_keys(platform_slots: list[dict], streamer_slots: list[dict]) -> dict[str, str]:
+    """{stored URL: object key}, only where the URL names that key: a row holding two different files is left out, so
+    nobody hears or pays for another sound than the one shown."""
+    stored = {s["audio_url"]: s["audio_key"] for s in (*platform_slots, *streamer_slots) if s["audio_url"]}
+    # stored rows may hold the unencoded form
+    return {url: key for url, key in stored.items() if key and unquote(url).endswith("/" + key)}
+
+
 def sellable(library: dict[str, str], platform_slots: list[dict], streamer_slots: list[dict]) -> dict[str, str]:
     """{URL a donor may send: object key} for a creator with a usable board: the library sounds the board shows.
     Compared by object key (the slot's audio_key), so a changed public base URL does not empty the board; a slot
     whose URL does not name its own key is not sold. Checkout and anonymous previews must both use this."""
-    stored = {s["audio_url"]: s["audio_key"] for s in (*platform_slots, *streamer_slots) if s["audio_url"]}
+    stored = own_keys(platform_slots, streamer_slots)
     in_library = set(library.values())
     board = {}
     for item in merge(platform_slots, streamer_slots):
-        url, key = item["audio_url"], stored.get(item["audio_url"])
-        if key in in_library and unquote(url).endswith("/" + key):  # stored rows may hold the unencoded form
-            board[url] = key
+        key = stored.get(item["audio_url"])
+        if key in in_library:
+            board[item["audio_url"]] = key
     shown = set(board.values())
     return {url: key for url, key in library.items() if key in shown} | board

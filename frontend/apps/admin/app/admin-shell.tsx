@@ -38,6 +38,8 @@ type State =
 
 export function AdminShell({ credentials }: { credentials?: CredentialsContainer }) {
   const [state, setState] = useState<State>({ kind: "loading" });
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutProblem, setSignOutProblem] = useState<string | null>(null);
 
   const load = useCallback(async (note?: string) => {
     const session = await adminApi.session();
@@ -59,9 +61,15 @@ export function AdminShell({ credentials }: { credentials?: CredentialsContainer
   }, [load]);
 
   async function signOut() {
-    const r = await adminApi.post("/api/v1/auth/logout");
-    if (!r.ok && r.error.kind !== "unauthorized") return setState({ kind: "problem", text: r.error.error });
-    setState({ kind: "signedOut", note: "You are signed out." });
+    setSigningOut(true);
+    setSignOutProblem(null);
+    const r = await adminApi.logout();
+    setSigningOut(false);
+    if (r.ok || r.error.kind === "unauthorized")
+      return setState({ kind: "signedOut", note: "You are signed out." });
+    // 503 is how the API says that it did not happen: the open work stays. After anything else it may have happened.
+    if (r.error.kind === "http" && r.error.status === 503) return setSignOutProblem(r.error.error);
+    setState({ kind: "problem", text: r.error.error });
   }
 
   return (
@@ -80,20 +88,23 @@ export function AdminShell({ credentials }: { credentials?: CredentialsContainer
         {state.kind === "signedOut" && <SignIn note={state.note} onSignedIn={() => void load()} />}
         {state.kind === "notAdmin" && (
           <>
-            <Alert tone="error">{state.user.email} is not an administrator account.</Alert>
-            <Button variant="secondary" onClick={() => void signOut()}>
-              Sign out
-            </Button>
+            <Alert tone="error">
+              {state.user.email} is not an administrator account. Sign in with an administrator account here,
+              or sign out of this one on the HyperChat website.
+            </Alert>
+            {/* no sign-out: the API refuses this site's writes for an account that is not an administrator */}
+            <SignIn onSignedIn={() => void load()} />
           </>
         )}
         {state.kind === "admin" && (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p>Signed in as {state.user.email}.</p>
-              <Button variant="secondary" onClick={() => void signOut()}>
+              <Button variant="secondary" disabled={signingOut} onClick={() => void signOut()}>
                 Sign out
               </Button>
             </div>
+            {signOutProblem && <Alert tone="error">{signOutProblem}</Alert>}
             {state.problem || !state.status ? (
               <Alert tone="error">
                 The passkey status could not be read, so administration stays closed. {state.problem}

@@ -404,7 +404,7 @@ def drop_synthetic_payment_evidence() -> None:
         resolved = owner.execute("SELECT to_regclass('public.payment_evidence_mismatch_resolutions')").fetchone()[0]
         # 0085 (W4 C): Stripe charge snapshots (append-only, RESTRICT on the webhook events and donations)
         snaps = owner.execute("SELECT to_regclass('public.stripe_charge_snapshots')").fetchone()[0]
-        # 0132 (Q92-G5): the owner's records (append-only, RESTRICT on donations)
+        # 0157 (Q92-G5): the owner's records (append-only, RESTRICT on donations)
         owner_records = owner.execute("SELECT to_regclass('public.payment_owner_reversal_records')").fetchone()[0]
         guards = EVIDENCE_GUARDS + ((("payment_integrity_pending", "payment_integrity_pending_guard"),)
                                     if pending else ()) + (((
@@ -459,6 +459,10 @@ def cleanup_synthetic_agencies(owner) -> None:
         owner.execute("DELETE FROM public.agency_profile_events WHERE agency_id = ANY(%s)", (agencies,))
         owner.execute("ALTER TABLE public.agency_profile_events ENABLE TRIGGER agency_profile_events_append_only")
         owner.execute("DELETE FROM public.agency_profiles WHERE agency_id = ANY(%s)", (agencies,))
+    if owner.execute("SELECT to_regclass('public.report_versions')").fetchone()[0] is not None:  # 0151
+        owner.execute("ALTER TABLE public.report_versions DISABLE TRIGGER report_versions_append_only")
+        owner.execute("DELETE FROM public.report_versions WHERE agency_id = ANY(%s)", (agencies,))
+        owner.execute("ALTER TABLE public.report_versions ENABLE TRIGGER report_versions_append_only")
     if owner.execute("SELECT to_regclass('public.agency_for_cause_holds')").fetchone()[0] is not None:
         for table, where in (  # 0080: append-only for every role; releases and decisions name holds and events
                 ("agency_commission_hold_lift_items", "lift_id IN (SELECT id FROM "
@@ -622,10 +626,18 @@ def cleanup_synthetic_rows() -> None:
                         owner.execute(f"DELETE FROM public.{table} WHERE {where}",
                                       (SLUG_PREFIX + "%",) if "%s" in where else None)
                         owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
-                for table, where in (("ledger_payout_instruction_voids", "instruction_id IN (SELECT id FROM "
-                                      f"public.ledger_payout_instructions WHERE streamer_id IN {creators})"),
+                of_creators = ("instruction_id IN (SELECT id FROM public.ledger_payout_instructions "
+                               f"WHERE streamer_id IN {creators})")
+                for table, where in (("ledger_payout_instruction_donations", of_creators),  # 0123
+                                     ("ledger_payout_instruction_shares", of_creators),  # 0150
+                                     ("ledger_reinstatement_notes", f"streamer_id IN {creators}"),  # before its marks
+                                     ("ledger_reinstatement_marks", f"streamer_id IN {creators}"),
+                                     ("ledger_payout_instruction_voids", of_creators),
                                      ("ledger_payout_instructions", f"streamer_id IN {creators}"),
+                                     ("ledger_creator_reserve_events", f"streamer_id IN {creators}"),  # 0150
                                      ("ledger_adjustments", f"streamer_id IN {creators}")):
+                    if not owner.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{table}",)).fetchone()[0]:
+                        continue
                     owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
                     owner.execute(f"DELETE FROM public.{table} WHERE {where}", (SLUG_PREFIX + "%",))
                     owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
@@ -673,7 +685,8 @@ def cleanup_synthetic_rows() -> None:
                           "creator_image_uploads"):  # 0039: image records, RESTRICT, no DELETE for the API
                 owner.execute(f"DELETE FROM public.{table} WHERE streamer_id IN {synthetic_creators}",
                               (SLUG_PREFIX + "%",))
-        conn.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE %s", (SLUG_PREFIX + "%",))
+            # through the owner: no runtime role deletes a creator (0135)
+            owner.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE %s", (SLUG_PREFIX + "%",))
         with fixture_db() as owner:  # 0049: every synthetic creation's creator_created alert (no FK to the creator)
             owner.execute("DELETE FROM public.system_alerts WHERE context->>'kind' = 'creator_created' "
                           "AND context->>'slug' LIKE %s", (SLUG_PREFIX + "%",))
@@ -741,17 +754,28 @@ def signed_in(client, email: str, **user_kwargs) -> dict:
     return csrf_headers(resp)
 
 
+def live_session(user_id: str) -> str:
+    """A live sign-in of an existing account; its session id."""
+    with fixture_db() as conn:
+        return conn.execute(
+            "INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, absolute_expires_at) "
+            "VALUES (%s, %s, %s, now() + interval '1 hour', now() + interval '1 hour') RETURNING id::text",
+            (user_id, uuid.uuid4().hex * 2, uuid.uuid4().hex * 2)).fetchone()[0]
+
+
+def make_admin(email: str, **user_kwargs) -> str:
+    """An administrator who is signed in (0137: the database takes the name of no other one); the account's id."""
+    user_id = make_user(email, role="admin", **user_kwargs)
+    live_session(user_id)
+    return user_id
+
+
 def acting_admin():
     """An administrator with a live session, as a repository call names them (app.admin.account_history). Without a
     password, so it never counts as an administrator who can sign in."""
     from types import SimpleNamespace
     admin = make_user(f"acting-{uuid.uuid4().hex[:12]}" + DOMAIN, role="admin", password=None)
-    with fixture_db() as conn:
-        session = conn.execute(
-            "INSERT INTO public.sessions (user_id, token_hash, csrf_token_hash, idle_expires_at, absolute_expires_at) "
-            "VALUES (%s, %s, %s, now() + interval '1 hour', now() + interval '1 hour') RETURNING id::text",
-            (admin, uuid.uuid4().hex * 2, uuid.uuid4().hex * 2)).fetchone()[0]
-    return SimpleNamespace(user=SimpleNamespace(id=admin), session=SimpleNamespace(id=session))
+    return SimpleNamespace(user=SimpleNamespace(id=admin), session=SimpleNamespace(id=live_session(admin)))
 
 
 class CaptureSender:

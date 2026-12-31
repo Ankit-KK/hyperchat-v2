@@ -17,6 +17,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
+import psycopg
 from fastapi import APIRouter, Depends, Query, Request
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
@@ -98,7 +99,8 @@ async def create_invitation(body: InvitationIn, request: Request,
 
 
 @invitations_router.get("")
-async def list_invitations(request: Request, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+async def list_invitations(request: Request, limit: int = Query(50, ge=1, le=200),
+                           offset: int = Query(0, ge=0, le=100_000),
                            principal: AgencyPrincipal = Depends(require_agency)) -> dict:
     """This agency's invitations, newest first: the address it entered, the dates and a status only."""
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -135,7 +137,7 @@ _AFFILIATION_SQL = """
 
 @affiliations_router.get("")
 async def list_affiliations(request: Request, state: str = "needs_admin_review",
-                            limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                            limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
                             current: CurrentUser = Depends(require_admin)) -> dict:
     """Affiliation records, newest first; state: needs_admin_review (default), pending_identity, active, refused,
     terminated or all."""
@@ -193,6 +195,8 @@ async def resolve_affiliation(affiliation_id: str, body: AffiliationDecision, re
             if result not in ("cleared", "refused"):
                 raise _Refused(result)
     except _Refused as refused:
+        if str(refused) == "not_authorized":  # _REFUSALS' sentence is the agency's
+            raise AuthError(403, "Only an administrator who is signed in can decide this", "not_authorized") from None
         raise _refuse(str(refused)) from None
     security_event("agency_affiliation_resolved", level=20, user_id=current.user.id, reason=result,
                    affiliation_id=affiliation_id,
@@ -341,6 +345,7 @@ _ACTIVATE_REFUSALS = {
     "identity_ambiguous": (409, "The identity check is ambiguous: the partnership stays pending"),
     "identity_match": (409, "The creator's identity matches an existing creator: held for the owner's review"),
 }
+_SIGNED_OUT = "the administrator is no longer signed in"  # migration 0137's error, once cases may have been written
 # 0082: these refusals COMMIT, so the identity cases opened on the way stay for the owner's review; they are told to
 # the administrator only (no agency route reads an activation result)
 _IDENTITY_REFUSALS = ("identity_check_unavailable", "identity_ambiguous", "identity_match")
@@ -365,6 +370,10 @@ async def activate_affiliation(affiliation_id: str, request: Request, current: C
             result = (await cur.fetchone())[0]
             if result != "activated" and result not in _IDENTITY_REFUSALS:
                 raise _Refused(result)  # rolls back: nothing was written
+    except psycopg.errors.InsufficientPrivilege as exc:
+        if _SIGNED_OUT not in str(exc):
+            raise
+        raise AuthError(*_ACTIVATE_REFUSALS["not_authorized"], "not_authorized", "not_authorized") from None
     except _Refused as refused:
         status, message = _ACTIVATE_REFUSALS[str(refused)]
         raise AuthError(status, message, str(refused), str(refused)) from None

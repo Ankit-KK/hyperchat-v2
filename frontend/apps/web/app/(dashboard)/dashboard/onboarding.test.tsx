@@ -13,9 +13,13 @@ const fail = (status: number, error: string): Result => ({
   ok: false,
   error: { kind: "http", status, error, code: null },
 });
+const ENDING = vi.hoisted(() => ["termination", "requestTermination", "withdrawTermination"]);
 vi.mock("./creator-api", () => ({
   creatorApi: Object.fromEntries(
-    ["creators", "onboarding", "kyc", "acknowledgePan", "startKyc", "agency", "obsTokens"].map((name) => [
+    [
+      ...["creators", "onboarding", "kyc", "acknowledgePan", "startKyc", "agency", "obsTokens"],
+      ...ENDING,
+    ].map((name) => [
       name,
       async (...args: unknown[]) => {
         calls.push({ name, args });
@@ -289,6 +293,53 @@ describe("your agency", () => {
     expect(card.textContent).toContain("It ended on 10 December 2026");
     expect(card.textContent).not.toMatch(/commission|%/i);
     expect(calls.find((c) => c.name === "agency")!.args).toEqual(["c1"]);
+  });
+
+  const request = (state: string) => ({
+    id: "t1",
+    state,
+    reason: null,
+    created_at: "2026-12-05T10:00:00Z",
+    closed_at: null,
+  });
+  const press = (name: string) =>
+    act(async () => {
+      fireEvent.click(screen.getByRole("button", { name }));
+    });
+
+  it("lets the owner ask to end the partnership in two steps, then withdraw", async () => {
+    answers.agency = () => ok(partnership());
+    answers.termination = () => ok({ request: null });
+    await home();
+    await press("Ask to end the partnership");
+    expect(names()).not.toContain("requestTermination");
+    expect(screen.getByText(/Your agency is not told/)).toBeTruthy();
+    answers.requestTermination = () => ok({ request: request("open") });
+    answers.termination = () => ok({ request: request("open") });
+    await press("Send the request");
+    expect(calls.find((c) => c.name === "requestTermination")!.args).toEqual(["c1", null]);
+    expect(screen.getByText(/You asked on 5 December 2026/)).toBeTruthy();
+    answers.withdrawTermination = () => ok({ id: "t1", state: "withdrawn" });
+    answers.termination = () => ok({ request: request("withdrawn") });
+    await press("Withdraw the request");
+    expect(calls.find((c) => c.name === "withdrawTermination")!.args).toEqual(["c1"]);
+    expect(screen.getByRole("button", { name: "Ask to end the partnership" })).toBeTruthy();
+  });
+
+  it("offers it neither to a linked account nor for a partnership that has ended", async () => {
+    answers.agency = () => ok(partnership());
+    answers.termination = () => ({
+      ok: false,
+      error: { kind: "http", status: 403, error: "Only the creator's owner can ask", code: "owner_only" },
+    });
+    await home();
+    expect(screen.queryByRole("button", { name: /end the partnership/ })).toBeNull();
+    expect(screen.queryByText(/Only the creator's owner/)).toBeNull();
+    cleanup();
+    calls.length = 0;
+    answers.agency = () => ok(partnership({ status: "terminated", terminated_at: "2026-12-10T10:00:00Z" }));
+    await home();
+    expect(names()).not.toContain("termination");
   });
 
   it("says so when the agency cannot be read", async () => {

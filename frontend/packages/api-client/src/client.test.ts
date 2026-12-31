@@ -1,6 +1,8 @@
 import { delay, http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApiClient } from "./client";
 
 const BASE = "https://api.test.invalid";
@@ -106,6 +108,22 @@ describe("invites, logout and credentials", () => {
     expect(api.hasCsrfToken()).toBe(true);
   });
 
+  it.each([false, true])("waits longer for a sign-out than the database does (all: %s)", async (all) => {
+    // A sign-out can wait for another action of the same person; the API answers 503 only at the database's limit.
+    const roles = readFileSync(join(import.meta.dirname, "../../../../deploy/postgres/roles.sql"), "utf-8");
+    const limit = /^ALTER ROLE hyperchat_auth\s+SET statement_timeout = '(\d+)s';$/m.exec(roles)![1];
+    const path = all ? "logout-all" : "logout";
+    server.use(http.post(`${BASE}/api/v1/auth/${path}`, () => HttpResponse.json({ success: true })));
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    try {
+      expect((await client().logout(all)).ok).toBe(true);
+      expect(timeout).toHaveBeenCalledOnce();
+      expect(timeout.mock.calls[0]![0]).toBeGreaterThan(Number(limit) * 1000);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it("sends credentials by default and omits them when asked", async () => {
     const seen: (RequestCredentials | undefined)[] = [];
     const fetchSpy: typeof fetch = async (_url, init) => {
@@ -185,6 +203,27 @@ describe("results", () => {
     expect(await client().get("/api/v1/public/config")).toEqual({
       ok: false,
       error: { kind: "http", status: 502, error: "Request failed (HTTP 502)", code: null },
+    });
+  });
+
+  it("hands back a WebP picture as a data: URL, and never another success page as one", async () => {
+    const route = "/api/v1/agency/profile/logo";
+    const answer = async (body: BodyInit, status: number, type: string) => {
+      server.use(
+        http.get(BASE + route, () => new HttpResponse(body, { status, headers: { "content-type": type } })),
+      );
+      return client().get(route, { picture: true });
+    };
+    expect(await answer(new Uint8Array([82, 73, 70, 70, 0, 255]), 200, "image/webp")).toEqual({
+      ok: true,
+      status: 200,
+      data: "data:image/webp;base64,UklGRgD/",
+    });
+    for (const type of ["text/html", "image/svg+xml"])
+      expect(await answer("<svg/>", 200, type)).toMatchObject({ ok: false, error: { status: 200 } });
+    expect(await answer('{"error":"No logo","code":"not_found"}', 404, "application/json")).toEqual({
+      ok: false,
+      error: { kind: "http", status: 404, error: "No logo", code: "not_found" },
     });
   });
 

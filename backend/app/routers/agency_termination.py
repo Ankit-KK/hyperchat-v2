@@ -104,7 +104,7 @@ async def agency_withdraw_termination_request(request_id: str, request: Request,
 
 def _owner_only(access: StreamerAccess) -> None:
     if access.via != "owner":
-        raise ApiError(403, "Only the creator's owner can ask to end a partnership", "owner_only")
+        raise AuthError(403, "Only the creator's owner can ask to end a partnership", "owner_only", code="owner_only")
 
 
 _CREATOR_FROM = """
@@ -187,7 +187,8 @@ async def _admin_row(request: Request, request_id: str) -> dict:
 
 @admin_termination_router.get("")
 async def admin_list_termination_requests(request: Request, state: str = "open",
-                                          limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                                          limit: int = Query(50, ge=1, le=200),
+                                          offset: int = Query(0, ge=0, le=100_000),
                                           current: CurrentUser = Depends(require_admin)) -> dict:
     """Termination requests, newest first; state: open (default), withdrawn, approved, refused, closed or all."""
     if state != "all" and state not in STATES:
@@ -218,6 +219,8 @@ async def _decide(request: Request, current: CurrentUser, request_id: str, decis
             if result != ("approved" if decision == "approve" else "refused"):
                 raise _Refused(result)  # rolls back: the grant stays unspent
     except _Refused as refused:
+        if str(refused) == "not_authorized":  # REFUSALS' sentence is the requester's
+            raise AuthError(403, "Only an administrator who is signed in can decide this", "not_authorized") from None
         raise refusal(str(refused)) from None
 
 

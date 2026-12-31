@@ -17,6 +17,7 @@ from app.payments.repository import PaymentRepository
 from tests.integration import db, fixture_db, requires_db, set_accounting
 from tests.jobs.test_jobs_db import factory, run
 from tests.payments.fakes import integrity_body
+from tests.payments.safeguard_standin import PAYOUT, safeguards_present
 from tests.payments.test_accounting_db import _accounting_on, _creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_integrity_db import paid, post
 from tests.payments.test_ledger_db import as_role
@@ -78,9 +79,11 @@ def _monitor_ran(ok: bool = True) -> None:
         conn.execute("SELECT public.payment_monitor_heartbeat('razorpay', %s, 0, 0, %s, NULL, NULL)",
                      (ok, None if ok else "monitor_error"))
         conn.execute("INSERT INTO public.payment_reversal_monitor_runs (ok) VALUES (true)")
-        # Q92-G4: Razorpay's refunds and disputes were listed, the new ones and the older ones
-        conn.execute("SELECT public.payment_razorpay_reconciler_record('[]', '2026-01-01', now(), NULL)")
-        conn.execute("SELECT public.payment_razorpay_reconciler_record('[]', NULL, NULL, NULL)")
+        # Q92-G4: Razorpay's refunds and disputes were listed, the new ones and the older ones. A database before 0157 has
+        # no listing (test_settlement_history)
+        if conn.execute("SELECT to_regclass('public.razorpay_reconciler_runs') IS NOT NULL").fetchone()[0]:
+            conn.execute("SELECT public.payment_razorpay_reconciler_record('[]', '2026-01-01', now(), NULL)")
+            conn.execute("SELECT public.payment_razorpay_reconciler_record('[]', NULL, NULL, NULL)")
 
 
 def _reversal_monitor(threshold: int = 500_000) -> dict:
@@ -115,7 +118,7 @@ def _evidence_at(did: str, pid: str, kind: str, ref: str, status: str, minutes_a
 
 
 def _issue(hours: int = 1, valid: str = "1 hour"):
-    with as_role("hyperchat_ledger") as conn:
+    with safeguards_present(PAYOUT), as_role("hyperchat_ledger") as conn:
         return conn.execute(ISSUE, (_ago(hours), _now(), valid)).fetchone()
 
 
@@ -260,6 +263,15 @@ def _in_force(sid, as_of="now()") -> list[tuple]:
     with fixture_db() as conn:
         return conn.execute(f"SELECT scope, donation_id::text, reason, detail FROM public.payout_blocks_in_force(%s, "
                             f"{as_of}) ORDER BY 1, 2, 3", (sid,)).fetchall()
+
+
+def test_a_dispute_that_goes_to_arbitration_still_blocks_as_an_appeal():
+    did, pid = _paid(_creator())
+    d1 = _ref("dispute")
+    _evidence(did, pid, "dispute", d1, "open", phase="chargeback")
+    _evidence(did, pid, "dispute", d1, "open", phase="arbitration", at=1)
+    _settle(did)
+    assert _blocks(did) == [("chargeback_appeal", 10000, d1)]
 
 
 def test_the_predicate_reports_donation_blocks_and_a_closed_gate_for_the_creator():

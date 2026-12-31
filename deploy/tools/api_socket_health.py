@@ -5,6 +5,7 @@ nothing is imported from the operator's current directory.
   public BODY              through nginx (--resolve SITE:443:127.0.0.1): exactly the public answer. Nginx appends
                            127.0.0.1 for that connection; a request nginx forwarded is never local, so the API must
                            not show it the details
+  ready BODY               no header, any release: the API is up and its database answers (restore-services.sh)
 
 Exit 0 when the body passes, 1 otherwise (also for a body that is not a JSON object).
 """
@@ -20,6 +21,9 @@ def passes(kind: str, body: dict, *want: str) -> bool:
         return body.get("status") == "ok" and [body.get("environment"), body.get("release")] == list(want)
     if kind == "public":
         return body == PUBLIC
+    if kind == "ready":
+        database = body.get("database")
+        return body.get("status") == "ok" and isinstance(database, dict) and database.get("status") == "ok"
     raise ValueError(kind)
 
 

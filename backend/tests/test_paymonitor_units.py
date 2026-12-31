@@ -12,7 +12,7 @@ from pydantic import SecretStr
 
 from app import alert_delivery, paymonitor
 from app.payments.accounts import PaymentAccounts
-from app.payments.razorpay import RazorpayAccount, RazorpayClient, RazorpayError
+from app.payments.razorpay import RazorpayAccount, RazorpayClient, RazorpayError, ReadOnlyRazorpayClient
 
 ACCOUNT = RazorpayAccount("primary", "rzp_test_U54", SecretStr("TEST-ONLY-secret"), None)
 
@@ -22,14 +22,14 @@ def item(n: int, status: str = "captured") -> dict:
             "currency": "INR"}
 
 
-def client(pages: list[list[dict]]):
+def client(pages: list[list[dict]], kind=RazorpayClient):
     seen = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(dict(request.url.params))
         skip = int(request.url.params["skip"]) // int(request.url.params["count"])
         return httpx.Response(200, json={"items": pages[skip] if skip < len(pages) else []})
-    return RazorpayClient(transport=httpx.MockTransport(handler)), seen
+    return kind(transport=httpx.MockTransport(handler)), seen
 
 
 def test_captured_payments_pages_until_a_short_page_and_keeps_only_captured():
@@ -62,22 +62,23 @@ DISPUTE = {"id": "disp_U1", "payment_id": "pay_U1", "status": "lost", "phase": "
 
 
 def answering(items):
-    return RazorpayClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"items": items})))
+    return ReadOnlyRazorpayClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"items": items})))
 
 
 def test_reversals_page_keep_only_ids_and_state_and_fail_closed_at_the_page_cap():
     pages = [[REFUND | {"id": f"rfnd_U{p}{i}"} for i in range(2)] for p in range(2)] + [[REFUND | {"id": "rfnd_U00"}]]
-    c, seen = client(pages)
-    got = asyncio.run(c.reversals(ACCOUNT, "refunds", 1, 2, page_size=2))
+    c, seen = client(pages, ReadOnlyRazorpayClient)
+    got = asyncio.run(c.refunds(ACCOUNT, 1, 2, page_size=2))
     assert [g["provider_ref"] for g in got] == ["rfnd_U00", "rfnd_U01", "rfnd_U10", "rfnd_U11"]  # listed twice: once
     assert got[0] == {"kind": "refund", "provider_ref": "rfnd_U00", "payment_id": "pay_U1", "status": "processed",
                       "phase": None, "amount": 100, "currency": "INR"}
-    assert [s["skip"] for s in seen] == ["0", "2", "4"]
-    c, seen = client([[REFUND | {"id": f"rfnd_V{p}{i}"} for i in range(2)] for p in range(5)])
+    assert seen == [{"from": "1", "to": "2", "count": "2", "skip": skip} for skip in ("0", "2", "4")]
+    c, seen = client([[REFUND | {"id": f"rfnd_V{p}{i}"} for i in range(2)] for p in range(5)],
+                     ReadOnlyRazorpayClient)
     with pytest.raises(RazorpayError, match="page_cap"):
-        asyncio.run(c.reversals(ACCOUNT, "refunds", 1, 2, page_size=2, max_pages=3))
+        asyncio.run(c.refunds(ACCOUNT, 1, 2, page_size=2, max_pages=3))
     assert len(seen) == 3
-    ((dispute),) = asyncio.run(answering([DISPUTE | {"status": "a_new_word"}]).reversals(ACCOUNT, "disputes", 1, 2))
+    ((dispute),) = asyncio.run(answering([DISPUTE | {"status": "a_new_word"}]).disputes(ACCOUNT, 1, 2))
     assert (dispute["status"], dispute["phase"]) == ("a_new_word", "chargeback")  # kept: it becomes a finding
 
 
@@ -88,13 +89,14 @@ def test_reversals_page_keep_only_ids_and_state_and_fail_closed_at_the_page_cap(
 def test_reversals_refuse_a_malformed_object(kind, bad):
     good = REFUND if kind == "refunds" else DISPUTE
     with pytest.raises(RazorpayError, match="bad_response"):
-        asyncio.run(answering([good | bad]).reversals(ACCOUNT, kind, 1, 2))
+        c = answering([good | bad])
+        asyncio.run((c.refunds if kind == "refunds" else c.disputes)(ACCOUNT, 1, 2))
 
 
 @pytest.mark.parametrize("key, mode", [("rzp_live_U54", "test"), ("rzp_test_U54", "live"), ("rzp_other", None)])
 def test_the_reconciler_lists_nothing_with_a_key_of_another_mode(key, mode):
     class Client:
-        async def reversals(self, *a):
+        async def refunds(self, *a):
             raise AssertionError("asked with the wrong key")
     account = RazorpayAccount("primary", key, SecretStr("TEST-ONLY-secret"), None)
     monitor = paymonitor.Monitor(None, PaymentAccounts({"primary": account}), Client(), mode=mode)
@@ -140,7 +142,7 @@ class Failing:
     async def captured_payments(self, *a, **k):
         raise RazorpayError("network")
 
-    async def reversals(self, *a, **k):
+    async def refunds(self, *a, **k):
         raise RazorpayError("network")
 
     async def order_payments(self, *a, **k):

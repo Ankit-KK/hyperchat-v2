@@ -1,4 +1,4 @@
-"""Q92-G5: the owner records a refund or dispute whose signed event can no longer be delivered (migration 0132).
+"""Q92-G5: the owner records a refund or dispute whose signed event can no longer be delivered (migration 0157).
 
 The server reads the payment, every refund and its disputes from the provider with a read-only client, the owner reviews
 them (GET), and approves the hash of exactly that evidence with a passkey (POST). The POST reads everything again; a
@@ -43,6 +43,7 @@ REFUSALS = {  # the definer's results and this module's own
     "not_found": (404, "Payment not found"),
     "not_paid": (409, "Only a completed payment taken by this platform can have a refund or dispute recorded"),
     "step_up_required": (403, "Approve this action with your passkey"),
+    "not_authorized": (403, "Your session has ended: sign in and approve this again"),
     "not_owner": (403, "Only the recorded owner account records a refund or dispute"),
     "owner_unset": (409, "The owner has not recorded the owner account yet"),
     "owner_inactive": (409, "The recorded owner account is missing, disabled or no longer an administrator"),
@@ -79,9 +80,9 @@ class _Times:
     def __init__(self) -> None:
         self.earliest: datetime | None = None
 
-    def add(self, response) -> None:
+    def add(self, date: str | None) -> None:
         try:
-            at = parsedate_to_datetime(response.headers.get("date") or "")
+            at = parsedate_to_datetime(date or "")
         except ValueError:
             raise Refused("provider_time") from None
         if at.utcoffset() != timedelta(0):  # not GMT, or no zone
@@ -92,21 +93,21 @@ class _Times:
 async def read_razorpay(client, account, donation: dict, disputes) -> tuple[dict, datetime]:
     times = _Times()
 
-    async def get(path: str, **params) -> dict:
-        data, response = await client._exchange(account, "GET", path, params=params or None)
-        times.add(response)
+    def timed(answer: tuple[dict, str | None]) -> dict:
+        data, date = answer
+        times.add(date)
         return data
 
     pid = donation["provider_payment_id"]
-    data = await get(f"/payments/{pid}")
+    data = timed(await client.dated_payment(account, pid))
     payment, refunded = parse_payment(data), data.get("amount_refunded")
-    refunds = (await get(f"/payments/{pid}/refunds", count=PAGE)).get("items")
+    refunds = timed(await client.dated_refunds(account, pid, PAGE)).get("items")
     if type(refunded) is not int or refunded < 0 or not isinstance(refunds, list):
         raise Refused("provider_unavailable")
     if len(refunds) >= PAGE:
         raise Refused("too_many")
     items = [parse_reversal("refunds", r) for r in refunds]
-    items += [parse_reversal("disputes", await get(f"/disputes/{ref}")) for ref in disputes]
+    items += [parse_reversal("disputes", timed(await client.dated_dispute(account, ref))) for ref in disputes]
     return _evidence(donation, key_mode(account.key_id), payment.id, payment.order_id, payment.amount, payment.currency,
                      refunded, items), times.earliest
 
@@ -114,31 +115,31 @@ async def read_razorpay(client, account, donation: dict, disputes) -> tuple[dict
 async def read_stripe(client, mode: str, donation: dict) -> tuple[dict, datetime]:
     times = _Times()
 
-    async def get(path: str, kind: str) -> dict:
-        data, response = await client._call("GET", path, raw=True)
-        times.add(response)
+    def checked(answer: tuple[dict, str | None], kind: str) -> dict:
+        data, date = answer
+        times.add(date)
         if data.get("object") != kind or data.get("livemode") not in (None, mode == "live"):
             raise Refused("payment_mismatch" if data.get("object") == kind else "provider_unavailable")
         return data
 
-    async def listed(path: str) -> list:
-        data = await get(path, "list")
+    def listed(answer: tuple[dict, str | None]) -> list:
+        data = checked(answer, "list")
         if not isinstance(data.get("data"), list) or data.get("has_more") is not False:
             raise Refused("too_many" if data.get("has_more") is True else "provider_unavailable")
         return data["data"]
 
     pid, session_id = donation["provider_payment_id"], donation["provider_order_id"]
-    session = await get(f"/checkout/sessions/{session_id}", "checkout.session")
-    intent = await get(f"/payment_intents/{pid}", "payment_intent")
-    charge = await get(f"/charges/{intent.get('latest_charge')}", "charge")
+    session = checked(await client.dated_session(session_id), "checkout.session")
+    intent = checked(await client.dated_intent(pid), "payment_intent")
+    charge = checked(await client.dated_charge(intent.get("latest_charge")), "charge")
     if (session.get("id"), session.get("payment_intent"), intent.get("id"), charge.get("payment_intent")) != (
             session_id, pid, pid, pid):
         raise Refused("payment_mismatch")
     refunded, currency = charge.get("amount_refunded"), charge.get("currency")
     if type(refunded) is not int or type(charge.get("amount_captured")) is not int or not isinstance(currency, str):
         raise Refused("provider_unavailable")
-    items, skipped = reconciler_items(await listed(f"/refunds?payment_intent={pid}&limit={PAGE}"),
-                                      await listed(f"/disputes?payment_intent={pid}&limit={PAGE}"), mode)
+    items, skipped = reconciler_items(listed(await client.dated_refunds(pid, PAGE)),
+                                      listed(await client.dated_disputes(pid, PAGE)), mode)
     if skipped:
         raise Refused("provider_unavailable")
     items = [{**i, "phase": None, "currency": i["currency"].upper()} for i in items]
@@ -211,7 +212,9 @@ def review(evidence: dict, donation: dict, current: list, seen: dict, state: dic
         else:
             phase, status = i["phase"], i["status"]
         row, listed = now.get(i["provider_ref"]), seen.get(i["provider_ref"])
-        if row and not row["conflicting"] and (row["phase"], row["status"], row["amount_paise"], row["currency"],
+        # evidence of no donation, or of another payment, is not this payment's (the definer's rule)
+        ours = row and (row["provider_payment_id"], row["donation_id"]) == (donation["provider_payment_id"], donation["id"])
+        if ours and not row["conflicting"] and (row["phase"], row["status"], row["amount_paise"], row["currency"],
                                                row["amount_deducted_paise"]) == (
                 phase, status, i["amount"], i["currency"], i["deducted"]):
             standing = "recorded"

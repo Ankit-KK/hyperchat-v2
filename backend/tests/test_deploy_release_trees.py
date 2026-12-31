@@ -13,9 +13,9 @@ TOOL = Path(__file__).resolve().parents[2] / "deploy" / "tools" / "release-trees
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None or os.name == "nt", reason="needs a POSIX bash")
 # environment -> (API tree, alert delivery tree, payment monitor tree), relative to the fake root
 TREES = {"dev": ("opt/hyperchat", "opt/hyperchat-alerts", "opt/hyperchat-paymonitor", "opt/hyperchat-rates",
-                 "opt/hyperchat-invscan", "opt/hyperchat-ledger"),
+                 "opt/hyperchat-invscan"),
          "prod": ("opt/hyperchat-prod", "opt/hyperchat-prod-alerts", "opt/hyperchat-prod-paymonitor",
-                  "opt/hyperchat-prod-rates", "opt/hyperchat-prod-invscan", "opt/hyperchat-prod-ledger")}
+                  "opt/hyperchat-prod-rates", "opt/hyperchat-prod-invscan")}
 OLD, NEW, PREV = "0123456789ab", "fedcba987654", "aaaabbbbcccc"
 
 
@@ -209,16 +209,17 @@ def test_usage(tmp_path, args):
     assert run(tmp_path, *args)[0] == 2
 
 
-STRIPEMON = {"dev": "opt/hyperchat-stripemon", "prod": "opt/hyperchat-prod-stripemon"}
+OPTIONAL = {"dev": "opt/hyperchat-", "prod": "opt/hyperchat-prod-"}
 
 
+@pytest.mark.parametrize("name", ["stripemon", "ledger"])
 @pytest.mark.parametrize("env", TREES)
-def test_the_stripe_monitor_tree_is_ignored_until_created_then_deployed_with_the_others(tmp_path, env):
-    """0088 (W8): not installed, the deploy is unchanged (every case above has no such tree); once created, copy,
-    switch and verify hold it to the same rules, and a broken one stops the switch."""
+def test_an_optional_tree_is_ignored_until_created_then_deployed_with_the_others(tmp_path, env, name):
+    """The Stripe monitor (0088, W8) and the ledger poster: not installed, the deploy is unchanged (every case above has
+    no such tree); once created, copy, switch and verify hold it to the same rules, and a broken one stops the switch."""
     deployed(tmp_path, env, OLD)
-    assert not (tmp_path / STRIPEMON[env]).exists()
-    tree = tmp_path / STRIPEMON[env]
+    tree = tmp_path / (OPTIONAL[env] + name)
+    assert not tree.exists()
     (tree / "releases").mkdir(parents=True)
     tree.chmod(0o750)
     (tree / "releases").chmod(0o750)

@@ -16,7 +16,7 @@ hide a payment. Each run:
      unattributed-evidence / refund-evidence / payout-gate alerts for both providers (once per fact) and records its
      own run. A failure of it is recorded by payment_reversal_monitor_failed (the payout gate closes, one critical
      alert per hour), never as a failed capture-monitor run: checkout readiness is unchanged;
-  5. Q92-G4 (migration 0132): lists the refunds and disputes Razorpay created since the last complete listing (at most
+  5. Q92-G4 (migration 0157): lists the refunds and disputes Razorpay created since the last complete listing (at most
      one day per run), and once a day again those of the last 50 and 180 days, and records them
      (payment_razorpay_reconciler_record): a state the current signed evidence is not in blocks that donation's payout
      at once and is alerted at the next run. A failure of it closes the Razorpay payout gate once the listing is 30
@@ -132,8 +132,8 @@ class Monitor:
             if mode == "unknown" or self.mode not in (None, mode):  # never evidence of another environment
                 raise RazorpayError("key_mode")
             for kind, start in since.items():
-                items += [{**item, "account": account.name, "mode": mode}
-                          for item in await self.client.reversals(account, kind, start, until)]
+                read = self.client.refunds if kind == "refunds" else self.client.disputes
+                items += [{**item, "account": account.name, "mode": mode} for item in await read(account, start, until)]
         return items
 
     async def _record(self, items: list | None, start=None, through=None, error: str | None = None) -> int:

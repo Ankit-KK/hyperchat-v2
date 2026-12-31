@@ -16,7 +16,7 @@ import pytest
 
 from app.backup import restore_check
 from app.backup.sets import BackupSet, load
-from tests.backup.helpers import REPO, env_for, needs_bash, run_script, sets_in, stub_bin
+from tests.backup.helpers import NO_BASH, REPO, env_for, needs_bash, run_script, sets_in, stub_bin
 from tests.integration import PG_HOST, requires_db, target
 
 
@@ -31,8 +31,8 @@ def check(*argv: str) -> tuple[int, dict]:
 
 @pytest.fixture
 def stub_set(tmp_path):
-    if not shutil.which("bash") or not shutil.which("flock"):
-        pytest.skip("needs bash and flock")
+    if NO_BASH:
+        pytest.skip("needs bash and flock (Linux)")
     bin_dir = stub_bin(tmp_path)
     (tmp_path / "test.witness").write_text("")
     assert run_script(env_for(tmp_path, bin_dir)).returncode == 0
@@ -169,7 +169,7 @@ def test_the_protected_objects_reach_0059_with_their_from_revisions():
                                                         "public.payment_monitor_expiry_alerts",
                                                         "public.payment_reconciler_record",
                                                         "public.payment_stripe_coverage",
-                                                        # 0132 (Q92-G4): the same for Razorpay
+                                                        # 0157 (Q92-G4): the same for Razorpay
                                                         "public.payment_razorpay_coverage",
                                                         "public.payment_razorpay_reconciler_record",
                                                         "public.payment_owner_reversal_record",  # Q92-G5
@@ -294,8 +294,8 @@ def _pg_bin(major: int) -> Path | None:
 @pytest.fixture
 def real_set(env, tmp_path):
     """A backup set of a disposable copy of the migrated test database, made by the real backup script."""
-    if not shutil.which("bash") or not shutil.which("flock"):
-        pytest.skip("needs bash and flock")
+    if NO_BASH:
+        pytest.skip("needs bash and flock (Linux)")
     major = _server_major()
     pg_bin = _pg_bin(major)
     if pg_bin is None:
@@ -432,8 +432,163 @@ def test_restore_runbooks_end_every_session_instead_of_relying_on_the_secret():
     # every whole-database restore must revoke the restored sessions before the services start.
     text = (Path(__file__).resolve().parents[3] / "docs" / "backup-recovery.md").read_text(encoding="utf-8")
     assert "(all sessions end)" not in text
-    assert text.count("UPDATE public.sessions SET revoked_at = now() WHERE revoked_at IS NULL") == 2  # corruption, VPS
+    # corruption, VPS. The step ends both kinds of session, so no runbook ends public.sessions by hand.
+    assert text.count("-B -m app.backup.sessions --dsn ") == 2 and "UPDATE public.sessions" not in text
     assert "the sessions step" in text  # the failed-migration restore points to it
+
+
+API_UNITS = "hyperchat[-prod]-api.socket hyperchat[-prod]-api.service"
+ASSERTION = "AssertPathExists=/nonexistent/database-restore"
+TOOL = "bash <checkout>/deploy/tools/restore-services.sh <dev|prod>"
+STARTS = re.compile(r"systemctl (?:start|restart|enable)[^`]*-(?:api|worker|cleanup|stepup)")
+
+
+def runbooks() -> tuple[str, str, str, str]:
+    """docs/backup-recovery.md whole, and its corruption, fallback and server-loss parts."""
+    text = (REPO / "docs/backup-recovery.md").read_text(encoding="utf-8")
+    corruption, rest = text.split("### Database corruption", 1)[1].split("### Stopping and starting without the script", 1)
+    fallback, rest = rest.split("### VPS failure", 1)
+    return text, corruption, fallback, rest.split("### Lost storage credentials", 1)[0]
+
+
+def test_the_restore_runbooks_keep_the_api_and_its_socket_down_until_the_sessions_and_links_are_ended():
+    """The API is socket-activated: both of its units stay down until the sessions and OBS links steps have exited 0."""
+    for unit in API_UNITS.split():
+        for name in ("hyperchat-api", "hyperchat-prod-api"):
+            unit_file = REPO / "deploy/systemd" / unit.replace("hyperchat[-prod]-api", name)
+            assert "[Install]" in unit_file.read_text(encoding="utf-8")  # both start at boot
+    text, corruption, _, vps = runbooks()
+    order = (f"{TOOL} stop", f"{TOOL} check && <command>", "**Close the old database", f"{TOOL} restore <directory>/<set>",
+             "**Do not switch to it yet:**", "-m app.backup.sessions --dsn", "-m app.backup.obs_links --dsn",
+             "-m app.backup.links --dsn", "**Switch to the restored database", "all three steps have exited 0",
+             "6. **Start the services", "the emailed links step have exited 0", f"{TOOL} start <that oid>", "HYPERCHAT_MEDIA_CLEANUP_HOLD=true")
+    at = [corruption.index(step) for step in order]
+    assert at == sorted(at) and corruption.count(f"{TOOL} stop") == corruption.count(f"{TOOL} start") == \
+        corruption.count(f"{TOOL} restore") == 1
+    assert "Only exit 0 with the last line `LOCKED`" in corruption and "Only exit 0 with `STARTED` counts" in corruption
+    # no step names another way to start a unit: the script does it, or prints what is left
+    assert not STARTS.search(corruption) and "systemctl mask hyperchat" not in text
+    by_hand = corruption[corruption.index("**Two more checks, by hand:**"):corruption.index("2. **Choose a set")]
+    assert "/etc/hyperchat*/*.env" in by_hand and "pg_stat_activity" in by_hand
+    for needed in ("stops and disables every unit that opens the database", "by a timer or at boot",
+                   "It does not hold a unit that is still running", "If `stop` was interrupted, run it again",
+                   "a second stop never changes it", "Never take a lock off by hand", "asks for the old database, which is closed"):
+        assert needed in corruption, needed
+    start = corruption[at[-3]:]
+    said = ("this oid is the right one by its own record", "every unit it may start names it", "that the three steps still", "verifier first", "then the API", "its database answers", "that oid and to no other",
+            "does it enable", "not on the list of the first stop", "locks and stops everything again", "run `stop`, then `start`",
+            "the worker, then cleanup", "`COMPLETE`")
+    assert [start.index(x) for x in said] == sorted(start.index(x) for x in said)
+    at = [vps.index(step) for step in ("not started before step 9", "**Leave out these commands",
+                                       "**Enable, then stop and lock at once,**", "**Proof for a new server:**",
+                                       "-m app.backup.sessions --dsn", "-m app.backup.obs_links --dsn", "-m app.backup.links --dsn",
+                                       "the emailed links step have exited 0", f"{TOOL} start")]
+    assert at == sorted(at)
+    # as above; only the list of commands to leave out may name them, and one command that enables, starts nothing (no
+    # --now) and stops, locks and disables at once: so the units that may start again are written down
+    enable = f"`systemctl enable {API_UNITS} {API_UNITS.replace('-api', '-stepup')} hyperchat[-prod]-worker.service "
+    enable = vps[vps.index(enable):vps.index("`", vps.index(enable) + 1) + 1]
+    assert enable.endswith(f" && {TOOL} stop`") and "--now" not in enable and at[2] < vps.index(enable) < at[3]
+    assert not STARTS.search(vps[:at[1]] + vps[at[2]:].replace(enable, ""))
+    # the commands to leave out are the ones deploy/README.md has, and none that starts these units is forgotten
+    left_out, readme = vps[at[1]:at[2]], (REPO / "deploy/README.md").read_text(encoding="utf-8")
+    named = re.findall(r"`(systemctl (?:enable --now|restart) [^`]+)`", left_out)
+    assert len(named) == 6 and all(command in readme for command in named)
+    install = readme.split("Production rollback (no step is automatic)", 1)[0] + \
+        readme.split("## Production worker", 1)[1].split("### Release switches", 1)[0]
+    for command in re.findall(r"systemctl (?:enable --now|start|restart) [^`;&]*", install):
+        if re.search(r"hyperchat(?:-prod)?-(?:api|worker|cleanup)", command):
+            assert command.strip() in named, command
+    assert "without** `--since`" in vps[at[3]:at[4]] and "the time written down" not in vps  # it was never stopped
+    failed = text.split("### Failed migration", 1)[1].split("###", 1)[0]
+    assert "the API and its socket down and locked as in" in failed
+    assert "switched to only after all three steps have exited 0" in failed
+    assert "without a database name" in vps and "with the command of" in vps
+    restore = vps.split("5. **Restore [APPROVAL]:**", 1)[1].split("6. **Witness:**", 1)[0]
+    assert "as above" not in restore and "no old database" in restore  # step 3's later switch does not apply there
+    assert "systemctl stop hyperchat[-prod]-api" not in text  # the service alone: its socket starts it again
+
+
+def test_every_kind_of_link_the_backend_makes_is_ended_by_a_restore_step():
+    """A page that a new link opens fails this until its table is in app.backup.links, or the restore ends it elsewhere.
+    The table itself is checked in the migrated database (tests/backup/test_restore_links.py)."""
+    from app.backup.links import LINKS
+    pages = {"reset-password": {"password_reset_tokens", "agency_password_reset_tokens"}, "invite": {"user_invites"},
+             "accept-invite": {"agency_owner_invites"}, "apply": {"agency_invitations"},
+             "confirm-application": {"signup_confirm_tokens"}, "verify-email": {"user_email_tokens"},
+             "obs/player": set(), "api/v1/obs/audio/next": set()}  # app.backup.obs_links
+    made = {page for f in (REPO / "backend/app").rglob("*.py")
+            for page in re.findall(r"\}/([a-z0-9/-]+)[?#][a-z_]*(?:token|invite|link|code|key|sig)[a-z_]*=\{", f.read_text(encoding="utf-8"))}
+    assert made == set(pages) and set().union(*pages.values()) == set(LINKS)
+
+
+def test_the_check_stands_in_front_of_every_restore_command():
+    text, corruption, _, vps = runbooks()
+    made = (r"bash <checkout>/deploy/postgres/setup_cluster\.sh", r"pg_restore -")  # only `restore`, which checks first, makes one
+    changing = (r"sudo -u postgres \S*python -B -m app\.backup\.(?:sessions|obs_links|links) ", r"sudo -u postgres psql [^`]*RENAME TO")
+    found = 0
+    for runbook in (corruption, vps):
+        for command in re.findall(r"`([^`\n]+)`", runbook):
+            assert not any(re.search(c, command) for c in made), command
+            if any(re.search(c, command) for c in changing):
+                assert command.startswith(f"{TOOL} check && "), command
+                found += 1
+    assert found == 7  # three steps and the switch; the three steps again after a server loss
+    assert (REPO / "deploy/tools/restore-services.sh").is_file()
+
+
+def test_the_fallback_names_a_command_for_each_of_the_scripts():
+    """What its commands do is tried on a stand-in host in tests/test_deploy_restore_services.py."""
+    _, _, fallback, _ = runbooks()
+    assert "Never restore or start by hand" in fallback and fallback.index("**First try to bring the script:**") < fallback.index("```bash")
+    for script, by_hand in (("stop`", "`stop_all; check`"), ("check && <command>`", "`check && <command>`")):
+        assert f"| `restore-services.sh <dev\\|prod> {script} | {by_hand} |" in fallback, script
+    assert not re.search(r"systemctl (?:start|restart|enable)|--now|^(?:start|restore)\(\)", fallback, re.M)
+
+
+def test_the_restore_runbooks_prove_which_database_the_sessions_step_used():
+    """The oid says which database a step worked on: a rename never changes it, and the last check opens what the API
+    will open."""
+    text = (REPO / "docs/backup-recovery.md").read_text(encoding="utf-8")
+    corruption, vps = text.split("### Database corruption", 1)[1].split("### VPS failure", 1)
+    vps = vps.split("### Lost storage credentials", 1)[0]
+    assert corruption.index("SELECT oid, datname FROM pg_database") < corruption.index("-m app.backup.sessions --dsn")
+    assert "write down its oid as there" in vps
+    for runbook in (corruption, vps):
+        step = runbook.split("-m app.backup.sessions --dsn", 1)[1].split("**OBS links [APPROVAL]:**", 1)[0]
+        for needed in ("must show the oid written down for the restored database", "`HYPERCHAT_DB_NAME`",
+                       "`HYPERCHAT_DB_PORT`", "on the database the API will open", "show the same oid",
+                       "`--set-before-0063` only if"):
+            assert needed in step, needed
+        links = runbook.split("**OBS links [APPROVAL]:**", 1)[1].split("**Authority [APPROVAL]:**", 1)[0]
+        assert '`"database"` must show the same oid as the sessions step' in links and "refuses as the sessions step" in links
+        for needed in ("nothing was changed", "is closed or does not belong to the environment", "from 0063 on"):
+            assert needed in step, needed
+    start = corruption.split("6. **Start the services [APPROVAL]**", 1)[1]
+    assert "with the name and port in `api.env`" in start and "shows the restored database's oid" in start
+    damaged = corruption.split("**That is not harmless either:**", 1)[1].split("4. **Witness:**", 1)[0]
+    for needed in ("Razorpay's and Stripe's own records", "Didit's", "`unknown_order`", "keep the old database"):
+        assert needed in damaged, needed
+
+
+def test_the_runbook_closes_the_other_databases_and_switches_by_renaming():
+    from app.backup.databases import LISTING
+    text = (REPO / "docs/backup-recovery.md").read_text(encoding="utf-8")
+    which = text.split("### Which databases belong to the environment", 1)[1].split("### Database corruption", 1)[0]
+    assert f"```sql\n{LISTING};\n```" in which  # the operator's query is the one the steps use
+    for needed in ("Stop and ask the\n  owner", "FROM PUBLIC", "`hyperchat_migrator` included", "no option to leave"):
+        assert needed in which, needed
+    corruption = text.split("### Database corruption", 1)[1].split("### VPS failure", 1)[0]
+    close = "ALTER DATABASE \"<old database>\" CONNECTION LIMIT 0"
+    order = (f"{TOOL} stop", "SELECT oid, datname, datconnlimit", close, "usename LIKE 'hyperchat%'",
+             "**Two more checks, by hand:**", f"{TOOL} restore <directory>/<set>", "-m app.backup.sessions --dsn",
+             "-m app.backup.obs_links --dsn", "RENAME TO \"<old database>_before_restore\"",
+             "\"<restored database>\" RENAME TO \"<old database>\"", "**Back again:**", "6. **Start the services")
+    at = [corruption.index(step) for step in order]
+    assert at == sorted(at) and corruption.count(close) == 1
+    assert "put the limit that was written down back" in corruption and "set `HYPERCHAT_DB_NAME`" not in text
+    backup = (REPO / "deploy/backup/hyperchat-pgbackup.sh").read_text(encoding="utf-8")
+    assert '"$DB" == hyperchat &&' in backup and '"$DB" == hyperchat_dev &&' in backup  # why a rename, no other name
 
 
 def test_authority_blockers_name_the_reapply_step_and_an_unconfirmed_or_behind_stepup_state():
@@ -520,6 +675,43 @@ def test_the_invariants_notice_one_sign_in_column_granted_back_or_lost(env):
             assert restore_check.invariants(conn, bset, None)["runtime_role_privilege_leaks"] == []
         finally:
             conn.execute("ROLLBACK")
+
+
+@requires_db
+def test_the_invariants_notice_an_audit_record_right_granted_back_or_lost(env):
+    """0135: each of these column rights, granted back or lost, is reported."""
+    from tests.integration import fixture_db
+    with fixture_db() as conn:
+        version = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()[0]
+        roles = set(restore_check.RUNTIME_ROLES)
+        leaks = lambda at=version: restore_check.record_column_leaks(conn, at, roles)  # noqa: E731
+        assert leaks() == []
+        for change, leak in (
+                ("GRANT INSERT (created_at) ON public.application_events TO hyperchat_auth",
+                 "hyperchat_auth INSERT application_events.created_at"),
+                ("GRANT INSERT (reason) ON public.creator_status_events TO hyperchat_app",
+                 "hyperchat_app INSERT creator_status_events.reason"),
+                ("GRANT UPDATE (new_name) ON public.streamer_name_changes TO hyperchat_worker",
+                 "hyperchat_worker UPDATE streamer_name_changes.new_name"),
+                ("GRANT UPDATE (id) ON public.users TO hyperchat_auth", "hyperchat_auth UPDATE users.id"),
+                ("REVOKE INSERT (note) ON public.application_events FROM hyperchat_app",
+                 "missing: hyperchat_app INSERT application_events.note")):
+            with conn.transaction(force_rollback=True):
+                conn.execute(change)
+                assert leaks() == [leak]
+                assert leaks("0121") == []  # a set from before 0135
+
+
+def test_the_record_columns_are_migration_0135s():
+    import importlib.util
+    (path,) = (restore_check.REPO / "database/migrations/versions").glob("0135_*.py")
+    module = importlib.util.module_from_spec(spec := importlib.util.spec_from_file_location("_m0135", path))
+    spec.loader.exec_module(module)
+    app = {(r, t): c.replace(",", "") for r, t, c in (
+        ("hyperchat_app", "application_events", module.EVENT_COLUMNS),
+        ("hyperchat_auth", "application_events", module.EVENT_COLUMNS),
+        ("hyperchat_app", "streamer_name_changes", module.RENAME_COLUMNS))}
+    assert restore_check.RECORD_COLUMNS == app and restore_check.RECORD_FROM == module.revision
 
 
 def test_the_protected_objects_reach_the_newest_migration():

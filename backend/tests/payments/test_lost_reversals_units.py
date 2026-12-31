@@ -4,7 +4,9 @@ record would do, and the verifier's copy of the rule for which evidence counts. 
 import asyncio
 import hashlib
 import json
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from pydantic import SecretStr
@@ -12,7 +14,7 @@ from pydantic import SecretStr
 from app.payments import lost_reversals as lr
 from app.payments.razorpay import ReadOnlyRazorpayClient, RazorpayAccount, RazorpayError
 from app.payments.stripe import ReadOnlyStripeClient, StripeError
-from app.payments.verify import counted
+from app.payments.verify import Verifier, counted
 from tests.payments.lost_reversals_tools import PAYER, Provider, razorpay_objects, stripe_objects
 
 ACCOUNT = RazorpayAccount("primary", "rzp_test_TESTONLYkey", SecretStr("TEST-ONLY-key-secret"), None)
@@ -100,6 +102,10 @@ def test_razorpay_answers_that_cannot_be_complete_are_refused():
         razorpay(Provider(objects))
     with pytest.raises(RazorpayError):  # a dispute the monitor knows that Razorpay does not show
         razorpay(Provider(razorpay_objects(PAY, ORDER)), ["disp_A"])
+    objects = razorpay_objects(PAY, ORDER, disputes=[("disp_B", "lost", 10000, 10000)])
+    objects["/disputes/disp_A"] = objects.pop("/disputes/disp_B")  # another dispute of this payment
+    with pytest.raises(RazorpayError, match="bad_response"):
+        razorpay(Provider(objects), ["disp_A"])
 
 
 @pytest.mark.parametrize("path, change, code", [
@@ -202,6 +208,43 @@ def test_a_state_nobody_maps_a_conflicting_row_or_another_amount_waits():
     assert r["evidence"]["items"][0]["standing"] == "waiting"
 
 
+@pytest.mark.parametrize("other", [{"donation_id": None, "match_type": "none"}, {"provider_payment_id": "pay_B2"},
+                                   {"donation_id": "7c1f3a52-3f0e-4d6c-9a51-6f2f5f0c1d2e"}])
+def test_evidence_of_no_donation_or_of_another_payment_is_not_recorded_yet(other):
+    r = reviewed([("rfnd_A", "processed", 2500)], [current_row("rfnd_A", "processed", **other)],
+                 listed("rfnd_A", "processed"))
+    assert r["evidence"]["items"][0]["standing"] == "to_record" and r["ledger"]["reversed_after"] == 2500
+
+
+def test_an_ended_session_has_its_own_answer():
+    assert lr.REFUSALS["not_authorized"][0] == 403
+
+
+def replica(**event) -> list:
+    """The verifier's copy of the payout blocks (I20) for one paid donation, one Razorpay refund listed as processed
+    and the same refund in the evidence, changed by `event`."""
+    e = {"id": "e1", "kind": "refund", "provider_ref": "rfnd_A", "provider_payment_id": PAY, "provider": "razorpay",
+         "provider_status": None, "donation_id": DID, "account": "primary", "phase": None, "status": "processed",
+         "amount_paise": 2500, "currency": "INR", "amount_deducted_paise": None, "owner_record": False,
+         "provider_event_at": datetime(2026, 12, 21, 9, tzinfo=UTC), "received_at": datetime(2026, 12, 21, 9, tzinfo=UTC),
+         "recorded_at": datetime(2026, 12, 21, 9, tzinfo=UTC), **event}
+    state = {"provider_ref": "rfnd_A", "provider_status": "processed", "phase": None, "amount": 2500, "currency": "INR"}
+    v = SimpleNamespace(
+        budget=SimpleNamespace(each=iter, sort=sorted), all_events=[e], events_by_ref={"rfnd_A": [e]}, owner_rows=True,
+        findings_rows=[{**state, "kind": "refund", "provider_payment_id": PAY, "resolved": False}],
+        last_seen={"rfnd_A": {**state, "deducted": None, "seen_at": datetime(2026, 12, 21, 10, tzinfo=UTC)}},
+        donations={DID: donation()}, current=defaultdict(list), reversals={}, evals={}, in_scope_donation=lambda did: True)
+    return [reason for _, reason, _ in Verifier.blocks_replica(v)]
+
+
+@pytest.mark.parametrize("later", [{}, {"status": "failed", "provider_event_at": datetime(2026, 12, 21, 11, tzinfo=UTC)}])
+def test_the_verifiers_copy_counts_only_evidence_of_this_payment_and_its_donation(later):
+    """`later`: an event Razorpay made after the listing ends the finding too, under the same condition."""
+    assert replica(**later) == []
+    for other in ({"donation_id": None}, {"provider_payment_id": "pay_B2"}):
+        assert replica(**later, **other) == ["reconciler_unmatched"]
+
+
 def test_a_dispute_needs_the_same_deduction_from_the_monitor():
     dispute = [("disp_A", "lost", 10000, 10000)]
     for deducted, standing in ((10000, "to_record"), (0, "waiting"), (None, "waiting")):
@@ -232,7 +275,7 @@ OWNER = said(1, "processed", 0, owner=True)
 
 @pytest.mark.parametrize("events, ids, held", [
     ([], [], False),
-    ([said(2, "pending", -9), said(3, "processed", 5)], [2, 3], False),  # no owner record: as before 0132
+    ([said(2, "pending", -9), said(3, "processed", 5)], [2, 3], False),  # no owner record: as before 0157
     ([OWNER], [1], False),
     ([OWNER, said(2, "pending", -1)], [1], False),  # an older event says nothing about a later reading
     ([OWNER, said(2, "failed", 1)], [2], False),  # a newer one replaces it

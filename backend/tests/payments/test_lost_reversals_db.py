@@ -1,4 +1,4 @@
-"""Q92-G5 (0132) on PostgreSQL: who may record a lost refund or dispute, what refuses it, how the record and signed
+"""Q92-G5 (0157) on PostgreSQL: who may record a lost refund or dispute, what refuses it, how the record and signed
 events order, and the mark that keeps payouts closed after a restore. Real routes, passkey grants, clients (over a fake
 transport) and definers; synthetic data. The full recovery of both providers and both kinds: test_webhook_lock_recovery_db."""
 
@@ -6,9 +6,14 @@ import time
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
-from tests.integration import db, fixture_db, requires_db
+from tests.integration import db, fixture_db, requires_db, set_accounting
+from tests.payments.fakes import integrity_body
+from tests.payments import payout_blocks_before as old
 from tests.payments.lost_reversals_tools import PAYER, REASON, URL
+from tests.payments.test_accounting_db import _settle, _state
+from tests.payments.test_activation_db import _keep, _run
 from tests.payments.test_payout_batches_db import _admin_session, policy  # noqa: F401 (policy: fixture)
 from tests.payments.test_payments_db import client, rz_env  # noqa: F401 (fixtures)
 from tests.payments.test_stripe_db import stripe  # noqa: F401 (the fixture sapp needs)
@@ -26,6 +31,7 @@ from tests.payments.test_webhook_lock_recovery_db import (  # noqa: F401 (fixtur
     reasons,
     redeliver,
 )
+from tests.stepup.session_recheck import CASES, Op
 from tests.stepup.test_mfa_api import consumed
 from tests.stepup.test_sec_a_f_db import api  # noqa: F401 (fixture)
 
@@ -115,6 +121,39 @@ def test_no_runtime_role_writes_a_record_or_a_mark_and_nobody_changes_one(razorp
                 conn.execute(sql)
 
 
+# ── the approval's own session, checked again right before the write (owner 2026-12-23) ──────────────────────────────
+
+ONCE = "used once only"
+
+
+def approved(p, owner) -> Op:  # noqa: F811
+    """One lost refund the owner has approved, not recorded yet; the definer itself, called as the route calls it."""
+    o, _, me = lost(p, owner)
+    seen = me.review(o.did).json()
+    return Op(me.approve(o.did, seen), lambda conn: conn.execute(
+        "SELECT o_result FROM public.payment_owner_reversal_record(%s, %s, date_trunc('second', now()), %s, %s)",
+        (o.did, Jsonb(seen["evidence"]), seen["digest"], REASON)).fetchone()[0], lambda: len(records(o.did)), "recorded",
+        "step_up_required", disabled="owner_inactive",  # asked first: the owner's account is no active administrator
+        lock=f"1 FROM public.donations WHERE id = '{o.did}' FOR UPDATE")
+
+
+@pytest.mark.parametrize("case", [c for c in CASES if c != ONCE])  # that one: below
+def test_the_session_of_the_approval_is_checked_again_right_before_the_record(razorpay_only, owner, case):  # noqa: F811
+    CASES[case](approved(razorpay_only, owner))
+
+
+def test_an_approval_records_once(razorpay_only, owner):  # noqa: F811
+    op = approved(razorpay_only, owner)
+    with db() as conn:
+        with conn.transaction():
+            assert op.consume(conn) == "ok" and op.call(conn) == op.done
+            with pytest.raises(psycopg.Error, match="needs its own"), conn.transaction():
+                op.call(conn)
+        with conn.transaction():
+            assert op.consume(conn) == "consumed" and op.call(conn) == op.again
+    assert op.written() == 1 and op.spent()
+
+
 # ── what refuses it ────────────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("status, monitored, over, code", [
@@ -167,6 +206,81 @@ def test_all_lost_refunds_of_a_payment_are_recorded_together_or_not_at_all(provi
     assert me.record(o.did).json()["recorded"] == 2
     post_twice(p, o)
     assert in_ledger(o) == PAID - 2 * REFUND and "reconciler_unmatched" not in reasons(o)
+
+
+# ── evidence is of one payment and its donation ─────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("listed_first", [True, False])
+def test_a_refund_event_of_no_donation_is_a_finding_and_can_be_recorded(
+        razorpay_only, owner, listed_first):  # noqa: F811
+    """Evidence agrees with a listing only when it is of that payment and its donation."""
+    p = razorpay_only
+    o, ref = p.order(), p.ref("refund")
+    redeliver(p, p._event(integrity_body("refund.processed", ref=ref, payment_id=o.pid, order_id=None, amount=REFUND,
+                                         created_at=p.at(), payment={"amount": PAID, "amount_refunded": REFUND})),
+              "integrity_unknown_payment")
+    if listed_first:  # the payment is not known yet: a finding, but nothing to alert or to block
+        p.monitor(o, refunds=[(o, ref, "processed")])
+    redeliver(p, p.capture(o), "completed")
+    post_twice(p, o)
+    if not listed_first:
+        p.monitor(o, refunds=[(o, ref, "processed")])
+    assert reasons(o) == ["reconciler_unmatched"] and in_ledger(o) == PAID
+    me = owner(p)
+    me.provider.objects = p.objects(o, refunds=[(o, ref, "processed")])
+    assert [i["standing"] for i in me.review(o.did).json()["evidence"]["items"]] == ["to_record"]
+    assert me.record(o.did).json()["recorded"] == 1
+    post_twice(p, o)
+    assert in_ledger(o) == PAID - REFUND and reasons(o) == []
+
+
+# ── a reference that no signed message ever named ─────────────────────────────────────────────────────────────
+
+def _fp(conn, did: str) -> str:
+    return conn.execute("SELECT public.payment_evidence_fp(%s)", (did,)).fetchone()[0]
+
+
+@pytest.mark.parametrize("accounting", ["active", "frozen"])
+def test_a_reference_that_only_the_owners_record_names_changes_the_fingerprint(
+        razorpay_only, owner, accounting):  # noqa: F811
+    o, _ref, me = lost(razorpay_only, owner)
+    _settle(o.did)
+    with fixture_db() as conn:
+        before = _fp(conn, o.did)
+    set_accounting(accounting)
+    assert me.record(o.did).json()["recorded"] == 1
+    migration = old._load("0150_ledger_creator_reserves.py")
+    with fixture_db() as conn:
+        after = _fp(conn, o.did)
+        assert after != before
+        with conn.transaction(force_rollback=True):
+            conn.execute(migration._FP_OLD)  # reads the whole current view by donation: nothing can be left out
+            assert _fp(conn, o.did) == after
+    if accounting == "frozen":  # nothing may be evaluated now: the donation waits, and no payout goes past it
+        assert reasons(o) == ["evaluation_pending"]
+    else:
+        _settle(o.did)
+        assert reasons(o) == []
+
+
+def test_a_kept_hold_returns_when_the_owner_records_a_further_lost_dispute(razorpay_only, owner):  # noqa: F811
+    """An operator's keep stands for exactly the evidence seen; a reversal only the owner can report is new evidence."""
+    p = razorpay_only
+    o, first, second = paid(p), p.ref("dispute"), p.ref("dispute")
+    set_accounting("active", "hold")
+    redeliver(p, p.dispute(o, first, deducted=REFUND), "integrity_recorded")
+    _settle(o.did)
+    assert _state(o.did)[:2] == (0, "H-DISPUTE-MODE")
+    assert _keep(o.did, _run("resolve-keep", o.did)) == "kept"
+    assert _settle(o.did) == "acknowledged" and _state(o.did)[:2] == (0, None)
+    both = [(o, first, "lost"), (o, second, "lost")]
+    p.monitor(o, disputes=both, deducted=REFUND)
+    me = owner(p)
+    me.provider.objects = p.objects(o, disputes=both, deducted=REFUND)
+    r = me.record(o.did)
+    assert r.status_code == 200, r.text
+    assert (r.json()["recorded"], r.json()["accounting"]) == (1, "hold")
+    assert _state(o.did)[:2] == (0, "H-DISPUTE-MODE") and "accounting_hold" in reasons(o)
 
 
 # ── the record and signed events ───────────────────────────────────────────────────────────────────────────────────

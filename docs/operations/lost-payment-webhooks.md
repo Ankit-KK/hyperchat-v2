@@ -57,11 +57,11 @@ Running it twice, or while the webhook arrives, completes the payment once.
 
 ## 3. A lost refund or dispute
 The provider's signed event corrects the ledger. Only when it cannot be sent again may the owner record what the
-provider shows (below; needs migration 0132).
+provider shows (below; needs migration 0157).
 
 | | Razorpay | Stripe |
 |---|---|---|
-| Found by | the payment monitor (0132): payout block `reconciler_unmatched` at once, alert `stripe_reconciliation_unmatched` (provider `razorpay`) at the next run; a change of an older refund or dispute within a day | the Stripe monitor, once its timer is installed: payout block `reconciler_unmatched` at once, alert `stripe_reconciliation_unmatched` at the next run |
+| Found by | the payment monitor (0157): payout block `reconciler_unmatched` at once, alert `stripe_reconciliation_unmatched` (provider `razorpay`) at the next run; a change of an older refund or dispute within a day | the Stripe monitor, once its timer is installed: payout block `reconciler_unmatched` at once, alert `stripe_reconciliation_unmatched` at the next run |
 | Repair | a replay through Razorpay support, within 15 days | resend the event: 15 days (Dashboard), 30 days (CLI) |
 | Meanwhile | the payout stays blocked | the payout stays blocked |
 
@@ -72,7 +72,7 @@ provider shows (below; needs migration 0132).
 4. A lost Stripe dispute (the bank decided for the donor) is held for the owner, not deducted: `docs/payments-api.md`
    §7, dispute mode `hold`.
 
-### When the event cannot be sent again (Q92-G5, 0132)
+### When the event cannot be sent again (Q92-G5, 0157)
 Only the recorded owner account (`ledger_payout_approval_policy`), signed in as an administrator with a passkey. There is
 no admin page yet: the two requests are made from the owner's signed-in browser session.
 
@@ -86,7 +86,8 @@ no admin page yet: the two requests are made from the owner's signed-in browser 
 4. All open refunds and disputes of the payment are recorded together or not at all. The state is copied from the
    monitor's own finding and must equal the server's reading: `finding_missing` or `finding_differs` means: wait for the
    monitor's next run. A status this platform does not know (`not_understood`), or refunds that do not add up to the
-   provider's total (`refund_total`), stay blocked.
+   provider's total (`refund_total`), stay blocked. `not_authorized`: the session of the approval ended before the
+   record was written; sign in and approve again.
 5. Then steps 3 and 4 above: the ledger poster, `app.ledger.check`, and a Stripe dispute that is held.
 
 If the event arrives after all, the newer of the two rules: an event the provider made after the owner's reading replaces
@@ -98,6 +99,8 @@ write it, once per finding. While the provider's latest listing shows the id, it
 The Razorpay listing (Q92-G4) and the owner's record (Q92-G5) come in the same migration, so there is no deployment
 with the first and without the second; the record replaces this table as the way to end a finding that is still listed,
 and it never reads or reuses a resolution row.
+
+A Razorpay event counts as evidence only for the payment it names and that payment's donation.
 
 **Refunds of payments that are not HyperChat V2's** (V1 payments on the same Razorpay account, or another product's) are
 stored as findings without an alert or a payout block, and do not affect the payout gate. The database owner counts them:
@@ -112,19 +115,19 @@ minutes) per day since the first paid V2 donation. That raises no alert of its o
 **After a restore** the database owner sets a mark, so that no payout opens before everything was listed again:
 `docs/backup-recovery.md`, "After every whole-database restore".
 
-## What the Stripe monitor compares (needs migration 0128)
+## What the Stripe monitor compares (needs migration 0153)
 - Each run lists the new refunds and disputes, and again the refunds created in the last 50 days and the disputes of the
   last 180 days. If a listing fails, the run fails.
 - A listed refund or dispute agrees only when the current signed evidence of its id is in exactly that state (same
   currency, at least that amount). Anything else is a finding: the donation's payout is blocked at once and alerted at the
   next run. Evidence whose signed events disagree (0071's `conflicting`) never agrees: only newer
-  evidence or the owner's record (0132) ends that finding.
+  evidence or the owner's record (0157) ends that finding.
 - Stripe's latest listed state of each id is kept (`stripe_reconciler_last_seen`). A finding ends when Stripe and the
   evidence agree again, and comes back if Stripe shows that state again. The payout block
   reads this table, so it carries 0097's payout fence: every write of it takes the payout lock shared.
 - Run one Stripe monitor only: its timer starts one oneshot unit. Never start a second one, by hand or on another host.
 
-## What the Razorpay monitor compares (needs migration 0132)
+## What the Razorpay monitor compares (needs migration 0157)
 - As above, for Razorpay: the new refunds and disputes in every run, the older ones once a day.
 - For both providers a dispute's deduction is compared too.
 - The owner's record is refused for an answer without a usable `Date`, for refunds that do not add up to the total, and
