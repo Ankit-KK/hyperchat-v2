@@ -24,9 +24,9 @@ from tests.payments.test_reversals_b_db import ISSUE, _ago, _issue, _now
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 CLOSED = "HC123"
 CREATOR_LIST = ["hold_history", "refund_dispute_reconciliation", "provider_evidence_resolution",
-                "provider_format_verified", "funds_control", "receipt_verification"]
+                "provider_format_verified", "funds_control", "receipt_verification", "financial_recovery_lock"]
 AGENCY_LIST = ["payee_verification_bound", "voided_payment_kept", "payment_evidence", "check_before_transfer",
-               "refund_dispute_reconciliation"]
+               "refund_dispute_reconciliation", "financial_recovery_lock"]
 SWITCH = ("INSERT INTO public.agency_finance_switches (switch, enabled, evidence, reason) "
           "VALUES ('payments', true, '{\"fixture\": true}', 'test')")
 # {table: an insert that stops at the guard, or, with the guard open, at a missing value: it never leaves a row}

@@ -171,3 +171,19 @@ def test_0140_starts_from_the_newest_texts_and_changes_only_locks_clock_and_isol
         old = re.sub(r" *PERFORM 1 FROM public\.\w+ held WHERE held\.id = \S+ FOR SHARE;\n| *-- each lock is held[^\n]*\n"
                      r"| *IF g\.expires_at[^\n]*-- the locks may have waited\n", "", old)
         assert old.replace("clock_timestamp()", "now()") == newest[name][1], name
+
+
+def test_9158_adds_one_entry_to_the_newest_text_of_both_lists():
+    """Nothing else in either text changes, and the downgrade gives the newest texts back."""
+    cfg = Config(str(DATABASE / "alembic.ini"))
+    cfg.set_main_option("script_location", str(DATABASE / "migrations"))
+    chain = list(ScriptDirectory.from_config(cfg).iterate_revisions("9158", "base"))[::-1]
+    newest: dict[str, tuple[str, str]] = {}
+    for revision in chain[:-1]:
+        newest |= functions(rendered(revision, "upgrade"))
+    up, down = (functions(rendered(chain[-1], way)) for way in ("upgrade", "downgrade"))
+    assert set(up) == set(down) == {"payout_safeguards_missing", LIST}
+    for name, (head, body) in up.items():
+        assert down[name] == newest[name], f"{name}: an earlier migration has a newer text"
+        assert head == newest[name][0] and body.count("'financial_recovery_lock'") == 1, name
+        assert body.replace(", 'financial_recovery_lock']::text[]", "]::text[]") == newest[name][1] != body, name

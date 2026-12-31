@@ -50,14 +50,16 @@ def test_every_route_and_file_that_reaches_a_guarded_table_is_known():
 
 
 def test_nothing_the_product_ships_knows_the_stand_in_or_changes_a_list():
-    """The migration that brings a safeguard takes out its entry and adds itself here."""
+    """The migration that brings a safeguard, or asks for one more, changes a list and adds itself here."""
     texts = _texts("backend/app", "database", "deploy")
     for word in (safeguard_standin.MARK, "safeguard_standin", "safeguards_present"):
         assert [p for p, t in texts.items() if word in t] == [], word
-    renewed = {safeguard_standin.PAYOUT: set(),
+    renewed = {safeguard_standin.PAYOUT: {"database/migrations/versions/9158_payment_safeguard_list_entry.py",
+                                          "database/tests/test_admin_session_functions.py"},
                safeguard_standin.AGENCY: {"database/migrations/versions/0133_agency_verification_binding.py",
                                          "database/migrations/versions/0137_administrator_sessions.py",
                                          "database/migrations/versions/0138_agency_payment_safeguards.py",
+                                         "database/migrations/versions/9158_payment_safeguard_list_entry.py",
                                          "database/tests/test_admin_session_functions.py"}}
     for fn, by in renewed.items():
         assert {p for p, t in texts.items() if fn in t} == by | {

@@ -10118,3 +10118,34 @@ def test_0134_round_trip_restores_both_writers_and_refuses_while_an_approved_rec
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+# ── 9158: one entry more in both lists of missing payment safeguards ──
+def test_9158_changes_exactly_two_function_texts_and_both_sides_stay_closed_at_every_step(monkeypatch):
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg, entry = _cfg(), "financial_recovery_lock"
+
+    def lists() -> list[list[str]]:
+        with _owner() as conn:
+            return list(conn.execute("SELECT public.payout_safeguards_missing(), "
+                                     "public.agency_payment_safeguards_missing()").fetchone())
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("9158").down_revision
+    try:
+        command.downgrade(cfg, base)
+        before, old = _whole_schema(), lists()
+        assert all(old) and entry not in old[0] + old[1]
+        command.upgrade(cfg, "9158")
+        after, new = _whole_schema(), lists()
+        assert {k for k in before if before[k] != after[k]} == {"functions"}
+        lost, added = before["functions"] - after["functions"], after["functions"] - before["functions"]
+        assert {(f[0], *f[2:]) for f in lost} == {(f[0], *f[2:]) for f in added}  # same signatures, owners and grants
+        assert {f[0] for f in added} == {"payout_safeguards_missing()", "agency_payment_safeguards_missing()"}
+        assert [[e for e in now if e != entry] for now in new] == old and all(now.count(entry) == 1 for now in new)
+        command.downgrade(cfg, base)
+        assert _whole_schema() == before and lists() == old
+        command.upgrade(cfg, "9158")
+        assert _whole_schema() == after
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD

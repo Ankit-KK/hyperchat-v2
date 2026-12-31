@@ -3178,6 +3178,12 @@ HEAD_DELTAS = {
               "admin_account_record": "939768d2ef95e45ecaad8524939477ea",
               "auth_guard_sessions": "1bfbf3524817fb930e8d49a3a8b97907"},
     ),
+    "9158": _delta(
+        "both lists of missing payment safeguards get one entry more, financial_recovery_lock (9158, recovery lock draft): "
+        "0123's text for creator payouts and 0138's for agency payments, with the same signatures, settings and rights. "
+        "Both sides stay closed. No other payment object, table, role or grant changes.",
+        pins={"payout_safeguards_missing": "89e42441cdb6c0ffbe7de57d8a3829a1",
+              "agency_payment_safeguards_missing": "eec35e0c449d823462cc13c323966123"}),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
