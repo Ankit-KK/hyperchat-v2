@@ -750,7 +750,8 @@ list of missing safeguards.
     two invoices blocks both until the owner has decided.
   - `corrects` (the report's id, a random UUID) replaces the newest report; the old one stays. A correction lifts no block
     and never improves the value. The same holds when a reference comes back that the owner decided was not this invoice's.
-- **Decisions.** `GET /api/v1/admin/agency-transfer-exceptions` lists every exception, undecided ones first.
+- **Decisions.** `GET /api/v1/admin/agency-transfer-exceptions` lists every exception, undecided ones first: at most
+  1000, and `more: true` says that the list was cut.
   `POST /api/v1/admin/agency-transfer-exceptions/{id}/resolution` `{outcome: confirmed | not_this_invoice, reason,
   documents}` (201), only the recorded owner with a passkey. "Not authorized" stays visible either way.
   - `not_this_invoice` says only that the reported transfer was another one's. If the invoice has a clearance, that stays
