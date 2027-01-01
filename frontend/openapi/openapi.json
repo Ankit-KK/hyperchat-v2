@@ -787,6 +787,55 @@
         "title": "AmountTier",
         "type": "object"
       },
+      "AnswerIn": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "enum": [
+              "confirmed",
+              "rejected"
+            ],
+            "title": "Answer",
+            "type": "string"
+          },
+          "evidence_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Sha256"
+          },
+          "money_moved": {
+            "title": "Money Moved",
+            "type": "boolean"
+          },
+          "own_check": {
+            "maxLength": 200,
+            "minLength": 3,
+            "title": "Own Check",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 20,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer",
+          "reason",
+          "own_check",
+          "money_moved"
+        ],
+        "title": "AnswerIn",
+        "type": "object"
+      },
       "ApplicationApprove": {
         "additionalProperties": false,
         "description": "The pending creator to create for an approved application (the same rules as POST /admin/creators), except\nthat the Razorpay account defaults to \"primary\" (Q1, owner 2026-11-25; reverses D12 for approvals only).",
@@ -4918,6 +4967,55 @@
           "reason"
         ],
         "title": "RejectIn",
+        "type": "object"
+      },
+      "ReportIn": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence_ref": {
+            "maxLength": 200,
+            "minLength": 3,
+            "title": "Evidence Ref",
+            "type": "string"
+          },
+          "evidence_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Evidence Sha256",
+            "type": "string"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "money_moved": {
+            "title": "Money Moved",
+            "type": "boolean"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 20,
+            "title": "Reason",
+            "type": "string"
+          },
+          "statement": {
+            "enum": [
+              "dispute_won",
+              "dispute_lost_in_full"
+            ],
+            "title": "Statement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "statement",
+          "fingerprint",
+          "reason",
+          "evidence_ref",
+          "evidence_sha256",
+          "money_moved"
+        ],
+        "title": "ReportIn",
         "type": "object"
       },
       "RequestIn": {
@@ -12843,6 +12941,166 @@
           }
         },
         "summary": "Record Lost Reversal",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/payments/provider-cases/reports/{report_id}/answer": {
+      "post": {
+        "description": "Step-up provider.case.answer on provider-case-report:{report_id} with {answer, reason, own_check, evidence,\nmoney_moved}. A refusal, and a deduction that cannot be settled, leave nothing and the grant unspent.",
+        "operationId": "answer_provider_case_api_v1_admin_payments_provider_cases_reports__report_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Report Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Answer Provider Case Api V1 Admin Payments Provider Cases Reports  Report Id  Answer Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Provider Case",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/payments/provider-cases/{dispute_ref}": {
+      "get": {
+        "description": "The case, its reports and their answers. Never the hash of a file.",
+        "operationId": "read_provider_case_api_v1_admin_payments_provider_cases__dispute_ref__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dispute_ref",
+            "required": true,
+            "schema": {
+              "maxLength": 80,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Dispute Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Provider Case Api V1 Admin Payments Provider Cases  Dispute Ref  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Provider Case",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/payments/provider-cases/{dispute_ref}/reports": {
+      "post": {
+        "description": "Step-up provider.case.report on provider-case:{dispute_ref} with {statement, fingerprint, reason, evidence_ref,\nevidence, money_moved}; `evidence` is the hash of the file's hash. A refusal leaves the grant unspent.",
+        "operationId": "report_provider_case_api_v1_admin_payments_provider_cases__dispute_ref__reports_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dispute_ref",
+            "required": true,
+            "schema": {
+              "maxLength": 80,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Dispute Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Report Provider Case Api V1 Admin Payments Provider Cases  Dispute Ref  Reports Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Provider Case",
         "tags": [
           "admin"
         ]
