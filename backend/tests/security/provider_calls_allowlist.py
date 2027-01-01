@@ -144,7 +144,8 @@ READS = {
     "backend/app/payments/razorpay.py::ReadOnlyRazorpayClient.dated_refunds": (
         ["GET /v1/payments/{}/refunds"], "the refunds of one payment, for the owner's record"),
     "backend/app/payments/razorpay.py::ReadOnlyRazorpayClient.dated_dispute": (
-        ["GET /v1/disputes/{}"], "one dispute, for the owner's record"),
+        ["GET /v1/disputes/{}"],
+        "one dispute: for the owner's record, and the monitor's daily read of one too old to be listed"),
     "backend/app/payments/stripe.py::StripeClient.list_created": (
         ["GET /v1/checkout/sessions", "GET /v1/disputes", "GET /v1/refunds"], "one of three lists for a period"),
     "backend/app/payments/stripe.py::StripeClient.retrieve_raw": (

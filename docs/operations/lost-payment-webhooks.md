@@ -90,6 +90,13 @@ no admin page yet: the two requests are made from the owner's signed-in browser 
    record was written; sign in and approve again.
 5. Then steps 3 and 4 above: the ledger poster, `app.ledger.check`, and a Stripe dispute that is held.
 
+**A Razorpay dispute that is `closed`** (migration 9159, a placeholder number) names no outcome. The donation is blocked
+until two administrators, two different persons with their own passkeys, have said what it meant. When our messages do not
+say `closed` clearly (one without a time, two in the same second, or a newer `open`), the owner's record above can make
+it clear, also without a finding: Razorpay's answer and the monitor's latest listing, newer than our newest message, must
+say exactly the same `closed`. That record frees nothing; the two people are still needed. A message without a time that
+says something else, and a `closed` without a stated deduction, stay blocked.
+
 If the event arrives after all, the newer of the two rules: an event the provider made after the owner's reading replaces
 the record, an older one changes nothing. If both are from the same second, or the event has no time, and they disagree,
 the donation is held (`H-CONFLICT`) until a newer event or record.
@@ -130,6 +137,8 @@ minutes) per day since the first paid V2 donation. That raises no alert of its o
 ## What the Razorpay monitor compares (needs migration 0157)
 - As above, for Razorpay: the new refunds and disputes in every run, the older ones once a day.
 - For both providers a dispute's deduction is compared too.
+- Once a day it also reads, by id, the disputes that wait for two people and are too old to be listed (at most 50; the log
+  line `disputes waiting for people not all read` says when some were not read). One that cannot be read stays blocked.
 - The owner's record is refused for an answer without a usable `Date`, for refunds that do not add up to the total, and
   for a payment with 100 or more refunds (`too_many`); the payout stays blocked.
 - The checks in the providers' test modes have not been run yet.

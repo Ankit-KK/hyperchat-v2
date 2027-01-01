@@ -64,6 +64,7 @@ COLUMNS = {
     "ledger_settlement_retention_classes.actor_user_id": "nothing writes it: no function, and its insert guard knows no "
                                                          "passkey action for it (0124, gate P-14)",
     "payment_owner_reversal_records.actor_user_id": FROM_GRANT,
+    "provider_case_reports.actor_user_id": FROM_GRANT, "provider_case_answers.actor_user_id": FROM_GRANT,  # 9159
     "admin_account_events.actor_user_id": "its writer takes the claimed grant's administrator, or without a grant the "
                                           "live session's (then marked 'session', not 'passkey')",
     "ledger_creator_rates.actor_user_id": COMPARED, "agency_classification_events.actor_user_id": COMPARED,
@@ -111,13 +112,14 @@ FUNCTIONS = {
     "kyc_identity_match_resolve": GRANT_USER, "agency_classify": GRANT_USER, "creator_classify": GRANT_USER,
     "agency_commission_release": GRANT_USER, "payment_owner_reversal_record": GRANT_USER,
     "payment_refund_confirm": GRANT_USER, "payment_capture_resolve": GRANT_USER,  # 0134
+    "provider_case_report": GRANT_USER, "provider_case_answer": GRANT_USER,  # 9159
     "report_correct": GRANT_USER,  # 0151: the actor is the claimed grant's administrator, never an argument
 }
 UNGUARDED_FUNCTIONS = {
     "agency_owner_invite_withdraw": "records no name: withdraws only the administrator's own invitation",
     "admin_session_present": "reads only",
     "ledger_admin_entries": "reads only", "ledger_admin_fx": "reads only", "ledger_admin_summary": "reads only",
-    "ledger_settlement_transfer_preview": "reads only",
+    "ledger_settlement_transfer_preview": "reads only", "provider_case_read": "reads only",  # 9159
     "ledger_settlement_preview": "reads only", "ledger_admin_creator_rates": "reads only",
     "ledger_admin_creator_fee": "reads only", "ledger_admin_settlement_lines": "reads only",
     "ledger_creator_rate_set": COLUMNS["ledger_creator_rates.actor_user_id"],

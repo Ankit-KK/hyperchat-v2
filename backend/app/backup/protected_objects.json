@@ -35,6 +35,14 @@
    "from": "0001",
    "roles": []
   },
+  "public.administrator_person_set(uuid,text,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.administrator_persons_record()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.agency_affiliation_activate(uuid,uuid)": {
    "from": "0001",
    "roles": [
@@ -1961,6 +1969,50 @@
    "from": "0001",
    "roles": []
   },
+  "public.provider_case_answer(uuid,text,text,text,text,boolean)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.provider_case_answers_record()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.provider_case_fingerprint(text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.provider_case_person_available(uuid,timestamp with time zone)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.provider_case_persons_problem(uuid,uuid,timestamp with time zone)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.provider_case_read(uuid,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.provider_case_report(text,text,text,text,text,text,boolean)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.provider_case_reports_record()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.provider_cases_unread(text[],integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor"
+   ]
+  },
   "public.razorpay_integrity_parse(bytea)": {
    "from": "0001",
    "roles": [
@@ -1996,6 +2048,20 @@
   "public.realtime_outbox_state_guard()": {
    "from": "0001",
    "roles": []
+  },
+  "public.recovery_is_outside(uuid)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_readonly"
+   ]
+  },
+  "public.recovery_outside_at(uuid)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_readonly"
+   ]
   },
   "public.report_actor_ok(uuid)": {
    "from": "0001",
@@ -2512,6 +2578,28 @@
      "hyperchat_app",
      "hyperchat_readonly"
     ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "administrator_persons": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
    },
    "TRUNCATE": {
     "from": "0001",
@@ -6704,6 +6792,72 @@
     ]
    }
   },
+  "provider_case_answers": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "provider_case_ends": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "provider_case_reports": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "rate_limits": {
    "DELETE": {
     "from": "0001",
@@ -8030,5 +8184,5 @@
    }
   }
  },
- "through": "0157"
+ "through": "9159"
 }

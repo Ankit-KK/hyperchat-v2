@@ -224,6 +224,16 @@ REVERSALS = ("SELECT donation_id::text AS donation_id, captured_paise, applied_r
 CURRENT = """SELECT kind, provider_ref, provider_payment_id, donation_id::text AS donation_id, match_type, phase, status,
     amount_paise, currency, amount_deducted_paise, conflicting FROM public.payment_integrity_current
     WHERE donation_id IS NOT NULL"""
+# 9159: `CURRENT` decides about money, this is the provider's own word: the cut replays it, outcome_of() the rest
+PROVIDER_CURRENT = CURRENT.replace("payment_integrity_current", "payment_provider_current")
+CASE_REPORTS = """SELECT r.id::text AS id, r.donation_id::text AS donation_id, r.dispute_ref, r.payment_id, r.phase,
+    r.statement, r.amount_paise, r.currency, r.deducted_paise, r.provider_at, r.recorded_at, a.id::text AS answer_id,
+    a.answer, a.recorded_at AS answered_at, w.ended_at,
+    a.answer = 'confirmed' AND p.outside IS TRUE AS outside,
+    CASE WHEN a.answer = 'confirmed' THEN p.outside_at END AS outside_at
+    FROM public.provider_case_reports r LEFT JOIN public.provider_case_answers a ON a.report_id = r.id
+    LEFT JOIN public.provider_case_ends w ON w.answer_id = a.id
+    LEFT JOIN public.provider_case_proofs p ON p.answer_id = a.id ORDER BY r.recorded_at, r.id"""
 EVIDENCE = ("SELECT donation_id::text AS donation_id, provider_ref, kind, recorded_at "
             "FROM public.payment_integrity_events WHERE donation_id IS NOT NULL")
 # revision 7: every evidence event, attributed or not (I12-H raw counts and eligibility, I16, I17)
@@ -420,6 +430,68 @@ def counted(events, each=iter) -> tuple[list, bool]:
     held = any(any(e.get(k) != last.get(k) for k in _STATED) for e in signed if e["provider_event_at"] is None
                or e["provider_event_at"] == last["provider_event_at"] and not after)
     return after or [last], held
+
+
+OUTCOMES = {"dispute_won": "won", "dispute_lost_in_full": "lost"}
+
+
+def outcome_of(row, reports, events, cut=None, each=iter) -> tuple[dict, str | None]:
+    """9159 (payment_case_current and payment_integrity_current), replayed from its rule: the provider's row with what two
+    people confirmed, and the payout reason of its own. `cut`: as it was then (None: now)."""
+    by = lambda t: t is not None and (cut is None or t <= cut)  # noqa: E731
+    asks = (row["kind"] == "dispute" and row["provider_ref"].startswith("disp_") and row["status"] == "closed"
+            and not (row["phase"] == "retrieval" and row["amount_deducted_paise"] == 0))
+    said = [r for r in each(reports) if by(r["recorded_at"])]
+    confirmed = [r for r in each(said) if r["answer"] == "confirmed" and by(r["answered_at"])]
+    if row["kind"] != "dispute" or not confirmed:
+        return row, "dispute_outcome_unconfirmed" if asks else None
+    k = max(each(confirmed), key=lambda r: (r["answered_at"], r["answer_id"]))
+    outcome, rank = OUTCOMES[k["statement"]], lambda phase: PHASE_RANK.get(phase, 0)  # noqa: E731
+    lost_before = any(r["id"] != k["id"] and OUTCOMES[r["statement"]] == "lost" for r in each(confirmed))
+    events = [e for e in each(events) if by(e["recorded_at"])]
+    counts = counted(events, each)[0]
+    account = max(each(counts), key=_rank_key)["account"] if counts else None
+    same = lambda e: (  # noqa: E731
+        e.get("provider", "razorpay"), e["kind"], e["status"], e["phase"], e["account"], e["provider_payment_id"],
+        e["donation_id"], e["amount_paise"], e["currency"], e["amount_deducted_paise"]) == (
+        "razorpay", "dispute", "closed", k["phase"], account, k["payment_id"], k["donation_id"], k["amount_paise"],
+        k["currency"], k["deducted_paise"])
+    since = lambda e: e["provider_event_at"] is not None and e["provider_event_at"] >= k["provider_at"]  # noqa: E731
+    stands = (not by(k["ended_at"]) and not (outcome == "won" and lost_before)
+              and not any(r["phase"] == k["phase"] and r["recorded_at"] > k["recorded_at"] and not by(r["answered_at"])
+                          for r in each(said))
+              and row["status"] == "closed" and not row["conflicting"] and row["phase"] == k["phase"]
+              and any(since(e) and same(e) for e in each(counts))
+              and not any(e["provider_event_at"] is None or rank(e["phase"]) > rank(k["phase"]) for e in each(counts))
+              and not any(since(e) and not same(e) for e in each(events)))
+    secured = bool(k["outside"]) and (cut is None or by(k["outside_at"]))
+    if stands and outcome == "lost":
+        row = {**row, "status": "lost", "amount_deducted_paise": row["amount_paise"]}
+    elif stands and secured:
+        row = {**row, "status": outcome}
+    elif not stands and (rank(row["phase"]) <= rank(k["phase"]) and (
+            row["status"] != outcome or (row["status"] == "won" and lost_before)
+            or (row["status"] == "lost" and row["amount_deducted_paise"] != k["amount_paise"]))
+            if row["status"] in ("won", "lost") else outcome == "lost" or lost_before):
+        row = {**row, "conflicting": True}  # it no longer counts, but no money comes back by a lapse
+    return row, (None if secured else "dispute_outcome_unsecured") if stands else \
+        "dispute_outcome_unconfirmed" if asks else None
+
+
+def outcome_states(states, reports) -> list:
+    """Every row a reference could have had with its confirmations, in whatever order they and its events committed."""
+    outcomes = {OUTCOMES[r["statement"]] for r in reports if r["answer"] == "confirmed"}
+    out = {}
+    for row in states:
+        rows = [row]
+        if row is not None and outcomes:
+            rows.append({**row, "conflicting": True})
+            if row["status"] == "closed":
+                rows += [{**row, "status": o, **({"amount_deducted_paise": row["amount_paise"]} if o == "lost" else {})}
+                         for o in outcomes]
+        for r in rows:
+            out.setdefault(None if r is None else tuple(sorted(r.items(), key=lambda kv: kv[0])), r)
+    return list(out.values())
 
 
 def _conflicting(group) -> bool:
@@ -625,11 +697,17 @@ CAT_TRIGGERS = """SELECT c.relname::text AS rel, t.tgname::text AS name, fn.nspn
     WHERE n.nspname = 'public' AND NOT t.tgisinternal AND c.relname = ANY(%(rels)s)"""
 # 6a-2.11 (run-7): every rewrite rule on a scoped relation; only a view's own ON SELECT "_RETURN" is expected
 CAT_RULES = """SELECT c.relname::text AS rel, c.relkind::text AS kind, r.rulename::text AS name,
-    r.ev_type::text AS event
+    r.ev_type::text AS event,
+    CASE WHEN r.rulename = '_RETURN' THEN pg_catalog.pg_get_viewdef(c.oid) END AS definition
     FROM pg_catalog.pg_rewrite r
     JOIN pg_catalog.pg_class c ON c.oid = r.ev_class
     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public' AND c.relname = ANY(%(rels)s)"""
+# 9159: the views whose text is pinned (spaces folded). The verifier reads the proof outside this database through this
+# one, so a redefined view would be believed. (No other view's text is checked: the rules above only refuse redirects.)
+VIEW_DEFINITIONS = {"provider_case_proofs": (
+    "SELECT id AS answer_id, (public.recovery_is_outside(id) IS TRUE) AS outside, "
+    "public.recovery_outside_at(id) AS outside_at FROM public.provider_case_answers a;")}
 CAT_FUNCTIONS = """SELECT n.nspname::text AS schema, p.proname::text AS name,
     pg_catalog.pg_get_function_identity_arguments(p.oid)::text AS args,
     format_type(p.prorettype, NULL)::text AS returns, l.lanname::text AS lanname, p.prokind::text AS prokind,
@@ -1354,6 +1432,7 @@ OWNED_RELATIONS = tuple(r for r in READ_RELATIONS if r != "alembic_version")  # 
 # (a view's own "_RETURN" is allowed). 0029 creates payment_integrity_current as a view.
 RELATION_KINDS = {"payment_evidence_rows": "v",  # 0157's view
                   "payment_integrity_current": "v", "payment_payout_blocks": "v",  # 0029's and 0084's views
+                  "payment_provider_current": "v", "payment_case_current": "v", "provider_case_proofs": "v",  # 9159's
                   "payment_refund_queue": "v"}  # 0076's view, watched from 0089
 SCHEMA_OWNER_CANDIDATES = frozenset({"pg_database_owner", OWNER})  # the exact one is derived in Phase 2B
 TRIGGER_RELS = (*PROTECTED_TABLES, *APPEND_ONLY_EVIDENCE, "donations")
@@ -1610,6 +1689,17 @@ _W4B_FNS = ("payment_payout_block_rows", "payment_payout_gate", "payment_payout_
             "payment_reversal_monitor_failed", "payout_blocks_in_force")  # 0084
 
 
+# 9159: the tables whose rows a guard trigger checks, those behind the payout fence, and who reads which column
+_CASE_RECORDED = ("administrator_persons", "provider_case_reports", "provider_case_answers")
+_CASE_FENCED = ("provider_case_reports", "provider_case_answers", "provider_case_ends")
+_CASE_COLUMNS = {
+    "provider_case_reports": {
+        "hyperchat_app": ("id", "donation_id", "dispute_ref", "statement", "actor_user_id", "recorded_at"),
+        "hyperchat_readonly": ("id", "donation_id", "dispute_ref", "payment_id", "phase", "statement", "amount_paise",
+                               "currency", "deducted_paise", "provider_at", "recorded_at")},
+    "provider_case_answers": {"hyperchat_app": ("id", "report_id", "answer", "actor_user_id", "recorded_at"),
+                              "hyperchat_readonly": ("id", "report_id", "answer", "recorded_at")},
+    "provider_case_ends": {"hyperchat_readonly": ("answer_id", "ended_at")}}
 HEAD_DELTAS = {
     "0034": _delta("the base: every value above"),
     "0035": _delta(
@@ -3618,6 +3708,82 @@ HEAD_DELTAS = {
                   **{(t, f"{t}_guard_truncate"): ("payment_evidence_guard", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))
                      for t in ("payment_owner_reversal_records", "payment_full_check_marks")}},
     ),
+    "9159": _delta(
+        "9159: a Razorpay dispute the provider only calls \"closed\" blocks its donation until two administrators, two persons, "
+        "confirmed what it meant. Four append-only owner-owned tables: the persons behind the accounts (no grant), the "
+        "reports, the answers and the answers that ended (single columns for hyperchat_app and hyperchat_readonly, never a "
+        "text or a hash), the last three behind the payout fence. payment_provider_current is 0157's view; "
+        "payment_integrity_current keeps its columns and shows it with the confirmed outcomes of payment_case_current; both "
+        "are readable where payment_integrity_current is. provider_case_report and provider_case_answer (EXECUTE "
+        "hyperchat_app, each with its own passkey) are the only writers, and the guard triggers refuse a row without that "
+        "grant. recovery_is_outside answers no until the register outside this database exists. "
+        "payment_payout_block_rows (two reasons), payment_reversal_monitor (nobody could confirm), "
+        "payment_razorpay_reconciler_record and payment_owner_reversal_record (they compare the provider's own word) keep "
+        "their signatures, owner and EXECUTE; payment_payout_block_rows also runs with jit off.",
+        functions={"payment_payout_block_rows": _fn("", "record", "sql", (*_SPT_ONLY, "jit=off"), "s"),
+                   "recovery_is_outside": _fn("p_entry uuid", "boolean", "sql", _SPT_ONLY, "s"),
+                   "recovery_outside_at": _fn("p_entry uuid", "timestamp with time zone", "sql", _SPT_ONLY, "s"),
+                   "provider_case_persons_problem": _fn("p_first uuid, p_second uuid, p_since timestamp with time zone",
+                                                        "text", "sql", _SPT_ONLY, "s"),
+                   "provider_case_person_available": _fn("p_reporter uuid, p_since timestamp with time zone", "boolean", "sql", _SPT_ONLY, "s"),
+                   "provider_case_fingerprint": _fn("p_ref text", "text", "sql", _SPT_ONLY, "s"),
+                   **{f"{t}_record": _fn("", "trigger", "plpgsql", _SPT_ONLY) for t in _CASE_RECORDED},
+                   "provider_case_report": _fn(
+                       "p_ref text, p_statement text, p_fingerprint text, p_reason text, p_evidence_ref text, "
+                       "p_evidence_sha256 text, p_money_moved boolean", "jsonb", "plpgsql", _SPT_ONLY),
+                   "provider_case_answer": _fn(
+                       "p_report uuid, p_answer text, p_reason text, p_own_check text, p_evidence_sha256 text, "
+                       "p_money_moved boolean", "jsonb", "plpgsql", _SPT_ONLY),
+                   "provider_case_read": _fn("p_actor uuid, p_ref text", "jsonb", "plpgsql", _SPT_ONLY, "s"),
+                   "administrator_person_set": _fn("p_user uuid, p_person text, p_reason text", "uuid", "plpgsql", _SPT_ONLY),
+                   "provider_cases_unread": _fn("p_listed text[], p_limit integer", "record", "sql", _SPT_ONLY, "s")},
+        pins={"recovery_is_outside": "eae33973ef370566288c4dbd1aa5ea87",  # md5(prosrc), computed from 9159's text
+              "recovery_outside_at": "286538411ba7651afa381fa53b37f98c",
+              "provider_case_persons_problem": "9b185dabb957d54f7fa12e584623f4ae",
+              "provider_case_person_available": "f2e24f9ef783718a57bd93dd95c804b6",
+              "provider_case_fingerprint": "669bd61230870734beb59d7c6fa6f51a",
+              "administrator_persons_record": "bf7637a74a318c01a12742cc839cce3f",
+              "provider_case_reports_record": "fb9da523c02ae8da897077448c94e550",
+              "provider_case_answers_record": "4007a11ce942cd7fff98959aa49949a8",
+              "provider_case_report": "57df00ca87eee91ff90919c93df2e18d",
+              "provider_case_answer": "795fe8950b48eec458f312719b2e3f23",
+              "provider_case_read": "e5f9645fcef8c7c672aa0d3a17b15013",
+              "administrator_person_set": "946abfdfb0503e4953a4f9b193dcb45a",
+              "provider_cases_unread": "620566009b583d79970f8a4f3c1cfd08",
+              "payment_payout_block_rows": "29ba945185f82cd9a16d99fbe87d6789",  # re-pinned, and the next three
+              "payment_reversal_monitor": "1185797afbf49e2f197de53440d2fc4f",
+              "payment_razorpay_reconciler_record": "c3a523ffee914a59b36b96d99a1ce69f",
+              "payment_owner_reversal_record": "5599ccd93136cf6d7235508940fae0a1"},
+        definers=frozenset({"recovery_is_outside", "recovery_outside_at", "provider_case_persons_problem",
+                            "provider_case_person_available", "provider_case_fingerprint", "provider_case_report",
+                            "provider_case_answer", "provider_case_read", "administrator_person_set",
+                            "provider_cases_unread", *(f"{t}_record" for t in _CASE_RECORDED)}),
+        fn_acls={**{n: frozenset({"hyperchat_app"}) for n in ("provider_case_report", "provider_case_answer",
+                                                              "provider_case_read")},
+                 **{n: frozenset({"hyperchat_app", "hyperchat_readonly"}) for n in ("recovery_is_outside",
+                                                                                    "recovery_outside_at")},
+                 "provider_cases_unread": frozenset({"hyperchat_paymonitor"}),
+                 **{n: frozenset() for n in ("provider_case_persons_problem", "provider_case_person_available",
+                                             "provider_case_fingerprint", "administrator_person_set",
+                                             *(f"{t}_record" for t in _CASE_RECORDED))}},
+        relations={"administrator_persons": {"data": False}, **{t: {"data": True} for t in _CASE_FENCED},
+                   "payment_provider_current": {"data": True}, "payment_case_current": {"data": False},
+                   "provider_case_proofs": {"data": True}},
+        table_acls={**{t: OWNER_ONLY for t in ("administrator_persons", *_CASE_FENCED)},
+                    **{v: {"hyperchat_app": ("SELECT",), "hyperchat_readonly": ("SELECT",)}
+                       for v in ("payment_provider_current", "payment_case_current", "provider_case_proofs")}},
+        column_acls={t: frozenset((c, g, "SELECT") for g, cols in grants.items() for c in cols)
+                     for t, grants in _CASE_COLUMNS.items()},
+        runtime_rights={t: frozenset() for t in ("administrator_persons", *_CASE_FENCED, "payment_provider_current",
+                                                 "payment_case_current", "provider_case_proofs")},
+        triggers={**{(t, f"{t}_payout_fence"): ("payout_source_fence", "AFTER", "STATEMENT",
+                                                frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"})) for t in _CASE_FENCED},
+                  **{(t, f"{t}_guard"): ("payment_evidence_guard", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"}))
+                     for t in ("administrator_persons", *_CASE_FENCED)},
+                  **{(t, f"{t}_guard_truncate"): ("payment_evidence_guard", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))
+                     for t in ("administrator_persons", *_CASE_FENCED)},
+                  **{(t, f"{t}_record"): (f"{t}_record", "BEFORE", "ROW", frozenset({"INSERT"})) for t in _CASE_RECORDED}},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
@@ -4139,6 +4305,10 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
     for rel, name in each(sort([(r["rel"], r["name"]) for r in each(cat["rules"])
                                 if not (r["name"] == "_RETURN" and r["event"] == "1" and r["kind"] in ("v", "m"))])):
         flag("rule", f"{rel}.{name}", f"unexpected_rule:{rel}:{name}")
+    for r in each(cat["rules"]):
+        if r["name"] == "_RETURN" and r["rel"] in VIEW_DEFINITIONS and \
+                " ".join((r.get("definition") or "").split()) != VIEW_DEFINITIONS[r["rel"]]:
+            flag("rule", r["rel"], f"view_definition:{r['rel']}")
 
     # §5.5 functions: exactly one row per name, every column pinned
     for name in fn_names:
@@ -4183,6 +4353,7 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
 # ── the verifier ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 class Verifier:
+    provider_rows, case_reports = None, {}  # 9159, set by load(): the provider's own rows, the reports by dispute
     smode = None  # OD-2 (0085): the Stripe dispute mode, set by load(); None at earlier heads and in unit fixtures
 
     def __init__(self, cur, first: dict, scope_kind: str, scope_id: str | None, *, budget=None,
@@ -4230,6 +4401,16 @@ class Verifier:
             self.evidence[r["donation_id"]].append(r)
         self.evals = {r["donation_id"]: r for r in each(q(EVALUATIONS))}
         self.all_events = q(self.stmt(ALL_EVENTS))
+        if head in HEAD_DELTAS and head >= "9159":
+            self.provider_rows, self.case_reports = defaultdict(list), defaultdict(list)
+            for r in each(q(PROVIDER_CURRENT)):
+                self.provider_rows[r["donation_id"]].append(r)
+            for r in each(q(CASE_REPORTS)):
+                self.case_reports[r["dispute_ref"]].append(r)
+                if r["answer"] == "confirmed":  # an answer, its end and its proof outside change the evidence too
+                    self.evidence[r["donation_id"]] += [
+                        {"donation_id": r["donation_id"], "provider_ref": r["dispute_ref"], "kind": "dispute", "recorded_at": t}
+                        for t in (r["answered_at"], r["ended_at"], r["outside_at"]) if t is not None]
         self.stripe_snaps = q(STRIPE_SNAPSHOTS) if head in HEAD_DELTAS and head >= "0085" else []
         at_0088 = head in HEAD_DELTAS and head >= "0088"
         self.blocks_at = at_0088  # I20 reads the view in its phase, after I10 (a broken definer would abort here)
@@ -4310,7 +4491,16 @@ class Verifier:
 
     def raw_events(self, did: str, ref: str) -> list[dict]:
         """Revision 7 §2.1: every recorded event of one stored ref, any donation, attribution or status."""
-        return self.events_by_ref.get(ref, [])
+        lost = [{"kind": "dispute", "provider_ref": ref, "provider_payment_id": r["payment_id"], "donation_id": r["donation_id"],
+                 "match_type": "payment", "phase": r["phase"], "status": "lost", "amount_paise": r["amount_paise"],
+                 "currency": r["currency"], "amount_deducted_paise": r["amount_paise"]}  # 9159: confirmed by two people
+                for r in self.budget.each(self.case_reports.get(ref, ()))
+                if (r["answer"], r["statement"]) == ("confirmed", "dispute_lost_in_full")]
+        return [*self.events_by_ref.get(ref, []), *lost] if lost else self.events_by_ref.get(ref, [])
+
+    def outcome_row(self, row, cut=None) -> tuple[dict, str | None]:
+        return outcome_of(row, self.case_reports.get(row["provider_ref"], ()),
+                          self.events_by_ref.get(row["provider_ref"], ()), cut, self.budget.each)
 
     def conceivable_fps(self, did: str, modes) -> tuple[str, object]:
         """Decision 5 / A1: the fingerprints of every evidence state the donation could have had under some commit
@@ -4323,8 +4513,9 @@ class Verifier:
         # the combination product is built incrementally: each ref is expanded only while the product can still
         # be in bound (its own expansion stops once its states alone prove it is not); exact up to the bound
         per_ref, combinations = [], len(modes)
-        for evs in self.budget.each(by_ref.values()):
-            states = ref_states(evs, did, self.budget.each, limit=ENUMERATION_BOUND // combinations)
+        for ref, evs in self.budget.each(by_ref.items()):
+            states = outcome_states(ref_states(evs, did, self.budget.each, limit=ENUMERATION_BOUND // combinations),
+                                    self.case_reports.get(ref, ()))
             per_ref.append(states)
             combinations *= len(states)
             if combinations > ENUMERATION_BOUND:  # inclusive: exactly 4 096 stays in bound
@@ -4560,6 +4751,11 @@ class Verifier:
                 elif r["kind"] == "refund" and r["status"] == "pending":
                     amount = r["amount_paise"] if r["amount_paise"] is not None else captured
                     out[(did, "refund_pending", min(amount, captured))] += 1
+            if self.provider_rows is not None:  # 9159: "closed" is no outcome until two people and the proof say so
+                for r in self.budget.each(self.provider_rows.get(did, ())):
+                    reason = self.outcome_row(r)[1]
+                    if reason and r["provider_payment_id"] == pid:
+                        out[(did, reason, captured)] += 1
             rev = self.reversals.get(did)
             if rev and rev["hold"] is not None:
                 out[(did, "accounting_hold", max(captured - rev["applied"], 0))] += 1
@@ -5155,7 +5351,8 @@ class Verifier:
 
     def nominal(self, donation, did, t, refs, stored, modes) -> bool:
         """S2: a recorded_at prefix within +-M of t reproduces (refs, stored) under every possible mode."""
-        states = [self.cut_rows(did, c) for c in self.budget.each(self.near_cuts(did, t))]
+        states = [[self.outcome_row(r, c)[0] for r in self.cut_rows(did, c)]
+                  for c in self.budget.each(self.near_cuts(did, t))]
         return all(any(e.hold is None and e.reversed_paise == stored
                        and accounting.counted_refs(donation, rows_c) == refs
                        for rows_c in self.budget.each(states) for e in [accounting.evaluate_in_mode(donation, rows_c, m)])
@@ -5396,16 +5593,21 @@ class Verifier:
         return self.report()
 
     def view_replica(self):
-        """The verifier's cut replica of 0029's view must equal the view at cut = infinity (no silent drift)."""
+        """The verifier's cut replica of 0029's view must equal the view at cut = infinity (no silent drift). From 9159 that
+        is payment_provider_current, and payment_integrity_current must equal it with the confirmed outcomes."""
         b = self.budget
         for did in b.each(b.sort(b.collect(self.current, self.evidence))):
             if did not in self.donations or not self.in_scope_donation(did):
                 continue
             mine = self.cut_rows(did, "infinity")
-            view = b.sort(self.current.get(did, []), key=lambda r: r["provider_ref"])
-            if len(mine) != len(view) or any(dict(x) != dict(y) for x, y in b.each(zip(mine, view))):  # pairwise
-                self.add("I10", "structural", "view", "payment_integrity_current", problem="view_replica_mismatch",
-                         donation=did)
+            pairs = [("payment_integrity_current", mine, self.current)]
+            if self.provider_rows is not None:
+                pairs = [("payment_provider_current", mine, self.provider_rows),
+                         ("payment_integrity_current", [self.outcome_row(r)[0] for r in b.each(mine)], self.current)]
+            for name, rows, stored in pairs:
+                view = b.sort(stored.get(did, []), key=lambda r: r["provider_ref"])
+                if len(rows) != len(view) or any(dict(x) != dict(y) for x, y in b.each(zip(rows, view))):  # pairwise
+                    self.add("I10", "structural", "view", name, problem="view_replica_mismatch", donation=did)
 
     def report(self) -> dict:
         b = self.budget
@@ -5588,7 +5790,8 @@ def verify(conn: psycopg.Connection, *, creator: str | None = None, donation: st
 
 # §2.7.2: the approved data statements (exact module constants); each is read through a bounded cursor
 _APPROVED_SQL = frozenset({
-    FIRST, DONATIONS, STREAMERS, TOTALS, HISTORY, REVERSALS, CURRENT, EVIDENCE, ALL_EVENTS, EVALUATIONS, STATE, EVENTS,
+    FIRST, DONATIONS, STREAMERS, TOTALS, HISTORY, REVERSALS, CURRENT, PROVIDER_CURRENT, CASE_REPORTS, EVIDENCE, ALL_EVENTS,
+    EVALUATIONS, STATE, EVENTS,
     STRIPE_SNAPSHOTS, BLOCKS_VIEW, ALERT_GAPS, ADOPTION_GAPS, RECONCILER_FINDINGS, RECONCILER_LAST_SEEN,
     RUNS, CUT_ROWS, REF_EVENTS, FP_SETS, EVIDENCE_CUTS, FP_CUT, FP_NOW, CAT_ROLES, CAT_MEMBERS_16, CAT_MEMBERS_15,
     CAT_DATABASE, CAT_RELATIONS, CAT_SCHEMA, CAT_TABLE_RIGHTS, CAT_TABLE_RIGHTS_17, CAT_COLUMN_RIGHTS, CAT_FUNCTION_RIGHTS,

@@ -406,12 +406,16 @@ def drop_synthetic_payment_evidence() -> None:
         snaps = owner.execute("SELECT to_regclass('public.stripe_charge_snapshots')").fetchone()[0]
         # 0157 (Q92-G5): the owner's records (append-only, RESTRICT on donations)
         owner_records = owner.execute("SELECT to_regclass('public.payment_owner_reversal_records')").fetchone()[0]
+        # 9159: what two people said about a closed dispute (append-only, RESTRICT on donations)
+        cases = owner.execute("SELECT to_regclass('public.provider_case_reports')").fetchone()[0]
         guards = EVIDENCE_GUARDS + ((("payment_integrity_pending", "payment_integrity_pending_guard"),)
                                     if pending else ()) + (((
                                         "payment_evidence_mismatch_resolutions",
                                         "payment_evidence_mismatch_resolutions_guard"),) if resolved else ()) + (
             (("stripe_charge_snapshots", "stripe_charge_snapshots_guard"),) if snaps else ()) + (
-            (("payment_owner_reversal_records", "payment_owner_reversal_records_guard"),) if owner_records else ())
+            (("payment_owner_reversal_records", "payment_owner_reversal_records_guard"),) if owner_records else ()) + (
+            tuple((t, f"{t}_guard") for t in ("provider_case_ends", "provider_case_answers", "provider_case_reports"))
+            if cases else ())
         with owner.transaction():
             for table, guard in guards:
                 owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {guard}")
@@ -425,6 +429,12 @@ def drop_synthetic_payment_evidence() -> None:
             if resolved:
                 owner.execute(f"DELETE FROM public.payment_evidence_mismatch_resolutions WHERE webhook_event_id IN "
                               f"{synthetic_events}", params)
+            if cases:
+                of = f"(SELECT id FROM public.provider_case_reports WHERE donation_id IN {SYNTHETIC_DONATIONS})"
+                owner.execute("DELETE FROM public.provider_case_ends WHERE answer_id IN (SELECT id FROM "
+                              f"public.provider_case_answers WHERE report_id IN {of})", params)
+                owner.execute(f"DELETE FROM public.provider_case_answers WHERE report_id IN {of}", params)
+                owner.execute(f"DELETE FROM public.provider_case_reports WHERE id IN {of}", params)
             if owner_records:
                 owner.execute(f"DELETE FROM public.payment_owner_reversal_records WHERE donation_id IN "
                               f"{SYNTHETIC_DONATIONS}", params)

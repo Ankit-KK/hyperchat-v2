@@ -13,6 +13,7 @@ import pytest
 
 from app.payments import verify
 from app.payments.verify import OWNER, OWNER_ONLY, _delta, _fn, head_expectations, i10_problems
+from tests.migrations_once import migration_files
 from tests.payments import receipt_standin
 from tests.payments import verify_head_snapshot as snapshot
 from tests.payments.test_verify_rev7_units import (
@@ -3009,11 +3010,12 @@ FIXTURE_RESERVES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{
 def _both_directions(head):
     (path,) = VERSIONS_DIR.glob(f"{head}_*.py")
     for way in ("upgrade", "downgrade"):
-        spec = importlib.util.spec_from_file_location("_both" + head, path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        module.op = op = _RecordingOp()
-        getattr(module, way)()
+        with migration_files():
+            spec = importlib.util.spec_from_file_location("_both" + head, path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            module.op = op = _RecordingOp()
+            getattr(module, way)()
         yield module, op.statements
 
 
@@ -3312,7 +3314,9 @@ def test_the_sync_controls_keep_every_earlier_source_of_the_history_and_put_its_
     path = next(VERSIONS_DIR.glob(f"{CONTROLS_HEAD}_*.py"))
     spec = importlib.util.spec_from_file_location("_m0156_units", path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    with migration_files():
+        spec.loader.exec_module(module)
+        monkeypatch.setattr(module, "_HERE", tmp_path)  # the first change of a name loads the file once more
     old = hashlib.md5(module.OLD_CLOSED_SQL.split("$$")[1].encode()).hexdigest()
     before = [d["pins"][HISTORY_FN] for h, d in verify.HEAD_DELTAS.items() if h < CONTROLS_HEAD and HISTORY_FN in d["pins"]]
     assert old == before[-1] and set(module.OLD_SOURCES) < set(module.CLOSED_SOURCES)
@@ -3323,7 +3327,6 @@ def test_the_sync_controls_keep_every_earlier_source_of_the_history_and_put_its_
     assert text[text.index("def downgrade"):].count("_recreate_closed(OLD_CLOSED_SQL)") == 1
     # a migration before it that adds a source is followed by itself; one after it is not; two are refused
     later = "HISTORY_SQL = 'its text'\nHISTORY_SOURCES = (('its_table',),)\nHISTORY_COLUMNS = {'its_table': ['at']}\n"
-    monkeypatch.setattr(module, "_HERE", tmp_path)
     (tmp_path / "0157_after.py").write_text(later, encoding="utf-8")
     assert module._history_before()[0] == module._HISTORY.CLOSED_SQL
     (tmp_path / "0150_before.py").write_text(later, encoding="utf-8")
@@ -3332,3 +3335,81 @@ def test_the_sync_controls_keep_every_earlier_source_of_the_history_and_put_its_
     (tmp_path / "0126_before.py").write_text(later, encoding="utf-8")
     with pytest.raises(ValueError):
         module._history_before()
+
+
+SECOND_PERSON_HEAD = "9159"  # two people say what a "closed" dispute meant
+FIXTURE_SECOND = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SECOND_PERSON_HEAD}.json")).read_text(
+    encoding="utf-8"))
+SECOND_REPLACED = {"payment_payout_block_rows", "payment_reversal_monitor", "payment_razorpay_reconciler_record",
+                   "payment_owner_reversal_record"}
+
+
+def test_the_second_person_head_adds_its_functions_tables_and_views_and_changes_four_functions_only():
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(SECOND_PERSON_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(SECOND_PERSON_HEAD))
+    assert snapshot.digest(snap) == FIXTURE_SECOND["heads"][SECOND_PERSON_HEAD]
+    assert snap == FIXTURE_SECOND["snapshots"][FIXTURE_SECOND["heads"][SECOND_PERSON_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, SECOND_PERSON_HEAD) == FIXTURE_SECOND["behaviours"][
+        FIXTURE_SECOND["behaviour_heads"][SECOND_PERSON_HEAD]]
+    new = set(snap["functions"]) - set(before["functions"])
+    assert len(new) == 13 and set(snap["definers"]) - set(before["definers"]) == new
+    app, both = ["hyperchat_app"], ["hyperchat_app", "hyperchat_readonly"]
+    assert {n: r for n in new if (r := snap["fn_acls"][n])} == {
+        "provider_case_report": app, "provider_case_answer": app, "provider_case_read": app, "recovery_is_outside": both,
+        "recovery_outside_at": both, "provider_cases_unread": ["hyperchat_paymonitor"]}
+    assert {n for n in before["pins"] if snap["pins"][n] != before["pins"][n]} == SECOND_REPLACED
+    rows = "payment_payout_block_rows"  # its one change of header: jit off
+    held = {**before["functions"], rows: {**before["functions"][rows], "proconfig": [
+        "search_path=pg_catalog, pg_temp", "jit=off"]}}
+    assert {n: snap["functions"][n] for n in held} == held
+    for k in ("fn_acls", "triggers"):
+        assert {n: snap[k][n] for n in before[k]} == before[k], k
+    fenced = ("provider_case_reports", "provider_case_answers", "provider_case_ends")
+    tables = ("administrator_persons", *fenced)
+    assert all(snap["runtime_rights"][t] == [] for t in tables)
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        f"{t}.{t}_{s}" for t in tables for s in ("guard", "guard_truncate")} | {
+        f"{t}.{t}_payout_fence" for t in fenced} | {f"{t}.{t}_record" for t in tables[:3]}
+    for k in ("roles", "owners", "memberships"):
+        assert snap[k] == before[k], k
+    # single columns, never a reason, a reference, a hash, a passkey's grant or, outside the audit log, an administrator
+    added = {tuple(row) for row in snap["column_acl"]} - {tuple(row) for row in before["column_acl"]}
+    assert len(added) == 28 and {t for t, *_ in added} == set(fenced) and {p for *_, p in added} == {"SELECT"}
+    assert {(t, g) for t, c, g, _ in added if c == "actor_user_id"} == {(t, "hyperchat_app") for t in fenced[:2]}
+    assert found(at(SECOND_PERSON_HEAD), SECOND_PERSON_HEAD) == []
+
+
+def test_the_second_person_pins_and_the_four_texts_put_back_are_those_of_the_migration():
+    """Computed from the text, so a changed body without its pin fails here, before any database."""
+    from tests.payments.test_second_person_units import M
+
+    def md5(sql):
+        return [hashlib.md5(body.encode()).hexdigest() for body in sql.split("$$")[1::2]]
+    pins = verify.HEAD_DELTAS[SECOND_PERSON_HEAD]["pins"]
+    texts = [getattr(M, n) for n in ("OUTSIDE_SQL", "PROBLEM_SQL", "AVAILABLE_SQL", "FINGERPRINT_SQL", "GUARDS_SQL",
+                                     "REPORT_SQL", "ANSWER_SQL", "READ_SQL", "PERSON_SET_SQL", "UNREAD_SQL",
+                                     "BLOCK_ROWS_NEW", "MONITOR_NEW", "RZ_RECORD_NEW", "OWNER_RECORD_NEW")]
+    assert sorted(h for sql in texts for h in md5(sql)) == sorted(pins.values())
+    assert set(M.PINS_BEFORE) == SECOND_REPLACED
+    for name, sql in (("payment_payout_block_rows", M._M157.BLOCK_ROWS_NEW), ("payment_reversal_monitor", M._M157.MONITOR_NEW),
+                      ("payment_razorpay_reconciler_record", M._M157.RZ_RECORD_SQL),
+                      ("payment_owner_reversal_record", M._M157.OWNER_RECORD_SQL)):
+        earlier = [d["pins"][name] for h, d in verify.HEAD_DELTAS.items() if h < SECOND_PERSON_HEAD and name in d["pins"]][-1]
+        assert md5(sql) == [earlier] == [M.PINS_BEFORE[name]], name
+
+
+def test_the_view_the_verifier_reads_the_proof_through_is_pinned_to_its_text():
+    """A database owner could redefine it to say "outside" without the proof, and no other check would tell."""
+    cat = at(SECOND_PERSON_HEAD)
+    cat["rules"].append({**_rule("provider_case_proofs", "_RETURN", "1", "v"),
+                         "definition": " SELECT id AS answer_id,\n    true AS outside,\n    now() AS outside_at\n"
+                                       "   FROM public.provider_case_answers a;"})
+    assert found(cat, SECOND_PERSON_HEAD) == ["view_definition:provider_case_proofs"]
+
+
+def test_the_pinned_view_text_is_accepted_whatever_its_line_breaks():
+    cat = at(SECOND_PERSON_HEAD)
+    text = verify.VIEW_DEFINITIONS["provider_case_proofs"].replace(" FROM", "\n   FROM").replace(", ", ",\n    ")
+    cat["rules"].append({**_rule("provider_case_proofs", "_RETURN", "1", "v"), "definition": " " + text})
+    assert found(cat, SECOND_PERSON_HEAD) == []

@@ -34,15 +34,17 @@ FULLY_REVERSED = ("EXISTS (SELECT 1 FROM public.donation_reversals fr WHERE fr.d
 
 # PAY-15 stage 5 (D6, D2; S5-D1, S5-D2): the creator's coarse per-donation flag. A hold wins over an applied reversal,
 # which wins over an open dispute; no hold code, F-BOTH or provider detail is ever exposed. under_review and reversed
-# come from the accounting state; dispute_open (OD-12, W4 B) from the current evidence (payment_integrity_current, which
+# come from the accounting state; dispute_open (OD-12, W4 B) from the current evidence (payment_case_current, which
 # the API role reads; the dashboard repository is the only caller).
 REVERSAL_FLAG = ("(CASE WHEN dr.hold IS NOT NULL THEN 'under_review' "
                  "WHEN COALESCE(dr.applied_reversed_paise, 0) > 0 THEN 'reversed' "
                  # OD-12 (W4 B): an open dispute is read from the current evidence of the completing payment, so it
                  # shows while accounting is off and for a Stripe donation (whose F-OPEN the core never sets)
-                 "WHEN EXISTS (SELECT 1 FROM public.payment_integrity_current ic WHERE ic.donation_id = d.id "
+                 # and a "closed" that names no outcome stays open for the creator until two people say it (9159)
+                 "WHEN EXISTS (SELECT 1 FROM public.payment_case_current ic WHERE ic.donation_id = d.id "
                  "AND ic.kind = 'dispute' AND ic.provider_payment_id = d.provider_payment_id "
-                 "AND ic.status IN ('open', 'under_review', 'action_required')) THEN 'dispute_open' END)")
+                 "AND (ic.status IN ('open', 'under_review', 'action_required') OR ic.outcome_needed "
+                 "OR (ic.outcome_report_id IS NOT NULL AND ic.outcome_secured IS NOT TRUE))) THEN 'dispute_open' END)")
 
 # Goal progress (D5: the active goal window only; ended goals are not rewritten): paid and approved donations since
 # the goal was activated. One query for the public page and the realtime / OBS goal-progress event.

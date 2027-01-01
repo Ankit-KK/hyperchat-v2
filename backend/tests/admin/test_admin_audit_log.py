@@ -1,6 +1,7 @@
 """GET /api/v1/admin/audit (18.11): what it shows, what it must never show, and that it only reads."""
 
 import asyncio
+import hashlib
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -92,6 +93,15 @@ def test_a_real_change_shows_who_and_what_but_not_the_note(app):
 
 ACTOR, CREATOR, ACCOUNT, APPLICATION, AGENCY, AFFILIATION, INVOICE, HOLD, EVENT = (str(uuid.uuid4()) for _ in range(9))
 X = str(uuid.uuid4())  # any other required id
+CASE = str(uuid.uuid4())
+
+
+def text_hashes(*columns: str) -> dict:
+    """9159: each text's hash as the guard writes it (the fixture's tables have the CHECKs, not the trigger)."""
+    return {"text_salt": X, **{c: PII for c in columns},
+            **{f"{c}_sha256": hashlib.sha256(f"{X}|{c}|{PII}".encode()).hexdigest() for c in columns}}
+
+
 RESOLVED = "captured_without_donation_resolved"
 # (table, columns, the expected (action, actor_type, has_note), or None when the row must not appear)
 LIFT = str(uuid.uuid4())
@@ -189,6 +199,14 @@ ROWS = [
         provider_ref="rfnd_A", provider_payment_id="pay_A", provider_status="processed", status="processed",
         amount_paise=1, currency="INR", shown_at=NOW, evidence_sha256="0" * 64, actor_user_id=ACTOR, grant_id=X,
         reason=PII), ("reversal_recorded", "account", True)),
+    ("provider_case_reports", dict(  # 9159
+        id=CASE, payment_id="pay_A", donation_id=X, dispute_ref="disp_A", phase="chargeback", statement="dispute_won",
+        amount_paise=1, currency="INR", deducted_paise=0, provider_at=NOW, money_moved=False, evidence_sha256="0" * 64,
+        fingerprint="0" * 64, actor_user_id=ACTOR, grant_id=X, **text_hashes("reason", "evidence_ref")),
+     ("dispute_won_reported", "account", True)),
+    ("provider_case_answers", dict(
+        report_id=CASE, answer="confirmed", evidence_sha256="0" * 64, money_moved=False, actor_user_id=ACTOR, grant_id=X,
+        **text_hashes("reason", "own_check")), ("dispute_won_confirmed", "account", True)),
     ("system_alerts", dict(source="payments", severity="info", message=PII, context=(
         f'{{"kind": "{RESOLVED}", "payment_id": "pay_{X}", "refund_id": "{PII}", "actor_user_id": "{ACTOR}"}}')),
      ("capture_resolved", "account", False)),
@@ -225,7 +243,8 @@ def every_table(monkeypatch):
                                        (key, AGENCY))
                 for n, (table, cols, _) in enumerate(ROWS):
                     at = {"agency_payee_verifications": "verified_at",
-                          "payment_owner_reversal_records": "recorded_at"}.get(table, "created_at")
+                          "payment_owner_reversal_records": "recorded_at", "provider_case_reports": "recorded_at",
+                          "provider_case_answers": "recorded_at"}.get(table, "created_at")
                     cols = {**cols, at: NOW + timedelta(minutes=n)} if table != "kyc_payout_holds" else cols
                     await conn.execute(f"INSERT INTO audit_fixture.{table} ({', '.join(cols)}) "
                                        f"VALUES ({', '.join(['%s'] * len(cols))})", list(cols.values()))
@@ -265,7 +284,8 @@ def test_every_table_shows_its_events_and_never_a_name_a_note_or_a_payment_id(ev
     assert (change["from_status"], change["to_status"]) == ("streamer/active", "user/inactive/creator_link_changed")
     assert change["proof"] == "session"
     assert {e["action"]: e["proof"] for e in events if e["proof"]} == {
-        "account_changed": "session", "google_account_linked": "operator"}
+        "account_changed": "session", "google_account_linked": "operator", "dispute_won_reported": "passkey",
+        "dispute_won_confirmed": "passkey"}
     assert every_table(subject=CREATOR, area="accounts")[1] == 1  # the linked creator finds it
 
 
@@ -276,4 +296,5 @@ def test_an_agency_id_finds_everything_recorded_under_the_agency(every_table):
     assert every_table(actor=ACTOR, area="kyc")[1] == 2
     # over every area: another alert kind's malformed actor must not fail the list
     # 18: 0120's refused termination request and 0157's owner record of a lost reversal are one event by ACTOR each
-    assert every_table(actor=ACTOR)[1] == 18
+    # 9159: a report on a closed dispute and its answer
+    assert every_table(actor=ACTOR)[1] == 20

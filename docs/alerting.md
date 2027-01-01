@@ -74,6 +74,12 @@ which raises one `alerts_rate_limited`.)
 - **Payment holds:** the loop reads the hold from the health row that checkout writes. The payments code is not changed while the PAY-15 soak runs. `network_error` is transient (checkout answers 502), so it is never alerted. The loop remembers which holds it has alerted, each only after its alert was written: a hold over the hourly limit, or after a failed write, is tried again at the next scan. After a worker restart, a hold that already has an alert with the same code is not alerted again.
 - **Backups:** no backend code path reports a backup failure, so backups have no alert here. Backup and off-site failures stay with the host's systemd `OnFailure` units from the S0-6 monitoring work. Those units are installed on the server and are not in this repository.
 
+Migration 9159 (a placeholder number; two people for a closed Razorpay dispute) adds three kinds under `payments_reversals`,
+written only by the database, with ids and never a name, an amount or a reason: `second_person_confirmed` (info: a second
+administrator confirmed a report), `second_person_missing` (critical: a report waits and no other person can answer it; once
+a day for each case) and `second_person_same` (critical: a later entry in the list of persons shows that both people of a
+confirmation are one person).
+
 Migration 0151 (financial reports) adds `report_not_reconciled` (critical: the figures do not reconcile with the
 ledger, or real, test and unclassified do not add up to a total; nothing was stored) and `report_opening_mismatch` (error: a month's opening differs from the previous month's
 stored closing; nothing was stored), both written by the database, source `reports`.

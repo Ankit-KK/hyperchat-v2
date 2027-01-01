@@ -325,6 +325,7 @@ class FakeRazorpay:
     def __init__(self, captured=(), orders=None, error=None):
         self.captured, self.orders, self.error, self.calls = list(captured), orders or {}, error, []
         self.reversals, self.reversal_error = {"refunds": [], "disputes": []}, None  # (created, item) each: Q92-G4
+        self.by_id = {}  # 9159: GET /disputes/{id}
 
     async def captured_payments(self, account, from_ts, to_ts, *, max_pages):
         self.calls.append(("list", from_ts, to_ts))
@@ -343,6 +344,12 @@ class FakeRazorpay:
         if self.reversal_error == kind:
             raise RazorpayError("page_cap")
         return [item for created, item in self.reversals[kind] if from_ts <= created <= to_ts]
+
+    async def dated_dispute(self, account, dispute_id):
+        self.calls.append(("dispute", dispute_id))
+        if dispute_id not in self.by_id:
+            raise RazorpayError("not_found")
+        return self.by_id[dispute_id], None
 
     async def order_payments(self, account, order_id):
         self.calls.append(("order", order_id))
@@ -464,13 +471,13 @@ def test_44_the_monitor_can_alert_but_never_finalize_credit_or_record_evidence(q
             WHERE n.nspname = 'public' AND has_function_privilege('hyperchat_paymonitor', p.oid, 'EXECUTE')
               AND p.prosecdef ORDER BY 1""").fetchall()
     # 0084 (W4 B): the payout gate (read) and the reversal monitor's alerts and run record; 0088 (W8): the Stripe
-    # monitor's expiry alerts, the reconciler's findings and the coverage (read); 0157 (Q92-G4): the same for Razorpay
+    # monitor's expiry alerts, the reconciler's findings and the coverage (read); 0157 (Q92-G4): the same for Razorpay; 9159: which disputes to read by id
     assert [r[0] for r in rights] == ["payment_monitor_alert", "payment_monitor_expiry_alerts",
                                       "payment_monitor_heartbeat", "payment_payout_gate",
                                       "payment_razorpay_coverage", "payment_razorpay_reconciler_record",
                                       "payment_reconciler_record",
                                       "payment_reversal_monitor", "payment_reversal_monitor_failed",
-                                      "payment_stripe_coverage"]
+                                      "payment_stripe_coverage", "provider_cases_unread"]
 
 
 def test_45_and_41_checkout_readiness_refuses_while_the_monitor_or_0054_is_missing(quiet_alerts):

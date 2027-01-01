@@ -110,6 +110,8 @@ def _block(sid: str, reason: str) -> None:
 
 REASONS = ("inquiry_open", "chargeback_open", "chargeback_appeal", "refund_pending", "accounting_hold", "evaluation_pending",
            "reconciliation_mismatch", "reconciler_unmatched")
+# 9159's two need two administrators with passkeys: their cases are in test_second_person_more_db.py
+ELSEWHERE = ("dispute_outcome_unconfirmed", "dispute_outcome_unsecured")
 
 
 def _new(conn, sids: list[str], at) -> list[tuple]:
@@ -175,9 +177,10 @@ def test_only_the_owner_may_ask_for_a_list_of_creators():
             "NOT EXISTS (SELECT 1 FROM aclexplode(COALESCE(proacl, acldefault('f', proowner))) a WHERE a.grantee <> proowner) "
             "FROM pg_proc WHERE oid = %s::regprocedure", (OF,)).fetchone() == (
                 "s", True, ["search_path=pg_catalog, pg_temp", "jit=off"], True, True)
-        # this one function only: no other, no role and no database
-        assert conn.execute("SELECT oid::regprocedure::text FROM pg_proc WHERE proconfig::text LIKE '%jit%'").fetchall() == [
-            ("payout_blocks_of(uuid[],timestamp with time zone)",)]
+        # these two functions only (the second since 9159): no other, no role and no database
+        assert conn.execute("SELECT oid::regprocedure::text FROM pg_proc WHERE proconfig::text LIKE '%jit%' "
+                            "ORDER BY proname").fetchall() == [
+            ("payment_payout_block_rows()",), ("payout_blocks_of(uuid[],timestamp with time zone)",)]
         assert conn.execute("SELECT count(*) FROM pg_db_role_setting WHERE setconfig::text LIKE '%jit%'").fetchone() == (0,)
 
 
@@ -218,7 +221,7 @@ def test_every_reason_of_the_list_is_covered_here():
     """A migration that adds a reason has to add it to REASONS too."""
     with fixture_db() as conn:
         text = conn.execute("SELECT prosrc FROM pg_proc WHERE oid = %s::regprocedure", (ROWS,)).fetchone()[0]
-    assert _reasons(text) == set(REASONS)
+    assert _reasons(text) == set(REASONS) | set(ELSEWHERE)
 
 
 def test_one_donation_with_two_blocks_keeps_both_rows():

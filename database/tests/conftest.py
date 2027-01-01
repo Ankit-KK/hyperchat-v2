@@ -12,7 +12,7 @@ _LOAD_ONCE = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_LOAD_ONCE)
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def load_once():
     return _LOAD_ONCE
 

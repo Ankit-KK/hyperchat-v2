@@ -1183,14 +1183,20 @@ class _RecordingOp:
 def _migration_statements(path) -> list[str]:
     """The SQL a migration's upgrade() executes, rendered (module-level names resolved)."""
     import importlib.util
-    spec = importlib.util.spec_from_file_location("_m" + path.name[:4], path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    module.op = op = _RecordingOp()
-    for sibling in vars(module).values():  # an earlier migration whose helpers this one calls: their SQL is its own
-        if hasattr(sibling, "down_revision"):
-            sibling.op = op
-    module.upgrade()
+
+    def load(name, file):
+        spec = importlib.util.spec_from_file_location(name, file)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    # a late migration's chain loads the same files thousands of times: each once per call, shared with no other call
+    with load("_load_once", VERSIONS_DIR.parent / "load_once.py").migration_files():
+        module = load("_m" + path.name[:4], path)
+        module.op = op = _RecordingOp()
+        for sibling in vars(module).values():  # an earlier migration whose helpers this one calls: their SQL is its own
+            if hasattr(sibling, "down_revision"):
+                sibling.op = op
+        module.upgrade()
     return op.statements
 
 

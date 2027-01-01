@@ -61,6 +61,8 @@ OLDER = {
     ("POST", "/agency-invoices/{invoice_id}/payment/void"): "agency_invoice_events",
     ("POST", "/payments/captured-without-donation/{payment_id}/resolve"): "system_alerts",
     ("POST", "/payments/lost-reversals/{donation_id}"): "payment_owner_reversal_records",
+    ("POST", "/payments/provider-cases/{dispute_ref}/reports"): "provider_case_reports",  # 9159
+    ("POST", "/payments/provider-cases/reports/{report_id}/answer"): "provider_case_answers",
     # closed tables: only that it happened
     ("POST", "/payments/refund-queue/{payment_id}/confirm"): "admin_closed_history",
     ("POST", "/ledger/settlements/import"): "admin_closed_history",

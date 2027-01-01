@@ -119,6 +119,12 @@ _ARMS = (
          actor_id=f"(CASE WHEN {_RESOLVED} THEN t.context->>'actor_user_id' END)::uuid", where=_RESOLVED),
     _arm("payments", "payment_owner_reversal_records", action="'reversal_recorded'", subject="'donation'",  # 0157
          subject_id="t.donation_id", at="t.recorded_at", actor_id="t.actor_user_id", note="true"),
+    # 9159: what a "closed" dispute meant, by two people. The guards refuse a row without that person's passkey
+    _arm("payments", "provider_case_reports", action="t.statement || '_reported'", subject="'donation'",
+         subject_id="t.donation_id", at="t.recorded_at", actor_id="t.actor_user_id", note="true", proof="'passkey'"),
+    _arm("payments", "provider_case_answers", action="r.statement || '_' || t.answer", subject="'donation'",
+         subject_id="r.donation_id", at="t.recorded_at", actor_id="t.actor_user_id", note="true", proof="'passkey'",
+         join="JOIN public.provider_case_reports r ON r.id = t.report_id"),
     # 0114. `agency` is the second id the subject filter also matches: the linked creator, the new or the previous owner
     _arm("accounts", "admin_account_events", action="t.action", subject="COALESCE(t.subject_type, 'platform')",
          subject_id="t.subject_id", actor_id="t.actor_user_id", agency="t.related_id",

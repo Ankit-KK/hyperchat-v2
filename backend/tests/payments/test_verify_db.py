@@ -8,6 +8,7 @@ SELECT-only statement log, unchanged data checksums (the verifier modifies nothi
 the view replica, Erratum 1 cases A-C and A-1 to A-5, I1-I15 fixtures, the M-series, IR5-T1 (CE-2 with a real lock
 wait) and IR6 on real reports."""
 
+import hashlib
 import json
 import os
 import random
@@ -109,7 +110,8 @@ class DB:
     def evidence(self, did, pid, kind, ref, status, amount=10000, *, deducted=None, currency="INR",
                  match="payment", at=0, phase="chargeback"):
         event_type = {"processed": "refund.processed", "pending": "refund.created", "lost": "payment.dispute.lost",
-                      "won": "payment.dispute.won", "open": "payment.dispute.created"}[status]
+                      "won": "payment.dispute.won", "open": "payment.dispute.created",
+                      "closed": "payment.dispute.closed"}[status]
         with self.owner() as c:  # 0053: only the receive definer writes evidence for the API; fixture as the owner
             wid = c.execute(
                 "INSERT INTO public.payment_webhook_events (event_id, event_type, account, provider_payment_id, "
@@ -3426,6 +3428,60 @@ def test_0157_the_verifier_replays_which_owner_records_and_signed_events_count(v
     # I13 "processed" is the class of a settled donation that agrees (as in test_m16_cr1): the only entry, nothing else
     report = pre_a5c(vdb.verify(donation=clean))
     assert [(f["invariant"], f["class"], f["entity_id"]) for f in report["findings"]] == [("I13", "processed", clean)]
+
+
+def _second_person(vdb, did, pid, ref, statement, answer="confirmed") -> None:
+    """9159: a report and its answer as their functions write them (fixture as the owner; the guards ask for a passkey)."""
+    tables = ("provider_case_reports", "provider_case_answers")
+    text = "a synthetic report about a closed dispute"
+
+    def hashed(field: str) -> str:
+        return hashlib.sha256(f"{SALT}|{field}|{text}".encode()).hexdigest()
+    with vdb.owner() as c:
+        for t in tables:
+            c.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER {t}_record")
+        rid = c.execute(
+            "INSERT INTO public.provider_case_reports (payment_id, donation_id, dispute_ref, phase, statement, amount_paise, "
+            "currency, deducted_paise, provider_at, money_moved, text_salt, reason, reason_sha256, evidence_ref, "
+            "evidence_ref_sha256, evidence_sha256, fingerprint, actor_user_id, grant_id) VALUES (%s, %s, %s, 'chargeback', "
+            "%s, 10000, 'INR', 0, to_timestamp(1800000000), %s, %s, %s, %s, %s, %s, repeat('0', 64), repeat('0', 64), "
+            "gen_random_uuid(), gen_random_uuid()) RETURNING id",
+            (pid, did, ref, statement, statement != "dispute_won", SALT, text, hashed("reason"), text,
+             hashed("evidence_ref"))).fetchone()[0]
+        c.execute(
+            "INSERT INTO public.provider_case_answers (report_id, answer, text_salt, reason, reason_sha256, own_check, "
+            "own_check_sha256, evidence_sha256, money_moved, actor_user_id, grant_id) VALUES (%s, %s, %s, %s, %s, %s, %s, "
+            "repeat('0', 64), %s, gen_random_uuid(), gen_random_uuid())",
+            (rid, answer, SALT, text, hashed("reason"), text, hashed("own_check"), statement != "dispute_won"))
+        for t in tables:
+            c.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER {t}_record")
+
+
+SALT = "7d0a4c1e-5b52-4c8a-9a63-0f3e5b1c2d4f"
+
+
+@pytest.mark.parametrize("statement, answer, shown, reason", [
+    (None, None, "closed", "dispute_outcome_unconfirmed"),
+    ("dispute_won", "rejected", "closed", "dispute_outcome_unconfirmed"),
+    ("dispute_won", "confirmed", "closed", "dispute_outcome_unsecured"),  # nothing is outside this server yet
+    ("dispute_lost_in_full", "confirmed", "lost", "dispute_outcome_unsecured"),
+])
+def test_9159_the_verifier_replays_what_two_people_confirmed(vdb, statement, answer, shown, reason):
+    """The view, the payout blocks and the verifier's own copy of the rule agree."""
+    vdb.go("active", "apply")
+    did, pid = vdb.donation(vdb.creator())
+    ref = "disp_TESTvrf" + secrets.token_hex(4)
+    vdb.evidence(did, pid, "dispute", ref, "closed", 10000, deducted=0, at=0)
+    if statement:
+        _second_person(vdb, did, pid, ref, statement, answer)
+    vdb.settle(did)
+    assert vdb.one("SELECT status FROM public.payment_integrity_current WHERE provider_ref = %s", (ref,)) == shown
+    assert vdb.one("SELECT string_agg(reason, ',') FROM public.payment_payout_block_rows() WHERE donation_id = %s",
+                   (did,)) == reason
+    report = pre_a5c(vdb.verify(donation=did))
+    assert _no_violation(report), report["findings"]
+    if shown == "lost":
+        assert vdb.one("SELECT applied_reversed_paise FROM public.donation_reversals WHERE donation_id = %s", (did,)) == 10000
 
 
 def test_stripe_the_cut_replica_equals_the_view_under_stripes_lattice(vdb):
