@@ -321,6 +321,8 @@ class PaymentRepository:
             FROM public.donations d WHERE d.id = %s FOR UPDATE
         """, (donation_id,))
         donation = await cur.fetchone()
+        # 9159: the outcome two people confirmed is read below; the owner's list of persons, which can end one, waits
+        await cur.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended('hyperchat:administrator-persons', 0))")
         if donation is None or not donation["v2"]:
             return None  # PAY15-D8: imported or ambiguous provenance: reported, never reversed automatically
         await cur.execute("""
@@ -355,10 +357,13 @@ class PaymentRepository:
                     SELECT c.provider_ref, c.kind, c.account, c.match_type, c.donation_id::text AS donation_id,
                            d.order_id, s.streamer_slug, c.phase, c.status, c.amount_paise, c.currency,
                            c.amount_deducted_paise, c.reason_code, c.respond_by, c.events, c.all_consistent,
-                           c.conflicting, c.received_at,
+                           c.conflicting, c.received_at, COALESCE(k.outcome_needed, false) AS outcome_needed,
+                           COALESCE(k.outcome_report_id IS NOT NULL AND k.outcome_secured IS NOT TRUE, false)
+                               AS outcome_unsecured,
                            r.applied_reversed_paise, r.hold AS accounting_hold, r.flags AS accounting_flags,
                            d.legacy_source_table IS NOT NULL AS imported
                     FROM public.payment_integrity_current c
+                    LEFT JOIN public.payment_case_current k ON k.provider_ref = c.provider_ref
                     LEFT JOIN public.donations d ON d.id = c.donation_id
                     LEFT JOIN public.streamers s ON s.id = d.streamer_id
                     LEFT JOIN public.donation_reversals r ON r.donation_id = c.donation_id

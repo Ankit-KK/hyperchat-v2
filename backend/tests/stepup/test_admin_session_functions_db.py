@@ -182,7 +182,7 @@ def test_every_function_that_takes_an_administrators_name_asks_for_a_session_or_
                     "ledger_admin_summary", "ledger_settlement_preview", "ledger_settlement_transfer_preview",
                     "ledger_creator_reserves_list", "ledger_creator_reserve_preview", "ledger_creator_reinstatements_list",
                     "ledger_creator_adjustments_list", "ledger_payout_restore_state", "ledger_admin_creator_fee",
-                    "ledger_admin_settlement_lines", "report_admin_list", "report_admin_get"}
+                    "ledger_admin_settlement_lines", "report_admin_list", "report_admin_get", "provider_case_read"}
     for name in only:
         names, text, stable, _ = found[name]
         question = f"public.admin_session_{'present' if stable else 'hold'}"

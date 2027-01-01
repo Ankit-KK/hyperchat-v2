@@ -356,7 +356,8 @@ def _fenced() -> list[str]:
                                    "stripe_charge_snapshots", "stripe_reconciler_findings",
                                    "stripe_reconciler_resolutions", "stripe_reconciler_last_seen",
                                    "razorpay_reconciler_runs", "payment_owner_reversal_records",
-                                   "payment_full_check_marks"])
+                                   "payment_full_check_marks", "provider_case_reports", "provider_case_answers",
+                                   "provider_case_ends"])
 def test_t3_any_write_to_each_source_relation_holds_off_a_payout_action(table):
     """Every source relation's writers take the fence, whatever they write (even a statement touching no row)."""
     assert table in _fenced()

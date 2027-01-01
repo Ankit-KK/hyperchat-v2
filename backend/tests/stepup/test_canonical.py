@@ -85,8 +85,13 @@ def test_every_action_has_a_purpose_known_to_the_database():
     # ledger's creator.fee_rate.set): found by content, so a later widening needs no edit here.
     versions = sorted((Path(__file__).parents[3] / "database/migrations/versions").glob("[0-9]*_*.py"), reverse=True)
     path = next(p for p in versions if "ACTIONS = " in p.read_text(encoding="utf-8"))
-    spec = util.spec_from_file_location("m_actions", path)
-    module = util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+
+    def load(name, file):
+        spec = util.spec_from_file_location(name, file)
+        module = util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    with load("m_load_once", versions[0].parents[1] / "load_once.py").migration_files():  # one by one: minutes
+        module = load("m_actions", path)
     assert set(module.ACTIONS) == set(canonical.ACTIONS)  # 0037 (SEC-A), 0041, the agency actions
     assert set(canonical.ACTIONS.values()) == {"session", "register", "action"}

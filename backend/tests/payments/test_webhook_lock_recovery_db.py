@@ -103,7 +103,7 @@ class Razorpay:
             "x-razorpay-event-id": event_id, "content-type": "application/json"})
 
     def monitor(self, *orders, refunds=(), disputes=(), created: int = 1800, fail=None, amount=REFUND,
-                deducted=PAID) -> dict:
+                by_id=None, deducted=PAID) -> dict:
         """The scheduled monitor: Razorpay lists the payments (a partly refunded payment stays 'captured') and the
         (order, ref, status) refunds and disputes, all created `created` seconds ago."""
         api, at = monitors.FakeRazorpay([o.payment for o in orders]), int(time.time()) - created
@@ -113,7 +113,7 @@ class Razorpay:
         api.reversals["disputes"] = [
             (at, {"kind": "dispute", "provider_ref": r, "payment_id": o.pid, "phase": "chargeback", "amount": PAID,
                   "status": s, "currency": "INR", "deducted": deducted if s == "lost" else 0}) for o, r, s in disputes]
-        api.reversal_error = fail
+        api.reversal_error, api.by_id = fail, by_id or {}
         self.calls = api.calls
         return asyncio.run(monitors.monitor(api).run_once())
 

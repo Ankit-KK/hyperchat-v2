@@ -394,7 +394,11 @@ When to use it, and what to do for lost refunds and disputes: `docs/operations/l
    event id gives `duplicate` and writes nothing. Distinct events about the same dispute are all kept.
 
 **Current state** (`payment_integrity_current` view): computed, never stored. Per dispute or refund, the event with the
-highest rank wins. The order is:
+highest rank wins (`payment_provider_current`: the provider's own word). From migration 9159 (a placeholder number) a
+Razorpay dispute that is `closed` names no outcome: two administrators, two different persons, confirm whether it was won
+or lost in full, and `payment_integrity_current` shows that instead, for as long as nothing newer says otherwise. A
+confirmed loss is deducted at once. A confirmed win counts only when its record is also stored outside this server; until
+that register exists none does. The order is:
 1. phase: fraud = retrieval < chargeback < pre_arbitration < arbitration;
 2. status: open / pending < under_review / action_required / failed < won / lost / closed / processed;
 3. then the provider's event time, receipt time, record time and id.

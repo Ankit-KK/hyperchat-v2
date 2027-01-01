@@ -66,8 +66,8 @@ def _before_0122(conn) -> None:
     confirmations = "public.ledger_payout_restore_confirmations"
     conn.execute(f"ALTER TABLE {confirmations} DISABLE TRIGGER USER")
     conn.execute(f"DELETE FROM {confirmations}")
-    # 0156 keeps its tables while a row exists; the rows are other tests' and _synced's, and the rollback returns them
-    # and 0157 while a Razorpay listing is recorded: gate_open's
+    # 0156 keeps its tables while a row exists; the rows are _synced's
+    # and 0157 while a Razorpay listing is recorded: _monitor_ran's
     for table in ("ledger_settlement_sync_switches", "ledger_settlement_sync_config_reports", "razorpay_reconciler_runs"):
         conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER USER")
         conn.execute(f"DELETE FROM public.{table}")

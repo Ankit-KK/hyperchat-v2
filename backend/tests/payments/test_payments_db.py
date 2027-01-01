@@ -9,6 +9,7 @@ real concurrency (webhook vs confirm, duplicate deliveries) and log safety."""
 import asyncio
 import hashlib
 import secrets
+import sys
 import time
 
 import httpx
@@ -828,7 +829,8 @@ def test_reconcile_cli_refuses_the_retired_apply_and_never_overwrites_a_report(c
     path = tmp_path / "report.json"
     capsys.readouterr()
     assert run(report_file=str(path)) == 1  # report mode with a verified capture: a finding, nothing applied
-    assert os.stat(path).st_mode & 0o777 == 0o600 and json.loads(path.read_text())["mode"] == "report"
+    assert (sys.platform == "win32" or os.stat(path).st_mode & 0o777 == 0o600)  # Windows has no file modes
+    assert json.loads(path.read_text())["mode"] == "report"
     assert run(report_file=str(path)) == 2  # never overwritten
     assert donation(out["order_id"])["payment_status"] == "pending"
     assert run(apply=True, confirm_database=current_database()) == 2  # 0053: --apply is retired, whatever is typed

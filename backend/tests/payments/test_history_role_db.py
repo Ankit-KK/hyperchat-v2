@@ -16,6 +16,7 @@ from psycopg.rows import dict_row
 from app.backup import restore_check
 from app.payments import verify
 from tests.integration import PG_HOST
+from tests.migrations_once import migration_files
 
 ROOT = Path(__file__).resolve().parents[3]
 HISTORY, OWNER = "hyperchat_history", verify.OWNER
@@ -29,7 +30,8 @@ def _migration():
     spec = importlib.util.spec_from_file_location(
         "_m0156", ROOT / "database/migrations/versions/0156_settlement_sync_controls.py")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    with migration_files():
+        spec.loader.exec_module(module)
     return module
 
 
@@ -57,6 +59,9 @@ def problems(conn, head: str | None = None) -> list[str]:
     with conn.cursor(row_factory=dict_row) as cur:
         def q(sql, params=None):
             return cur.execute(sql, params).fetchall()
+        # the catalog text as the verifier reads it (a view's definition depends on the path); the old path is put back
+        was = q("SELECT current_setting('search_path') AS p")[0]["p"]
+        q("SELECT set_config('search_path', 'pg_catalog, pg_temp', false)")
         cat = {
             "roles": q(verify.CAT_ROLES), "members": q(verify.CAT_MEMBERS_16),
             "database_owner": q(verify.CAT_DATABASE)[0]["owner"], "relations": q(verify.CAT_RELATIONS, read),
@@ -68,6 +73,7 @@ def problems(conn, head: str | None = None) -> list[str]:
             "triggers": q(verify.CAT_TRIGGERS, {"rels": [*union.trigger_relations, *verify.PINNED_TRIGGER_ONLY]}),
             "rules": q(verify.CAT_RULES, read), "functions": q(verify.CAT_FUNCTIONS, names),
             "holdings": q(verify.CAT_HOLDINGS, {"roles": sorted(union.holdings)})}
+        q("SELECT set_config('search_path', %s, false)", (was,))
     return sorted(p for _, _, p, _ in verify.i10_problems(cat, 170000, head=head)[0])
 
 

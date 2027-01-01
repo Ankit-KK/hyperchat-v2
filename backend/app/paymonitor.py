@@ -19,7 +19,8 @@ hide a payment. Each run:
   5. Q92-G4 (migration 0157): lists the refunds and disputes Razorpay created since the last complete listing (at most
      one day per run), and once a day again those of the last 50 and 180 days, and records them
      (payment_razorpay_reconciler_record): a state the current signed evidence is not in blocks that donation's payout
-     at once and is alerted at the next run. A failure of it closes the Razorpay payout gate once the listing is 30
+     at once and is alerted at the next run. The daily listing also carries each dispute that waits for two people and is
+     too old to be listed, read by its id (9159). A failure of it closes the Razorpay payout gate once the listing is 30
      minutes (the daily one 48 hours) behind; like 4 it never touches checkout readiness;
   6. records the run (payment_monitor_heartbeat). A failed run (a Razorpay error, the page cap, a database error) is
      recorded as failed and raises one payment_monitor_failed alert per hour and reason; payment_launch_readiness
@@ -42,7 +43,7 @@ from psycopg.types.json import Jsonb
 from app.core.config import RAZORPAY_ACCOUNTS, Settings, get_settings
 from app.core.logging import configure_logging
 from app.payments.accounts import PaymentAccounts, key_mode
-from app.payments.razorpay import RazorpayError, ReadOnlyRazorpayClient
+from app.payments.razorpay import RazorpayError, ReadOnlyRazorpayClient, parse_reversal
 from app.payments.stripe import expected_mode
 from app.payments.stripe_monitor import AGAIN_SECONDS, _epoch, coverage_span
 
@@ -52,6 +53,8 @@ THRESHOLD_SECONDS = 15 * 60  # SEC-05 provisional; calibrate against measured vo
 LOOKBACK_SECONDS = 3 * 86400
 MAX_PAGES = 20               # x 100 payments per account and run
 MAX_ORDER_LOOKUPS = 50
+# shortcut: 50 disputes that fail every day keep the others waiting (they stay blocked), rotate when the log line repeats
+MAX_CASE_READS = 50
 AGAIN_EVERY_SECONDS = 86400  # Q92-G4: how often the older refunds and disputes (AGAIN_SECONDS back) are listed again
 LOCAL = ("SELECT provider_order_id, provider_payment_id FROM public.donations "
          "WHERE provider_order_id = ANY(%s) AND payment_status = 'success'")
@@ -111,6 +114,7 @@ class Monitor:
             if again_at is None or again_at <= now - AGAIN_EVERY_SECONDS:
                 again = await self._listed(accounts, {k: now - s for k, s in AGAIN_SECONDS.items()},
                                            now - THRESHOLD_SECONDS)
+                again += await self._cases(accounts, again)  # one record: a call of its own would pass for a full listing
                 await self._record(again)
                 summary["listed_again"] = len(again)
             return None
@@ -134,6 +138,28 @@ class Monitor:
             for kind, start in since.items():
                 read = self.client.refunds if kind == "refunds" else self.client.disputes
                 items += [{**item, "account": account.name, "mode": mode} for item in await read(account, start, until)]
+        return items
+
+    async def _cases(self, accounts: list, listed: list[dict]) -> list[dict]:
+        """9159: the disputes waiting for two people that the listing does not reach, each read by its id. One that cannot
+        be read is left out and counted: it alone stays blocked."""
+        async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute("SELECT provider_ref, account FROM public.provider_cases_unread(%s, %s)",
+                              ([i["provider_ref"] for i in listed], MAX_CASE_READS + 1))
+            unread = await cur.fetchall()
+        items, failed, by_name = [], 0, {a.name: a for a in accounts}
+        for ref, name in unread[:MAX_CASE_READS]:
+            try:
+                account = by_name.get(name)
+                if account is None:
+                    raise RazorpayError("account_not_configured")
+                data, _ = await self.client.dated_dispute(account, ref)
+                items.append({**parse_reversal("disputes", data), "account": name, "mode": key_mode(account.key_id)})
+            except RazorpayError:
+                failed += 1
+        if failed or len(unread) > MAX_CASE_READS:
+            log.warning("disputes waiting for people not all read", extra={
+                "read": len(items), "failed": failed, "limit_reached": len(unread) > MAX_CASE_READS})
         return items
 
     async def _record(self, items: list | None, start=None, through=None, error: str | None = None) -> int:

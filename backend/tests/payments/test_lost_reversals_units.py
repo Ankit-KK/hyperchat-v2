@@ -174,7 +174,9 @@ STATE = {"dispute_mode": "apply", "stripe_dispute_mode": "hold"}
 def current_row(ref: str, status: str, amount: int = 2500, **over) -> dict:
     return {"kind": "refund", "provider_ref": ref, "provider_payment_id": PAY, "donation_id": DID, "match_type": "payment",
             "phase": None, "status": status, "amount_paise": amount, "currency": "INR", "amount_deducted_paise": None,
-            "conflicting": False, **over}
+            "conflicting": False, "said_status": status, "said_deducted": over.get("amount_deducted_paise"),  # 9159: the
+            "said_conflicting": over.get("conflicting", False), "outcome_contradicts": False,  # provider's own word
+            "unclear": False, **over}
 
 
 def listed(ref: str, status: str, amount: int = 2500, kind: str = "refund", **over) -> dict:
@@ -233,7 +235,8 @@ def replica(**event) -> list:
         budget=SimpleNamespace(each=iter, sort=sorted), all_events=[e], events_by_ref={"rfnd_A": [e]}, owner_rows=True,
         findings_rows=[{**state, "kind": "refund", "provider_payment_id": PAY, "resolved": False}],
         last_seen={"rfnd_A": {**state, "deducted": None, "seen_at": datetime(2026, 12, 21, 10, tzinfo=UTC)}},
-        donations={DID: donation()}, current=defaultdict(list), reversals={}, evals={}, in_scope_donation=lambda did: True)
+        donations={DID: donation()}, current=defaultdict(list), provider_rows=None,
+        reversals={}, evals={}, in_scope_donation=lambda did: True)
     return [reason for _, reason, _ in Verifier.blocks_replica(v)]
 
 
@@ -256,6 +259,21 @@ def test_a_dispute_needs_the_same_deduction_from_the_monitor():
                      listed("disp_A", "lost", 10000, "dispute", phase="chargeback", deducted=10000), dispute)
         assert r["evidence"]["items"][0]["standing"] == standing and r["ledger"]["reversed_after"] == 10000
     assert lr._disputes([current_row("rfnd_A", "processed")], listed("disp_B", "open", kind="dispute")) == ["disp_B"]
+
+
+def test_the_provider_is_compared_with_its_own_word_and_not_with_what_two_people_confirmed():
+    """9159: "closed" stays recorded after two people said "lost"; an unclear "closed" is to be recorded clearly."""
+    dispute, seen = [("disp_A", "closed", 10000, 0)], listed("disp_A", "closed", 10000, "dispute", phase="chargeback", deducted=0)
+    confirmed = {"kind": "dispute", "phase": "chargeback", "amount_deducted_paise": 10000, "said_status": "closed",
+                 "said_deducted": 0}
+    r = reviewed([], [current_row("disp_A", "lost", 10000, **confirmed)], seen, dispute)
+    assert r["evidence"]["items"][0]["standing"] == "recorded" and r["ledger"]["reversed_after"] == 10000
+    plain = {"kind": "dispute", "phase": "chargeback", "amount_deducted_paise": 0}
+    r = reviewed([], [current_row("disp_A", "closed", 10000, **plain, unclear=True)], seen, dispute)
+    assert r["evidence"]["items"][0]["standing"] == "to_record" and r["ledger"]["hold_after"] is None
+    # an outcome that no longer counts: the record is taken, and the donation stays held
+    r = reviewed([], [current_row("disp_A", "closed", 10000, **plain, unclear=True, outcome_contradicts=True)], seen, dispute)
+    assert r["evidence"]["items"][0]["standing"] == "to_record" and r["ledger"]["hold_after"] == "H-CONFLICT"
 
 
 # ── which evidence counts (payment_evidence_rows; the verifier replays it) ─────────────────────────────────────────

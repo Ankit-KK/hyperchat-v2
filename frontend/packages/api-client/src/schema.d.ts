@@ -1977,6 +1977,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/payments/provider-cases/reports/{report_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Provider Case
+         * @description Step-up provider.case.answer on provider-case-report:{report_id} with {answer, reason, own_check, evidence,
+         *     money_moved}. A refusal, and a deduction that cannot be settled, leave nothing and the grant unspent.
+         */
+        post: operations["answer_provider_case_api_v1_admin_payments_provider_cases_reports__report_id__answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payments/provider-cases/{dispute_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Provider Case
+         * @description The case, its reports and their answers. Never the hash of a file.
+         */
+        get: operations["read_provider_case_api_v1_admin_payments_provider_cases__dispute_ref__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payments/provider-cases/{dispute_ref}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Provider Case
+         * @description Step-up provider.case.report on provider-case:{dispute_ref} with {statement, fingerprint, reason, evidence_ref,
+         *     evidence, money_moved}; `evidence` is the hash of the file's hash. A refusal leaves the grant unspent.
+         */
+        post: operations["report_provider_case_api_v1_admin_payments_provider_cases__dispute_ref__reports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/payments/refund-queue": {
         parameters: {
             query?: never;
@@ -5073,6 +5135,22 @@ export interface components {
             /** Min Amount */
             min_amount: number;
         };
+        /** AnswerIn */
+        AnswerIn: {
+            /**
+             * Answer
+             * @enum {string}
+             */
+            answer: "confirmed" | "rejected";
+            /** Evidence Sha256 */
+            evidence_sha256?: string | null;
+            /** Money Moved */
+            money_moved: boolean;
+            /** Own Check */
+            own_check: string;
+            /** Reason */
+            reason: string;
+        };
         /**
          * ApplicationApprove
          * @description The pending creator to create for an approved application (the same rules as POST /admin/creators), except
@@ -6349,6 +6427,24 @@ export interface components {
         RejectIn: {
             /** Reason */
             reason: string;
+        };
+        /** ReportIn */
+        ReportIn: {
+            /** Evidence Ref */
+            evidence_ref: string;
+            /** Evidence Sha256 */
+            evidence_sha256: string;
+            /** Fingerprint */
+            fingerprint: string;
+            /** Money Moved */
+            money_moved: boolean;
+            /** Reason */
+            reason: string;
+            /**
+             * Statement
+             * @enum {string}
+             */
+            statement: "dispute_won" | "dispute_lost_in_full";
         };
         /**
          * RequestIn
@@ -10543,6 +10639,113 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RecordIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_provider_case_api_v1_admin_payments_provider_cases_reports__report_id__answer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_provider_case_api_v1_admin_payments_provider_cases__dispute_ref__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dispute_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_provider_case_api_v1_admin_payments_provider_cases__dispute_ref__reports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dispute_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportIn"];
             };
         };
         responses: {

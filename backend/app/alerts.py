@@ -106,7 +106,10 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          # migration 0151 (Q-13), written only by the report definers as the owner (source reports; the period
          # and ids only): a report that does not reconcile with the ledger, or whose opening differs from the
          # previous month's stored closing; nothing was stored
-         "report_not_reconciled", "report_opening_mismatch")
+         "report_not_reconciled", "report_opening_mismatch",
+         # migration 9159, written only by the database as the owner (source payments_reversals; ids only): two people said
+         # what a "closed" dispute meant; nobody else can answer a report; a confirmation's two people are one person
+         "second_person_confirmed", "second_person_missing", "second_person_same")
 DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_monitor_failed", "payment_recovered",
                  "payment_recovery_refused", "alert_rearmed", "alert_acknowledged", "exchange_rates_recorded_move",
                  "exchange_rates_refused", "exchange_rates_not_current", "exchange_rates_fetch_failing", "exchange_rates_owner_override",
@@ -118,7 +121,8 @@ DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_
                  "stripe_reconciliation_unmatched", "stripe_expiry_unsignaled", "fx_settlement_conflict",
                  "settlement_sync_failed", "settlement_sync_stale", "settlement_discrepancy",
                  "agency_commission_released", "agency_payee_changed",
-                 "report_not_reconciled", "report_opening_mismatch")
+                 "report_not_reconciled", "report_opening_mismatch",
+                 "second_person_confirmed", "second_person_missing", "second_person_same")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
 # record()'s kinds; the capture kinds have their own methods (one per payment id, a resolution only of an open one)
 RECORDED_KINDS = tuple(k for k in KINDS if k not in DB_ONLY_KINDS and k not in (CAPTURE_KIND, RESOLVED_KIND))

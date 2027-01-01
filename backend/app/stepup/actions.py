@@ -90,6 +90,8 @@ ROUTES = {
     ("POST", "/api/v1/admin/payments/refund-queue/{payment_id}/confirm"): "payment.refund.confirm",  # 0134
     ("POST", "/api/v1/admin/payments/captured-without-donation/{payment_id}/resolve"): "payment.capture.resolve",  # 0134
     ("POST", "/api/v1/admin/payments/lost-reversals/{donation_id}"): "payment.reversal.record",  # 0157
+    ("POST", "/api/v1/admin/payments/provider-cases/{dispute_ref}/reports"): "provider.case.report",  # 9159
+    ("POST", "/api/v1/admin/payments/provider-cases/reports/{report_id}/answer"): "provider.case.answer",
 }
 UNBOUND = {"mfa.credential.revoke": "passkeys are revoked by the operator only (S1); no API route revokes one yet"}
 

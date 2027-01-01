@@ -185,9 +185,13 @@ async def _stored(cur, donation_id: str) -> tuple[dict, list, dict, dict]:
     if not donation["v2"] or donation["payment_status"] != "success" or not donation["provider_payment_id"]:
         raise Refused("not_paid")
     pid = donation["provider_payment_id"]
-    await cur.execute("""SELECT kind, provider_ref, provider_payment_id, donation_id::text AS donation_id, match_type,
-        phase, status, amount_paise, currency, amount_deducted_paise, conflicting
-        FROM public.payment_integrity_current WHERE donation_id = %s OR provider_payment_id = %s""", (donation_id, pid))
+    # said_*: the provider's own word; the rest: with what two people confirmed, which decides about money (9159)
+    await cur.execute("""SELECT c.kind, c.provider_ref, c.provider_payment_id, c.donation_id::text AS donation_id,
+        c.match_type, c.phase, c.status, c.amount_paise, c.currency, c.amount_deducted_paise, c.conflicting,
+        k.status AS said_status, k.amount_deducted_paise AS said_deducted, k.conflicting AS said_conflicting,
+        k.outcome_contradicts, k.outcome_needed AND NOT k.outcome_clear AS unclear
+        FROM public.payment_integrity_current c JOIN public.payment_case_current k ON k.provider_ref = c.provider_ref
+        WHERE c.donation_id = %s OR c.provider_payment_id = %s""", (donation_id, pid))
     current = await cur.fetchall()
     await cur.execute("SELECT kind, provider_ref, provider_status, phase, amount, currency, deducted "
                       "FROM public.stripe_reconciler_last_seen WHERE provider_payment_id = %s", (pid,))
@@ -214,8 +218,9 @@ def review(evidence: dict, donation: dict, current: list, seen: dict, state: dic
         row, listed = now.get(i["provider_ref"]), seen.get(i["provider_ref"])
         # evidence of no donation, or of another payment, is not this payment's (the definer's rule)
         ours = row and (row["provider_payment_id"], row["donation_id"]) == (donation["provider_payment_id"], donation["id"])
-        if ours and not row["conflicting"] and (row["phase"], row["status"], row["amount_paise"], row["currency"],
-                                               row["amount_deducted_paise"]) == (
+        # unclear: "closed", but not by every message: the owner's record says it clearly
+        if ours and not (row["said_conflicting"] or row["unclear"]) and (
+                row["phase"], row["said_status"], row["amount_paise"], row["currency"], row["said_deducted"]) == (
                 phase, status, i["amount"], i["currency"], i["deducted"]):
             standing = "recorded"
         elif status and listed and all(listed[a] == i[b] for a, b in (
@@ -225,7 +230,8 @@ def review(evidence: dict, donation: dict, current: list, seen: dict, state: dic
             after.append({"kind": i["kind"], "provider_ref": i["provider_ref"], "phase": phase, "status": status,
                           "provider_payment_id": donation["provider_payment_id"], "donation_id": donation["id"],
                           "match_type": "payment", "amount_paise": i["amount"], "currency": i["currency"],
-                          "amount_deducted_paise": i["deducted"], "conflicting": False})
+                          "amount_deducted_paise": i["deducted"],
+                          "conflicting": bool(ours and row["outcome_contradicts"])})
         else:
             standing = "waiting"
         items.append({**i, "standing": standing})

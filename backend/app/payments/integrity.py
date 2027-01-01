@@ -167,7 +167,9 @@ def report(rows: list[dict], state: dict, snaps: dict) -> dict:
         item["accounting"] = None if applied is None else {"applied_reversed_paise": applied, "hold": hold,
                                                            "flags": flags}
         item["attention"] = (item["status"] in ATTENTION_STATES or not item["all_consistent"] or item["conflicting"]
-                             or item["match_type"] != "payment" or hold is not None)
+                             or item["match_type"] != "payment" or hold is not None
+                             or item["outcome_needed"]  # 9159: two people say what a "closed" meant
+                             or item["outcome_unsecured"])  # said by two, not yet proven outside: still blocked
     accounting = {k: [_plain(r) for r in v] for k, v in state.items()}
     accounting["counts"] = {k: len(v) for k, v in state.items()}
     # PAY-15 stage 5b (D9): consistent and no_snapshot are counted only, the other categories listed

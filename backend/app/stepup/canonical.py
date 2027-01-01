@@ -118,6 +118,8 @@ ACTIONS = {
     "report.correct": "action",
     # migration 0157 (Q92-G5): the owner records a refund or dispute whose signed event cannot be delivered again
     "payment.reversal.record": "action",
+    "provider.case.report": "action",  # 9159
+    "provider.case.answer": "action",
     # migration 0156: the owner switches a provider's settlement sync on or off (owner only; nothing is contacted here)
     "ledger.settlement.sync.switch": "action",
 }

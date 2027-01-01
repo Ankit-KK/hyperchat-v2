@@ -178,7 +178,8 @@ def test_the_snapshot_never_changes_completeness_or_consistency(payment):
 def _item(**kw) -> dict:
     return {"provider_ref": "disp_TEST1", "status": "won", "all_consistent": True, "conflicting": False,
             "match_type": "payment", "received_at": datetime(2026, 11, 1, tzinfo=UTC), "applied_reversed_paise": None,
-            "accounting_hold": None, "accounting_flags": None, **kw}
+            "accounting_hold": None, "accounting_flags": None, "outcome_needed": False,
+            "outcome_unsecured": False, **kw}
 
 
 def _report(*items, held=(), missing=()):
@@ -198,3 +199,9 @@ def test_report_attention_rule_shared_by_the_cli_and_the_admin_api():
         assert r["items"][0]["attention"] is True and r["attention"] == 1 and integrity.needs_attention(r), kw
     assert integrity.needs_attention(_report(_item(), held=[{"donation_id": "x"}]))
     assert integrity.needs_attention(_report(_item(), missing=[{"donation_id": "x"}]))
+
+
+def test_a_closed_dispute_that_waits_for_two_people_needs_attention():
+    assert _report(_item(status="closed"))["items"][0]["attention"] is False
+    assert _report(_item(status="closed", outcome_needed=True))["items"][0]["attention"] is True  # 9159
+    assert _report(_item(status="closed", outcome_unsecured=True))["items"][0]["attention"] is True  # blocked until proven

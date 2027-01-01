@@ -126,6 +126,7 @@ EXPECTED_TABLES = {
     "razorpay_reconciler_runs",  # 0157 (Q92-G4)
     "payment_owner_reversal_records", "payment_full_check_marks",  # 0157 (Q92-G5)
     "ledger_settlement_sync_switches", "ledger_settlement_sync_config_reports",  # 0156 (sync controls)
+    "administrator_persons", "provider_case_reports", "provider_case_answers", "provider_case_ends",  # 9159
 }
 
 
@@ -1105,7 +1106,13 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # switch writer, hyperchat_settle's on the configuration report; the self-check and test_0156 pin them
                 "ledger_settlement_sync_switches", "ledger_settlement_sync_config_reports",
                 "ledger_settlement_sync_switch_set(text,boolean,text)",
-                "ledger_settlement_sync_config_report(text,boolean)")
+                "ledger_settlement_sync_config_report(text,boolean)",
+                # 9159 (a second person): both views readable where payment_integrity_current is, the functions in them
+                # too, app's EXECUTE on report, answer and read, the monitor's on its list; the self-check pins them
+                "payment_provider_current", "payment_case_current", "provider_case_proofs", "recovery_is_outside(uuid)",
+                "recovery_outside_at(uuid)", "provider_case_report(text,text,text,text,text,text,boolean)",
+                "provider_case_answer(uuid,text,text,text,text,boolean)", "provider_case_read(uuid,text)",
+                "provider_cases_unread(text[],integer)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -10032,13 +10039,15 @@ ACCOUNT_FIRST_0140 = {  # who calls it, and the call with (creator, administrato
 
 
 @pytest.fixture(scope="module")
-def before_0140():
+def before_0140(load_once):
     """The database as it is before 0140."""
     with pytest.MonkeyPatch.context() as env:
         env.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
         cfg = _cfg()
         command.upgrade(cfg, "head")
-        command.downgrade(cfg, ScriptDirectory.from_config(cfg).get_revision("0140").down_revision)
+        with load_once.migration_files():  # this fixture runs before conftest's sharing, which is per test
+            target = ScriptDirectory.from_config(cfg).get_revision("0140").down_revision
+        command.downgrade(cfg, target)
         try:
             yield
         finally:
@@ -11156,5 +11165,77 @@ def test_0156_stops_in_both_directions_when_the_history_can_still_create(monkeyp
     finally:
         with _owner() as conn:
             conn.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 9159: two people say what a "closed" dispute meant ──
+_CASE_TABLES = ("provider_case_ends", "provider_case_answers", "provider_case_reports", "administrator_persons")
+
+
+def _second_person_9159() -> tuple:
+    """Every payment function's text, owner and rights, the view, the new relations, the action list and the owner's
+    record of a reversal, before and after 9159."""
+    with _owner() as conn:
+        return (dict(conn.execute(
+                    "SELECT oid::regprocedure::text, md5(pg_get_functiondef(oid)) || ' ' || proowner::regrole::text || ' ' || "
+                    "COALESCE(proacl::text, '-') FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname ~ "
+                    "'^(payment|provider|recovery|administrator_persons?)_'").fetchall()),
+                {r[0] for r in conn.execute(
+                    "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname = ANY (%s)",
+                    ([*_CASE_TABLES, "payment_provider_current", "payment_case_current", "provider_case_proofs"],))},
+                conn.execute("SELECT pg_get_viewdef('public.payment_integrity_current'::regclass), (SELECT relacl::text "
+                             "FROM pg_class WHERE oid = 'public.payment_integrity_current'::regclass)").fetchone(),
+                conn.execute("SELECT md5(regexp_replace(pg_get_constraintdef(oid), ' NOT VALID$', '')) FROM pg_constraint "
+                             "WHERE conname = 'stepup_challenges_action_check'").fetchone()[0],
+                conn.execute("SELECT attnotnull FROM pg_attribute WHERE attname = 'finding_id' AND attrelid = "
+                             "'public.payment_owner_reversal_records'::regclass").fetchone()[0])
+
+
+def _clear_9159() -> None:
+    """No person, report or answer left, also after a failure: a row would stop every later downgrade."""
+    with _owner() as conn, conn.transaction():
+        if conn.execute("SELECT to_regclass('public.provider_case_reports')").fetchone()[0] is None:
+            return
+        for table in _CASE_TABLES:
+            conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER USER")
+            conn.execute(f"DELETE FROM public.{table}")
+            conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER USER")
+
+
+def test_9159_round_trip_puts_the_four_texts_and_the_view_back_and_refuses_while_a_person_is_entered(monkeypatch):
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("9159").down_revision
+    try:
+        _clear_9159()
+        command.downgrade(cfg, base)
+        before = _second_person_9159()
+        assert before[1] == set() and before[4] is True
+        command.upgrade(cfg, "9159")
+        after = _second_person_9159()
+        assert after[1] == {*_CASE_TABLES, "payment_provider_current", "payment_case_current",
+                            "provider_case_proofs"} and after[4] is False
+        assert len(set(after[0]) - set(before[0])) == 13 and after[2][1] == before[2][1] and after[3] != before[3]
+        assert {n.split("(")[0] for n in before[0] if after[0][n] != before[0][n]} == {
+            "payment_payout_block_rows", "payment_reversal_monitor", "payment_razorpay_reconciler_record",
+            "payment_owner_reversal_record"}
+        with _owner() as conn:
+            uid = conn.execute("INSERT INTO public.users (email, role) VALUES ('migtest-9159@example.invalid', 'admin') "
+                               "RETURNING id").fetchone()[0]
+            conn.execute("SELECT public.administrator_person_set(%s, 'P1', 'MIGTEST 9159 entry')", (uid,))
+            with pytest.raises(Exception, match="append-only|cannot be"):
+                conn.execute("DELETE FROM public.administrator_persons")
+        with pytest.raises(Exception, match="downgrade of 9159 refused"):
+            command.downgrade(cfg, base)
+        assert (_version(), _second_person_9159()) == ("9159", after)
+        _clear_9159()
+        command.downgrade(cfg, base)
+        assert _second_person_9159() == before
+    finally:
+        _clear_9159()
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.users WHERE email = 'migtest-9159@example.invalid'")
         command.upgrade(cfg, "head")
     assert _version() == HEAD
